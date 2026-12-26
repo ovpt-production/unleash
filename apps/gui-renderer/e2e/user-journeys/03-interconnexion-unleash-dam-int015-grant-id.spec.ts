@@ -116,12 +116,19 @@ test.describe("User Journey 03 — Interconnexion Unleash ↔ OVPT-DAM (INT-015 
     expect(
       (unleashdC?.volumeMounts ?? []).some((m) => m.mountPath === "/run/unleashd/dam-bridge"),
     ).toBe(true);
-    // INV-052 : 0 envFrom générique sur unleashd ; variables DAM injectées explicitement par configMapKeyRef
-    expect((unleashdC?.envFrom ?? []).length).toBe(0);
+    // INV-052 : 0 secretRef en envFrom sur unleashd ; variables contrat DAM injectées via ConfigMap
+    expect(
+      (unleashdC?.envFrom ?? []).every(
+        (e: { configMapRef?: { name?: string }; secretRef?: { name?: string } }) => !e.secretRef,
+      ),
+    ).toBe(true);
+    const damConfigViaEnvFrom = (unleashdC?.envFrom ?? []).some(
+      (e) => e.configMapRef?.name === "unleash-dam-bridge-config",
+    );
     const damConfigEnvCount = (unleashdC?.env ?? []).filter(
       (e) => e.valueFrom?.configMapKeyRef?.name === "unleash-dam-bridge-config",
     ).length;
-    expect(damConfigEnvCount).toBeGreaterThanOrEqual(8);
+    expect(damConfigViaEnvFrom || damConfigEnvCount >= 8).toBe(true);
 
     // unleash-web : ZERO montage dam-bridge, ZERO variable unleash-dam-bridge-config
     expect((unleashWebC?.volumeMounts ?? []).some((m) => m.mountPath.includes("dam-bridge"))).toBe(

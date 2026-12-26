@@ -34,7 +34,7 @@ spec:
       annotations:
         ovpt.io/ha-tier: "HA-Warm-Recovery"
         ovpt.io/runtime-class-policy: "runc-exception"
-        ovpt.io/runtime-class-exception-reason: "Stateful single-writer SQLite WAL + NFSv4.1 PersistWriterLock/fsync sync loop + process-host (INV-032, REQ-CORE-001); confined Unleash workspaces & worker-v2 missions run under runtimeClassName: gvisor via ai-guard; see overlays/dev-gvisor and overlays/prod-ha."
+        ovpt.io/runtime-class-exception-reason: "SQLite WAL + NFSv4.1 sync (INV-032, REQ-CORE-001); confined workspaces use gvisor."
     spec:
       serviceAccountName: unleash
       automountServiceAccountToken: false
@@ -75,9 +75,10 @@ spec:
             - /etc/ovtp-pki/ca.crt
             - --ca-bundle-out
             - /var/lib/unleash/config/ca-bundle.crt
+          envFrom:
+            - configMapRef:
+                name: unleash-runtime-env
           env:
-            - name: UNLEASH_LOG_FORMAT
-              value: json
             - name: UNLEASH_LOG_SERVICE
               value: init-unleashd-dirs
           securityContext:
@@ -163,25 +164,12 @@ spec:
             - --rendezvous-dir
             - /run/unleash-rdv/rdv
             - --foreground
+          envFrom:
+            - configMapRef:
+                name: unleash-runtime-env
           env:
-            - name: HOME
-              value: /var/lib/unleash/home
-            - name: XDG_CONFIG_HOME
-              value: /var/lib/unleash/config
-            - name: XDG_DATA_HOME
-              value: /var/lib/unleash/data
-            - name: XDG_STATE_HOME
-              value: /var/lib/unleash/state
-            - name: XDG_CACHE_HOME
-              value: /tmp/unleash-cache
             - name: SSL_CERT_FILE
               value: /var/lib/unleash/config/ca-bundle.crt
-            - name: UNLEASH_LIVE_TESTS
-              value: "0"
-            - name: UNLEASH_LOG_FORMAT
-              value: json
-            - name: UNLEASH_LOG_SERVICE
-              value: unleashd
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -194,8 +182,6 @@ spec:
                 - /usr/local/bin/unleash
                 - --socket
                 - /run/unleash-rdv/rdv/daemon.sock
-                - --timeout-ms
-                - "2000"
                 - status
             initialDelaySeconds: 1
             periodSeconds: 1
@@ -207,8 +193,6 @@ spec:
                 - /usr/local/bin/unleash
                 - --socket
                 - /run/unleash-rdv/rdv/daemon.sock
-                - --timeout-ms
-                - "2000"
                 - status
             periodSeconds: 5
             timeoutSeconds: 2
@@ -219,8 +203,6 @@ spec:
                 - /usr/local/bin/unleash
                 - --socket
                 - /run/unleash-rdv/rdv/daemon.sock
-                - --timeout-ms
-                - "2000"
                 - status
             periodSeconds: 15
             timeoutSeconds: 2
@@ -262,17 +244,9 @@ spec:
             - name: http
               containerPort: 7432
               protocol: TCP
-          env:
-            - name: HOME
-              value: /tmp
-            - name: UNLEASH_SOCKET_PATH
-              value: /run/unleash-rdv/rdv/daemon.sock
-            - name: UNLEASH_LIVE_TESTS
-              value: "0"
-            - name: UNLEASH_LOG_FORMAT
-              value: json
-            - name: UNLEASH_LOG_SERVICE
-              value: unleash-web
+          envFrom:
+            - configMapRef:
+                name: unleash-web-env
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
