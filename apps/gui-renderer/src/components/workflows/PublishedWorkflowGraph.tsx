@@ -41,6 +41,29 @@ function countPlannedSteps(graph: NonNullable<ReturnType<typeof buildWorkflowGra
   ).length;
 }
 
+function observationLimits(
+  snapshot: Record<string, unknown> | undefined,
+  graph?: NonNullable<ReturnType<typeof buildWorkflowGraph>>,
+) {
+  if (!snapshot) return "";
+  const coverage = asOptionalRecord(snapshot.steps_coverage);
+  const warning =
+    coverage?.status === "truncated"
+      ? " Les observations d’étapes sont partielles, la limite de lecture est atteinte."
+      : "";
+  const total = Array.isArray(snapshot.steps) ? snapshot.steps.length : 0;
+  const attached =
+    graph?.nodes.reduce((sum, node) => sum + (node.observation?.instances ?? 0), 0) ?? 0;
+  const missing = total - attached;
+  if (missing <= 0) return warning;
+  return (
+    warning +
+    (missing === 1
+      ? " 1 observation d’étape non rattachée au graphe."
+      : " " + String(missing) + " observations d’étapes non rattachées au graphe.")
+  );
+}
+
 function DefinitionGraph({
   graph,
   title,
@@ -59,17 +82,12 @@ function DefinitionGraph({
       onPlannedStepCount?.(plannedSteps);
     }
   }, [onPlannedStepCount, plannedSteps]);
-  const coverage = runSnapshot ? asOptionalRecord(runSnapshot.steps_coverage) : null;
+  const visible = runSnapshot ? overlayRunObservations(graph, runSnapshot) : graph;
   return (
     <WorkflowGraph
       title={title}
-      description={
-        description +
-        (coverage?.status === "truncated"
-          ? " Les observations d’étapes sont partielles, la limite de lecture est atteinte."
-          : "")
-      }
-      graph={runSnapshot ? overlayRunObservations(graph, runSnapshot) : graph}
+      description={description + observationLimits(runSnapshot, visible)}
+      graph={visible}
       {...(actionsForNode ? { actionsForNode } : {})}
     />
   );
@@ -79,7 +97,10 @@ function ObservedGraph({ runSnapshot, title, actionsForNode }: RuntimeProps & { 
   return runSnapshot ? (
     <WorkflowGraph
       title={title}
-      description="Activité observée. Affichez la version engagée pour la replacer sur ses étapes."
+      description={
+        "Activité observée. Affichez la version engagée pour la replacer sur ses étapes." +
+        observationLimits(runSnapshot)
+      }
       graph={buildRunObservationGraph(runSnapshot)}
       {...(actionsForNode ? { actionsForNode } : {})}
     />

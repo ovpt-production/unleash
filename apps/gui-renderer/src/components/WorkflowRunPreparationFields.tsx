@@ -87,7 +87,6 @@ const referenceFields = [
     pattern: UUID_PATTERN,
     optional: true,
   },
-  { name: "reason", label: "Motif de sélection" },
 ];
 
 function workflowRow(item: Record<string, unknown>): Workflow | null {
@@ -304,11 +303,15 @@ function useMissionScope(transport: TransportAdapter, projectId: string, mission
 
 function ExpertFields({
   defaults,
+  reason,
+  onReasonChange,
   inputsDraft,
   onInputsChange,
   submit,
 }: {
   defaults: Readonly<Record<string, string>>;
+  reason: string;
+  onReasonChange: (value: string) => void;
   inputsDraft: string;
   onInputsChange: (text: string) => void;
   submit: (preparation: Preparation) => void;
@@ -353,6 +356,19 @@ function ExpertFields({
             />
           </label>
         ))}
+        <label className="workflow-run-field">
+          Motif de sélection
+          <textarea
+            className="control-input"
+            name="reason"
+            rows={2}
+            required
+            value={reason}
+            onChange={(event) => {
+              onReasonChange(event.currentTarget.value);
+            }}
+          />
+        </label>
         <label className="workflow-run-field">
           Données d’entrée (JSON)
           <textarea
@@ -496,6 +512,8 @@ export function WorkflowRunPreparationFields({
         <ExpertFields
           key={projectId}
           defaults={expertDefaults}
+          reason={reasonDraft ?? expertDefaults.reason ?? ""}
+          onReasonChange={setReasonDraft}
           inputsDraft={inputsDraft}
           onInputsChange={setInputsDraft}
           submit={submit}

@@ -692,6 +692,14 @@ export function WorkflowDraftsSection({
     cmd.state.kind === "outcome_unknown" ||
     cmd.state.kind === "stale_lineage" ||
     cmd.state.kind === "retryable";
+  const canNormalize = Boolean(
+    !readOnlySession &&
+    activeProject &&
+    draftRevision > 0 &&
+    !dirty &&
+    !blockingCommand &&
+    !draftReadBusy,
+  );
   const canCreateIntent = Boolean(
     !readOnlySession &&
     activeProject &&
@@ -1636,15 +1644,9 @@ export function WorkflowDraftsSection({
           </Button>
           <Button
             className="control-button"
-            isDisabled={
-              readOnlySession ||
-              !activeProject ||
-              draftRevision < 1 ||
-              blockingCommand ||
-              draftReadBusy
-            }
+            isDisabled={!canNormalize}
             onPress={() => {
-              if (!activeProject || draftRevision < 1) {
+              if (!activeProject || !canNormalize) {
                 return;
               }
               void cmd.submit("NormalizeWorkflowDraft", {
@@ -1657,6 +1659,11 @@ export function WorkflowDraftsSection({
           >
             Normaliser le brouillon
           </Button>
+          {draftRevision > 0 && dirty ? (
+            <span className="space-muted">
+              Sauvegardez vos modifications avant de normaliser le brouillon.
+            </span>
+          ) : null}
           <Button
             className="control-button"
             isDisabled={readOnlySession || !activeProject || !selectedRun || runControlBusy}

@@ -127,6 +127,33 @@ function decodeCsvSources(value: unknown): string[] {
   });
 }
 
+// Le navigateur expose LF dans une zone de texte. Les parties inchangées de la cellule
+// peuvent contenir CR ou CRLF, qui font partie du texte de la révision.
+function editedCsvCell(before: string, value: string): string {
+  if (!before.includes("\r")) return value;
+  const shown = before.replace(/\r\n?/g, "\n");
+  const common = Math.min(shown.length, value.length);
+  let head = 0;
+  while (head < common && shown[head] === value[head]) head += 1;
+  let tail = 0;
+  while (head + tail < common && shown.at(-tail - 1) === value.at(-tail - 1)) tail += 1;
+  function offset(end: number) {
+    let raw = 0;
+    for (let i = 0; i < end; i += 1) raw += before.startsWith("\r\n", raw) ? 2 : 1;
+    return raw;
+  }
+  const fragments = [
+    before.slice(0, offset(head)),
+    value.slice(head, value.length - tail),
+    before.slice(offset(shown.length - tail)),
+  ];
+  // Un CR et un LF de fragments distincts sont deux retours visibles.
+  // Compléter ici le CR évite qu’ils deviennent une seule fin de ligne.
+  return fragments.reduce(
+    (left, right) => left + (left.endsWith("\r") && right.startsWith("\n") ? "\n" : "") + right,
+  );
+}
+
 export function AutomationDataTools({
   transport,
   projectId,
@@ -532,14 +559,6 @@ export function AutomationDataTools({
   });
   const isRealEvalTarget = evalTarget === "live" || evalTarget === "test_service";
   const csvSeparator = csvParserProfile === "csv_semicolon" ? ";" : ",";
-  const parsedCsvSchema = useMemo(() => {
-    try {
-      return { ok: true as const, schema: parseCsvSchemaJson(csvSchemaJson), error: null };
-    } catch (err) {
-      return { ok: false as const, schema: null, error: extractErrorDetails(err).message };
-    }
-  }, [csvSchemaJson]);
-
   const parsedCsv = useMemo(() => {
     try {
       return {
@@ -551,6 +570,18 @@ export function AutomationDataTools({
       return { ok: false as const, table: null, error: extractErrorDetails(err).message };
     }
   }, [csvContent, csvSeparator]);
+
+  const parsedCsvSchema = useMemo(() => {
+    try {
+      return {
+        ok: true as const,
+        schema: parseCsvSchemaJson(csvSchemaJson, parsedCsv.table?.headers),
+        error: null,
+      };
+    } catch (err) {
+      return { ok: false as const, schema: null, error: extractErrorDetails(err).message };
+    }
+  }, [csvSchemaJson, parsedCsv.table]);
 
   const parsedCsvMaxRows = useMemo<{
     ok: boolean;
@@ -620,7 +651,9 @@ export function AutomationDataTools({
       }
       ++localFileRead.current;
       const nextRows = parsedCsv.table.rows.map((row, rIdx) =>
-        rIdx === rowIdx ? row.map((cell, cIdx) => (cIdx === colIdx ? nextValue : cell)) : row,
+        rIdx === rowIdx
+          ? row.map((cell, cIdx) => (cIdx === colIdx ? editedCsvCell(cell, nextValue) : cell))
+          : row,
       );
       setCsvContent(
         serializeCsvTable({ headers: parsedCsv.table.headers, rows: nextRows }, csvSeparator),
@@ -849,10 +882,10 @@ export function AutomationDataTools({
             className="control-input mono"
             rows={4}
             placeholder={"id,qty,currency\narticle-1,2,EUR"}
-            value={csvContent}
+            value={csvContent.replace(/\r\n?/g, "\n")}
             onChange={(e) => {
               ++localFileRead.current;
-              setCsvContent(e.currentTarget.value);
+              setCsvContent(editedCsvCell(csvContent, e.currentTarget.value));
             }}
           />
         </label>
@@ -929,17 +962,19 @@ export function AutomationDataTools({
                     <tr key={rowIdx}>
                       <td className="mono">{String(rowIdx + 1)}</td>
                       {parsedCsv.table.headers.map((header, colIdx) => {
+                        const value = (row[colIdx] ?? "").replace(/\r\n?/g, "\n");
                         const cellError = csvIssueByCell.get(`${String(rowIdx)}:${String(colIdx)}`);
                         return (
                           <td key={`${header}-${String(colIdx)}`}>
-                            <input
+                            <textarea
+                              rows={value.includes("\n") ? 3 : 1}
                               aria-label={`Cellule L${String(rowIdx + 1)} ${header}`}
                               className={`control-input mono csv-grid-input${
                                 cellError ? " csv-grid-cell-invalid" : ""
                               }`}
                               aria-invalid={cellError ? "true" : undefined}
                               title={cellError}
-                              value={row[colIdx] ?? ""}
+                              value={value}
                               onChange={(e) => {
                                 updateCsvCell(rowIdx, colIdx, e.currentTarget.value);
                               }}
@@ -989,8 +1024,11 @@ export function AutomationDataTools({
                   if (parsedCsvMaxRows.ok && parsedCsvMaxRows.value !== null) {
                     importPayload.max_rows = parsedCsvMaxRows.value;
                   }
-                  if (csvSchemaJson.trim()) {
-                    importPayload.schema_ref = csvSchemaJson.trim();
+                  if (parsedCsvSchema.schema) {
+                    const { columns, row_id_column: rowId } = parsedCsvSchema.schema;
+                    importPayload.schema_ref = JSON.stringify(
+                      rowId ? { columns, row_id_column: rowId } : { columns },
+                    );
                   }
                   if (sourceBindingId.trim()) {
                     importPayload.source_binding_id = sourceBindingId.trim();

@@ -264,9 +264,9 @@ export function ReportsSpace({
   const repairTargets =
     automationsRead.state === "ready" ? automationsRead.data : (automationsRead.previousData ?? []);
   const selectedRepairTarget =
-    repairTargets.find((item) => item.key === selectedRepairAutomationKey) ??
-    repairTargets[0] ??
-    null;
+    selectedRepairAutomationKey === null
+      ? (repairTargets[0] ?? null)
+      : (repairTargets.find((item) => item.key === selectedRepairAutomationKey) ?? null);
   const repairVersionReq = useMemo<GuiQueryInput | null>(
     () =>
       daemonReady && activeProject && selectedRepairTarget
@@ -318,9 +318,7 @@ export function ReportsSpace({
     !readOnlySession && activeProject && selectedReport && reportsRead.state === "ready" && !busy,
   );
   const canRequestRepair =
-    actionsEnabled &&
-    !noPublishedAutomation &&
-    (repairTargets.length === 0 || repairAutomationVersionId !== null);
+    actionsEnabled && automationsRead.state === "ready" && repairAutomationVersionId !== null;
 
   return (
     <section className="catalog-page reports-space" aria-labelledby={headingId}>
@@ -507,6 +505,20 @@ export function ReportsSpace({
                   <p className="catalog-caption">
                     La demande ouvre une tâche séparée pour le rapport sélectionné.
                   </p>
+                  {automationsRead.state === "loading" ? (
+                    <p role="status">Lecture du catalogue…</p>
+                  ) : automationsRead.state === "error" ? (
+                    <p role="alert">Lecture du catalogue impossible. Actualisez les rapports.</p>
+                  ) : !noPublishedAutomation && !selectedRepairTarget ? (
+                    <p role="alert">
+                      La version choisie ne figure plus dans le catalogue. Choisissez une autre
+                      version.
+                    </p>
+                  ) : selectedRepairTarget && repairVersionRead.state === "loading" ? (
+                    <p role="status">Lecture de la version source…</p>
+                  ) : selectedRepairTarget && !repairAutomationVersionId ? (
+                    <p role="alert">Version source indisponible. Actualisez les rapports.</p>
+                  ) : null}
                   {repairTargets.length > 0 ? (
                     <SmartField
                       label="Automatisation à réparer"
@@ -532,12 +544,11 @@ export function ReportsSpace({
                       className="control-button"
                       isDisabled={!canRequestRepair}
                       onPress={() => {
+                        if (!repairAutomationVersionId) return;
                         void cmd.submit("RepairAutomation", {
                           projectId: activeProject,
                           payload: {
-                            ...(repairAutomationVersionId
-                              ? { source_automation_version_id: repairAutomationVersionId }
-                              : {}),
+                            source_automation_version_id: repairAutomationVersionId,
                             source_report_id: selectedReport.reportId,
                             reason: "Réparation séparée après dérive observée",
                           },
