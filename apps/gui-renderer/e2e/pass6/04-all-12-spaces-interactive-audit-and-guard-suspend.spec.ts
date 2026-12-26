@@ -312,8 +312,11 @@ test.describe("Pass 6 · 04 — 12 Espaces Interactifs, SuspendSubject, SetSetti
     ]);
     expect(saveCapacityResp.status()).toBe(200);
     await expect(page.getByTestId("capacity-gauge-chart")).toBeVisible();
-    const settingsAfterSave = execUnleashOpQuery(profile, "ReadSettings", []);
-    expect(JSON.stringify(settingsAfterSave)).toContain("max_concurrent");
+    const settingsAfterSave = execUnleashOpQuery(profile, "ReadSettings", [
+      "--payload",
+      JSON.stringify({ scope_kind: "user", scope_id: "default" }),
+    ]);
+    expect(JSON.stringify(settingsAfterSave)).toContain("max_active_executions");
 
     // 12. Paramètres > Système & Sauvegardes : sous-onglets + Sauvegardes
     const systemTs = new Date().toISOString();

@@ -37,8 +37,8 @@ patches:
 
 images:
   - name: ghcr.io/ovpt-production/unleash
-    # Digest OCI immuable linux/amd64 épinglé (F_m183r2, mono-build ASTRA-120 run 51716045979, 0C/0H, M180 Pass 5 R2).
+    # Digest OCI immuable linux/amd64 épinglé (F_m296p2, distroless cc-debian13:nonroot, mono-build ASTRA-120 run 51988930114, 0C/0H, M296-P2 Phase B-1 / M299).
     # Dépôt Docker Hub public `docker.io/dolicorp/unleash` (zéro imagePullSecret requis en QA).
     newName: docker.io/dolicorp/unleash
-    newTag: sha-228cf357
-    digest: sha256:401f6b05220293d900863afbbf4496e9bed0087a9ffe1014a728718a204c55b5
+    newTag: sha-2b4e4fa8
+    digest: sha256:d0ba74427ddd5830a61a0c12a06b9b189fa711ecdcfe3e72cc19064565fd9ef9
