@@ -12,6 +12,7 @@ import { expect, test } from "@playwright/test";
 import {
   assertVictoriaLogsCorrelated,
   execUnleashOpQuery,
+  execUnleashOpQueryWithPayload,
   loadActiveProfile,
   loadHandoffUser,
   loginViaKeycloak,
@@ -142,8 +143,9 @@ test.describe("Pass 6 · 04 — 12 Espaces Interactifs, SuspendSubject, SetSetti
       result_ref?: string;
       receipt?: { result_ref?: string; command_id?: string };
     };
-    const createdReportId =
+    const rawReportRef =
       createReportJson.receipt?.result_ref ?? createReportJson.result_ref ?? "";
+    const createdReportId = rawReportRef.replace(/^report:/, "");
     expect(
       createdReportId.length,
       `CreateReportSnapshot doit retourner un result_ref valide (${JSON.stringify(createReportJson)})`,
@@ -254,14 +256,10 @@ test.describe("Pass 6 · 04 — 12 Espaces Interactifs, SuspendSubject, SetSetti
       active_suspensions_count?: number;
     };
     expect(policyObj.active_suspensions_count ?? 0).toBe(suspensionsBefore + 1);
-    const suspendedEventsRaw = execUnleashOpQuery(profile, "SearchEvents", [
-      "--payload",
-      JSON.stringify({
-        event_type: "SubjectSuspended",
-        aggregate_id: testSubjectId,
-        page_size: 25,
-      }),
-    ]);
+    const suspendedEventsRaw = execUnleashOpQueryWithPayload(profile, "SearchEvents", {
+      event_type: "SubjectSuspended",
+      page_size: 25,
+    });
     const exactSubjectInPolicy = JSON.stringify(suspendedEventsRaw).includes(testSubjectId);
     expect(
       exactSubjectInPolicy,
@@ -285,6 +283,7 @@ test.describe("Pass 6 · 04 — 12 Espaces Interactifs, SuspendSubject, SetSetti
           payload: { subject_kind: "agent", reason: "Nettoyage fin qualification Pass 6" },
         }),
       });
+      await r.text();
       return r.status;
     }, testSubjectId);
     expect(resumeStatus).toBe(200);
@@ -312,10 +311,10 @@ test.describe("Pass 6 · 04 — 12 Espaces Interactifs, SuspendSubject, SetSetti
     ]);
     expect(saveCapacityResp.status()).toBe(200);
     await expect(page.getByTestId("capacity-gauge-chart")).toBeVisible();
-    const settingsAfterSave = execUnleashOpQuery(profile, "ReadSettings", [
-      "--payload",
-      JSON.stringify({ scope_kind: "user", scope_id: "default" }),
-    ]);
+    const settingsAfterSave = execUnleashOpQueryWithPayload(profile, "ReadSettings", {
+      scope_kind: "user",
+      scope_id: "default",
+    });
     expect(JSON.stringify(settingsAfterSave)).toContain("max_active_executions");
 
     // 12. Paramètres > Système & Sauvegardes : sous-onglets + Sauvegardes

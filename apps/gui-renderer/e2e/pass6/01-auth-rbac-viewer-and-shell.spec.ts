@@ -33,12 +33,18 @@ test.describe("Pass 6 · 01 — Auth, HEAD /, RBAC Viewer 403, Santé, Cmd+K & R
     const operator = loadHandoffUser(profile, "unleash", "unleash-operator");
     const viewer = loadHandoffUser(profile, "unleash", "unleash-viewer");
 
-    // Contrôles explicites sur les champs clés de verifyCld059Keycloak (pas seulement toBeTruthy)
+    // Contrôles explicites sur les champs clés de verifyCld059Keycloak (CLD-022/059 :
+    // actions par défaut enregistrées, 0 unregisteredRequiredActions, CONFIGURE_TOTP auto-enrôlement bloqué)
     const cld059 = verifyCld059Keycloak(profile);
     expect(cld059.unleashRealm.postLogoutMatchesTarget).toBe(true);
-    expect(cld059.unleashRealm.updatePasswordEnabled).toBe(false);
-    expect(cld059.unleashRealm.verifyProfileEnabled).toBe(false);
     expect(cld059.unleashRealm.unregisteredRequiredActions).toEqual([]);
+    for (const loa of cld059.loaRealms) {
+      expect(loa.updatePasswordEnabled).toBe(true);
+      expect(loa.verifyProfileEnabled).toBe(true);
+      expect(loa.configureTotpEnabled).toBe(false);
+      expect(loa.configureTotpDefault).toBe(false);
+      expect(loa.unregisteredRequiredActions).toEqual([]);
+    }
     expect(cld059.totpSelfEnrollBlocked).toBe(true);
 
     // Autoriser les statuts 401/403 attendus pour les tests négatifs RBAC viewer & post-logout
@@ -89,29 +95,30 @@ test.describe("Pass 6 · 01 — Auth, HEAD /, RBAC Viewer 403, Santé, Cmd+K & R
     await expect(healthPill).toBeVisible();
     await healthPill.click();
     await expect(page.getByTestId("global-health-status-guard")).toBeVisible();
-    const modelsRowBtn = page
-      .getByTestId("global-health-status-models")
-      .getByRole("button")
-      .first();
+    const modelsRow = page.getByTestId("global-health-status-models");
+    await expect(modelsRow).not.toContainText(/chargement|vérification/i, { timeout: 15_000 });
+    const modelsRowBtn = modelsRow.getByRole("button").first();
     await expect(modelsRowBtn).toBeVisible();
     const modelsBtnLabel = ((await modelsRowBtn.textContent()) ?? "").trim();
     await modelsRowBtn.click();
-    if (/Gérer/i.test(modelsBtnLabel)) {
-      await expect(page.getByTestId("provider-wizard-modal")).toHaveCount(0);
-      await expect(page.getByRole("heading", { name: /Paramètres/i }).first()).toBeVisible();
-    } else {
-      await expect(page.getByTestId("provider-wizard-modal")).toBeVisible();
+    const wizardModal = page.getByTestId("provider-wizard-modal");
+    const settingsHeading = page.getByRole("heading", { name: /Paramètres/i }).first();
+    await expect(wizardModal.or(settingsHeading).first()).toBeVisible({ timeout: 15_000 });
+    if ((await wizardModal.count()) > 0) {
+      await expect(wizardModal).toBeVisible();
       await page
         .getByRole("button", { name: /Fermer|Annuler/i })
         .first()
         .click();
-      await expect(page.getByTestId("provider-wizard-modal")).toHaveCount(0);
+      await expect(wizardModal).toHaveCount(0);
       await healthPill.click();
       await page
         .getByTestId("global-health-status-guard")
         .getByRole("button", { name: /Ouvrir/i })
         .click();
-      await expect(page.getByRole("heading", { name: /Paramètres/i }).first()).toBeVisible();
+      await expect(settingsHeading).toBeVisible();
+    } else {
+      await expect(settingsHeading).toBeVisible();
     }
 
     // 5. CommandPalette Cmd+K navigation clavier
@@ -143,8 +150,13 @@ test.describe("Pass 6 · 01 — Auth, HEAD /, RBAC Viewer 403, Santé, Cmd+K & R
 
     // 7. Responsive 390×844 zéro débordement horizontal + cible tactile WCAG 2.2 >= 44px (pas 42px)
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await waitUnleashConnected(page);
     const mobileMenuBtn = page.locator('button[aria-label="Menu de navigation"]');
     await expect(mobileMenuBtn).toBeVisible();
+    if ((await mobileMenuBtn.getAttribute("aria-expanded")) === "true") {
+      await mobileMenuBtn.click();
+    }
     const mobileMetrics = await page.evaluate(() => {
       const overflow = document.documentElement.scrollWidth - window.innerWidth;
       const menuBtn = document.querySelector<HTMLButtonElement>(

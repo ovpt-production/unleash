@@ -13,6 +13,7 @@ labels:
 
 resources:
   - serviceaccount.yaml
+  - configmap-runtime-env.yaml
   - pvc.yaml
   - deployment.yaml
   - service.yaml

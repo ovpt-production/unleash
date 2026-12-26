@@ -53,9 +53,9 @@ test.describe("Pass 6 · 02 — UTF-8, Triple-Clic, Batterie Hostile, Offline CD
 
     // Autoriser les 403 attendus sur les tests de garde négatifs (AUD-001 / AUD-003)
     session.allowHttpError(/\/api\/v1\/command\/SetProviderProfile/, 403);
-    // Autoriser les échecs réseau attendus uniquement durant le test volontaire context.setOffline(true)
+    // Autoriser les échecs réseau attendus uniquement durant le test volontaire context.setOffline(true) et le garde 403 ci-dessus
     session.allowRequestFailedPattern(/net::ERR_INTERNET_DISCONNECTED/);
-    session.allowConsolePattern(/ERR_INTERNET_DISCONNECTED|Failed to fetch|NetworkError/i);
+    session.allowConsolePattern(/ERR_INTERNET_DISCONNECTED|Failed to fetch|NetworkError|status of 403/i);
 
     const { context, page, contextId: s1ContextId } = await session.openBrowserContext(browser);
     await loginViaKeycloak(page, profile.unleashUrl, operator);
@@ -88,7 +88,10 @@ test.describe("Pass 6 · 02 — UTF-8, Triple-Clic, Batterie Hostile, Offline CD
     await submitCreateBtn.scrollIntoViewIfNeeded();
     const box = await submitCreateBtn.boundingBox();
     if (!box) throw new Error("Bouton Créer le projet sans boundingBox");
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { clickCount: 3 });
+    // Triple-clic rapide idempotent : 1er clic React Aria soumet & désactive, 2 clics souris supplémentaires ne dupliquent rien.
+    await submitCreateBtn.click();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     const createResp = await createRespPromise;
     expect(createResp.status()).toBe(200);
     const createReqId = createResp.headers()["x-request-id"] ?? null;

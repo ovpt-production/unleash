@@ -751,7 +751,6 @@ def verify_egress_isolation(homelab_dir: Path, env: str, probe_image: str | None
     def _probe_container(name: str, host: str, port: int, *, expect_blocked: bool) -> dict[str, Any]:
         cmd = [
             "/usr/local/bin/unleash",
-            "--json",
             "runtime",
             "probe-tcp",
             "--host",
@@ -767,6 +766,10 @@ def verify_egress_isolation(homelab_dir: Path, env: str, probe_image: str | None
             "name": name,
             "image": probe_image,
             "command": cmd,
+            "env": [
+                {"name": "UNLEASH_LOG_FORMAT", "value": "json"},
+                {"name": "UNLEASH_LOG_SERVICE", "value": "unleash-probe"},
+            ],
             "securityContext": {
                 "allowPrivilegeEscalation": False,
                 "readOnlyRootFilesystem": True,
@@ -780,11 +783,16 @@ def verify_egress_isolation(homelab_dir: Path, env: str, probe_image: str | None
 
     pod_name = f"e2e-m296-airgap-egress-{uuid.uuid4().hex[:6]}"
     # Distroless 100% pure-JSON (§164) & VAP ovpt-pod-runtime-hardening (B5) compliant ephemeral probe.
-    # Intentionally omits Service/unleash-web selector labels to avoid routing live traffic to the probe.
+    # Includes `app.kubernetes.io/name: unleash` to match AIFM M299 B3 `allow-airgap-peers-to-engine-v1`,
+    # while intentionally omitting `app.kubernetes.io/component: remote-web-ui` (Service/unleash-web selector).
     pod_spec: dict[str, Any] = {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {"name": pod_name, "namespace": AIRGAP_NAMESPACE, "labels": {"ovtp.io/stack": "airgap"}},
+        "metadata": {
+            "name": pod_name,
+            "namespace": AIRGAP_NAMESPACE,
+            "labels": {"ovtp.io/stack": "airgap", "app.kubernetes.io/name": "unleash"},
+        },
         "spec": {
             "restartPolicy": "Never",
             "automountServiceAccountToken": False,

@@ -997,9 +997,11 @@ def verify_api_csrf_and_persistence(
     ]
     assert db_files, f"[{env}] No non-empty SQLite DB file found under /var/lib/unleash/data ({data_listing!r})"
 
-    # Wait up to 15s for periodic hot snapshot on NFS PVC (/var/lib/unleash-persist/current).
-    nfs_marker: dict[str, Any] | None = None
-    deadline = time.monotonic() + 15.0
+    # Wait up to 30s for the periodic atomic NFS snapshot (/var/lib/unleash-persist/current)
+    # to contain the newly created project UUID (`--expect-needle <proj_id> --require-needle`).
+    nfs_marker_after: dict[str, Any] | None = None
+    persist_after: dict[str, Any] = {}
+    deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
         nfs_probe = kubectl(
             homelab_dir,
@@ -1019,6 +1021,9 @@ def verify_api_csrf_and_persistence(
             "/var/lib/unleash-persist",
             "--require-nfs",
             "--require-complete",
+            "--expect-needle",
+            proj_id,
+            "--require-needle",
             check=False,
         )
         if nfs_probe.returncode == 0 and nfs_probe.stdout.strip():
@@ -1027,40 +1032,19 @@ def verify_api_csrf_and_persistence(
             if (
                 persist_doc.get("current_is_symlink") is True
                 and persist_doc.get("db_exists") is True
+                and persist_doc.get("needle_found") is True
                 and int(persist_doc.get("db_size_bytes") or 0) > 0
                 and isinstance(cand, dict)
                 and int(cand.get("db_bytes") or 0) > 0
                 and len(str(cand.get("db_sha256") or "")) == 64
             ):
-                nfs_marker = cand
+                persist_after = persist_doc
+                nfs_marker_after = cand
                 break
         time.sleep(1.0)
-    assert nfs_marker is not None, (
-        f"[{env}] AUD-UNL-019: missing atomic NFS snapshot /var/lib/unleash-persist/current/COMPLETE.json"
+    assert nfs_marker_after is not None, (
+        f"[{env}] AUD-UNL-019: atomic NFS snapshot /var/lib/unleash-persist/current did not include proj_id={proj_id} within 30s"
     )
-    # Give the next publication a chance to run. This delay cannot prove its contents.
-    time.sleep(4.0)
-    nfs_probe_after = kubectl(
-        homelab_dir,
-        env,
-        "-n",
-        "unleash",
-        "exec",
-        pod_name,
-        "-c",
-        "unleashd",
-        "--",
-        "/usr/local/bin/unleash",
-        "--json",
-        "runtime",
-        "inspect-persist",
-        "--persist-dir",
-        "/var/lib/unleash-persist",
-        "--require-nfs",
-        "--require-complete",
-    )
-    persist_after = json.loads(nfs_probe_after.stdout.strip())
-    nfs_marker_after = persist_after.get("complete_json") or {}
     assert int(nfs_marker_after.get("db_bytes") or 0) > 0
     assert persist_after.get("db_sha256_matches") is not False, (
         f"[{env}] AUD-UNL-019: NFS snapshot SHA-256 mismatch: {persist_after!r}"

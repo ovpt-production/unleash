@@ -409,7 +409,7 @@ export function assertVictoriaLogsCorrelated(
     ...reqIds.map((id) => `request_id:="${id}"`),
     ...traceIds.map((id) => `trace_id:="${id}"`),
   ];
-  const baseQuery = `cluster_env:="${profile.env}" _time:20m kubernetes.pod_namespace:="${ns}"`;
+  const baseQuery = `cluster_env:="${profile.env}" _time:20m namespace:="${ns}"`;
   const specificQuery =
     corrTerms.length > 0
       ? `${baseQuery} (${corrTerms.join(" OR ")})${opts.extraFilter ? ` ${opts.extraFilter}` : ""}`

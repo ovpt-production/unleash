@@ -852,9 +852,13 @@ test.describe("Pass 6 · 07 — Providers via Unleash (0 fetch direct) & Local S
       });
       expect(authStatus.capabilities?.openrouter_free_only).toBe(true);
 
-      // Sonde via Unleash sur tous les profils Cloud existants (`result.profiles`)
+      // Sonde via Unleash sur tous les profils Cloud distants existants (exclut les anciens fixtures
+      // `local_loopback` injoignables depuis un pod distroless K8s).
       const probedProfiles: UnleashProviderProbeResult[] = [];
-      for (const item of existingProfiles.items.slice(0, 3)) {
+      const cloudProfiles = existingProfiles.items.filter(
+        (item) => item.placement_class !== "local_loopback",
+      );
+      for (const item of cloudProfiles.slice(0, 3)) {
         const pid =
           typeof item.profile_id === "string"
             ? item.profile_id
@@ -908,6 +912,7 @@ test.describe("Pass 6 · 07 — Providers via Unleash (0 fetch direct) & Local S
 
       // Test négatif VIA UNLEASH : tenter de configurer un modèle OpenRouter payant -> 403 fail-closed
       session.allowHttpError(/\/api\/v1\/command\/SetProviderProfile/, 403);
+      session.allowConsolePattern(/status of 403/i);
       const paidOrRejected = await page.evaluate(async () => {
         const st = (await (
           await fetch("/api/v1/auth/status", { credentials: "same-origin" })
@@ -930,6 +935,7 @@ test.describe("Pass 6 · 07 — Providers via Unleash (0 fetch direct) & Local S
             },
           }),
         });
+        await r.text();
         return r.status;
       });
       expect(paidOrRejected).toBe(403);

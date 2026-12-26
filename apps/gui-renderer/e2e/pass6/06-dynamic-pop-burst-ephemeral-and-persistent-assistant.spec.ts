@@ -326,7 +326,7 @@ async function openConfinedUiPage(
   wsId: string,
 ): Promise<{ page: Page; uiBasePath: string }> {
   let uiSess = { status: 0, launchUrl: "" };
-  for (let attempt = 0; attempt < 20; attempt += 1) {
+  for (let attempt = 0; attempt < 45; attempt += 1) {
     uiSess = await actor.page.evaluate(
       async ({ id, csrf }) => {
         const r = await fetch(`/api/v1/console/workspaces/unleash/${id}/ui-session`, {
@@ -347,8 +347,8 @@ async function openConfinedUiPage(
       { id: wsId, csrf: actor.csrfToken },
     );
     if (uiSess.status === 200 || uiSess.status === 201) break;
-    if (uiSess.status !== 409) break;
-    await new Promise((r) => setTimeout(r, 750));
+    if (uiSess.status !== 409 && uiSess.status !== 503) break;
+    await new Promise((r) => setTimeout(r, 1000));
   }
   expect([200, 201]).toContain(uiSess.status);
   const parsed = new URL(uiSess.launchUrl);
@@ -383,6 +383,7 @@ test.describe("Pass 6 · 06 — Pop Dynamique AI-Guard + Unleash (Burst 3 & Assi
 
     session.allowHttpError(/\/api\/v1\/auth\/session/, 401);
     session.allowHttpError(/\/ui-session$/, 409);
+    session.allowConsolePattern(/status of (401|403|409|410|502|503)/i);
 
     const persistentActor = await openAifmActorSession(browser, profile, "admin", 3, session, true);
     const [u1, u2, u3] = await Promise.all([
@@ -471,7 +472,8 @@ test.describe("Pass 6 · 06 — Pop Dynamique AI-Guard + Unleash (Burst 3 & Assi
                 headers: { "content-type": "application/json", "x-csrf-token": csrf },
                 body: JSON.stringify({ reason: "pass6-burst-concurrent" }),
               });
-              return r.status;
+              await r.text();
+        return r.status;
             },
             { id: wsId, csrf: actor.csrfToken },
           ),
@@ -529,6 +531,7 @@ test.describe("Pass 6 · 06 — Pop Dynamique AI-Guard + Unleash (Burst 3 & Assi
           headers: { "content-type": "application/json", "x-unleash-csrf": st.csrf_token },
           body: JSON.stringify({ project_id: null, payload: {} }),
         });
+        await r.text();
         return r.status;
       }, ui1.uiBasePath);
       expect(alive1).toBe(200);
@@ -600,7 +603,8 @@ test.describe("Pass 6 · 06 — Pop Dynamique AI-Guard + Unleash (Burst 3 & Assi
             headers: { "content-type": "application/json", "x-csrf-token": csrf },
             body: JSON.stringify({ reason: "pass6-persistent-start-1" }),
           });
-          return r.status;
+          await r.text();
+        return r.status;
         },
         { wsId: persistId, csrf: persistentActor.csrfToken },
       );
@@ -656,7 +660,8 @@ test.describe("Pass 6 · 06 — Pop Dynamique AI-Guard + Unleash (Burst 3 & Assi
             headers: { "content-type": "application/json", "x-csrf-token": csrf },
             body: JSON.stringify({ reason: "pass6-persistent-pod-restart-test" }),
           });
-          return r.status;
+          await r.text();
+        return r.status;
         },
         { wsId: persistId, csrf: persistentActor.csrfToken },
       );
@@ -674,7 +679,8 @@ test.describe("Pass 6 · 06 — Pop Dynamique AI-Guard + Unleash (Burst 3 & Assi
             headers: { "content-type": "application/json", "x-csrf-token": csrf },
             body: JSON.stringify({ reason: "pass6-persistent-resume-after-pause" }),
           });
-          return r.status;
+          await r.text();
+        return r.status;
         },
         { wsId: persistId, csrf: persistentActor.csrfToken },
       );

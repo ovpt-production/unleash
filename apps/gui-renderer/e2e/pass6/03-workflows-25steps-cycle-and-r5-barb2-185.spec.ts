@@ -439,8 +439,15 @@ test.describe("Pass 6 · 03 — Workflows 25 Étapes, Cycle Compilateur Réel & 
 
     const catalog = page.getByRole("region", { name: "Versions publiées" });
     await expect(catalog).toBeVisible();
-    const v1Row = catalog.locator("li.space-list-row", { hasText: /· v1\b/ }).first();
-    const v2Row = catalog.locator("li.space-list-row", { hasText: /· v2\b/ }).first();
+    // Attention : `<li>` concatène `· v1` + `Publié` sans espace (`v1Publié`), donc filtrer sur `strong` !
+    const v1Row = catalog
+      .getByRole("listitem")
+      .filter({ has: page.locator("strong", { hasText: /· v1$/ }) })
+      .first();
+    const v2Row = catalog
+      .getByRole("listitem")
+      .filter({ has: page.locator("strong", { hasText: /· v2$/ }) })
+      .first();
     await expect(v1Row.getByRole("button", { name: "Masquer le graphe" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -531,7 +538,12 @@ test.describe("Pass 6 · 03 — Workflows 25 Étapes, Cycle Compilateur Réel & 
     await waitUnleashConnected(page2);
     await selectAndVerifyProjectInTopBar(page2, projectName);
     await navigateSpace(page2, /^Workflows$/i);
-    await expect(page2.getByRole("region", { name: "Versions publiées" })).toBeVisible();
+    await page2.getByRole("button", { name: /Brouillons & Validation/i }).first().click();
+    const s2Published = page2.getByRole("region", { name: "Versions publiées" });
+    await expect(s2Published).toBeVisible();
+    await expect(s2Published.locator("strong", { hasText: /· v1$/ }).first()).toBeVisible({
+      timeout: 15_000,
+    });
 
     // 8. M4 — VictoriaLogs corrélation NDJSON + 0 secret
     const vlogs = assertVictoriaLogsCorrelated(profile, {

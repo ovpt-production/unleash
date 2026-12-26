@@ -59,7 +59,7 @@ test.describe("Pass 6 · 05 — Connecteur Natif Unleash <-> DAM (INT-015, INT-T
         containers: Array<{
           name: string;
           volumeMounts?: Array<{ name: string; mountPath: string; readOnly?: boolean }>;
-          envFrom?: Array<{ configMapRef?: { name?: string } }>;
+          envFrom?: Array<{ configMapRef?: { name?: string }; secretRef?: { name?: string } }>;
           env?: Array<{
             name: string;
             valueFrom?: { configMapKeyRef?: { name?: string; key?: string } };
@@ -74,12 +74,16 @@ test.describe("Pass 6 · 05 — Connecteur Natif Unleash <-> DAM (INT-015, INT-T
     expect(
       (unleashdC?.volumeMounts ?? []).some((m) => m.mountPath === "/run/unleashd/dam-bridge"),
     ).toBe(true);
-    expect((unleashdC?.envFrom ?? []).length).toBe(0);
-    expect(
+    // Zéro secretRef via envFrom dans unleashd (INV-052) ; unleash-dam-bridge-config via envFrom ConfigMap ou keyRefs.
+    expect((unleashdC?.envFrom ?? []).every((e) => !e.secretRef)).toBe(true);
+    const damConfigBoundToUnleashd =
+      (unleashdC?.envFrom ?? []).some(
+        (e) => e.configMapRef?.name === "unleash-dam-bridge-config",
+      ) ||
       (unleashdC?.env ?? []).filter(
         (e) => e.valueFrom?.configMapKeyRef?.name === "unleash-dam-bridge-config",
-      ).length,
-    ).toBeGreaterThanOrEqual(8);
+      ).length >= 8;
+    expect(damConfigBoundToUnleashd).toBe(true);
     expect((unleashWebC?.volumeMounts ?? []).some((m) => m.mountPath.includes("dam-bridge"))).toBe(
       false,
     );

@@ -830,7 +830,8 @@ export async function loginViaKeycloak(
     ? `[data-testid="${options.oidcButtonTestId}"]`
     : '[data-testid="remote-auth-oidc-button"], button:has-text("Se connecter avec SSO"), button:has-text("Se connecter"), a:has-text("Se connecter")';
   const usernameSelector = "#username, input[name='username']";
-  const connectedSelector = ".app-shell, [data-testid='connection-status-badge']";
+  const connectedSelector =
+    '[data-testid="connection-status-badge"]:has-text("connecté"), button:has-text("Se déconnecter")';
 
   // Attente événementielle déterministe (0 waitForTimeout, 0 garde silencieux isVisible().catch()) :
   // attend que le bouton SSO, le formulaire Keycloak ou le shell déjà connecté apparaisse.
@@ -889,16 +890,34 @@ export async function selectAndVerifyProjectInTopBar(
   await expect(combo).toBeVisible({ timeout: 15_000 });
   if ((await combo.inputValue()).trim() === projectName) return;
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const showBtn = page.getByRole("button", { name: "Afficher les choix Projet actif" }).first();
-    if ((await showBtn.count()) > 0 && (await showBtn.isVisible())) {
-      await showBtn.click();
-    } else {
-      await combo.click();
-    }
-    await combo.fill("");
-    await combo.pressSequentially(projectName, { delay: 10 });
+  // Attendre que le catalogue initial des projets soit chargé avant d'ouvrir/filtrer
+  // (sinon l'auto-sélection du premier projet écrase draftText en cours de frappe).
+  await page
+    .waitForFunction(
+      () => {
+        const el = document.querySelector<HTMLInputElement>(
+          'input[role="combobox"][aria-label="Projet actif"], [aria-label="Projet actif"] input',
+        );
+        return Boolean(el && el.value.trim().length > 0);
+      },
+      undefined,
+      { timeout: 10_000 },
+    )
+    .catch(() => undefined);
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    if ((await combo.inputValue()).trim() === projectName) return;
+    await combo.click({ clickCount: 3 });
+    await page.keyboard.press("Backspace");
+    await combo.pressSequentially(projectName, { delay: 12 });
     const opt = page.getByRole("option", { name: projectName }).first();
+    const showBtn = page.getByRole("button", { name: "Afficher les choix Projet actif" }).first();
+    if (!(await opt.isVisible().catch(() => false))) {
+      const expanded = await combo.getAttribute("aria-expanded");
+      if (expanded !== "true" && (await showBtn.count()) > 0 && (await showBtn.isVisible())) {
+        await showBtn.click();
+      }
+    }
     try {
       await opt.waitFor({ state: "visible", timeout: 5_000 });
       await opt.click();
