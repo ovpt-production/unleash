@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex, jsx-a11y/no-noninteractive-element-interactions -- Named overflow region supports native reading keys (WCAG 2.1.1), without application-mode semantics. */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "../styles/terminal-emulator.css";
@@ -10,6 +10,7 @@ import { buildSendTerminalInputCommand } from "../ipc/terminalInput";
 import type { CommandReceipt, TerminalProjection, TransportAdapter } from "../ipc/types";
 import { extractErrorDetails } from "../spaces/shared";
 import { formatPlainTerminalLog } from "../spaces/terminals/terminalReads";
+import { TechnicalDetails } from "./ui/TechnicalDetails";
 
 /**
  * Intercepter `document.createElement("style")` pour que le moteur DOM de xterm.js
@@ -36,6 +37,39 @@ export function createCspSafeXtermDocument(baseDocument: Document): Document {
         : value;
     },
   });
+}
+
+function readTerminalTheme(host: HTMLElement) {
+  const doc = host.ownerDocument;
+  const rootStyle = window.getComputedStyle(doc.documentElement);
+  const hostStyle = window.getComputedStyle(host);
+  const readVar = (names: readonly string[], fallback: string): string => {
+    for (const name of names) {
+      const value = rootStyle.getPropertyValue(name).trim();
+      if (value) return value;
+    }
+    return fallback;
+  };
+  const isDark = doc.documentElement.dataset.theme === "dark";
+  const background = readVar(
+    ["--ovpt-terminal-bg", "--ovpt-surface-elevated", "--ovpt-surface", "--color-surface"],
+    hostStyle.backgroundColor || (isDark ? "rgb(17, 22, 29)" : "rgb(248, 250, 252)"),
+  );
+  const foreground = readVar(
+    ["--ovpt-terminal-fg", "--ovpt-text-primary", "--color-text"],
+    hostStyle.color || (isDark ? "rgb(243, 246, 250)" : "rgb(15, 23, 42)"),
+  );
+  const selectionBackground = readVar(
+    ["--ovpt-terminal-selection", "--ovpt-accent-soft", "--ovpt-accent"],
+    isDark ? "rgba(96, 165, 250, 0.28)" : "rgba(37, 99, 235, 0.2)",
+  );
+  return {
+    background,
+    foreground,
+    cursor: foreground,
+    cursorAccent: background,
+    selectionBackground,
+  };
 }
 
 function terminalFontMetrics(host: HTMLElement) {
@@ -207,6 +241,7 @@ export function TerminalPanel({
     if (view && !view.disposed && !view.restoring) view.intent = readScrollAnchor(view, atBottom);
   };
   const ptyInputRef = useRef<HTMLInputElement | null>(null);
+  const titleId = useId();
   const [commandInput, setCommandInput] = useState("");
   const [inputSeq, setInputSeq] = useState<number>(terminal?.nextInputSeq ?? 1);
   const [extraLinesState, setExtraLinesState] = useState<{
@@ -372,13 +407,7 @@ export function TerminalPanel({
         fontFamily: style.fontFamily || 'ui-monospace, "SF Mono", Menlo, monospace',
         fontSize,
         lineHeight,
-        theme: {
-          background: "#11151d",
-          foreground: "#f5f5f0",
-          cursor: "#f5f5f0",
-          cursorAccent: "#11151d",
-          selectionBackground: "#264f78",
-        },
+        theme: readTerminalTheme(host),
         // Neutralise explicitement les liens OSC 8 (ADR-03).
         linkHandler: {
           activate: () => {},
@@ -466,10 +495,16 @@ export function TerminalPanel({
         resizeObserver = new ResizeObserver(fit);
         resizeObserver.observe(host);
       }
-      scaleObserver = new MutationObserver(fit);
+      const syncAppearance = () => {
+        if (instance && !disposed) {
+          instance.options.theme = readTerminalTheme(host);
+        }
+        fit();
+      };
+      scaleObserver = new MutationObserver(syncAppearance);
       scaleObserver.observe(host.ownerDocument.documentElement, {
         attributes: true,
-        attributeFilter: ["data-ui-scale", "style", "class"],
+        attributeFilter: ["data-ui-scale", "data-theme", "style", "class"],
       });
       window.addEventListener("resize", fit);
       window.addEventListener("pointerup", endPointerScroll);
@@ -514,10 +549,10 @@ export function TerminalPanel({
 
   if (!terminal) {
     return (
-      <section className="panel-card terminal-output-panel" aria-labelledby="terminal-panel-title">
+      <section className="panel-card terminal-output-panel" aria-labelledby={titleId}>
         <div className="panel-header">
           <div>
-            <h2 id="terminal-panel-title" className="panel-title">
+            <h2 id={titleId} className="panel-title">
               Terminal
             </h2>
           </div>
@@ -534,6 +569,14 @@ export function TerminalPanel({
   const canSend = Boolean(
     terminal.projectId && terminal.terminalId && terminal.leaseId && commandInput.trim().length > 0,
   );
+  const sendDisabledReason =
+    !terminal.projectId || !terminal.terminalId
+      ? "Sélectionnez un terminal actif dans un projet pour envoyer une commande."
+      : !terminal.leaseId
+        ? "Session interactive non acquise : obtenez un bail de contrôle avant d’envoyer une commande."
+        : commandInput.trim().length === 0
+          ? "Saisissez une commande pour activer l’envoi."
+          : null;
 
   const handleSendCommand = async (): Promise<void> => {
     const command = buildSendTerminalInputCommand({
@@ -553,40 +596,42 @@ export function TerminalPanel({
       const receipt = await transport.submitCommand("SendTerminalInput", command);
       setLastReceipt(receipt);
       if (receipt.state === "accepted" || receipt.state === "completed") {
-        const echoLine = `> [SendTerminalInput seq=${String(effectiveSeq)}] ${commandInput.trim()}`;
+        const echoLine = `> ${commandInput.trim()}`;
         setExtraLinesState((prev) => ({
           key: terminalKey,
           lines: prev.key === terminalKey ? [...prev.lines, echoLine].slice(-2000) : [echoLine],
         }));
-        setStatusMessage(`Reçu ${receipt.state} (${receipt.receipt_id})`);
+        setStatusMessage("Commande envoyée");
         setCommandInput("");
         setInputSeq(effectiveSeq + 1);
         onInputSent?.();
       } else {
-        setStatusMessage(`Envoi refusé (${receipt.state})`);
+        setStatusMessage("Envoi refusé par le service");
         ptyInputRef.current?.focus();
       }
     } catch (error) {
       const details = extractErrorDetails(error);
-      setStatusMessage(`Échec envoi PTY : ${details.message}`);
+      setStatusMessage(`Échec de l’envoi vers le terminal : ${details.message}`);
       ptyInputRef.current?.focus();
     }
   };
 
   return (
-    <section className="panel-card terminal-output-panel" aria-labelledby="terminal-panel-title">
+    <section className="panel-card terminal-output-panel" aria-labelledby={titleId}>
       <div className="panel-header">
         <div>
-          <h2 id="terminal-panel-title" className="panel-title">
+          <h2 id={titleId} className="panel-title">
             Terminal
           </h2>
-          <details className="local-disclosure">
-            <summary>Détails techniques du terminal</summary>
-            <p className="mono terminal-details-meta">
-              process_run_uuid={terminal.processRunUuid} · worktree={terminal.worktree} · bail=
-              {terminal.leaseId ?? "non acquis"} (barrière {terminal.fence})
-            </p>
-          </details>
+          <TechnicalDetails
+            title="Détails techniques du terminal"
+            entries={[
+              { label: "Processus", value: terminal.processRunUuid, copyable: true },
+              { label: "Espace de travail", value: terminal.worktree },
+              { label: "Session de contrôle", value: terminal.leaseId ?? "non acquise" },
+              { label: "Barrière", value: terminal.fence, mono: false },
+            ]}
+          />
         </div>
         {showInput ? (
           <div className="header-meta">
@@ -673,7 +718,7 @@ export function TerminalPanel({
         }}
       />
 
-      <details className="local-disclosure terminal-text-view">
+      <details className="ovpt-disclosure local-disclosure terminal-text-view">
         <summary>Sortie en texte</summary>
         <pre className="mono space-code-preview" aria-label="Journal textuel borné du terminal">
           {formatPlainTerminalLog(lines)}
@@ -710,12 +755,20 @@ export function TerminalPanel({
           </Button>
         </form>
       ) : null}
+      {showInput && sendDisabledReason ? (
+        <p className="space-muted space-mt-1">{sendDisabledReason}</p>
+      ) : null}
 
       {lastReceipt ? (
-        <p className="mono terminal-receipt-note">
-          Dernier reçu : {lastReceipt.receipt_id} · état={lastReceipt.state} · rev=
-          {lastReceipt.new_revision}
-        </p>
+        <TechnicalDetails
+          title="Dernier accusé d’envoi"
+          className="space-mt-2"
+          entries={[
+            { label: "Reçu", value: lastReceipt.receipt_id, copyable: true },
+            { label: "État", value: lastReceipt.state },
+            { label: "Révision", value: lastReceipt.new_revision, mono: false },
+          ]}
+        />
       ) : null}
     </section>
   );

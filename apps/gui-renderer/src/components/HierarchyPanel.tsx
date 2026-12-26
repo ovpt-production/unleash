@@ -4,7 +4,13 @@ import { useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import type { AgentNode, GuiQueryInput, TimelineEventItem, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
-import { CommandFeedbackBox, QueryStateView, formatEnumLabel } from "../spaces/shared";
+import {
+  CommandFeedbackBox,
+  QueryStateView,
+  formatEnumLabel,
+  readUrlSearchParam,
+  useUrlSearchParamSync,
+} from "../spaces/shared";
 import { useOrchestrationCommand } from "../spaces/useOrchestrationCommand";
 import { HierarchyDiagram, type HierarchyTarget } from "./HierarchyDiagram";
 import { HierarchyInspector, type HierarchyMission } from "./HierarchyInspector";
@@ -80,14 +86,23 @@ function ScopedHierarchyPanel({
 }: Props) {
   const organizationDetails = useRef<HTMLDetailsElement>(null);
   const [organizationOpen, setOrganizationOpen] = useState(false);
+  const [showAllAgents, setShowAllAgents] = useState(false);
   const titleId = useId();
   const timelineTitleId = useId();
-  const [selection, setSelection] = useState<Selection | null>(() =>
-    selectedAgentId ? { kind: "agent", id: selectedAgentId } : null,
+  const [selection, setSelection] = useState<Selection | null>(() => {
+    const initialId = selectedAgentId ?? readUrlSearchParam("agent");
+    return initialId ? { kind: "agent", id: initialId } : null;
+  });
+  const [focusedAgentId, setFocusedAgentId] = useState(
+    () => readUrlSearchParam("agentFocus") ?? "",
   );
-  const [focusedAgentId, setFocusedAgentId] = useState("");
   const [cursorHistory, setCursorHistory] = useState<(string | null)[]>([]);
   const cursor = cursorHistory.at(-1) ?? null;
+
+  useUrlSearchParamSync({
+    agent: selection?.kind === "agent" ? selection.id : null,
+    agentFocus: focusedAgentId || null,
+  });
   const graphTrigger = useRef<HTMLElement | SVGElement | null>(null);
   const inspectorArea = useRef<HTMLDivElement>(null);
   const demo = demoAgents !== undefined;
@@ -169,16 +184,18 @@ function ScopedHierarchyPanel({
     ? allAgents.filter(({ node }) => eventRelatesToAgent(event, node.id))
     : [];
   const focusedAgent = allAgents.find(({ node }) => node.id === focusedAgentId);
-  const graphAgents = focusedAgent
-    ? [
-        focusedAgent,
-        ...allAgents
-          .filter(({ node }) => node.parentId === focusedAgent.node.id)
-          .slice(0, GRAPH_AGENTS_PER_LEVEL),
-      ]
-    : HIERARCHY_LEVELS.flatMap((level) =>
-        allAgents.filter(({ node }) => node.level === level).slice(0, GRAPH_AGENTS_PER_LEVEL),
-      );
+  const graphAgents = showAllAgents
+    ? allAgents
+    : focusedAgent
+      ? [
+          focusedAgent,
+          ...allAgents
+            .filter(({ node }) => node.parentId === focusedAgent.node.id)
+            .slice(0, GRAPH_AGENTS_PER_LEVEL),
+        ]
+      : HIERARCHY_LEVELS.flatMap((level) =>
+          allAgents.filter(({ node }) => node.level === level).slice(0, GRAPH_AGENTS_PER_LEVEL),
+        );
   const visibleAgents = withVisibleAncestors([...graphAgents, ...eventAgents], allAgents);
   const agent =
     selection?.kind === "event"
@@ -262,13 +279,32 @@ function ScopedHierarchyPanel({
           onSelect={activate}
           onCreateAgent={onCreateAgent}
         />
-        {visibleAgents.length < allAgents.length ? (
+        {visibleAgents.length < allAgents.length || showAllAgents ? (
           <div className="hierarchy-graph-footer">
             <span>
               {visibleAgents.length}{" "}
               {visibleAgents.length === 1 ? "agent affiché" : "agents affichés"} sur{" "}
               {allAgents.length}
             </span>
+            {visibleAgents.length < allAgents.length ? (
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setShowAllAgents(true);
+                }}
+              >
+                Voir tous les agents
+              </Button>
+            ) : (
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setShowAllAgents(false);
+                }}
+              >
+                Vue condensée
+              </Button>
+            )}
             {focusedAgent ? (
               <Button
                 className="control-button"
@@ -288,7 +324,7 @@ function ScopedHierarchyPanel({
     compactOrganization && graph ? (
       <details
         ref={organizationDetails}
-        className="space-details"
+        className="ovpt-disclosure space-details"
         data-testid="overview-organization"
         open={organizationOpen}
         onToggle={(event) => {

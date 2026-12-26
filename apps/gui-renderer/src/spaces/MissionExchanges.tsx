@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
 import type { MissionRow } from "../components/hierarchyData";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { newUuid } from "../ipc/uuid";
@@ -15,7 +16,9 @@ import {
   readOptionalNumber,
   readOptionalString,
   readString,
+  readUrlSearchParam,
   useSpaceCommand,
+  useUrlSearchParamSync,
 } from "./shared";
 import { isOrchestrationCommandLocked } from "./useOrchestrationCommand";
 
@@ -61,7 +64,7 @@ function decodeConversations(value: unknown): Conversation[] {
   });
 }
 
-function decodeConversation(value: unknown) {
+function decodeConversation(value: unknown, sessionUserLabel = "Utilisateur local") {
   const overview = asRecord(value);
   return {
     items: decodeRecordList(overview, ["messages"]).flatMap((record) => {
@@ -69,7 +72,7 @@ function decodeConversation(value: unknown) {
       const authorRef = readOptionalString(record, "author")?.trim() || null;
       const author =
         authorRef && /^uid:[0-9]+$/.test(authorRef)
-          ? "Utilisateur local"
+          ? sessionUserLabel
           : !authorRef || isValidUuid(authorRef)
             ? "Participant"
             : authorRef;
@@ -117,6 +120,11 @@ function MissionMessageList({
   attempt: number;
   refresh: () => void;
 }) {
+  const runtime = useRuntimeContext();
+  const sessionUserLabel =
+    runtime.remoteSession?.display_name ||
+    runtime.remoteSession?.actor_label ||
+    "Utilisateur local";
   const [pages, setPages] = useState<string[]>([]);
   const cursor = pages.at(-1);
   const request = useMemo<GuiQueryInput>(
@@ -130,7 +138,11 @@ function MissionMessageList({
     }),
     [conversation.id, cursor, projectId],
   );
-  const reading = useIpcRead(transport, "GetConversation", request, decodeConversation, attempt);
+  const decodeMessages = useMemo(
+    () => (value: unknown) => decodeConversation(value, sessionUserLabel),
+    [sessionUserLabel],
+  );
+  const reading = useIpcRead(transport, "GetConversation", request, decodeMessages, attempt);
   return (
     <QueryStateView
       reading={reading}
@@ -147,7 +159,7 @@ function MissionMessageList({
                 <strong>{message.author}</strong>
                 <p>{message.body}</p>
                 {message.attachments.length > 0 ? (
-                  <details className="space-muted">
+                  <details className="ovpt-disclosure space-muted">
                     <summary>Références du message</summary>
                     <ul>
                       {message.attachments.map(({ target, kind }, index) => (
@@ -159,14 +171,14 @@ function MissionMessageList({
                   </details>
                 ) : null}
                 {message.visibleToN2 !== null || message.technicalAuthor ? (
-                  <details className="space-muted">
+                  <details className="ovpt-disclosure space-muted">
                     <summary>
                       {message.technicalAuthor ? "Détails du message" : "Visibilité du message"}
                     </summary>
                     {message.visibleToN2 !== null ? (
                       <p>
                         {message.visibleToN2
-                          ? "Visible par N+2"
+                          ? "Visible par la direction de mission"
                           : "Visibilité limitée à l’audience du message"}
                       </p>
                     ) : null}
@@ -231,7 +243,11 @@ export function MissionExchanges({
   const [selection, setSelection] = useState<{
     missionId: string | null;
     conversationId: string | null;
-  } | null>(null);
+  } | null>(() => {
+    const convFromUrl = readUrlSearchParam("conversation");
+    return convFromUrl ? { missionId: mission?.id ?? null, conversationId: convFromUrl } : null;
+  });
+  useUrlSearchParamSync({ conversation: selection?.conversationId ?? null });
   const [showReferences, setShowReferences] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, { body: string; citation: string }>>({});
   const [submitted, setSubmitted] = useState<{
@@ -410,7 +426,7 @@ export function MissionExchanges({
             />
           </label>
           <details
-            className="space-muted"
+            className="ovpt-disclosure space-muted"
             onToggle={(event) => {
               setShowReferences(event.currentTarget.open);
             }}

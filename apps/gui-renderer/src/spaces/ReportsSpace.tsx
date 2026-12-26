@@ -30,17 +30,25 @@ import {
   type ReportSection,
 } from "./reportPresentation";
 import {
+  downloadJsonFile,
+  downloadMarkdownFile,
+  sanitizeFilenameSegment,
+} from "../utils/markdownExport";
+import {
   CommandFeedbackBox,
   ParityOperationDrawer,
   QueryStateView,
   asRecord,
   decodeRecordList,
+  isRemoteRuntimeSession,
   useProjectDirectory,
   useSpaceCommand,
   formatEnumLabel,
   readNumber,
   readOptionalString,
   readString,
+  readUrlSearchParam,
+  useUrlSearchParamSync,
 } from "./shared";
 
 type RepairAutomationOption = {
@@ -173,13 +181,15 @@ export function ReportsSpace({
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const [attempt, setAttempt] = useState(0);
   const target = useContext(NavigationTargetContext);
-  const [selection, setSelection] = useState<{ id: string | null; nonce: number | null }>({
-    id: null,
+  const [selection, setSelection] = useState<{ id: string | null; nonce: number | null }>(() => ({
+    id: readUrlSearchParam("report"),
     nonce: null,
-  });
-  const [exportFormat, setExportFormat] = useState<"markdown" | "json">("markdown");
+  }));
+  const [exportFormat, setExportFormat] = useState<"markdown" | "json">(() =>
+    readUrlSearchParam("reportFormat") === "json" ? "json" : "markdown",
+  );
   const [selectedRepairAutomationKey, setSelectedRepairAutomationKey] = useState<string | null>(
-    null,
+    () => readUrlSearchParam("repairAuto"),
   );
   const demoDiff = useMemo(() => (demoMode ? buildTenThousandLineDiff(40) : null), [demoMode]);
   const demoAst = useMemo(() => (demoMode ? buildInitialReportAst() : null), [demoMode]);
@@ -195,6 +205,11 @@ export function ReportsSpace({
     target.nonce !== selection.nonce
       ? (target.id ?? null)
       : selection.id;
+  useUrlSearchParamSync({
+    report: selectedReportId,
+    reportFormat: exportFormat === "json" ? "json" : null,
+    repairAuto: selectedRepairAutomationKey,
+  });
   const [continuation, setContinuation] = useState<{
     project: string;
     cursor: string;
@@ -484,11 +499,45 @@ export function ReportsSpace({
                         expectedRevision: selectedReport.revision,
                         payload: { format: exportFormat },
                       });
+                      if (isRemoteRuntimeSession(runtime)) {
+                        const baseName = sanitizeFilenameSegment(
+                          selectedReport.title || selectedReport.reportId,
+                        );
+                        if (exportFormat === "json") {
+                          downloadJsonFile(`${baseName}.json`, {
+                            report_id: selectedReport.reportId,
+                            title: selectedReport.title,
+                            status: selectedReport.status,
+                            revision: selectedReport.revision,
+                            snapshot: snapshot ?? null,
+                          });
+                        } else {
+                          const lines = [
+                            `# ${selectedReport.title || "Rapport"}`,
+                            "",
+                            ...(snapshot?.sections.flatMap((section) => [
+                              `## ${reportSectionLabel(section.key, section.title)}`,
+                              ...section.measures.map(
+                                (m) => `- **${m.label}** : ${String(m.value)}`,
+                              ),
+                              "",
+                            ]) ?? []),
+                          ];
+                          downloadMarkdownFile(`${baseName}.md`, lines.join("\n"));
+                        }
+                      }
                     }}
                   >
                     Exporter
                   </Button>
                 </div>
+                {!actionsEnabled ? (
+                  <p className="space-muted">
+                    {readOnlySession
+                      ? "Export désactivé en session lecture seule."
+                      : "Sélectionnez un rapport dans un projet actif pour l’exporter."}
+                  </p>
+                ) : null}
                 {activeProject && reports.length > 1 ? (
                   <ReportComparison
                     key={selectedReport.reportId}

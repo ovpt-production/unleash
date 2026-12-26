@@ -54,6 +54,8 @@ import {
   readOptionalNumber,
   readOptionalString,
   readString,
+  readUrlSearchParam,
+  useUrlSearchParamSync,
 } from "./shared";
 
 export type { GuidedResumeTarget };
@@ -152,8 +154,16 @@ export function AutomationsSpace({
   const proofVersion = useRef(0);
   const scopeRef = useRef(projectId);
   scopeRef.current = projectId;
-  const [step, setStep] = useState<StepNumber>(1);
-  const [templateChoice, setSelectedTemplate] = useState<string | null>(null);
+  const [step, setStep] = useState<StepNumber>(() => {
+    const raw = Number(readUrlSearchParam("autoStep"));
+    return raw === 2 || raw === 3 || raw === 4 || raw === 5 ? raw : 1;
+  });
+  const [templateChoice, setSelectedTemplate] = useState<string | null>(() =>
+    readUrlSearchParam("autoTemplate"),
+  );
+  const [showDataTools, setShowDataTools] = useState(
+    () => readUrlSearchParam("autoTools") === "csv",
+  );
   const [draftName, setDraftName] = useState("");
   const [goalText, setGoalText] = useState("Rapprocher deux fichiers CSV sans appel modèle");
   const [completionCriteriaText, setCompletionCriteriaText] = useState(
@@ -161,7 +171,15 @@ export function AutomationsSpace({
   );
   const [sourcesText, setSourcesText] = useState("");
   const [pickedSource, setPickedSource] = useState("");
-  const [templateSearch, setTemplateSearch] = useState("");
+  const [templateSearch, setTemplateSearch] = useState(
+    () => readUrlSearchParam("autoSearch") ?? "",
+  );
+  useUrlSearchParamSync({
+    autoStep: step === 1 ? null : String(step),
+    autoTemplate: templateChoice,
+    autoSearch: templateSearch.trim() || null,
+    autoTools: showDataTools ? "csv" : null,
+  });
   const [parametersJson, setParametersJson] = useState("{}");
   const [policyMode, setPolicyMode] = useState<GuidedPolicyModeChoice>("");
   const [providerProfileRef, setProviderProfileRef] = useState("");
@@ -1361,16 +1379,21 @@ export function AutomationsSpace({
           />
         </label>
         <label className="space-field">
-          <span>Budget maximal (optionnel)</span>
+          <span>Budget maximal (optionnel, en micro-USD · 1 000 000 = 1,00 $)</span>
           <input
             className="control-input mono"
             value={budgetMicrosText}
-            placeholder="ex : 1000000"
+            placeholder="ex : 1000000 (= 1,00 $)"
             onChange={(e) => {
               setBudgetMicrosText(e.currentTarget.value);
               invalidateValidationAndPreview(true);
             }}
           />
+          {budgetMicrosText.trim() && Number.isFinite(Number(budgetMicrosText.trim())) ? (
+            <span className="space-muted">
+              Équivalent : {(Number(budgetMicrosText.trim()) / 1_000_000).toFixed(2)} $ USD
+            </span>
+          ) : null}
         </label>
       </div>
 
@@ -1707,6 +1730,15 @@ export function AutomationsSpace({
                 Valider
               </Button>
             </div>
+            {!canValidate ? (
+              <p className="space-muted space-mt-1">
+                {readOnlySession
+                  ? "Validation désactivée en session lecture seule."
+                  : hasUnsavedEdits
+                    ? "Enregistrez d’abord vos modifications de brouillon avant de valider."
+                    : "Complétez les champs obligatoires pour activer la validation."}
+              </p>
+            ) : null}
           </>
         ) : null}
 
@@ -1829,6 +1861,17 @@ export function AutomationsSpace({
                 Appliquer la préparation
               </Button>
             </div>
+            {!canApply ? (
+              <p className="space-muted space-mt-1">
+                {readOnlySession
+                  ? "Application désactivée en session lecture seule."
+                  : !validationId
+                    ? "Une validation réussie est requise avant d’appliquer la préparation."
+                    : !previewDigest
+                      ? "Actualisez l’aperçu avant d’appliquer la préparation."
+                      : "Vérifiez qu’aucune modification n’est en attente d’enregistrement."}
+              </p>
+            ) : null}
           </>
         ) : null}
 
@@ -1928,7 +1971,7 @@ export function AutomationsSpace({
           >
             <div>
               <strong>Préparation appliquée · le run restera à démarrer</strong>
-              <details className="q20-tech-details">
+              <details className="ovpt-disclosure q20-tech-details">
                 <summary>Reçu d’application</summary>
                 <code>
                   draft={draftId} · rev={String(appliedReceipt.new_revision)} ·{" "}
@@ -1941,7 +1984,7 @@ export function AutomationsSpace({
                 className="control-button control-button-primary space-mt-2"
                 onPress={onNavigateWorkflows}
               >
-                Aller aux exécutions (Runs)
+                Aller aux exécutions
               </Button>
             ) : null}
           </div>
@@ -1952,18 +1995,32 @@ export function AutomationsSpace({
         {technicalDetailsBlock}
       </fieldset>
 
-      <details className="q20-tech-details workflow-data-section">
-        <summary>Préparer les données CSV et évaluer une automatisation</summary>
-        <AutomationDataTools
-          transport={transport}
-          projectId={projectId}
-          setAutomationId={setAutomationId}
-          template={selectedTemplate}
-          goal={goalText}
-          parameters={parsedParameters.ok ? parsedParameters.value : {}}
-          modelPolicy={effectiveModelPolicy}
-        />
-      </details>
+      <section className="workflow-data-section space-mt-3">
+        <div>
+          <Button
+            className="control-button"
+            aria-expanded={showDataTools}
+            onPress={() => {
+              setShowDataTools((open) => !open);
+            }}
+          >
+            Préparer les données CSV et évaluer une automatisation
+          </Button>
+        </div>
+        {showDataTools ? (
+          <div className="space-mt-2">
+            <AutomationDataTools
+              transport={transport}
+              projectId={projectId}
+              setAutomationId={setAutomationId}
+              template={selectedTemplate}
+              goal={goalText}
+              parameters={parsedParameters.ok ? parsedParameters.value : {}}
+              modelPolicy={effectiveModelPolicy}
+            />
+          </div>
+        ) : null}
+      </section>
 
       <CommandFeedbackBox
         state={cmd.state}

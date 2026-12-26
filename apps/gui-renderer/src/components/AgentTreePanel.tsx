@@ -258,6 +258,27 @@ export function AgentTreePanel({
             description="Créez un agent stratégique (N+2), de pilotage (N+1) ou d’exécution (N) depuis l’espace Agents."
           />
         </div>
+      ) : visibleAgents.length === 0 ? (
+        <div role="status" data-testid="agents-filter-empty-state">
+          <EmptyState
+            compact
+            icon={<Network size={18} strokeWidth={1.75} />}
+            title="Aucun agent ne correspond à ce filtre."
+            description="Modifiez ou effacez le filtre pour afficher la hiérarchie complète."
+            action={
+              <button
+                type="button"
+                className="control-button"
+                onClick={() => {
+                  setFilterInput("");
+                  setCommittedFilter("");
+                }}
+              >
+                Effacer le filtre
+              </button>
+            }
+          />
+        </div>
       ) : (
         <div
           ref={scrollContainerRef}
@@ -279,6 +300,10 @@ export function AgentTreePanel({
                 return null;
               }
               const isSelected = agent.id === selectedAgentId;
+              const activeRovingIndex = Math.max(
+                0,
+                visibleAgents.findIndex((item) => item.id === selectedAgentId),
+              );
               const isCollapsed = collapsedIds.has(agent.id);
               const name = displayNames.get(agent.id) ?? agent.name;
               const indentPx = agent.depth * 18 + 12;
@@ -293,7 +318,7 @@ export function AgentTreePanel({
                   aria-level={agent.depth + 1}
                   aria-selected={isSelected}
                   aria-expanded={agent.hasChildren ? !isCollapsed : undefined}
-                  tabIndex={0}
+                  tabIndex={virtualRow.index === activeRovingIndex ? 0 : -1}
                   data-selected={isSelected}
                   data-testid={`agent-row-${agent.id}`}
                   className="virtual-row agent-tree-row virtual-row-slot"

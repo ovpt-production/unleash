@@ -15,6 +15,7 @@ import { Skeleton } from "../components/Skeleton";
 import { StructuredDataView } from "../components/ui/StructuredDetailModal";
 import { ProjectContext } from "../ipc/projectContext";
 import { PROJECTS_REQUEST } from "../ipc/projections";
+import { useRuntimeContext, type RuntimeContextValue } from "../ipc/runtimeContext";
 import type {
   CommandReceipt,
   EventCursor,
@@ -34,6 +35,178 @@ const UUID_REGEX = new RegExp(`^${UUID_PATTERN}$`);
 
 export function isValidUuid(value: string): boolean {
   return UUID_REGEX.test(value.trim());
+}
+
+/** UX-26/27 : détermine si l'interface tourne en session entreprise confinée AI-Guard / K8s. */
+export function isConfinedEnterpriseSession(runtime: RuntimeContextValue): boolean {
+  const remoteSession: (Record<string, unknown> & { readonly auth_mode?: string }) | null =
+    runtime.remoteSession;
+  return (
+    remoteSession?.auth_mode === "persistent_confined_ui" ||
+    runtime.persistentWorkspace !== null ||
+    remoteSession?.enterprise_policy_locked === true
+  );
+}
+
+/** Détermine si l'interface tourne en mode Web distant (K8s / unleash-web). */
+export function isRemoteRuntimeSession(runtime: RuntimeContextValue): boolean {
+  return (
+    runtime.runtimeMode === "web" ||
+    runtime.remoteSession?.remote_mode === true ||
+    isConfinedEnterpriseSession(runtime)
+  );
+}
+
+/** UX-30 : lit un paramètre query de l'URL active (null si absent ou hors navigateur). */
+export function readUrlSearchParam(key: string): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const value = new URLSearchParams(window.location.search).get(key);
+    return value !== null && value.length > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * UX-30 : synchronise des paramètres de sous-vue dans `window.location.search`
+ * via `history.replaceState` sans altérer le pathname ni ajouter de `#hash` ou `?view=`.
+ */
+export function syncUrlSearchParams(
+  updates: Readonly<Record<string, string | null | undefined>>,
+): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    let changed = false;
+    for (const [key, rawValue] of Object.entries(updates)) {
+      if (key === "view") {
+        continue;
+      }
+      const nextValue =
+        rawValue !== null && rawValue !== undefined && rawValue !== "" ? rawValue : null;
+      const currentValue = params.get(key);
+      if (nextValue === null) {
+        if (currentValue !== null) {
+          params.delete(key);
+          changed = true;
+        }
+      } else if (currentValue !== nextValue) {
+        params.set(key, nextValue);
+        changed = true;
+      }
+    }
+    if (!changed) {
+      return;
+    }
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
+  } catch {
+    // Ignore les environnements sans History API (ex. tests sandboxés)
+  }
+}
+
+/**
+ * UX-30 : maintient des paramètres de sous-vue dans l'URL tant que le composant est monté
+ * (conservés lors d'un rechargement F5) et les nettoie proprement au démontage (changement d'espace).
+ */
+export function useUrlSearchParamSync(
+  updates: Readonly<Record<string, string | null | undefined>>,
+): void {
+  const keysRef = useRef<readonly string[]>(Object.keys(updates));
+  keysRef.current = Object.keys(updates);
+  const signature = Object.entries(updates)
+    .map(([k, v]) => `${k}=${v ?? ""}`)
+    .join("&");
+  useEffect(() => {
+    syncUrlSearchParams(updates);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- suivi déterministe par signature sérialisée
+  }, [signature]);
+  useEffect(() => {
+    return () => {
+      const cleared: Record<string, null> = {};
+      for (const key of keysRef.current) {
+        cleared[key] = null;
+      }
+      syncUrlSearchParams(cleared);
+    };
+  }, []);
+}
+
+/** Dialogue natif accessible de confirmation d'action destructive (jamais `window.confirm`). */
+export function InlineConfirmDialog({
+  open,
+  title,
+  description,
+  confirmLabel,
+  cancelLabel = "Annuler",
+  tone = "danger",
+  isPending = false,
+  testId,
+  onConfirm,
+  onCancel,
+}: {
+  readonly open: boolean;
+  readonly title: string;
+  readonly description: string;
+  readonly confirmLabel: string;
+  readonly cancelLabel?: string;
+  readonly tone?: "danger" | "warning";
+  readonly isPending?: boolean;
+  readonly testId?: string;
+  readonly onConfirm: () => void;
+  readonly onCancel: () => void;
+}) {
+  const titleId = useId();
+  const descId = useId();
+  if (!open) {
+    return null;
+  }
+  return (
+    <dialog
+      open
+      role="alertdialog"
+      aria-labelledby={titleId}
+      aria-describedby={descId}
+      className={
+        tone === "danger"
+          ? "ovpt-dialog space-error-box space-mt-2"
+          : "ovpt-dialog space-warning-box space-mt-2"
+      }
+      data-testid={testId}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          onCancel();
+        }
+      }}
+    >
+      <div className="space-stack">
+        <strong id={titleId}>{title}</strong>
+        <p id={descId} className="space-muted">
+          {description}
+        </p>
+        <div className="space-actions">
+          <Button
+            className="control-button control-button-danger"
+            isDisabled={isPending}
+            isPending={isPending}
+            onPress={onConfirm}
+          >
+            {confirmLabel}
+          </Button>
+          <Button className="control-button" isDisabled={isPending} onPress={onCancel}>
+            {cancelLabel}
+          </Button>
+        </div>
+      </div>
+    </dialog>
+  );
 }
 
 export function asRecord(value: unknown): Record<string, unknown> {
@@ -317,11 +490,11 @@ export function formatReceiptStateLabel(state: CommandReceipt["state"]): string 
 }
 
 const ENUM_LABELS: Record<string, string> = {
-  broker_only: "Courtier seul (sans Guard externe)",
+  broker_only: "Courtier seul (sans garde externe)",
   guard_optional: "AI-Guard facultatif",
   guard_required: "AI-Guard obligatoire",
   none_accepted: "Aucun profil externe",
-  "unleash.guard_mapping.approval_v1": "Approbation v1 (Guard)",
+  "unleash.guard_mapping.approval_v1": "Approbation sécurisée v1",
   observed_success: "Succès observé",
   observed_failure: "Échec observé",
   outcome_unknown: "Issue inconnue",
@@ -369,7 +542,7 @@ const ENUM_LABELS: Record<string, string> = {
   mechanical_gate: "Clôture mécanique",
   user: "Utilisateur",
   agent: "Agent",
-  draining: "Transition en cours (draining)",
+  draining: "Transition en cours",
   stopped: "Arrêté",
   degraded: "Dégradé",
   requested: "Demandée",
@@ -685,7 +858,8 @@ export async function executeRunControlWithRetry(
   }
   setFeedback({
     kind: "error",
-    message: "Le run a progressé plus vite que 12 tentatives consécutives ; réessayez ou annulez.",
+    message:
+      "L’exécution a progressé plus vite que 12 tentatives consécutives ; réessayez ou annulez.",
   });
 }
 
@@ -894,7 +1068,7 @@ function OutcomeUnknownReceiptCard({
         <span className="badge badge-danger">aucune réémission automatique</span>
       </div>
       <p className="space-receipt-note">
-        La communication avec le service local a été interrompue ou a expiré après l&apos;envoi :
+        La communication avec le service a été interrompue ou a expiré après l&apos;envoi :
         l&apos;action a peut-être été enregistrée côté serveur. Relisez le reçu avant toute nouvelle
         action.
       </p>
@@ -903,7 +1077,7 @@ function OutcomeUnknownReceiptCard({
           Inspecter le reçu
         </Button>
       ) : null}
-      <details className="space-muted space-mt-1">
+      <details className="ovpt-disclosure space-muted space-mt-1">
         <summary>Détails techniques</summary>
         <div className="header-meta space-mt-1">
           <span className="mono">OutcomeUnknown</span>
@@ -956,7 +1130,7 @@ export function RunControlFeedbackBanner({
     >
       <span>{feedback.message}</span>
       {feedback.details ? (
-        <details>
+        <details className="ovpt-disclosure space-muted space-mt-1">
           <summary>Détails de la demande</summary>
           <p className="mono">{feedback.details}</p>
         </details>
@@ -994,7 +1168,7 @@ export function CommandFeedbackBox({
             </span>
             <span className="space-muted">Révision {String(state.receipt.new_revision)}</span>
           </div>
-          <details className="space-muted space-mt-1">
+          <details className="ovpt-disclosure space-muted space-mt-1">
             <summary>Détails techniques</summary>
             <div className="header-meta space-mt-1">
               <span className="mono">
@@ -1032,7 +1206,7 @@ export function CommandFeedbackBox({
           </span>
           {onRetryPreserved ? (
             <Button className="control-button" onPress={onRetryPreserved}>
-              Reprendre avec la même clé d&apos;idempotence
+              Réessayer la même demande en sécurité
             </Button>
           ) : null}
         </div>
@@ -1041,7 +1215,7 @@ export function CommandFeedbackBox({
         <div className="space-error-box" role="alert">
           <div>
             <strong>Action refusée :</strong> {state.message}
-            <details className="space-muted space-mt-1">
+            <details className="ovpt-disclosure space-muted space-mt-1">
               <summary>Détails techniques</summary>
               <span className="mono">
                 Refus {state.code}
@@ -1227,6 +1401,7 @@ export function ParityOperationDrawer({
   defaultAggregateId?: string | null;
   groupFilter?: readonly ParityGroupId[];
 }) {
+  const runtime = useRuntimeContext();
   const editorTitleId = useId();
   const allGroups = getParityGroupsForSpace(spaceId);
   const groups = groupFilter ? allGroups.filter((g) => groupFilter.includes(g.id)) : allGroups;
@@ -1253,6 +1428,11 @@ export function ParityOperationDrawer({
       streamSubRef.current = null;
     };
   }, []);
+
+  // UNLEASH-UX-131 : masquer le tiroir IPC brut en mode utilisateur confiné entreprise / AI-Guard.
+  if (isConfinedEnterpriseSession(runtime)) {
+    return null;
+  }
 
   const selectOperation = (mapped: MappedOperation): void => {
     setSelectedOp(mapped);

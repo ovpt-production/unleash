@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { downloadJsonFile, sanitizeFilenameSegment } from "../../utils/markdownExport";
 import { readString } from "../../spaces/shared";
+import { TechnicalDetails } from "../ui/TechnicalDetails";
 import { workflowNodeAt, type WorkflowDocument } from "./visualWorkflowEditorModel";
 import {
   duplicateWorkflowStepAtPath,
@@ -407,7 +408,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           onPress={onDryRun}
         >
           <PlayCircle size={15} strokeWidth={1.85} aria-hidden="true" />
-          <span>Simuler (Dry-Run)</span>
+          <span>Simulation à blanc</span>
         </Button>
         <Button
           className="control-button"
@@ -539,14 +540,14 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               ? "wf-dry-run-card wf-dry-run-valid"
               : "wf-dry-run-card wf-dry-run-invalid"
           }
-          aria-label="Résultat de simulation pré-exécution (Dry-Run)"
+          aria-label="Résultat de simulation pré-exécution"
           data-testid="workflow-dry-run-card"
         >
           <div className="wf-dry-run-header">
             <strong>
-              Simulation pré-exécution (Dry-Run) :{" "}
+              Simulation à blanc :{" "}
               {dryRunReport.status === "valid"
-                ? "Prêt pour exécution (aucun run réel consommé)"
+                ? "Prêt pour exécution (aucune exécution réelle consommée)"
                 : "Correctifs requis avant exécution"}
             </strong>
             <span className="badge">{dryRunReport.status === "valid" ? "Valide" : "Invalide"}</span>
@@ -571,8 +572,8 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               <dt>Garde-fous actifs</dt>
               <dd>
                 {summary.modelPolicy === "forbidden"
-                  ? "Replay sans appel modèle · Budget strict · GuardPort fail-closed"
-                  : "Appels modèles bornés · Budget strict · GuardPort & approbation v1.1"}
+                  ? "Replay sans appel modèle · Budget strict · Garde de sécurité active"
+                  : "Appels modèles bornés · Budget strict · Approbation sécurisée"}
               </dd>
             </div>
             <div>
@@ -591,9 +592,13 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                 <li key={`${diag.code}-${String(idx)}`}>
                   <strong>{diag.message}</strong>
                   {diag.pointer ? (
-                    <p className="space-muted mono">
-                      {diag.pointer} · {diag.code}
-                    </p>
+                    <TechnicalDetails
+                      title="Référence du diagnostic"
+                      entries={[
+                        { label: "Emplacement", value: diag.pointer },
+                        { label: "Code", value: diag.code },
+                      ]}
+                    />
                   ) : null}
                   {diag.suggestion ? <p className="space-muted">{diag.suggestion}</p> : null}
                 </li>
@@ -641,7 +646,6 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
             <Button
               className="control-button"
               data-testid="workflow-collapse-all"
-              aria-expanded={false}
               isDisabled={filteredSteps.length === 0}
               onPress={() => {
                 setDefaultExpanded(false);

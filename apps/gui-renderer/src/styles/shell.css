@@ -12,8 +12,8 @@
   grid-template-columns: minmax(0, 220px) minmax(150px, 420px) minmax(max-content, 1fr);
   align-items: center;
   gap: var(--space-4);
-  min-height: 60px;
-  padding: 8px clamp(12px, 2vw, 32px);
+  min-height: var(--ovpt-header-height, 56px);
+  padding: 6px clamp(12px, 2vw, 32px);
 }
 .shell-identity,
 .shell-context,
@@ -96,14 +96,15 @@
 }
 .connection-detail {
   position: absolute;
-  right: 0;
+  inset-inline-end: 0;
   top: calc(100% + 10px);
   min-width: 190px;
+  max-inline-size: calc(100vw - 16px);
   display: grid;
   gap: 10px;
   padding: 16px;
   border: 1px solid var(--color-border);
-  background: var(--color-surface);
+  background: var(--ovpt-popover);
   box-shadow: var(--shadow-overlay);
   border-radius: var(--radius-panel);
 }
@@ -148,11 +149,11 @@
   gap: 2px;
 }
 .nav-section .nav-button {
-  min-height: 36px;
+  min-height: 40px;
   justify-content: flex-start;
   gap: 12px;
   width: 100%;
-  padding: 7px 10px;
+  padding: 8px 10px;
 }
 .nav-button svg {
   flex: none;
@@ -243,13 +244,15 @@
   height: 100%;
   overflow: auto;
   background: var(--color-nav-bg);
+  border-inline-end: 1px solid var(--color-border);
 }
 .drawer-close {
+  min-height: 40px;
   background: transparent;
   color: var(--color-nav-text);
-  border: 1px solid var(--color-nav-muted);
-  border-radius: var(--radius-xs);
-  padding: 8px;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-control);
+  padding: 8px 12px;
   margin-bottom: 16px;
   cursor: pointer;
 }
@@ -293,11 +296,12 @@
     min-height: 44px;
   }
   .connection-popover summary .badge {
-    border: 0;
-    background: transparent;
-    padding: 2px;
-    font-size: 0;
-    gap: 0;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface-subtle);
+    padding: 4px 8px;
+    font-size: 0.75rem;
+    gap: 6px;
+    white-space: nowrap;
   }
   .workspace-grid.redesigned-grid[data-space] {
     display: block;
@@ -385,19 +389,21 @@
 }
 .app-shell:not([data-compact-nav="true"]) > .project-topbar:has(.shell-context-v2) {
   grid-template-columns: var(--rail-width) minmax(0, 1fr) max-content;
-  min-height: 64px;
+  min-height: var(--ovpt-header-height, 56px);
+  max-height: var(--ovpt-header-max-height, 64px);
   padding: 0 clamp(16px, 2.4vw, 36px) 0 0;
   gap: clamp(14px, 2.2vw, 32px);
 }
 .app-shell:not([data-compact-nav="true"]) .shell-identity {
   align-self: stretch;
-  min-height: 64px;
+  min-height: var(--ovpt-header-height, 56px);
   padding: 0 14px;
   background: var(--color-nav-bg);
   color: var(--color-nav-text);
+  border-inline-end: 1px solid var(--color-border);
 }
 .app-shell:not([data-compact-nav="true"]) .shell-identity h1 span {
-  color: var(--color-accent);
+  color: var(--ovpt-accent-subtle-ink);
   font: 700 0.65em/1 var(--font-mono);
   letter-spacing: 0.035em;
 }
@@ -405,7 +411,7 @@
   color: inherit;
 }
 .app-shell:not([data-compact-nav="true"]) .shell-identity button:hover {
-  background: var(--color-nav-surface-active);
+  background: var(--color-surface-subtle);
 }
 .app-shell:not([data-compact-nav="true"]) .shell-identity button:focus-visible {
   outline-color: var(--color-nav-focus);
@@ -470,9 +476,10 @@
   padding-inline-start: 16px;
   border-inline-start: 1px solid var(--color-border);
 }
-.nav-section .nav-button[data-selected="true"] {
+.nav-section .nav-button[data-selected="true"],
+.nav-section .nav-button[aria-current="page"] {
   border-color: transparent;
-  box-shadow: inset 2px 0 0 var(--color-accent);
+  box-shadow: inset 3px 0 0 var(--ovpt-accent);
 }
 .redesigned-grid .space-tabpanel > .space-panel.panel-card,
 .redesigned-grid .space-tabpanel > .space-stack > .space-panel.panel-card:first-child {

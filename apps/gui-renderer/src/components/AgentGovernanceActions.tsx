@@ -3,8 +3,16 @@
 import { useState } from "react";
 import { Button } from "react-aria-components";
 import type { AgentGovernance } from "./hierarchyData";
-import type { useSpaceCommand } from "../spaces/shared";
+import { InlineConfirmDialog, formatEnumLabel, type useSpaceCommand } from "../spaces/shared";
 import { isOrchestrationCommandLocked } from "../spaces/useOrchestrationCommand";
+
+const PROPAGATION_LABELS: Readonly<Record<string, string>> = {
+  local_only: "locale uniquement",
+  confirmed: "confirmée",
+  pending_propagation: "propagation en cours",
+  failed: "échec de propagation",
+  unconfirmed: "non confirmée",
+};
 
 export function AgentGovernanceActions({
   agentId,
@@ -20,9 +28,17 @@ export function AgentGovernanceActions({
   fresh: boolean;
 }) {
   const [reason, setReason] = useState("");
+  const [confirmRevokeOpen, setConfirmRevokeOpen] = useState(false);
   if (!governance) return null;
   const globalBlock = globalGovernance && globalGovernance.status !== "active";
   const locked = !fresh || !reason.trim() || isOrchestrationCommandLocked(command.state);
+  const lockReason = !fresh
+    ? "Actualisation de l’état en cours avant toute modification."
+    : !reason.trim()
+      ? "Saisissez un motif obligatoire pour activer la modification d’accès."
+      : isOrchestrationCommandLocked(command.state)
+        ? "Une commande de gouvernance est déjà en cours."
+        : null;
   function act(operation: "SuspendSubject" | "ResumeSubject" | "RevokeSubject") {
     if (!governance || locked) return;
     void command.submit(operation, {
@@ -63,12 +79,15 @@ export function AgentGovernanceActions({
             <span>Motif de la modification d’accès</span>
             <input
               className="control-input"
+              required
               value={reason}
+              placeholder="Motif obligatoire (audit de gouvernance)"
               onChange={(event) => {
                 setReason(event.currentTarget.value);
               }}
             />
           </label>
+          {lockReason ? <p className="space-muted">{lockReason}</p> : null}
           <div className="space-actions">
             {governance.status === "suspended" ? (
               <Button
@@ -91,32 +110,37 @@ export function AgentGovernanceActions({
                 Suspendre cet agent
               </Button>
             )}
-          </div>
-          <details className="space-muted">
-            <summary>Révoquer l’accès de cet agent</summary>
-            <p>
-              La révocation retire l’autorisation d’agir{" "}
-              {governance.scopeKind === "global" ? "dans tous les projets" : "dans ce projet"}. Elle
-              est définitive.
-            </p>
             <Button
-              className="control-button"
+              className="control-button control-button-danger"
               isDisabled={locked}
               onPress={() => {
-                act("RevokeSubject");
+                setConfirmRevokeOpen(true);
               }}
             >
-              Confirmer la révocation de cet agent
+              Révoquer l’accès de cet agent
             </Button>
-          </details>
+          </div>
+          <InlineConfirmDialog
+            open={confirmRevokeOpen}
+            title="Confirmer la révocation définitive ?"
+            description={`La révocation retire l’autorisation d’agir ${governance.scopeKind === "global" ? "dans tous les projets" : "dans ce projet"}. Cette action est irréversible.`}
+            confirmLabel="Confirmer la révocation de cet agent"
+            testId="agent-revoke-confirm"
+            onConfirm={() => {
+              setConfirmRevokeOpen(false);
+              act("RevokeSubject");
+            }}
+            onCancel={() => {
+              setConfirmRevokeOpen(false);
+            }}
+          />
         </>
       ) : null}
       {governance.guardPropagationState ? (
         <p className="space-muted">
           Propagation AI-Guard ·{" "}
-          {governance.guardPropagationState === "local_only"
-            ? "locale uniquement"
-            : governance.guardPropagationState}
+          {PROPAGATION_LABELS[governance.guardPropagationState] ??
+            formatEnumLabel(governance.guardPropagationState)}
         </p>
       ) : null}
     </section>

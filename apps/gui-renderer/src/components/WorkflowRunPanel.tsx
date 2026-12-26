@@ -19,6 +19,7 @@ import type { GuiCommandInput, GuiQueryInput, TransportAdapter } from "../ipc/ty
 import { type Reading, useIpcRead } from "../ipc/useIpcRead";
 import { newUuid, UUID_PATTERN } from "../ipc/uuid";
 import {
+  InlineConfirmDialog,
   RunControlFeedbackBanner,
   type RunControlFeedbackState,
   executeRunControlWithRetry,
@@ -29,7 +30,10 @@ import {
   formatEnumLabel,
   inspectRunControlReceipt,
   isValidUuid,
+  readUrlSearchParam,
+  syncUrlSearchParams,
   useProjectDirectory,
+  useUrlSearchParamSync,
 } from "../spaces/shared";
 import { GitBranch } from "lucide-react";
 import { SmartField } from "./SmartField";
@@ -546,6 +550,8 @@ function RunDetail({
     };
   }, [daemonReady, rawState, refresh, target.projectId, target.runId, transport]);
 
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+
   async function sendRunControl(op: "PauseRun" | "ResumeRun" | "CancelRun") {
     // AUD-P5-UNLEASH-015 : verrou useRef synchrone contre le double-clic same-tick.
     if (readOnlySession || !controllable || controlLockRef.current) {
@@ -731,7 +737,7 @@ function RunDetail({
         />
       ) : null}
       {detail === null ? null : (
-        <details className="workflow-run-expert">
+        <details className="ovpt-disclosure workflow-run-expert">
           <summary>Informations techniques du run</summary>
           <dl>
             <dt>Identifiant</dt>
@@ -907,16 +913,40 @@ function RunDetail({
               </Button>
             )}
             <Button
-              className="control-button"
+              className="control-button control-button-danger"
               isDisabled={readOnlySession || controlling || !controllable}
               onPress={() => {
-                void sendRunControl("CancelRun");
+                setConfirmCancelOpen(true);
               }}
             >
               Annuler l’exécution
             </Button>
           </div>
         ) : null}
+        {detail &&
+        (detail.rawState === "running" || detail.rawState === "paused") &&
+        (readOnlySession || !controllable) ? (
+          <p className="space-muted space-mt-1">
+            {readOnlySession
+              ? "Contrôles d’exécution indisponibles en session lecture seule."
+              : "Contrôles indisponibles tant que la révision courante n’est pas confirmée."}
+          </p>
+        ) : null}
+        <InlineConfirmDialog
+          open={confirmCancelOpen}
+          title="Confirmer l’annulation de l’exécution ?"
+          description="Cette action demande l’arrêt définitif de l’exécution en cours. Les étapes terminées resteront consignées."
+          confirmLabel="Confirmer l’annulation"
+          isPending={controlling}
+          testId="workflow-run-cancel-confirm"
+          onConfirm={() => {
+            setConfirmCancelOpen(false);
+            void sendRunControl("CancelRun");
+          }}
+          onCancel={() => {
+            setConfirmCancelOpen(false);
+          }}
+        />
       </div>
       <RunControlFeedbackBanner
         feedback={controlStatus}
@@ -1008,7 +1038,7 @@ function RunDetail({
             { label: "Usage", value: detail.purpose },
             { label: "Révision", value: String(detail.revision) },
             { label: "Étapes suivies", value: String(detail.liveSteps.length) },
-            { label: "Workers de replay observés", value: String(detail.replayWorkersCount) },
+            { label: "Exécuteurs de replay observés", value: String(detail.replayWorkersCount) },
           ]}
           rawData={detail.snapshot}
         />
@@ -1069,8 +1099,22 @@ function WorkflowRunList({
   refresh: () => void;
   transport: TransportAdapter;
 }) {
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [showActive, setShowActive] = useState(activeOnly);
+  const [cursor, setCursor] = useState<string | null>(() =>
+    readUrlSearchParam("runCursorProject") === projectId ? readUrlSearchParam("runCursor") : null,
+  );
+  const [showActive, setShowActive] = useState<boolean>(() => {
+    const fromUrl = readUrlSearchParam("activeOnly");
+    if (fromUrl === "1" || fromUrl === "true") return true;
+    if (fromUrl === "0" || fromUrl === "false") return false;
+    return activeOnly;
+  });
+  const [nameFilter, setNameFilter] = useState<string>(() => readUrlSearchParam("runQuery") ?? "");
+  useUrlSearchParamSync({
+    runCursor: cursor,
+    runCursorProject: cursor ? projectId : null,
+    activeOnly: showActive ? "1" : null,
+    runQuery: nameFilter.trim() || null,
+  });
   const request = useMemo<GuiQueryInput>(
     () => ({
       project_id: projectId,
@@ -1098,10 +1142,22 @@ function WorkflowRunList({
   const names = versionNames.state === "ready" ? versionNames.data : versionNames.previousData;
   const nextCursor = page?.nextCursor ?? null;
   const expired = read.state === "error" && read.code === "ResyncRequired" && cursor !== null;
+  const normalizedNameFilter = nameFilter
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLocaleLowerCase("fr");
   const rows =
-    page?.items.filter(
-      (run) => !showActive || !["succeeded", "failed", "cancelled"].includes(run.rawState),
-    ) ?? [];
+    page?.items.filter((run) => {
+      if (showActive && ["succeeded", "failed", "cancelled"].includes(run.rawState)) return false;
+      if (!normalizedNameFilter) return true;
+      const displayName = names?.get(run.version) ?? workflowLabel(run.version);
+      return `${displayName} ${run.state} ${run.id}`
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLocaleLowerCase("fr")
+        .includes(normalizedNameFilter);
+    }) ?? [];
 
   return (
     <section className="workflow-run-list" id={id} aria-label="Runs du projet">
@@ -1120,16 +1176,30 @@ function WorkflowRunList({
           )}
         </div>
       ) : null}
-      <label className="space-checkbox">
-        <input
-          type="checkbox"
-          checked={showActive}
-          onChange={(event) => {
-            setShowActive(event.target.checked);
-          }}
-        />{" "}
-        Exécutions non terminées
-      </label>
+      <div className="space-form-grid">
+        <label className="space-checkbox">
+          <input
+            type="checkbox"
+            checked={showActive}
+            onChange={(event) => {
+              setShowActive(event.target.checked);
+            }}
+          />{" "}
+          Exécutions non terminées
+        </label>
+        <label className="space-field">
+          <span>Filtrer par nom ou état</span>
+          <input
+            type="search"
+            className="control-input"
+            value={nameFilter}
+            placeholder="Nom du workflow ou état…"
+            onChange={(event) => {
+              setNameFilter(event.currentTarget.value);
+            }}
+          />
+        </label>
+      </div>
       {showActive ? <p className="space-muted">Exécutions non terminées de cette page.</p> : null}
       {page && rows.length === 0 ? (
         <EmptyState
@@ -1159,7 +1229,7 @@ function WorkflowRunList({
             <li key={run.id}>
               <div className="workflow-run-row">
                 <div className="workflow-run-row-text">
-                  <details className="workflow-run-identity">
+                  <details className="ovpt-disclosure workflow-run-identity">
                     <summary>
                       <span className="workflow-run-identity-marker" aria-hidden="true" />
                       <strong>
@@ -1247,6 +1317,7 @@ export function WorkflowRunPanel({
   const listId = `${formId}-runs`;
   const navigation = useContext(NavigationTargetContext);
   const [targetValue, setTarget] = useState<RunTarget | null>(null);
+  const [urlRunId] = useState<string | null>(() => readUrlSearchParam("run"));
   const [projectsAttempt, setProjectsAttempt] = useState(0);
   const [runsAttempt, setRunsAttempt] = useState(0);
   const [detailAttempt, setDetailAttempt] = useState(0);
@@ -1268,7 +1339,16 @@ export function WorkflowRunPanel({
         : null,
     [navigation, projectId, targetValue?.navigationNonce],
   );
-  const target = requestedTarget ?? (targetValue?.projectId === projectId ? targetValue : null);
+  const urlTarget = useMemo<RunTarget | null>(
+    () =>
+      targetValue === null && !requestedTarget && urlRunId && projectId
+        ? { projectId, runId: urlRunId, navigationNonce: navigation?.nonce }
+        : null,
+    [navigation?.nonce, projectId, requestedTarget, targetValue, urlRunId],
+  );
+  const target =
+    requestedTarget ?? (targetValue?.projectId === projectId ? targetValue : null) ?? urlTarget;
+  useUrlSearchParamSync({ run: target?.runId ?? null });
   const refreshRuns = useCallback(() => {
     setRunsAttempt((attempt) => attempt + 1);
   }, []);
@@ -1329,6 +1409,7 @@ export function WorkflowRunPanel({
           options={projects.map((p) => ({ value: p.id, label: p.name, keywords: [p.id] }))}
           value={projectId}
           onValueChange={(id) => {
+            syncUrlSearchParams({ run: null, runCursor: null, runCursorProject: null });
             setSelectedProjectId(id);
             setTarget(null);
           }}
@@ -1347,7 +1428,7 @@ export function WorkflowRunPanel({
                 setTarget({ projectId, runId: createdRunId, navigationNonce: navigation?.nonce });
               }}
             />
-            <details key={`${projectId}-lookup`} className="workflow-run-expert">
+            <details key={`${projectId}-lookup`} className="ovpt-disclosure workflow-run-expert">
               <summary>Ouvrir par identifiant</summary>
               <form className="workflow-run-form" onSubmit={submit}>
                 <label className="workflow-run-field" htmlFor={`${formId}-run`}>

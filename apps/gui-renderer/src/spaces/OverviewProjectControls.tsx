@@ -12,8 +12,10 @@ import { NavigationTargetContext } from "../ipc/navigationTarget";
 import {
   CommandFeedbackBox,
   formatEnumLabel,
+  readUrlSearchParam,
   type useProjectDirectory,
   useSpaceCommand,
+  useUrlSearchParamSync,
 } from "./shared";
 
 export type OverviewFocusRequest = { readonly target: "create_project"; readonly nonce: number };
@@ -52,8 +54,16 @@ export function OverviewProjectControls({
   const [projectName, setProjectName] = useState("");
   const creationEdits = useRef({ project: 0, goal: 0 });
   const [goalTitle, setGoalTitle] = useState("");
-  const [showInlineRevise, setShowInlineRevise] = useState(false);
-  const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null);
+  const [showInlineRevise, setShowInlineRevise] = useState(
+    () => readUrlSearchParam("revise") === "1",
+  );
+  const [selectedGoalId, setSelectedGoalId] = useState<string | null>(() =>
+    readUrlSearchParam("goal"),
+  );
+  useUrlSearchParamSync({
+    revise: showInlineRevise ? "1" : null,
+    goal: selectedGoalId,
+  });
   const [editProjectName, setEditProjectName] = useState("");
   const [editProjectDesc, setEditProjectDesc] = useState("");
   const [editProjectWeight, setEditProjectWeight] = useState(1);
@@ -88,6 +98,15 @@ export function OverviewProjectControls({
     definitionRef: string;
     completionPolicy: string;
   } | null>(null);
+  const submittedProjectDirtyRef = useRef<{
+    name: false | symbol;
+    description: false | symbol;
+    weight: false | symbol;
+  }>({ name: false, description: false, weight: false });
+  const submittedGoalDirtyRef = useRef<{
+    definitionRef: false | symbol;
+    completionPolicy: false | symbol;
+  }>({ definitionRef: false, completionPolicy: false });
 
   useEffect(() => {
     if (focusRequest?.target === "create_project") setCreateOpened(true);
@@ -143,20 +162,21 @@ export function OverviewProjectControls({
     (operation) => {
       if (operation === "ReviseProject") {
         setConflictTarget(null);
+        const submitted = submittedProjectDirtyRef.current;
         setDirtyProjectFields((current) => ({
-          name: current.name === dirtyProjectFields.name ? false : current.name,
-          description:
-            current.description === dirtyProjectFields.description ? false : current.description,
-          weight: current.weight === dirtyProjectFields.weight ? false : current.weight,
+          name: current.name === submitted.name ? false : current.name,
+          description: current.description === submitted.description ? false : current.description,
+          weight: current.weight === submitted.weight ? false : current.weight,
         }));
         setRemoteProjectNotice(null);
       } else if (operation === "ReviseGoal") {
         setConflictTarget(null);
+        const submitted = submittedGoalDirtyRef.current;
         setDirtyGoalFields((current) => ({
           definitionRef:
-            current.definitionRef === dirtyGoalFields.definitionRef ? false : current.definitionRef,
+            current.definitionRef === submitted.definitionRef ? false : current.definitionRef,
           completionPolicy:
-            current.completionPolicy === dirtyGoalFields.completionPolicy
+            current.completionPolicy === submitted.completionPolicy
               ? false
               : current.completionPolicy,
         }));
@@ -646,6 +666,7 @@ export function OverviewProjectControls({
                   }
                   onPress={() => {
                     if (readOnlySession || cmd.state.kind === "submitting") return;
+                    submittedProjectDirtyRef.current = { ...dirtyProjectFields };
                     void cmd.submit("ReviseProject", {
                       projectId: selectedProject.id,
                       aggregateId: selectedProject.id,
@@ -729,7 +750,7 @@ export function OverviewProjectControls({
                       setConflictTarget((previous) => (previous === "goal" ? null : previous));
                     }}
                   />
-                  <details className="space-muted">
+                  <details className="ovpt-disclosure space-muted">
                     <summary>Référence technique du mandat</summary>
                     <label className="space-field">
                       <span>Référence définition / mandat</span>
@@ -757,8 +778,8 @@ export function OverviewProjectControls({
                       }}
                     >
                       <option value="human">Validation humaine</option>
-                      <option value="mechanical">Clôture mécanique</option>
-                      <option value="owner_agent">Agent propriétaire</option>
+                      <option value="mechanical">Clôture automatique</option>
+                      <option value="owner_agent">Agent responsable</option>
                     </select>
                   </label>
                   <label className="space-field">
@@ -787,6 +808,7 @@ export function OverviewProjectControls({
                     }
                     onPress={() => {
                       if (readOnlySession || cmd.state.kind === "submitting") return;
+                      submittedGoalDirtyRef.current = { ...dirtyGoalFields };
                       const defTrim = editGoalDefRef.trim();
                       const reasonTrim = editGoalReason.trim() || "Révision de l’objectif";
                       void cmd.submit("ReviseGoal", {
@@ -803,6 +825,13 @@ export function OverviewProjectControls({
                   >
                     Enregistrer l’objectif
                   </Button>
+                  {readOnlySession || (!editGoalReason.trim() && !editGoalDefRef.trim()) ? (
+                    <span className="space-muted">
+                      {readOnlySession
+                        ? "Modification désactivée en session lecture seule."
+                        : "Renseignez un motif de révision pour enregistrer l’objectif."}
+                    </span>
+                  ) : null}
                   {conflictTarget === "goal" ? (
                     <>
                       <Button

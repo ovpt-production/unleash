@@ -62,7 +62,7 @@ const examples = [
   ["tier-1-debutant", 2, "Collecte FinOps / dépôt"],
   ["tier-2-pro", 4, "Contrôle outillé + revue"],
   ["tier-3-avance", 7, "2 branches parallèles simultanées"],
-  ["tier-4-enfer-26", 26, "Boucle for_each lots + choice + checkpoint humain"],
+  ["tier-4-audit-26", 26, "Traitement par lots + branchement conditionnel + validation humaine"],
   ["report-synthesis", 0, "Structurer le rapport"],
 ] as const;
 it.each(examples)(

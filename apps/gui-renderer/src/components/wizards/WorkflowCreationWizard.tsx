@@ -8,18 +8,23 @@ import {
   CheckCircle2,
   Code2,
   FileText,
-  Flame,
   GitBranch,
   Layers,
   Repeat,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   X,
 } from "lucide-react";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import type { TransportAdapter } from "../../ipc/types";
 import { newUuid } from "../../ipc/uuid";
-import { extractErrorDetails, useProjectDirectory } from "../../spaces/shared";
+import {
+  extractErrorDetails,
+  readUrlSearchParam,
+  useProjectDirectory,
+  useUrlSearchParamSync,
+} from "../../spaces/shared";
 import { AiLogicAssistButton } from "../ui/AiLogicAssistModal";
 import { FilterableSelect } from "../ui/FilterableSelect";
 import { parseWorkflowSource } from "../workflows/workflowGraphModel";
@@ -47,7 +52,7 @@ export type WorkflowTemplateSpec = {
 
 const TIER_TEMPLATES: readonly WorkflowTemplateSpec[] = WORKFLOW_TIER_PRESETS.map((tier) => ({
   id: tier.id,
-  title: `${tier.tierLabel} · ${tier.title}`,
+  title: tier.tierNumber === 4 ? tier.title : `${tier.tierLabel} · ${tier.title}`,
   summary: tier.summary,
   defaultPolicy: tier.defaultPolicy,
   badge: tier.badge,
@@ -192,9 +197,12 @@ export function WorkflowCreationWizard({
       pendingDraft.current = null;
     };
   }, [isOpen]);
-  const [step, setStep] = useState<1 | 2>(1);
-  const [selectedTemplateId, setSelectedTemplateId] =
-    useState<WorkflowTemplateSpec["id"]>("code-review");
+  const [step, setStep] = useState<1 | 2>(() => (readUrlSearchParam("wizardStep") === "2" ? 2 : 1));
+  const [selectedTemplateId, setSelectedTemplateId] = useState<WorkflowTemplateSpec["id"]>(() => {
+    const fromUrl = readUrlSearchParam("wizardTemplate");
+    const matched = WORKFLOW_TEMPLATES.find((item) => item.id === fromUrl);
+    return matched ? matched.id : "code-review";
+  });
   const template =
     WORKFLOW_TEMPLATES.find((t) => t.id === selectedTemplateId) ?? WORKFLOW_TEMPLATES[0];
   const [name, setName] = useState<string>(template.title);
@@ -224,6 +232,16 @@ export function WorkflowCreationWizard({
       setSaving(false);
     }
   }
+
+  // UX-30 / UNLEASH-UX-59 : conserver l'étape et le modèle choisis dans l'URL tant que l'assistant est ouvert.
+  useUrlSearchParamSync(
+    isOpen
+      ? {
+          wizardTemplate: selectedTemplateId === "code-review" ? null : selectedTemplateId,
+          wizardStep: step === 2 ? "2" : null,
+        }
+      : { wizardTemplate: null, wizardStep: null },
+  );
 
   const projectsDir = useProjectDirectory(transport, initialProjectId, 0, isOpen);
   const activeProjectId = chosenProjectId ?? projectsDir.selectedProjectId;
@@ -331,8 +349,8 @@ export function WorkflowCreationWizard({
         return <GitBranch size={18} strokeWidth={1.85} aria-hidden="true" />;
       case "tier-3-avance":
         return <Layers size={18} strokeWidth={1.85} aria-hidden="true" />;
-      case "tier-4-enfer-26":
-        return <Flame size={18} strokeWidth={1.85} aria-hidden="true" />;
+      case "tier-4-audit-26":
+        return <ShieldCheck size={18} strokeWidth={1.85} aria-hidden="true" />;
     }
   }
 
@@ -463,9 +481,13 @@ export function WorkflowCreationWizard({
                 <div className="space-form-grid">
                   <FilterableSelect
                     label="Politique IA"
-                    value={policy === "local_only" ? "forbidden" : policy}
+                    value={policy}
                     onChange={(next) => {
-                      if (next === "forbidden" || next === "allowed_bounded") {
+                      if (
+                        next === "forbidden" ||
+                        next === "local_only" ||
+                        next === "allowed_bounded"
+                      ) {
                         setPolicy(next);
                         setCustomSource(null);
                       }
@@ -476,6 +498,13 @@ export function WorkflowCreationWizard({
                         label: "Aucun appel IA (déterministe)",
                         description: "Reproductible à 100 %, zéro coût modèle",
                         badge: "Souverain",
+                        badgeTone: "local",
+                      },
+                      {
+                        value: "local_only",
+                        label: "Modèles locaux / souverains uniquement",
+                        description: "Interdit tout repli vers un modèle externe hors périmètre",
+                        badge: "Local",
                         badgeTone: "local",
                       },
                       {

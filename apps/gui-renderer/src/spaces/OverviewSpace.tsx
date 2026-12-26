@@ -32,8 +32,13 @@ import {
   decodeOverviewRecovery,
   type DaemonStatusSummary,
 } from "./OverviewSignals";
-import { SPACE_DEFINITIONS } from "./registry";
-import { ParityOperationDrawer, useProjectDirectory } from "./shared";
+import {
+  ParityOperationDrawer,
+  isConfinedEnterpriseSession,
+  readUrlSearchParam,
+  useProjectDirectory,
+  useUrlSearchParamSync,
+} from "./shared";
 import "./orchestrationSpaces.css";
 
 export { decodeDaemonStatusSummary } from "./OverviewSignals";
@@ -80,7 +85,10 @@ export function OverviewSpace({
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const [attempt, setAttempt] = useState(0);
   const [loadedExplicitly, setLoadedExplicitly] = useState(false);
-  const [showGuidedSetup, setShowGuidedSetup] = useState(false);
+  const [showGuidedSetup, setShowGuidedSetup] = useState(
+    () => readUrlSearchParam("guidedSetup") === "1",
+  );
+  useUrlSearchParamSync({ guidedSetup: showGuidedSetup ? "1" : null });
   const [resumeDraftTarget, setResumeDraftTarget] = useState<GuidedResumeTarget | null>(null);
   const [internalFocusReq, setInternalFocusReq] = useState<OverviewFocusRequest | null>(null);
   const guidedHeadingRef = useRef<HTMLHeadingElement | null>(null);
@@ -196,11 +204,23 @@ export function OverviewSpace({
   const [observedQualifiedRefs, setObservedQualifiedRefs] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const enterpriseManaged =
+    isConfinedEnterpriseSession(runtime) ||
+    Boolean(runtime.persistentWorkspace?.c14_relay_configured) ||
+    runtime.hasAifmConfigured ||
+    !runtime.allowLocalApiKeys;
+  const hasEnterpriseModelReady =
+    enterpriseManaged &&
+    (Boolean(runtime.persistentWorkspace?.c14_relay_configured) ||
+      Boolean(runtime.persistentWorkspace?.model_profile_id) ||
+      runtime.hasAifmConfigured ||
+      !runtime.allowLocalApiKeys);
   const hasDirectlyQualifiedModel =
-    profilesData !== null &&
-    profilesData.some(
-      (profile) => profile.qualification === "qualified" || profile.qualification === "ready",
-    );
+    hasEnterpriseModelReady ||
+    (profilesData !== null &&
+      profilesData.some(
+        (profile) => profile.qualification === "qualified" || profile.qualification === "ready",
+      ));
   const pendingProbeSignature = useMemo(
     () =>
       scopedProfiles && !hasDirectlyQualifiedModel
@@ -275,9 +295,19 @@ export function OverviewSpace({
       effectiveObservedRefs.has(profile.reference),
     [effectiveObservedRefs],
   );
-  const hasQualifiedModel = profilesData !== null && profilesData.some(isOverviewProfileQualified);
-  const modelsKnownUnconfigured = profilesData !== null && !hasQualifiedModel;
+  const hasQualifiedModel =
+    hasEnterpriseModelReady ||
+    (profilesData !== null && profilesData.some(isOverviewProfileQualified));
+  const modelsKnownUnconfigured =
+    !hasEnterpriseModelReady && profilesData !== null && !hasQualifiedModel;
   const showQuickstart = isLoaded && (projectsKnownEmpty || modelsKnownUnconfigured);
+  const hasFirstActionDone = Boolean(
+    displayedOverview &&
+    (displayedOverview.activeRunsCount > 0 ||
+      displayedOverview.activeMissionsCount > 0 ||
+      displayedOverview.activeGoalsCount > 0 ||
+      displayedOverview.guidedSetupDrafts.length > 0),
+  );
   const effectiveFocusRequest =
     internalFocusReq && (!focusRequest || internalFocusReq.nonce >= focusRequest.nonce)
       ? internalFocusReq
@@ -355,23 +385,29 @@ export function OverviewSpace({
                   <strong>Modèle IA</strong>
                 </div>
                 <p>
-                  {hasQualifiedModel
-                    ? "Un modèle qualifié est prêt."
-                    : "Ajoutez et qualifiez un modèle local ou cloud."}
+                  {hasEnterpriseModelReady
+                    ? "Modèle entreprise actif via le relais IA gouverné (Astra 6.3 / AI-Guard)."
+                    : hasQualifiedModel
+                      ? "Un modèle prêt à l’emploi est disponible."
+                      : "Ajoutez un modèle local ou cloud pour démarrer."}
                 </p>
               </div>
-              <Button
-                className="control-button"
-                onPress={() => {
-                  if (onConfigureModel) {
-                    onConfigureModel();
-                  } else {
-                    onNavigateSpace("settings");
-                  }
-                }}
-              >
-                Configurer un modèle IA
-              </Button>
+              {enterpriseManaged ? (
+                <span className="badge badge-success">Gouverné par l’entreprise</span>
+              ) : (
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    if (onConfigureModel) {
+                      onConfigureModel();
+                    } else {
+                      onNavigateSpace("settings");
+                    }
+                  }}
+                >
+                  Configurer un modèle IA
+                </Button>
+              )}
             </li>
             <li className="overview-quickstart-step" data-done={hasProjects}>
               <div>
@@ -399,11 +435,11 @@ export function OverviewSpace({
                 Créer un projet
               </Button>
             </li>
-            <li className="overview-quickstart-step" data-done={false}>
+            <li className="overview-quickstart-step" data-done={hasFirstActionDone}>
               <div>
                 <div className="overview-quickstart-step-head">
                   <span className="overview-quickstart-index" aria-hidden="true">
-                    3
+                    {hasFirstActionDone ? <Icon name="check" /> : "3"}
                   </span>
                   <strong>Première action</strong>
                 </div>
@@ -695,22 +731,6 @@ export function OverviewSpace({
         overview={displayedOverview}
         refresh={refresh}
       />
-      <details className="orchestration-disclosure">
-        <summary>Raccourcis des espaces</summary>
-        <div className="space-shortcuts space-mt-2">
-          {SPACE_DEFINITIONS.filter((space) => space.id !== "overview").map((space) => (
-            <Button
-              key={space.id}
-              className="control-button"
-              onPress={() => {
-                onNavigateSpace(space.id);
-              }}
-            >
-              {space.label} · {space.shortcut}
-            </Button>
-          ))}
-        </div>
-      </details>
       <ParityOperationDrawer spaceId="overview" transport={transport} projectId={projectId} />
     </section>
   );

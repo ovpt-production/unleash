@@ -350,6 +350,11 @@
   align-items: center;
 }
 
+.wf-file-upload-label:focus-within {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
+}
+
 .wf-step-explorer {
   display: grid;
   gap: 0.75rem;
@@ -385,6 +390,7 @@
 }
 
 .wf-filter-chip {
+  min-block-size: 28px;
   padding: 0.35rem 0.65rem;
   border-radius: var(--radius-control);
   border: 1px solid var(--color-border);
@@ -513,6 +519,7 @@
 .wf-step-action-btn {
   display: inline-flex;
   align-items: center;
+  min-block-size: 28px;
   gap: 0.25rem;
   padding: 0.28rem 0.55rem;
   font-size: 0.78rem;

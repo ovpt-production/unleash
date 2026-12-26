@@ -511,10 +511,10 @@
   z-index: 60;
   inline-size: min(25rem, calc(100vw - 32px));
   max-block-size: min(440px, 68dvh);
-  overflow: auto;
+  overflow: visible;
   border: 1px solid var(--color-control-border);
   border-radius: var(--radius-panel);
-  background: var(--color-surface);
+  background: var(--ovpt-popover);
   color: var(--color-text-primary);
   box-shadow: var(--shadow-overlay);
   font-family: var(--font-sans);

@@ -198,8 +198,8 @@ function WorkflowExportGraph({
         <>
           <p>
             {readOnlySession
-              ? "La source de la révision validée est indisponible. L’export local est désactivé en session lecture seule."
-              : "La source de la révision validée est indisponible. Le daemon peut enregistrer un export local expurgé de cette version pour en afficher les étapes."}
+              ? "La source de la révision validée est indisponible. L’export est désactivé en session lecture seule."
+              : "La source de la révision validée est indisponible. Le service peut enregistrer un export expurgé de cette version pour en afficher les étapes."}
           </p>
           <div className="space-actions">
             <Button
@@ -275,6 +275,7 @@ export function PublishedWorkflowGraph({
   digest?: string;
   title?: string;
 }) {
+  const [retryAttempt, setRetryAttempt] = useState(0);
   const versionRequest = useMemo<GuiQueryInput>(
     () => ({
       project_id: projectId,
@@ -282,7 +283,13 @@ export function PublishedWorkflowGraph({
     }),
     [projectId, versionId],
   );
-  const versionRead = useIpcRead(transport, "GetWorkflowVersion", versionRequest, asRecord);
+  const versionRead = useIpcRead(
+    transport,
+    "GetWorkflowVersion",
+    versionRequest,
+    asRecord,
+    retryAttempt,
+  );
   const version = versionRead.state === "ready" ? versionRead.data : null;
   const versionDigest =
     version && version.workflow_version_id === versionId
@@ -301,7 +308,13 @@ export function PublishedWorkflowGraph({
         : null,
     [projectId, reportId],
   );
-  const reportRead = useIpcRead(transport, "GetWorkflowValidation", reportRequest, asRecord);
+  const reportRead = useIpcRead(
+    transport,
+    "GetWorkflowValidation",
+    reportRequest,
+    asRecord,
+    retryAttempt,
+  );
   const report = reportRead.state === "ready" ? reportRead.data : null;
   const reportMatches =
     report !== null &&
@@ -323,7 +336,7 @@ export function PublishedWorkflowGraph({
         : null,
     [draftId, projectId, revision, textHash],
   );
-  const draftRead = useIpcRead(transport, "GetWorkflowDraft", draftRequest, asRecord);
+  const draftRead = useIpcRead(transport, "GetWorkflowDraft", draftRequest, asRecord, retryAttempt);
   const draft = draftRead.state === "ready" ? draftRead.data : null;
   const draftMatches =
     draft &&
@@ -389,6 +402,40 @@ export function PublishedWorkflowGraph({
         actionsForNode={actionsForNode}
         onPlannedStepCount={onPlannedStepCount}
       />
+    );
+  }
+  const readError =
+    versionRead.state === "error"
+      ? versionRead
+      : reportId !== null && reportRead.state === "error"
+        ? reportRead
+        : draftRequest !== null && draftRead.state === "error"
+          ? draftRead
+          : null;
+  if (readError) {
+    return (
+      <>
+        <ObservedGraph
+          title={title}
+          {...(runSnapshot ? { runSnapshot } : {})}
+          actionsForNode={actionsForNode}
+        />
+        <div className="space-error-box space-actions" role={runSnapshot ? "status" : "alert"}>
+          <span>
+            La source de la révision validée est indisponible pour cette version (
+            {readError.message}
+            ).
+          </span>
+          <Button
+            className="control-button"
+            onPress={() => {
+              setRetryAttempt((n) => n + 1);
+            }}
+          >
+            Réessayer
+          </Button>
+        </div>
+      </>
     );
   }
   return (

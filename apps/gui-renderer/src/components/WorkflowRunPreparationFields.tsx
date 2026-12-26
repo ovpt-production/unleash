@@ -635,6 +635,7 @@ export function WorkflowRunPreparationFields({
           </label>
           {workflow ? (
             <details
+              className="ovpt-disclosure"
               onToggle={(event) => {
                 setShowGraph(event.currentTarget.open);
               }}
@@ -653,6 +654,7 @@ export function WorkflowRunPreparationFields({
           {mission && scope ? (
             <details
               key={mission.value}
+              className="ovpt-disclosure"
               onToggle={(event) => {
                 setChoosePredecessor(event.currentTarget.open);
               }}
@@ -685,6 +687,7 @@ export function WorkflowRunPreparationFields({
           ) : null}
           {!automationSource ? (
             <details
+              className="ovpt-disclosure"
               data-testid="workflow-run-inputs-disclosure"
               open={showInputs}
               onToggle={(event) => {
@@ -708,6 +711,20 @@ export function WorkflowRunPreparationFields({
               </label>
               {inputsError ? <p role="alert">{inputsError}</p> : null}
             </details>
+          ) : null}
+          {inputsError && !showInputs ? (
+            <p className="space-error-box" role="alert">
+              {inputsError}
+            </p>
+          ) : null}
+          {!ready || !catalogsReady || !reason.trim() ? (
+            <p className="space-muted">
+              {!catalogsReady
+                ? "Chargement des workflows et missions requis avant préparation."
+                : !ready
+                  ? "Sélectionnez une version publiée et une mission dotée d’un périmètre."
+                  : "Renseignez le motif de sélection pour activer la préparation."}
+            </p>
           ) : null}
           <div className="space-actions">
             <Button
