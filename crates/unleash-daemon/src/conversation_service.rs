@@ -126,6 +126,8 @@ pub(crate) fn start_for_receipt(
                                 | "conversation_auth_unsupported"
                                 | "conversation_guard_unavailable"
                                 | "conversation_human_approval_required"
+                                | "conversation_context_bounds"
+                                | "context_limit_exceeded"
                         ) =>
                     {
                         message.clone()
@@ -980,3 +982,6 @@ impl ConversationObservationPort for Sink {
 
 #[cfg(test)]
 mod cldb_390_tests;
+#[cfg(test)]
+#[path = "cldb_443_tests.rs"]
+mod cldb_443_tests;

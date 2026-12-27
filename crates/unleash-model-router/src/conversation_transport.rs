@@ -98,7 +98,6 @@ impl ConversationHistory {
             .try_fold(0usize, |n, m| n.checked_add(m.content.len()))
             .ok_or(TransportError::InvalidRequest)?;
         if messages.is_empty()
-            || messages.len() > 64
             || bytes > MAX_CONVERSATION_BYTES
             || messages.iter().enumerate().any(|(i, m)| {
                 m.content.trim().is_empty()
