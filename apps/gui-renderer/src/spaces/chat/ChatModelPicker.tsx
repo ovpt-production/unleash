@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Button,
   Dialog,
@@ -88,6 +88,7 @@ function normalizeSearchText(value: string): string {
 }
 
 const consumedOpenModelRequests = new WeakMap<TransportAdapter, number>();
+const consumedOpenOptionsRequests = new WeakMap<TransportAdapter, number>();
 
 function consumeModelOpenRequest(
   transport: TransportAdapter,
@@ -100,31 +101,125 @@ function consumeModelOpenRequest(
   return true;
 }
 
+function consumeOptionsOpenRequest(
+  transport: TransportAdapter,
+  openOptionsRequest: number | undefined,
+): boolean {
+  if (openOptionsRequest === undefined || openOptionsRequest <= 0) return false;
+  const previous = consumedOpenOptionsRequests.get(transport) ?? 0;
+  if (openOptionsRequest <= previous) return false;
+  consumedOpenOptionsRequests.set(transport, openOptionsRequest);
+  return true;
+}
+
+export type ChatModelPickerStatus =
+  | { readonly kind: "loading" }
+  | { readonly kind: "ready" }
+  | { readonly kind: "empty"; readonly reason: string }
+  | { readonly kind: "error"; readonly reason: string }
+  | { readonly kind: "needs_choice"; readonly reason: string };
+
 const MAX_PROBE_POLLS = 20;
 const PROBE_POLL_INTERVAL_MS = 1000;
+const MAX_ENTERPRISE_PROFILE_PAGES = 50;
+
+function isProfileUsable(profile: { readonly subjectStatus: "revoked" | "suspended" | null }) {
+  return profile.subjectStatus !== "revoked" && profile.subjectStatus !== "suspended";
+}
+
+function findExactProfileForModel(
+  profiles: readonly ProviderProfileRow[],
+  modelId: string,
+): ProviderProfileRow | null {
+  return (
+    profiles.find((profile) => profile.model === modelId) ??
+    profiles.find((profile) => profile.id === modelId) ??
+    null
+  );
+}
+
+async function fetchAllProfilesForScope(
+  transport: TransportAdapter,
+  scopeProjectId: string | null,
+  signal: AbortSignal,
+  onPageLoaded?: () => void,
+): Promise<ProviderProfileRow[]> {
+  const collected: ProviderProfileRow[] = [];
+  const seenCursors = new Set<string>();
+  const isAborted = (): boolean => signal.aborted;
+  let cursor: string | null = null;
+  for (let page = 0; page < MAX_ENTERPRISE_PROFILE_PAGES; page++) {
+    if (isAborted()) return collected;
+    const { result } = await transport.executeQuery("ListProviderProfiles", {
+      project_id: scopeProjectId,
+      payload: { limit: 50, after_profile_id: cursor },
+    });
+    if (isAborted()) return collected;
+    const parsed = profilePage(result);
+    collected.push(...parsed.profiles);
+    onPageLoaded?.();
+    if (parsed.next === null || seenCursors.has(parsed.next)) {
+      break;
+    }
+    seenCursors.add(parsed.next);
+    cursor = parsed.next;
+  }
+  return collected;
+}
+
+function profileDetailWithModel(value: unknown) {
+  const detail = profileDetail(value);
+  const raw = record(value);
+  const rawModel =
+    typeof raw.model === "string" && raw.model.trim() !== "" ? raw.model.trim() : null;
+  return { ...detail, model: rawModel };
+}
 
 function EnterpriseChatModelPicker({
   transport,
   projectId,
   writeLocked,
   onSelection,
+  onStatusChange,
+  conversationProfile,
   openRequest,
 }: {
   transport: TransportAdapter;
   projectId: string | null;
   writeLocked: boolean;
   onSelection: (request: AssistantRequest | null) => void;
+  onStatusChange?: (status: ChatModelPickerStatus) => void;
+  conversationProfile?: AssistantTurn;
   openRequest?: number;
 }) {
-  const runtime = useRuntimeContext();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [catalog, setCatalog] = useState<DynamicModelCatalogResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [chosenId, setChosenId] = useState<string | null>(null);
+  const [manualChoice, setManualChoice] = useState<{
+    readonly id: string;
+    readonly displayName: string;
+    readonly lost: boolean;
+  } | null>(null);
+  const [profilesState, setProfilesState] = useState<{
+    readonly status: "loading" | "ready" | "error";
+    readonly profiles: readonly ProviderProfileRow[];
+    readonly suspendedCount: number;
+    readonly pagesLoaded: number;
+    readonly errorMessage: string | null;
+  }>({
+    status: "loading",
+    profiles: [],
+    suspendedCount: 0,
+    pagesLoaded: 0,
+    errorMessage: null,
+  });
   const requestSeqRef = useRef(0);
+  const modelsAbortRef = useRef<AbortController | null>(null);
+  const profilesSeqRef = useRef(0);
+  const profilesAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (consumeModelOpenRequest(transport, openRequest)) {
@@ -132,53 +227,76 @@ function EnterpriseChatModelPicker({
     }
   }, [openRequest, transport]);
 
-  const userProfilesReq = useMemo<GuiQueryInput>(
-    () => ({ project_id: null, payload: { limit: 50, after_profile_id: null } }),
-    [],
-  );
-  const projectProfilesReq = useMemo<GuiQueryInput | null>(
-    () =>
-      projectId === null
-        ? null
-        : { project_id: projectId, payload: { limit: 50, after_profile_id: null } },
-    [projectId],
-  );
-  const personalProfilesRead = useIpcRead(
-    transport,
-    "ListProviderProfiles",
-    userProfilesReq,
-    profilePage,
-    0,
-  );
-  const projectProfilesRead = useIpcRead(
-    transport,
-    "ListProviderProfiles",
-    projectProfilesReq,
-    profilePage,
-    0,
-  );
-  const daemonProfiles = useMemo<readonly ProviderProfileRow[]>(() => {
-    const projectRows =
-      projectProfilesRead.state === "ready"
-        ? projectProfilesRead.data.profiles.filter((p) => p.subjectStatus !== "revoked")
-        : [];
-    const personalRows =
-      personalProfilesRead.state === "ready"
-        ? personalProfilesRead.data.profiles.filter((p) => p.subjectStatus !== "revoked")
-        : [];
-    return [...projectRows, ...personalRows];
-  }, [personalProfilesRead, projectProfilesRead]);
+  const loadProfiles = useCallback(() => {
+    profilesAbortRef.current?.abort();
+    const controller = new AbortController();
+    profilesAbortRef.current = controller;
+    const seq = profilesSeqRef.current + 1;
+    profilesSeqRef.current = seq;
+    setProfilesState((prev) => ({
+      ...prev,
+      status: "loading",
+      pagesLoaded: 0,
+      errorMessage: null,
+    }));
+    const onPageLoaded = () => {
+      if (profilesSeqRef.current !== seq || controller.signal.aborted) return;
+      setProfilesState((prev) => ({ ...prev, pagesLoaded: prev.pagesLoaded + 1 }));
+    };
+    const scopes: readonly (string | null)[] = projectId === null ? [null] : [projectId, null];
+    void Promise.all(
+      scopes.map((scope) =>
+        fetchAllProfilesForScope(transport, scope, controller.signal, onPageLoaded),
+      ),
+    )
+      .then((pages) => {
+        if (profilesSeqRef.current !== seq || controller.signal.aborted) return;
+        const allRows = pages.flat();
+        const suspendedCount = allRows.filter((p) => p.subjectStatus === "suspended").length;
+        const seenIds = new Set<string>();
+        const usable: ProviderProfileRow[] = [];
+        for (const row of allRows) {
+          if (!isProfileUsable(row)) continue;
+          const dedupKey = `${row.id}:${String(row.version)}`;
+          if (seenIds.has(dedupKey)) continue;
+          seenIds.add(dedupKey);
+          usable.push(row);
+        }
+        setProfilesState({
+          status: "ready",
+          profiles: usable,
+          suspendedCount,
+          pagesLoaded: pages.length,
+          errorMessage: null,
+        });
+      })
+      .catch((err: unknown) => {
+        if (profilesSeqRef.current !== seq || controller.signal.aborted) return;
+        setProfilesState({
+          status: "error",
+          profiles: [],
+          suspendedCount: 0,
+          pagesLoaded: 0,
+          errorMessage:
+            err instanceof Error
+              ? err.message
+              : "Impossible de lire les profils associés aux modèles entreprise.",
+        });
+      });
+  }, [projectId, transport]);
 
   const loadModels = useCallback((forceRefresh: boolean) => {
+    modelsAbortRef.current?.abort();
+    const controller = new AbortController();
+    modelsAbortRef.current = controller;
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
     if (forceRefresh) setRefreshing(true);
     else setLoading(true);
     setErrorMessage(null);
-    const controller = new AbortController();
     void fetchDynamicModels({ refresh: forceRefresh, signal: controller.signal })
       .then((data) => {
-        if (requestSeqRef.current !== seq) return;
+        if (requestSeqRef.current !== seq || controller.signal.aborted) return;
         setCatalog(data);
         setLoading(false);
         setRefreshing(false);
@@ -191,62 +309,153 @@ function EnterpriseChatModelPicker({
         setLoading(false);
         setRefreshing(false);
       });
-    return () => {
-      controller.abort();
-    };
   }, []);
 
   useEffect(() => {
-    return loadModels(false);
+    loadModels(false);
+    return () => {
+      requestSeqRef.current += 1;
+      modelsAbortRef.current?.abort();
+    };
   }, [loadModels]);
+
+  useEffect(() => {
+    loadProfiles();
+    return () => {
+      profilesSeqRef.current += 1;
+      profilesAbortRef.current?.abort();
+    };
+  }, [loadProfiles]);
 
   const activeModels = useMemo<readonly DynamicModelEntry[]>(() => {
     const all = catalog?.models ?? [];
-    const nonDeprecated = all.filter(
-      (item) => item.status !== "deprecated" && item.status !== "disabled",
-    );
-    return nonDeprecated.length > 0 ? nonDeprecated : all;
+    return all.filter((item) => item.status !== "deprecated" && item.status !== "disabled");
   }, [catalog]);
 
-  const selectedModel = useMemo<DynamicModelEntry | null>(() => {
-    if (activeModels.length === 0) {
-      return null;
+  const displayNameCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of activeModels) {
+      counts.set(entry.display_name, (counts.get(entry.display_name) ?? 0) + 1);
     }
-    if (chosenId !== null) {
-      const explicit = activeModels.find((m) => m.id === chosenId);
-      if (explicit) return explicit;
-    }
-    if (catalog?.default_model_id) {
-      const byDefaultId = activeModels.find((m) => m.id === catalog.default_model_id);
-      if (byDefaultId) return byDefaultId;
-    }
-    const flaggedDefault = activeModels.find((m) => m.is_default);
-    return flaggedDefault ?? activeModels[0] ?? null;
-  }, [activeModels, catalog?.default_model_id, chosenId]);
+    return counts;
+  }, [activeModels]);
 
-  const matchedDaemonProfile = useMemo<ProviderProfileRow | null>(() => {
-    if (!selectedModel) return null;
-    const exactMatch = daemonProfiles.find(
-      (profile) => profile.model.toLowerCase() === selectedModel.id.toLowerCase(),
-    );
-    if (exactMatch) return exactMatch;
-    const workspaceProfileId = runtime.persistentWorkspace?.model_profile_id;
-    if (workspaceProfileId) {
-      const byWorkspaceId = daemonProfiles.find((profile) => profile.id === workspaceProfileId);
-      if (byWorkspaceId) return byWorkspaceId;
+  const visibleModelName = useCallback(
+    (entry: DynamicModelEntry): string =>
+      (displayNameCounts.get(entry.display_name) ?? 0) > 1
+        ? `${entry.display_name} (${entry.id})`
+        : entry.display_name,
+    [displayNameCounts],
+  );
+
+  const daemonProfiles = profilesState.profiles;
+  const profilesReady = profilesState.status === "ready";
+  const requireExplicitDaemonProfile = profilesReady && daemonProfiles.length > 0;
+
+  const profileByModelId = useMemo(() => {
+    const map = new Map<string, ProviderProfileRow>();
+    if (!profilesReady || daemonProfiles.length === 0) return map;
+    for (const entry of activeModels) {
+      const match = findExactProfileForModel(daemonProfiles, entry.id);
+      if (match) {
+        map.set(entry.id, match);
+      }
     }
-    const relayProfile = daemonProfiles.find((profile) => profile.provider === "aifm_relay");
-    if (relayProfile) return relayProfile;
-    return daemonProfiles[0] ?? null;
-  }, [daemonProfiles, runtime.persistentWorkspace?.model_profile_id, selectedModel]);
+    return map;
+  }, [activeModels, daemonProfiles, profilesReady]);
+
+  const selectableModels = useMemo<readonly DynamicModelEntry[]>(() => {
+    if (!profilesReady) return [];
+    if (!requireExplicitDaemonProfile) return activeModels;
+    return activeModels.filter((entry) => profileByModelId.has(entry.id));
+  }, [activeModels, profileByModelId, profilesReady, requireExplicitDaemonProfile]);
+
+  const unmappedCount =
+    profilesReady && requireExplicitDaemonProfile
+      ? activeModels.length - selectableModels.length
+      : 0;
 
   useEffect(() => {
-    if (!selectedModel) {
+    if (loading || !profilesReady || catalog === null || manualChoice === null) return;
+    if (!manualChoice.lost && !selectableModels.some((m) => m.id === manualChoice.id)) {
+      setManualChoice((prev) => (prev ? { ...prev, lost: true } : null));
+    }
+  }, [catalog, loading, manualChoice, profilesReady, selectableModels]);
+
+  const pinnedResolution = useMemo<{
+    readonly model: DynamicModelEntry | null;
+    readonly unavailable: boolean;
+  }>(() => {
+    if (!conversationProfile || !profilesReady || catalog === null) {
+      return { model: null, unavailable: false };
+    }
+    const byModelId = selectableModels.find((m) => m.id === conversationProfile.model);
+    if (byModelId) {
+      return { model: byModelId, unavailable: false };
+    }
+    const byProfile = selectableModels.find((m) => {
+      const matched = profileByModelId.get(m.id);
+      return (
+        matched !== undefined &&
+        matched.id === conversationProfile.profileId &&
+        matched.version === conversationProfile.profileVersion
+      );
+    });
+    if (byProfile) {
+      return { model: byProfile, unavailable: false };
+    }
+    return { model: null, unavailable: true };
+  }, [catalog, conversationProfile, profileByModelId, profilesReady, selectableModels]);
+
+  const manualChoiceUnavailable =
+    manualChoice !== null &&
+    (manualChoice.lost ||
+      (profilesReady &&
+        catalog !== null &&
+        !selectableModels.some((m) => m.id === manualChoice.id)));
+
+  const selectedModel = useMemo<DynamicModelEntry | null>(() => {
+    if (!profilesReady || selectableModels.length === 0) {
+      return null;
+    }
+    if (manualChoice !== null) {
+      if (manualChoiceUnavailable) return null;
+      return selectableModels.find((m) => m.id === manualChoice.id) ?? null;
+    }
+    if (conversationProfile) {
+      return pinnedResolution.model;
+    }
+    if (catalog?.default_model_id) {
+      const byDefaultId = selectableModels.find((m) => m.id === catalog.default_model_id);
+      if (byDefaultId) return byDefaultId;
+    }
+    const flaggedDefault = selectableModels.find((m) => m.is_default);
+    return flaggedDefault ?? selectableModels[0] ?? null;
+  }, [
+    catalog?.default_model_id,
+    conversationProfile,
+    manualChoice,
+    manualChoiceUnavailable,
+    pinnedResolution.model,
+    profilesReady,
+    selectableModels,
+  ]);
+
+  const matchedDaemonProfile = useMemo<ProviderProfileRow | null>(() => {
+    if (!selectedModel || !profilesReady) return null;
+    return profileByModelId.get(selectedModel.id) ?? null;
+  }, [profileByModelId, profilesReady, selectedModel]);
+
+  useEffect(() => {
+    if (!profilesReady || !selectedModel) {
       onSelection(null);
       return;
     }
-    const profileId =
-      matchedDaemonProfile?.id ?? runtime.persistentWorkspace?.model_profile_id ?? selectedModel.id;
+    if (requireExplicitDaemonProfile && matchedDaemonProfile === null) {
+      onSelection(null);
+      return;
+    }
+    const profileId = matchedDaemonProfile?.id ?? selectedModel.id;
     const profileVersion = matchedDaemonProfile?.version ?? 1;
     onSelection({
       profile_id: profileId,
@@ -254,12 +463,80 @@ function EnterpriseChatModelPicker({
       model_policy: "allowed_bounded",
     });
   }, [
-    matchedDaemonProfile?.id,
-    matchedDaemonProfile?.version,
+    matchedDaemonProfile,
     onSelection,
-    runtime.persistentWorkspace?.model_profile_id,
+    profilesReady,
+    requireExplicitDaemonProfile,
     selectedModel,
   ]);
+
+  const pickerStatus = useMemo<ChatModelPickerStatus>(() => {
+    if (loading || profilesState.status === "loading") {
+      return { kind: "loading" };
+    }
+    if (errorMessage !== null && catalog === null) {
+      return { kind: "error", reason: errorMessage };
+    }
+    if (profilesState.status === "error") {
+      return {
+        kind: "error",
+        reason:
+          profilesState.errorMessage ??
+          "Impossible de lire les profils associés aux modèles entreprise.",
+      };
+    }
+    if (manualChoiceUnavailable) {
+      return {
+        kind: "needs_choice",
+        reason: `Le modèle choisi (« ${manualChoice.displayName} ») n’est plus disponible. Sélectionnez un autre modèle.`,
+      };
+    }
+    if (manualChoice === null && conversationProfile && pinnedResolution.unavailable) {
+      return {
+        kind: "needs_choice",
+        reason: `Le modèle du dernier tour (« ${conversationProfile.model} ») n’est plus disponible. Choisissez un autre modèle pour continuer.`,
+      };
+    }
+    if (activeModels.length === 0) {
+      const hasInactiveOnly = (catalog?.models.length ?? 0) > 0;
+      return {
+        kind: "empty",
+        reason: hasInactiveOnly
+          ? "Aucun modèle entreprise actif (tous les modèles du catalogue sont désactivés ou obsolètes)."
+          : "Aucun modèle entreprise actif pour le moment.",
+      };
+    }
+    if (selectableModels.length === 0) {
+      return {
+        kind: "empty",
+        reason: "Aucun modèle entreprise ne dispose d’un profil compatible dans cet espace.",
+      };
+    }
+    if (selectedModel !== null) {
+      return { kind: "ready" };
+    }
+    return {
+      kind: "needs_choice",
+      reason: "Choisissez un modèle entreprise pour envoyer votre question.",
+    };
+  }, [
+    activeModels.length,
+    catalog,
+    conversationProfile,
+    errorMessage,
+    loading,
+    manualChoice,
+    manualChoiceUnavailable,
+    pinnedResolution.unavailable,
+    profilesState.errorMessage,
+    profilesState.status,
+    selectableModels.length,
+    selectedModel,
+  ]);
+
+  useEffect(() => {
+    onStatusChange?.(pickerStatus);
+  }, [onStatusChange, pickerStatus]);
 
   const filteredModels = useMemo(() => {
     const needle = normalizeSearchText(filter.trim());
@@ -272,6 +549,17 @@ function EnterpriseChatModelPicker({
     );
   }, [activeModels, filter]);
 
+  const selectedLabel = selectedModel ? visibleModelName(selectedModel) : null;
+  const triggerText =
+    selectedLabel ??
+    (loading || profilesState.status === "loading"
+      ? "Chargement des modèles…"
+      : manualChoiceUnavailable
+        ? "Modèle indisponible"
+        : conversationProfile && pinnedResolution.unavailable
+          ? "Choisir un remplaçant"
+          : "Modèle");
+
   return (
     <div className="chat-models" data-testid="chat-enterprise-model-picker">
       <DialogTrigger isOpen={open} onOpenChange={setOpen}>
@@ -279,14 +567,10 @@ function EnterpriseChatModelPicker({
           className="chat-model-pill"
           data-testid="chat-quick-model-trigger"
           isDisabled={writeLocked}
-          aria-label={
-            selectedModel ? `Choisir un modèle, ${selectedModel.display_name}` : "Choisir un modèle"
-          }
+          aria-label={selectedLabel ? `Choisir un modèle, ${selectedLabel}` : "Choisir un modèle"}
         >
           <Icon name="cloud" />
-          <span className="chat-model-pill-name">
-            {selectedModel?.display_name ?? (loading ? "Chargement des modèles…" : "Modèle")}
-          </span>
+          <span className="chat-model-pill-name">{triggerText}</span>
           <Icon name="chevron-down" />
         </Button>
         <Popover
@@ -302,9 +586,10 @@ function EnterpriseChatModelPicker({
               <Button
                 className="chat-text-button"
                 data-testid="chat-models-refresh"
-                isDisabled={refreshing}
+                isDisabled={refreshing || profilesState.status === "loading"}
                 onPress={() => {
                   loadModels(true);
+                  loadProfiles();
                 }}
               >
                 <RefreshCw size={14} strokeWidth={1.85} aria-hidden="true" />
@@ -313,7 +598,51 @@ function EnterpriseChatModelPicker({
             </div>
             {errorMessage ? (
               <p className="chat-muted" role="alert">
-                {errorMessage}
+                {catalog !== null
+                  ? `Actualisation échouée — la liste précédente est conservée. ${errorMessage}`
+                  : errorMessage}
+              </p>
+            ) : null}
+            {profilesState.status === "loading" ? (
+              <p className="chat-muted" role="status">
+                Lecture des profils associés…
+                {profilesState.pagesLoaded > 0
+                  ? ` (${String(profilesState.pagesLoaded)} page${profilesState.pagesLoaded > 1 ? "s" : ""} lue${profilesState.pagesLoaded > 1 ? "s" : ""})`
+                  : ""}
+              </p>
+            ) : null}
+            {profilesState.status === "error" ? (
+              <p className="chat-muted" role="alert">
+                {profilesState.errorMessage ??
+                  "Impossible de lire les profils associés. Actualisez pour réessayer."}
+              </p>
+            ) : null}
+            {manualChoiceUnavailable ? (
+              <p className="chat-muted" role="alert" data-testid="chat-enterprise-choice-lost">
+                Le modèle choisi (« {manualChoice.displayName} ») n’est plus disponible.
+                Sélectionnez un remplacement.
+              </p>
+            ) : null}
+            {manualChoice === null && conversationProfile && pinnedResolution.unavailable ? (
+              <p className="chat-muted" role="alert" data-testid="chat-enterprise-pinned-lost">
+                Le modèle du dernier tour (« {conversationProfile.model} ») n’est plus disponible.
+                Choisissez un autre modèle pour continuer.
+              </p>
+            ) : null}
+            {unmappedCount > 0 ? (
+              <p className="chat-muted" role="status">
+                {String(unmappedCount)} modèle{unmappedCount > 1 ? "s" : ""} sans profil compatible
+                dans cet espace ne {unmappedCount > 1 ? "sont" : "est"} pas sélectionnable
+                {unmappedCount > 1 ? "s" : ""}.
+              </p>
+            ) : null}
+            {profilesState.suspendedCount > 0 ? (
+              <p className="chat-muted" role="status">
+                {String(profilesState.suspendedCount)} profil
+                {profilesState.suspendedCount > 1
+                  ? "s suspendus sont écartés"
+                  : " suspendu est écarté"}
+                .
               </p>
             ) : null}
             {activeModels.length > 0 ? (
@@ -356,8 +685,12 @@ function EnterpriseChatModelPicker({
                     data-testid="chat-enterprise-model-list"
                   >
                     {filteredModels.map((entry) => {
+                      const label = visibleModelName(entry);
                       const isCurrent = selectedModel?.id === entry.id;
                       const isDefault = entry.is_default || entry.id === catalog?.default_model_id;
+                      const hasCompatibleProfile =
+                        profilesReady &&
+                        (!requireExplicitDaemonProfile || profileByModelId.has(entry.id));
                       const capLabels = [
                         ...new Set(
                           entry.capabilities
@@ -377,26 +710,35 @@ function EnterpriseChatModelPicker({
                             }
                             data-testid={`model-combobox-option-${modelOptionSlug(entry.id)}`}
                             aria-pressed={isCurrent}
+                            disabled={!hasCompatibleProfile}
                             onClick={() => {
-                              setChosenId(entry.id);
+                              if (!hasCompatibleProfile) return;
+                              setManualChoice({
+                                id: entry.id,
+                                displayName: label,
+                                lost: false,
+                              });
                               setFilter("");
                               setOpen(false);
                             }}
                           >
                             <span className="chat-quick-model-title">
-                              <strong>{entry.display_name}</strong>
+                              <strong>{label}</strong>
                               <small>
                                 {entry.provider}
                                 {contextLabel ? ` · ${contextLabel}` : ""}
                               </small>
                             </span>
                             <span className="provider-badges">
+                              {!hasCompatibleProfile && profilesReady ? (
+                                <span className="badge">Aucun profil associé</span>
+                              ) : null}
                               {isDefault ? (
                                 <span className="badge badge-success">Par défaut</span>
                               ) : null}
-                              {capLabels.map((label) => (
-                                <span key={label} className="badge">
-                                  {label}
+                              {capLabels.map((capLabel) => (
+                                <span key={capLabel} className="badge">
+                                  {capLabel}
                                 </span>
                               ))}
                             </span>
@@ -407,10 +749,16 @@ function EnterpriseChatModelPicker({
                   </ul>
                 )}
               </div>
+            ) : loading ? (
+              <p className="chat-muted">Découverte des modèles entreprise…</p>
+            ) : catalog === null && errorMessage !== null ? (
+              <p className="chat-muted">
+                Catalogue indisponible pour le moment. Utilisez Actualiser pour réessayer.
+              </p>
             ) : (
               <p className="chat-muted">
-                {loading
-                  ? "Découverte des modèles entreprise…"
+                {(catalog?.models.length ?? 0) > 0
+                  ? "Aucun modèle entreprise actif pour le moment (toutes les entrées du catalogue sont désactivées ou obsolètes)."
                   : "Aucun modèle entreprise actif pour le moment."}
               </p>
             )}
@@ -430,6 +778,7 @@ export function ChatModelPicker(props: {
   writeLocked: boolean;
   onSelection: (request: AssistantRequest | null) => void;
   onValidationError?: (reason: string | null) => void;
+  onStatusChange?: (status: ChatModelPickerStatus) => void;
   openOptionsRequest?: number;
   conversationProfile?: AssistantTurn;
   newConversation: boolean;
@@ -442,11 +791,13 @@ export function ChatModelPicker(props: {
     runtime.persistentWorkspace !== null ||
     (runtime.runtimeMode === "web" && !runtime.allowLocalApiKeys);
 
+  const { onValidationError } = props;
+
   useEffect(() => {
     if (useEnterprisePicker) {
-      props.onValidationError?.(null);
+      onValidationError?.(null);
     }
-  }, [props, useEnterprisePicker]);
+  }, [onValidationError, useEnterprisePicker]);
 
   if (useEnterprisePicker) {
     return (
@@ -455,6 +806,10 @@ export function ChatModelPicker(props: {
         projectId={props.projectId}
         writeLocked={props.writeLocked}
         onSelection={props.onSelection}
+        {...(props.onStatusChange !== undefined ? { onStatusChange: props.onStatusChange } : {})}
+        {...(props.conversationProfile !== undefined
+          ? { conversationProfile: props.conversationProfile }
+          : {})}
         {...(props.openRequest !== undefined ? { openRequest: props.openRequest } : {})}
       />
     );
@@ -509,8 +864,8 @@ function LocalChatModelPicker({
   const [mandateAttempt, setMandateAttempt] = useState(0);
   const [open, setOpen] = useState(false);
   const [optionsExpanded, setOptionsExpanded] = useState(false);
+  const readinessId = useId();
   const outputLimitInputRef = useRef<HTMLInputElement>(null);
-  const handledOptionsReqRef = useRef<number>(0);
 
   useEffect(() => {
     if (consumeModelOpenRequest(transport, openRequest)) {
@@ -519,19 +874,14 @@ function LocalChatModelPicker({
   }, [openRequest, transport]);
 
   useEffect(() => {
-    if (
-      openOptionsRequest !== undefined &&
-      openOptionsRequest > 0 &&
-      openOptionsRequest !== handledOptionsReqRef.current
-    ) {
-      handledOptionsReqRef.current = openOptionsRequest;
+    if (consumeOptionsOpenRequest(transport, openOptionsRequest)) {
       setOpen(true);
       setOptionsExpanded(true);
       window.setTimeout(() => {
         outputLimitInputRef.current?.focus();
       }, 30);
     }
-  }, [openOptionsRequest]);
+  }, [openOptionsRequest, transport]);
 
   const [configuring, setConfiguring] = useState(false);
   const [probeStatus, setProbeStatus] = useState<string | null>(null);
@@ -561,18 +911,19 @@ function LocalChatModelPicker({
     profilePage,
     attempt,
   );
-  const projectProfiles: ScopedProfile[] =
+  const rawProjectProfiles: ScopedProfile[] =
     forProject.state === "ready"
-      ? forProject.data.profiles
-          .filter((profile) => profile.subjectStatus !== "revoked")
-          .map((profile) => ({ ...profile, projectId }))
+      ? forProject.data.profiles.map((profile) => ({ ...profile, projectId }))
       : [];
-  const personalProfiles: ScopedProfile[] =
+  const rawPersonalProfiles: ScopedProfile[] =
     personal.state === "ready"
-      ? personal.data.profiles
-          .filter((profile) => profile.subjectStatus !== "revoked")
-          .map((profile) => ({ ...profile, projectId: null }))
+      ? personal.data.profiles.map((profile) => ({ ...profile, projectId: null }))
       : [];
+  const suspendedProfiles = [...rawProjectProfiles, ...rawPersonalProfiles].filter(
+    (profile) => profile.subjectStatus === "suspended",
+  );
+  const projectProfiles = rawProjectProfiles.filter(isProfileUsable);
+  const personalProfiles = rawPersonalProfiles.filter(isProfileUsable);
   const seenReferences = new Set<string>();
   const profiles = [...projectProfiles, ...personalProfiles].filter((profile) => {
     if (seenReferences.has(profile.reference)) return false;
@@ -615,7 +966,7 @@ function LocalChatModelPicker({
     transport,
     "GetProviderProfile",
     directPreferredProjectReq,
-    profileDetail,
+    profileDetailWithModel,
     attempt,
   );
   const needsDirectPreferredPersonal =
@@ -640,7 +991,7 @@ function LocalChatModelPicker({
     transport,
     "GetProviderProfile",
     directPreferredPersonalReq,
-    profileDetail,
+    profileDetailWithModel,
     attempt,
   );
   const directPreferredRead = needsDirectPreferredPersonal
@@ -650,6 +1001,14 @@ function LocalChatModelPicker({
     needsDirectPreferredLookup &&
     (directPreferredScoped.state === "loading" ||
       (needsDirectPreferredPersonal && directPreferredPersonal.state === "loading"));
+  const directPreferredError =
+    needsDirectPreferredLookup &&
+    directPreferredRead.state === "error" &&
+    directPreferredRead.code !== "NotFoundOrHidden";
+  const directPreferredSuspended =
+    needsDirectPreferredLookup &&
+    directPreferredRead.state === "ready" &&
+    directPreferredRead.data.subjectStatus === "suspended";
   const directPreferredProfile: ScopedProfile | null =
     needsDirectPreferredLookup &&
     preference.preference !== null &&
@@ -657,12 +1016,17 @@ function LocalChatModelPicker({
     directPreferredRead.data.id === preference.preference.id &&
     directPreferredRead.data.version === preference.preference.version &&
     directPreferredRead.data.configurationDigest === preference.preference.configurationDigest &&
-    directPreferredRead.data.subjectStatus !== "revoked"
+    isProfileUsable(directPreferredRead.data)
       ? {
           id: directPreferredRead.data.id,
           version: directPreferredRead.data.version,
           reference: directPreferredRead.data.reference,
-          model: directPreferredRead.data.reference,
+          model:
+            directPreferredRead.data.model ??
+            profileDisplayName({
+              model: `Profil ${providerLabel(directPreferredRead.data.provider ?? "modèle")} (v${String(directPreferredRead.data.version)})`,
+              extraHeaders: directPreferredRead.data.extraHeaders,
+            }),
           provider: directPreferredRead.data.provider ?? "Profil par défaut",
           qualification: directPreferredRead.data.qualification,
           dataLocality: directPreferredRead.data.dataLocality,
@@ -771,8 +1135,10 @@ function LocalChatModelPicker({
   );
   const detail = readPinnedPersonal ? pinnedPersonalDetail : scopedDetail;
   const selectedScope = readPinnedPersonal ? null : profileScope;
+  const exactSuspended = detail.state === "ready" && detail.data.subjectStatus === "suspended";
   const exact =
     detail.state === "ready" &&
+    isProfileUsable(detail.data) &&
     detail.data.id === selected?.id &&
     detail.data.version === selected.version &&
     (detail.data.reference === selected.reference ||
@@ -940,20 +1306,23 @@ function LocalChatModelPicker({
           data-testid="chat-quick-model-trigger"
           isDisabled={writeLocked}
           aria-label={selected ? `Choisir un modèle, ${selected.model}` : "Choisir un modèle"}
+          {...(!validOutputLimit || selected !== null ? { "aria-describedby": readinessId } : {})}
         >
           <Icon name={selected?.dataLocality === "local_only" ? "local" : "cloud"} />
           <span className="chat-model-pill-name">
             {selected?.model ?? (loading ? "Lecture des modèles…" : "Modèle")}
           </span>
           {!validOutputLimit ? (
-            <span className="chat-model-readiness" data-invalid="true">
+            <span id={readinessId} className="chat-model-readiness" data-invalid="true">
               Limite invalide
             </span>
           ) : selected ? (
-            <span className="chat-model-readiness">
-              {isProfileDetailQualified(exact)
-                ? "Prêt"
-                : qualificationLabel(exact?.qualification ?? selected.qualification)}
+            <span id={readinessId} className="chat-model-readiness">
+              {exactSuspended
+                ? "Suspendu"
+                : isProfileDetailQualified(exact)
+                  ? "Prêt"
+                  : qualificationLabel(exact?.qualification ?? selected.qualification)}
             </span>
           ) : null}
           <Icon name="chevron-down" />
@@ -984,10 +1353,20 @@ function LocalChatModelPicker({
             preferred == null &&
             chosen === null ? (
               <p className="chat-muted" role="status">
-                {directPreferredRead.state === "error" &&
-                directPreferredRead.code !== "NotFoundOrHidden"
-                  ? "Impossible de vérifier le modèle par défaut pour le moment. Choisissez un profil ou actualisez."
-                  : "La version du modèle par défaut n’est plus disponible. Choisissez un profil."}
+                {directPreferredSuspended
+                  ? "Le modèle par défaut est actuellement suspendu (indisponible). Choisissez un autre profil."
+                  : directPreferredError
+                    ? "Impossible de vérifier le modèle par défaut pour le moment. Choisissez un profil ou actualisez."
+                    : "La version du modèle par défaut n’est plus disponible. Choisissez un profil."}
+              </p>
+            ) : null}
+            {suspendedProfiles.length > 0 ? (
+              <p className="chat-muted" role="status" data-testid="chat-suspended-profiles-notice">
+                {String(suspendedProfiles.length)} profil
+                {suspendedProfiles.length > 1
+                  ? "s suspendus sont indisponibles"
+                  : " suspendu est indisponible"}{" "}
+                ({suspendedProfiles.map((p) => p.model).join(", ")}).
               </p>
             ) : null}
             {choices.length > 0 ? (
@@ -1202,9 +1581,11 @@ function LocalChatModelPicker({
               </>
             ) : selected ? (
               <p className="chat-muted" role="status">
-                {detail.state === "loading"
-                  ? "Lecture du profil…"
-                  : "Détails du profil indisponibles."}
+                {exactSuspended
+                  ? "Ce profil est suspendu et indisponible. Choisissez un autre modèle."
+                  : detail.state === "loading"
+                    ? "Lecture du profil…"
+                    : "Détails du profil indisponibles."}
               </p>
             ) : null}
             {probeStatus ? (
@@ -1258,7 +1639,7 @@ function LocalChatModelPicker({
                     setConfiguring(true);
                   }}
                 >
-                  Configurer un modèle
+                  Ajouter un modèle local
                 </Button>
               ) : null}
               <Button
@@ -1270,7 +1651,7 @@ function LocalChatModelPicker({
               >
                 Ouvrir les paramètres
               </Button>
-              {unavailable || cursor.personal || cursor.project ? (
+              {unavailable || directPreferredError || cursor.personal || cursor.project ? (
                 <Button className="chat-text-button" onPress={refresh}>
                   Relire les profils
                 </Button>
@@ -1307,14 +1688,14 @@ function LocalChatModelPicker({
             setConfiguring(true);
           }}
         >
-          Configurer un modèle
+          Ajouter un modèle local
         </Button>
       ) : null}
       {configuring && canCreateLocalProfile ? (
         <ModalOverlay className="chat-overlay" isOpen isDismissable onOpenChange={setConfiguring}>
           <Modal className="chat-dialog-shell">
             <Dialog className="chat-dialog">
-              <Heading slot="title">Configurer un modèle</Heading>
+              <Heading slot="title">Ajouter un modèle local</Heading>
               <LocalProviderProfileForm
                 transport={transport}
                 scope={projectId}

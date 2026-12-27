@@ -42,9 +42,9 @@ export const M0_MISSION_SUMMARY: MissionSummary = {
     queuedCount: 14,
   },
   cost: {
-    estimatedUsd: "1.40 USD",
-    committedUsd: "0.82 USD",
-    confirmedUsd: "0.61 USD",
+    estimatedUsd: "1,40 USD",
+    committedUsd: "0,82 USD",
+    confirmedUsd: "0,61 USD",
     hasUnknownUsage: true,
   },
 };
@@ -303,12 +303,12 @@ Statut : **en cours** — trois équipes suivies, une intégration bloquée et u
 
 ## Faits observés
 
-- Équipe Core Platform : 3 slots utilisés sur 5 configurés (plafond dur 50).
-- Intégration bloquée : \`blocked_target_checkout\` sur la branche cible \`dev\`.
+- Équipe Core Platform : 3 places d’exécution utilisées sur 5 configurées (plafond maximal : 50).
+- Intégration bloquée : \`branche cible non prête pour l’intégration\` sur la branche cible \`dev\`.
 - Document périmé : \`Guide des worktrees\` nécessite une réobservation explicite.
-- Coût : estimé \`1.40 USD\`, engagé \`0.82 USD\`, confirmé \`0.61 USD\` (usage fournisseur partiellement inconnu).
+- Coût : estimé \`1,40 USD\`, engagé \`0,82 USD\`, confirmé \`0,61 USD\` (usage fournisseur partiellement inconnu).
 
-> Aucun effet \`OutcomeUnknown\` n'est converti en succès par les logs.
+> Aucun effet \`à issue incertaine\` n'est converti en succès par les logs.
 
 [Consulter la spécification locale](https://v2.tauri.app/security/csp/)
 `;
@@ -316,7 +316,7 @@ Statut : **en cours** — trois équipes suivies, une intégration bloquée et u
 export function buildInitialReportAst(): MarkdownDocumentAst {
   return {
     truncated: false,
-    total_nodes: 8,
+    total_nodes: 6,
     blocked_raw_html_count: 0,
     blocked_url_count: 0,
     blocks: [
@@ -337,6 +337,11 @@ export function buildInitialReportAst(): MarkdownDocumentAst {
         ],
       },
       {
+        kind: "heading",
+        level: 2,
+        children: [{ kind: "text", text: "Faits observés" }],
+      },
+      {
         kind: "list",
         ordered: false,
         start: 1,
@@ -347,7 +352,7 @@ export function buildInitialReportAst(): MarkdownDocumentAst {
               children: [
                 {
                   kind: "text",
-                  text: "Équipe Core Platform : 3 slots utilisés sur 5 configurés (plafond dur 50).",
+                  text: "Équipe Core Platform : 3 places d’exécution utilisées sur 5 configurées (plafond maximal : 50).",
                 },
               ],
             },
@@ -356,10 +361,11 @@ export function buildInitialReportAst(): MarkdownDocumentAst {
             {
               kind: "paragraph",
               children: [
-                {
-                  kind: "text",
-                  text: "Intégration bloquée : blocked_target_checkout sur la branche cible dev.",
-                },
+                { kind: "text", text: "Intégration bloquée : " },
+                { kind: "code", text: "branche cible non prête pour l’intégration" },
+                { kind: "text", text: " sur la branche cible " },
+                { kind: "code", text: "dev" },
+                { kind: "text", text: "." },
               ],
             },
           ],
@@ -367,10 +373,23 @@ export function buildInitialReportAst(): MarkdownDocumentAst {
             {
               kind: "paragraph",
               children: [
-                {
-                  kind: "text",
-                  text: "Coût : estimé 1.40 USD, engagé 0.82 USD, confirmé 0.61 USD (usage inconnu).",
-                },
+                { kind: "text", text: "Document périmé : " },
+                { kind: "code", text: "Guide des worktrees" },
+                { kind: "text", text: " nécessite une réobservation explicite." },
+              ],
+            },
+          ],
+          [
+            {
+              kind: "paragraph",
+              children: [
+                { kind: "text", text: "Coût : estimé " },
+                { kind: "code", text: "1,40 USD" },
+                { kind: "text", text: ", engagé " },
+                { kind: "code", text: "0,82 USD" },
+                { kind: "text", text: ", confirmé " },
+                { kind: "code", text: "0,61 USD" },
+                { kind: "text", text: " (usage fournisseur partiellement inconnu)." },
               ],
             },
           ],
@@ -382,11 +401,21 @@ export function buildInitialReportAst(): MarkdownDocumentAst {
           {
             kind: "paragraph",
             children: [
-              {
-                kind: "text",
-                text: "Aucun effet OutcomeUnknown n'est converti en succès par les logs.",
-              },
+              { kind: "text", text: "Aucun effet " },
+              { kind: "code", text: "à issue incertaine" },
+              { kind: "text", text: " n'est converti en succès par les logs." },
             ],
+          },
+        ],
+      },
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "link",
+            href: "https://v2.tauri.app/security/csp/",
+            title: null,
+            children: [{ kind: "text", text: "Consulter la spécification locale" }],
           },
         ],
       },

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { SmartField } from "../../components/SmartField";
 import { workflowLabel } from "../../components/workflows/workflowGraphModel";
@@ -22,16 +22,39 @@ type KnowledgePage = PagedReferences & {
   limitations: string[];
 };
 
-const FRESHNESS_LABELS: Readonly<Record<string, string>> = {
-  stale: "périmée",
-  unknown: "fraîcheur inconnue",
-  unavailable: "index indisponible",
+const FRESHNESS_LABELS: ReadonlyMap<string, string> = new Map([
+  ["stale", "périmée"],
+  ["unknown", "fraîcheur inconnue"],
+  ["unavailable", "index indisponible"],
+]);
+
+const COVERAGE_LABELS: ReadonlyMap<string, string> = new Map([
+  ["partial", "couverture partielle de l’index"],
+  ["stale", "index de connaissances périmé"],
+  ["unavailable", "index de connaissances indisponible"],
+]);
+
+const WORKFLOW_STATUS_LABELS: ReadonlyMap<string, string> = new Map([
+  ["published", "publié"],
+  ["deprecated", "obsolète"],
+  ["revoked", "révoqué"],
+  ["draft", "brouillon"],
+]);
+
+type ExtraPageState = {
+  items: ChatReference[];
+  nextCursor: string | null;
+  loaded: boolean;
+  loading: boolean;
+  error: boolean;
 };
 
-const COVERAGE_LABELS: Readonly<Record<string, string>> = {
-  partial: "couverture partielle de l’index",
-  stale: "index de connaissances périmé",
-  unavailable: "index de connaissances indisponible",
+const INITIAL_EXTRA_PAGE: ExtraPageState = {
+  items: [],
+  nextCursor: null,
+  loaded: false,
+  loading: false,
+  error: false,
 };
 
 function projectReferences(value: unknown): ChatReference[] {
@@ -57,16 +80,21 @@ function workflowReferences(value: unknown): PagedReferences {
       const baseLabel =
         explicitName ??
         (isValidUuid(workflowId) ? `Workflow #${shortUuid}` : workflowLabel(workflowId));
-      const label = status ? `${baseLabel} (${status})` : baseLabel;
+      const localizedStatus = status ? (WORKFLOW_STATUS_LABELS.get(status) ?? status) : null;
+      const label = localizedStatus ? `${baseLabel} (${localizedStatus})` : baseLabel;
       const descParts = [
         `Workflow · version ${String(fields.version)}`,
-        status,
         digest ? digest.slice(0, 14) : `réf. ${versionId.slice(0, 8)}`,
       ].filter((part): part is string => Boolean(part));
       return {
         label,
         description: descParts.join(" · "),
-        keywords: [workflowId, versionId, ...(digest ? [digest] : [])],
+        keywords: [
+          workflowId,
+          versionId,
+          ...(localizedStatus ? [localizedStatus] : []),
+          ...(digest ? [digest] : []),
+        ],
         attachment: {
           kind: "workflow_version",
           id: versionId,
@@ -112,8 +140,9 @@ function knowledgeReferences(value: unknown): KnowledgePage {
       const freshness = optionalText(fields.freshness);
       const confidence = optionalText(fields.confidence);
       const descParts = ["Connaissance"];
-      if (freshness && FRESHNESS_LABELS[freshness]) {
-        descParts.push(FRESHNESS_LABELS[freshness]);
+      const freshnessLabel = freshness ? FRESHNESS_LABELS.get(freshness) : undefined;
+      if (freshnessLabel) {
+        descParts.push(freshnessLabel);
       }
       if (confidence === "inferred") {
         descParts.push("inférée");
@@ -152,36 +181,36 @@ export function ChatReferencePicker({
     skills: 0,
     knowledge: 0,
   });
-  const [extraWorkflows, setExtraWorkflows] = useState<{
-    items: ChatReference[];
-    nextCursor: string | null;
-    loading: boolean;
-    error: boolean;
-  }>({ items: [], nextCursor: null, loading: false, error: false });
-  const [extraSkills, setExtraSkills] = useState<{
-    items: ChatReference[];
-    nextCursor: string | null;
-    loading: boolean;
-    error: boolean;
-  }>({ items: [], nextCursor: null, loading: false, error: false });
-  const [extraKnowledge, setExtraKnowledge] = useState<{
-    items: ChatReference[];
-    nextCursor: string | null;
-    loading: boolean;
-    error: boolean;
-  }>({ items: [], nextCursor: null, loading: false, error: false });
+  const [extraWorkflows, setExtraWorkflows] = useState<ExtraPageState>(INITIAL_EXTRA_PAGE);
+  const [extraSkills, setExtraSkills] = useState<ExtraPageState>(INITIAL_EXTRA_PAGE);
+  const [extraKnowledge, setExtraKnowledge] = useState<ExtraPageState>(INITIAL_EXTRA_PAGE);
+
+  const workflowsGenRef = useRef(0);
+  const skillsGenRef = useRef(0);
+  const knowledgeGenRef = useRef(0);
 
   useEffect(() => {
-    setExtraWorkflows({ items: [], nextCursor: null, loading: false, error: false });
+    workflowsGenRef.current += 1;
+    setExtraWorkflows(INITIAL_EXTRA_PAGE);
   }, [projectId, attempts.workflows]);
 
   useEffect(() => {
-    setExtraSkills({ items: [], nextCursor: null, loading: false, error: false });
+    skillsGenRef.current += 1;
+    setExtraSkills(INITIAL_EXTRA_PAGE);
   }, [projectId, term, attempts.skills]);
 
   useEffect(() => {
-    setExtraKnowledge({ items: [], nextCursor: null, loading: false, error: false });
+    knowledgeGenRef.current += 1;
+    setExtraKnowledge(INITIAL_EXTRA_PAGE);
   }, [projectId, term, attempts.knowledge]);
+
+  useEffect(() => {
+    return () => {
+      workflowsGenRef.current += 1;
+      skillsGenRef.current += 1;
+      knowledgeGenRef.current += 1;
+    };
+  }, []);
 
   const projectRequest = useMemo<GuiQueryInput | null>(
     () => (projectId === null ? null : { project_id: projectId, payload: {} }),
@@ -237,81 +266,90 @@ export function ChatReferencePicker({
   const failedSources = activeSources.filter((src) => src.state === "error");
   const allFailed = failedSources.length > 0 && failedSources.length === activeSources.length;
 
-  const workflowNextCursor =
-    extraWorkflows.items.length > 0
-      ? extraWorkflows.nextCursor
-      : workflows.state === "ready"
-        ? workflows.data.nextCursor
-        : null;
-  const skillsNextCursor =
-    extraSkills.items.length > 0
-      ? extraSkills.nextCursor
-      : skills.state === "ready"
-        ? skills.data.nextCursor
-        : null;
-  const knowledgeNextCursor =
-    extraKnowledge.items.length > 0
-      ? extraKnowledge.nextCursor
-      : knowledge.state === "ready"
-        ? knowledge.data.nextCursor
-        : null;
+  const workflowNextCursor = extraWorkflows.loaded
+    ? extraWorkflows.nextCursor
+    : workflows.state === "ready"
+      ? workflows.data.nextCursor
+      : null;
+  const skillsNextCursor = extraSkills.loaded
+    ? extraSkills.nextCursor
+    : skills.state === "ready"
+      ? skills.data.nextCursor
+      : null;
+  const knowledgeNextCursor = extraKnowledge.loaded
+    ? extraKnowledge.nextCursor
+    : knowledge.state === "ready"
+      ? knowledge.data.nextCursor
+      : null;
 
   async function loadMoreWorkflows() {
     if (!projectId || !workflowNextCursor || extraWorkflows.loading) return;
+    const gen = workflowsGenRef.current;
     setExtraWorkflows((prev) => ({ ...prev, loading: true, error: false }));
     try {
       const { result } = await transport.executeQuery("ListWorkflows", {
         project_id: projectId,
         payload: { page_size: 100, opaque_cursor: workflowNextCursor },
       });
+      if (workflowsGenRef.current !== gen) return;
       const page = workflowReferences(result);
       setExtraWorkflows((prev) => ({
         items: [...prev.items, ...page.items],
         nextCursor: page.nextCursor,
+        loaded: true,
         loading: false,
         error: false,
       }));
     } catch {
+      if (workflowsGenRef.current !== gen) return;
       setExtraWorkflows((prev) => ({ ...prev, loading: false, error: true }));
     }
   }
 
   async function loadMoreSkills() {
     if (!skillsNextCursor || extraSkills.loading) return;
+    const gen = skillsGenRef.current;
     setExtraSkills((prev) => ({ ...prev, loading: true, error: false }));
     try {
       const { result } = await transport.executeQuery("SearchSkills", {
         project_id: projectId,
         payload: { query: term, page_size: 25, opaque_cursor: skillsNextCursor },
       });
+      if (skillsGenRef.current !== gen) return;
       const page = skillReferences(result);
       setExtraSkills((prev) => ({
         items: [...prev.items, ...page.items],
         nextCursor: page.nextCursor,
+        loaded: true,
         loading: false,
         error: false,
       }));
     } catch {
+      if (skillsGenRef.current !== gen) return;
       setExtraSkills((prev) => ({ ...prev, loading: false, error: true }));
     }
   }
 
   async function loadMoreKnowledge() {
     if (!projectId || !knowledgeNextCursor || extraKnowledge.loading) return;
+    const gen = knowledgeGenRef.current;
     setExtraKnowledge((prev) => ({ ...prev, loading: true, error: false }));
     try {
       const { result } = await transport.executeQuery("SearchKnowledge", {
         project_id: projectId,
         payload: { query: term, page_size: 25, opaque_cursor: knowledgeNextCursor },
       });
+      if (knowledgeGenRef.current !== gen) return;
       const page = knowledgeReferences(result);
       setExtraKnowledge((prev) => ({
         items: [...prev.items, ...page.items],
         nextCursor: page.nextCursor,
+        loaded: true,
         loading: false,
         error: false,
       }));
     } catch {
+      if (knowledgeGenRef.current !== gen) return;
       setExtraKnowledge((prev) => ({ ...prev, loading: false, error: true }));
     }
   }
@@ -331,11 +369,13 @@ export function ChatReferencePicker({
 
   const knowledgeWarnings: string[] = [];
   if (projectId !== null && knowledge.state === "ready") {
-    const covLabel =
-      knowledge.data.coverageStatus && COVERAGE_LABELS[knowledge.data.coverageStatus];
+    const covLabel = knowledge.data.coverageStatus
+      ? COVERAGE_LABELS.get(knowledge.data.coverageStatus)
+      : undefined;
     if (covLabel) knowledgeWarnings.push(covLabel);
-    const freshLabel =
-      knowledge.data.freshnessStatus && FRESHNESS_LABELS[knowledge.data.freshnessStatus];
+    const freshLabel = knowledge.data.freshnessStatus
+      ? FRESHNESS_LABELS.get(knowledge.data.freshnessStatus)
+      : undefined;
     if (freshLabel && !knowledgeWarnings.some((w) => w.includes(freshLabel))) {
       knowledgeWarnings.push(`connaissances : ${freshLabel}`);
     }

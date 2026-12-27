@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { NavigationTargetContext } from "../ipc/navigationTarget";
 import {
   fetchDynamicModels,
@@ -10,6 +10,7 @@ import {
   isK8sManagedWorkspace,
   resolveAiGuardProvidersUrl,
   type DynamicModelCatalogResponse,
+  type DynamicModelEntry,
 } from "../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import { Button } from "react-aria-components";
@@ -49,7 +50,7 @@ import {
 import { isOrchestrationCommandLocked } from "../spaces/useOrchestrationCommand";
 import { decodeDaemonMeta } from "../spaces/settings/settingsReads";
 import { CloudProviderProfileForm } from "./CloudProviderProfileForm";
-import { LocalProviderProfileForm } from "./LocalProviderProfileForm";
+import { LocalProviderProfileForm, clearLocalProviderDraft } from "./LocalProviderProfileForm";
 import { SmartField } from "./SmartField";
 import { ProviderProbeOutcome } from "./ProviderProbeOutcome";
 import { ModelCostComparisonChart } from "./charts/ModelCostComparisonChart";
@@ -67,6 +68,7 @@ import {
 import { DEFAULT_PROVIDER_LIMITS } from "./profileCreation";
 import { findPresetByIdOrKind } from "./ui/modelCatalog";
 import {
+  AlertCircle,
   Cloud,
   CopyPlus,
   Cpu,
@@ -417,7 +419,16 @@ function TransportProbeControls({
   const [attempt, setAttempt] = useState(0);
   const [reference, setReference] = useState("");
   const [granting, setGranting] = useState(false);
-  const [grantFeedback, setGrantFeedback] = useState<string | null>(null);
+  const [grantStatus, setGrantStatus] = useState<
+    | { readonly kind: "idle" }
+    | {
+        readonly kind: "pending_verification";
+        readonly receiptId: string;
+        readonly receiptState: "accepted" | "completed";
+      }
+    | { readonly kind: "refused"; readonly message: string }
+    | { readonly kind: "error"; readonly message: string }
+  >({ kind: "idle" });
   const labels = TRANSPORT_PROBE_LABELS[phase];
   const opened = attempt > 0;
   const request = useMemo<GuiQueryInput>(() => ({ project_id: scope, payload: {} }), [scope]);
@@ -448,11 +459,32 @@ function TransportProbeControls({
   const selected = available.find((mandate) => mandate.reference === reference);
   const canRetry = probe.state === "retryable";
   const actionBlocked = readOnly || suspended;
+  const grantFeedback = (() => {
+    if (grantStatus.kind === "idle") return null;
+    if (grantStatus.kind === "refused" || grantStatus.kind === "error") {
+      return grantStatus.message;
+    }
+    if (mandates.state === "loading") {
+      return "Demande d’autorisation enregistrée — vérification du mandat actif en cours…";
+    }
+    if (mandates.state === "error") {
+      return "Demande enregistrée, mais la relecture des mandats actifs a échoué. Actualisez les mandats avant de lancer le test.";
+    }
+    const confirmed =
+      available.some((mandate) => mandate.reference === grantStatus.receiptId) ||
+      selected !== undefined;
+    if (confirmed) {
+      return "Mandat temporaire confirmé et actif. Vous pouvez lancer le test.";
+    }
+    return grantStatus.receiptState === "accepted"
+      ? "Demande d’autorisation acceptée, en attente de confirmation dans les mandats actifs. Actualisez les mandats."
+      : "Demande enregistrée, mais aucun mandat actif correspondant n’a été retrouvé. Actualisez les mandats ou demandez à un administrateur.";
+  })();
 
   async function issueShortMandate() {
     if (actionBlocked || granting || !profile) return;
     setGranting(true);
-    setGrantFeedback(null);
+    setGrantStatus({ kind: "idle" });
     try {
       const [statusRes, policyRes] = await Promise.all([
         transport.executeQuery("GetDaemonStatus", { project_id: null, payload: {} }),
@@ -464,7 +496,10 @@ function TransportProbeControls({
       const principal = actorId ?? (ownerUid !== null ? `uid:${String(ownerUid)}` : null);
       const authorityGeneration = readOptionalString(statusRec, "authority_generation");
       if (!principal || !authorityGeneration) {
-        setGrantFeedback("Impossible d’identifier la session opérateur pour émettre ce mandat.");
+        setGrantStatus({
+          kind: "error",
+          message: "Impossible d’identifier la session opérateur pour émettre ce mandat.",
+        });
         return;
       }
       const policyRec = asRecord(policyRes.result);
@@ -509,18 +544,26 @@ function TransportProbeControls({
         },
       });
       if (receipt.state === "blocked" || receipt.state === "rejected") {
-        setGrantFeedback(
-          "L’émission du mandat a été refusée par la politique active. Demandez à un administrateur sécurité.",
-        );
+        setGrantStatus({
+          kind: "refused",
+          message:
+            "L’émission du mandat a été refusée par la politique active. Demandez à un administrateur sécurité.",
+        });
         return;
       }
       setReference(receipt.receipt_id);
-      setGrantFeedback("Mandat temporaire accordé. Vous pouvez lancer le test.");
+      setGrantStatus({
+        kind: "pending_verification",
+        receiptId: receipt.receipt_id,
+        receiptState: receipt.state,
+      });
       setAttempt((value) => value + 1);
     } catch {
-      setGrantFeedback(
-        "Impossible d’accorder ce mandat automatiquement. Demandez à un administrateur habilité.",
-      );
+      setGrantStatus({
+        kind: "error",
+        message:
+          "Impossible d’accorder ce mandat automatiquement. Demandez à un administrateur habilité.",
+      });
     } finally {
       setGranting(false);
     }
@@ -540,7 +583,7 @@ function TransportProbeControls({
         isPending={opened && mandates.state === "loading"}
         onPress={() => {
           setReference("");
-          setGrantFeedback(null);
+          setGrantStatus({ kind: "idle" });
           setAttempt((value) => value + 1);
         }}
       >
@@ -656,6 +699,10 @@ function SelectedProfile({
   const isSuspended =
     profile.subjectStatus === "suspended" ||
     (read.state === "ready" && read.data.subjectStatus === "suspended");
+  const isRevoked =
+    profile.subjectStatus === "revoked" ||
+    (read.state === "ready" && read.data.subjectStatus === "revoked");
+  const statusBlocked = isSuspended || isRevoked;
   const verification = useProfileProbe(transport, "validate_config", read, refresh);
   const { needsRead, checking, observed } = verification;
   const effectiveQualified = read.state === "ready" && isProfileDetailQualified(read.data);
@@ -675,7 +722,17 @@ function SelectedProfile({
   return (
     <section className="provider-detail" aria-labelledby="provider-detail-title">
       <h3 id="provider-detail-title">{profile.model}</h3>
-      {isSuspended ? (
+      {isRevoked ? (
+        <p
+          className="space-warning-box"
+          role="status"
+          data-testid="selected-profile-revoked-notice"
+        >
+          Ce profil a été retiré : la fiche est limitée à la consultation et les commandes de test
+          sont désactivées.
+        </p>
+      ) : null}
+      {isSuspended && !isRevoked ? (
         <p className="space-warning-box" role="status">
           Ce profil est suspendu : les tests de configuration et de connexion sont désactivés.
         </p>
@@ -700,7 +757,10 @@ function SelectedProfile({
             )}
           </span>
           <span className="provider-badges">
-            {isSuspended ? <span className="badge badge-attention">Suspendu</span> : null}
+            {isRevoked ? <span className="badge badge-danger">Retiré</span> : null}
+            {isSuspended && !isRevoked ? (
+              <span className="badge badge-attention">Suspendu</span>
+            ) : null}
             <PlacementBadge
               placementClass={read.data.placementClass ?? profile.placementClass}
               dataLocality={read.data.dataLocality}
@@ -715,7 +775,7 @@ function SelectedProfile({
       <div className="provider-validation">
         <Button
           className="control-button"
-          isDisabled={readOnly || isSuspended || (!needsRead && read.state !== "ready")}
+          isDisabled={readOnly || statusBlocked || (!needsRead && read.state !== "ready")}
           isPending={checking}
           onPress={() => {
             void verification.run((detail) =>
@@ -753,7 +813,7 @@ function SelectedProfile({
         read={read}
         refresh={refresh}
         readOnly={readOnly}
-        suspended={isSuspended}
+        suspended={statusBlocked}
       />
       <TransportProbeControls
         phase="inventory"
@@ -762,7 +822,7 @@ function SelectedProfile({
         read={read}
         refresh={refresh}
         readOnly={readOnly}
-        suspended={isSuspended}
+        suspended={statusBlocked}
       />
       <TransportProbeControls
         phase="generation_probe"
@@ -771,7 +831,7 @@ function SelectedProfile({
         read={read}
         refresh={refresh}
         readOnly={readOnly}
-        suspended={isSuspended}
+        suspended={statusBlocked}
       />
       {read.state === "ready" ? <ProfileObservations profile={read.data} /> : null}
     </section>
@@ -787,7 +847,7 @@ function ProfileObservations({ profile }: { profile: ProfileDetail }) {
     <>
       <section aria-label="Dernière sonde">
         <h4>Dernière sonde</h4>
-        <ProviderProbeOutcome outcome={profile.latestProbeOutcome} />
+        <ProviderProbeOutcome outcome={profile.latestProbeOutcome} inDetailView />
         {currentInventory === null ? null : (
           <InventoryModels key={profile.latestProbeOutcome?.probeId} models={currentInventory} />
         )}
@@ -875,6 +935,7 @@ function ProfileRow({
   onSelect,
   isDefault,
   canSetDefault,
+  defaultDisabledReason = null,
   canMutate = true,
   readOnly = false,
   onSetDefault,
@@ -894,6 +955,7 @@ function ProfileRow({
   onSelect: () => void;
   isDefault: boolean;
   canSetDefault: boolean;
+  defaultDisabledReason?: string | null;
   canMutate?: boolean;
   readOnly?: boolean;
   onSetDefault: () => void;
@@ -904,6 +966,7 @@ function ProfileRow({
   onObservedQualification?: (reference: string, qualified: boolean) => void;
   onEagerDetailLoaded?: (reference: string, detail: ProfileDetail) => void;
 }) {
+  const defaultReasonId = useId();
   const [attempt, setAttempt] = useState(0);
   const [loadingMandate, setLoadingMandate] = useState(false);
   const [inspectOpen, setInspectOpen] = useState(false);
@@ -1082,7 +1145,7 @@ function ProfileRow({
       </Button>
       {isDefault ? <span className="badge">Par défaut pour cette portée</span> : null}
       {isSuspended ? (
-        <p className="space-muted">
+        <p id={defaultReasonId} className="space-muted">
           Ce profil est suspendu et ne peut pas être testé ni défini par défaut.
         </p>
       ) : null}
@@ -1133,6 +1196,9 @@ function ProfileRow({
           <Button
             className="control-button"
             aria-label={`Définir ${displayName} par défaut`}
+            {...(isSuspended || (!canSetDefault && defaultDisabledReason !== null)
+              ? { "aria-describedby": defaultReasonId }
+              : {})}
             isDisabled={!canSetDefault || isSuspended}
             onPress={onSetDefault}
           >
@@ -1183,6 +1249,15 @@ function ProfileRow({
           ]}
         />
       </div>
+      {!isDefault && !isSuspended && !canSetDefault && defaultDisabledReason ? (
+        <p
+          id={defaultReasonId}
+          className="space-muted provider-default-reason"
+          data-testid={`provider-default-reason-${profile.id}`}
+        >
+          {defaultDisabledReason}
+        </p>
+      ) : null}
       {notice ? <p role="status">{notice}</p> : null}
       {probe.state === "refused" || probe.terminalFailureOutcome?.outcome === "refused" ? (
         <p role="alert">Test refusé. Consultez le résultat de la sonde.</p>
@@ -1269,54 +1344,312 @@ function ProfileRow({
   );
 }
 
-function EnterpriseManagedModelsView() {
+const GATEWAY_CATALOG_LIMIT = 512;
+const FALLBACK_PAGE_SIZE = 50;
+const MAX_FALLBACK_AUTO_PAGES = 10;
+
+const AVAILABLE_ENTERPRISE_STATUSES = new Set(["available", "active", "ready", "degraded"]);
+
+const ENTERPRISE_MODEL_STATUS_LABELS: ReadonlyMap<
+  string,
+  { readonly label: string; readonly badgeClass: string }
+> = new Map([
+  ["available", { label: "Disponible", badgeClass: "badge badge-success" }],
+  ["active", { label: "Disponible", badgeClass: "badge badge-success" }],
+  ["ready", { label: "Disponible", badgeClass: "badge badge-success" }],
+  ["degraded", { label: "Dégradé", badgeClass: "badge badge-attention" }],
+  ["suspended", { label: "Suspendu", badgeClass: "badge badge-attention" }],
+  ["revoked", { label: "Révoqué", badgeClass: "badge badge-danger" }],
+  ["deprecated", { label: "Obsolète", badgeClass: "badge" }],
+  ["unavailable", { label: "Indisponible", badgeClass: "badge badge-danger" }],
+  ["disabled", { label: "Indisponible", badgeClass: "badge badge-danger" }],
+  ["policy_blocked", { label: "Restreint", badgeClass: "badge" }],
+]);
+
+function normalizeEnterpriseModelStatus(status: string): string {
+  return status.trim().toLowerCase();
+}
+
+function isEnterpriseModelAvailable(status: string): boolean {
+  return AVAILABLE_ENTERPRISE_STATUSES.has(normalizeEnterpriseModelStatus(status));
+}
+
+function formatEnterpriseModelStatus(status: string): {
+  readonly label: string;
+  readonly badgeClass: string;
+} {
+  return (
+    ENTERPRISE_MODEL_STATUS_LABELS.get(normalizeEnterpriseModelStatus(status)) ?? {
+      label: "Statut indéterminé",
+      badgeClass: "badge",
+    }
+  );
+}
+
+function readCatalogTruncationMetadata(catalog: DynamicModelCatalogResponse | null): {
+  readonly truncated: boolean;
+  readonly totalCount: number | null;
+} {
+  if (!catalog) return { truncated: false, totalCount: null };
+  const rec = catalog as unknown as Record<string, unknown>;
+  const totalCount =
+    typeof rec.total_count === "number" && Number.isFinite(rec.total_count)
+      ? rec.total_count
+      : null;
+  const truncated =
+    rec.truncated === true ||
+    rec.has_more === true ||
+    (totalCount !== null && totalCount > catalog.models.length);
+  return { truncated, totalCount };
+}
+
+function computeEnterpriseDisplayTitles(
+  entries: readonly DynamicModelEntry[],
+): ReadonlyMap<string, string> {
+  const byDisplayName = new Map<string, DynamicModelEntry[]>();
+  for (const entry of entries) {
+    const key = entry.display_name.trim().toLowerCase();
+    const group = byDisplayName.get(key);
+    if (group) {
+      group.push(entry);
+    } else {
+      byDisplayName.set(key, [entry]);
+    }
+  }
+  const titles = new Map<string, string>();
+  for (const group of byDisplayName.values()) {
+    if (group.length <= 1) {
+      const single = group[0];
+      if (single) titles.set(single.id, single.display_name);
+      continue;
+    }
+    const qualifiers = new Map<string, string>();
+    const seenQualifiers = new Map<string, number>();
+    for (const entry of group) {
+      const slashIdx = entry.id.lastIndexOf("/");
+      const candidate = slashIdx > 0 ? entry.id.slice(0, slashIdx) : entry.id;
+      qualifiers.set(entry.id, candidate);
+      seenQualifiers.set(candidate, (seenQualifiers.get(candidate) ?? 0) + 1);
+    }
+    for (const entry of group) {
+      const candidate = qualifiers.get(entry.id) ?? entry.id;
+      const distinct = (seenQualifiers.get(candidate) ?? 0) === 1 ? candidate : entry.id;
+      titles.set(entry.id, `${entry.display_name} (${distinct})`);
+    }
+  }
+  return titles;
+}
+
+function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapter }) {
   const runtime = useRuntimeContext();
   const aiGuardProvidersUrl = resolveAiGuardProvidersUrl(runtime.remoteSession);
   const [catalog, setCatalog] = useState<DynamicModelCatalogResponse | null>(null);
+  const [extraFallbackModels, setExtraFallbackModels] = useState<readonly DynamicModelEntry[]>([]);
+  const [fallbackNextCursor, setFallbackNextCursor] = useState<string | null>(null);
+  const [fallbackPartialUnverified, setFallbackPartialUnverified] = useState(false);
+  const [loadingMoreFallback, setLoadingMoreFallback] = useState(false);
+  const [lastGatewaySuccessAt, setLastGatewaySuccessAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
+  const activeControllerRef = useRef<AbortController | null>(null);
 
-  const loadModels = useCallback((forceRefresh: boolean) => {
-    const seq = requestSeqRef.current + 1;
-    requestSeqRef.current = seq;
-    if (forceRefresh) {
-      setRefreshing(true);
-    } else {
-      setLoading(true);
-    }
-    setErrorMessage(null);
-    const controller = new AbortController();
-    void fetchDynamicModels({ refresh: forceRefresh, signal: controller.signal })
-      .then((data) => {
-        if (requestSeqRef.current !== seq) return;
-        setCatalog(data);
-        setLoading(false);
-        setRefreshing(false);
-      })
-      .catch((err: unknown) => {
-        if (requestSeqRef.current !== seq || controller.signal.aborted) return;
-        setErrorMessage(
-          err instanceof Error ? err.message : "Impossible de lire le catalogue de modèles.",
-        );
-        setLoading(false);
-        setRefreshing(false);
-      });
-    return () => {
-      controller.abort();
-    };
-  }, []);
+  const collectFallbackPages = useCallback(
+    async (
+      seq: number,
+      seedIds: ReadonlySet<string>,
+      startCursor: string | null,
+      maxPages: number,
+    ): Promise<{
+      readonly added: readonly DynamicModelEntry[];
+      readonly nextCursor: string | null;
+      readonly verified: boolean;
+    }> => {
+      const seenIds = new Set<string>(seedIds);
+      const added: DynamicModelEntry[] = [];
+      let currentCursor = startCursor;
+      let pagesFetched = 0;
+      try {
+        while (pagesFetched < maxPages) {
+          if (requestSeqRef.current !== seq) {
+            return { added: [], nextCursor: null, verified: true };
+          }
+          const res = await transport.executeQuery("ListProviderProfiles", {
+            project_id: null,
+            payload: { limit: FALLBACK_PAGE_SIZE, after_profile_id: currentCursor },
+          });
+          if (requestSeqRef.current !== seq) {
+            return { added: [], nextCursor: null, verified: true };
+          }
+          const page = profilePage(res.result);
+          pagesFetched += 1;
+          for (const row of page.profiles) {
+            if (row.subjectStatus === "revoked" || row.subjectStatus === "suspended") {
+              continue;
+            }
+            const modelId = row.model.trim();
+            if (!modelId || seenIds.has(modelId)) {
+              continue;
+            }
+            seenIds.add(modelId);
+            added.push({
+              id: modelId,
+              display_name: profileDisplayName(row),
+              provider: providerLabel(row.provider),
+              capabilities: row.declaredCapabilities,
+              context_window: null,
+              status: "active",
+              is_default: false,
+            });
+          }
+          currentCursor = page.next;
+          if (currentCursor === null) {
+            break;
+          }
+        }
+        return { added, nextCursor: currentCursor, verified: true };
+      } catch {
+        return { added, nextCursor: currentCursor, verified: false };
+      }
+    },
+    [transport],
+  );
+
+  const loadModels = useCallback(
+    (forceRefresh: boolean) => {
+      activeControllerRef.current?.abort();
+      const seq = requestSeqRef.current + 1;
+      requestSeqRef.current = seq;
+      if (forceRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+      setErrorMessage(null);
+      const controller = new AbortController();
+      activeControllerRef.current = controller;
+      void fetchDynamicModels({ refresh: forceRefresh, signal: controller.signal })
+        .then(async (data) => {
+          if (requestSeqRef.current !== seq || controller.signal.aborted) return;
+          if (activeControllerRef.current === controller) {
+            activeControllerRef.current = null;
+          }
+          setCatalog(data);
+          setExtraFallbackModels([]);
+          setFallbackNextCursor(null);
+          setFallbackPartialUnverified(false);
+          if (
+            data.source !== "active_profiles_fallback" &&
+            data.source !== "empty_unconfigured" &&
+            data.fetched_at
+          ) {
+            setLastGatewaySuccessAt(data.fetched_at);
+          }
+          setLoading(false);
+          setRefreshing(false);
+
+          if (data.source === "active_profiles_fallback") {
+            const seedIds = new Set(data.models.map((entry) => entry.id));
+            const walked = await collectFallbackPages(seq, seedIds, null, MAX_FALLBACK_AUTO_PAGES);
+            if (requestSeqRef.current !== seq) return;
+            if (walked.added.length > 0) {
+              setExtraFallbackModels(walked.added);
+            }
+            setFallbackNextCursor(walked.nextCursor);
+            if (!walked.verified && data.models.length >= FALLBACK_PAGE_SIZE) {
+              setFallbackPartialUnverified(true);
+            }
+          }
+        })
+        .catch((err: unknown) => {
+          if (requestSeqRef.current !== seq || controller.signal.aborted) return;
+          if (activeControllerRef.current === controller) {
+            activeControllerRef.current = null;
+          }
+          setErrorMessage(
+            err instanceof Error ? err.message : "Impossible de lire le catalogue de modèles.",
+          );
+          setLoading(false);
+          setRefreshing(false);
+        });
+    },
+    [collectFallbackPages],
+  );
 
   useEffect(() => {
-    return loadModels(false);
+    loadModels(false);
+    return () => {
+      requestSeqRef.current += 1;
+      activeControllerRef.current?.abort();
+      activeControllerRef.current = null;
+    };
   }, [loadModels]);
 
+  async function loadMoreFallbackPages() {
+    if (!fallbackNextCursor || loadingMoreFallback || !catalog) return;
+    setLoadingMoreFallback(true);
+    const seq = requestSeqRef.current;
+    const seedIds = new Set([
+      ...catalog.models.map((entry) => entry.id),
+      ...extraFallbackModels.map((entry) => entry.id),
+    ]);
+    const walked = await collectFallbackPages(
+      seq,
+      seedIds,
+      fallbackNextCursor,
+      MAX_FALLBACK_AUTO_PAGES,
+    );
+    if (requestSeqRef.current !== seq) return;
+    if (walked.added.length > 0) {
+      setExtraFallbackModels((prev) => [...prev, ...walked.added]);
+    }
+    setFallbackNextCursor(walked.nextCursor);
+    setLoadingMoreFallback(false);
+  }
+
+  const isFallbackSource = catalog?.source === "active_profiles_fallback";
+  const isEmptyUnconfigured = catalog?.source === "empty_unconfigured";
+
+  const mergedModels = useMemo(() => {
+    const base = catalog?.models ?? [];
+    if (extraFallbackModels.length === 0) return base;
+    const seen = new Set(base.map((entry) => entry.id));
+    const combined = [...base];
+    for (const extra of extraFallbackModels) {
+      if (!seen.has(extra.id)) {
+        seen.add(extra.id);
+        combined.push(extra);
+      }
+    }
+    return combined;
+  }, [catalog, extraFallbackModels]);
+
   const activeModels = useMemo(
-    () => (catalog?.models ?? []).filter((entry) => entry.status !== "deprecated"),
-    [catalog],
+    () => mergedModels.filter((entry) => isEnterpriseModelAvailable(entry.status)),
+    [mergedModels],
   );
+  const inactiveModels = useMemo(
+    () => mergedModels.filter((entry) => !isEnterpriseModelAvailable(entry.status)),
+    [mergedModels],
+  );
+  const displayTitles = useMemo(() => computeEnterpriseDisplayTitles(mergedModels), [mergedModels]);
   const fetchedLabel = formatSyncTimestamp(catalog?.fetched_at);
+  const lastGatewayLabel = formatSyncTimestamp(lastGatewaySuccessAt);
+  const truncationMeta = readCatalogTruncationMetadata(catalog);
+  const isGatewayLimitReached =
+    catalog !== null &&
+    !isFallbackSource &&
+    !isEmptyUnconfigured &&
+    (truncationMeta.truncated || catalog.models.length >= GATEWAY_CATALOG_LIMIT);
+  const defaultModelOutsideList =
+    catalog !== null &&
+    !isFallbackSource &&
+    typeof catalog.default_model_id === "string" &&
+    catalog.default_model_id.length > 0 &&
+    !mergedModels.some((entry) => entry.id === catalog.default_model_id)
+      ? catalog.default_model_id
+      : null;
 
   return (
     <section
@@ -1328,8 +1661,11 @@ function EnterpriseManagedModelsView() {
         <div>
           <h2 id="provider-settings-title">Modèles gouvernés par votre entreprise (AI-Guard)</h2>
           <p className="space-subtitle">
-            Catalogue découvert automatiquement depuis la passerelle entreprise — prêt à l’emploi
-            sans clé API locale.
+            {isFallbackSource
+              ? "Repli local actif : liste reconstruite à partir des profils du service en l’absence de réponse de la passerelle entreprise."
+              : isEmptyUnconfigured
+                ? "Aucune passerelle de catalogue n’est configurée pour cet environnement."
+                : "Catalogue découvert automatiquement depuis la passerelle entreprise — prêt à l’emploi sans clé API locale."}
           </p>
         </div>
         <div className="space-actions">
@@ -1360,15 +1696,95 @@ function EnterpriseManagedModelsView() {
         </div>
       </div>
 
-      <div className="ui-wizard-info-box" role="note" data-testid="managed-models-aifm-notice">
-        <ShieldCheck size={16} strokeWidth={1.85} aria-hidden="true" />
-        <span>
-          <strong>Modèles gérés par votre organisation via AIFM</strong> — les clés API et
-          fournisseurs sont gouvernés de manière centralisée dans AI-Guard pour cet espace de
-          travail confiné.
-          {fetchedLabel ? ` Dernière actualisation : ${fetchedLabel}.` : ""}
-        </span>
-      </div>
+      {isFallbackSource ? (
+        <div
+          className="space-warning-box"
+          role="status"
+          data-testid="enterprise-models-fallback-notice"
+        >
+          <span>
+            <strong>Repli local sur les profils du service</strong> — la passerelle entreprise est
+            indisponible ; cette liste provient des profils locaux actifs et peut différer du
+            catalogue de l’organisation.
+            {lastGatewayLabel
+              ? ` Dernière découverte passerelle réussie : ${lastGatewayLabel}.`
+              : " Aucune découverte passerelle réussie dans cette session."}
+            {fetchedLabel ? ` Lecture du repli : ${fetchedLabel}.` : ""}
+          </span>
+        </div>
+      ) : (
+        <div className="ui-wizard-info-box" role="note" data-testid="managed-models-aifm-notice">
+          <ShieldCheck size={16} strokeWidth={1.85} aria-hidden="true" />
+          <span>
+            <strong>Modèles gérés par votre organisation via AIFM</strong> — les clés API et
+            fournisseurs sont gouvernés de manière centralisée dans AI-Guard pour cet espace de
+            travail confiné.
+            {catalog
+              ? ` Source : ${isEmptyUnconfigured ? "catalogue non configuré" : "passerelle entreprise"}.`
+              : ""}
+            {fetchedLabel ? ` Dernière découverte réussie : ${fetchedLabel}.` : ""}
+          </span>
+        </div>
+      )}
+
+      {isGatewayLimitReached ? (
+        <div
+          className="space-warning-box"
+          role="status"
+          data-testid="enterprise-models-truncated-notice"
+        >
+          <span>
+            Limite du catalogue atteinte ({String(catalog.models.length)} modèles reçus
+            {truncationMeta.totalCount !== null
+              ? ` sur ${String(truncationMeta.totalCount)} au total`
+              : ""}
+            ) : des modèles supplémentaires de la passerelle peuvent ne pas être affichés.
+          </span>
+        </div>
+      ) : null}
+
+      {defaultModelOutsideList ? (
+        <div
+          className="ui-wizard-info-box"
+          role="status"
+          data-testid="enterprise-models-default-outside-limit"
+        >
+          <ShieldCheck size={16} strokeWidth={1.85} aria-hidden="true" />
+          <span>
+            Modèle par défaut de l’organisation (hors fenêtre affichée) :{" "}
+            <strong>{defaultModelOutsideList}</strong>
+          </span>
+        </div>
+      ) : null}
+
+      {fallbackNextCursor !== null || fallbackPartialUnverified ? (
+        <div
+          className="space-warning-box space-stack"
+          role="status"
+          data-testid="enterprise-models-fallback-partial"
+        >
+          <span>
+            {fallbackNextCursor !== null
+              ? "Lecture de secours partielle : d’autres pages de profils locaux existent au-delà de cette tranche."
+              : "Lecture de secours potentiellement partielle : la limite d’une page de 50 profils locaux est atteinte."}
+          </span>
+          {fallbackNextCursor !== null ? (
+            <div className="space-actions">
+              <Button
+                className="control-button"
+                data-testid="enterprise-models-load-more-fallback"
+                isPending={loadingMoreFallback}
+                isDisabled={loadingMoreFallback}
+                onPress={() => {
+                  void loadMoreFallbackPages();
+                }}
+              >
+                {loadingMoreFallback ? "Chargement…" : "Charger la suite des profils"}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {loading && catalog === null ? (
         <p role="status" className="space-muted">
@@ -1377,12 +1793,35 @@ function EnterpriseManagedModelsView() {
       ) : null}
 
       {errorMessage ? (
-        <div className="space-warning-box" role="alert">
-          <span>{errorMessage}</span>
+        <div
+          className={
+            catalog === null
+              ? "space-error-box provider-profiles-error-box"
+              : "space-warning-box provider-profiles-error-box"
+          }
+          role="alert"
+          data-testid="enterprise-models-error"
+        >
+          <span>
+            {catalog === null
+              ? `Impossible de lire le catalogue de modèles : ${errorMessage}`
+              : `Actualisation impossible (affichage des données précédentes) : ${errorMessage}`}
+          </span>
+          <div className="space-actions">
+            <Button
+              className="control-button"
+              data-testid="enterprise-models-error-retry"
+              onPress={() => {
+                loadModels(catalog !== null);
+              }}
+            >
+              {catalog === null ? "Réessayer la lecture" : "Réessayer l’actualisation"}
+            </Button>
+          </div>
         </div>
       ) : null}
 
-      {!loading && activeModels.length === 0 ? (
+      {!loading && catalog !== null && activeModels.length === 0 ? (
         <EmptyState
           icon={<Cpu size={20} strokeWidth={1.75} />}
           title="Aucun modèle entreprise actif détecté."
@@ -1406,61 +1845,80 @@ function EnterpriseManagedModelsView() {
               ),
             ];
             const contextLabel = formatContextWindow(entry.context_window);
+            const title = displayTitles.get(entry.id) ?? entry.display_name;
+            const statusPresentation = formatEnterpriseModelStatus(entry.status);
             return (
               <li key={entry.id} data-testid={`enterprise-model-item-${entry.id}`}>
                 <div className="provider-row-name">
-                  <strong>{entry.display_name}</strong>
+                  <strong>{title}</strong>
                   <span className="space-subtitle">
                     {entry.provider}
                     {contextLabel ? ` · ${contextLabel}` : ""}
                   </span>
                 </div>
                 <div className="provider-badges">
-                  {isDefault ? <span className="badge badge-success">Par défaut</span> : null}
+                  {isDefault ? (
+                    isFallbackSource ? (
+                      <span
+                        className="badge"
+                        data-testid={`enterprise-model-fallback-default-${entry.id}`}
+                      >
+                        Proposition de secours
+                      </span>
+                    ) : (
+                      <span className="badge badge-success">Par défaut</span>
+                    )
+                  ) : null}
                   {capabilityLabels.map((label) => (
                     <span key={label} className="badge">
                       {label}
                     </span>
                   ))}
-                  {(() => {
-                    const statusPresentation = formatEnterpriseModelStatus(entry.status);
-                    return (
-                      <span className={statusPresentation.badgeClass}>
-                        {statusPresentation.label}
-                      </span>
-                    );
-                  })()}
+                  <span className={statusPresentation.badgeClass}>{statusPresentation.label}</span>
                 </div>
               </li>
             );
           })}
         </ul>
       ) : null}
+
+      {inactiveModels.length > 0 ? (
+        <section
+          className="space-stack"
+          aria-label="Modèles non disponibles"
+          data-testid="enterprise-inactive-models-section"
+        >
+          <h3>Modèles indisponibles ou non actifs ({String(inactiveModels.length)})</h3>
+          <ul
+            className="enterprise-models-list"
+            aria-label="Modèles entreprise indisponibles ou non actifs"
+            data-testid="enterprise-inactive-models-list"
+          >
+            {inactiveModels.map((entry) => {
+              const contextLabel = formatContextWindow(entry.context_window);
+              const title = displayTitles.get(entry.id) ?? entry.display_name;
+              const statusPresentation = formatEnterpriseModelStatus(entry.status);
+              return (
+                <li key={entry.id} data-testid={`enterprise-inactive-model-item-${entry.id}`}>
+                  <div className="provider-row-name">
+                    <strong>{title}</strong>
+                    <span className="space-subtitle">
+                      {entry.provider}
+                      {contextLabel ? ` · ${contextLabel}` : ""}
+                    </span>
+                  </div>
+                  <div className="provider-badges">
+                    <span className={statusPresentation.badgeClass}>
+                      {statusPresentation.label}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
     </section>
-  );
-}
-
-const ENTERPRISE_MODEL_STATUS_LABELS: Readonly<
-  Record<string, { readonly label: string; readonly badgeClass: string }>
-> = {
-  available: { label: "Disponible", badgeClass: "badge badge-success" },
-  active: { label: "Disponible", badgeClass: "badge badge-success" },
-  ready: { label: "Disponible", badgeClass: "badge badge-success" },
-  degraded: { label: "Dégradé", badgeClass: "badge badge-attention" },
-  unavailable: { label: "Indisponible", badgeClass: "badge badge-danger" },
-  disabled: { label: "Indisponible", badgeClass: "badge badge-danger" },
-  policy_blocked: { label: "Restreint", badgeClass: "badge" },
-};
-
-function formatEnterpriseModelStatus(status: string): {
-  readonly label: string;
-  readonly badgeClass: string;
-} {
-  return (
-    ENTERPRISE_MODEL_STATUS_LABELS[status.toLowerCase()] ?? {
-      label: "Disponible",
-      badgeClass: "badge badge-success",
-    }
   );
 }
 
@@ -1477,14 +1935,16 @@ export function ProviderProfilesPanel({
     isK8sManagedWorkspace(runtime.remoteSession) ||
     runtime.persistentWorkspace !== null;
   const target = useContext(NavigationTargetContext);
-  const initialUrlScope = readUrlSearchParam("modelScope");
+  const [requestedUrlProjectId, setRequestedUrlProjectId] = useState<string | null>(() => {
+    const raw = readUrlSearchParam("modelScope");
+    return raw && raw !== USER_SCOPE ? raw : null;
+  });
+  const [localProjectId, setLocalProjectId] = useState<string | null>(null);
   const [scopeOverride, setScopeOverride] = useState<{
     project: boolean;
     nonce: number | null;
   } | null>(() =>
-    initialUrlScope && initialUrlScope !== USER_SCOPE
-      ? { project: true, nonce: target?.nonce ?? null }
-      : null,
+    requestedUrlProjectId !== null ? { project: true, nonce: target?.nonce ?? null } : null,
   );
   const projectScope =
     scopeOverride?.nonce === (target?.nonce ?? null)
@@ -1494,15 +1954,58 @@ export function ProviderProfilesPanel({
     setScopeOverride({ project, nonce: target?.nonce ?? null });
   }
   const [projectAttempt, setProjectAttempt] = useState(0);
-  const projects = useProjectDirectory(transport, null, projectAttempt, !isEnterpriseMode);
-  const scope = projectScope ? projects.selectedProjectId : null;
+  const projects = useProjectDirectory(
+    transport,
+    requestedUrlProjectId,
+    projectAttempt,
+    !isEnterpriseMode,
+  );
 
-  useUrlSearchParamSync({
-    modelScope: isEnterpriseMode ? null : (scope ?? null),
-  });
+  const urlProjectPending =
+    !isEnterpriseMode &&
+    requestedUrlProjectId !== null &&
+    projects.projectsRead.state === "loading";
+  const matchedUrlProject =
+    requestedUrlProjectId !== null
+      ? (projects.projects.find((p) => p.id === requestedUrlProjectId) ?? null)
+      : null;
+  const missingUrlProjectId =
+    !isEnterpriseMode &&
+    requestedUrlProjectId !== null &&
+    projects.projectsRead.state === "ready" &&
+    matchedUrlProject === null
+      ? requestedUrlProjectId
+      : null;
+
+  const { selectedProjectId: directorySelectedProjectId, setSelectedProjectId } = projects;
+  useEffect(() => {
+    if (matchedUrlProject && directorySelectedProjectId !== matchedUrlProject.id) {
+      setSelectedProjectId(matchedUrlProject.id);
+    }
+  }, [directorySelectedProjectId, matchedUrlProject, setSelectedProjectId]);
+
+  const scope =
+    requestedUrlProjectId !== null
+      ? (matchedUrlProject?.id ?? null)
+      : projectScope
+        ? (localProjectId ?? projects.selectedProjectId)
+        : null;
+  const activeProject =
+    scope !== null
+      ? (projects.projects.find((p) => p.id === scope) ?? projects.selectedProject)
+      : null;
+
+  const shouldDeferScopeUrlSync = urlProjectPending || missingUrlProjectId !== null;
+  useUrlSearchParamSync(
+    shouldDeferScopeUrlSync
+      ? {}
+      : {
+          modelScope: isEnterpriseMode ? null : (scope ?? null),
+        },
+  );
 
   if (isEnterpriseMode) {
-    return <EnterpriseManagedModelsView />;
+    return <EnterpriseManagedModelsView transport={transport} />;
   }
 
   return (
@@ -1515,7 +2018,7 @@ export function ProviderProfilesPanel({
           description={
             scope === null
               ? "Profils rattachés à votre compte."
-              : `Projet ${projects.selectedProject?.name ?? scope}`
+              : `Projet ${activeProject?.name ?? scope}`
           }
           value={scope ?? USER_SCOPE}
           options={[
@@ -1526,16 +2029,19 @@ export function ProviderProfilesPanel({
               description: description || undefined,
               keywords: [id],
             })),
-            ...(scope !== null && projects.selectedProject === null
+            ...(scope !== null && activeProject === null
               ? [{ value: scope, label: "Projet sélectionné" }]
               : []),
           ]}
           loading={projects.projectsRead.state === "loading"}
           onValueChange={(value) => {
-            syncUrlSearchParams({ modelProfile: null });
+            setRequestedUrlProjectId(null);
+            syncUrlSearchParams({ modelProfile: null, modelCursor: null });
             if (value === USER_SCOPE) {
+              setLocalProjectId(null);
               setProjectScope(false);
             } else {
+              setLocalProjectId(value);
               projects.setSelectedProjectId(value);
               setProjectScope(true);
             }
@@ -1545,20 +2051,36 @@ export function ProviderProfilesPanel({
       {projects.projectsRead.state === "error" ? (
         <p role="alert">Impossible de lire les projets.</p>
       ) : null}
-      <ScopedProfiles
-        key={scope ?? USER_SCOPE}
-        transport={transport}
-        scope={scope}
-        scopeLabel={
-          scope === null
-            ? "portée personnelle"
-            : `projet « ${projects.selectedProject?.name ?? scope} »`
-        }
-        {...(openWizardRequest !== undefined ? { openWizardRequest } : {})}
-        refreshProjects={() => {
-          setProjectAttempt((value) => value + 1);
-        }}
-      />
+      {missingUrlProjectId ? (
+        <div
+          className="space-warning-box"
+          role="alert"
+          data-testid="provider-missing-scope-project"
+        >
+          <span>
+            Le projet demandé dans l’adresse (<code>{missingUrlProjectId}</code>) est introuvable.
+            Sélectionnez une portée disponible ci-dessus.
+          </span>
+        </div>
+      ) : null}
+      {urlProjectPending ? (
+        <p role="status" className="space-muted">
+          Résolution du projet demandé…
+        </p>
+      ) : missingUrlProjectId ? null : (
+        <ScopedProfiles
+          key={scope ?? USER_SCOPE}
+          transport={transport}
+          scope={scope}
+          scopeLabel={
+            scope === null ? "portée personnelle" : `projet « ${activeProject?.name ?? scope} »`
+          }
+          {...(openWizardRequest !== undefined ? { openWizardRequest } : {})}
+          refreshProjects={() => {
+            setProjectAttempt((value) => value + 1);
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -1577,6 +2099,40 @@ function defaultProfileSettings(value: unknown) {
     profileId: profile ? readOptionalString(profile, "profile_id") : null,
     profileVersion: profile ? readOptionalNumber(profile, "profile_version") : null,
   };
+}
+
+function createModeStorageKey(scope: string | null): string {
+  return `unleash:provider-create-mode:${scope ?? USER_SCOPE}`;
+}
+
+function readPersistedCreateMode(scope: string | null): ProfileKind | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(createModeStorageKey(scope));
+    return raw === "local" || raw === "cloud" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedCreateMode(scope: string | null, mode: ProfileKind | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (mode === null) {
+      window.sessionStorage.removeItem(createModeStorageKey(scope));
+    } else {
+      window.sessionStorage.setItem(createModeStorageKey(scope), mode);
+    }
+  } catch {
+    // Ignore storage restrictions.
+  }
+}
+
+function matchesCompactViewport(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(max-width: 767px)").matches;
 }
 
 function ScopedProfiles({
@@ -1598,15 +2154,53 @@ function ScopedProfiles({
   const aifmManagedOnly = !runtime.allowLocalApiKeys;
   const managedModelsOnly = aifmManagedOnly || readOnlySession;
   const [targetNonce, setTargetNonce] = useState<number | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
+  const [cursor, setCursor] = useState<string | null>(() => readUrlSearchParam("modelCursor"));
   const [selected, setSelected] = useState<ProviderProfileRow | null>(null);
   const [urlProfileId, setUrlProfileId] = useState<string | null>(() =>
     readUrlSearchParam("modelProfile"),
   );
+  const [urlProfileLookup, setUrlProfileLookup] = useState<{
+    readonly id: string;
+    readonly status: "searching" | "missing";
+  } | null>(null);
   const [pendingDeleteProfile, setPendingDeleteProfile] = useState<ProviderProfileRow | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [retryAttempt, setRetryAttempt] = useState<number | null>(null);
   const [selectedDetailAttempt, setSelectedDetailAttempt] = useState(0);
-  const [creating, setCreating] = useState<ProfileKind | null>(null);
+  const [creating, setCreatingState] = useState<ProfileKind | null>(() => {
+    if (managedModelsOnly) return null;
+    const fromUrl = readUrlSearchParam("modelCreate");
+    const candidate: ProfileKind | null =
+      fromUrl === "local" || fromUrl === "cloud" ? fromUrl : readPersistedCreateMode(scope);
+    if (candidate === "cloud" && runtime.localOnlyEnforced) return null;
+    return candidate;
+  });
+  const setCreating = useCallback(
+    (next: ProfileKind | null) => {
+      setCreatingState(next);
+      writePersistedCreateMode(scope, next);
+    },
+    [scope],
+  );
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(matchesCompactViewport);
+  const [mobileAnalyticsOpen, setMobileAnalyticsOpen] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mql = window.matchMedia("(max-width: 767px)");
+    const handleChange = () => {
+      setIsCompactViewport(mql.matches);
+    };
+    setIsCompactViewport(mql.matches);
+    if (typeof mql.addEventListener === "function") {
+      mql.addEventListener("change", handleChange);
+      return () => {
+        mql.removeEventListener("change", handleChange);
+      };
+    }
+    return undefined;
+  }, []);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardDraft, setWizardDraft] = useState<ProviderWizardInitialDraft | null>(null);
   const [mutatingRow, setMutatingRow] = useState(false);
@@ -1691,6 +2285,19 @@ function ScopedProfiles({
     aggregate &&
     !isOrchestrationCommandLocked(defaultCommand.state),
   );
+  const defaultDisabledReason = readOnlySession
+    ? "Session en lecture seule : le choix par défaut est réservé aux opérateurs en écriture."
+    : isOrchestrationCommandLocked(defaultCommand.state)
+      ? "Mise à jour du modèle par défaut en cours…"
+      : defaultRead.state === "loading" ||
+          (scope === null && defaultRead.state === "ready" && generation.state === "loading")
+        ? "Lecture de la préférence de modèle en cours…"
+        : defaultRead.state === "error" ||
+            (scope === null && generation.state === "error") ||
+            !settings ||
+            !aggregate
+          ? "Préférence de modèle indisponible : impossible de modifier le choix par défaut."
+          : null;
   function setDefault(profile: ProviderProfileRow) {
     if (!settings || !aggregate || !canSetDefault || profile.subjectStatus === "suspended") return;
     void defaultCommand.submit("SetSettings", {
@@ -1727,8 +2334,63 @@ function ScopedProfiles({
     setSelected(profile);
     setSelectedDetailAttempt(0);
     setUrlProfileId(profile.id);
+    setUrlProfileLookup(null);
     setTargetNonce(target?.nonce ?? null);
   }
+
+  useEffect(() => {
+    if (urlProfileId === null || selected !== null || profiles.state !== "ready") {
+      return;
+    }
+    const foundHere = profiles.data.profiles.find((profile) => profile.id === urlProfileId);
+    if (foundHere) {
+      setUrlProfileLookup(null);
+      return;
+    }
+    let nextCursor = profiles.data.next;
+    if (nextCursor === null) {
+      setUrlProfileLookup({ id: urlProfileId, status: "missing" });
+      setUrlProfileId(null);
+      return;
+    }
+    let cancelled = false;
+    const isCancelled = (): boolean => cancelled;
+    setUrlProfileLookup({ id: urlProfileId, status: "searching" });
+    void (async () => {
+      let pagesChecked = 0;
+      while (nextCursor !== null && pagesChecked < 20) {
+        try {
+          const res = await transport.executeQuery("ListProviderProfiles", {
+            project_id: scope,
+            payload: { limit: 50, after_profile_id: nextCursor },
+          });
+          if (isCancelled()) return;
+          const page = profilePage(res.result);
+          pagesChecked += 1;
+          const matched = page.profiles.find((profile) => profile.id === urlProfileId);
+          if (matched) {
+            setCursor(nextCursor);
+            setSelected(matched);
+            setUrlProfileLookup(null);
+            return;
+          }
+          nextCursor = page.next;
+        } catch {
+          if (isCancelled()) return;
+          setUrlProfileLookup({ id: urlProfileId, status: "missing" });
+          setUrlProfileId(null);
+          return;
+        }
+      }
+      if (!isCancelled()) {
+        setUrlProfileLookup({ id: urlProfileId, status: "missing" });
+        setUrlProfileId(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [profiles, scope, selected, transport, urlProfileId]);
 
   const cachedSelectedDetail =
     selectedProfile && selectedDetailAttempt === 0
@@ -1769,11 +2431,24 @@ function ScopedProfiles({
     setSelectedDetailAttempt((value) => value + 1);
   }, []);
 
-  useUrlSearchParamSync({ modelProfile: selectedProfile?.id ?? null });
+  const syncedModelProfile =
+    selectedProfile?.id ??
+    (urlProfileId !== null &&
+    (profiles.state !== "ready" || urlProfileLookup?.status === "searching")
+      ? urlProfileId
+      : null);
+
+  useUrlSearchParamSync({
+    modelProfile: syncedModelProfile,
+    modelCursor: cursor,
+    modelCreate: managedModelsOnly ? null : creating,
+  });
 
   function moveToPage(after: string | null) {
     setCursor(after);
     setSelected(null);
+    setUrlProfileId(null);
+    setUrlProfileLookup(null);
   }
 
   function reload() {
@@ -1802,6 +2477,27 @@ function ScopedProfiles({
   );
   const isPaginatedView =
     cursor !== null || (profiles.state === "ready" && profiles.data.next !== null);
+  const hasProfilesRead = profiles.state === "ready" || profiles.previousData !== undefined;
+  const isStaleAnalytics = profiles.state !== "ready" && profiles.previousData !== undefined;
+  const isRetryingRead =
+    retryAttempt !== null && retryAttempt === attempt && profiles.state === "loading";
+  const qualifiedCount = useMemo(
+    () =>
+      activeProfiles.filter(
+        (profile) =>
+          profile.qualification === "qualified" ||
+          profile.qualification === "ready" ||
+          observedQualifiedRefs.has(profile.reference),
+      ).length,
+    [activeProfiles, observedQualifiedRefs],
+  );
+  const qualifiedSummary =
+    activeProfiles.length > 0
+      ? `${String(qualifiedCount)} / ${String(activeProfiles.length)} ${activeProfiles.length > 1 ? "profils qualifiés" : "profil qualifié"}`
+      : "Aucun profil actif";
+  const selectedIsRevoked =
+    selectedProfile !== null &&
+    (selectedProfile.subjectStatus === "revoked" || optimisticRevokedIds.has(selectedProfile.id));
   const checkedReferences = useMemo(() => {
     const refs = new Set<string>(cachedEagerDetails.keys());
     if (selectedProfile && selectedDetailRead.state === "ready") {
@@ -2035,7 +2731,7 @@ function ScopedProfiles({
               }}
             >
               <PlusCircle size={15} strokeWidth={1.85} aria-hidden="true" />
-              <span>Ajouter un fournisseur IA</span>
+              <span>Assistant d’ajout de fournisseur</span>
             </Button>
             {creating !== null ? (
               <Button
@@ -2055,6 +2751,7 @@ function ScopedProfiles({
                 const items: ActionOverflowMenuItem[] = [
                   {
                     id: "manual-local",
+                    testId: "provider-manual-local",
                     label:
                       creating === "local" ? "Fermer l’ajout local" : "Ajouter un profil local",
                     icon: <HardDrive size={14} strokeWidth={1.85} />,
@@ -2066,6 +2763,7 @@ function ScopedProfiles({
                 if (!runtime.localOnlyEnforced) {
                   items.push({
                     id: "manual-cloud",
+                    testId: "provider-manual-cloud",
                     label:
                       creating === "cloud" ? "Fermer l’ajout cloud" : "Ajouter un profil cloud",
                     icon: <Cloud size={14} strokeWidth={1.85} />,
@@ -2128,7 +2826,11 @@ function ScopedProfiles({
             <LocalProviderProfileForm
               transport={transport}
               scope={scope}
-              onSaved={reload}
+              onSaved={() => {
+                clearLocalProviderDraft(scope);
+                writePersistedCreateMode(scope, null);
+                reload();
+              }}
               profiles={activeProfiles}
             />
           ) : null}
@@ -2136,29 +2838,51 @@ function ScopedProfiles({
             <CloudProviderProfileForm
               transport={transport}
               scope={scope}
-              onSaved={reload}
+              onSaved={() => {
+                writePersistedCreateMode(scope, null);
+                reload();
+              }}
               suggestedModels={activeProfiles}
             />
           ) : null}
         </>
       ) : null}
 
-      {isPaginatedView && activeProfiles.length > 0 ? (
-        <p className="space-muted" role="status" data-testid="provider-fleet-page-scope">
-          Statistiques calculées sur cette page ({String(activeProfiles.length)} profils affichés ;
-          d’autres pages existent).
+      {hasProfilesRead && !isCompactViewport ? (
+        <>
+          {isPaginatedView && activeProfiles.length > 0 ? (
+            <p className="space-muted" role="status" data-testid="provider-fleet-page-scope">
+              Statistiques calculées sur cette page ({String(activeProfiles.length)} profils
+              affichés ; d’autres pages existent).
+            </p>
+          ) : null}
+          {isStaleAnalytics ? (
+            <p className="space-muted" role="status" data-testid="provider-analytics-stale-notice">
+              Actualisation échouée : les graphiques affichent les dernières données lues
+              précédemment.
+            </p>
+          ) : null}
+          <div className="ui-analytics-grid">
+            {activeProfiles.length > 0 ? (
+              <ProviderFleetChart
+                profiles={activeProfiles}
+                qualifiedReferences={observedQualifiedRefs}
+                checkedReferences={checkedReferences}
+              />
+            ) : null}
+            <ModelCostComparisonChart profiles={activeProfiles} />
+          </div>
+        </>
+      ) : null}
+
+      {hasProfilesRead && isCompactViewport ? (
+        <p
+          className="space-muted provider-qualified-summary"
+          data-testid="provider-qualified-summary"
+        >
+          Synthèse : <strong>{qualifiedSummary}</strong>
         </p>
       ) : null}
-      <div className="ui-analytics-grid">
-        {activeProfiles.length > 0 ? (
-          <ProviderFleetChart
-            profiles={activeProfiles}
-            qualifiedReferences={observedQualifiedRefs}
-            checkedReferences={checkedReferences}
-          />
-        ) : null}
-        <ModelCostComparisonChart profiles={activeProfiles} />
-      </div>
 
       {missingTargetId ? (
         <div className="space-warning-box" role="alert" data-testid="provider-missing-target">
@@ -2169,27 +2893,77 @@ function ScopedProfiles({
         </div>
       ) : null}
 
+      {urlProfileLookup?.status === "missing" ? (
+        <div className="space-warning-box" role="alert" data-testid="provider-missing-url-profile">
+          <span>
+            Le profil demandé dans l’adresse (<code>{urlProfileLookup.id}</code>) est introuvable
+            dans cette portée.
+          </span>
+        </div>
+      ) : null}
+
+      {selectedIsRevoked ? (
+        <div
+          className="space-warning-box"
+          role="status"
+          data-testid="provider-revoked-target-notice"
+        >
+          <span>
+            Le profil ciblé (« {profileDisplayName(selectedProfile)} ») a été retiré : consultation
+            seule disponible.
+          </span>
+        </div>
+      ) : null}
+
       <div className="provider-layout">
         <div className="provider-list-region">
-          {profiles.state === "loading" ? <p role="status">Lecture des profils…</p> : null}
-          {profiles.state === "error" ? <p role="alert">Impossible de lire les profils.</p> : null}
+          {profiles.state === "loading" ? (
+            <p role="status">
+              {isRetryingRead
+                ? "Nouvelle tentative de lecture des profils en cours…"
+                : "Lecture des profils…"}
+            </p>
+          ) : null}
+          {profiles.state === "error" ? (
+            <div
+              className="space-error-box provider-profiles-error-box"
+              role="alert"
+              data-testid="provider-profiles-error"
+            >
+              <div className="provider-profiles-error-head">
+                <AlertCircle size={16} strokeWidth={2} aria-hidden="true" />
+                <strong>Échec de lecture des profils</strong>
+              </div>
+              <span>Impossible de lire les profils.</span>
+              <div className="space-actions">
+                <Button
+                  className="control-button"
+                  data-testid="provider-profiles-retry"
+                  onPress={() => {
+                    setRetryAttempt(attempt + 1);
+                    reload();
+                  }}
+                >
+                  Réessayer la lecture
+                </Button>
+              </div>
+            </div>
+          ) : null}
           {profiles.state === "ready" ? (
             activeProfiles.length === 0 ? (
-              <div className="provider-empty">
-                <EmptyState
-                  icon={<Cpu size={20} strokeWidth={1.75} />}
-                  title="Aucun profil dans cette portée."
-                  description={
-                    aifmManagedOnly
-                      ? "Aucun modèle provisionné dans cette portée. Demandez à votre administrateur d’activer un modèle pour votre organisation."
-                      : readOnlySession
-                        ? "Aucun profil configuré dans cette portée. Contactez un opérateur habilité pour ajouter un modèle."
-                        : runtime.localOnlyEnforced
-                          ? "Ajoutez un modèle local (Ollama, LM Studio, llama.cpp, MLX) ou auto-hébergé privé (vLLM, LiteLLM, Nemotron)."
-                          : "Ajoutez un modèle local (Ollama, LM Studio, llama.cpp, MLX), auto-hébergé privé (vLLM, LiteLLM) ou cloud chiffré (Google Gemini, OpenAI, Anthropic, Mistral)."
-                  }
-                />
-              </div>
+              <EmptyState
+                icon={<Cpu size={20} strokeWidth={1.75} />}
+                title="Aucun profil dans cette portée."
+                description={
+                  aifmManagedOnly
+                    ? "Aucun modèle provisionné dans cette portée. Demandez à votre administrateur d’activer un modèle pour votre organisation."
+                    : readOnlySession
+                      ? "Aucun profil configuré dans cette portée. Contactez un opérateur habilité pour ajouter un modèle."
+                      : runtime.localOnlyEnforced
+                        ? "Ajoutez un modèle local (Ollama, LM Studio, llama.cpp, MLX) ou auto-hébergé privé (vLLM, LiteLLM, Nemotron)."
+                        : "Ajoutez un modèle local (Ollama, LM Studio, llama.cpp, MLX), auto-hébergé privé (vLLM, LiteLLM) ou cloud chiffré (Google Gemini, OpenAI, Anthropic, Mistral)."
+                }
+              />
             ) : (
               <ul className="provider-list" aria-label="Profils configurés">
                 {activeProfiles.map((profile) => {
@@ -2209,6 +2983,7 @@ function ScopedProfiles({
                         settings.profileVersion === profile.version
                       }
                       canSetDefault={canSetDefault}
+                      defaultDisabledReason={defaultDisabledReason}
                       canMutate={!readOnlySession && !managedModelsOnly}
                       readOnly={readOnlySession}
                       mutating={mutatingRow}
@@ -2283,6 +3058,40 @@ function ScopedProfiles({
           />
         ) : null}
       </div>
+      {hasProfilesRead && isCompactViewport ? (
+        <details
+          className="local-disclosure provider-analytics-disclosure"
+          data-testid="provider-analytics-disclosure"
+          open={mobileAnalyticsOpen}
+          onToggle={(event) => {
+            setMobileAnalyticsOpen(event.currentTarget.open);
+          }}
+        >
+          <summary>Synthèse flotte et coûts ({qualifiedSummary})</summary>
+          {isPaginatedView && activeProfiles.length > 0 ? (
+            <p className="space-muted" role="status" data-testid="provider-fleet-page-scope">
+              Statistiques calculées sur cette page ({String(activeProfiles.length)} profils
+              affichés ; d’autres pages existent).
+            </p>
+          ) : null}
+          {isStaleAnalytics ? (
+            <p className="space-muted" role="status" data-testid="provider-analytics-stale-notice">
+              Actualisation échouée : les graphiques affichent les dernières données lues
+              précédemment.
+            </p>
+          ) : null}
+          <div className="ui-analytics-grid">
+            {activeProfiles.length > 0 ? (
+              <ProviderFleetChart
+                profiles={activeProfiles}
+                qualifiedReferences={observedQualifiedRefs}
+                checkedReferences={checkedReferences}
+              />
+            ) : null}
+            <ModelCostComparisonChart profiles={activeProfiles} />
+          </div>
+        </details>
+      ) : null}
       {defaultRead.state === "error" ? (
         <p className="space-muted">
           Préférence de modèle indisponible. Actualisez les profils pour réessayer.

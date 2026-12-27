@@ -38,6 +38,7 @@ function makeOverviewView(transport: FixtureTransport, active = BASE_PROJECT, at
     projects: [active],
     selectedProjectId: active.id,
     selectedProject: active,
+    selectedProjectResolved: true,
     isGlobal: false,
     selectedWorkspaceId: null,
     selectedWorkspaceRepoId: null,
@@ -100,7 +101,7 @@ describe("M241 185-R6 — Synchronie des formulaires et registre (FIAB-1326..133
       commands: { ReviseProject: makeReceipt },
     });
     const view = render(makeOverviewView(transport));
-    fireEvent.click(screen.getByRole("button", { name: "Modifier le nom ou le mandat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Modifier le projet" }));
     const nameInput = screen.getByLabelText<HTMLInputElement>("Nom mis à jour du projet");
     const descInput = screen.getByLabelText<HTMLInputElement>("Description du projet");
     const weightInput = screen.getByLabelText<HTMLInputElement>("Poids (1..10)");
@@ -142,8 +143,10 @@ describe("M241 185-R6 — Synchronie des formulaires et registre (FIAB-1326..133
     });
     const goalView = render(makeOverviewView(goalTransport, BASE_PROJECT, 0));
     await screen.findByText("Alpha");
-    fireEvent.click(screen.getByRole("button", { name: "Modifier le nom ou le mandat" }));
-    const defInput = screen.getByLabelText<HTMLInputElement>("Référence définition / mandat");
+    fireEvent.click(screen.getByRole("button", { name: "Modifier le projet ou l’objectif" }));
+    const defInput = screen.getByLabelText<HTMLInputElement>(
+      "Référence de définition de l’objectif",
+    );
     const policySelect = screen.getByLabelText<HTMLSelectElement>("Politique de clôture");
 
     fireEvent.change(defInput, { target: { value: "mandat-local-1" } });
@@ -183,7 +186,7 @@ describe("M241 185-R6 — Synchronie des formulaires et registre (FIAB-1326..133
     });
     render(makeOverviewView(transport));
     await screen.findByText("Alpha");
-    await user.click(screen.getByRole("button", { name: "Modifier le nom ou le mandat" }));
+    await user.click(screen.getByRole("button", { name: "Modifier le projet ou l’objectif" }));
     const reason = screen.getByLabelText<HTMLInputElement>("Motif de la révision");
     const defaultReason = reason.value;
     fireEvent.change(reason, { target: { value: "Motif réservé à Alpha" } });
@@ -220,7 +223,7 @@ describe("M241 185-R6 — Synchronie des formulaires et registre (FIAB-1326..133
         },
       });
       const view = render(makeOverviewView(transport));
-      fireEvent.click(screen.getByRole("button", { name: "Modifier le nom ou le mandat" }));
+      fireEvent.click(screen.getByRole("button", { name: "Modifier le projet" }));
       const name = screen.getByLabelText<HTMLInputElement>("Nom mis à jour du projet");
       fireEvent.change(name, { target: { value: "Alpha modifié" } });
       transport.hold("ReviseProject");
@@ -259,7 +262,7 @@ describe("M241 185-R6 — Synchronie des formulaires et registre (FIAB-1326..133
     });
     render(makeOverviewView(transport));
     await screen.findByText("Alpha");
-    await user.click(screen.getByRole("button", { name: "Modifier le nom ou le mandat" }));
+    await user.click(screen.getByRole("button", { name: "Modifier le projet ou l’objectif" }));
     transport.hold("ReviseGoal");
     await user.click(screen.getByRole("button", { name: "Enregistrer l’objectif" }));
     expect(transport.commands("ReviseGoal")[0]?.request.aggregate_id).toBe(goals[0]?.goal_id);
@@ -269,7 +272,7 @@ describe("M241 185-R6 — Synchronie des formulaires et registre (FIAB-1326..133
     await user.click(await screen.findByRole("option", { name: "Bêta" }));
     await act(() => transport.release("ReviseGoal"));
     results.push([
-      screen.getByLabelText<HTMLInputElement>("Référence définition / mandat").value,
+      screen.getByLabelText<HTMLInputElement>("Référence de définition de l’objectif").value,
       Boolean(screen.queryByTestId("revise-conflict-compare")),
       Boolean(screen.queryByRole("button", { name: "Adopter la révision serveur" })),
     ]);

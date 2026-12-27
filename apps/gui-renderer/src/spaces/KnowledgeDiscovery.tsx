@@ -21,12 +21,12 @@ import {
 // AUI-0918 : seul `technical_resource` est accepté par `crates/unleash-store/src/discovery/query.rs:350-362`.
 const supportedCategories = [{ value: "technical_resource", label: "Ressource technique" }];
 
-const coverageLabels: Readonly<Record<string, string>> = {
-  complete: "Couverture complète",
-  partial: "Couverture partielle",
-  stale: "Couverture obsolète",
-  unavailable: "Couverture indisponible",
-};
+const coverageLabels: ReadonlyMap<string, string> = new Map([
+  ["complete", "Couverture complète"],
+  ["partial", "Couverture partielle"],
+  ["stale", "Couverture obsolète"],
+  ["unavailable", "Couverture indisponible"],
+]);
 
 type DiscoveryResultItem = {
   readonly id: string;
@@ -124,6 +124,10 @@ export function KnowledgeDiscovery({
   const [category, setCategory] = useState("technical_resource");
   const [objectiveInput, setObjectiveInput] = useState<string | null>(null);
   const [justification, setJustification] = useState("");
+  const [justificationOrigin, setJustificationOrigin] = useState<{
+    readonly intentId: string | null;
+    readonly objective: string;
+  } | null>(null);
   const [intent, setIntent] = useState<{
     id: string;
     revision: number;
@@ -138,9 +142,20 @@ export function KnowledgeDiscovery({
   const [receiptState, setReceiptState] = useState<DiscoveryReceiptState | null>(null);
   const [recordedReceiptId, setRecordedReceiptId] = useState<string | null>(null);
   const submittedIntent = useRef<{ category: string; objective: string } | null>(null);
+  const justificationOriginRef = useRef<{
+    readonly intentId: string | null;
+    readonly objective: string;
+  } | null>(null);
   const activeQueryIdRef = useRef<string | null>(null);
   const receiptSeqRef = useRef(0);
   const objective = objectiveInput ?? searchQuery;
+
+  function updateJustificationOrigin(
+    next: { readonly intentId: string | null; readonly objective: string } | null,
+  ) {
+    justificationOriginRef.current = next;
+    setJustificationOrigin(next);
+  }
 
   useEffect(() => {
     if (initialOpen || returnDraftId !== null) {
@@ -201,6 +216,16 @@ export function KnowledgeDiscovery({
     if (operation === "DeclareWorkIntent" && submittedIntent.current) {
       activeQueryIdRef.current = null;
       receiptSeqRef.current += 1;
+      const nextObjective = submittedIntent.current.objective;
+      const prevOrigin = justificationOriginRef.current;
+      // AUI-4515 : réinitialiser le motif lorsqu'un nouvel objectif distinct est déclaré.
+      if (
+        prevOrigin !== null &&
+        (prevOrigin.objective.length === 0 || !nextObjective.startsWith(prevOrigin.objective))
+      ) {
+        setJustification("");
+        updateJustificationOrigin(null);
+      }
       setIntent({
         id: receipt.aggregate_id,
         revision: receipt.new_revision,
@@ -234,6 +259,9 @@ export function KnowledgeDiscovery({
         ? receipt.result_ref.slice("discovery-receipt:".length)
         : receipt.aggregate_id;
       setRecordedReceiptId(isValidUuid(refId) ? refId : receipt.aggregate_id);
+      // AUI-4515 : une fois la décision consignée, consommer et vider le motif pour toute découverte ultérieure.
+      setJustification("");
+      updateJustificationOrigin(null);
     }
     onChange();
   });
@@ -263,7 +291,23 @@ export function KnowledgeDiscovery({
     justification.trim().length > 0,
   );
 
-  function invalidateProgressOnInputEdit() {
+  function invalidateProgressOnInputEdit(nextObjective?: string) {
+    if (recordedReceiptId !== null) {
+      setJustification("");
+      updateJustificationOrigin(null);
+    } else if (justificationOriginRef.current !== null && typeof nextObjective === "string") {
+      const prevObj = justificationOriginRef.current.objective;
+      const trimmedNext = nextObjective.trim();
+      if (
+        prevObj.length > 0 &&
+        trimmedNext.length > 0 &&
+        !trimmedNext.startsWith(prevObj) &&
+        !prevObj.startsWith(trimmedNext)
+      ) {
+        setJustification("");
+        updateJustificationOrigin(null);
+      }
+    }
     if (queryInfo !== null || receiptState !== null || recordedReceiptId !== null) {
       activeQueryIdRef.current = null;
       receiptSeqRef.current += 1;
@@ -331,8 +375,9 @@ export function KnowledgeDiscovery({
                   value={objective}
                   disabled={locked}
                   onChange={(event) => {
-                    setObjectiveInput(event.currentTarget.value);
-                    invalidateProgressOnInputEdit();
+                    const nextVal = event.currentTarget.value;
+                    setObjectiveInput(nextVal);
+                    invalidateProgressOnInputEdit(nextVal);
                   }}
                 />
               </label>
@@ -446,7 +491,7 @@ export function KnowledgeDiscovery({
                     <p className="catalog-caption">
                       Révision du catalogue vérifiée : {String(readyReceipt.catalogRevision)}
                       {readyReceipt.coverageStatus
-                        ? ` · ${coverageLabels[readyReceipt.coverageStatus] ?? readyReceipt.coverageStatus}`
+                        ? ` · ${coverageLabels.get(readyReceipt.coverageStatus) ?? readyReceipt.coverageStatus}`
                         : ""}
                     </p>
                     {readyReceipt.results.length > 0 ? (
@@ -482,6 +527,29 @@ export function KnowledgeDiscovery({
                     ) : null}
                   </div>
                 ) : null}
+                {justification.trim().length > 0 &&
+                justificationOrigin !== null &&
+                justificationOrigin.objective !== intent.objective ? (
+                  <div
+                    className="space-actions"
+                    role="note"
+                    data-testid="discovery-justification-origin-notice"
+                  >
+                    <span className="catalog-caption">
+                      Motif repris du brouillon précédent (« {justificationOrigin.objective} ») :
+                      vérifiez qu’il correspond bien à « {intent.objective} ».
+                    </span>
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        setJustification("");
+                        updateJustificationOrigin(null);
+                      }}
+                    >
+                      Effacer le motif
+                    </Button>
+                  </div>
+                ) : null}
                 <label className="space-field">
                   <span>Motif de création</span>
                   <input
@@ -490,7 +558,13 @@ export function KnowledgeDiscovery({
                     disabled={locked}
                     placeholder="Expliquez pourquoi une nouvelle ressource est nécessaire"
                     onChange={(event) => {
-                      setJustification(event.currentTarget.value);
+                      const nextVal = event.currentTarget.value;
+                      setJustification(nextVal);
+                      updateJustificationOrigin(
+                        nextVal.trim().length > 0
+                          ? { intentId: intent.id, objective: intent.objective }
+                          : null,
+                      );
                     }}
                   />
                 </label>

@@ -418,24 +418,154 @@ a.control-button {
 
 .split-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
+}
+
+@media (min-width: 1600px) {
+  .split-grid {
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  }
+}
+
+.diff-column-headers {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  padding: 6px var(--space-3);
+  border: 1px solid var(--color-border);
+  border-bottom: 0;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+  background-color: var(--color-surface-subtle);
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.diff-column-headers-unified {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.diff-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.diff-unified-view {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 0 0 var(--radius-control) var(--radius-control);
+  background-color: var(--color-background);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+
+.diff-unified-line {
+  display: grid;
+  grid-template-columns: 3.5rem 1.25rem minmax(0, 1fr);
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 45%, transparent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff-unified-line-removed {
+  background-color: color-mix(in srgb, var(--color-danger) 12%, var(--color-background));
+}
+
+.diff-unified-line-added {
+  background-color: color-mix(in srgb, var(--color-success) 12%, var(--color-background));
+}
+
+.diff-unified-line-active {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: -2px;
+}
+
+.diff-unified-lineno {
+  color: var(--color-text-secondary);
+  text-align: right;
+  user-select: none;
 }
 
 .codemirror-host {
   max-height: 320px;
   overflow: auto;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-control);
+  border-radius: 0 0 var(--radius-control) var(--radius-control);
 }
 
 .markdown-ast-view {
+  position: relative;
   max-height: 320px;
   overflow-y: auto;
   padding: var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
   background-color: var(--color-background);
+  container-type: scroll-state;
+}
+
+.markdown-ast-view::after {
+  content: "";
+  display: block;
+  position: sticky;
+  inset-block-end: 0;
+  block-size: 0.75rem;
+  margin-block-start: -0.75rem;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(farthest-side at 50% 100%, rgb(15 23 42 / 0.18), transparent);
+  transition: opacity 0.2s;
+}
+
+@container scroll-state(scrollable: block-end) {
+  .markdown-ast-view::after {
+    opacity: 1;
+  }
+}
+
+@supports not (container-type: scroll-state) {
+  .markdown-ast-view {
+    background:
+      linear-gradient(transparent, var(--color-background) 70%) bottom / 100% 2.5rem no-repeat local,
+      radial-gradient(farthest-side at 50% 100%, rgb(15 23 42 / 0.16), transparent) bottom / 100%
+        0.75rem no-repeat,
+      var(--color-background);
+  }
+}
+
+.markdown-ast-view-expanded {
+  max-height: none;
+  overflow-y: visible;
+}
+
+.markdown-ast-view-expanded::after {
+  display: none;
+}
+
+.report-scroll-more-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  padding: 4px var(--space-2);
+  border-radius: var(--radius-control);
+  background-color: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
 }
 
 .xterm-neutralized-style {
@@ -645,6 +775,59 @@ a.control-button {
   color: var(--xterm-on-light-fg);
 }
 
+/* AUI-4501 : en thème clair, --xterm-fg est sombre (#0b0f14) et --xterm-bg est clair (#f1f5f9).
+   Le fond inversé (.xterm-bg-257) utilise --xterm-fg comme fond : il exige donc des encres claires
+   (--xterm-bg / --xterm-ansi-*) au lieu des encres sombres --xterm-on-light-*. */
+:root:not([data-theme="dark"]) .xterm-host .xterm-bg-257,
+[data-theme="light"] .xterm-host .xterm-bg-257,
+.xterm-host[data-terminal-theme="light"] .xterm-bg-257 {
+  background-color: var(--xterm-fg);
+  color: var(--xterm-bg);
+}
+:root:not([data-theme="dark"]) .xterm-host .xterm-bg-257:is(.xterm-fg-0, .xterm-fg-8),
+[data-theme="light"] .xterm-host .xterm-bg-257:is(.xterm-fg-0, .xterm-fg-8),
+.xterm-host[data-terminal-theme="light"] .xterm-bg-257:is(.xterm-fg-0, .xterm-fg-8) {
+  color: var(--xterm-ansi-0);
+}
+:root:not([data-theme="dark"]) .xterm-host .xterm-bg-257:is(.xterm-fg-1, .xterm-fg-9),
+[data-theme="light"] .xterm-host .xterm-bg-257:is(.xterm-fg-1, .xterm-fg-9),
+.xterm-host[data-terminal-theme="light"] .xterm-bg-257:is(.xterm-fg-1, .xterm-fg-9) {
+  color: var(--xterm-ansi-1);
+}
+:root:not([data-theme="dark"]) .xterm-host .xterm-bg-257:is(.xterm-fg-2, .xterm-fg-10),
+[data-theme="light"] .xterm-host .xterm-bg-257:is(.xterm-fg-2, .xterm-fg-10),
+.xterm-host[data-terminal-theme="light"] .xterm-bg-257:is(.xterm-fg-2, .xterm-fg-10) {
+  color: var(--xterm-ansi-2);
+}
+:root:not([data-theme="dark"]) .xterm-host .xterm-bg-257:is(.xterm-fg-3, .xterm-fg-11),
+[data-theme="light"] .xterm-host .xterm-bg-257:is(.xterm-fg-3, .xterm-fg-11),
+.xterm-host[data-terminal-theme="light"] .xterm-bg-257:is(.xterm-fg-3, .xterm-fg-11) {
+  color: var(--xterm-ansi-3);
+}
+:root:not([data-theme="dark"]) .xterm-host .xterm-bg-257:is(.xterm-fg-4, .xterm-fg-12),
+[data-theme="light"] .xterm-host .xterm-bg-257:is(.xterm-fg-4, .xterm-fg-12),
+.xterm-host[data-terminal-theme="light"] .xterm-bg-257:is(.xterm-fg-4, .xterm-fg-12) {
+  color: var(--xterm-ansi-4);
+}
+:root:not([data-theme="dark"]) .xterm-host .xterm-bg-257:is(.xterm-fg-5, .xterm-fg-13),
+[data-theme="light"] .xterm-host .xterm-bg-257:is(.xterm-fg-5, .xterm-fg-13),
+.xterm-host[data-terminal-theme="light"] .xterm-bg-257:is(.xterm-fg-5, .xterm-fg-13) {
+  color: var(--xterm-ansi-5);
+}
+:root:not([data-theme="dark"]) .xterm-host .xterm-bg-257:is(.xterm-fg-6, .xterm-fg-14),
+[data-theme="light"] .xterm-host .xterm-bg-257:is(.xterm-fg-6, .xterm-fg-14),
+.xterm-host[data-terminal-theme="light"] .xterm-bg-257:is(.xterm-fg-6, .xterm-fg-14) {
+  color: var(--xterm-ansi-6);
+}
+:root:not([data-theme="dark"])
+  .xterm-host
+  .xterm-bg-257:is(.xterm-fg-7, .xterm-fg-15, .xterm-fg-257),
+[data-theme="light"] .xterm-host .xterm-bg-257:is(.xterm-fg-7, .xterm-fg-15, .xterm-fg-257),
+.xterm-host[data-terminal-theme="light"]
+  .xterm-bg-257:is(.xterm-fg-7, .xterm-fg-15, .xterm-fg-257) {
+  color: var(--xterm-bg);
+}
+
 .csv-grid-wrap {
   margin-top: var(--space-3);
   overflow-x: auto;
@@ -826,7 +1009,7 @@ a.control-button {
 
 .workflow-run-form .control-button:disabled,
 .workflow-run-list .control-button:disabled {
-  opacity: 0.6;
+  opacity: 1;
   cursor: not-allowed;
 }
 
@@ -1170,6 +1353,10 @@ a.control-button {
   min-width: 0;
 }
 
+.guard-approvals + .space-grid {
+  margin-top: var(--space-4);
+}
+
 .space-subcard {
   min-width: 0;
   padding: var(--space-3);
@@ -1272,6 +1459,10 @@ a.control-button {
   align-items: center;
 }
 
+.space-actions-align-end {
+  align-items: flex-end;
+}
+
 .space-subnav-bar {
   padding: var(--space-2) var(--space-3);
 }
@@ -1338,6 +1529,17 @@ a.control-button {
 
 .space-feedback {
   margin-top: var(--space-3);
+}
+
+.space-feedback:empty {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
 }
 
 .space-receipt-card {
@@ -1448,7 +1650,8 @@ a.control-button {
 }
 
 .palette-modal {
-  width: min(100%, 46rem);
+  width: min(100%, 40rem);
+  margin-inline: auto;
   outline: none;
 }
 
@@ -1507,6 +1710,17 @@ a.control-button {
   margin-top: var(--space-3);
   padding-top: var(--space-2);
   border-top: 1px solid var(--color-border);
+}
+
+:where(details > summary),
+.q20-tech-details > summary,
+.space-muted > summary,
+.space-parity-drawer > summary {
+  min-block-size: 24px;
+  min-height: 24px;
+  box-sizing: border-box;
+  padding-block: 4px;
+  width: 100%;
 }
 
 .q20-tech-details summary {
@@ -1806,7 +2020,7 @@ a.control-button {
     > header.top-header.project-topbar:has(.shell-context-v2):has(.remote-session-controls) {
     grid-template-columns: var(--rail-width) minmax(13rem, 1fr) minmax(0, auto);
     gap: var(--space-3);
-    padding-block: 6px;
+    padding-block: 0;
   }
 
   .app-shell:not([data-compact-nav="true"])
@@ -1814,6 +2028,7 @@ a.control-button {
     .shell-context-v2 {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 8px 12px;
+    padding-block: 6px;
     min-width: 0;
   }
 
@@ -1830,6 +2045,7 @@ a.control-button {
     .shell-tools {
     flex-wrap: wrap;
     justify-content: flex-end;
+    padding-block: 6px;
     row-gap: 4px;
     max-width: 100%;
   }

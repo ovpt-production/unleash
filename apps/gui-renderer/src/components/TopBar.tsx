@@ -9,7 +9,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Lock, LogOut } from "lucide-react";
+import { Lock, LogOut, RefreshCw, Wifi, WifiOff } from "lucide-react";
+import { isEnterprisePolicyLocked, isK8sManagedWorkspace } from "../ipc/enterpriseCatalog";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { ThemeMode } from "../ipc/types";
 import {
   formatReadableWorkspaceLabel,
@@ -104,6 +106,7 @@ type Props = {
 
 export const TopBar = memo(function TopBar(props: Props) {
   const { projects, workspaces, projectId, workspace } = props;
+  const runtime = useRuntimeContext();
   const bar = useRef<HTMLElement>(null);
   const connectionContainerRef = useRef<HTMLDivElement>(null);
   const connectionTriggerRef = useRef<HTMLButtonElement>(null);
@@ -195,21 +198,32 @@ export const TopBar = memo(function TopBar(props: Props) {
 
   const remoteSession = props.remoteSession ?? null;
   const readOnly = remoteSession?.read_only === true;
-  const isConfinedK8s =
-    remoteSession?.auth_mode === "persistent_confined_ui" ||
-    remoteSession?.k8s_managed_workspace === true;
-  const isEnterpriseMode = isConfinedK8s || remoteSession?.enterprise_policy_locked === true;
+  const isConfinedK8s = isK8sManagedWorkspace(remoteSession);
+  const isEnterpriseMode = isConfinedK8s || isEnterprisePolicyLocked(remoteSession);
+  const isWebSessionUnknown = remoteSession === null && runtime.runtimeMode === "web";
 
   const connectionPrefix = readOnly
     ? "Lecture seule"
-    : remoteSession?.remote_mode
-      ? "Connexion distante"
-      : "Connexion locale";
+    : remoteSession
+      ? remoteSession.remote_mode
+        ? "Connexion distante"
+        : "Connexion locale"
+      : isWebSessionUnknown
+        ? "Connexion Web"
+        : "Connexion locale";
   const connectionTitle = remoteSession
     ? remoteSession.remote_mode
       ? "Instance Web distante"
       : "Instance Web locale"
-    : "Service local";
+    : isWebSessionUnknown
+      ? "Instance Web"
+      : "Service local";
+  const activeProjectLabel = projects.find((item) => item.id === projectId)?.name ?? null;
+  const activeWorkspaceLabel = !projectId
+    ? "Sélectionnez d’abord un projet"
+    : workspace
+      ? (workspace.rootPath.split(/[\\/]/).filter(Boolean).at(-1) ?? workspace.rootPath)
+      : "Racine du projet";
   const remoteLimits = remoteSession ? listRemoteModeLimits(remoteSession) : [];
   const showRemoteActorControls =
     remoteSession !== null && remoteSession.authenticated && remoteSession.auth_mode !== "none";
@@ -264,7 +278,7 @@ export const TopBar = memo(function TopBar(props: Props) {
       aria-label="Barre d’outils OVPT · Unleash"
       data-enterprise-mode={isEnterpriseMode ? "true" : undefined}
     >
-      <div className="shell-identity">
+      <div className="shell-identity" data-rail-collapsed={!props.navExpanded ? "true" : undefined}>
         <button
           type="button"
           className="shell-icon-button"
@@ -301,7 +315,12 @@ export const TopBar = memo(function TopBar(props: Props) {
         </div>
       ) : (
         <div className="shell-context shell-context-v2">
-          <div className="shell-context-choice">
+          <div
+            className="shell-context-choice"
+            title={
+              activeProjectLabel ? `Projet actif : ${activeProjectLabel}` : "Choisir un projet"
+            }
+          >
             <SmartField
               label="Projet actif"
               placeholder="Choisir un projet"
@@ -327,11 +346,15 @@ export const TopBar = memo(function TopBar(props: Props) {
               <ShellIcon name="plus" />
             </button>
           </div>
-          <div className="shell-context-choice">
+          <div
+            className="shell-context-choice"
+            title={`Espace de travail : ${activeWorkspaceLabel}`}
+          >
             <SmartField
               label="Espace de travail"
+              placeholder={projectId ? "Choisir un espace" : "Sélectionnez d’abord un projet"}
               options={workspaceOptions}
-              value={workspace?.id ?? "project-root"}
+              value={projectId ? (workspace?.id ?? "project-root") : ""}
               disabled={!projectId}
               onValueChange={(value) => {
                 if (!projectId) return;
@@ -442,9 +465,9 @@ export const TopBar = memo(function TopBar(props: Props) {
           <button
             ref={connectionTriggerRef}
             type="button"
-            className="inline-flex min-h-7 cursor-pointer items-center rounded-full border-0 bg-transparent px-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ovpt-focus"
+            className="connection-popover-trigger"
             aria-expanded={connectionOpen}
-            aria-controls={connectionPanelId}
+            aria-controls={connectionOpen ? connectionPanelId : undefined}
             aria-label={`${connectionPrefix} · ${props.status}`}
             title={`${connectionPrefix} · ${props.status}`}
             data-testid="connection-popover-trigger"
@@ -456,8 +479,31 @@ export const TopBar = memo(function TopBar(props: Props) {
               className={props.statusClass}
               aria-live="polite"
               data-testid="connection-status-badge"
+              data-status-label={props.status}
             >
-              {connectionPrefix} · {props.status}
+              {props.statusClass.includes("badge-success") ? (
+                <Wifi
+                  size={13}
+                  strokeWidth={2}
+                  className="connection-status-icon"
+                  aria-hidden="true"
+                />
+              ) : props.statusClass.includes("badge-danger") ? (
+                <WifiOff
+                  size={13}
+                  strokeWidth={2}
+                  className="connection-status-icon"
+                  aria-hidden="true"
+                />
+              ) : (
+                <RefreshCw
+                  size={13}
+                  strokeWidth={2}
+                  className="connection-status-icon"
+                  aria-hidden="true"
+                />
+              )}
+              {`${connectionPrefix} · ${props.status}`}
             </span>
           </button>
           {connectionOpen ? (

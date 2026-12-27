@@ -9,6 +9,29 @@ import {
   prefersReducedMotion,
 } from "./chartHelpers";
 
+/** AUI-4258 : distingue explicitement l’échelle plafond et le taux d’occupation de la limite configurée. */
+export function formatCapacityTooltipEntry(
+  val: number | string | undefined,
+  seriesName: string | number | undefined,
+  safeActive: number | null,
+  safeConfigured: number,
+  safeHardMax: number,
+  activePct: number | null,
+): [string, string] {
+  const pctOfCeiling = `${String(val ?? 0)} % du plafond (${String(safeHardMax)})`;
+  if (seriesName === "Exécutions actives") {
+    const configuredPart =
+      activePct !== null && safeActive !== null
+        ? ` · ${String(activePct)} % de la limite configurée (${String(safeActive)}/${String(safeConfigured)})`
+        : "";
+    return [`${pctOfCeiling}${configuredPart}`, "Exécutions actives"];
+  }
+  return [
+    `${pctOfCeiling} (${String(safeConfigured)}/${String(safeHardMax)})`,
+    "Limite configurée",
+  ];
+}
+
 export function CapacityGaugeChart({
   activeSlots,
   configuredLimit,
@@ -65,7 +88,11 @@ export function CapacityGaugeChart({
     <figure
       className={compact ? "ui-chart-card ui-chart-card-compact" : "ui-chart-card"}
       data-testid="capacity-gauge-chart"
-      aria-label={`${title} : limite configurée ${String(safeConfigured)} sur ${String(safeHardMax)}`}
+      aria-label={
+        safeActive !== null && activePct !== null
+          ? `${title} : ${String(safeActive)} sur ${String(safeConfigured)} actives (${String(activePct)} % de la limite configurée), limite configurée ${String(safeConfigured)} sur ${String(safeHardMax)} (${String(configuredPct)} % du plafond)`
+          : `${title} : limite configurée ${String(safeConfigured)} sur ${String(safeHardMax)} (${String(configuredPct)} % du plafond)`
+      }
     >
       <div className="ui-chart-header">
         <div>
@@ -83,7 +110,10 @@ export function CapacityGaugeChart({
             </span>
           </div>
         </div>
-        <span className="ui-chart-pill">{configuredPct}% du plafond</span>
+        {/* AUI-4828 : préciser que ce pourcentage porte sur la limite configurée, pas sur l’occupation active. */}
+        <span className="ui-chart-pill" data-testid="capacity-configured-pill">
+          Limite configurée · <span>{configuredPct}% du plafond</span>
+        </span>
       </div>
 
       <ChartFrame height={height} defaultWidth={260} className="ui-chart-radial-wrap">
@@ -109,7 +139,16 @@ export function CapacityGaugeChart({
                 isAnimationActive={animate}
               />
               <Tooltip
-                formatter={(val) => [`${String(val ?? 0)} %`, "Part du plafond"]}
+                formatter={(val, name) =>
+                  formatCapacityTooltipEntry(
+                    typeof val === "number" || typeof val === "string" ? val : undefined,
+                    name,
+                    safeActive,
+                    safeConfigured,
+                    safeHardMax,
+                    activePct,
+                  )
+                }
                 contentStyle={CHART_TOOLTIP_STYLE}
                 labelStyle={CHART_TOOLTIP_LABEL_STYLE}
                 itemStyle={CHART_TOOLTIP_ITEM_STYLE}

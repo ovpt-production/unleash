@@ -23,6 +23,7 @@ import {
   decodeHierarchyAgentPage,
   decodeInvocations,
   eventDate,
+  eventDescription,
   eventLabel,
   eventRelatesToAgent,
   toHierarchyAgents,
@@ -37,6 +38,20 @@ const PAGE_SIZE = 100;
 const GRAPH_AGENTS_PER_LEVEL = 3;
 const MAX_ROLE_POLICY_CONCURRENCY = 4;
 const MAX_EXTRA_PAGES = 10;
+
+const EXTRA_EVENT_TYPE_LABELS: ReadonlyMap<string, string> = new Map([
+  ["ActionDispatched", "Action transmise"],
+  ["ObservationRecorded", "Observation enregistrée"],
+  ["CheckpointReached", "Point de contrôle atteint"],
+  ["IntegrationBlocked", "Intégration bloquée"],
+  ["DocumentStaleDetected", "Document périmé détecté"],
+]);
+
+function displayEventTitle(item: TimelineEventItem): string {
+  const base = eventLabel(item);
+  if (base !== "Événement du projet") return base;
+  return EXTRA_EVENT_TYPE_LABELS.get(item.envelope.event_type) ?? base;
+}
 
 function createBoundedRolePolicyReader(
   transport: TransportAdapter,
@@ -151,6 +166,8 @@ function ScopedHierarchyPanel({
     const initialId = selectedAgentId ?? readUrlSearchParam("agent");
     return initialId ? { kind: "agent", id: initialId } : null;
   });
+  // AUI-3115 : ne déplacer le focus dans le détail que lors d’une demande explicite (jamais à l’entrée).
+  const [focusInspectorRequested, setFocusInspectorRequested] = useState(false);
   const [focusedAgentId, setFocusedAgentId] = useState(
     () => readUrlSearchParam("agentFocus") ?? "",
   );
@@ -541,11 +558,13 @@ function ScopedHierarchyPanel({
       }
     }
     setPendingEventUrlId(target.kind === "event" ? target.item.envelope.event_id : null);
+    setFocusInspectorRequested(true);
     setSelection(target);
   }
 
   function closeInspector() {
     setPendingEventUrlId(null);
+    setFocusInspectorRequested(false);
     setSelection(null);
     const trigger = graphTrigger.current;
     if (trigger?.isConnected) {
@@ -566,6 +585,14 @@ function ScopedHierarchyPanel({
 
   const hasMorePages = Boolean(page?.nextCursor);
   const isPaginatedProject = hasMorePages || cursorHistory.length > 0;
+  const totalByLevel = useMemo(() => {
+    const counts = new Map<HierarchyAgent["node"]["level"], number>();
+    for (const level of HIERARCHY_LEVELS) counts.set(level, 0);
+    for (const { node } of allAgents) {
+      counts.set(node.level, (counts.get(node.level) ?? 0) + 1);
+    }
+    return counts;
+  }, [allAgents]);
 
   const graph =
     allAgents.length > 0 ? (
@@ -620,6 +647,8 @@ function ScopedHierarchyPanel({
         ) : null}
         <HierarchyDiagram
           agents={visibleAgents}
+          totalByLevel={totalByLevel}
+          isPaginated={isPaginatedProject}
           rolePolicyReader={!compactOrganization || organizationOpen ? rolePolicyReader : null}
           selected={resolvedSelection?.kind === "event" ? null : resolvedSelection}
           highlightedIds={eventAgents.map(({ node }) => node.id)}
@@ -698,12 +727,10 @@ function ScopedHierarchyPanel({
           setOrganizationOpen(event.currentTarget.open);
         }}
       >
-        <summary>
+        <summary className="hierarchy-summary-group">
           {allAgents.length} {allAgents.length === 1 ? "agent chargé" : "agents chargés"} · N+2 :{" "}
-          {allAgents.filter(({ node }) => node.level === "N+2").length}
-          {" · N+1 : "}
-          {allAgents.filter(({ node }) => node.level === "N+1").length}
-          {" · N : "}
+          {allAgents.filter(({ node }) => node.level === "N+2").length} · N+1 :{" "}
+          {allAgents.filter(({ node }) => node.level === "N+1").length} · N :{" "}
           {allAgents.filter(({ node }) => node.level === "N").length}
         </summary>
         {graph}
@@ -759,25 +786,46 @@ function ScopedHierarchyPanel({
           !demo &&
           agentsRead.state === "ready" &&
           allAgents.length === 0 &&
-          compactEmpty ? (
-            <div className="space-actions">
+          compactEmpty &&
+          mission === null ? (
+            <div className="space-stack">
               {effectiveOnCreateAgent ? (
-                <Button
-                  className="control-button"
-                  onPress={() => {
-                    effectiveOnCreateAgent("N+2");
-                  }}
-                >
-                  Ajouter un agent
-                </Button>
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      effectiveOnCreateAgent("N+2");
+                    }}
+                  >
+                    Ajouter un agent
+                  </Button>
+                </div>
               ) : null}
+              <details className="ovpt-disclosure space-muted">
+                <summary>Comprendre les niveaux N+2, N+1 et N</summary>
+                <div className="hierarchy-empty-organization">
+                  {HIERARCHY_LEVELS.map((level) => (
+                    <div key={level}>
+                      <span className="hierarchy-tier-mark">{level}</span>
+                      <strong>{LEVEL_ROLE[level]}</strong>
+                      <p>
+                        {level === "N+2"
+                          ? "Définir l’objectif et l’organisation."
+                          : level === "N+1"
+                            ? "Coordonner la mission et ses ressources."
+                            : "Réaliser une tâche bornée."}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </details>
             </div>
           ) : null}
           {enabled &&
           !demo &&
           agentsRead.state === "ready" &&
           allAgents.length === 0 &&
-          !compactEmpty ? (
+          (!compactEmpty || mission !== null) ? (
             <div className="hierarchy-empty-organization">
               {HIERARCHY_LEVELS.map((level) => (
                 <div key={level}>
@@ -843,6 +891,7 @@ function ScopedHierarchyPanel({
               command={command}
               freshAgents={agentsRead.state === "ready"}
               readOnly={readOnlySession}
+              focusOnOpen={focusInspectorRequested}
               feedback={feedback}
               onRefresh={onRefresh}
               onClose={closeInspector}
@@ -868,78 +917,137 @@ function ScopedHierarchyPanel({
           </div>
           {activity.events.length > 0 ? (
             <ol>
-              {activity.events.map((item) => {
-                const { envelope } = item;
-                const date = eventDate(envelope.occurred_at);
-                const involved =
-                  allAgents.find(({ node }) => node.id === envelope.aggregate_id) ??
-                  allAgents.find(({ node }) => node.id === envelope.payload.agent_id) ??
-                  allAgents.find(({ node }) => eventRelatesToAgent(item, node.id));
-                return (
-                  <li key={envelope.event_id}>
-                    <button
-                      type="button"
-                      className="hierarchy-event"
-                      data-severity={item.severity}
-                      data-event-id={envelope.event_id}
-                      data-related={agent ? eventRelatesToAgent(item, agent.node.id) : undefined}
-                      aria-pressed={event?.envelope.event_id === envelope.event_id}
-                      onClick={() => {
-                        activate({ kind: "event", item, resetCount: activity.resetCount });
-                      }}
-                    >
-                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-                        {item.severity !== "info" ? (
-                          <path d="M12 5v8m0 4h.01" strokeWidth="2" strokeLinecap="round" />
-                        ) : /Run|Workflow|Draft|Task/.test(envelope.event_type) ? (
-                          <path d="M4 5h6v6H4zM14 13h6v6h-6zM10 8h7v5" strokeWidth="1.5" />
-                        ) : /Provider|Model/.test(envelope.event_type) ? (
-                          <path d="m12 3 9 9-9 9-9-9zM8 12h8m-4-4v8" strokeWidth="1.5" />
-                        ) : /Mission|Goal|Agent/.test(envelope.event_type) ? (
-                          <path
-                            d="M9 3h6v6H9zM3 15h6v6H3zM15 15h6v6h-6zM12 9v3m-6 3v-3h12v3"
-                            strokeWidth="1.5"
-                          />
-                        ) : /Guard|Security|Approval|Decision/.test(envelope.event_type) ? (
-                          <path
-                            d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6zM8 12l3 3 5-6"
-                            strokeWidth="1.5"
-                          />
-                        ) : (
-                          <path d="M3 6h7l2 3h9v12H3zM3 6V3h8l2 3" strokeWidth="1.5" />
-                        )}
-                      </svg>
-                      <span>
-                        <strong>{eventLabel(item)}</strong>
-                        {involved ? <span className="space-muted">{involved.name}</span> : null}
-                        {date ? (
-                          <time dateTime={envelope.occurred_at} title={date.exact}>
-                            {date.relative}
-                          </time>
+              {(() => {
+                const titleCounts = new Map<string, number>();
+                for (const entry of activity.events) {
+                  const t = displayEventTitle(entry);
+                  titleCounts.set(t, (titleCounts.get(t) ?? 0) + 1);
+                }
+                return activity.events.map((item) => {
+                  const { envelope } = item;
+                  const title = displayEventTitle(item);
+                  const isGenericTitle = title === "Événement du projet";
+                  const isDuplicateTitle = (titleCounts.get(title) ?? 0) > 1;
+                  const date = eventDate(envelope.occurred_at);
+                  const desc = eventDescription(item);
+                  const involved =
+                    allAgents.find(({ node }) => node.id === envelope.aggregate_id) ??
+                    allAgents.find(({ node }) => node.id === envelope.payload.agent_id) ??
+                    allAgents.find(({ node }) => eventRelatesToAgent(item, node.id));
+                  const severityText =
+                    item.severity === "danger"
+                      ? "Danger"
+                      : item.severity === "attention"
+                        ? "Attention"
+                        : null;
+                  const openTargetParts = [
+                    title,
+                    involved?.name ?? desc ?? null,
+                    isGenericTitle || isDuplicateTitle
+                      ? `${isGenericTitle ? `${envelope.event_type} · ` : ""}#${String(envelope.sequence)}`
+                      : null,
+                  ].filter((part): part is string => part !== null && part.length > 0);
+                  const openAriaLabel = `Ouvrir l’élément · ${openTargetParts.join(" — ")}`;
+                  return (
+                    <li key={envelope.event_id}>
+                      <div className="hierarchy-event-main">
+                        <button
+                          type="button"
+                          className="hierarchy-event"
+                          data-severity={item.severity}
+                          data-event-id={envelope.event_id}
+                          data-related={
+                            agent ? eventRelatesToAgent(item, agent.node.id) : undefined
+                          }
+                          aria-pressed={event?.envelope.event_id === envelope.event_id}
+                          onClick={() => {
+                            activate({ kind: "event", item, resetCount: activity.resetCount });
+                          }}
+                        >
+                          <svg
+                            aria-hidden="true"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                          >
+                            {item.severity === "danger" ? (
+                              <path
+                                d="M12 3 21 12 12 21 3 12zM12 8v5m0 3h.01"
+                                strokeWidth="1.8"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            ) : item.severity === "attention" ? (
+                              <path
+                                d="M12 4 21 20H3zM12 10v4m0 3h.01"
+                                strokeWidth="1.8"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            ) : /Run|Workflow|Draft|Task/.test(envelope.event_type) ? (
+                              <path d="M4 5h6v6H4zM14 13h6v6h-6zM10 8h7v5" strokeWidth="1.5" />
+                            ) : /Provider|Model/.test(envelope.event_type) ? (
+                              <path d="m12 3 9 9-9 9-9-9zM8 12h8m-4-4v8" strokeWidth="1.5" />
+                            ) : /Mission|Goal|Agent/.test(envelope.event_type) ? (
+                              <path
+                                d="M9 3h6v6H9zM3 15h6v6H3zM15 15h6v6h-6zM12 9v3m-6 3v-3h12v3"
+                                strokeWidth="1.5"
+                              />
+                            ) : /Guard|Security|Approval|Decision/.test(envelope.event_type) ? (
+                              <path
+                                d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6zM8 12l3 3 5-6"
+                                strokeWidth="1.5"
+                              />
+                            ) : (
+                              <path d="M3 6h7l2 3h9v12H3zM3 6V3h8l2 3" strokeWidth="1.5" />
+                            )}
+                          </svg>
+                          <span>
+                            <span className="hierarchy-event-head">
+                              <strong>{title}</strong>
+                              {severityText ? (
+                                <span
+                                  className={
+                                    item.severity === "danger"
+                                      ? "badge badge-danger"
+                                      : "badge badge-attention"
+                                  }
+                                >
+                                  {severityText}
+                                </span>
+                              ) : null}
+                            </span>
+                            {involved ? <span className="space-muted">{involved.name}</span> : null}
+                            {date ? (
+                              <time dateTime={envelope.occurred_at} title={date.exact}>
+                                {date.relative}
+                              </time>
+                            ) : null}
+                          </span>
+                        </button>
+                        {isGenericTitle ? (
+                          <details className="space-muted hierarchy-event-type">
+                            <summary>Type de l’événement</summary>
+                            <code>{envelope.event_type}</code>
+                          </details>
                         ) : null}
-                      </span>
-                    </button>
-                    {eventLabel(item) === "Événement du projet" ? (
-                      <details className="space-muted hierarchy-event-type">
-                        <summary>Type de l’événement</summary>
-                        <code>{envelope.event_type}</code>
-                      </details>
-                    ) : null}
-                    {onOpenRelated ? (
-                      <button
-                        type="button"
-                        className="hierarchy-open-event"
-                        aria-label={`Ouvrir l’élément · ${eventLabel(item)}`}
-                        onClick={() => {
-                          onOpenRelated(item);
-                        }}
-                      >
-                        Ouvrir <Icon name="arrow-up-right" />
-                      </button>
-                    ) : null}
-                  </li>
-                );
-              })}
+                      </div>
+                      {onOpenRelated ? (
+                        <button
+                          type="button"
+                          className="hierarchy-open-event"
+                          aria-label={openAriaLabel}
+                          onClick={() => {
+                            onOpenRelated(item);
+                          }}
+                        >
+                          Ouvrir <Icon name="arrow-up-right" />
+                        </button>
+                      ) : null}
+                    </li>
+                  );
+                });
+              })()}
             </ol>
           ) : (
             <p className="space-empty-note" role="status">

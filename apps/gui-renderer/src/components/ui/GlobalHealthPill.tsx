@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { Activity, ArrowRight, Cpu, RefreshCw, ShieldCheck, Wifi } from "lucide-react";
 import type { ConnectionNoticeState } from "../HomeConnectionNotice";
@@ -127,20 +127,42 @@ const PROFILES_REQ: GuiQueryInput = {
 
 type HealthTone = "ok" | "warn" | "error";
 
+function toneSeverity(tone: HealthTone): number {
+  if (tone === "error") return 2;
+  if (tone === "warn") return 1;
+  return 0;
+}
+
+function formatLocalToneLabel(tone: HealthTone): string {
+  switch (tone) {
+    case "ok":
+      return "OK";
+    case "warn":
+      return "Attention";
+    case "error":
+      return "Action";
+  }
+}
+
 export function GlobalHealthPill({
   transport,
   connectionState,
   enabled,
   refreshSignal,
   sharedGuardHealth,
+  onReconnect,
 }: {
   readonly transport: TransportAdapter;
   readonly connectionState: ConnectionNoticeState;
   readonly enabled: boolean;
   readonly refreshSignal: number;
   readonly sharedGuardHealth?: "healthy" | "degraded" | "unavailable" | "unknown" | null;
+  readonly onReconnect?: () => void;
 }) {
   const runtime = useRuntimeContext();
+  const unleashTitleId = useId();
+  const guardTitleId = useId();
+  const modelsTitleId = useId();
   const [open, setOpen] = useState(false);
   const [localRefresh, setLocalRefresh] = useState(0);
   const [lastCheckedAtMs, setLastCheckedAtMs] = useState<number | null>(null);
@@ -229,7 +251,10 @@ export function GlobalHealthPill({
       unleashLabel = "État non vérifié";
     } else if (healthData.status === "degraded" || healthData.deadLetterCount > 0) {
       unleashTone = "warn";
-      unleashLabel = "Service dégradé";
+      unleashLabel =
+        healthData.deadLetterCount > 0
+          ? `Service dégradé (${String(healthData.deadLetterCount)} ${healthData.deadLetterCount > 1 ? "incidents à examiner" : "incident à examiner"})`
+          : "Service dégradé";
     } else if (
       healthData.status === "healthy" ||
       healthData.status === "ok" ||
@@ -267,38 +292,53 @@ export function GlobalHealthPill({
       !guardLoading &&
       (guardData === null || guardData.healthStatus === "unknown");
 
-    let guardTone: HealthTone;
-    let guardLabel: string;
+    // AUI-3447 : évaluer séparément la santé de la garde et les validations en attente,
+    // puis conserver la gravité maximale et afficher les deux signaux sans masquage.
+    let guardHealthTone: HealthTone;
+    let guardHealthLabel: string;
     if (guardProbeFailed) {
-      guardTone = "error";
-      guardLabel = "Santé de la garde indisponible";
+      guardHealthTone = "error";
+      guardHealthLabel = "Santé de la garde indisponible";
     } else if (guardLoading) {
-      guardTone = "warn";
-      guardLabel = "Vérification de la garde…";
-    } else if (pendingApprovals !== null && pendingApprovals > 0) {
-      guardTone = "warn";
-      guardLabel = `${String(pendingApprovals)} ${pendingApprovals > 1 ? "validations en attente" : "validation en attente"}`;
-    } else if (approvalsErrored) {
-      guardTone = "warn";
-      guardLabel = "Approbations indisponibles";
-    } else if (approvalsLoading) {
-      guardTone = "warn";
-      guardLabel = "Vérification des approbations…";
+      guardHealthTone = "warn";
+      guardHealthLabel = "Vérification de la garde…";
     } else if (guardStatusUnknown) {
-      guardTone = "warn";
-      guardLabel = "État de la garde inconnu";
+      guardHealthTone = "warn";
+      guardHealthLabel = "État de la garde inconnu";
     } else if (guardData && guardData.guardMode !== "broker_only") {
       if (guardData.healthStatus === "healthy") {
-        guardTone = "ok";
-        guardLabel = "Garde externe active";
+        guardHealthTone = "ok";
+        guardHealthLabel = "Garde externe active";
       } else {
-        guardTone = "error";
-        guardLabel = "Garde externe à vérifier";
+        guardHealthTone = "error";
+        guardHealthLabel = "Garde externe à vérifier";
       }
     } else {
-      guardTone = "ok";
-      guardLabel = "Protection locale active";
+      guardHealthTone = "ok";
+      guardHealthLabel = "Protection locale active";
     }
+
+    let approvalsTone: HealthTone = "ok";
+    let approvalsLabel: string | null = null;
+    if (pendingApprovals !== null && pendingApprovals > 0) {
+      approvalsTone = "warn";
+      approvalsLabel = `${String(pendingApprovals)} ${pendingApprovals > 1 ? "validations en attente" : "validation en attente"}`;
+    } else if (approvalsErrored) {
+      approvalsTone = "warn";
+      approvalsLabel = "Approbations indisponibles";
+    } else if (approvalsLoading) {
+      approvalsTone = "warn";
+      approvalsLabel = "Vérification des approbations…";
+    }
+
+    const guardTone: HealthTone =
+      toneSeverity(guardHealthTone) >= toneSeverity(approvalsTone)
+        ? guardHealthTone
+        : approvalsTone;
+    const guardLabel =
+      guardHealthTone !== "ok" && approvalsLabel !== null
+        ? `${guardHealthLabel} · ${approvalsLabel}`
+        : (approvalsLabel ?? guardHealthLabel);
 
     const profilesCatalog =
       profilesRead.state === "ready"
@@ -306,7 +346,10 @@ export function GlobalHealthPill({
         : (profilesRead.previousData ?? { profiles: [], hasMore: false });
     const profiles = profilesCatalog.profiles;
     const hasMoreProfiles = profilesCatalog.hasMore;
-    const readyProfiles = profiles.filter(
+    // AUI-4509 : un profil suspendu ne doit jamais être compté comme modèle prêt.
+    const activeProfiles = profiles.filter((p) => p.subjectStatus !== "suspended");
+    const suspendedProfilesCount = profiles.length - activeProfiles.length;
+    const readyProfiles = activeProfiles.filter(
       (p) => p.qualification === "qualified" || p.qualification === "ready",
     );
     const distinctReadyModels = new Set(readyProfiles.map((p) => `${p.provider}:${p.model}`)).size;
@@ -350,18 +393,26 @@ export function GlobalHealthPill({
     } else if (hasMoreProfiles) {
       modelsTone = "warn";
       modelsLabel = "Aucun modèle prêt sur les premières pages (liste partielle)";
-    } else if (profiles.length > 0) {
+    } else if (activeProfiles.length > 0) {
       modelsTone = "warn";
-      modelsLabel = `${String(profiles.length)} ${profiles.length > 1 ? "profils à vérifier" : "profil à vérifier"}`;
+      modelsLabel = `${String(activeProfiles.length)} ${activeProfiles.length > 1 ? "profils à vérifier" : "profil à vérifier"}`;
+    } else if (suspendedProfilesCount > 0) {
+      modelsTone = "warn";
+      modelsLabel = `${String(suspendedProfilesCount)} ${suspendedProfilesCount > 1 ? "profils suspendus" : "profil suspendu"}`;
     } else {
       modelsTone = "warn";
       modelsLabel = "Aucun modèle configuré";
     }
 
+    // AUI-4729 : refléter la reconnexion du flux SSE Web dans le bilan global.
+    const webStreamReconnecting = runtime.runtimeMode === "web" && !runtime.sseConnected;
     const overallTone: HealthTone =
       unleashTone === "error" || guardTone === "error" || modelsTone === "error"
         ? "error"
-        : unleashTone === "warn" || guardTone === "warn" || modelsTone === "warn"
+        : unleashTone === "warn" ||
+            guardTone === "warn" ||
+            modelsTone === "warn" ||
+            webStreamReconnecting
           ? "warn"
           : "ok";
 
@@ -375,6 +426,7 @@ export function GlobalHealthPill({
       modelsTone,
       modelsLabel,
       totalProfiles: profiles.length,
+      webStreamReconnecting,
     };
   }, [
     approvalsRead,
@@ -386,6 +438,8 @@ export function GlobalHealthPill({
     profilesRead,
     runtime.hasAifmConfigured,
     runtime.persistentWorkspace,
+    runtime.runtimeMode,
+    runtime.sseConnected,
     sharedGuardHealth,
   ]);
 
@@ -419,7 +473,7 @@ export function GlobalHealthPill({
         className="ui-health-pill"
         data-testid="global-health-pill"
         data-tone={summary.overallTone}
-        aria-label={`Santé globale : Unleash ${summary.unleashLabel}, Garde ${summary.guardLabel}, Modèles ${summary.modelsLabel}`}
+        aria-label={`Santé globale : Unleash ${summary.unleashLabel}, Garde ${summary.guardLabel}, Modèles ${summary.modelsLabel}${summary.webStreamReconnecting ? ", Flux temps réel en reconnexion" : ""}`}
       >
         <Activity size={14} strokeWidth={2} className="ui-health-icon" aria-hidden="true" />
         <span className="ui-health-dot" data-tone={summary.overallTone} aria-hidden="true" />
@@ -455,7 +509,7 @@ export function GlobalHealthPill({
             </span>
             {enabled ? (
               <Button
-                className="ui-health-jump"
+                className="control-button ui-health-jump"
                 data-testid="global-health-refresh"
                 aria-label="Actualiser le diagnostic global"
                 onPress={() => {
@@ -476,10 +530,42 @@ export function GlobalHealthPill({
             >
               <Activity size={15} strokeWidth={1.85} aria-hidden="true" />
               <div className="ui-health-row-body">
-                <strong>Service Unleash</strong>
+                <div className="ui-health-row-head">
+                  <strong id={unleashTitleId}>Service Unleash</strong>
+                  <span
+                    className="ui-health-row-tone"
+                    data-tone={summary.unleashTone}
+                    data-testid="global-health-tone-unleash"
+                  >
+                    <span
+                      className="ui-health-dot"
+                      data-tone={summary.unleashTone}
+                      aria-hidden="true"
+                    />
+                    <span>{formatLocalToneLabel(summary.unleashTone)}</span>
+                  </span>
+                </div>
                 <span>{summary.unleashLabel}</span>
               </div>
-              <span className="ui-health-dot" data-tone={summary.unleashTone} aria-hidden="true" />
+              {connectionState === "disconnected" || summary.unleashTone === "error" ? (
+                <Button
+                  className="control-button ui-health-jump"
+                  data-testid="global-health-reconnect"
+                  aria-label="Réessayer la connexion — Service Unleash"
+                  aria-describedby={unleashTitleId}
+                  onPress={() => {
+                    setOpen(false);
+                    if (onReconnect) {
+                      onReconnect();
+                    } else {
+                      setLocalRefresh((n) => n + 1);
+                    }
+                  }}
+                >
+                  <RefreshCw size={12} strokeWidth={2} aria-hidden="true" />
+                  <span>Réessayer</span>
+                </Button>
+              ) : null}
             </li>
 
             <li
@@ -489,11 +575,27 @@ export function GlobalHealthPill({
             >
               <ShieldCheck size={15} strokeWidth={1.85} aria-hidden="true" />
               <div className="ui-health-row-body">
-                <strong>Garde de sécurité</strong>
+                <div className="ui-health-row-head">
+                  <strong id={guardTitleId}>Garde de sécurité</strong>
+                  <span
+                    className="ui-health-row-tone"
+                    data-tone={summary.guardTone}
+                    data-testid="global-health-tone-guard"
+                  >
+                    <span
+                      className="ui-health-dot"
+                      data-tone={summary.guardTone}
+                      aria-hidden="true"
+                    />
+                    <span>{formatLocalToneLabel(summary.guardTone)}</span>
+                  </span>
+                </div>
                 <span>{summary.guardLabel}</span>
               </div>
               <Button
-                className="ui-health-jump"
+                className="control-button ui-health-jump"
+                aria-label="Ouvrir — Garde de sécurité"
+                aria-describedby={guardTitleId}
                 onPress={() => {
                   setOpen(false);
                   runtime.openSecurityGuard();
@@ -511,7 +613,21 @@ export function GlobalHealthPill({
             >
               <Cpu size={15} strokeWidth={1.85} aria-hidden="true" />
               <div className="ui-health-row-body">
-                <strong>Modèles IA</strong>
+                <div className="ui-health-row-head">
+                  <strong id={modelsTitleId}>Modèles IA</strong>
+                  <span
+                    className="ui-health-row-tone"
+                    data-tone={summary.modelsTone}
+                    data-testid="global-health-tone-models"
+                  >
+                    <span
+                      className="ui-health-dot"
+                      data-tone={summary.modelsTone}
+                      aria-hidden="true"
+                    />
+                    <span>{formatLocalToneLabel(summary.modelsTone)}</span>
+                  </span>
+                </div>
                 <span>{summary.modelsLabel}</span>
               </div>
               {enterpriseManaged ? (
@@ -520,8 +636,10 @@ export function GlobalHealthPill({
                     href={aiGuardProvidersUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="ui-health-jump"
+                    className="control-button ui-health-jump"
                     data-testid="global-health-enterprise-providers-link"
+                    aria-label="AI-Guard — Modèles IA"
+                    aria-describedby={modelsTitleId}
                     onClick={() => {
                       setOpen(false);
                     }}
@@ -531,7 +649,8 @@ export function GlobalHealthPill({
                   </a>
                 ) : (
                   <Button
-                    className="ui-health-jump"
+                    className="control-button ui-health-jump"
+                    aria-describedby={modelsTitleId}
                     onPress={() => {
                       setOpen(false);
                       runtime.openProviderSettings?.();
@@ -543,7 +662,9 @@ export function GlobalHealthPill({
                 )
               ) : (
                 <Button
-                  className="ui-health-jump"
+                  className="control-button ui-health-jump"
+                  aria-describedby={modelsTitleId}
+                  {...(summary.totalProfiles > 0 ? {} : { "aria-label": "Ajouter — Modèles IA" })}
                   isDisabled={
                     runtime.remoteSession?.read_only === true && summary.totalProfiles === 0
                   }
@@ -567,6 +688,7 @@ export function GlobalHealthPill({
             <div
               className="ui-health-web-footer"
               data-testid="global-health-web-footer"
+              data-tone={runtime.sseConnected ? "ok" : "warn"}
               data-unauthenticated-warning={unauthenticatedRemote ? "true" : undefined}
             >
               <Wifi size={13} strokeWidth={2} aria-hidden="true" />

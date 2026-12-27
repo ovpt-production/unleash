@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField, type SmartFieldOption } from "../components/SmartField";
 import {
@@ -35,7 +35,29 @@ export type SavedStudioDraftHandoff = {
   readonly content: string;
   readonly revision: number;
   readonly validatedRevision: number | null;
+  readonly savedName?: string | null;
+  readonly savedContent?: string | null;
+  readonly hasUnsavedChanges?: boolean;
+  readonly registryEntryId?: string | null;
 };
+
+export function clearStudioDraftHandoff(draftId?: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (!draftId) {
+      window.sessionStorage.removeItem(STUDIO_DRAFT_HANDOFF_KEY);
+      return;
+    }
+    const raw = window.sessionStorage.getItem(STUDIO_DRAFT_HANDOFF_KEY);
+    if (!raw) return;
+    const parsed = asOptionalRecord(JSON.parse(raw));
+    if (parsed && parsed.draftId === draftId) {
+      window.sessionStorage.removeItem(STUDIO_DRAFT_HANDOFF_KEY);
+    }
+  } catch {
+    // Stockage de session indisponible
+  }
+}
 
 export function saveStudioDraftHandoff(snapshot: SavedStudioDraftHandoff): void {
   if (typeof window === "undefined") return;
@@ -58,6 +80,10 @@ export function readStudioDraftHandoff(draftId: string): SavedStudioDraftHandoff
     const revision = readOptionalNumber(parsed, "revision");
     const validatedRevision = readOptionalNumber(parsed, "validatedRevision");
     const projectId = readOptionalString(parsed, "projectId");
+    const savedName = readOptionalString(parsed, "savedName");
+    const savedContent = readOptionalString(parsed, "savedContent");
+    const registryEntryId = readOptionalString(parsed, "registryEntryId");
+    const hasUnsavedChanges = parsed.hasUnsavedChanges === true;
     if (!name || !content || revision === null) return null;
     return {
       draftId,
@@ -66,6 +92,10 @@ export function readStudioDraftHandoff(draftId: string): SavedStudioDraftHandoff
       content,
       revision,
       validatedRevision,
+      savedName,
+      savedContent,
+      hasUnsavedChanges,
+      registryEntryId,
     };
   } catch {
     return null;
@@ -93,6 +123,44 @@ type DiscoveryPage = {
   readonly nextCursor: string | null;
 };
 
+function normalizeFrenchSearchText(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * AUI-4490 : traduit les libellés français des décisions de découverte vers le code
+ * indexé par le magasin (`create`, `reuse`, ou requête vide pour un filtrage local).
+ */
+export function translateReceiptSearchQuery(rawQuery: string): string {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return "";
+  const normalized = normalizeFrenchSearchText(trimmed);
+  if (
+    "creation consignee".includes(normalized) &&
+    (normalized.startsWith("crea") || normalized.includes("creation"))
+  ) {
+    return "create";
+  }
+  if (
+    "reutilisation consignee".includes(normalized) &&
+    (normalized.startsWith("reut") || normalized.includes("reutilisation"))
+  ) {
+    return "reuse";
+  }
+  if (
+    normalized === "consignee" ||
+    normalized === "consigne" ||
+    "decision de decouverte".includes(normalized)
+  ) {
+    return "";
+  }
+  return trimmed;
+}
+
 function decodeDiscoveries(value: unknown): DiscoveryPage {
   const page = asOptionalRecord(value);
   const items = decodeRecordList(value, ["items", "entries"]).flatMap((record) => {
@@ -103,17 +171,18 @@ function decodeDiscoveries(value: unknown): DiscoveryPage {
     const timestamp = readOptionalNumber(provenance, "observed_at_ms");
     const description = timestamp === null ? null : dateLabel(timestamp);
     const decision = readString(record, "title", "");
+    const label =
+      decision === "create"
+        ? "Création consignée"
+        : decision === "reuse"
+          ? "Réutilisation consignée"
+          : "Décision de découverte";
     return [
       {
         value: id,
-        label:
-          decision === "create"
-            ? "Création consignée"
-            : decision === "reuse"
-              ? "Réutilisation consignée"
-              : "Décision de découverte",
+        label,
         description: description ?? undefined,
-        keywords: [id],
+        keywords: [id, ...(decision ? [decision] : []), label],
       },
     ];
   });
@@ -123,20 +192,62 @@ function decodeDiscoveries(value: unknown): DiscoveryPage {
   };
 }
 
+type StructuredSkillBundleBase = {
+  readonly contract: Record<string, unknown>;
+  readonly permissions: readonly string[];
+  readonly dependencies: readonly string[];
+  readonly metadata: Record<string, unknown>;
+};
+
 type DecodedSkillDraft = {
   readonly draftId: string | null;
-  readonly skillId: string | null;
+  readonly entryId: string | null;
+  readonly title: string | null;
   readonly content: string | null;
   readonly revision: number;
   readonly validationReportId: string | null;
+  readonly embeddedReceiptId: string | null;
+  readonly structuredBase: StructuredSkillBundleBase | null;
 };
+
+function readValidReceiptUuid(value: unknown): string | null {
+  return typeof value === "string" && isValidUuid(value) ? value.trim() : null;
+}
+
+export function extractEmbeddedReceiptIdFromContent(rawContent: string | null): string | null {
+  if (!rawContent) return null;
+  const trimmed = rawContent.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed = asOptionalRecord(JSON.parse(trimmed));
+    if (!parsed) return null;
+    const metadata = asOptionalRecord(parsed.metadata);
+    return (
+      readValidReceiptUuid(metadata?.discovery_receipt_id) ??
+      readValidReceiptUuid(parsed.discovery_receipt_id)
+    );
+  } catch {
+    return null;
+  }
+}
 
 function extractDraftContentAndName(
   rawContent: string | null,
-  fallbackSkillId: string | null,
-): { readonly skillId: string | null; readonly content: string | null } {
+  entryId: string | null,
+  recordTitle: string | null,
+): {
+  readonly title: string | null;
+  readonly content: string | null;
+  readonly embeddedReceiptId: string | null;
+  readonly structuredBase: StructuredSkillBundleBase | null;
+} {
   if (!rawContent) {
-    return { skillId: fallbackSkillId, content: null };
+    return {
+      title: recordTitle ?? entryId,
+      content: null,
+      embeddedReceiptId: null,
+      structuredBase: null,
+    };
   }
   try {
     const parsed = asOptionalRecord(JSON.parse(rawContent));
@@ -144,15 +255,52 @@ function extractDraftContentAndName(
       const markdown =
         readOptionalString(parsed, "instructions_markdown") ??
         readOptionalString(parsed, "instructions");
-      const title = readOptionalString(parsed, "title") ?? readOptionalString(parsed, "name");
+      const docTitle = readOptionalString(parsed, "title") ?? readOptionalString(parsed, "name");
+      const metadata = asOptionalRecord(parsed.metadata);
+      const embeddedReceiptId =
+        readValidReceiptUuid(metadata?.discovery_receipt_id) ??
+        readValidReceiptUuid(parsed.discovery_receipt_id);
       if (markdown !== null) {
-        return { skillId: fallbackSkillId ?? title, content: markdown };
+        const contract = asOptionalRecord(parsed.contract) ?? {};
+        const permissions = Array.isArray(parsed.permissions)
+          ? parsed.permissions.filter((item): item is string => typeof item === "string")
+          : [];
+        const dependencies = Array.isArray(parsed.dependencies)
+          ? parsed.dependencies.filter((item): item is string => typeof item === "string")
+          : [];
+        const cleanMetadataEntries = metadata
+          ? Object.entries(metadata).filter(
+              ([key]) =>
+                key !== "raw_content_mode" &&
+                key !== "__proto__" &&
+                key !== "constructor" &&
+                key !== "prototype",
+            )
+          : [];
+        const cleanMetadata = Object.fromEntries(cleanMetadataEntries);
+        return {
+          // AUI-4489 : préférer le titre modifiable du document à l'identifiant fixe du registre.
+          title: docTitle ?? recordTitle ?? entryId,
+          content: markdown,
+          embeddedReceiptId,
+          structuredBase: {
+            contract,
+            permissions,
+            dependencies,
+            metadata: cleanMetadata,
+          },
+        };
       }
     }
   } catch {
     // Contenu Markdown brut
   }
-  return { skillId: fallbackSkillId, content: rawContent };
+  return {
+    title: recordTitle ?? entryId,
+    content: rawContent,
+    embeddedReceiptId: null,
+    structuredBase: null,
+  };
 }
 
 function decodeSkillDraftDetail(value: unknown): DecodedSkillDraft {
@@ -160,22 +308,55 @@ function decodeSkillDraftDetail(value: unknown): DecodedSkillDraft {
   if (!record) {
     return {
       draftId: null,
-      skillId: null,
+      entryId: null,
+      title: null,
       content: null,
       revision: 0,
       validationReportId: null,
+      embeddedReceiptId: null,
+      structuredBase: null,
     };
   }
   const rawContent = readOptionalString(record, "content");
   const entryId = readOptionalString(record, "entry_id") ?? readOptionalString(record, "skill_id");
-  const extracted = extractDraftContentAndName(rawContent, entryId);
+  const recordTitle = readOptionalString(record, "title");
+  const extracted = extractDraftContentAndName(rawContent, entryId, recordTitle);
+  const topReceiptId = readValidReceiptUuid(record.discovery_receipt_id);
   return {
     draftId: readOptionalString(record, "draft_id"),
-    skillId: extracted.skillId,
+    entryId,
+    title: extracted.title,
     content: extracted.content,
     revision: readNumber(record, "revision", 0),
     validationReportId: readOptionalString(record, "validation_report_id"),
+    embeddedReceiptId: extracted.embeddedReceiptId ?? topReceiptId,
+    structuredBase: extracted.structuredBase,
   };
+}
+
+function buildSaveSkillContent(
+  trimmedName: string,
+  markdownContent: string,
+  registryEntryId: string | null,
+  structuredBase: StructuredSkillBundleBase | null,
+  embeddedReceiptId: string | null,
+): string {
+  const renamedExistingDraft = registryEntryId !== null && trimmedName !== registryEntryId;
+  if (!structuredBase && !renamedExistingDraft) {
+    return markdownContent;
+  }
+  const metadata: Record<string, unknown> = structuredBase ? { ...structuredBase.metadata } : {};
+  if (embeddedReceiptId && !readValidReceiptUuid(metadata.discovery_receipt_id)) {
+    metadata.discovery_receipt_id = embeddedReceiptId;
+  }
+  return JSON.stringify({
+    title: trimmedName,
+    instructions_markdown: markdownContent,
+    contract: structuredBase?.contract ?? {},
+    permissions: structuredBase?.permissions ?? [],
+    dependencies: structuredBase?.dependencies ?? [],
+    metadata,
+  });
 }
 
 const EMPTY_PROJECTS_REQ: GuiQueryInput = { project_id: null, payload: {} };
@@ -189,6 +370,7 @@ export function SkillDraftEditor({
   initialReceiptId = null,
   availableProjects,
   onResetNewDraft,
+  onDirtyChange,
   onChange,
 }: {
   draftId: string;
@@ -199,8 +381,10 @@ export function SkillDraftEditor({
   initialReceiptId?: string | null;
   availableProjects?: readonly { readonly id: string; readonly name: string }[];
   onResetNewDraft?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onChange: () => void;
 }) {
+  const discoveryNoticeId = useId();
   const { remoteSession, persistentWorkspace } = useRuntimeContext();
   const enterpriseLocked =
     isEnterprisePolicyLocked(remoteSession) ||
@@ -217,9 +401,22 @@ export function SkillDraftEditor({
     () => resumedDraft !== null || Boolean(initialReceiptId),
   );
   const [name, setName] = useState(
-    () => resumedDraft?.skillId ?? initialHandoff?.name ?? "skill.relecture",
+    () => initialHandoff?.name ?? resumedDraft?.skillId ?? "skill.relecture",
   );
-  const [content, setContent] = useState(() => initialHandoff?.content ?? initialContent);
+  // AUI-4487 : ne jamais injecter le texte Markdown d'exemple dans un brouillon repris avant GetSkillDraft.
+  const [content, setContent] = useState(() =>
+    initialHandoff ? initialHandoff.content : resumedDraft ? "" : initialContent,
+  );
+  const [registryEntryId, setRegistryEntryId] = useState<string | null>(
+    () => initialHandoff?.registryEntryId ?? resumedDraft?.skillId ?? null,
+  );
+  const [structuredBase, setStructuredBase] = useState<StructuredSkillBundleBase | null>(null);
+  const [draftEmbeddedReceiptId, setDraftEmbeddedReceiptId] = useState<string | null>(null);
+  const [restoredHandoffBaseline, setRestoredHandoffBaseline] = useState<{
+    readonly name: string;
+    readonly content: string;
+  } | null>(null);
+  const [draftReadAttempt, setDraftReadAttempt] = useState(0);
   const [revision, setRevision] = useState(
     () => resumedDraft?.revision ?? initialHandoff?.revision ?? 0,
   );
@@ -243,14 +440,17 @@ export function SkillDraftEditor({
   }>({ scopeKey: "", items: [] });
   const [saved, setSaved] = useState<{ name: string; content: string } | null>(() => {
     if (initialHandoff) {
+      if (initialHandoff.savedName && initialHandoff.savedContent) {
+        return { name: initialHandoff.savedName, content: initialHandoff.savedContent };
+      }
+      if (initialHandoff.hasUnsavedChanges) {
+        return null;
+      }
       return { name: initialHandoff.name, content: initialHandoff.content };
-    }
-    if (resumedDraft && resumedDraft.skillId) {
-      return { name: resumedDraft.skillId, content: initialContent };
     }
     return null;
   });
-  const saving = useRef<{ name: string; content: string } | null>(null);
+  const saving = useRef<{ name: string; content: string; entryId: string | null } | null>(null);
   const appliedDraftKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -271,28 +471,82 @@ export function SkillDraftEditor({
     () => (resumedDraft ? { project_id: projectId, payload: { draft_id: resumedDraft.id } } : null),
     [projectId, resumedDraft],
   );
-  const draftRead = useIpcRead(transport, "GetSkillDraft", draftReadReq, decodeSkillDraftDetail);
+  const draftRead = useIpcRead(
+    transport,
+    "GetSkillDraft",
+    draftReadReq,
+    decodeSkillDraftDetail,
+    draftReadAttempt,
+  );
+
+  const draftReadMatched =
+    resumedDraft !== null &&
+    draftRead.state === "ready" &&
+    draftRead.data.draftId === resumedDraft.id;
+  const draftReadMismatch =
+    resumedDraft !== null &&
+    draftRead.state === "ready" &&
+    draftRead.data.draftId !== resumedDraft.id;
+  // AUI-4487 : bloquer l'enregistrement d'un brouillon repris sans handoff tant que GetSkillDraft
+  // n'a pas renvoyé la cible exacte.
+  const draftBlockedByRead =
+    resumedDraft !== null && ((initialHandoff === null && !draftReadMatched) || draftReadMismatch);
 
   useEffect(() => {
     if (!resumedDraft) return;
     setEditorOpen(true);
     const handoff = readStudioDraftHandoff(resumedDraft.id);
     if (draftRead.state === "ready" && draftRead.data.draftId === resumedDraft.id) {
-      const key = `${resumedDraft.id}:${String(resumedDraft.nonce)}:${String(draftRead.data.revision)}`;
+      const key = [
+        resumedDraft.id,
+        String(resumedDraft.nonce),
+        String(draftRead.data.revision),
+        String(draftReadAttempt),
+      ].join(":");
       if (appliedDraftKeyRef.current === key) return;
       appliedDraftKeyRef.current = key;
-      const nextName = draftRead.data.skillId ?? resumedDraft.skillId ?? handoff?.name ?? name;
-      const nextContent = draftRead.data.content ?? handoff?.content ?? content;
-      const nextRev = Math.max(draftRead.data.revision, resumedDraft.revision ?? 0);
-      setName(nextName);
-      setContent(nextContent);
-      setRevision(nextRev);
-      setSaved({ name: nextName, content: nextContent });
-      setValidatedRevision(
-        draftRead.data.validationReportId !== null || resumedDraft.status === "validated"
-          ? nextRev
-          : null,
+      const serverName =
+        draftRead.data.title ??
+        draftRead.data.entryId ??
+        resumedDraft.skillId ??
+        handoff?.name ??
+        name;
+      const serverContent =
+        draftRead.data.content ?? handoff?.savedContent ?? handoff?.content ?? "";
+      const nextRev = Math.max(
+        draftRead.data.revision,
+        resumedDraft.revision ?? 0,
+        handoff?.revision ?? 0,
       );
+      setRegistryEntryId(
+        draftRead.data.entryId ?? handoff?.registryEntryId ?? resumedDraft.skillId ?? null,
+      );
+      setStructuredBase(draftRead.data.structuredBase);
+      setDraftEmbeddedReceiptId(draftRead.data.embeddedReceiptId);
+      setRevision(nextRev);
+      setSaved({ name: serverName, content: serverContent });
+
+      // AUI-4488 : si le retour de découverte porte des modifications locales non enregistrées,
+      // préserver ces saisies comme brouillon modifié plutôt que de les écraser par le serveur.
+      if (
+        handoff !== null &&
+        handoff.hasUnsavedChanges === true &&
+        (handoff.content !== serverContent || handoff.name !== serverName)
+      ) {
+        setName(handoff.name);
+        setContent(handoff.content);
+        setRestoredHandoffBaseline({ name: serverName, content: serverContent });
+        setValidatedRevision(null);
+      } else {
+        setName(serverName);
+        setContent(serverContent);
+        setRestoredHandoffBaseline(null);
+        setValidatedRevision(
+          draftRead.data.validationReportId !== null || resumedDraft.status === "validated"
+            ? nextRev
+            : (handoff?.validatedRevision ?? null),
+        );
+      }
       return;
     }
     if (handoff) {
@@ -302,10 +556,15 @@ export function SkillDraftEditor({
       setName(handoff.name);
       setContent(handoff.content);
       setRevision(handoff.revision);
-      setSaved({ name: handoff.name, content: handoff.content });
-      setValidatedRevision(handoff.validatedRevision);
+      setRegistryEntryId(handoff.registryEntryId ?? resumedDraft.skillId ?? null);
+      if (handoff.savedName && handoff.savedContent) {
+        setSaved({ name: handoff.savedName, content: handoff.savedContent });
+      } else if (!handoff.hasUnsavedChanges) {
+        setSaved({ name: handoff.name, content: handoff.content });
+      }
+      setValidatedRevision(handoff.hasUnsavedChanges ? null : handoff.validatedRevision);
     }
-  }, [content, draftRead, name, resumedDraft]);
+  }, [draftRead, draftReadAttempt, name, resumedDraft]);
 
   useEffect(() => {
     if (initialReceiptId && isValidUuid(initialReceiptId)) {
@@ -315,10 +574,27 @@ export function SkillDraftEditor({
   }, [initialReceiptId]);
 
   const dirty = saved !== null && (name !== saved.name || content !== saved.content);
+  const hasUnsavedChanges =
+    dirty ||
+    (revision === 0 &&
+      resumedDraft === null &&
+      (name !== "skill.relecture" || content !== initialContent));
+
+  useEffect(() => {
+    onDirtyChange?.(hasUnsavedChanges);
+  }, [hasUnsavedChanges, onDirtyChange]);
+
   const command = useSpaceCommand(transport, (operation, receipt) => {
     if (operation === "CreateSkillDraft" || operation === "SaveSkillDraft") {
       setRevision(receipt.new_revision);
-      setSaved(saving.current);
+      if (saving.current) {
+        setSaved({ name: saving.current.name, content: saving.current.content });
+        if (operation === "CreateSkillDraft") {
+          setRegistryEntryId(saving.current.entryId ?? saving.current.name.trim());
+        }
+      }
+      setRestoredHandoffBaseline(null);
+      clearStudioDraftHandoff(draftId);
       setValidatedRevision(null);
     } else if (operation === "ValidateSkill") {
       setRevision(receipt.new_revision);
@@ -362,7 +638,11 @@ export function SkillDraftEditor({
     return eligibleProjects.length === 1 ? (eligibleProjects[0]?.id ?? null) : null;
   }, [eligibleProjects, projectId, selectedReceiptProjectId]);
 
-  const receiptScopeKey = `${effectiveReceiptProjectId ?? "none"}|${debouncedReceiptSearch}`;
+  const translatedReceiptSearch = useMemo(
+    () => translateReceiptSearchQuery(debouncedReceiptSearch),
+    [debouncedReceiptSearch],
+  );
+  const receiptScopeKey = `${effectiveReceiptProjectId ?? "none"}|${translatedReceiptSearch}`;
 
   useEffect(() => {
     setReceiptCursor(null);
@@ -376,12 +656,12 @@ export function SkillDraftEditor({
             project_id: effectiveReceiptProjectId,
             payload: {
               kinds: ["discovery_receipt"],
-              ...(debouncedReceiptSearch ? { query: debouncedReceiptSearch } : {}),
+              ...(translatedReceiptSearch ? { query: translatedReceiptSearch } : {}),
               ...(receiptCursor ? { opaque_cursor: receiptCursor } : {}),
             },
           }
         : null,
-    [debouncedReceiptSearch, effectiveReceiptProjectId, receiptCursor, revision],
+    [effectiveReceiptProjectId, receiptCursor, revision, translatedReceiptSearch],
   );
   const discoveries = useIpcRead(
     transport,
@@ -428,6 +708,12 @@ export function SkillDraftEditor({
 
   const nextReceiptCursor = discoveries.state === "ready" ? discoveries.data.nextCursor : null;
   const selectedDiscovery = choices.find((choice) => choice.value === discoveryId);
+  const liveEmbeddedReceiptId = useMemo(
+    () => extractEmbeddedReceiptIdFromContent(content),
+    [content],
+  );
+  const effectiveEmbeddedReceiptId = liveEmbeddedReceiptId ?? draftEmbeddedReceiptId;
+  const hasReusableReceipt = Boolean(selectedDiscovery || effectiveEmbeddedReceiptId);
   const isValidated = revision > 0 && !dirty && validatedRevision === revision;
   const published =
     command.state.kind === "receipt" &&
@@ -442,6 +728,10 @@ export function SkillDraftEditor({
       content,
       revision,
       validatedRevision,
+      savedName: saved?.name ?? null,
+      savedContent: saved?.content ?? null,
+      hasUnsavedChanges: dirty,
+      registryEntryId,
     });
     if (typeof window !== "undefined") {
       pushUnleashRoute({
@@ -509,10 +799,71 @@ export function SkillDraftEditor({
             ) : null}
           </div>
         ) : null}
-        {resumedDraft && draftRead.state === "error" ? (
-          <p role="alert" className="catalog-caption">
-            Impossible de relire le contenu complet de ce brouillon depuis le service.
+        {resumedDraft && draftRead.state === "loading" && draftBlockedByRead ? (
+          <p role="status" className="catalog-caption" data-testid="skill-draft-read-loading">
+            Chargement du contenu complet du brouillon… L’enregistrement est temporairement bloqué
+            pour préserver les consignes existantes.
           </p>
+        ) : null}
+        {resumedDraft && draftRead.state === "error" ? (
+          <div className="space-error-box" role="alert" data-testid="skill-draft-read-error">
+            <span>
+              Impossible de relire le contenu complet de ce brouillon depuis le service.
+              {draftBlockedByRead
+                ? " L’enregistrement est bloqué afin d’éviter d’écraser les consignes existantes."
+                : ""}
+            </span>
+            <Button
+              className="control-button"
+              data-testid="skill-draft-retry-read"
+              onPress={() => {
+                setDraftReadAttempt((value) => value + 1);
+              }}
+            >
+              Relire le brouillon
+            </Button>
+          </div>
+        ) : null}
+        {resumedDraft && draftReadMismatch ? (
+          <div className="space-error-box" role="alert" data-testid="skill-draft-read-mismatch">
+            <span>
+              La réponse du service ne correspond pas au brouillon demandé. L’enregistrement reste
+              bloqué pour éviter toute confusion de cible.
+            </span>
+            <Button
+              className="control-button"
+              data-testid="skill-draft-retry-read"
+              onPress={() => {
+                setDraftReadAttempt((value) => value + 1);
+              }}
+            >
+              Relire le brouillon
+            </Button>
+          </div>
+        ) : null}
+        {restoredHandoffBaseline ? (
+          <div
+            className="space-warning-box"
+            role="status"
+            data-testid="skill-draft-handoff-restored"
+          >
+            <span>
+              Vos modifications locales saisies avant la découverte ont été restaurées sans être
+              écrasées par la version enregistrée. Enregistrez-les avant de vérifier ou publier.
+            </span>
+            <Button
+              className="control-button"
+              data-testid="skill-draft-revert-server"
+              onPress={() => {
+                setName(restoredHandoffBaseline.name);
+                setContent(restoredHandoffBaseline.content);
+                setRestoredHandoffBaseline(null);
+                clearStudioDraftHandoff(draftId);
+              }}
+            >
+              Rétablir la version enregistrée
+            </Button>
+          </div>
         ) : null}
         <CatalogSteps
           label="Étapes de création d’une compétence"
@@ -525,13 +876,21 @@ export function SkillDraftEditor({
             session lecture seule.
           </p>
         ) : null}
+        {revision > 0 && registryEntryId ? (
+          <p className="catalog-caption" data-testid="skill-registry-entry-id">
+            Identifiant fixe du registre : <code className="mono">{registryEntryId}</code>
+            {name.trim() && name.trim() !== registryEntryId
+              ? ` · Titre modifié du brouillon : « ${name.trim()} »`
+              : ""}
+          </p>
+        ) : null}
         <SmartField
           label="Nom de la compétence"
           options={templates}
           allowCustomValue
           value={name}
           onValueChange={setName}
-          disabled={isReadOnly || busy || commandBlocked}
+          disabled={isReadOnly || busy || commandBlocked || draftBlockedByRead}
         />
         <label className="space-field">
           <span>Consignes</span>
@@ -539,7 +898,7 @@ export function SkillDraftEditor({
             className="control-input"
             rows={6}
             value={content}
-            disabled={isReadOnly || busy || commandBlocked}
+            disabled={isReadOnly || busy || commandBlocked || draftBlockedByRead}
             onChange={(event) => {
               setContent(event.currentTarget.value);
             }}
@@ -548,14 +907,37 @@ export function SkillDraftEditor({
         <div className="space-actions">
           <Button
             className="control-button control-button-primary"
-            isDisabled={isReadOnly || busy || commandBlocked || !name.trim() || !content.trim()}
+            isDisabled={
+              isReadOnly ||
+              busy ||
+              commandBlocked ||
+              draftBlockedByRead ||
+              !name.trim() ||
+              !content.trim()
+            }
             onPress={() => {
-              saving.current = { name, content };
-              void command.submit(revision > 0 ? "SaveSkillDraft" : "CreateSkillDraft", {
+              if (draftBlockedByRead) return;
+              const trimmedName = name.trim();
+              const isExisting = revision > 0;
+              const payloadContent = isExisting
+                ? buildSaveSkillContent(
+                    trimmedName,
+                    content,
+                    registryEntryId,
+                    structuredBase,
+                    effectiveEmbeddedReceiptId,
+                  )
+                : content;
+              saving.current = {
+                name,
+                content,
+                entryId: registryEntryId ?? trimmedName,
+              };
+              void command.submit(isExisting ? "SaveSkillDraft" : "CreateSkillDraft", {
                 projectId,
                 aggregateId: draftId,
                 expectedRevision: revision,
-                payload: { skill_id: name.trim(), content },
+                payload: { skill_id: trimmedName, content: payloadContent },
               });
             }}
           >
@@ -564,8 +946,9 @@ export function SkillDraftEditor({
           {revision > 0 ? (
             <Button
               className="control-button"
-              isDisabled={isReadOnly || busy || commandBlocked || dirty}
+              isDisabled={isReadOnly || busy || commandBlocked || draftBlockedByRead || dirty}
               onPress={() => {
+                if (draftBlockedByRead) return;
                 void command.submit("ValidateSkill", {
                   projectId,
                   aggregateId: draftId,
@@ -617,13 +1000,17 @@ export function SkillDraftEditor({
             <SmartField
               label="Reçu de découverte"
               options={choices}
-              placeholder="Optionnel : associer un reçu de découverte existant"
+              placeholder={
+                effectiveEmbeddedReceiptId
+                  ? "Optionnel : remplacer le reçu déjà présent dans le brouillon"
+                  : "Requis avant publication : sélectionner un reçu de découverte"
+              }
               clearable
               value={selectedDiscovery?.value ?? ""}
               onValueChange={setDiscoveryId}
               onInputChange={setReceiptSearch}
               loading={discoveries.state === "loading"}
-              disabled={effectiveReceiptProjectId === null}
+              disabled={effectiveReceiptProjectId === null || draftBlockedByRead}
               emptyMessage={
                 effectiveReceiptProjectId === null
                   ? "Sélectionnez d’abord un projet pour consulter ses reçus."
@@ -670,29 +1057,55 @@ export function SkillDraftEditor({
               ) : null}
               {!isReadOnly && effectiveReceiptProjectId !== null ? (
                 <Button
-                  className="control-button"
+                  className={
+                    isValidated && !hasReusableReceipt
+                      ? "control-button control-button-primary"
+                      : "control-button"
+                  }
                   data-testid="skill-open-discovery-btn"
+                  isDisabled={draftBlockedByRead}
                   onPress={openKnowledgeDiscovery}
                 >
                   Consigner un reçu dans Connaissances
                 </Button>
               ) : null}
             </div>
-            <p className="catalog-caption">
+            <p
+              id={discoveryNoticeId}
+              className="catalog-caption"
+              role={isValidated && !hasReusableReceipt ? "note" : undefined}
+              data-testid="skill-discovery-requirement-notice"
+            >
               {selectedDiscovery
                 ? isValidated
                   ? "Reçu de découverte sélectionné et brouillon vérifié — prêt à publier."
                   : "Reçu de découverte sélectionné — vérifiez le brouillon avant publication."
-                : isValidated
-                  ? "Brouillon vérifié. Vous pouvez consigner un reçu préalable dans Connaissances si votre politique locale l’exige, ou lancer la publication."
-                  : "Astuce : vérifiez d’abord le brouillon ; vous pouvez également consigner un reçu préalable dans Connaissances sans perdre ce brouillon."}
+                : effectiveEmbeddedReceiptId
+                  ? isValidated
+                    ? "Un reçu de découverte réutilisable est déjà présent dans les métadonnées du brouillon (sélection facultative) et le brouillon est vérifié — prêt à publier."
+                    : "Un reçu de découverte réutilisable est déjà présent dans les métadonnées du brouillon (sélection facultative) — vérifiez le brouillon avant publication."
+                  : isValidated
+                    ? "Reçu de découverte requis par le service avant publication : aucun reçu n’est présent dans ce brouillon. Sélectionnez un reçu existant ou consignez-en un dans Connaissances (votre brouillon sera conservé et repris automatiquement)."
+                    : "Vérifiez le brouillon puis associez un reçu de découverte préalable (requis par le service) ; vous pouvez le consigner dans Connaissances sans perdre ce brouillon."}
             </p>
             <div className="space-actions">
               <Button
-                className="control-button"
-                isDisabled={isReadOnly || busy || commandBlocked || dirty || !isValidated}
+                className={
+                  isValidated && hasReusableReceipt
+                    ? "control-button control-button-primary"
+                    : "control-button"
+                }
+                aria-describedby={discoveryNoticeId}
+                isDisabled={
+                  isReadOnly ||
+                  busy ||
+                  commandBlocked ||
+                  draftBlockedByRead ||
+                  dirty ||
+                  !isValidated
+                }
                 onPress={() => {
-                  if (!isValidated || commandBlocked) return;
+                  if (!isValidated || commandBlocked || draftBlockedByRead) return;
                   void command.submit("PublishSkillVersion", {
                     projectId,
                     aggregateId: draftId,

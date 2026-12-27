@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
 import type { MissionRow } from "../components/hierarchyData";
@@ -19,6 +19,14 @@ import {
   useSpaceCommand,
 } from "./shared";
 import { isOrchestrationCommandLocked } from "./useOrchestrationCommand";
+
+const TERMINAL_MISSION_STATES = new Set(["succeeded", "failed", "cancelled"]);
+
+export type AgentCreationDraft = {
+  readonly pickedTaskId: string;
+  readonly technicalTaskId: string;
+  readonly technicalRevision: string | null;
+};
 
 type TaskOptionItem = {
   id: string;
@@ -139,21 +147,47 @@ export function AgentCreationForm({
   mission,
   command,
   attempt,
+  draft,
+  onDraftChange,
 }: {
   transport: TransportAdapter;
   projectId: string | null;
   mission: MissionRow | null;
   command: ReturnType<typeof useSpaceCommand>;
   attempt: number;
+  draft?: AgentCreationDraft | undefined;
+  onDraftChange?: ((next: AgentCreationDraft) => void) | undefined;
 }) {
-  const [pickedTaskId, setPickedTaskId] = useState("");
-  const [technicalTaskId, setTechnicalTaskId] = useState("");
-  const [technicalRevision, setTechnicalRevision] = useState<string | null>(null);
+  const [pickedTaskId, setPickedTaskId] = useState(draft?.pickedTaskId ?? "");
+  const [technicalTaskId, setTechnicalTaskId] = useState(draft?.technicalTaskId ?? "");
+  const [technicalRevision, setTechnicalRevision] = useState<string | null>(
+    draft?.technicalRevision ?? null,
+  );
+  const updateDraft = useCallback(
+    (patch: Partial<AgentCreationDraft>) => {
+      const nextPicked = patch.pickedTaskId !== undefined ? patch.pickedTaskId : pickedTaskId;
+      const nextTechId =
+        patch.technicalTaskId !== undefined ? patch.technicalTaskId : technicalTaskId;
+      const nextTechRev =
+        patch.technicalRevision !== undefined ? patch.technicalRevision : technicalRevision;
+      if (patch.pickedTaskId !== undefined) setPickedTaskId(patch.pickedTaskId);
+      if (patch.technicalTaskId !== undefined) setTechnicalTaskId(patch.technicalTaskId);
+      if (patch.technicalRevision !== undefined) setTechnicalRevision(patch.technicalRevision);
+      onDraftChange?.({
+        pickedTaskId: nextPicked,
+        technicalTaskId: nextTechId,
+        technicalRevision: nextTechRev,
+      });
+    },
+    [onDraftChange, pickedTaskId, technicalRevision, technicalTaskId],
+  );
   const [localRetry, setLocalRetry] = useState(0);
   const [revisionRetry, setRevisionRetry] = useState(0);
   const effectiveAttempt = attempt + localRetry;
   const missionId = mission?.id ?? null;
   const pageScopeKey = `${projectId ?? "none"}:${missionId ?? "none"}:${String(effectiveAttempt)}`;
+  const currentScopeKeyRef = useRef(pageScopeKey);
+  currentScopeKeyRef.current = pageScopeKey;
   const [extraMissionTasks, setExtraMissionTasks] = useState<{
     key: string;
     tasks: TaskOptionItem[];
@@ -200,10 +234,11 @@ export function AgentCreationForm({
   const loadMoreMissionTasks = useCallback(() => {
     if (!projectId || !missionId || !missionTasksNextCursor || activeExtra?.loading) return;
     const cursorToFetch = missionTasksNextCursor;
+    const requestScopeKey = pageScopeKey;
     setExtraMissionTasks((prev) => ({
-      key: pageScopeKey,
-      tasks: prev.key === pageScopeKey ? prev.tasks : [],
-      nextCursor: prev.key === pageScopeKey ? prev.nextCursor : cursorToFetch,
+      key: requestScopeKey,
+      tasks: prev.key === requestScopeKey ? prev.tasks : [],
+      nextCursor: prev.key === requestScopeKey ? prev.nextCursor : cursorToFetch,
       loading: true,
       error: null,
     }));
@@ -214,23 +249,32 @@ export function AgentCreationForm({
       })
       .then(
         ({ result }) => {
+          // AUI-4505 : ignorer toute réponse d’une génération révolue.
+          if (currentScopeKeyRef.current !== requestScopeKey) return;
           const decoded = decodeMissionTaskEventsPage(result);
-          setExtraMissionTasks((prev) => ({
-            key: pageScopeKey,
-            tasks: [...(prev.key === pageScopeKey ? prev.tasks : []), ...decoded.tasks],
-            nextCursor: decoded.nextCursor,
-            loading: false,
-            error: null,
-          }));
+          setExtraMissionTasks((prev) => {
+            if (currentScopeKeyRef.current !== requestScopeKey) return prev;
+            return {
+              key: requestScopeKey,
+              tasks: [...(prev.key === requestScopeKey ? prev.tasks : []), ...decoded.tasks],
+              nextCursor: decoded.nextCursor,
+              loading: false,
+              error: null,
+            };
+          });
         },
         () => {
-          setExtraMissionTasks((prev) => ({
-            key: pageScopeKey,
-            tasks: prev.key === pageScopeKey ? prev.tasks : [],
-            nextCursor: cursorToFetch,
-            loading: false,
-            error: "Impossible de charger les tâches suivantes de cette mission.",
-          }));
+          if (currentScopeKeyRef.current !== requestScopeKey) return;
+          setExtraMissionTasks((prev) => {
+            if (currentScopeKeyRef.current !== requestScopeKey) return prev;
+            return {
+              key: requestScopeKey,
+              tasks: prev.key === requestScopeKey ? prev.tasks : [],
+              nextCursor: cursorToFetch,
+              loading: false,
+              error: "Impossible de charger les tâches suivantes de cette mission.",
+            };
+          });
         },
       );
   }, [activeExtra?.loading, missionId, missionTasksNextCursor, pageScopeKey, projectId, transport]);
@@ -263,9 +307,12 @@ export function AgentCreationForm({
     overview.state === "loading" ||
     (missionTaskEvents.state === "loading" && tasks.length === 0) ||
     activeExtra?.loading === true;
-  const tasksError =
-    overview.state === "error" && (missionTaskEvents.state === "error" || !missionId);
+  // AUI-4551 : signaler également un échec partiel (une seule source en erreur).
+  const overviewError = overview.state === "error";
+  const missionEventsError = Boolean(missionId && missionTaskEvents.state === "error");
+  const tasksError = overviewError || missionEventsError;
   const overviewMayBeTruncated = overview.state === "ready" && overview.data.length >= 50;
+  const isMissionTerminal = mission ? TERMINAL_MISSION_STATES.has(mission.state) : false;
 
   const task = tasks.find((item) => item.id === pickedTaskId) ?? null;
   const taskId = technicalTaskId.trim() || task?.id || "";
@@ -304,9 +351,11 @@ export function AgentCreationForm({
   const isResolvingRevision = Boolean(eventRequest && taskEvents.state === "loading");
   const revisionReadFailed = Boolean(eventRequest && taskEvents.state === "error");
 
+  // AUI-4552 : rejeter également les missions terminées (cohérent avec AgentDelegationForm).
   const canCreate = Boolean(
     projectId &&
     mission?.projectId === projectId &&
+    !isMissionTerminal &&
     isValidUuid(taskId) &&
     taskRevision !== undefined &&
     Number.isSafeInteger(taskRevision) &&
@@ -341,6 +390,25 @@ export function AgentCreationForm({
       }}
     >
       <h3>Choisir la tâche de l’agent</h3>
+      {tasksError ? (
+        <div className="space-error-box" role="alert" data-testid="agent-tasks-source-error">
+          <span>
+            {overviewError && missionEventsError
+              ? "Catalogue des tâches indisponible (résumé et recherche d’événements en échec)."
+              : missionEventsError
+                ? "La recherche des tâches de cette mission a échoué : la liste peut être incomplète."
+                : "Le résumé global des tâches du projet est indisponible : la liste peut être incomplète."}
+          </span>
+          <Button
+            className="control-button"
+            onPress={() => {
+              setLocalRetry((n) => n + 1);
+            }}
+          >
+            Réessayer le chargement
+          </Button>
+        </div>
+      ) : null}
       <SmartField
         label="Tâche"
         placeholder="Rechercher par nom"
@@ -356,15 +424,13 @@ export function AgentCreationForm({
           };
         })}
         onValueChange={(id) => {
-          setPickedTaskId(id);
-          setTechnicalTaskId("");
-          setTechnicalRevision(null);
+          updateDraft({ pickedTaskId: id, technicalTaskId: "", technicalRevision: null });
         }}
         emptyMessage={
           tasksLoading
             ? "Chargement des tâches…"
             : tasksError
-              ? "Catalogue des tâches indisponible."
+              ? "Catalogue des tâches incomplet ou indisponible."
               : "Aucune tâche proposée pour cette mission."
         }
         {...(tasksError
@@ -431,7 +497,7 @@ export function AgentCreationForm({
           className="control-input mono"
           value={revisionInputValue}
           onChange={(event) => {
-            setTechnicalRevision(event.currentTarget.value);
+            updateDraft({ technicalRevision: event.currentTarget.value });
           }}
         />
       </label>
@@ -444,9 +510,11 @@ export function AgentCreationForm({
               className="control-input mono"
               value={technicalTaskId || task?.id || ""}
               onChange={(event) => {
-                setTechnicalTaskId(event.currentTarget.value);
-                setPickedTaskId("");
-                setTechnicalRevision(null);
+                updateDraft({
+                  technicalTaskId: event.currentTarget.value,
+                  pickedTaskId: "",
+                  technicalRevision: null,
+                });
               }}
             />
           </label>
@@ -454,15 +522,17 @@ export function AgentCreationForm({
       </details>
       {!canCreate ? (
         <p className="space-muted">
-          {!projectId || mission?.projectId !== projectId
-            ? "Sélectionnez un projet et une mission active avant de créer un agent."
-            : !isValidUuid(taskId)
-              ? "Choisissez une tâche associée pour activer la création."
-              : isResolvingRevision
-                ? "Attente de la confirmation de révision de la tâche…"
-                : revisionReadFailed
-                  ? "Relancez la lecture de la révision ou ajustez-la si elle est connue."
-                  : "Renseignez une révision de tâche valide (>= 1) ou relancez la lecture pour activer la création."}
+          {!projectId || !mission || mission.projectId !== projectId
+            ? "Sélectionnez un projet et une mission non terminée avant de créer un agent."
+            : isMissionTerminal
+              ? `La mission sélectionnée est terminée (${formatEnumLabel(mission.state)}) : choisissez une mission non terminée pour créer un agent.`
+              : !isValidUuid(taskId)
+                ? "Choisissez une tâche associée pour activer la création."
+                : isResolvingRevision
+                  ? "Attente de la confirmation de révision de la tâche…"
+                  : revisionReadFailed
+                    ? "Relancez la lecture de la révision ou ajustez-la si elle est connue."
+                    : "Renseignez une révision de tâche valide (>= 1) ou relancez la lecture pour activer la création."}
         </p>
       ) : null}
       <div className="space-actions">

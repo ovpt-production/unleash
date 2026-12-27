@@ -28,8 +28,10 @@ type Checkpoint = { prefix: ThreadPage[]; anchor: ThreadPage };
 export type ChatThreadState = {
   reading: Reading<ThreadDetail>;
   hasOlderPages: boolean;
+  olderCursor: string | null;
   loadingOlderPages: boolean;
-  loadOlderPages: () => void;
+  olderPagesError: string | null;
+  loadOlderPages: () => Promise<boolean>;
 };
 
 export function isGenerating(turn: AssistantTurn) {
@@ -209,6 +211,7 @@ export function useChatThread(
     snapshot?: ThreadSnapshot;
   } | null>(null);
   const [loadingOlderPages, setLoadingOlderPages] = useState(false);
+  const [olderPagesError, setOlderPagesError] = useState<string | null>(null);
   const snapshotRef = useRef<ThreadSnapshot | null>(null);
   const requestRef = useRef<ThreadRequest | null>(request);
   const attemptRef = useRef(attempt);
@@ -218,6 +221,7 @@ export function useChatThread(
   useEffect(() => {
     snapshotRef.current = null;
     setLoadingOlderPages(false);
+    setOlderPagesError(null);
     if (request === null) return;
     let current = true;
     let timer: number | undefined;
@@ -261,7 +265,7 @@ export function useChatThread(
     };
   }, [attempt, request]);
 
-  const loadOlderPages = useCallback(() => {
+  const loadOlderPages = useCallback(async (): Promise<boolean> => {
     const activeRequest = requestRef.current;
     const currentSnapshot = snapshotRef.current;
     if (
@@ -271,55 +275,61 @@ export function useChatThread(
       currentSnapshot.olderCursor === null ||
       loadingOlderPages
     ) {
-      return;
+      return false;
     }
     const targetAttempt = attemptRef.current;
     const cursorToLoad = currentSnapshot.olderCursor;
     setLoadingOlderPages(true);
-    void (async () => {
-      try {
-        const olderProjection = await fetchConversationPage(activeRequest, cursorToLoad);
-        if (requestRef.current !== activeRequest || attemptRef.current !== targetAttempt) {
-          return;
-        }
-        // Préserver la cohérence de révision : si le fil a changé, re-ancrer proprement la fin.
-        if (olderProjection.conversation.revision !== currentSnapshot.revision) {
-          const refreshed = await readThread(
-            activeRequest,
-            () => requestRef.current === activeRequest && attemptRef.current === targetAttempt,
-          );
-          if (refreshed) {
-            snapshotRef.current = refreshed;
-            setSettled({
-              request: activeRequest,
-              attempt: targetAttempt,
-              result: { state: "ready", data: refreshed.detail },
-              snapshot: refreshed,
-            });
-          }
-          return;
-        }
-        const merged = combine(
-          [{ cursor: cursorToLoad, projection: olderProjection }, ...currentSnapshot.pages],
-          currentSnapshot.detail.conversation,
-          "tail",
-          isTailCursor(olderProjection.next) ? olderProjection.next : null,
-        );
-        snapshotRef.current = merged;
-        setSettled({
-          request: activeRequest,
-          attempt: targetAttempt,
-          result: { state: "ready", data: merged.detail },
-          snapshot: merged,
-        });
-      } catch {
-        // Laisser l'utilisateur relancer via le même bouton sans perdre la tranche déjà affichée.
-      } finally {
-        if (requestRef.current === activeRequest && attemptRef.current === targetAttempt) {
-          setLoadingOlderPages(false);
-        }
+    setOlderPagesError(null);
+    try {
+      const olderProjection = await fetchConversationPage(activeRequest, cursorToLoad);
+      if (requestRef.current !== activeRequest || attemptRef.current !== targetAttempt) {
+        return false;
       }
-    })();
+      // Préserver la cohérence de révision : si le fil a changé, re-ancrer proprement la fin.
+      if (olderProjection.conversation.revision !== currentSnapshot.revision) {
+        const refreshed = await readThread(
+          activeRequest,
+          () => requestRef.current === activeRequest && attemptRef.current === targetAttempt,
+        );
+        if (refreshed) {
+          snapshotRef.current = refreshed;
+          setSettled({
+            request: activeRequest,
+            attempt: targetAttempt,
+            result: { state: "ready", data: refreshed.detail },
+            snapshot: refreshed,
+          });
+          return true;
+        }
+        return false;
+      }
+      const merged = combine(
+        [{ cursor: cursorToLoad, projection: olderProjection }, ...currentSnapshot.pages],
+        currentSnapshot.detail.conversation,
+        "tail",
+        isTailCursor(olderProjection.next) ? olderProjection.next : null,
+      );
+      snapshotRef.current = merged;
+      setSettled({
+        request: activeRequest,
+        attempt: targetAttempt,
+        result: { state: "ready", data: merged.detail },
+        snapshot: merged,
+      });
+      return true;
+    } catch {
+      if (requestRef.current === activeRequest && attemptRef.current === targetAttempt) {
+        setOlderPagesError(
+          "Impossible de charger les messages précédents. Les messages affichés sont conservés.",
+        );
+      }
+      return false;
+    } finally {
+      if (requestRef.current === activeRequest && attemptRef.current === targetAttempt) {
+        setLoadingOlderPages(false);
+      }
+    }
   }, [loadingOlderPages]);
 
   const isCurrentSettled = settled?.request === request && settled.attempt === attempt;
@@ -329,10 +339,18 @@ export function useChatThread(
         state: "loading",
         previousData: settled?.request === request ? latestThread(settled.result) : undefined,
       };
-  const hasOlderPages =
-    isCurrentSettled && settled.snapshot?.mode === "tail" && settled.snapshot.olderCursor !== null;
+  const olderCursor =
+    isCurrentSettled && settled.snapshot?.mode === "tail" ? settled.snapshot.olderCursor : null;
+  const hasOlderPages = olderCursor !== null;
 
-  return { reading, hasOlderPages, loadingOlderPages, loadOlderPages };
+  return {
+    reading,
+    hasOlderPages,
+    olderCursor,
+    loadingOlderPages,
+    olderPagesError,
+    loadOlderPages,
+  };
 }
 
 export function latestThread(reading: Reading<ThreadDetail>) {

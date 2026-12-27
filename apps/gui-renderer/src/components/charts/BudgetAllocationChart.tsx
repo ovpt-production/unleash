@@ -61,18 +61,19 @@ export function BudgetAllocationChart({
   const baseLimit = micros / 1_000_000;
   const display = formatUsdMicros(micros);
 
+  // AUI-4898 : progression cohérente des paliers de vigilance (avertissement -> critique -> plafond).
   const data = [
     {
       label: "Alerte (70 %)",
       usd: baseLimit * 0.7,
       display: formatUsdMicros(micros, 7),
-      fill: "var(--color-success)",
+      fill: "var(--color-attention)",
     },
     {
       label: "Critique (90 %)",
       usd: baseLimit * 0.9,
       display: formatUsdMicros(micros, 9),
-      fill: "var(--color-attention)",
+      fill: "var(--color-danger)",
     },
     {
       label: "Plafond",

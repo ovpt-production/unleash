@@ -888,7 +888,7 @@ describe("M309 Shard 05 — ChatSpace, ChatModelPicker, ChatHistory, ChatReferen
         }}
       />,
     );
-    expect(screen.getByText(/bloqué par la politique de sécurité ou de budget/i)).toBeVisible();
+    expect(screen.getByText(/bloqué pour une raison non précisée par le service/i)).toBeVisible();
     expect(screen.getByText("rcpt-opaque-999")).not.toBeVisible();
   });
 
@@ -1039,13 +1039,13 @@ describe("M309 Shard 05 — ChatSpace, ChatModelPicker, ChatHistory, ChatReferen
       screen.getByRole("button", { name: "Afficher les choix Rechercher une référence" }),
     );
     expect(
-      await screen.findByRole("option", { name: /Workflow #10000000…0001 \(published\)/i }),
+      await screen.findByRole("option", { name: /Workflow #10000000…0001 \(publié\)/i }),
     ).toBeVisible();
     expect(
-      screen.getByRole("option", { name: /Workflow #10000000…0002 \(draft\)/i }),
+      screen.getByRole("option", { name: /Workflow #10000000…0002 \(brouillon\)/i }),
     ).toBeVisible();
     expect(
-      screen.getByRole("option", { name: /Workflow #10000000…0003 \(published\)/i }),
+      screen.getByRole("option", { name: /Workflow #10000000…0003 \(publié\)/i }),
     ).toBeVisible();
   });
 

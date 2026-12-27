@@ -519,10 +519,16 @@ export function useProjectDirectory(
       return selectedOverride;
     }
     if (preferredProjectId) {
-      return preferredProjectId;
+      if (projects.some((p) => p.id === preferredProjectId)) {
+        return preferredProjectId;
+      }
+      if (projectsRead.state === "ready") {
+        return projects[0]?.id ?? null;
+      }
+      return null;
     }
     return projects[0]?.id ?? null;
-  }, [global, preferredProjectId, projects, selectedOverride]);
+  }, [global, preferredProjectId, projects, projectsRead.state, selectedOverride]);
 
   const selectedProject = useMemo(
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
@@ -534,6 +540,7 @@ export function useProjectDirectory(
     projects,
     selectedProjectId,
     selectedProject,
+    selectedProjectResolved: selectedProject !== null,
     isGlobal: global !== null,
     selectedWorkspaceId: global?.workspace?.id ?? null,
     selectedWorkspaceRepoId: global?.workspace?.repoId ?? null,
@@ -571,6 +578,10 @@ export type SpaceCommandState =
       operation: OperationName;
       command: GuiCommandInput;
       message: string;
+      refreshStatus?: "idle" | "loading" | "error";
+      refreshError?: string | null;
+      onRefreshAndReset?: () => Promise<boolean>;
+      onAcknowledgeRefresh?: () => void;
     }
   | {
       kind: "refused";
@@ -1096,14 +1107,161 @@ export async function inspectRunControlReceipt(
   }
 }
 
+/**
+ * AUI-4516 : reconnaît un reçu d'inspection courant et définitif afin de réconcilier
+ * `outcome_unknown` sans réémettre la commande ni débloquer sur une lignée historique ou incomplète.
+ */
+function extractCurrentTerminalReceipt(
+  inspectedResult: unknown,
+  expectedCommandId: string,
+): CommandReceipt | null {
+  const inspection = asOptionalRecord(inspectedResult);
+  if (!inspection || inspection.lineage_status !== "current") {
+    return null;
+  }
+  const receipt = asOptionalRecord(inspection.receipt);
+  const cursor = asOptionalRecord(receipt?.event_cursor);
+  if (
+    !receipt ||
+    receipt.command_id !== expectedCommandId ||
+    typeof receipt.receipt_id !== "string" ||
+    typeof receipt.aggregate_id !== "string" ||
+    typeof receipt.accepted_at !== "string" ||
+    typeof receipt.new_revision !== "number" ||
+    (receipt.operation_id !== null && typeof receipt.operation_id !== "string") ||
+    typeof cursor?.stream_id !== "string" ||
+    typeof cursor.sequence !== "number"
+  ) {
+    return null;
+  }
+  const rawState = receipt.state;
+  let normalizedState: CommandReceipt["state"] | null = null;
+  if (
+    rawState === "accepted" ||
+    rawState === "completed" ||
+    rawState === "blocked" ||
+    rawState === "rejected"
+  ) {
+    normalizedState = rawState;
+  } else if (rawState === "failed" || rawState === "cancelled") {
+    normalizedState = "rejected";
+  }
+  if (normalizedState === null) {
+    return null;
+  }
+  return {
+    receipt_id: receipt.receipt_id,
+    command_id: receipt.command_id,
+    aggregate_id: receipt.aggregate_id,
+    accepted_at: receipt.accepted_at,
+    new_revision: receipt.new_revision,
+    operation_id: receipt.operation_id,
+    state: normalizedState,
+    event_cursor: { stream_id: cursor.stream_id, sequence: cursor.sequence },
+    ...(typeof receipt.result_ref === "string" ? { result_ref: receipt.result_ref } : {}),
+  };
+}
+
+export type SpaceCommandSubmitOptions = {
+  projectId?: string | null;
+  aggregateId?: string;
+  expectedRevision?: number;
+  payload?: Record<string, unknown>;
+};
+
+export type SpaceCommandHandle = {
+  readonly state: SpaceCommandState;
+  readonly submit: (
+    operation: OperationName,
+    options?: SpaceCommandSubmitOptions,
+  ) => Promise<boolean>;
+  readonly submitReceipt: (
+    operation: OperationName,
+    options?: SpaceCommandSubmitOptions,
+  ) => Promise<CommandReceipt | null>;
+  readonly retryPreserved: () => Promise<boolean>;
+  readonly inspectReceipt: () => Promise<void>;
+  readonly clearStaleLineage?: () => void;
+  readonly refreshStaleLineage?: () => Promise<boolean>;
+};
+
 export function useSpaceCommand(
   transport: TransportAdapter,
   onAfterReceipt?: (operation: OperationName, receipt: CommandReceipt) => void,
   onError?: (operation: OperationName, details: ReturnType<typeof extractErrorDetails>) => void,
   onNonSuccessReceipt?: (operation: OperationName, receipt: CommandReceipt) => void,
-) {
+  options?: { readonly resetKey?: unknown },
+): SpaceCommandHandle {
   const [state, setState] = useState<SpaceCommandState>({ kind: "idle" });
+  const stateRef = useRef<SpaceCommandState>(state);
+  stateRef.current = state;
   const inFlight = useRef(false);
+  const staleRefreshInFlight = useRef(false);
+  const mountedRef = useRef(true);
+  const onAfterReceiptRef = useRef(onAfterReceipt);
+  onAfterReceiptRef.current = onAfterReceipt;
+  const onNonSuccessReceiptRef = useRef(onNonSuccessReceipt);
+  onNonSuccessReceiptRef.current = onNonSuccessReceipt;
+  const prevResetKeyRef = useRef<unknown>(options?.resetKey);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const clearStaleLineage = useCallback((): void => {
+    setState((prev) => (prev.kind === "stale_lineage" ? { kind: "idle" } : prev));
+  }, []);
+
+  const refreshStaleLineage = useCallback(async (): Promise<boolean> => {
+    const current = stateRef.current;
+    if (current.kind !== "stale_lineage" || staleRefreshInFlight.current) {
+      return false;
+    }
+    const staleCommandId = current.command.command_id;
+    staleRefreshInFlight.current = true;
+    setState((prev) =>
+      prev.kind === "stale_lineage" && prev.command.command_id === staleCommandId
+        ? { ...prev, refreshStatus: "loading", refreshError: null }
+        : prev,
+    );
+    try {
+      await transport.executeQuery("GetDaemonStatus", { project_id: null, payload: {} });
+      if (!mountedRef.current) {
+        return false;
+      }
+      setState((prev) =>
+        prev.kind === "stale_lineage" && prev.command.command_id === staleCommandId
+          ? { kind: "idle" }
+          : prev,
+      );
+      return true;
+    } catch (error) {
+      if (!mountedRef.current) {
+        return false;
+      }
+      const details = extractErrorDetails(error);
+      setState((prev) =>
+        prev.kind === "stale_lineage" && prev.command.command_id === staleCommandId
+          ? { ...prev, refreshStatus: "error", refreshError: details.message }
+          : prev,
+      );
+      return false;
+    } finally {
+      staleRefreshInFlight.current = false;
+    }
+  }, [transport]);
+
+  useEffect(() => {
+    if (prevResetKeyRef.current !== options?.resetKey) {
+      prevResetKeyRef.current = options?.resetKey;
+      if (stateRef.current.kind === "stale_lineage") {
+        clearStaleLineage();
+      }
+    }
+  }, [clearStaleLineage, options?.resetKey]);
 
   const sendEnvelope = useCallback(
     async (operation: OperationName, command: GuiCommandInput): Promise<CommandReceipt | null> => {
@@ -1129,6 +1287,10 @@ export function useSpaceCommand(
             operation,
             command,
             message: details.message,
+            refreshStatus: "idle",
+            refreshError: null,
+            onRefreshAndReset: refreshStaleLineage,
+            onAcknowledgeRefresh: clearStaleLineage,
           });
         } else if (isOutcomeUnknownError(details) || details.code === null) {
           setState({
@@ -1161,25 +1323,27 @@ export function useSpaceCommand(
         inFlight.current = false;
       }
     },
-    [onAfterReceipt, onError, onNonSuccessReceipt, transport],
+    [
+      clearStaleLineage,
+      onAfterReceipt,
+      onError,
+      onNonSuccessReceipt,
+      refreshStaleLineage,
+      transport,
+    ],
   );
 
   const submitReceipt = useCallback(
     async (
       operation: OperationName,
-      options: {
-        projectId?: string | null;
-        aggregateId?: string;
-        expectedRevision?: number;
-        payload?: Record<string, unknown>;
-      } = {},
+      submitOptions: SpaceCommandSubmitOptions = {},
     ): Promise<CommandReceipt | null> => {
       const command: GuiCommandInput = {
-        project_id: options.projectId ?? null,
-        aggregate_id: options.aggregateId ?? newUuid(),
-        expected_revision: options.expectedRevision ?? 0,
+        project_id: submitOptions.projectId ?? null,
+        aggregate_id: submitOptions.aggregateId ?? newUuid(),
+        expected_revision: submitOptions.expectedRevision ?? 0,
         command_id: newUuid(),
-        payload: options.payload ?? {},
+        payload: submitOptions.payload ?? {},
       };
       return sendEnvelope(operation, command);
     },
@@ -1189,14 +1353,9 @@ export function useSpaceCommand(
   const submit = useCallback(
     async (
       operation: OperationName,
-      options: {
-        projectId?: string | null;
-        aggregateId?: string;
-        expectedRevision?: number;
-        payload?: Record<string, unknown>;
-      } = {},
+      submitOptions: SpaceCommandSubmitOptions = {},
     ): Promise<boolean> => {
-      return (await submitReceipt(operation, options)) !== null;
+      return (await submitReceipt(operation, submitOptions)) !== null;
     },
     [submitReceipt],
   );
@@ -1213,20 +1372,46 @@ export function useSpaceCommand(
     if (state.kind !== "outcome_unknown") {
       return;
     }
+    const currentOperation = state.operation;
+    const currentCommand = state.command;
     const request = ++inspection.current;
     setState((prev) =>
-      prev.kind === "outcome_unknown" && prev.command.command_id === state.command.command_id
+      prev.kind === "outcome_unknown" && prev.command.command_id === currentCommand.command_id
         ? { ...prev, inspectionStatus: "loading", inspectionError: null }
         : prev,
     );
     try {
       const response = await transport.executeQuery("GetCommandReceipt", {
-        project_id: state.command.project_id,
-        payload: { command_id: state.command.command_id },
+        project_id: currentCommand.project_id,
+        payload: { command_id: currentCommand.command_id },
       });
-      if (request !== inspection.current) return;
+      if (request !== inspection.current || !mountedRef.current) return;
+      const reconciled = extractCurrentTerminalReceipt(response.result, currentCommand.command_id);
+      if (reconciled !== null) {
+        const stillMatches =
+          stateRef.current.kind === "outcome_unknown" &&
+          stateRef.current.command.command_id === currentCommand.command_id;
+        setState((prev) =>
+          prev.kind === "outcome_unknown" && prev.command.command_id === currentCommand.command_id
+            ? {
+                kind: "receipt",
+                operation: currentOperation,
+                receipt: reconciled,
+                command: currentCommand,
+              }
+            : prev,
+        );
+        if (stillMatches) {
+          if (isSuccessReceiptState(reconciled.state)) {
+            onAfterReceiptRef.current?.(currentOperation, reconciled);
+          } else {
+            onNonSuccessReceiptRef.current?.(currentOperation, reconciled);
+          }
+        }
+        return;
+      }
       setState((prev) =>
-        prev.kind === "outcome_unknown" && prev.command.command_id === state.command.command_id
+        prev.kind === "outcome_unknown" && prev.command.command_id === currentCommand.command_id
           ? {
               ...prev,
               inspectedReceipt: response.result,
@@ -1237,9 +1422,9 @@ export function useSpaceCommand(
       );
     } catch (error) {
       const details = extractErrorDetails(error);
-      if (request !== inspection.current) return;
+      if (request !== inspection.current || !mountedRef.current) return;
       setState((prev) =>
-        prev.kind === "outcome_unknown" && prev.command.command_id === state.command.command_id
+        prev.kind === "outcome_unknown" && prev.command.command_id === currentCommand.command_id
           ? {
               ...prev,
               inspectedReceipt: null,
@@ -1251,7 +1436,15 @@ export function useSpaceCommand(
     }
   }, [state, transport]);
 
-  return { state, submit, submitReceipt, retryPreserved, inspectReceipt };
+  return {
+    state,
+    submit,
+    submitReceipt,
+    retryPreserved,
+    inspectReceipt,
+    clearStaleLineage,
+    refreshStaleLineage,
+  };
 }
 
 function receiptBadgeClass(receiptState: CommandReceipt["state"]): string {
@@ -1510,12 +1703,75 @@ export function CommandFeedbackBox({
   testId,
   onRetryPreserved,
   onInspectReceipt,
+  onClearStaleLineage,
+  onRefreshStaleLineage,
 }: {
   state: SpaceCommandState;
   testId: string;
   onRetryPreserved?: () => void;
   onInspectReceipt?: () => void;
+  onClearStaleLineage?: () => void;
+  onRefreshStaleLineage?: () => Promise<boolean | undefined> | boolean | undefined;
 }) {
+  const [localStaleRefresh, setLocalStaleRefresh] = useState<{
+    readonly status: "idle" | "loading" | "error";
+    readonly error: string | null;
+  }>({ status: "idle", error: null });
+
+  useEffect(() => {
+    if (state.kind !== "stale_lineage") {
+      setLocalStaleRefresh({ status: "idle", error: null });
+    }
+  }, [state.kind]);
+
+  const staleRefreshBusy =
+    state.kind === "stale_lineage" &&
+    (state.refreshStatus === "loading" || localStaleRefresh.status === "loading");
+  const staleRefreshError =
+    state.kind === "stale_lineage"
+      ? (localStaleRefresh.error ??
+        (state.refreshStatus === "error"
+          ? (state.refreshError ?? "Impossible d’actualiser l’état du service.")
+          : null))
+      : null;
+  const canRecoverStaleLineage =
+    state.kind === "stale_lineage" &&
+    Boolean(
+      onRefreshStaleLineage ??
+      state.onRefreshAndReset ??
+      onClearStaleLineage ??
+      state.onAcknowledgeRefresh,
+    );
+
+  const handleRecoverStaleLineage = async (): Promise<void> => {
+    if (state.kind !== "stale_lineage" || staleRefreshBusy) {
+      return;
+    }
+    if (onRefreshStaleLineage) {
+      setLocalStaleRefresh({ status: "loading", error: null });
+      try {
+        const result = await onRefreshStaleLineage();
+        if (result === false) {
+          setLocalStaleRefresh({
+            status: "error",
+            error: "L’actualisation de l’état courant n’a pas abouti.",
+          });
+          return;
+        }
+        setLocalStaleRefresh({ status: "idle", error: null });
+        (onClearStaleLineage ?? state.onAcknowledgeRefresh)?.();
+      } catch (error) {
+        setLocalStaleRefresh({ status: "error", error: extractErrorDetails(error).message });
+      }
+      return;
+    }
+    if (state.onRefreshAndReset) {
+      await state.onRefreshAndReset();
+      return;
+    }
+    (onClearStaleLineage ?? state.onAcknowledgeRefresh)?.();
+  };
+
   return (
     <div className="space-feedback" data-testid={testId} aria-live="polite">
       {state.kind === "submitting" ? (
@@ -1568,9 +1824,58 @@ export function CommandFeedbackBox({
         />
       ) : null}
       {state.kind === "stale_lineage" ? (
-        <p className="badge badge-danger" role="alert">
-          Session du service obsolète : actualisez l&apos;état avant de réessayer ({state.message}).
-        </p>
+        <div className="space-receipt-card" role="alert" data-testid="stale-lineage-alert">
+          <p className="badge badge-danger">
+            Session du service obsolète : actualisez l&apos;état avant de réessayer ({state.message}
+            ).
+          </p>
+          <p className="space-receipt-note">
+            La préparation obsolète n&apos;est pas réémise automatiquement : actualisez l&apos;état
+            courant pour écarter cette demande et préparer une nouvelle action.
+          </p>
+          {canRecoverStaleLineage ? (
+            <div className="space-actions space-mt-2">
+              <Button
+                className="control-button"
+                data-testid="stale-lineage-reset-button"
+                isDisabled={staleRefreshBusy}
+                isPending={staleRefreshBusy}
+                onPress={() => {
+                  void handleRecoverStaleLineage();
+                }}
+              >
+                {staleRefreshBusy
+                  ? "Actualisation de l’état…"
+                  : staleRefreshError !== null
+                    ? "Réessayer l’actualisation"
+                    : "Actualiser et réinitialiser"}
+              </Button>
+            </div>
+          ) : null}
+          {staleRefreshBusy ? (
+            <p
+              className="space-muted space-mt-2"
+              role="status"
+              data-testid="stale-lineage-refresh-loading"
+            >
+              Relecture de l&apos;état courant du service… Les commandes restent verrouillées tant
+              que l&apos;actualisation n&apos;a pas abouti.
+            </p>
+          ) : null}
+          {staleRefreshError !== null ? (
+            <div
+              className="space-error-box space-mt-2"
+              role="alert"
+              data-testid="stale-lineage-refresh-error"
+            >
+              <strong>Échec de l&apos;actualisation</strong>
+              <span>
+                {staleRefreshError} — la préparation obsolète reste écartée et les commandes restent
+                verrouillées jusqu&apos;à une actualisation réussie.
+              </span>
+            </div>
+          ) : null}
+        </div>
       ) : null}
       {state.kind === "retryable" ? (
         <div className="header-meta" role="alert">
@@ -1830,6 +2135,8 @@ export function ParityOperationDrawer({
   const sharedDirectory = useContext(ProjectDirectoryContext);
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const editorTitleId = useId();
+  const projectSelectId = useId();
+  const projectInputId = useId();
   const projectErrId = useId();
   const aggregateErrId = useId();
   const revisionErrId = useId();
@@ -1847,9 +2154,9 @@ export function ParityOperationDrawer({
   const [fieldErrors, setFieldErrors] = useState<ParityFieldErrors>({});
   const [queryPreview, setQueryPreview] = useState<{
     readonly operation: OperationName;
-    readonly kind: "query" | "stream";
     readonly data: unknown;
   } | null>(null);
+  const [streamNotice, setStreamNotice] = useState<string | null>(null);
 
   const [streamState, setStreamState] = useState<{
     readonly sub: StreamSubscription;
@@ -1903,7 +2210,7 @@ export function ParityOperationDrawer({
     streamSubRef.current = null;
     setStreamConnecting(false);
     setStreamState(null);
-    setQueryPreview((prev) => (prev?.kind === "stream" ? null : prev));
+    setStreamNotice(null);
   };
 
   const selectOperation = (mapped: MappedOperation): void => {
@@ -1941,9 +2248,11 @@ export function ParityOperationDrawer({
     SENSITIVE_PARITY_COMMANDS.has(selectedOp.operation);
   const isCommandBlockedByReadOnly =
     readOnlySession && selectedOp !== null && selectedOp.kind === "command";
+  const isCommandSubmitting =
+    selectedOp !== null && selectedOp.kind === "command" && cmd.state.kind === "submitting";
 
   const executeSelected = async (): Promise<void> => {
-    if (!selectedOp || isCommandBlockedByReadOnly) {
+    if (!selectedOp || isCommandBlockedByReadOnly || isCommandSubmitting) {
       return;
     }
     setValidationError(null);
@@ -2022,7 +2331,6 @@ export function ParityOperationDrawer({
       stopStream();
       setStreamEvents([]);
       const attempt = ++streamAttemptRef.current;
-      const opName = selectedOp.operation;
       setStreamConnecting(true);
       const agg = aggregateInput.trim();
       if (agg.length > 0 && !isValidNonNilUuid(agg)) {
@@ -2072,11 +2380,7 @@ export function ParityOperationDrawer({
           initialSequence: startSeq,
           currentSequence: initialCurrent,
         });
-        setQueryPreview({
-          operation: opName,
-          kind: "stream",
-          data: `Abonnement en direct actif (départ seq=${String(startSeq)}).`,
-        });
+        setStreamNotice(`Abonnement en direct actif (départ seq=${String(startSeq)}).`);
       } catch (error) {
         if (!mountedRef.current || attempt !== streamAttemptRef.current) {
           return;
@@ -2099,7 +2403,7 @@ export function ParityOperationDrawer({
       if (!mountedRef.current || reqSeq !== querySeqRef.current) {
         return;
       }
-      setQueryPreview({ operation: opName, kind: "query", data: response.result });
+      setQueryPreview({ operation: opName, data: response.result });
     } catch (error) {
       if (!mountedRef.current || reqSeq !== querySeqRef.current) {
         return;
@@ -2134,7 +2438,7 @@ export function ParityOperationDrawer({
               setExpertMode(event.currentTarget.checked);
             }}
           />
-          <span>Mode expert (noms techniques)</span>
+          <span>Mode expert (affichage visible des noms techniques)</span>
         </label>
       </div>
       {readOnlySession ? (
@@ -2153,6 +2457,11 @@ export function ParityOperationDrawer({
             flux départ seq={String(streamState.initialSequence)} · courant seq=
             {String(streamState.currentSequence)}
           </span>
+          {streamNotice ? (
+            <span className="space-muted" data-testid="parity-stream-notice">
+              {streamNotice}
+            </span>
+          ) : null}
           <Button className="control-button" onPress={stopStream}>
             Arrêter l&apos;abonnement
           </Button>
@@ -2173,6 +2482,8 @@ export function ParityOperationDrawer({
                   <Button
                     key={`${group.id}-${op.operation}`}
                     className={expertMode ? "control-button mono" : "control-button"}
+                    data-operation={op.operation}
+                    data-tauri-command={op.tauriCommand}
                     isDisabled={blockedReadOnly}
                     onPress={() => {
                       if (!blockedReadOnly) {
@@ -2211,45 +2522,79 @@ export function ParityOperationDrawer({
           </div>
 
           <div className="space-form-grid">
-            <label className="space-field">
-              <span>
-                {expertMode ? "Projet · project_id (UUID ou vide)" : "Projet cible (optionnel)"}
-              </span>
-              {knownProjects.length > 0 ? (
-                <select
-                  className="control-input"
-                  aria-label="Choisir un projet connu"
-                  value={knownProjects.some((p) => p.id === projectInput) ? projectInput : ""}
+            {knownProjects.length > 0 ? (
+              <fieldset className="space-field" data-testid="parity-project-fieldset">
+                <legend>
+                  {expertMode ? "Projet · project_id (UUID ou vide)" : "Projet cible (optionnel)"}
+                </legend>
+                <label className="space-field" htmlFor={projectSelectId}>
+                  <span>Choisir un projet connu</span>
+                  <select
+                    id={projectSelectId}
+                    className="control-input"
+                    value={knownProjects.some((p) => p.id === projectInput) ? projectInput : ""}
+                    onChange={(e) => {
+                      setProjectInput(e.currentTarget.value);
+                      setConfirmedSignature(null);
+                    }}
+                  >
+                    <option value="">Portée globale / saisie libre</option>
+                    {knownProjects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-field" htmlFor={projectInputId}>
+                  <span>
+                    {expertMode
+                      ? "Identifiant libre · project_id (UUID)"
+                      : "Saisir un identifiant de projet (UUID)"}
+                  </span>
+                  <input
+                    id={projectInputId}
+                    className="control-input mono"
+                    aria-invalid={fieldErrors.project ? "true" : undefined}
+                    aria-describedby={fieldErrors.project ? projectErrId : undefined}
+                    placeholder="UUID du projet ou vide"
+                    value={projectInput}
+                    onChange={(e) => {
+                      setProjectInput(e.currentTarget.value);
+                      setConfirmedSignature(null);
+                    }}
+                  />
+                </label>
+                {fieldErrors.project ? (
+                  <span id={projectErrId} className="badge badge-danger" role="alert">
+                    {fieldErrors.project}
+                  </span>
+                ) : null}
+              </fieldset>
+            ) : (
+              <label className="space-field" htmlFor={projectInputId}>
+                <span>
+                  {expertMode ? "Projet · project_id (UUID ou vide)" : "Projet cible (optionnel)"}
+                </span>
+                <input
+                  id={projectInputId}
+                  className="control-input mono"
+                  aria-invalid={fieldErrors.project ? "true" : undefined}
+                  aria-describedby={fieldErrors.project ? projectErrId : undefined}
+                  placeholder="UUID du projet ou vide"
+                  value={projectInput}
                   onChange={(e) => {
                     setProjectInput(e.currentTarget.value);
                     setConfirmedSignature(null);
                   }}
-                >
-                  <option value="">Portée globale / saisie libre</option>
-                  {knownProjects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-              <input
-                className="control-input mono"
-                aria-invalid={fieldErrors.project ? "true" : undefined}
-                aria-describedby={fieldErrors.project ? projectErrId : undefined}
-                placeholder="UUID du projet ou vide"
-                value={projectInput}
-                onChange={(e) => {
-                  setProjectInput(e.currentTarget.value);
-                  setConfirmedSignature(null);
-                }}
-              />
-              {fieldErrors.project ? (
-                <span id={projectErrId} className="badge badge-danger" role="alert">
-                  {fieldErrors.project}
-                </span>
-              ) : null}
-            </label>
+                />
+                {fieldErrors.project ? (
+                  <span id={projectErrId} className="badge badge-danger" role="alert">
+                    {fieldErrors.project}
+                  </span>
+                ) : null}
+              </label>
+            )}
             {selectedOp.kind !== "query" ? (
               <label className="space-field">
                 <span>
@@ -2357,19 +2702,33 @@ export function ParityOperationDrawer({
               className="control-button control-button-primary"
               isDisabled={
                 isCommandBlockedByReadOnly ||
+                isCommandSubmitting ||
                 (isSensitive && !destructiveConfirmed) ||
                 (selectedOp.kind === "stream" && streamConnecting)
               }
-              isPending={selectedOp.kind === "stream" && streamConnecting}
+              isPending={isCommandSubmitting || (selectedOp.kind === "stream" && streamConnecting)}
               onPress={() => {
                 void executeSelected();
               }}
             >
-              {selectedOp.kind === "stream" && streamConnecting
-                ? "Connexion au flux…"
-                : "Exécuter l'opération"}
+              {isCommandSubmitting
+                ? "Envoi en cours…"
+                : selectedOp.kind === "stream" && streamConnecting
+                  ? "Connexion au flux…"
+                  : "Exécuter l'opération"}
             </Button>
           </div>
+          {isCommandSubmitting ? (
+            <p
+              className="space-muted space-mt-1"
+              role="status"
+              data-testid="parity-command-in-flight-notice"
+            >
+              Une commande ({formatParityOperationTitle(cmd.state.operation)}) est déjà en cours
+              d&apos;envoi — patientez avant d&apos;en lancer une autre ; vos paramètres restent
+              conservés.
+            </p>
+          ) : null}
         </section>
       ) : null}
 
@@ -2414,6 +2773,7 @@ export function ParityOperationDrawer({
         onInspectReceipt={() => {
           void cmd.inspectReceipt();
         }}
+        {...(cmd.clearStaleLineage ? { onClearStaleLineage: cmd.clearStaleLineage } : {})}
       />
     </details>
   );

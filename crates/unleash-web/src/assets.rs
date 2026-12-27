@@ -99,10 +99,13 @@ impl StaticAssets {
             return Ok(resp);
         }
 
-        // Fallback SPA contrôlé uniquement hors `/api/*` et sans extension de fichier
-        // (ou sur une route applicative connue dont l'identifiant contient des points, ex. `/workflows/wf.palier1.debutant`, AUI-3048).
+        // Fallback SPA contrôlé uniquement hors `/api/*`, sondes `/healthz`/`/readyz` (`M310-07`)
+        // et sans extension de fichier (ou sur une route applicative connue dont l'identifiant
+        // contient des points, ex. `/workflows/wf.palier1.debutant`, AUI-3048).
         if !trimmed.starts_with("api/")
             && trimmed != "api"
+            && trimmed != "healthz"
+            && trimmed != "readyz"
             && (!has_file_extension(trimmed) || is_known_spa_app_route(trimmed))
         {
             let mut resp = read_confined_asset(root, Path::new("index.html"), false)?;
@@ -332,9 +335,13 @@ mod tests {
         let spa_resp = assets.resolve("/projects/42").expect("spa fallback");
         assert_eq!(spa_resp.content_type, "text/html; charset=utf-8");
 
-        // Pas de fallback SPA pour fichier inconnu avec extension ni pour /api/*
+        // Pas de fallback SPA pour fichier inconnu avec extension, pour /api/* ni pour /healthz|/readyz (M310-07)
         assert!(assets.resolve("/missing.js").is_err());
         assert!(assets.resolve("/api/v1/unknown").is_err());
+        assert!(assets.resolve("/healthz").is_err());
+        assert!(assets.resolve("/readyz").is_err());
+        assert!(assets.resolve("/api/v1/healthz").is_err());
+        assert!(assets.resolve("/api/v1/readyz").is_err());
 
         // Traversées interdites
         for evil in [

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
-import { Button } from "react-aria-components";
+import { Button, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { useWorkflowCommand } from "../components/workflows/useWorkflowCommand";
 import { SmartField } from "../components/SmartField";
 import { StructuredDataView } from "../components/ui/StructuredDetailModal";
@@ -83,6 +83,164 @@ type GuidedReceiptRejection = {
   readonly resultRef: string | null;
 };
 
+type ProviderProfileRow = ReturnType<typeof profilePage>["profiles"][number];
+
+type PaginatedProfilesState = {
+  readonly state: "idle" | "loading" | "ready" | "error";
+  readonly profiles: readonly ProviderProfileRow[];
+  readonly truncated: boolean;
+  readonly nextCursor: string | null;
+  readonly loadingMore: boolean;
+  readonly message: string | null;
+};
+
+const MAX_PROFILE_PAGES = 20;
+
+// AUI-3843, AUI-3844 & AUI-4584 : lecture paginée par portée avec statut explicite (erreur, couverture partielle, vide confirmé).
+function usePaginatedProviderProfiles(
+  transport: TransportAdapter,
+  scopeProjectId: string | null,
+  enabled: boolean,
+  attempt: number,
+): PaginatedProfilesState & { readonly loadMore: () => void } {
+  const [state, setState] = useState<PaginatedProfilesState>({
+    state: "idle",
+    profiles: [],
+    truncated: false,
+    nextCursor: null,
+    loadingMore: false,
+    message: null,
+  });
+  const epochRef = useRef(0);
+
+  useEffect(() => {
+    const epoch = ++epochRef.current;
+    if (!enabled) {
+      setState({
+        state: "idle",
+        profiles: [],
+        truncated: false,
+        nextCursor: null,
+        loadingMore: false,
+        message: null,
+      });
+      return;
+    }
+    let active = true;
+    const isActive = (): boolean => active;
+    setState((prev) => ({
+      ...prev,
+      state: "loading",
+      loadingMore: false,
+      message: null,
+    }));
+    void (async () => {
+      const merged = new Map<string, ProviderProfileRow>();
+      let cursor: string | null = null;
+      let pages = 0;
+      const seenCursors = new Set<string>();
+      try {
+        while (pages < MAX_PROFILE_PAGES) {
+          const payload: Record<string, unknown> = cursor
+            ? { limit: 50, after_profile_id: cursor }
+            : { limit: 50 };
+          const response = await transport.executeQuery("ListProviderProfiles", {
+            project_id: scopeProjectId,
+            payload,
+          });
+          if (!isActive() || epochRef.current !== epoch) return;
+          const decoded = profilePage(response.result);
+          for (const item of decoded.profiles) {
+            merged.set(item.reference, item);
+          }
+          pages += 1;
+          if (!decoded.next || seenCursors.has(decoded.next)) {
+            cursor = null;
+            break;
+          }
+          seenCursors.add(decoded.next);
+          cursor = decoded.next;
+        }
+        if (!isActive() || epochRef.current !== epoch) return;
+        setState({
+          state: "ready",
+          profiles: Array.from(merged.values()),
+          truncated: cursor !== null,
+          nextCursor: cursor,
+          loadingMore: false,
+          message: null,
+        });
+      } catch (err: unknown) {
+        if (!isActive() || epochRef.current !== epoch) return;
+        setState({
+          state: "error",
+          profiles: Array.from(merged.values()),
+          truncated: false,
+          nextCursor: null,
+          loadingMore: false,
+          message: extractErrorDetails(err).message,
+        });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [attempt, enabled, scopeProjectId, transport]);
+
+  const loadMore = useCallback(() => {
+    if (!enabled || !state.nextCursor || state.loadingMore) return;
+    const epoch = epochRef.current;
+    const startCursor = state.nextCursor;
+    setState((prev) => ({ ...prev, loadingMore: true, message: null }));
+    void (async () => {
+      const merged = new Map<string, ProviderProfileRow>(
+        state.profiles.map((p) => [p.reference, p]),
+      );
+      let cursor: string | null = startCursor;
+      let pages = 0;
+      const seenCursors = new Set<string>();
+      try {
+        while (cursor && pages < MAX_PROFILE_PAGES) {
+          const response = await transport.executeQuery("ListProviderProfiles", {
+            project_id: scopeProjectId,
+            payload: { limit: 50, after_profile_id: cursor },
+          });
+          if (epochRef.current !== epoch) return;
+          const decoded = profilePage(response.result);
+          for (const item of decoded.profiles) {
+            merged.set(item.reference, item);
+          }
+          pages += 1;
+          if (!decoded.next || seenCursors.has(decoded.next)) {
+            cursor = null;
+            break;
+          }
+          seenCursors.add(decoded.next);
+          cursor = decoded.next;
+        }
+        if (epochRef.current !== epoch) return;
+        setState({
+          state: "ready",
+          profiles: Array.from(merged.values()),
+          truncated: cursor !== null,
+          nextCursor: cursor,
+          loadingMore: false,
+          message: null,
+        });
+      } catch (err: unknown) {
+        if (epochRef.current !== epoch) return;
+        setState((prev) => ({
+          ...prev,
+          loadingMore: false,
+          message: extractErrorDetails(err).message,
+        }));
+      }
+    })();
+  }, [enabled, scopeProjectId, state.loadingMore, state.nextCursor, state.profiles, transport]);
+
+  return { ...state, loadMore };
+}
+
 type HydrationStatus =
   | { readonly kind: "idle" }
   | { readonly kind: "loading"; readonly draftId: string }
@@ -92,6 +250,7 @@ type HydrationStatus =
       readonly message: string;
       readonly fallbackMeta: GuidedResumeTarget | null;
       readonly usingLocalCache: boolean;
+      readonly preserveLocalOnError?: boolean;
     };
 
 type LocalFormValues = {
@@ -265,6 +424,7 @@ export function AutomationsSpace({
   );
 
   const [attempt, setAttempt] = useState(0);
+  const [profilesAttempt, setProfilesAttempt] = useState(0);
   const [sourcesAttempt, setSourcesAttempt] = useState(0);
   const proofVersion = useRef(0);
   const scopeRef = useRef(projectId);
@@ -314,11 +474,13 @@ export function AutomationsSpace({
   const [resumeNotice, setResumeNotice] = useState<string | null>(null);
   const [hydrationStatus, setHydrationStatus] = useState<HydrationStatus>({ kind: "idle" });
   const [confirmReloadOpen, setConfirmReloadOpen] = useState(false);
+  const [confirmNewDraftOpen, setConfirmNewDraftOpen] = useState(false);
   const [discardedLocalEdits, setDiscardedLocalEdits] = useState<LocalFormValues | null>(null);
   const [projectSwitchNotice, setProjectSwitchNotice] = useState<string | null>(null);
   const [lastSavedSnapshot, setLastSavedSnapshot] = useState<GuidedDraftFormSnapshot | null>(null);
   const [recovering, setRecovering] = useState(false);
   const [automationId, setAutomationId] = useState<string | null>(null);
+  const [technicalDetailsOpen, setTechnicalDetailsOpen] = useState(false);
 
   const isValidationPassing = validationReport?.status === "valid" && validationQueryError === null;
   const hydrationBlocking = hydrationStatus.kind !== "idle";
@@ -342,7 +504,16 @@ export function AutomationsSpace({
   const selectedTemplateRow = availableTemplates?.find((tpl) => tpl.id === selectedTemplate);
   const refresh = useCallback(() => {
     setAttempt((n) => n + 1);
+    setProfilesAttempt((n) => n + 1);
   }, []);
+  const templateCatalogStatus: "ready" | "loading" | "error" | "empty" =
+    templatesRead.state === "loading" && !availableTemplates?.length
+      ? "loading"
+      : templatesRead.state === "error" && !availableTemplates?.length
+        ? "error"
+        : (availableTemplates?.length ?? 0) === 0
+          ? "empty"
+          : "ready";
 
   const parsedParameters = parseParametersObject(parametersJson);
   const parsedBudget = parseOptionalMicros(budgetMicrosText);
@@ -484,7 +655,14 @@ export function AutomationsSpace({
   );
 
   const hydrateDraftFromDaemon = useCallback(
-    async (targetDraftId: string, fallbackMeta?: GuidedResumeTarget | null) => {
+    async (
+      targetDraftId: string,
+      fallbackMeta?: GuidedResumeTarget | null,
+      options?: {
+        readonly explicitRequest?: boolean;
+        readonly preserveLocalOnError?: boolean;
+      },
+    ) => {
       const switchingDraft = activeDraftIdRef.current !== targetDraftId;
       activeDraftIdRef.current = targetDraftId;
       const cached = loadGuidedDraftSnapshot(transport, targetDraftId);
@@ -548,7 +726,14 @@ export function AutomationsSpace({
         const rev = rawServerRev ?? cached?.revision ?? 1;
         const stateRaw = readString(rec, "state", cached?.state ?? "draft");
         const nextState: "draft" | "applied" = stateRaw === "applied" ? "applied" : "draft";
-        if (!fallbackMeta && nextState === "applied") {
+        // AUI-4588 : distinguer ouverture explicite (?autoDraft=) d’une reprise automatique d’un brouillon déjà appliqué.
+        if (!fallbackMeta && nextState === "applied" && !options?.explicitRequest) {
+          clearLastGuidedDraftId(transport, projectId);
+          const freshId = newUuid();
+          activeDraftIdRef.current = freshId;
+          setDraftId(freshId);
+          setDraftState("uncreated");
+          setSetupDraftRevision(0);
           setHydrationStatus({ kind: "idle" });
           return;
         }
@@ -699,7 +884,12 @@ export function AutomationsSpace({
         saveGuidedDraftSnapshot(transport, nextSnapshot);
         applySnapshotToForm(nextSnapshot, resolvedValidationReport);
         setHydrationStatus({ kind: "idle" });
-        if (
+        if (nextState === "applied" && options?.explicitRequest) {
+          setStep(5);
+          setResumeNotice(
+            "Cette préparation a déjà été appliquée. Vous consultez son récapitulatif ; utilisez « Nouvelle préparation » ou « Dupliquer » pour créer un nouveau brouillon.",
+          );
+        } else if (
           (cached !== null && (!sameRevision || !sameHash)) ||
           (validationMismatch && cached?.validationId)
         ) {
@@ -713,16 +903,17 @@ export function AutomationsSpace({
       } catch (error) {
         if (activeDraftIdRef.current === targetDraftId) {
           const details = extractErrorDetails(error);
-          if (cached && fallbackMeta) {
+          if (cached && fallbackMeta && !options?.preserveLocalOnError) {
             applySnapshotToForm({ ...cached, validationId: null, previewDigest: null }, null);
           }
-          // AUI-1161 : signale explicitement l'échec et suspend les sauvegardes
+          // AUI-1161 & AUI-4581 : signale explicitement l'échec, préserve les modifications locales si demandé et suspend les sauvegardes.
           setHydrationStatus({
             kind: "error",
             draftId: targetDraftId,
             message: details.message,
             fallbackMeta: fallbackMeta ?? null,
             usingLocalCache: Boolean(cached),
+            ...(options?.preserveLocalOnError ? { preserveLocalOnError: true } : {}),
           });
         }
       }
@@ -818,6 +1009,7 @@ export function AutomationsSpace({
     setResumeNotice(null);
     setHydrationStatus({ kind: "idle" });
     setConfirmReloadOpen(false);
+    setConfirmNewDraftOpen(false);
     setDiscardedLocalEdits(null);
     setAutomationId(null);
 
@@ -879,20 +1071,20 @@ export function AutomationsSpace({
   useEffect(() => {
     if (resumeDraft && hydratedNonceRef.current !== resumeDraft.nonce) {
       hydratedNonceRef.current = resumeDraft.nonce;
-      void hydrateDraftFromDaemon(resumeDraft.draftId, resumeDraft);
+      void hydrateDraftFromDaemon(resumeDraft.draftId, resumeDraft, { explicitRequest: true });
       return;
     }
     if (!resumeDraft && initialUrlDraftId && !urlDraftHydratedRef.current) {
       urlDraftHydratedRef.current = true;
       hydratedNonceRef.current = -2;
-      void hydrateDraftFromDaemon(initialUrlDraftId, null);
+      void hydrateDraftFromDaemon(initialUrlDraftId, null, { explicitRequest: true });
       return;
     }
     if (!resumeDraft && embeddedInOverview && hydratedNonceRef.current === null) {
       hydratedNonceRef.current = -1;
       const lastId = getLastGuidedDraftId(transport, projectId);
       if (lastId) {
-        void hydrateDraftFromDaemon(lastId, null);
+        void hydrateDraftFromDaemon(lastId, null, { explicitRequest: false });
       }
     }
   }, [
@@ -1067,33 +1259,31 @@ export function AutomationsSpace({
   const knownSources = projectSources.state === "ready" ? projectSources.data : [];
   const effectiveMode = policyMode || selectedTemplateRow?.mode || null;
   const effectiveModelPolicy = mapModeToModelPolicy(effectiveMode);
-  const profileRequest = useMemo<GuiQueryInput | null>(
-    () =>
-      effectiveStep === 3 && effectiveModelPolicy === "allowed_bounded"
-        ? { project_id: null, payload: { limit: 50 } }
-        : null,
-    [effectiveStep, effectiveModelPolicy],
-  );
-  const projectProfileRequest = useMemo<GuiQueryInput | null>(
-    () => (profileRequest && projectId ? { ...profileRequest, project_id: projectId } : null),
-    [profileRequest, projectId],
-  );
-  const personalProfiles = useIpcRead(
+  const profilesEnabled = effectiveStep === 3 && effectiveModelPolicy === "allowed_bounded";
+  const personalProfiles = usePaginatedProviderProfiles(
     transport,
-    "ListProviderProfiles",
-    profileRequest,
-    profilePage,
+    null,
+    profilesEnabled,
+    profilesAttempt,
   );
-  const projectProfiles = useIpcRead(
+  const projectProfiles = usePaginatedProviderProfiles(
     transport,
-    "ListProviderProfiles",
-    projectProfileRequest,
-    profilePage,
+    projectId,
+    profilesEnabled && Boolean(projectId),
+    profilesAttempt,
   );
-  const rawProfiles = [
-    ...(projectProfiles.state === "ready" ? projectProfiles.data.profiles : []),
-    ...(personalProfiles.state === "ready" ? personalProfiles.data.profiles : []),
-  ];
+  const personalProfilesError =
+    profilesEnabled && personalProfiles.state === "error"
+      ? (personalProfiles.message ?? "Erreur de lecture")
+      : null;
+  const projectProfilesError =
+    profilesEnabled && Boolean(projectId) && projectProfiles.state === "error"
+      ? (projectProfiles.message ?? "Erreur de lecture")
+      : null;
+  const allProfilesFailed = Boolean(personalProfilesError && (!projectId || projectProfilesError));
+  const anyProfilesError = Boolean(personalProfilesError || projectProfilesError);
+  const anyProfilesTruncated = personalProfiles.truncated || projectProfiles.truncated;
+  const rawProfiles = [...projectProfiles.profiles, ...personalProfiles.profiles];
   // AUI-1165 : exclut les profils révoqués ou suspendus du sélecteur de supervision
   const eligibleProfiles = rawProfiles.filter(
     (profile) => profile.subjectStatus !== "revoked" && profile.subjectStatus !== "suspended",
@@ -1120,8 +1310,8 @@ export function AutomationsSpace({
   );
   // AUI-1164 : n'inclut que les requêtes réellement demandées dans l'état de chargement
   const profilesLoading =
-    (profileRequest !== null && personalProfiles.state === "loading") ||
-    (projectProfileRequest !== null && projectProfiles.state === "loading");
+    (profilesEnabled && personalProfiles.state === "loading") ||
+    (profilesEnabled && Boolean(projectId) && projectProfiles.state === "loading");
 
   const invalidateValidationAndPreview = useCallback(
     (markUnsaved: boolean) => {
@@ -1670,6 +1860,7 @@ export function AutomationsSpace({
     setHasUnsavedEdits(false);
     setDiscardedLocalEdits(null);
     setConfirmReloadOpen(false);
+    setConfirmNewDraftOpen(false);
     setHydrationStatus({ kind: "idle" });
     setDraftContentHash(null);
     setValidationId(null);
@@ -1698,6 +1889,7 @@ export function AutomationsSpace({
     setHasUnsavedEdits(false);
     setDiscardedLocalEdits(null);
     setConfirmReloadOpen(false);
+    setConfirmNewDraftOpen(false);
     setHydrationStatus({ kind: "idle" });
     setDraftContentHash(null);
     setValidationId(null);
@@ -1718,8 +1910,8 @@ export function AutomationsSpace({
       setConfirmReloadOpen(false);
       return;
     }
-    // AUI-1160 : conserve une copie locale réversible avant rechargement serveur
-    setDiscardedLocalEdits({
+    // AUI-1160 & AUI-4581 : conserver une copie locale de secours et n’annoncer la réussite qu’après confirmation distante.
+    const backupLocalEdits: LocalFormValues = {
       templateChoice,
       draftName,
       goalText,
@@ -1730,14 +1922,22 @@ export function AutomationsSpace({
       providerProfileRef,
       budgetMicrosText,
       policyRefsText,
-    });
+    };
     setConfirmReloadOpen(false);
-    void hydrateDraftFromDaemon(lastSavedSnapshot.draftId, {
-      draftId: lastSavedSnapshot.draftId,
-      name: lastSavedSnapshot.name,
-      revision: lastSavedSnapshot.revision,
-      state: lastSavedSnapshot.state,
-      nonce: Date.now(),
+    void hydrateDraftFromDaemon(
+      lastSavedSnapshot.draftId,
+      {
+        draftId: lastSavedSnapshot.draftId,
+        name: lastSavedSnapshot.name,
+        revision: lastSavedSnapshot.revision,
+        state: lastSavedSnapshot.state,
+        nonce: Date.now(),
+      },
+      { preserveLocalOnError: true },
+    ).then((loadedRev) => {
+      if (loadedRev !== undefined) {
+        setDiscardedLocalEdits(backupLocalEdits);
+      }
     });
   }, [
     budgetMicrosText,
@@ -1777,6 +1977,8 @@ export function AutomationsSpace({
     cmd.state.kind === "outcome_unknown" ||
     cmd.state.kind === "stale_lineage" ||
     cmd.state.kind === "retryable";
+  const ineligibleProfileBlocks =
+    effectiveModelPolicy === "allowed_bounded" && selectedProfileIneligible;
   const canSaveDraft =
     !readOnlySession &&
     !hydrationBlocking &&
@@ -1790,6 +1992,7 @@ export function AutomationsSpace({
     draftState === "draft" &&
     setupDraftRevision > 0 &&
     !hasUnsavedEdits &&
+    !ineligibleProfileBlocks &&
     !formValidationError &&
     !commandBusy;
   const canApply =
@@ -1798,6 +2001,7 @@ export function AutomationsSpace({
     draftState === "draft" &&
     setupDraftRevision > 0 &&
     !hasUnsavedEdits &&
+    !ineligibleProfileBlocks &&
     !commandBusy &&
     !formValidationError &&
     validationId !== null &&
@@ -1818,6 +2022,10 @@ export function AutomationsSpace({
         ...readStringArray(previewData, "uncertainties"),
       ]
     : [];
+  // AUI-4586 : ne jamais mélanger l’objectif local modifié avec un aperçu issu d’une révision enregistrée.
+  const graphGoalText = previewData
+    ? (readOptionalString(previewData, "goal") ?? lastSavedSnapshot?.goalText ?? "")
+    : goalText;
   const guidedGraph = selectedTemplateRow ? (
     <WorkflowGraph
       title={previewData ? "Étapes de la préparation" : "Sources et modèle choisis"}
@@ -1828,7 +2036,7 @@ export function AutomationsSpace({
       }
       graph={setupWorkflowGraph(
         selectedTemplateRow.label,
-        goalText,
+        graphGoalText,
         previewData && Array.isArray(previewData.selected_sources)
           ? readStringArray(previewData, "selected_sources")
           : splitNonEmptyLines(sourcesText),
@@ -1852,14 +2060,32 @@ export function AutomationsSpace({
         ) : null}
         {setupPreview.status === "ready" ? (
           <div className="space-receipt-card">
-            <strong>Aperçu de la préparation</strong>
+            <strong>
+              Aperçu de la préparation (révision enregistrée {String(setupDraftRevision)})
+            </strong>
+            {hasUnsavedEdits ? (
+              <p
+                className="space-warning-box space-mt-1"
+                role="status"
+                data-testid="guided-preview-saved-revision-note"
+              >
+                Cet aperçu décrit la dernière révision enregistrée et n’inclut pas vos modifications
+                locales non sauvegardées.
+              </p>
+            ) : null}
             {plannedEffects.length > 0 ? (
               <ul className="space-list space-mt-1">
                 {plannedEffects.map((effect, idx) => (
-                  <li key={idx}>{effect}</li>
+                  <li key={idx} className="space-list-row">
+                    <span>{effect}</span>
+                  </li>
                 ))}
               </ul>
-            ) : null}
+            ) : (
+              <p className="space-muted space-mt-1">
+                Aucun effet externe déclenché par l&apos;aperçu.
+              </p>
+            )}
             {previewUncertainties.length > 0 ? (
               <p className="space-muted space-mt-1">
                 Incertitudes : {previewUncertainties.join(" · ")}
@@ -1872,7 +2098,13 @@ export function AutomationsSpace({
     ) : null;
 
   const technicalDetailsBlock = (
-    <details className="q20-tech-details" data-testid="guided-technical-details">
+    <details
+      className="q20-tech-details"
+      data-testid="guided-technical-details"
+      onToggle={(event) => {
+        setTechnicalDetailsOpen(event.currentTarget.open);
+      }}
+    >
       <summary>Détails techniques</summary>
 
       <div className="header-meta space-mt-2" data-testid="guided-draft-status-strip">
@@ -1948,7 +2180,7 @@ export function AutomationsSpace({
         </label>
       </div>
 
-      {setupPreview.status === "ready" ? (
+      {technicalDetailsOpen && setupPreview.status === "ready" ? (
         <div className="space-receipt-card space-mt-2">
           <StructuredDataView title="Aperçu détaillé de la préparation" data={setupPreview.data} />
         </div>
@@ -2002,14 +2234,21 @@ export function AutomationsSpace({
               <Button
                 className="control-button"
                 isDisabled={readOnlySession || recovering || commandBusy}
-                onPress={handleResetNewDraft}
+                onPress={() => {
+                  // AUI-4583 : confirmer avant d’effacer des modifications locales non enregistrées.
+                  if (hasUnsavedEdits) {
+                    setConfirmNewDraftOpen(true);
+                    return;
+                  }
+                  handleResetNewDraft();
+                }}
               >
                 Nouvelle préparation
               </Button>
             </>
           ) : null}
           <Button className="control-button" onPress={refresh}>
-            Actualiser les modèles
+            Actualiser les gabarits
           </Button>
         </div>
       </div>
@@ -2026,6 +2265,73 @@ export function AutomationsSpace({
           setConfirmReloadOpen(false);
         }}
       />
+
+      {/* AUI-4583 : dialogue modal 3 issues avant Nouvelle préparation sur brouillon modifié */}
+      {confirmNewDraftOpen ? (
+        <ModalOverlay
+          className="ui-modal-backdrop"
+          isOpen={confirmNewDraftOpen}
+          isDismissable
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setConfirmNewDraftOpen(false);
+          }}
+        >
+          <Modal className="ui-modal-shell ui-modal-sm">
+            <Dialog
+              role="alertdialog"
+              className="ui-modal-dialog space-stack"
+              aria-label="Confirmer la création d’une nouvelle préparation"
+              data-testid="guided-new-draft-confirm-dialog"
+            >
+              <div className="ui-modal-header">
+                <div className="ui-modal-heading">
+                  <Heading slot="title" className="ui-modal-title">
+                    Modifications locales non enregistrées
+                  </Heading>
+                </div>
+              </div>
+              <div className="ui-modal-body space-stack">
+                <p className="space-muted">
+                  Démarrer une nouvelle préparation effacera vos modifications locales en cours.
+                  Souhaitez-vous d’abord les enregistrer, les abandonner ou annuler ?
+                </p>
+              </div>
+              <div className="ui-modal-footer space-actions">
+                {canSaveDraft ? (
+                  <Button
+                    className="control-button control-button-primary"
+                    onPress={() => {
+                      setConfirmNewDraftOpen(false);
+                      void handleSaveDraft().then((saved) => {
+                        if (saved) handleResetNewDraft();
+                      });
+                    }}
+                  >
+                    Enregistrer puis nouvelle préparation
+                  </Button>
+                ) : null}
+                <Button
+                  className="control-button control-button-danger"
+                  onPress={() => {
+                    setConfirmNewDraftOpen(false);
+                    handleResetNewDraft();
+                  }}
+                >
+                  Abandonner et créer une nouvelle préparation
+                </Button>
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    setConfirmNewDraftOpen(false);
+                  }}
+                >
+                  Annuler
+                </Button>
+              </div>
+            </Dialog>
+          </Modal>
+        </ModalOverlay>
+      ) : null}
 
       {discardedLocalEdits ? (
         <div
@@ -2060,8 +2366,8 @@ export function AutomationsSpace({
 
       {hydrationStatus.kind === "loading" ? (
         <p className="badge space-mt-2" role="status" data-testid="guided-resume-loading">
-          Lecture de la version enregistrée du brouillon en cours… Les sauvegardes sont suspendues
-          jusqu’à confirmation.
+          Lecture de la version enregistrée du brouillon en cours… Les champs et les sauvegardes
+          sont temporairement verrouillés jusqu’à confirmation.
         </p>
       ) : null}
 
@@ -2073,15 +2379,23 @@ export function AutomationsSpace({
         >
           <span>
             Reprise distante impossible ({hydrationStatus.message}).{" "}
-            {hydrationStatus.usingLocalCache
-              ? "Une copie locale en cache est affichée mais n’est pas confirmée par le service."
-              : "Les valeurs affichées sont des valeurs par défaut non confirmées par le service."}{" "}
+            {hydrationStatus.preserveLocalOnError
+              ? "Vos modifications locales restent conservées dans le formulaire."
+              : hydrationStatus.usingLocalCache
+                ? "Une copie locale en cache est affichée mais n’est pas confirmée par le service."
+                : "Les valeurs affichées sont des valeurs par défaut non confirmées par le service."}{" "}
             Les sauvegardes restent bloquées jusqu’à relecture réussie.
           </span>
           <Button
             className="control-button"
             onPress={() => {
-              void hydrateDraftFromDaemon(hydrationStatus.draftId, hydrationStatus.fallbackMeta);
+              void hydrateDraftFromDaemon(
+                hydrationStatus.draftId,
+                hydrationStatus.fallbackMeta,
+                hydrationStatus.preserveLocalOnError
+                  ? { preserveLocalOnError: true }
+                  : { explicitRequest: true },
+              );
             }}
           >
             Réessayer la lecture
@@ -2097,6 +2411,9 @@ export function AutomationsSpace({
 
       {onDescribeWorkflow && effectiveStep === 1 && draftState === "uncreated" ? (
         <WorkflowStartChoices
+          activeMode="template"
+          templateStatus={templateCatalogStatus}
+          onRetryTemplates={refresh}
           onIntent={onDescribeWorkflow}
           onTemplate={() => {
             templateStepRef.current?.focus();
@@ -2147,7 +2464,7 @@ export function AutomationsSpace({
         ref={templateStepRef}
         tabIndex={-1}
         aria-label={`Préparation guidée étape ${String(effectiveStep)}`}
-        disabled={recovering || commandBusy}
+        disabled={recovering || commandBusy || hydrationStatus.kind === "loading"}
       >
         {effectiveStep === 1 ? (
           <>
@@ -2161,6 +2478,7 @@ export function AutomationsSpace({
               onSearch={setTemplateSearch}
               onSelect={handleSelectTemplate}
               onRetry={refresh}
+              readOnly={readOnlySession}
             />
 
             <div className="space-form-grid">
@@ -2179,9 +2497,10 @@ export function AutomationsSpace({
                 />
               </label>
               <label className="space-field">
-                <span>Objectif du setup guidé</span>
-                <input
+                <span>Objectif de l’automatisation</span>
+                <textarea
                   className="control-input"
+                  rows={2}
                   readOnly={readOnlySession}
                   value={goalText}
                   onChange={(e) => {
@@ -2385,22 +2704,75 @@ export function AutomationsSpace({
                 </select>
               </label>
               {effectiveModelPolicy === "allowed_bounded" ? (
-                <SmartField
-                  label="Profil fournisseur"
-                  value={providerProfileRef}
-                  options={profileOptions}
-                  allowCustomValue
-                  clearable
-                  disabled={readOnlySession}
-                  loading={profilesLoading}
-                  emptyMessage="Aucun profil fournisseur dans cette portée. Les modèles se configurent dans les Paramètres."
-                  onValueChange={(value) => {
-                    if (readOnlySession) return;
-                    setProviderProfileRef(value);
-                    setProfileClearedNotice(null);
-                    invalidateValidationAndPreview(true);
-                  }}
-                />
+                <div className="space-stack">
+                  <SmartField
+                    label="Profil fournisseur"
+                    value={providerProfileRef}
+                    options={profileOptions}
+                    allowCustomValue
+                    clearable
+                    disabled={readOnlySession}
+                    loading={profilesLoading}
+                    emptyMessage={
+                      allProfilesFailed
+                        ? "Lecture des profils impossible : réessayez ci-dessous avant d’ouvrir les Paramètres."
+                        : anyProfilesError
+                          ? "Couverture partielle des profils (erreur sur une portée) : réessayez ci-dessous ou saisissez une référence."
+                          : "Aucun profil fournisseur dans cette portée. Les modèles se configurent dans les Paramètres."
+                    }
+                    onValueChange={(value) => {
+                      if (readOnlySession) return;
+                      setProviderProfileRef(value);
+                      setProfileClearedNotice(null);
+                      invalidateValidationAndPreview(true);
+                    }}
+                  />
+                  {anyProfilesError ? (
+                    <div
+                      className="space-error-box space-actions"
+                      role="alert"
+                      data-testid="guided-profiles-error"
+                    >
+                      <span>
+                        {allProfilesFailed
+                          ? `Impossible de lire les profils fournisseurs (${projectProfilesError ?? personalProfilesError ?? "erreur de lecture"}).`
+                          : projectProfilesError
+                            ? `Couverture partielle : lecture des profils du projet impossible (${projectProfilesError}).`
+                            : `Couverture partielle : lecture des profils personnels impossible (${personalProfilesError ?? "erreur de lecture"}).`}
+                      </span>
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setProfilesAttempt((n) => n + 1);
+                        }}
+                      >
+                        Réessayer la lecture des profils
+                      </Button>
+                    </div>
+                  ) : null}
+                  {anyProfilesTruncated ? (
+                    <div
+                      className="space-warning-box space-actions"
+                      role="status"
+                      data-testid="guided-profiles-truncated-note"
+                    >
+                      <span>
+                        Liste des profils incomplète ({String(profileOptions.length)} affichés) :
+                        d’autres pages sont disponibles.
+                      </span>
+                      <Button
+                        className="control-button"
+                        isPending={personalProfiles.loadingMore || projectProfiles.loadingMore}
+                        onPress={() => {
+                          if (projectProfiles.truncated) projectProfiles.loadMore();
+                          if (personalProfiles.truncated) personalProfiles.loadMore();
+                        }}
+                      >
+                        Charger plus de profils
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
               ) : null}
             </div>
             {profileClearedNotice ? (
@@ -2456,7 +2828,9 @@ export function AutomationsSpace({
                     ? "En attente de confirmation de la version distante du brouillon."
                     : hasUnsavedEdits
                       ? "Enregistrez d’abord vos modifications de brouillon avant de valider."
-                      : "Complétez les champs obligatoires pour activer la validation."}
+                      : ineligibleProfileBlocks
+                        ? "Remplacez le profil fournisseur retiré ou suspendu par un profil actif avant de valider."
+                        : "Complétez les champs obligatoires pour activer la validation."}
               </p>
             ) : null}
           </>
@@ -2467,32 +2841,37 @@ export function AutomationsSpace({
             <h3 ref={stepHeadingRef} tabIndex={-1}>
               Aperçu avant application
             </h3>
-            {previewData ? (
-              <div className="space-receipt-card space-mt-2">
-                <strong>Créations prévues · sources lues · incertitudes</strong>
-                {plannedEffects.length > 0 ? (
-                  <ul className="space-list space-mt-1">
-                    {plannedEffects.map((effect, idx) => (
-                      <li key={idx} className="space-list-row">
-                        <span>{effect}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="space-muted">Aucun effet externe déclenché par l&apos;aperçu.</p>
-                )}
-                {previewUncertainties.length > 0 ? (
-                  <p className="space-muted space-mt-1">
-                    Incertitudes : {previewUncertainties.join(" · ")}
-                  </p>
+            {hasUnsavedEdits ? (
+              <div
+                className="space-warning-box space-stack space-mt-2"
+                role="status"
+                data-testid="guided-preview-unsaved-warning"
+              >
+                <span>
+                  Vous avez des modifications locales non enregistrées. Enregistrez d’abord le
+                  brouillon pour générer un aperçu fidèle à vos changements.
+                </span>
+                {canSaveDraft ? (
+                  <div className="space-actions">
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        void handleSaveDraft();
+                      }}
+                    >
+                      Sauvegarder le brouillon
+                    </Button>
+                  </div>
                 ) : null}
               </div>
-            ) : (
+            ) : null}
+            {/* AUI-4587 : afficher un seul résumé détaillé (visiblePreviewPanel) à l’étape 4 pour éviter la double liste d’effets/incertitudes */}
+            {!previewData ? (
               <p className="space-empty-note">
                 Vérifiez les effets prévus avant d&apos;appliquer la préparation (aucun appel modèle
                 ni effet externe).
               </p>
-            )}
+            ) : null}
 
             <div className="space-actions space-mt-3">
               <Button
@@ -2508,6 +2887,7 @@ export function AutomationsSpace({
                 isDisabled={
                   draftState === "uncreated" ||
                   setupDraftRevision <= 0 ||
+                  hasUnsavedEdits ||
                   hydrationBlocking ||
                   recovering ||
                   commandBusy

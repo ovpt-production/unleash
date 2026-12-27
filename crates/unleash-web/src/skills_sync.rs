@@ -93,7 +93,8 @@ pub struct SyncedSkillsCatalog {
     pub synced_at: Option<String>,
     /// Nombre total de compétences disponibles.
     pub count: usize,
-    /// Origine de la lecture (`aifm_live`, `pvc_cache`, `pvc_cache_offline_fallback`, `empty`).
+    /// Origine de la lecture (`aifm_live`, `pvc_cache`, `pvc_cache_offline_fallback`,
+    /// `pvc_write_failed`, `empty`).
     pub source: String,
     /// Répertoire local/PVC des compétences (`$UNLEASH_SKILLS_DIR`), si configuré.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -192,6 +193,41 @@ impl fmt::Debug for SkillsSyncConfig {
     }
 }
 
+/// Résout le répertoire de compétences selon la priorité canonique (`AUI-3846`, `UX-27`) :
+/// 1. surcharge explicite `override_skills_dir` (`ws_opts.skills_dir`),
+/// 2. variable d'environnement `UNLEASH_SKILLS_DIR`,
+/// 3. dossier dérivé `<workspace_dir>/.unleash/skills` (depuis `override_workspace_dir`, ou
+///    `WORKSPACE_DIR` / `UNLEASH_WORKSPACE_DIR`).
+#[must_use]
+pub fn resolve_skills_dir_from_lookup<F>(
+    override_skills_dir: Option<PathBuf>,
+    override_workspace_dir: Option<&Path>,
+    mut lookup_env: F,
+) -> Option<PathBuf>
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    let mut read_env_path = |key: &str| -> Option<PathBuf> {
+        lookup_env(key)
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    };
+    override_skills_dir
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| read_env_path("UNLEASH_SKILLS_DIR"))
+        .or_else(|| {
+            override_workspace_dir
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(|ws| ws.join(".unleash/skills"))
+        })
+        .or_else(|| {
+            read_env_path("WORKSPACE_DIR")
+                .or_else(|| read_env_path("UNLEASH_WORKSPACE_DIR"))
+                .map(|ws| ws.join(".unleash/skills"))
+        })
+}
+
 impl SkillsSyncConfig {
     /// Construit la configuration à partir des variables d'environnement et surcharges optionnelles.
     #[must_use]
@@ -203,20 +239,56 @@ impl SkillsSyncConfig {
         override_ca_cert_file: Option<PathBuf>,
         is_persistent_confined: bool,
     ) -> Self {
-        let skills_dir = override_skills_dir
-            .or_else(|| read_env_non_empty("UNLEASH_SKILLS_DIR").map(PathBuf::from))
-            .or_else(|| {
-                read_env_non_empty("WORKSPACE_DIR")
-                    .or_else(|| read_env_non_empty("UNLEASH_WORKSPACE_DIR"))
-                    .map(|ws| PathBuf::from(ws).join(".unleash/skills"))
-            });
+        Self::from_lookup_with_workspace_dir(
+            override_skills_dir,
+            None,
+            override_internal_url,
+            override_public_url,
+            override_mtls_dir,
+            override_ca_cert_file,
+            is_persistent_confined,
+            |key| std::env::var(key).ok(),
+        )
+    }
+
+    /// Construit la configuration à partir d'un fournisseur d'environnement injectable, d'une
+    /// surcharge explicite `override_skills_dir` et d'un `override_workspace_dir` de repli
+    /// (`AUI-3846`, `UX-27`).
+    #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Aligne la résolution injectable de SkillsSyncConfig avec WorkspaceRuntimeOptions (AUI-3846)"
+    )]
+    pub(crate) fn from_lookup_with_workspace_dir<F>(
+        override_skills_dir: Option<PathBuf>,
+        override_workspace_dir: Option<&Path>,
+        override_internal_url: Option<String>,
+        override_public_url: Option<String>,
+        override_mtls_dir: Option<PathBuf>,
+        override_ca_cert_file: Option<PathBuf>,
+        is_persistent_confined: bool,
+        lookup_env: F,
+    ) -> Self
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let read_env = |name: &str| -> Option<String> {
+            lookup_env(name)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        };
+        let skills_dir = resolve_skills_dir_from_lookup(
+            override_skills_dir,
+            override_workspace_dir,
+            &lookup_env,
+        );
         let aifm_skills_internal_url =
-            override_internal_url.or_else(|| read_env_non_empty("UNLEASH_AIFM_SKILLS_URL"));
+            override_internal_url.or_else(|| read_env("UNLEASH_AIFM_SKILLS_URL"));
         let aifm_skills_public_url = override_public_url
             .and_then(|u| crate::auth::sanitize_scribe_public_url(&u))
-            .or_else(resolve_public_aifm_skills_url_from_env);
+            .or_else(|| resolve_public_aifm_skills_url_from_lookup(&lookup_env));
         let mtls_dir = override_mtls_dir
-            .or_else(|| read_env_non_empty("UNLEASH_MTLS_DIR").map(PathBuf::from))
+            .or_else(|| read_env("UNLEASH_MTLS_DIR").map(PathBuf::from))
             .or_else(|| {
                 DEFAULT_MTLS_DIRS
                     .iter()
@@ -224,7 +296,7 @@ impl SkillsSyncConfig {
                     .find(|p| p.is_dir())
             });
         let ca_cert_file = override_ca_cert_file
-            .or_else(|| read_env_non_empty("UNLEASH_CA_CERT_FILE").map(PathBuf::from))
+            .or_else(|| read_env("UNLEASH_CA_CERT_FILE").map(PathBuf::from))
             .or_else(|| {
                 mtls_dir
                     .as_ref()
@@ -235,7 +307,7 @@ impl SkillsSyncConfig {
                 let ovtp_ca = PathBuf::from("/etc/ovtp-pki/ca.crt");
                 ovtp_ca.is_file().then_some(ovtp_ca)
             });
-        let bearer_token_file = read_env_non_empty("UNLEASH_AIFM_TOKEN_FILE")
+        let bearer_token_file = read_env("UNLEASH_AIFM_TOKEN_FILE")
             .map(PathBuf::from)
             .or_else(|| {
                 let default_tok = PathBuf::from("/var/run/secrets/aifm/token");
@@ -243,7 +315,7 @@ impl SkillsSyncConfig {
             });
         let enterprise_managed = is_persistent_confined
             || aifm_skills_internal_url.is_some()
-            || read_env_non_empty("UNLEASH_ENTERPRISE_POLICY_LOCKED").is_some_and(|raw| {
+            || read_env("UNLEASH_ENTERPRISE_POLICY_LOCKED").is_some_and(|raw| {
                 matches!(
                     raw.to_ascii_lowercase().as_str(),
                     "1" | "true" | "yes" | "on"
@@ -266,11 +338,22 @@ impl SkillsSyncConfig {
 /// Résout l'URL publique validée de l'Atelier Compétences AIFM depuis l'environnement.
 #[must_use]
 pub fn resolve_public_aifm_skills_url_from_env() -> Option<String> {
-    if let Some(explicit) = read_env_non_empty("UNLEASH_AIFM_SKILLS_PUBLIC_URL") {
+    resolve_public_aifm_skills_url_from_lookup(|key| std::env::var(key).ok())
+}
+
+fn resolve_public_aifm_skills_url_from_lookup<F>(lookup_env: F) -> Option<String>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let read_env = |name: &str| -> Option<String> {
+        lookup_env(name)
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+    };
+    if let Some(explicit) = read_env("UNLEASH_AIFM_SKILLS_PUBLIC_URL") {
         return crate::auth::sanitize_scribe_public_url(&explicit);
     }
-    let base = read_env_non_empty("UNLEASH_AIFM_PUBLIC_URL")
-        .or_else(|| read_env_non_empty("OVPT_AIFM_PUBLIC_URL"))?;
+    let base = read_env("UNLEASH_AIFM_PUBLIC_URL").or_else(|| read_env("OVPT_AIFM_PUBLIC_URL"))?;
     let clean = crate::auth::sanitize_scribe_public_url(&base)?;
     if clean.ends_with("/skills") {
         Some(clean)
@@ -469,12 +552,22 @@ impl SkillsSyncService {
                         )
                     })
                     .await;
-                    if let Ok(Err(err)) = write_res {
+                    let write_err = match write_res {
+                        Ok(Ok(())) => None,
+                        Ok(Err(err)) => Some(err),
+                        Err(_) => Some(String::from(
+                            "tâche d'écriture PVC des compétences interrompue",
+                        )),
+                    };
+                    if let Some(err) = write_err {
                         tracing::warn!(
                             error_code = "SKILLS_PVC_WRITE_FAILED",
                             reason = %err,
                             "Écriture atomique des compétences synchronisées sur PVC en échec"
                         );
+                        let mut confirmed = self.read_synced_catalog().await;
+                        confirmed.source = String::from("pvc_write_failed");
+                        return confirmed;
                     }
                 }
                 let count = skills.len();
@@ -1230,13 +1323,6 @@ impl reqwest::dns::Resolve for SkillsDnsResolver {
     }
 }
 
-fn read_env_non_empty(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -1419,5 +1505,164 @@ mod tests {
             cat3.skills.first().map(|s| s.id.as_str()),
             Some("audit-juridique")
         );
+    }
+
+    #[tokio::test]
+    async fn aui_3517_pvc_write_failure_preserves_confirmed_copy_timestamp_and_etag() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let skills_dir = tmp.path().join("pvc-skills");
+        let confirmed_ts = "2026-01-15T10:00:00Z";
+        let confirmed_skill = SyncedSkillEntry {
+            id: String::from("compta-confirmee"),
+            name: String::from("Comptabilité confirmée"),
+            description: String::from("Copie confirmée sur PVC"),
+            version: String::from("1.0.0"),
+            triggers: vec![String::from("compta")],
+            markdown: String::from("# Confirmée\n"),
+            source: String::from("aifm_synced"),
+            updated_at: Some(String::from(confirmed_ts)),
+        };
+        write_skills_atomically_and_purge(
+            &skills_dir,
+            &[confirmed_skill],
+            confirmed_ts,
+            Some("\"skills-v1\""),
+        )
+        .unwrap();
+
+        // Fichier régulier bloquant la création du sous-dossier `skill-bloquee` (déterministe même en root).
+        let obstacle = skills_dir.join("skill-bloquee");
+        fs::write(&obstacle, b"block-dir-creation").unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            for step in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(buf.get(..n).unwrap_or(&[])).to_ascii_lowercase();
+                assert!(
+                    req.contains("if-none-match: \"skills-v1\""),
+                    "step {step} must preserve confirmed ETag \"skills-v1\" (got: {req})"
+                );
+                let body = r##"{"skills":[{"id":"skill-bloquee","name":"Compétence v2","description":"Nouvelle version","version":"2.0.0","triggers":["v2"],"markdown":"# V2\n"}]}"##;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"skills-v2\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let svc = SkillsSyncService::new(SkillsSyncConfig {
+            skills_dir: Some(skills_dir.clone()),
+            aifm_skills_internal_url: Some(format!("http://{addr}/internal/v1/skills/published")),
+            aifm_skills_public_url: Some(String::from("https://aifm.qa.k8s.home.arpa/skills")),
+            mtls_dir: None,
+            ca_cert_file: None,
+            bearer_token_file: None,
+            enterprise_managed: true,
+            sync_interval: Duration::from_secs(60),
+        });
+
+        // Hydrate l'état confirmé initial (etag = "skills-v1", synced_at = confirmed_ts).
+        let initial = svc.read_synced_catalog().await;
+        assert_eq!(initial.source, "pvc_cache");
+        assert_eq!(initial.synced_at.as_deref(), Some(confirmed_ts));
+        assert_eq!(initial.count, 1);
+
+        // 1. Sync alors que l'écriture PVC échoue -> NE renvoie PAS aifm_live, préserve copie + date confirmées.
+        let failed = svc.sync_now().await;
+        assert_eq!(failed.source, "pvc_write_failed");
+        assert_ne!(failed.source, "aifm_live");
+        assert_eq!(failed.synced_at.as_deref(), Some(confirmed_ts));
+        assert_eq!(failed.count, 1);
+        assert_eq!(
+            failed.skills.first().map(|s| s.id.as_str()),
+            Some("compta-confirmee")
+        );
+        let summary = svc.cached_summary();
+        assert_eq!(summary.count, 1);
+        assert_eq!(summary.synced_at.as_deref(), Some(confirmed_ts));
+
+        // La relecture ultérieure reste strictement cohérente avec la réponse d'échec.
+        let reopened = svc.read_synced_catalog().await;
+        assert_eq!(reopened.synced_at.as_deref(), Some(confirmed_ts));
+        assert_eq!(
+            reopened.skills.first().map(|s| s.id.as_str()),
+            Some("compta-confirmee")
+        );
+
+        // 2. Une fois le PVC rétabli, l'ETag n'ayant pas été écrasé par "skills-v2", la reprise aboutit.
+        fs::remove_file(&obstacle).unwrap();
+        let recovered = svc.sync_now().await;
+        assert_eq!(recovered.source, "aifm_live");
+        assert_eq!(recovered.count, 1);
+        assert_eq!(
+            recovered.skills.first().map(|s| s.id.as_str()),
+            Some("skill-bloquee")
+        );
+        srv.await.unwrap();
+    }
+
+    #[test]
+    fn aui_3846_resolve_skills_dir_respects_explicit_env_and_workspace_priority() {
+        let env_both = |key: &str| -> Option<String> {
+            match key {
+                "UNLEASH_SKILLS_DIR" => Some(String::from("/env/skills")),
+                "WORKSPACE_DIR" => Some(String::from("/env/workspace")),
+                _ => None,
+            }
+        };
+        let env_skills_only = |key: &str| -> Option<String> {
+            (key == "UNLEASH_SKILLS_DIR").then(|| String::from("/env/skills"))
+        };
+        let env_ws_only = |key: &str| -> Option<String> {
+            (key == "WORKSPACE_DIR").then(|| String::from("/env/workspace"))
+        };
+        let env_unleash_ws_only = |key: &str| -> Option<String> {
+            (key == "UNLEASH_WORKSPACE_DIR").then(|| String::from("/env/unleash-ws"))
+        };
+        let env_none = |_: &str| -> Option<String> { None };
+
+        // 1. Surcharge explicite `ws_opts.skills_dir` prime sur tout.
+        assert_eq!(
+            resolve_skills_dir_from_lookup(
+                Some(PathBuf::from("/explicit/skills")),
+                Some(Path::new("/explicit/ws")),
+                env_both,
+            ),
+            Some(PathBuf::from("/explicit/skills"))
+        );
+
+        // 2. Sans surcharge explicite, `UNLEASH_SKILLS_DIR` prime sur `WORKSPACE_DIR` et `ws_opts.workspace_dir`.
+        assert_eq!(
+            resolve_skills_dir_from_lookup(None, Some(Path::new("/env/workspace")), env_both),
+            Some(PathBuf::from("/env/skills"))
+        );
+        assert_eq!(
+            resolve_skills_dir_from_lookup(None, None, env_skills_only),
+            Some(PathBuf::from("/env/skills"))
+        );
+
+        // 3. Sans surcharge ni `UNLEASH_SKILLS_DIR`, repli sur `ws_opts.workspace_dir/.unleash/skills`
+        //    ou `WORKSPACE_DIR` / `UNLEASH_WORKSPACE_DIR` + `/.unleash/skills`.
+        assert_eq!(
+            resolve_skills_dir_from_lookup(None, Some(Path::new("/explicit/ws")), env_ws_only),
+            Some(PathBuf::from("/explicit/ws/.unleash/skills"))
+        );
+        assert_eq!(
+            resolve_skills_dir_from_lookup(None, None, env_ws_only),
+            Some(PathBuf::from("/env/workspace/.unleash/skills"))
+        );
+        assert_eq!(
+            resolve_skills_dir_from_lookup(None, None, env_unleash_ws_only),
+            Some(PathBuf::from("/env/unleash-ws/.unleash/skills"))
+        );
+        assert_eq!(resolve_skills_dir_from_lookup(None, None, env_none), None);
     }
 }

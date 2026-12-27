@@ -733,7 +733,7 @@ async fn handle_request(
     .with_workspace_id(incoming_data_workspace_id.as_deref());
     let is_untraced_kube_probe_healthz = is_kube_probe
         && method_str == "GET"
-        && stripped_path == "/api/v1/healthz"
+        && is_health_or_ready_probe_path(&stripped_path)
         && incoming_req_id.is_none()
         && incoming_traceparent.is_none();
 
@@ -947,9 +947,10 @@ async fn handle_request_inner(
     let path = strip_configured_base_path(req.uri().path(), state.base_path.as_deref());
 
     // 1c. En mode `persistent_confined_ui`, vérifier la signature cryptographique AI-Guard
-    //     sur TOUTE requête hors sonde `/api/v1/healthz` (y compris `/`, `/assets/*` et `/api/v1/*`).
+    //     sur TOUTE requête hors sondes de santé/prêteté (`/healthz`, `/readyz`, `/api/v1/healthz`,
+    //     `/api/v1/readyz`, `M310-07`).
     if let AuthRuntime::PersistentConfinedUi(ref proxy_auth) = state.auth
-        && !(method == Method::GET && path == "/api/v1/healthz")
+        && !(method == Method::GET && is_health_or_ready_probe_path(&path))
         && let Err(err) = proxy_auth.verify_headers(req.headers())
     {
         tracing::warn!(
@@ -964,9 +965,10 @@ async fn handle_request_inner(
 
     // 2. Politique HTTPS obligatoire hors loopback / public_origin HTTPS.
     if state.https_required && !peer.is_secure {
-        // Exception sondes de santé kubelet/HAProxy : GET /api/v1/healthz (ping daemon borné)
+        // Exception sondes de santé/prêteté kubelet/HAProxy : GET /healthz, /readyz,
+        // /api/v1/healthz, /api/v1/readyz (ping daemon borné, `M310-07`)
         // et GET /api/v1/auth/status -> JSON sans Set-Cookie.
-        if method == Method::GET && path == "/api/v1/healthz" {
+        if method == Method::GET && is_health_or_ready_probe_path(&path) {
             return handle_healthz(&state, false).await;
         }
         if method == Method::GET && path == "/api/v1/auth/status" {
@@ -1011,7 +1013,7 @@ fn enforce_csrf_origin_gate(
     state: &WebAppState,
 ) -> Option<Response<BoxBody<Bytes, std::io::Error>>> {
     let require_origin = if *method == Method::POST {
-        true
+        !is_health_or_ready_probe_path(path)
     } else if *method == Method::GET && path == "/api/v1/events" {
         false
     } else {
@@ -1045,7 +1047,9 @@ async fn route_request(
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
     match (method, path) {
-        (Method::GET, "/api/v1/healthz") => handle_healthz(state, peer.is_secure).await,
+        (Method::GET, p) if is_health_or_ready_probe_path(p) => {
+            handle_healthz(state, peer.is_secure).await
+        }
         (Method::GET, "/api/v1/auth/status") => {
             handle_auth_status(req.headers(), peer, state).await
         }
@@ -1092,16 +1096,27 @@ async fn route_request(
             };
             build_error_response(&err, peer.is_secure)
         }
+        (_, p) if is_health_or_ready_probe_path(p) => {
+            build_error_response(&HttpApiError::method_not_allowed(), peer.is_secure)
+        }
         (Method::GET, p) => handle_static_asset(p.to_owned(), peer.is_secure, state, false).await,
         (Method::HEAD, p) => handle_static_asset(p.to_owned(), peer.is_secure, state, true).await,
         _ => build_error_response(&HttpApiError::method_not_allowed(), peer.is_secure),
     }
 }
 
+fn is_health_or_ready_probe_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/healthz" | "/readyz" | "/api/v1/healthz" | "/api/v1/readyz"
+    )
+}
+
 fn is_known_api_path(path: &str) -> bool {
     matches!(
         path,
         "/api/v1/healthz"
+            | "/api/v1/readyz"
             | "/api/v1/auth/status"
             | "/api/v1/auth/login"
             | "/api/v1/auth/oidc/login"
@@ -1333,12 +1348,27 @@ fn init_workspace_runtime_context(
     return_url: Option<&str>,
     is_persistent_confined: bool,
 ) -> ResolvedWorkspaceRuntimeContext {
+    init_workspace_runtime_context_with_env(ws_opts, return_url, is_persistent_confined, |key| {
+        std::env::var(key).ok()
+    })
+}
+
+fn init_workspace_runtime_context_with_env<F>(
+    ws_opts: WorkspaceRuntimeOptions,
+    return_url: Option<&str>,
+    is_persistent_confined: bool,
+    lookup_env: F,
+) -> ResolvedWorkspaceRuntimeContext
+where
+    F: Fn(&str) -> Option<String>,
+{
     let workspace_dir = ws_opts
         .workspace_dir
-        .or_else(resolve_workspace_dir_from_env);
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| resolve_workspace_dir_from_lookup(&lookup_env));
     let storage_limit_mib = ws_opts
         .storage_limit_mib
-        .or_else(resolve_storage_limit_mib_from_env);
+        .or_else(|| resolve_storage_limit_mib_from_lookup(&lookup_env));
     let ai_guard_providers_url =
         resolve_ai_guard_providers_url(ws_opts.ai_guard_providers_url.as_deref(), return_url);
     let models_catalog = Arc::new(ModelsCatalogService::new(ModelsCatalogConfig::from_env(
@@ -1348,16 +1378,20 @@ fn init_workspace_runtime_context(
         ws_opts.enterprise_policy_locked,
         is_persistent_confined,
     )));
-    let skills_sync = Arc::new(SkillsSyncService::new(SkillsSyncConfig::from_env(
-        ws_opts
-            .skills_dir
-            .or_else(|| workspace_dir.as_ref().map(|w| w.join(".unleash/skills"))),
-        ws_opts.aifm_skills_internal_url,
-        ws_opts.aifm_skills_public_url,
-        ws_opts.mtls_dir,
-        ws_opts.ca_cert_file,
-        is_persistent_confined,
-    )));
+    // AUI-3846 : préserver la priorité canonique `ws_opts.skills_dir` > `UNLEASH_SKILLS_DIR`
+    // > `<workspace_dir>/.unleash/skills` (ne jamais promouvoir le dossier dérivé en surcharge).
+    let skills_sync = Arc::new(SkillsSyncService::new(
+        SkillsSyncConfig::from_lookup_with_workspace_dir(
+            ws_opts.skills_dir,
+            workspace_dir.as_deref(),
+            ws_opts.aifm_skills_internal_url,
+            ws_opts.aifm_skills_public_url,
+            ws_opts.mtls_dir,
+            ws_opts.ca_cert_file,
+            is_persistent_confined,
+            &lookup_env,
+        ),
+    ));
     ResolvedWorkspaceRuntimeContext {
         models_catalog,
         skills_sync,
@@ -1365,6 +1399,13 @@ fn init_workspace_runtime_context(
         storage_limit_mib,
         ai_guard_providers_url,
     }
+}
+
+fn resolve_persistent_workspace_label(workspace_label: Option<&str>) -> String {
+    workspace_label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| String::from("Espace persistant"), ToOwned::to_owned)
 }
 
 fn build_persistent_workspace_status(
@@ -1379,12 +1420,7 @@ fn build_persistent_workspace_status(
         return None;
     };
     let cfg = proxy_auth.config();
-    let label = cfg
-        .workspace_label
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map_or_else(|| String::from("Workspace persistant"), ToOwned::to_owned);
+    let label = resolve_persistent_workspace_label(cfg.workspace_label.as_deref());
     Some(PersistentWorkspaceStatus {
         workspace_id: cfg.workspace_id.to_string(),
         tenant_id: cfg.tenant_id.to_string(),
@@ -1513,9 +1549,12 @@ fn build_auth_status_with_storage(
     }
 }
 
-fn resolve_workspace_dir_from_env() -> Option<PathBuf> {
+fn resolve_workspace_dir_from_lookup<F>(lookup_env: &F) -> Option<PathBuf>
+where
+    F: Fn(&str) -> Option<String>,
+{
     for key in ["WORKSPACE_DIR", "UNLEASH_WORKSPACE_DIR"] {
-        if let Ok(raw) = std::env::var(key) {
+        if let Some(raw) = lookup_env(key) {
             let trimmed = raw.trim();
             if !trimmed.is_empty() {
                 return Some(PathBuf::from(trimmed));
@@ -1525,9 +1564,11 @@ fn resolve_workspace_dir_from_env() -> Option<PathBuf> {
     None
 }
 
-fn resolve_storage_limit_mib_from_env() -> Option<u64> {
-    std::env::var("UNLEASH_WORKSPACE_STORAGE_MIB")
-        .ok()
+fn resolve_storage_limit_mib_from_lookup<F>(lookup_env: &F) -> Option<u64>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    lookup_env("UNLEASH_WORKSPACE_STORAGE_MIB")
         .and_then(|raw| raw.trim().parse::<u64>().ok())
         .filter(|&mib| mib > 0)
 }
@@ -3293,6 +3334,7 @@ async fn handle_oidc_callback(
                     &HttpApiError::internal("Impossible de créer la session OIDC."),
                     peer.is_secure,
                     &[clear_tx_cookie],
+                    state.base_path.as_deref(),
                 ),
             }
         }
@@ -3303,7 +3345,13 @@ async fn handle_oidc_callback(
                 status = err.status.as_u16(),
                 "Échec du callback OIDC"
             );
-            build_oidc_callback_error_response(headers, &err, peer.is_secure, &[clear_tx_cookie])
+            build_oidc_callback_error_response(
+                headers,
+                &err,
+                peer.is_secure,
+                &[clear_tx_cookie],
+                state.base_path.as_deref(),
+            )
         }
     }
 }
@@ -4374,6 +4422,7 @@ fn build_oidc_callback_error_response(
     err: &HttpApiError,
     is_secure: bool,
     set_cookies: &[String],
+    base_path: Option<&str>,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
     if !accept_prefers_html(req_headers) {
         return build_error_response_with_cookies(err, is_secure, set_cookies);
@@ -4397,6 +4446,7 @@ fn build_oidc_callback_error_response(
         ),
     };
 
+    let login_href = with_configured_base_path(base_path, "/");
     let html = format!(
         "<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
@@ -4407,7 +4457,7 @@ fn build_oidc_callback_error_response(
          <div class=\"badge\">{badge}</div>\
          <h1>{title}</h1>\
          <p>{detail}</p>\
-         <div class=\"actions\"><a class=\"btn\" href=\"/\">Retour à la connexion</a></div>\
+         <div class=\"actions\"><a class=\"btn\" href=\"{login_href}\">Retour à la connexion</a></div>\
          </main></body></html>"
     );
 
@@ -4636,5 +4686,632 @@ mod tests {
             css.contains("#151713") && css.contains("box-shadow:none"),
             "mode sombre OVPT (#151713) et box-shadow:none attendus"
         );
+    }
+
+    #[test]
+    fn aui_3835_persistent_workspace_fallback_label_uses_french_and_preserves_custom() {
+        assert_eq!(
+            resolve_persistent_workspace_label(None),
+            "Espace persistant"
+        );
+        assert_eq!(
+            resolve_persistent_workspace_label(Some("")),
+            "Espace persistant"
+        );
+        assert_eq!(
+            resolve_persistent_workspace_label(Some("   \t  ")),
+            "Espace persistant"
+        );
+        assert_eq!(
+            resolve_persistent_workspace_label(Some("  Atelier Comptabilité  ")),
+            "Atelier Comptabilité"
+        );
+    }
+
+    #[tokio::test]
+    async fn aui_3846_env_skills_dir_beats_workspace_dir_and_loads_catalog() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let env_skills_dir = tmp.path().join("env-skills");
+        let env_ws_dir = tmp.path().join("env-workspace");
+        let ws_derived_skills_dir = env_ws_dir.join(".unleash/skills");
+
+        std::fs::create_dir_all(env_skills_dir.join("from-env-skills-dir")).expect("mkdir");
+        std::fs::write(
+            env_skills_dir.join("from-env-skills-dir/SKILL.md"),
+            "# From UNLEASH_SKILLS_DIR\n",
+        )
+        .expect("write env skill");
+        std::fs::create_dir_all(ws_derived_skills_dir.join("from-workspace-dir")).expect("mkdir");
+        std::fs::write(
+            ws_derived_skills_dir.join("from-workspace-dir/SKILL.md"),
+            "# From WORKSPACE_DIR\n",
+        )
+        .expect("write ws skill");
+
+        let env_skills_str = env_skills_dir.display().to_string();
+        let env_ws_str = env_ws_dir.display().to_string();
+
+        // 1. Les deux variables ensemble + options par défaut : UNLEASH_SKILLS_DIR prime sur WORKSPACE_DIR.
+        let ctx_both = init_workspace_runtime_context_with_env(
+            WorkspaceRuntimeOptions::default(),
+            None,
+            true,
+            |key| match key {
+                "UNLEASH_SKILLS_DIR" => Some(env_skills_str.clone()),
+                "WORKSPACE_DIR" => Some(env_ws_str.clone()),
+                _ => None,
+            },
+        );
+        assert_eq!(
+            ctx_both.workspace_dir.as_deref(),
+            Some(env_ws_dir.as_path())
+        );
+        assert_eq!(
+            ctx_both.skills_sync.skills_dir(),
+            Some(env_skills_dir.as_path())
+        );
+        let catalog = ctx_both.skills_sync.read_synced_catalog().await;
+        assert_eq!(
+            catalog.skills.first().map(|s| s.id.as_str()),
+            Some("from-env-skills-dir"),
+            "le catalogue doit lire UNLEASH_SKILLS_DIR plutôt que WORKSPACE_DIR/.unleash/skills"
+        );
+
+        // 2. WORKSPACE_DIR isolée -> repli <WORKSPACE_DIR>/.unleash/skills.
+        let ctx_ws_only = init_workspace_runtime_context_with_env(
+            WorkspaceRuntimeOptions::default(),
+            None,
+            true,
+            |key| (key == "WORKSPACE_DIR").then(|| env_ws_str.clone()),
+        );
+        assert_eq!(
+            ctx_ws_only.skills_sync.skills_dir(),
+            Some(ws_derived_skills_dir.as_path())
+        );
+        let derived_catalog = ctx_ws_only.skills_sync.read_synced_catalog().await;
+        assert_eq!(
+            derived_catalog.skills.first().map(|s| s.id.as_str()),
+            Some("from-workspace-dir")
+        );
+    }
+
+    #[test]
+    fn aui_3846_explicit_overrides_and_isolated_env_variables() {
+        let env_skills = PathBuf::from("/env/skills");
+        let env_ws = PathBuf::from("/env/workspace");
+        let explicit_skills = PathBuf::from("/explicit/skills");
+        let explicit_ws = PathBuf::from("/explicit/workspace");
+
+        // 1. UNLEASH_SKILLS_DIR isolée.
+        let ctx_skills_only = init_workspace_runtime_context_with_env(
+            WorkspaceRuntimeOptions::default(),
+            None,
+            true,
+            |key| (key == "UNLEASH_SKILLS_DIR").then(|| env_skills.display().to_string()),
+        );
+        assert_eq!(ctx_skills_only.workspace_dir, None);
+        assert_eq!(
+            ctx_skills_only.skills_sync.skills_dir(),
+            Some(env_skills.as_path())
+        );
+
+        // 2. Surcharge explicite ws_opts.skills_dir -> prime sur UNLEASH_SKILLS_DIR et workspace_dir.
+        let ctx_explicit_skills = init_workspace_runtime_context_with_env(
+            WorkspaceRuntimeOptions {
+                skills_dir: Some(explicit_skills.clone()),
+                workspace_dir: Some(explicit_ws.clone()),
+                ..WorkspaceRuntimeOptions::default()
+            },
+            None,
+            true,
+            |key| match key {
+                "UNLEASH_SKILLS_DIR" => Some(env_skills.display().to_string()),
+                "WORKSPACE_DIR" => Some(env_ws.display().to_string()),
+                _ => None,
+            },
+        );
+        assert_eq!(
+            ctx_explicit_skills.skills_sync.skills_dir(),
+            Some(explicit_skills.as_path())
+        );
+
+        // 3. ws_opts.workspace_dir explicite sans ws_opts.skills_dir :
+        //    - avec UNLEASH_SKILLS_DIR -> UNLEASH_SKILLS_DIR prime ;
+        //    - sans UNLEASH_SKILLS_DIR -> ws_opts.workspace_dir/.unleash/skills prime sur env WORKSPACE_DIR.
+        let ctx_ws_with_env_skills = init_workspace_runtime_context_with_env(
+            WorkspaceRuntimeOptions {
+                workspace_dir: Some(explicit_ws.clone()),
+                ..WorkspaceRuntimeOptions::default()
+            },
+            None,
+            true,
+            |key| match key {
+                "UNLEASH_SKILLS_DIR" => Some(env_skills.display().to_string()),
+                "WORKSPACE_DIR" => Some(env_ws.display().to_string()),
+                _ => None,
+            },
+        );
+        assert_eq!(
+            ctx_ws_with_env_skills.skills_sync.skills_dir(),
+            Some(env_skills.as_path())
+        );
+
+        let ctx_ws_no_env_skills = init_workspace_runtime_context_with_env(
+            WorkspaceRuntimeOptions {
+                workspace_dir: Some(explicit_ws.clone()),
+                ..WorkspaceRuntimeOptions::default()
+            },
+            None,
+            true,
+            |key| (key == "WORKSPACE_DIR").then(|| env_ws.display().to_string()),
+        );
+        assert_eq!(
+            ctx_ws_no_env_skills.skills_sync.skills_dir(),
+            Some(explicit_ws.join(".unleash/skills").as_path())
+        );
+    }
+
+    async fn read_ipc_frame(stream: &mut tokio::net::UnixStream) -> Option<String> {
+        let mut hdr = [0_u8; 4];
+        if stream.read_exact(&mut hdr).await.is_err() {
+            return None;
+        }
+        let len = u32::from_be_bytes(hdr) as usize;
+        if len > unleash_protocol::MAX_FRAME_BYTES {
+            return None;
+        }
+        let mut buf = vec![0_u8; len];
+        if stream.read_exact(&mut buf).await.is_err() {
+            return None;
+        }
+        String::from_utf8(buf).ok()
+    }
+
+    fn spawn_minimal_health_daemon() -> (tempfile::TempDir, PathBuf, tokio::task::JoinHandle<()>) {
+        use tokio::net::UnixListener;
+        use unleash_domain::{
+            AuthorityGeneration, DaemonEpoch, DaemonInstanceId, Sequence, StreamId,
+        };
+        use unleash_platform::{
+            bind_private_unix_listener, ensure_private_rendezvous_dir, verify_same_uid_peer,
+        };
+        use unleash_protocol::{
+            EventCursor, HelloRequest, HelloResponse, MAX_FRAME_BYTES, ProtocolVersion,
+            QueryEnvelope, QueryResponse, from_json_str_strict,
+        };
+
+        let sandbox = unleash_testkit::local_test_dir("web-probe-daemon").expect("local sandbox");
+        let rdv = sandbox.path().join("rdv");
+        ensure_private_rendezvous_dir(&rdv).expect("rdv");
+        let socket_path = rdv.join("daemon.sock");
+        let std_listener = bind_private_unix_listener(&socket_path).expect("bind unix");
+        std_listener.set_nonblocking(true).expect("nonblocking");
+        let listener = UnixListener::from_std(std_listener).expect("tokio unix listener");
+
+        let handle = tokio::spawn(async move {
+            let stream_id = StreamId::from_u128(0x0310_0007);
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    if verify_same_uid_peer(&stream).is_err() {
+                        return;
+                    }
+                    let Some(hello_raw) = read_ipc_frame(&mut stream).await else {
+                        return;
+                    };
+                    if from_json_str_strict::<HelloRequest>(&hello_raw).is_err() {
+                        return;
+                    }
+                    let hello_resp = HelloResponse {
+                        protocol_version: ProtocolVersion,
+                        authority_generation: AuthorityGeneration::from_u128(0x0310_0001),
+                        daemon_epoch: DaemonEpoch::new(1),
+                        daemon_instance_id: DaemonInstanceId::from_u128(0x0310_0002),
+                        stream_id,
+                        max_frame_bytes: u32::try_from(MAX_FRAME_BYTES).expect("u32"),
+                        suggested_segment_bytes: 32 * 1024,
+                        idempotency_retention_seconds: 604_800,
+                        capabilities: vec![String::from("core_v2")],
+                    };
+                    let Ok(bytes) = serde_json::to_vec(&hello_resp) else {
+                        return;
+                    };
+                    let Ok(len) = u32::try_from(bytes.len()) else {
+                        return;
+                    };
+                    if stream.write_all(&len.to_be_bytes()).await.is_err()
+                        || stream.write_all(&bytes).await.is_err()
+                    {
+                        return;
+                    }
+                    while let Some(raw) = read_ipc_frame(&mut stream).await {
+                        let Ok(query) = from_json_str_strict::<QueryEnvelope>(&raw) else {
+                            break;
+                        };
+                        let resp = QueryResponse {
+                            request_id: query.request_id,
+                            watermark: Some(EventCursor::new(stream_id, Sequence::new(1))),
+                            result: serde_json::json!({
+                                "query_type": query.query_type,
+                                "mode": "ready",
+                                "snapshot_seq": 1,
+                            }),
+                        };
+                        let Ok(out) = serde_json::to_vec(&resp) else {
+                            break;
+                        };
+                        let Ok(out_len) = u32::try_from(out.len()) else {
+                            break;
+                        };
+                        if stream.write_all(&out_len.to_be_bytes()).await.is_err()
+                            || stream.write_all(&out).await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        (sandbox, socket_path, handle)
+    }
+
+    async fn assert_probe_200_json(http: &reqwest::Client, url: &str) {
+        let resp = http
+            .get(url)
+            .header("user-agent", "kube-probe/1.31")
+            .send()
+            .await
+            .expect("GET probe");
+        assert_eq!(resp.status().as_u16(), 200, "GET {url} doit répondre 200");
+        let ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_owned();
+        assert!(
+            ct.starts_with("application/json"),
+            "GET {url} doit renvoyer application/json, reçu {ct}"
+        );
+        let text = resp.text().await.expect("body");
+        assert!(
+            !text.contains("SPA-SENTINEL") && !text.contains("<!doctype html>"),
+            "GET {url} ne doit jamais renvoyer index.html : {text}"
+        );
+        let json: serde_json::Value = serde_json::from_str(&text).expect("valid json");
+        assert_eq!(
+            json.get("status").and_then(serde_json::Value::as_str),
+            Some("ok")
+        );
+        assert_eq!(
+            json.get("daemon").and_then(serde_json::Value::as_str),
+            Some("reachable")
+        );
+    }
+
+    #[tokio::test]
+    async fn m310_07_readyz_and_healthz_probes_return_json_and_never_spa_fallback() {
+        let (_daemon_sandbox, socket_path, daemon_handle) = spawn_minimal_health_daemon();
+        let dist = unleash_testkit::local_test_dir("web-m310-07-dist").expect("dist");
+        std::fs::write(
+            dist.path().join("index.html"),
+            "<!doctype html><html><body>SPA-SENTINEL</body></html>",
+        )
+        .expect("write index");
+
+        let cfg = WebConfig {
+            listen_addr: "127.0.0.1:0".parse().expect("addr"),
+            auth_mode: AuthMode::None,
+            dist_dir: Some(dist.path().to_path_buf()),
+            ..WebConfig::default()
+        };
+        let client_cfg = ClientConfig::new(
+            socket_path.clone(),
+            unleash_protocol::ClientKind::Gui,
+            "1.0.0",
+        );
+        let server = WebServer::bind(cfg, client_cfg, WebServerOptions::default())
+            .await
+            .expect("bind");
+        let addr = server.local_addr();
+        let (stop_tx, stop_rx) = oneshot::channel::<()>();
+        let srv_task = tokio::spawn(async move {
+            let _ = server
+                .serve_until(async {
+                    let _ = stop_rx.await;
+                })
+                .await;
+        });
+
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("http client");
+
+        for probe_path in ["/readyz", "/healthz", "/api/v1/readyz", "/api/v1/healthz"] {
+            assert_probe_200_json(&http, &format!("http://{addr}{probe_path}")).await;
+
+            for with_origin in [false, true] {
+                let mut req = http.post(format!("http://{addr}{probe_path}"));
+                if with_origin {
+                    req = req.header("origin", format!("http://{addr}"));
+                }
+                let resp = req.send().await.expect("POST probe");
+                assert_eq!(
+                    resp.status().as_u16(),
+                    405,
+                    "POST {probe_path} (with_origin={with_origin}) doit renvoyer 405"
+                );
+                let ct = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_owned();
+                assert!(
+                    ct.starts_with("application/json"),
+                    "POST {probe_path} doit renvoyer application/json, reçu {ct}"
+                );
+                assert!(
+                    !resp
+                        .text()
+                        .await
+                        .expect("post body")
+                        .contains("SPA-SENTINEL")
+                );
+            }
+
+            let evil_origin_resp = http
+                .post(format!("http://{addr}{probe_path}"))
+                .header("origin", "https://evil.example")
+                .send()
+                .await
+                .expect("POST probe evil origin");
+            assert_eq!(evil_origin_resp.status().as_u16(), 403);
+
+            let head_resp = http
+                .head(format!("http://{addr}{probe_path}"))
+                .send()
+                .await
+                .expect("HEAD probe");
+            assert_eq!(head_resp.status().as_u16(), 405);
+            let ct = head_resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            assert!(ct.starts_with("application/json"));
+        }
+
+        // Une route SPA ordinaire continue de renvoyer index.html.
+        let spa_resp = http
+            .get(format!("http://{addr}/chat"))
+            .send()
+            .await
+            .expect("GET /chat");
+        assert_eq!(spa_resp.status().as_u16(), 200);
+        assert!(spa_resp.text().await.expect("spa").contains("SPA-SENTINEL"));
+
+        let _ = stop_tx.send(());
+        let _ = srv_task.await;
+        daemon_handle.abort();
+    }
+
+    async fn assert_confined_auth_status_label(
+        http: &reqwest::Client,
+        addr: SocketAddr,
+        base_path: &str,
+        hmac_key: &[u8],
+        tenant_id: uuid::Uuid,
+        ws_id: uuid::Uuid,
+        expected_label: &str,
+    ) {
+        use crate::auth::aiguard_proxy as ap;
+
+        let now_ts = chrono::Utc::now().timestamp();
+        let sig = hex::encode(
+            ap::compute_aiguard_identity_hmac(
+                hmac_key,
+                tenant_id,
+                "probe-owner",
+                "Probe Owner",
+                ws_id,
+                1,
+                now_ts,
+            )
+            .as_ref(),
+        );
+        let auth_resp = http
+            .get(format!("http://{addr}{base_path}/api/v1/auth/status"))
+            .header(ap::HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+            .header(ap::HEADER_AIGUARD_OWNER_PRINCIPAL, "probe-owner")
+            .header(ap::HEADER_AIGUARD_OWNER_DISPLAY_NAME, "Probe Owner")
+            .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
+            .header(ap::HEADER_AIGUARD_GENERATION, "1")
+            .header(ap::HEADER_AIGUARD_AUTH_TS, now_ts.to_string())
+            .header(ap::HEADER_AIGUARD_AUTH_SIG, sig)
+            .send()
+            .await
+            .expect("GET auth status");
+        assert_eq!(auth_resp.status().as_u16(), 200);
+        let auth_json: serde_json::Value =
+            serde_json::from_str(&auth_resp.text().await.expect("auth body")).expect("auth json");
+        assert_eq!(
+            auth_json
+                .get("persistent_workspace")
+                .and_then(|pw| pw.get("label"))
+                .and_then(serde_json::Value::as_str),
+            Some(expected_label)
+        );
+    }
+
+    #[tokio::test]
+    async fn m310_07_confined_base_path_probes_and_aui_3835_fallback_label() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (_daemon_sandbox, socket_path, daemon_handle) = spawn_minimal_health_daemon();
+        let dist = unleash_testkit::local_test_dir("web-m310-07-confined-dist").expect("dist");
+        std::fs::write(
+            dist.path().join("index.html"),
+            "<!doctype html><html><body>SPA-SENTINEL</body></html>",
+        )
+        .expect("write index");
+        let secret_dir = unleash_testkit::local_test_dir("web-m310-07-secret").expect("secret");
+        let hmac_key = [0x42_u8; 32];
+        let key_path = secret_dir.path().join("hmac.key");
+        std::fs::write(&key_path, hex::encode(hmac_key)).expect("write key");
+        std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o400))
+            .expect("chmod 400");
+
+        let ws_id = uuid::Uuid::from_u128(0xaaaa_bbbb_cccc_dddd_eeee_ffff_0310_0007);
+        let tenant_id = uuid::Uuid::from_u128(0x1111_2222_3333_4444_5555_6666_0310_0007);
+        let base_path = format!("/ui-proxy/workspaces/{ws_id}");
+        let confined_cfg = WebConfig {
+            listen_addr: "127.0.0.1:0".parse().expect("addr"),
+            public_origin: Some(String::from("https://w-0310.ws.ai-guard.qa.k8s.home.arpa")),
+            base_path: Some(base_path.clone()),
+            dist_dir: Some(dist.path().to_path_buf()),
+            auth_mode: AuthMode::PersistentConfinedUi,
+            auth: crate::config::WebAuthConfig {
+                persistent_confined_ui: Some(crate::config::PersistentConfinedUiConfig {
+                    workspace_id: ws_id,
+                    tenant_id,
+                    owner_principal_id: String::from("probe-owner"),
+                    proxy_auth_key_file: key_path,
+                    workspace_label: None,
+                    return_url: None,
+                    model_profile_id: None,
+                    c14_relay_configured: true,
+                    allow_local_api_keys: false,
+                    max_clock_skew_secs: 300,
+                    data_workspace_id: None,
+                    data_workspace_slug: None,
+                    data_workspace_label: None,
+                    allow_public_workspace_read: false,
+                }),
+                ..crate::config::WebAuthConfig::default()
+            },
+            ..WebConfig::default()
+        };
+        let confined_client =
+            ClientConfig::new(socket_path, unleash_protocol::ClientKind::Gui, "1.0.0");
+        let confined_srv =
+            WebServer::bind(confined_cfg, confined_client, WebServerOptions::default())
+                .await
+                .expect("bind confined");
+        let confined_addr = confined_srv.local_addr();
+        let (c_stop_tx, c_stop_rx) = oneshot::channel::<()>();
+        let c_task = tokio::spawn(async move {
+            let _ = confined_srv
+                .serve_until(async {
+                    let _ = c_stop_rx.await;
+                })
+                .await;
+        });
+
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("http client");
+
+        for probe_path in [
+            String::from("/readyz"),
+            String::from("/healthz"),
+            String::from("/api/v1/readyz"),
+            String::from("/api/v1/healthz"),
+            format!("{base_path}/readyz"),
+            format!("{base_path}/healthz"),
+            format!("{base_path}/api/v1/readyz"),
+            format!("{base_path}/api/v1/healthz"),
+        ] {
+            assert_probe_200_json(&http, &format!("http://{confined_addr}{probe_path}")).await;
+        }
+
+        // Vérifie AUI-3835 de bout en bout sur /api/v1/auth/status lorsque workspace_label = None.
+        assert_confined_auth_status_label(
+            &http,
+            confined_addr,
+            &base_path,
+            &hmac_key,
+            tenant_id,
+            ws_id,
+            "Espace persistant",
+        )
+        .await;
+
+        let _ = c_stop_tx.send(());
+        let _ = c_task.await;
+        daemon_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn m310_07_unavailable_daemon_probes_return_503_json() {
+        let dist = unleash_testkit::local_test_dir("web-m310-07-down-dist").expect("dist");
+        std::fs::write(
+            dist.path().join("index.html"),
+            "<!doctype html><html><body>SPA-SENTINEL</body></html>",
+        )
+        .expect("write index");
+
+        let down_cfg = WebConfig {
+            listen_addr: "127.0.0.1:0".parse().expect("addr"),
+            auth_mode: AuthMode::None,
+            dist_dir: Some(dist.path().to_path_buf()),
+            ..WebConfig::default()
+        };
+        let down_client = ClientConfig::new(
+            dist.path().join("missing-daemon.sock"),
+            unleash_protocol::ClientKind::Gui,
+            "1.0.0",
+        );
+        let down_srv = WebServer::bind(down_cfg, down_client, WebServerOptions::default())
+            .await
+            .expect("bind down");
+        let down_addr = down_srv.local_addr();
+        let (d_stop_tx, d_stop_rx) = oneshot::channel::<()>();
+        let d_task = tokio::spawn(async move {
+            let _ = down_srv
+                .serve_until(async {
+                    let _ = d_stop_rx.await;
+                })
+                .await;
+        });
+
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("http client");
+
+        for probe_path in ["/readyz", "/healthz", "/api/v1/readyz", "/api/v1/healthz"] {
+            let resp = http
+                .get(format!("http://{down_addr}{probe_path}"))
+                .send()
+                .await
+                .expect("GET probe down");
+            assert_eq!(resp.status().as_u16(), 503);
+            let ct = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_owned();
+            assert!(ct.starts_with("application/json"));
+            let body = resp.text().await.expect("down body");
+            assert!(!body.contains("SPA-SENTINEL"));
+            let json: serde_json::Value = serde_json::from_str(&body).expect("json 503");
+            assert_eq!(
+                json.get("status").and_then(serde_json::Value::as_str),
+                Some("degraded")
+            );
+            assert_eq!(
+                json.get("daemon").and_then(serde_json::Value::as_str),
+                Some("unavailable")
+            );
+        }
+
+        let _ = d_stop_tx.send(());
+        let _ = d_task.await;
     }
 }

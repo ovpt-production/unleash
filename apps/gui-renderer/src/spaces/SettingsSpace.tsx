@@ -2,13 +2,13 @@
 
 import { Suspense, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { NavigationTargetContext } from "../ipc/navigationTarget";
-import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
+import { Button, Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { ProviderProfilesPanel } from "../components/ProviderProfilesPanel";
 import { Skeleton } from "../components/Skeleton";
 import { SpaceErrorBoundary } from "../components/SpaceErrorBoundary";
 import { RemoteAccessWizard } from "../components/wizards/RemoteAccessWizard";
 import { isEnterprisePolicyLocked, isK8sManagedWorkspace } from "../ipc/enterpriseCatalog";
-import { parseUnleashRoute, pushUnleashRoute } from "../ipc/router";
+import { parseUnleashRoute, pushUnleashRoute, replaceUnleashRoute } from "../ipc/router";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { TransportAdapter } from "../ipc/types";
 import { ConnectorsSpace } from "./lazySpaces";
@@ -94,6 +94,7 @@ function resolveSettingsFromUrlSubView(subView: string | null): ResolvedSettings
     case "system/backups":
       return { category: "system", system: "backups" };
     case "system/display":
+    case "system/accessibility":
       return { category: "system", system: "accessibility" };
     case "system/maintenance":
       return { category: "system", system: "maintenance" };
@@ -102,9 +103,65 @@ function resolveSettingsFromUrlSubView(subView: string | null): ResolvedSettings
   }
 }
 
+const CONNECTORS_DRAFT_STORAGE_KEY = "unleash.settings.connectors.draft.v1";
+
+function readPreservedSettingsQuery(): Record<string, string> | undefined {
+  if (typeof window === "undefined") return undefined;
+  const params = new URLSearchParams(window.location.search);
+  const demo = params.get("demo");
+  return demo !== null ? { demo } : undefined;
+}
+
+function canonicalSettingsSubView(
+  category: string,
+  security: (typeof securitySections)[number]["id"],
+  system: (typeof systemSections)[number]["id"],
+  isEnterpriseMode: boolean,
+): string {
+  if (category === "security") {
+    if (isEnterpriseMode || security === "guard_isolation") {
+      return "security";
+    }
+    return `security/${security}`;
+  }
+  if (category === "system") {
+    if (isEnterpriseMode || system === "backups") {
+      return "system";
+    }
+    if (system === "accessibility") {
+      return "system/display";
+    }
+    return `system/${system}`;
+  }
+  return category;
+}
+
+function readConnectorsDraft(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.sessionStorage.getItem(CONNECTORS_DRAFT_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeConnectorsDraft(value: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (value.trim().length > 0) {
+      window.sessionStorage.setItem(CONNECTORS_DRAFT_STORAGE_KEY, value);
+    } else {
+      window.sessionStorage.removeItem(CONNECTORS_DRAFT_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore restricted storage contexts.
+  }
+}
+
 export function SettingsSpace({
   transport,
   activeProject = null,
+  daemonReady,
   initialSubView,
   subViewRequest,
   providerWizardRequest,
@@ -113,6 +170,7 @@ export function SettingsSpace({
 }: {
   transport: TransportAdapter;
   activeProject?: string | null;
+  daemonReady?: boolean;
   initialSubView?: SettingsView;
   subViewRequest?: number;
   providerWizardRequest?: number;
@@ -120,10 +178,15 @@ export function SettingsSpace({
   onMutation?: () => void;
 }) {
   const runtime = useRuntimeContext();
+  const isDemoMode =
+    runtime.runtimeMode === "demo" ||
+    (typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("demo") === "1");
   const isEnterpriseMode =
     isEnterprisePolicyLocked(runtime.remoteSession) ||
     isK8sManagedWorkspace(runtime.remoteSession) ||
     runtime.persistentWorkspace !== null;
+  const effectiveDaemonReady = daemonReady ?? (!isDemoMode && runtime.sseConnected);
   const titleId = useId();
   const target = useContext(NavigationTargetContext);
   const initialResolved = ((): ResolvedSettingsState => {
@@ -149,6 +212,10 @@ export function SettingsSpace({
     id: initialResolved.category,
     nonce: null,
   });
+  const [connectorsMounted, setConnectorsMounted] = useState(
+    () => initialResolved.category === "security" && initialResolved.security === "connectors",
+  );
+  const [connectorsDraft, setConnectorsDraft] = useState<string>(() => readConnectorsDraft());
   const targetNonceRef = useRef(target?.nonce ?? null);
   targetNonceRef.current = target?.nonce ?? null;
   const lastSyncedRef = useRef<{
@@ -159,12 +226,39 @@ export function SettingsSpace({
   const syncSettingsRoute = useCallback(
     (subView: string) => {
       if (typeof window !== "undefined") {
-        pushUnleashRoute({ destination: "settings", subView });
+        const query = readPreservedSettingsQuery();
+        pushUnleashRoute(
+          query
+            ? { destination: "settings", subView, query }
+            : { destination: "settings", subView },
+        );
       }
       onSubViewChange?.(subView);
     },
     [onSubViewChange],
   );
+
+  // Normaliser en mode entreprise les anciennes sous-routes locales indisponibles sans masquer /settings/capacity.
+  useEffect(() => {
+    if (!isEnterpriseMode || typeof window === "undefined") return;
+    const parsed = parseUnleashRoute();
+    if (parsed.destination !== "settings" || !parsed.subView) return;
+    const unavailableLocalSubViews = new Set([
+      "security/secrets",
+      "security/connectors",
+      "system/backups",
+      "system/maintenance",
+    ]);
+    if (unavailableLocalSubViews.has(parsed.subView)) {
+      const normalized = parsed.subView.startsWith("security/") ? "security" : "system";
+      const query = readPreservedSettingsQuery();
+      replaceUnleashRoute(
+        query
+          ? { destination: "settings", subView: normalized, query }
+          : { destination: "settings", subView: normalized },
+      );
+    }
+  }, [isEnterpriseMode]);
 
   useEffect(() => {
     if (
@@ -176,7 +270,10 @@ export function SettingsSpace({
     lastSyncedRef.current = { initialSubView, subViewRequest };
     if (initialSubView === undefined) return;
     const resolved = resolveSettingsView(initialSubView);
-    if (resolved.security) setSecurity(resolved.security);
+    if (resolved.security) {
+      setSecurity(resolved.security);
+      if (resolved.security === "connectors") setConnectorsMounted(true);
+    }
     if (resolved.system) setSystem(resolved.system);
     setCategory({ id: resolved.category, nonce: targetNonceRef.current });
   }, [initialSubView, subViewRequest]);
@@ -187,7 +284,10 @@ export function SettingsSpace({
       const parsed = parseUnleashRoute();
       if (parsed.destination !== "settings") return;
       const fromUrl = resolveSettingsFromUrlSubView(parsed.subView) ?? { category: "models" };
-      if (fromUrl.security) setSecurity(fromUrl.security);
+      if (fromUrl.security) {
+        setSecurity(fromUrl.security);
+        if (fromUrl.security === "connectors") setConnectorsMounted(true);
+      }
       if (fromUrl.system) setSystem(fromUrl.system);
       setCategory({ id: fromUrl.category, nonce: targetNonceRef.current });
     };
@@ -199,8 +299,8 @@ export function SettingsSpace({
 
   const rawSelectedCategory =
     target?.kind === "model" && target.nonce !== category.nonce ? "models" : category.id;
-  const selectedCategory =
-    isEnterpriseMode && rawSelectedCategory === "capacity" ? "models" : rawSelectedCategory;
+  const enterpriseCapacityRoute = isEnterpriseMode && rawSelectedCategory === "capacity";
+  const selectedCategory = enterpriseCapacityRoute ? "models" : rawSelectedCategory;
   const visibleCategories = isEnterpriseMode ? enterpriseCategories : categories;
 
   return (
@@ -218,19 +318,10 @@ export function SettingsSpace({
         onSelectionChange={(key) => {
           if (typeof key === "string") {
             setCategory({ id: key, nonce: target?.nonce ?? null });
-            if (key === "security") {
-              syncSettingsRoute(
-                isEnterpriseMode || security === "guard_isolation"
-                  ? "security"
-                  : `security/${security}`,
-              );
-            } else if (key === "system") {
-              syncSettingsRoute(
-                isEnterpriseMode || system === "backups" ? "system" : `system/${system}`,
-              );
-            } else {
-              syncSettingsRoute(key);
+            if (key === "security" && security === "connectors") {
+              setConnectorsMounted(true);
             }
+            syncSettingsRoute(canonicalSettingsSubView(key, security, system, isEnterpriseMode));
           }
         }}
         className="settings-tabs"
@@ -244,12 +335,30 @@ export function SettingsSpace({
         </TabList>
 
         <TabPanel id="models" className="settings-tabpanel">
-          <ProviderProfilesPanel
-            transport={transport}
-            {...(providerWizardRequest !== undefined
-              ? { openWizardRequest: providerWizardRequest }
-              : {})}
-          />
+          {enterpriseCapacityRoute ? (
+            <div className="space-stack" data-testid="enterprise-capacity-route-view">
+              <div className="space-actions">
+                <Button
+                  className="control-button"
+                  data-testid="enterprise-capacity-back-models"
+                  onPress={() => {
+                    setCategory({ id: "models", nonce: target?.nonce ?? null });
+                    syncSettingsRoute("models");
+                  }}
+                >
+                  Revenir aux modèles entreprise
+                </Button>
+              </div>
+              <BudgetSettings transport={transport} projectId={activeProject} />
+            </div>
+          ) : (
+            <ProviderProfilesPanel
+              transport={transport}
+              {...(providerWizardRequest !== undefined
+                ? { openWizardRequest: providerWizardRequest }
+                : {})}
+            />
+          )}
         </TabPanel>
 
         <TabPanel id="security" className="settings-tabpanel">
@@ -265,6 +374,9 @@ export function SettingsSpace({
                   const section = securitySections.find((item) => item.id === id);
                   if (section) {
                     setSecurity(section.id);
+                    if (section.id === "connectors") {
+                      setConnectorsMounted(true);
+                    }
                     syncSettingsRoute(
                       section.id === "guard_isolation"
                         ? "security/guard"
@@ -275,17 +387,52 @@ export function SettingsSpace({
               />
               {security === "guard_isolation" ? <GuardSettings transport={transport} /> : null}
               {security === "secrets" ? <NativeSecretsSettings transport={transport} /> : null}
-              {security === "connectors" ? (
-                <SpaceErrorBoundary
-                  spaceLabel="les connecteurs"
-                  resetKey={`${selectedCategory}/${security}`}
+              {connectorsMounted || security === "connectors" ? (
+                <div
+                  hidden={security !== "connectors"}
+                  data-testid="settings-connectors-host"
+                  onInput={(event) => {
+                    const targetEl = event.target;
+                    if (
+                      targetEl instanceof HTMLInputElement &&
+                      targetEl.type !== "checkbox" &&
+                      targetEl.type !== "radio"
+                    ) {
+                      const nextValue = targetEl.value;
+                      setConnectorsDraft(nextValue);
+                      writeConnectorsDraft(nextValue);
+                    }
+                  }}
                 >
-                  <Suspense
-                    fallback={<Skeleton variant="space" label="Chargement des connecteurs…" />}
-                  >
-                    <ConnectorsSpace transport={transport} />
-                  </Suspense>
-                </SpaceErrorBoundary>
+                  {connectorsDraft.trim().length > 0 ? (
+                    <div
+                      className="space-receipt-card space-mb-2"
+                      role="status"
+                      data-testid="settings-connectors-draft-banner"
+                    >
+                      <span>
+                        Brouillon conservé pour la session Connecteurs :{" "}
+                        <strong className="mono">{connectorsDraft}</strong>
+                      </span>
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setConnectorsDraft("");
+                          writeConnectorsDraft("");
+                        }}
+                      >
+                        Effacer le brouillon
+                      </Button>
+                    </div>
+                  ) : null}
+                  <SpaceErrorBoundary spaceLabel="les connecteurs" resetKey="settings/connectors">
+                    <Suspense
+                      fallback={<Skeleton variant="space" label="Chargement des connecteurs…" />}
+                    >
+                      <ConnectorsSpace transport={transport} />
+                    </Suspense>
+                  </SpaceErrorBoundary>
+                </div>
               ) : null}
             </>
           )}
@@ -302,7 +449,6 @@ export function SettingsSpace({
             <DisplaySettings />
           ) : (
             <>
-              <RemoteAccessWizard />
               <SpaceSubNav
                 label="Réglages du système"
                 items={systemSections}
@@ -318,7 +464,11 @@ export function SettingsSpace({
                 }}
               />
               {system === "backups" ? (
-                <BackupsPanel transport={transport} onMutation={onMutation} />
+                <BackupsPanel
+                  transport={transport}
+                  daemonReady={effectiveDaemonReady}
+                  onMutation={onMutation}
+                />
               ) : null}
               {system === "accessibility" ? <DisplaySettings /> : null}
               {system === "maintenance" ? (
@@ -328,6 +478,52 @@ export function SettingsSpace({
                   onMutation={onMutation}
                 />
               ) : null}
+              <details
+                className="ovpt-disclosure local-disclosure space-mt-3"
+                data-testid="remote-access-disclosure"
+              >
+                <summary>
+                  {isDemoMode
+                    ? "Mode démonstration (données synthétiques)"
+                    : "Accès distant et appairage"}
+                </summary>
+                {isDemoMode ? (
+                  <section
+                    className="panel-card space-panel space-mt-2"
+                    aria-label="Mode démonstration"
+                    data-testid="demo-runtime-mode-card"
+                  >
+                    <div className="panel-header">
+                      <div>
+                        <h3 className="panel-title">Démonstration avec données synthétiques</h3>
+                        <p className="space-subtitle">
+                          Aperçu local simulé sans connexion à un service réel ni session de bureau
+                          active.
+                        </p>
+                      </div>
+                      <span className="badge badge-attention">Mode simulé</span>
+                    </div>
+                    <dl className="space-kv-list">
+                      <div>
+                        <dt>Environnement</dt>
+                        <dd>Démonstration avec données synthétiques (aucun service local relié)</dd>
+                      </div>
+                      <div>
+                        <dt>Session</dt>
+                        <dd>Session de démonstration simulée</dd>
+                      </div>
+                      <div>
+                        <dt>Flux temps réel</dt>
+                        <dd>Simulé (non connecté au service local)</dd>
+                      </div>
+                    </dl>
+                  </section>
+                ) : (
+                  <div className="space-mt-2">
+                    <RemoteAccessWizard />
+                  </div>
+                )}
+              </details>
             </>
           )}
         </TabPanel>

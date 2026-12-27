@@ -81,6 +81,18 @@ function decodePolicyVersion(value: unknown): string | null {
   return policy ? readOptionalString(policy, "policy_version") : null;
 }
 
+function decodeRunMissionId(value: unknown): string | null {
+  const rec = asOptionalRecord(value);
+  return rec ? readOptionalString(rec, "mission_id") : null;
+}
+
+// AUI-3420 : valider longueur et alphabet hexadécimal selon GitObjectId (40 pour SHA-1, 64 pour SHA-256).
+export function isValidGitObjectIdHex(raw: string, format: GitObjectId["format"]): boolean {
+  const trimmed = raw.trim();
+  const expectedLength = format === "sha256" ? 64 : 40;
+  return trimmed.length === expectedLength && /^[0-9a-f]+$/i.test(trimmed);
+}
+
 export function WorkspaceIntegration({
   transport,
   activeProject,
@@ -140,8 +152,10 @@ export function WorkspaceIntegration({
   const observedPolicy = policyRead.state === "ready" ? policyRead.data : policyRead.previousData;
 
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [manualRunMode, setManualRunMode] = useState(false);
   const [advancedRunId, setAdvancedRunId] = useState("");
   const [advancedMissionId, setAdvancedMissionId] = useState<string | null>(null);
+  const [manualMissionId, setManualMissionId] = useState("");
   const [manualPolicy, setManualPolicy] = useState("");
   const [targetEntry, setTargetEntry] = useState<string | null>(null);
   const [manualTarget, setManualTarget] = useState<{ ref: string; hex: string } | null>(null);
@@ -187,13 +201,49 @@ export function WorkspaceIntegration({
   ];
   const targetWorktree = worktrees.find((item) => item.branchRef === targetRef);
   const targetOid = targetWorktree?.headOid;
+  const expectedOidFormat: GitObjectId["format"] =
+    targetOid?.format ?? source.headOid?.format ?? "sha1";
+  const expectedOidLength = expectedOidFormat === "sha256" ? 64 : 40;
   const hex = manualTarget?.ref === targetRef ? manualTarget.hex : (targetOid?.hex ?? "");
+  const trimmedHex = hex.trim();
+  const hexValid = isValidGitObjectIdHex(trimmedHex, expectedOidFormat);
+  const hexInvalid = trimmedHex.length > 0 && !hexValid;
 
-  const selectedRun =
-    runs.find((run) => run.id === selectedRunId) ??
-    (!advancedRunId && selectedRunId === null && runs.length === 1 ? runs[0] : undefined);
+  const selectedRun = manualRunMode
+    ? undefined
+    : (runs.find((run) => run.id === selectedRunId) ??
+      (!advancedRunId && selectedRunId === null && runs.length === 1 ? runs[0] : undefined));
   const runId = selectedRun?.id ?? advancedRunId.trim();
-  const missionId = selectedRun?.missionId ?? advancedMissionId ?? missions[0]?.id ?? null;
+  // AUI-3421 : lorsque l’exécution est saisie manuellement, relire GetRun pour en retrouver la mission.
+  const manualRunRequest = useMemo<GuiQueryInput | null>(
+    () =>
+      !selectedRun && isValidUuid(runId)
+        ? { project_id: activeProject, payload: { run_id: runId } }
+        : null,
+    [activeProject, runId, selectedRun],
+  );
+  const manualRunRead = useIpcRead(
+    transport,
+    "GetRun",
+    manualRunRequest,
+    decodeRunMissionId,
+    effectiveAttempt,
+  );
+  const resolvedRunMissionId =
+    manualRunRequest && manualRunRead.state === "ready" ? manualRunRead.data : null;
+  const trimmedManualMissionId = manualMissionId.trim();
+  const missionId =
+    selectedRun?.missionId ??
+    resolvedRunMissionId ??
+    advancedMissionId ??
+    missions[0]?.id ??
+    (isValidUuid(trimmedManualMissionId) ? trimmedManualMissionId : null);
+  const manualMissionInvalid =
+    !selectedRun &&
+    !resolvedRunMissionId &&
+    missions.length === 0 &&
+    trimmedManualMissionId.length > 0 &&
+    !isValidUuid(trimmedManualMissionId);
   const policyVersion = observedPolicy ?? manualPolicy.trim();
   const busy = command.state.kind === "submitting";
   // AUI-0826 : bloquer toute nouvelle préparation ou publication tant qu'une issue reste incertaine/réessayable.
@@ -206,7 +256,7 @@ export function WorkspaceIntegration({
     !commandBlocked &&
     targetRef &&
     source.headOid &&
-    hex.trim() &&
+    hexValid &&
     missionId &&
     isValidUuid(runId) &&
     policyVersion &&
@@ -215,7 +265,7 @@ export function WorkspaceIntegration({
   const selection = JSON.stringify([
     source.headOid?.hex,
     targetRef,
-    hex.trim(),
+    trimmedHex,
     missionId,
     runId,
     strategy,
@@ -231,7 +281,13 @@ export function WorkspaceIntegration({
   if (command.state.kind === "stale_lineage")
     missingRequirements.push("actualisation de la session du service requise");
   if (!targetRef) missingRequirements.push("branche cible");
-  if (!hex.trim()) missingRequirements.push("empreinte du commit cible");
+  if (!trimmedHex) {
+    missingRequirements.push("empreinte du commit cible");
+  } else if (!hexValid) {
+    missingRequirements.push(
+      `empreinte ${expectedOidFormat.toUpperCase()} valide (${String(expectedOidLength)} caractères hexadécimaux)`,
+    );
+  }
   if (!isValidUuid(runId)) missingRequirements.push("exécution active (UUID)");
   if (!missionId) missingRequirements.push("mission associée");
   if (!policyVersion) missingRequirements.push("version de politique");
@@ -302,22 +358,47 @@ export function WorkspaceIntegration({
         </div>
       ) : null}
       <div className="catalog-fields">
-        <SmartField
-          label="Exécution du workflow"
-          options={runOptions}
-          value={selectedRun?.id ?? ""}
-          onValueChange={(id) => {
-            setSelectedRunId(id);
-            if (id) setAdvancedRunId("");
-          }}
-          clearable
-          loading={runsRead.state === "loading"}
-          emptyMessage={
-            runsError
-              ? "Lecture des exécutions en échec : réessayez ci-dessus."
-              : "Aucune exécution opérationnelle en cours observée pour ce projet."
-          }
-        />
+        {!manualRunMode ? (
+          <SmartField
+            label="Exécution du workflow"
+            options={runOptions}
+            value={selectedRun?.id ?? ""}
+            onValueChange={(id) => {
+              setSelectedRunId(id);
+              if (id) setAdvancedRunId("");
+            }}
+            clearable
+            loading={runsRead.state === "loading"}
+            emptyMessage={
+              runsError
+                ? "Lecture des exécutions en échec : réessayez ci-dessus."
+                : "Aucune exécution opérationnelle en cours observée pour ce projet."
+            }
+          />
+        ) : null}
+        {/* AUI-3418 : bascule explicite entre sélection dans la liste et saisie manuelle, indépendante de targetOid. */}
+        {runs.length > 0 ? (
+          <div className="space-actions">
+            <Button
+              className="control-button"
+              onPress={() => {
+                setManualRunMode((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setSelectedRunId("");
+                  } else {
+                    setAdvancedRunId("");
+                  }
+                  return next;
+                });
+              }}
+            >
+              {manualRunMode
+                ? "Choisir dans la liste des exécutions"
+                : "Saisir une exécution hors liste"}
+            </Button>
+          </div>
+        ) : null}
         <SmartField
           label="Branche cible"
           placeholder="Choisir ou saisir une branche"
@@ -337,15 +418,22 @@ export function WorkspaceIntegration({
             <span>OID cible attendu</span>
             <input
               className="control-input mono"
-              placeholder="Empreinte SHA du commit cible"
+              placeholder={`Empreinte ${expectedOidFormat.toUpperCase()} (${String(expectedOidLength)} caractères hexadécimaux)`}
+              aria-invalid={hexInvalid || undefined}
               value={hex}
               onChange={(event) => {
                 setManualTarget({ ref: targetRef, hex: event.currentTarget.value });
               }}
             />
+            {hexInvalid ? (
+              <span className="space-error-box" role="alert" data-testid="integration-oid-error">
+                Empreinte {expectedOidFormat.toUpperCase()} invalide : {String(expectedOidLength)}{" "}
+                caractères hexadécimaux (0-9, a-f) attendus.
+              </span>
+            ) : null}
           </label>
         ) : null}
-        {!selectedRun && runs.length === 0 ? (
+        {manualRunMode || (!selectedRun && runs.length === 0) ? (
           <label className="space-field">
             <span>Identifiant de l’exécution (UUID)</span>
             <input
@@ -358,7 +446,18 @@ export function WorkspaceIntegration({
             />
           </label>
         ) : null}
-        {!selectedRun && missions.length > 1 ? (
+        {!selectedRun && manualRunRequest && manualRunRead.state === "loading" ? (
+          <p className="catalog-caption" role="status">
+            Recherche de la mission associée à cette exécution…
+          </p>
+        ) : null}
+        {!selectedRun && resolvedRunMissionId ? (
+          <p className="catalog-caption" data-testid="integration-resolved-mission">
+            Mission résolue depuis l’exécution :{" "}
+            <code className="mono">{resolvedRunMissionId}</code>
+          </p>
+        ) : null}
+        {!selectedRun && !resolvedRunMissionId && missions.length > 1 ? (
           <SmartField
             label="Mission de l’exécution"
             options={missions.map((mission) => ({ value: mission.id, label: mission.title }))}
@@ -367,6 +466,33 @@ export function WorkspaceIntegration({
               setAdvancedMissionId(value || null);
             }}
           />
+        ) : null}
+        {/* AUI-3421 : lorsque aucune mission n’est chargée et que GetRun n’en a pas résolu, proposer un champ explicite. */}
+        {!selectedRun && !resolvedRunMissionId && missions.length === 0 ? (
+          <div className="space-stack">
+            <label className="space-field">
+              <span>Identifiant de la mission associée (UUID)</span>
+              <input
+                className="control-input mono"
+                placeholder="00000000-0000-4000-8000-000000000000"
+                aria-invalid={manualMissionInvalid || undefined}
+                value={manualMissionId}
+                onChange={(event) => {
+                  setManualMissionId(event.currentTarget.value);
+                }}
+              />
+            </label>
+            {manualMissionInvalid ? (
+              <p className="space-error-box" role="alert">
+                Identifiant de mission invalide : renseignez un UUID valide.
+              </p>
+            ) : (
+              <p className="catalog-caption">
+                Aucune mission disponible dans ce projet : saisissez l’UUID de la mission ou
+                actualisez la liste après en avoir créé une.
+              </p>
+            )}
+          </div>
         ) : null}
         {!observedPolicy && policyRead.state !== "loading" ? (
           <label className="space-field">
@@ -387,33 +513,27 @@ export function WorkspaceIntegration({
           La branche cible est ouverte dans une autre copie de travail.
         </p>
       ) : null}
-      {targetOid || selectedRun ? (
+      {/* AUI-3418 : ne rendre le volet technique que lorsqu’au moins un champ y est effectivement affiché. */}
+      {targetOid ? (
         <CatalogDetails title="Détails techniques de l’intégration">
           <div className="catalog-fields">
-            {targetOid ? (
-              <label className="space-field">
-                <span>OID cible attendu</span>
-                <input
-                  className="control-input mono"
-                  value={hex}
-                  onChange={(event) => {
-                    setManualTarget({ ref: targetRef, hex: event.currentTarget.value });
-                  }}
-                />
-              </label>
-            ) : null}
-            {!selectedRun && runs.length > 0 ? (
-              <label className="space-field">
-                <span>Identifiant de l’exécution (UUID)</span>
-                <input
-                  className="control-input mono"
-                  value={advancedRunId}
-                  onChange={(event) => {
-                    setAdvancedRunId(event.currentTarget.value);
-                  }}
-                />
-              </label>
-            ) : null}
+            <label className="space-field">
+              <span>OID cible attendu</span>
+              <input
+                className="control-input mono"
+                aria-invalid={hexInvalid || undefined}
+                value={hex}
+                onChange={(event) => {
+                  setManualTarget({ ref: targetRef, hex: event.currentTarget.value });
+                }}
+              />
+              {hexInvalid ? (
+                <span className="space-error-box" role="alert" data-testid="integration-oid-error">
+                  Empreinte {expectedOidFormat.toUpperCase()} invalide : {String(expectedOidLength)}{" "}
+                  caractères hexadécimaux (0-9, a-f) attendus.
+                </span>
+              ) : null}
+            </label>
           </div>
         </CatalogDetails>
       ) : null}
@@ -432,8 +552,8 @@ export function WorkspaceIntegration({
                 source_oid: source.headOid,
                 target_ref: targetRef,
                 expected_target_oid: {
-                  format: targetOid?.format ?? source.headOid.format,
-                  hex: hex.trim(),
+                  format: expectedOidFormat,
+                  hex: trimmedHex,
                 },
                 strategy,
                 workflow_run_id: runId,

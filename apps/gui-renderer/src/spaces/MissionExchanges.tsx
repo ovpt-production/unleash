@@ -99,23 +99,16 @@ function decodeSingleConversationMeta(value: unknown): Conversation | null {
   return meta ? decodeConversationSummaryRecord(meta) : null;
 }
 
-// AUI-3099 : n’attribue le nom de la session courante qu’en cas de correspondance vérifiée
-// avec l’identifiant acteur du lecteur ; distingue chaque auteur local uid:<n>.
+// AUI-3099 / AUI-4557 : n’attribue le nom de la session courante qu’en cas de correspondance vérifiée
+// avec l’identifiant acteur du lecteur ; distingue chaque auteur local uid:<n> et attribue aux auteurs UUID
+// un repère stable indépendant de la page de messages chargée.
 function decodeConversation(
   value: unknown,
   sessionUserLabel: string | null,
   currentActorId: string | null,
 ) {
   const overview = asRecord(value);
-  const uuidParticipantOrder = new Map<string, number>();
   const rawRecords = decodeRecordList(overview, ["messages"]);
-  for (const record of rawRecords) {
-    const authorRef = readOptionalString(record, "author")?.trim() || null;
-    if (authorRef && isValidUuid(authorRef) && !uuidParticipantOrder.has(authorRef)) {
-      uuidParticipantOrder.set(authorRef, uuidParticipantOrder.size + 1);
-    }
-  }
-  const multipleUuidAuthors = uuidParticipantOrder.size > 1;
   return {
     items: rawRecords.flatMap((record) => {
       const id = readOptionalString(record, "message_id");
@@ -129,9 +122,7 @@ function decodeConversation(
       } else if (!authorRef) {
         author = "Participant";
       } else if (isValidUuid(authorRef)) {
-        author = multipleUuidAuthors
-          ? `Participant #${String(uuidParticipantOrder.get(authorRef) ?? 1)}`
-          : "Participant";
+        author = `Participant ${authorRef.slice(0, 8)}`;
       } else {
         author = authorRef;
       }
@@ -180,16 +171,18 @@ function decodeReferencesPage(value: unknown): ReferencesPage {
   };
 }
 
-function pushUrlParamState(key: string, value: string | null): void {
+function pushUrlParamsState(updates: Readonly<Record<string, string | null>>): void {
   if (typeof window === "undefined") {
     return;
   }
   try {
     const params = new URLSearchParams(window.location.search);
-    if (value) {
-      params.set(key, value);
-    } else {
-      params.delete(key);
+    for (const [key, value] of Object.entries(updates)) {
+      if (value) {
+        params.set(key, value);
+      } else {
+        params.delete(key);
+      }
     }
     const search = params.toString();
     window.history.pushState(
@@ -321,7 +314,7 @@ function MissionMessageList({
             onPress={() => {
               const nextPages = pages.slice(0, -1);
               setPages(nextPages);
-              pushUrlParamState("msgCursor", nextPages.at(-1) ?? null);
+              pushUrlParamsState({ msgCursor: nextPages.at(-1) ?? null });
             }}
           >
             Page précédente
@@ -335,7 +328,7 @@ function MissionMessageList({
               }
               const nextPages = [...pages, nextCursor];
               setPages(nextPages);
-              pushUrlParamState("msgCursor", nextCursor);
+              pushUrlParamsState({ msgCursor: nextCursor });
             }}
           >
             Page suivante
@@ -385,6 +378,7 @@ export function MissionExchanges({
 
   const [showReferences, setShowReferences] = useState(false);
   const [referencesAttempt, setReferencesAttempt] = useState(0);
+  const [directConvRetry, setDirectConvRetry] = useState(0);
   const [extraReferences, setExtraReferences] = useState<{
     readonly scopeKey: string;
     readonly items: readonly ReferenceOption[];
@@ -400,7 +394,9 @@ export function MissionExchanges({
     readonly error: boolean;
   } | null>(null);
 
-  const [drafts, setDrafts] = useState<Record<string, { body: string; citation: string }>>({});
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, { body: string; citation: string }>>(
+    () => new Map(),
+  );
   const [submitted, setSubmitted] = useState<{
     id: string;
     missionId: string | null;
@@ -533,7 +529,7 @@ export function MissionExchanges({
     "GetConversation",
     directConvRequest,
     decodeSingleConversationMeta,
-    attempt,
+    attempt + directConvRetry,
   );
   const directMatchedConversation =
     needsDirectLookup &&
@@ -553,8 +549,19 @@ export function MissionExchanges({
     return baseConversations;
   }, [baseConversations, directMatchedConversation]);
 
+  // AUI-4556 : distinguer erreur de lecture directe, fil hors mission et absence confirmée.
+  const directLookupError = needsDirectLookup && directConvRead.state === "error";
+  const directWrongMission = Boolean(
+    needsDirectLookup &&
+    directConvRead.state === "ready" &&
+    directConvRead.data &&
+    missionId &&
+    directConvRead.data.missionId !== missionId,
+  );
   const missingRequestedConversation =
-    needsDirectLookup && directConvRead.state !== "loading" && directMatchedConversation === null;
+    needsDirectLookup && directConvRead.state === "ready" && !directConvRead.data;
+  const hasDirectConversationIssue =
+    directLookupError || directWrongMission || missingRequestedConversation;
 
   const active = newConversation
     ? null
@@ -568,7 +575,7 @@ export function MissionExchanges({
 
   const isArchived = active?.state === "archived";
   const draftKey = active?.id ?? `new-${mission?.id ?? projectId ?? "none"}`;
-  const draft = drafts[draftKey] ?? { body: "", citation: "" };
+  const draft = drafts.get(draftKey) ?? { body: "", citation: "" };
   const draftBody = draft.body.trim();
   // AUI-1042 / AUI-1043 : masque le compositeur si lecteur ou fil archivé.
   const scopeReady = Boolean(
@@ -710,12 +717,16 @@ export function MissionExchanges({
       return;
     if (state.receipt.state === "completed" || state.receipt.state === "accepted") {
       setDrafts((previous) => {
-        const saved = previous[submitted.draftKey];
-        return saved?.body === submitted.body && saved.citation === submitted.citation
-          ? { ...previous, [submitted.draftKey]: { body: "", citation: "" } }
-          : previous;
+        const saved = previous.get(submitted.draftKey);
+        if (saved?.body === submitted.body && saved.citation === submitted.citation) {
+          const next = new Map(previous);
+          next.set(submitted.draftKey, { body: "", citation: "" });
+          return next;
+        }
+        return previous;
       });
       if (submitted.opensConversation && submitted.missionId === missionId) {
+        pushUrlParamsState({ conversation: submitted.id, msgCursor: null });
         setSelection({ missionId, conversationId: submitted.id });
       }
     }
@@ -747,6 +758,7 @@ export function MissionExchanges({
             className="control-button"
             isDisabled={!projectId || !mission}
             onPress={() => {
+              pushUrlParamsState({ conversation: null, msgCursor: null });
               setSelection(newConversation ? null : { missionId, conversationId: null });
             }}
           >
@@ -759,7 +771,7 @@ export function MissionExchanges({
       {daemonReady ? (
         <QueryStateView
           reading={reads}
-          emptyCheck={() => conversations.length === 0 && !missingRequestedConversation}
+          emptyCheck={() => conversations.length === 0 && !hasDirectConversationIssue}
           emptyLabel={
             newConversation
               ? "Le premier message ouvre le fil."
@@ -773,7 +785,57 @@ export function MissionExchanges({
           {() =>
             newConversation ? null : (
               <div className="space-stack">
-                {missingRequestedConversation ? (
+                {directLookupError ? (
+                  <div
+                    className="space-error-box"
+                    role="alert"
+                    data-testid="direct-conversation-error"
+                  >
+                    <span>
+                      Impossible de relire le fil demandé (
+                      <code className="mono">{requestedConversationId}</code>) pour le moment.
+                    </span>
+                    <div className="space-actions">
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setDirectConvRetry((n) => n + 1);
+                        }}
+                      >
+                        Réessayer la lecture
+                      </Button>
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          pushUrlParamsState({ conversation: null, msgCursor: null });
+                          setSelection(null);
+                        }}
+                      >
+                        Ouvrir un autre fil
+                      </Button>
+                    </div>
+                  </div>
+                ) : directWrongMission ? (
+                  <div
+                    className="space-warning-box"
+                    role="alert"
+                    data-testid="direct-conversation-wrong-mission"
+                  >
+                    <span>
+                      Le fil demandé (<code className="mono">{requestedConversationId}</code>)
+                      appartient à une autre mission.
+                    </span>
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        pushUrlParamsState({ conversation: null, msgCursor: null });
+                        setSelection(null);
+                      }}
+                    >
+                      Ouvrir un autre fil
+                    </Button>
+                  </div>
+                ) : missingRequestedConversation ? (
                   <div className="space-error-box" role="alert">
                     <span>
                       Le fil demandé (<code className="mono">{requestedConversationId}</code>) est
@@ -782,8 +844,8 @@ export function MissionExchanges({
                     <Button
                       className="control-button"
                       onPress={() => {
+                        pushUrlParamsState({ conversation: null, msgCursor: null });
                         setSelection(null);
-                        pushUrlParamState("conversation", null);
                       }}
                     >
                       Ouvrir un autre fil
@@ -816,8 +878,9 @@ export function MissionExchanges({
                       };
                     })}
                     onValueChange={(id) => {
+                      // AUI-4555 : effacer le curseur de messages dans la même mise à jour URL lors d’un changement de fil.
+                      pushUrlParamsState({ conversation: id || null, msgCursor: null });
                       setSelection(id ? { missionId, conversationId: id } : null);
-                      pushUrlParamState("conversation", id || null);
                     }}
                   />
                 ) : null}
@@ -868,6 +931,7 @@ export function MissionExchanges({
             <Button
               className="control-button"
               onPress={() => {
+                pushUrlParamsState({ conversation: null, msgCursor: null });
                 setSelection({ missionId, conversationId: null });
               }}
             >
@@ -898,7 +962,11 @@ export function MissionExchanges({
               value={draft.body}
               onChange={(event) => {
                 const body = event.currentTarget.value;
-                setDrafts((previous) => ({ ...previous, [draftKey]: { ...draft, body } }));
+                setDrafts((previous) => {
+                  const next = new Map(previous);
+                  next.set(draftKey, { ...draft, body });
+                  return next;
+                });
               }}
             />
           </label>
@@ -944,7 +1012,11 @@ export function MissionExchanges({
               allowCustomValue
               options={referenceOptions}
               onValueChange={(citation) => {
-                setDrafts((previous) => ({ ...previous, [draftKey]: { ...draft, citation } }));
+                setDrafts((previous) => {
+                  const next = new Map(previous);
+                  next.set(draftKey, { ...draft, citation });
+                  return next;
+                });
               }}
             />
             {referencesNextCursor ? (

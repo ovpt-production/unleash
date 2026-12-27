@@ -958,7 +958,7 @@ describe("M309 shard-07 — P2/P3 Missions, Dépendances, Échanges et Vue d’e
     await user.click(screen.getByRole("button", { name: /Charger plus d’objectifs/i }));
     expect(await screen.findByText("Objectif page 2")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Modifier le nom ou le mandat" }));
+    await user.click(screen.getByRole("button", { name: "Modifier le projet ou l’objectif" }));
     // AUI-0802 : poids décimal ou vide bloque Enregistrer projet
     const weightInput = screen.getByLabelText("Poids (1..10)");
     await user.clear(weightInput);
@@ -978,11 +978,11 @@ describe("M309 shard-07 — P2/P3 Missions, Dépendances, Échanges et Vue d’e
     expect(conflict).toHaveTextContent(/poids\s*:\s*3/i);
 
     // AUI-3064 : effacer definition_ref non vide bloque Enregistrer l’objectif
-    fireEvent.click(screen.getByText("Référence technique du mandat"));
-    const defInput = screen.getByLabelText("Référence définition / mandat");
+    fireEvent.click(screen.getByText("Référence technique de l’objectif"));
+    const defInput = screen.getByLabelText("Référence de définition de l’objectif");
     await user.clear(defInput);
     expect(screen.getByRole("button", { name: "Enregistrer l’objectif" })).toBeDisabled();
-    expect(screen.getByText(/référence du mandat ne peut pas être vide/i)).toBeVisible();
+    expect(screen.getByText(/référence de l’objectif ne peut pas être vide/i)).toBeVisible();
 
     // AUI-0804 : modifier la politique sur GOAL_1, basculer sur GOAL_2 et revenir à GOAL_1 conserve le brouillon
     await user.type(defInput, "goal:one-updated");
@@ -998,7 +998,9 @@ describe("M309 shard-07 — P2/P3 Missions, Dépendances, Échanges et Vue d’e
     await user.type(goalCombo, "Objectif page 1");
     await user.click(await screen.findByRole("option", { name: "Objectif page 1" }));
     expect(screen.getByLabelText("Politique de clôture")).toHaveValue("owner_agent");
-    expect(screen.getByLabelText("Référence définition / mandat")).toHaveValue("goal:one-updated");
+    expect(screen.getByLabelText("Référence de définition de l’objectif")).toHaveValue(
+      "goal:one-updated",
+    );
   });
 
   it("AUI-0805 / AUI-0806 / AUI-0807 / AUI-0808 / AUI-3065 : signaux Vue d’ensemble complets", async () => {

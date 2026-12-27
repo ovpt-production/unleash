@@ -415,6 +415,40 @@ export function ReportComparison({
             )}
           </QueryStateView>
         ) : null}
+        {request && comparison.state !== "ready" && (cursor || cursorHistory.length > 0) ? (
+          <div
+            className="space-actions space-mt-2"
+            data-testid="comparison-error-pagination"
+            role="navigation"
+            aria-label="Retour aux pages précédentes de la comparaison"
+          >
+            {cursor ? (
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setSelection({ rightId, cursor: null, cursorHistory: [] });
+                }}
+              >
+                Première page
+              </Button>
+            ) : null}
+            {cursorHistory.length > 0 ? (
+              <Button
+                className="control-button"
+                onPress={() => {
+                  const previousCursor = cursorHistory.at(-1) ?? null;
+                  setSelection({
+                    rightId,
+                    cursor: previousCursor,
+                    cursorHistory: cursorHistory.slice(0, -1),
+                  });
+                }}
+              >
+                Page précédente
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </details>
   );

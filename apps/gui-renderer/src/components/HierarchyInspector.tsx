@@ -20,6 +20,7 @@ import {
 import { isOrchestrationCommandLocked } from "../spaces/useOrchestrationCommand";
 import { AgentReassignmentForm } from "./AgentReassignmentForm";
 import { AgentGovernanceActions } from "./AgentGovernanceActions";
+import { formatAgentRoleLabel, formatCardBlockedReason } from "./HierarchyDiagram";
 import {
   LEVEL_ROLE,
   decodeInvocations,
@@ -63,6 +64,11 @@ type InvocationPage = {
 };
 
 const TERMINAL_MISSION_STATES = new Set(["succeeded", "failed", "cancelled"]);
+const TERMINAL_INVOCATION_STATES = new Set(["completed", "failed", "cancelled"]);
+
+function isInterruptibleInvocationState(state: string): boolean {
+  return !TERMINAL_INVOCATION_STATES.has(state.toLowerCase());
+}
 
 function missionAvailableOperations(
   state: string | undefined,
@@ -140,6 +146,7 @@ export function HierarchyInspector({
   command,
   freshAgents,
   readOnly = false,
+  focusOnOpen = false,
   feedback,
   onClose,
   onRefresh,
@@ -161,6 +168,7 @@ export function HierarchyInspector({
   command: ReturnType<typeof useSpaceCommand>;
   freshAgents: boolean;
   readOnly?: boolean;
+  focusOnOpen?: boolean;
   feedback: ReactNode;
   onClose: () => void;
   onRefresh: () => void;
@@ -175,9 +183,11 @@ export function HierarchyInspector({
   const closeRef = useRef<HTMLButtonElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
   const [pendingInterrupt, setPendingInterrupt] = useState<InvocationRow | null>(null);
+  // AUI-3115 : ne déplacer le focus sur « Fermer le détail » que sur demande explicite d’inspection.
   useEffect(() => {
+    if (!focusOnOpen) return;
     closeRef.current?.focus();
-  }, [agent?.node.id, event?.envelope.event_id, parent?.node.id]);
+  }, [focusOnOpen, agent?.node.id, event?.envelope.event_id, parent?.node.id]);
   useEffect(() => {
     const inspector = inspectorRef.current;
     if (!inspector) return;
@@ -196,6 +206,8 @@ export function HierarchyInspector({
   const agentId = agent?.node.id ?? null;
   const projectId = agent?.projectId ?? null;
   const scopeKey = `${agentId ?? "none"}:${projectId ?? "global"}:${String(attempt)}`;
+  const currentScopeKeyRef = useRef(scopeKey);
+  currentScopeKeyRef.current = scopeKey;
   const [extraInvocations, setExtraInvocations] = useState<{
     key: string;
     items: InvocationRow[];
@@ -265,10 +277,11 @@ export function HierarchyInspector({
   const loadMoreInvocations = useCallback(() => {
     if (!agentId || !invocationsNextCursor || activeExtraInv?.loading) return;
     const cursorToFetch = invocationsNextCursor;
+    const requestScopeKey = scopeKey;
     setExtraInvocations((prev) => ({
-      key: scopeKey,
-      items: prev.key === scopeKey ? prev.items : [],
-      nextCursor: prev.key === scopeKey ? prev.nextCursor : cursorToFetch,
+      key: requestScopeKey,
+      items: prev.key === requestScopeKey ? prev.items : [],
+      nextCursor: prev.key === requestScopeKey ? prev.nextCursor : cursorToFetch,
       loading: true,
       error: null,
     }));
@@ -279,23 +292,31 @@ export function HierarchyInspector({
       })
       .then(
         ({ result }) => {
+          if (currentScopeKeyRef.current !== requestScopeKey) return;
           const decoded = decodeInvocationsPage(result);
-          setExtraInvocations((prev) => ({
-            key: scopeKey,
-            items: [...(prev.key === scopeKey ? prev.items : []), ...decoded.items],
-            nextCursor: decoded.nextCursor,
-            loading: false,
-            error: null,
-          }));
+          setExtraInvocations((prev) => {
+            if (currentScopeKeyRef.current !== requestScopeKey) return prev;
+            return {
+              key: requestScopeKey,
+              items: [...(prev.key === requestScopeKey ? prev.items : []), ...decoded.items],
+              nextCursor: decoded.nextCursor,
+              loading: false,
+              error: null,
+            };
+          });
         },
         () => {
-          setExtraInvocations((prev) => ({
-            key: scopeKey,
-            items: prev.key === scopeKey ? prev.items : [],
-            nextCursor: cursorToFetch,
-            loading: false,
-            error: "Impossible de charger les exécutions suivantes.",
-          }));
+          if (currentScopeKeyRef.current !== requestScopeKey) return;
+          setExtraInvocations((prev) => {
+            if (currentScopeKeyRef.current !== requestScopeKey) return prev;
+            return {
+              key: requestScopeKey,
+              items: prev.key === requestScopeKey ? prev.items : [],
+              nextCursor: cursorToFetch,
+              loading: false,
+              error: "Impossible de charger les exécutions suivantes.",
+            };
+          });
         },
       );
   }, [activeExtraInv?.loading, agentId, invocationsNextCursor, projectId, scopeKey, transport]);
@@ -303,10 +324,11 @@ export function HierarchyInspector({
   const loadMoreTerminals = useCallback(() => {
     if (!agentId || !projectId || !terminalsNextCursor || activeExtraTerm?.loading) return;
     const cursorToFetch = terminalsNextCursor;
+    const requestScopeKey = scopeKey;
     setExtraTerminals((prev) => ({
-      key: scopeKey,
-      items: prev.key === scopeKey ? prev.items : [],
-      nextCursor: prev.key === scopeKey ? prev.nextCursor : cursorToFetch,
+      key: requestScopeKey,
+      items: prev.key === requestScopeKey ? prev.items : [],
+      nextCursor: prev.key === requestScopeKey ? prev.nextCursor : cursorToFetch,
       loading: true,
       error: null,
     }));
@@ -317,23 +339,31 @@ export function HierarchyInspector({
       })
       .then(
         ({ result }) => {
+          if (currentScopeKeyRef.current !== requestScopeKey) return;
           const decoded = decodeTerminalsPage(result);
-          setExtraTerminals((prev) => ({
-            key: scopeKey,
-            items: [...(prev.key === scopeKey ? prev.items : []), ...decoded.items],
-            nextCursor: decoded.nextCursor,
-            loading: false,
-            error: null,
-          }));
+          setExtraTerminals((prev) => {
+            if (currentScopeKeyRef.current !== requestScopeKey) return prev;
+            return {
+              key: requestScopeKey,
+              items: [...(prev.key === requestScopeKey ? prev.items : []), ...decoded.items],
+              nextCursor: decoded.nextCursor,
+              loading: false,
+              error: null,
+            };
+          });
         },
         () => {
-          setExtraTerminals((prev) => ({
-            key: scopeKey,
-            items: prev.key === scopeKey ? prev.items : [],
-            nextCursor: cursorToFetch,
-            loading: false,
-            error: "Impossible de charger les terminaux suivants.",
-          }));
+          if (currentScopeKeyRef.current !== requestScopeKey) return;
+          setExtraTerminals((prev) => {
+            if (currentScopeKeyRef.current !== requestScopeKey) return prev;
+            return {
+              key: requestScopeKey,
+              items: prev.key === requestScopeKey ? prev.items : [],
+              nextCursor: cursorToFetch,
+              loading: false,
+              error: "Impossible de charger les terminaux suivants.",
+            };
+          });
         },
       );
   }, [activeExtraTerm?.loading, agentId, projectId, scopeKey, terminalsNextCursor, transport]);
@@ -462,11 +492,17 @@ export function HierarchyInspector({
       {agent ? (
         <dl className="space-kv-list">
           <div>
-            <dt>Rôle</dt>
+            <dt>Niveau hiérarchique</dt>
             <dd>
               {agent.node.level} · {LEVEL_ROLE[agent.node.level]}
             </dd>
           </div>
+          {agent.node.role && agent.node.role !== "non renseigné" ? (
+            <div>
+              <dt>Rôle</dt>
+              <dd>{formatAgentRoleLabel(agent.node.role)}</dd>
+            </div>
+          ) : null}
           <div>
             <dt>État d’activité</dt>
             <dd>{formatEnumLabel(agent.node.logicalState)}</dd>
@@ -500,7 +536,7 @@ export function HierarchyInspector({
           {agent.node.blockedReason ? (
             <div>
               <dt>Blocage</dt>
-              <dd>{agent.node.blockedReason}</dd>
+              <dd>{formatCardBlockedReason(agent.node.blockedReason)}</dd>
             </div>
           ) : null}
         </dl>
@@ -539,16 +575,25 @@ export function HierarchyInspector({
                         </Button>
                       ) : null}
                       {item.revision !== null && projectId ? (
-                        <Button
-                          className="control-button"
-                          isDisabled={controlsLocked}
-                          onPress={() => {
-                            if (controlsLocked || item.revision === null) return;
-                            setPendingInterrupt(item);
-                          }}
-                        >
-                          Interrompre
-                        </Button>
+                        isInterruptibleInvocationState(item.state) ? (
+                          <Button
+                            className="control-button"
+                            isDisabled={controlsLocked}
+                            onPress={() => {
+                              if (
+                                controlsLocked ||
+                                item.revision === null ||
+                                !isInterruptibleInvocationState(item.state)
+                              )
+                                return;
+                              setPendingInterrupt(item);
+                            }}
+                          >
+                            Interrompre
+                          </Button>
+                        ) : (
+                          <span className="space-muted">Interruption indisponible</span>
+                        )
                       ) : null}
                     </li>
                   ))}
@@ -597,7 +642,14 @@ export function HierarchyInspector({
             onConfirm={() => {
               const target = pendingInterrupt;
               setPendingInterrupt(null);
-              if (!target || controlsLocked || target.revision === null || !projectId) return;
+              if (
+                !target ||
+                controlsLocked ||
+                target.revision === null ||
+                !projectId ||
+                !isInterruptibleInvocationState(target.state)
+              )
+                return;
               void command.submit("RequestInterruption", {
                 projectId,
                 aggregateId: target.id,
@@ -720,6 +772,9 @@ export function HierarchyInspector({
             { label: "Session", value: sessionId ?? "Non renseignée" },
             { label: "Version du rôle publié", value: roleVersionId },
             { label: "Parent", value: agent.node.parentId },
+            ...(agent.node.blockedReason
+              ? [{ label: "Motif technique du blocage", value: agent.node.blockedReason }]
+              : []),
           ]}
         />
       ) : null}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useContext, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { NavigationTargetContext } from "../ipc/navigationTarget";
 import { Button } from "react-aria-components";
 import { DiffAndReportPanel } from "../components/DiffAndReportPanel";
@@ -21,7 +21,7 @@ import {
   decodeReportChoices,
   decodeReportSnapshot,
   reportDate,
-  reportChoiceLabel,
+  reportReference,
   reportScopeLabel,
   reportSectionLabel,
   reportStatusLabel,
@@ -58,6 +58,28 @@ import {
 const REPORT_WINDOW_SIZE = 100;
 const MAX_AUTOMATION_AUTO_HOPS = 10;
 const EXPORT_ARTIFACT_CHUNK_BYTES = 1_048_576;
+const MAX_EXPORT_ARTIFACT_CHUNKS = 64;
+
+const COMPACT_REPORT_DATE = new Intl.DateTimeFormat("fr-FR", {
+  day: "2-digit",
+  month: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+function compactReportDate(timestamp: number | null): string | null {
+  if (timestamp === null) return null;
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return null;
+  return COMPACT_REPORT_DATE.format(date);
+}
+
+function formatReportSearchLabel(report: ReportChoice, projectName: string | null): string {
+  const title = reportTitle(report.title, report.scope, report.reportId, projectName);
+  const compactDate = compactReportDate(report.capturedAt);
+  const ref = reportReference(report.reportId);
+  return compactDate ? `${compactDate} · ${title} · ${ref}` : `${title} · ${ref}`;
+}
 
 type RepairAutomationOption = {
   readonly key: string;
@@ -126,14 +148,71 @@ function decodeBase64Bytes(encoded: string): Uint8Array {
   return bytes;
 }
 
+type ExportArtifactReadResult =
+  | { readonly kind: "ok"; readonly text: string }
+  | {
+      readonly kind: "truncated";
+      readonly nextOffsetBytes: number;
+      readonly bytesRead: number;
+    }
+  | { readonly kind: "unavailable" };
+
+type ExtractedReportContentResult =
+  { readonly kind: "ok"; readonly content: string } | { readonly kind: "missing_content" };
+
+/**
+ * AUI-4518 : le service sérialise un objet JSON `report_export` dont `report_content`
+ * porte le texte Markdown ou JSON demandé. Extrait et valide ce champ tout en conservant
+ * le support si le contenu déjà extrait est renvoyé tel quel.
+ */
+function extractExportedReportContent(
+  rawText: string,
+  format: "markdown" | "json",
+): ExtractedReportContentResult {
+  const trimmed = rawText.trim();
+  if (trimmed.length === 0) {
+    return { kind: "missing_content" };
+  }
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      const envelope = asOptionalRecord(parsed);
+      if (envelope) {
+        const hasEnvelopeMarkers =
+          Object.hasOwn(envelope, "report_content") ||
+          Object.hasOwn(envelope, "export_id") ||
+          envelope.kind === "report_export" ||
+          (format === "markdown" &&
+            Object.hasOwn(envelope, "report_id") &&
+            Object.hasOwn(envelope, "format"));
+        if (hasEnvelopeMarkers) {
+          const inner = envelope.report_content;
+          if (typeof inner === "string" && inner.length > 0) {
+            return { kind: "ok", content: inner };
+          }
+          if (format === "json" && typeof inner === "object" && inner !== null) {
+            return { kind: "ok", content: JSON.stringify(inner, null, 2) };
+          }
+          return { kind: "missing_content" };
+        }
+      }
+    } catch {
+      // Pas du JSON valide : traiter comme du Markdown brut déjà extrait.
+    }
+  }
+  return { kind: "ok", content: rawText };
+}
+
 async function readExportedArtifactContent(
   transport: TransportAdapter,
   projectId: string,
   artifactRef: string,
-): Promise<string | null> {
+  initialOffsetBytes = 0,
+): Promise<ExportArtifactReadResult> {
   const chunks: Uint8Array[] = [];
-  let offsetBytes = 0;
-  for (let guard = 0; guard < 64; guard += 1) {
+  let offsetBytes = initialOffsetBytes;
+  let reachedEnd = false;
+  for (let guard = 0; guard < MAX_EXPORT_ARTIFACT_CHUNKS; guard += 1) {
     const response = await transport.executeQuery("ReadArtifact", {
       project_id: projectId,
       payload: {
@@ -143,29 +222,37 @@ async function readExportedArtifactContent(
       },
     });
     const rec = asOptionalRecord(response.result);
-    if (!rec) return null;
+    if (!rec) return { kind: "unavailable" };
     const b64 = readOptionalString(rec, "data_base64");
     if (b64 !== null) {
       chunks.push(decodeBase64Bytes(b64));
     } else if (typeof rec.text === "string") {
-      return rec.text;
+      return { kind: "ok", text: rec.text };
     } else {
-      return null;
+      return { kind: "unavailable" };
     }
     const nextOffset = readOptionalNumber(rec, "next_offset_bytes");
     if (nextOffset === null || nextOffset <= offsetBytes) {
+      reachedEnd = true;
       break;
     }
     offsetBytes = nextOffset;
   }
   const totalLen = chunks.reduce((sum, part) => sum + part.byteLength, 0);
+  if (!reachedEnd) {
+    return {
+      kind: "truncated",
+      nextOffsetBytes: offsetBytes,
+      bytesRead: totalLen,
+    };
+  }
   const merged = new Uint8Array(totalLen);
   let cursor = 0;
   for (const part of chunks) {
     merged.set(part, cursor);
     cursor += part.byteLength;
   }
-  return new TextDecoder("utf-8").decode(merged);
+  return { kind: "ok", text: new TextDecoder("utf-8").decode(merged) };
 }
 
 function buildCompleteReportMarkdown(
@@ -306,24 +393,36 @@ function ReportList({
   const smartFieldOptions = useMemo(() => {
     const query = searchText.trim().toLowerCase();
     const matched = query
-      ? reports.filter(
-          (report) =>
+      ? reports.filter((report) => {
+          const title = reportTitle(report.title, report.scope, report.reportId, projectName);
+          const dateText = reportDate(report.capturedAt) ?? "";
+          const compactDate = compactReportDate(report.capturedAt) ?? "";
+          return (
             report.reportId.toLowerCase().includes(query) ||
-            reportTitle(report.title, report.scope, report.reportId, projectName)
-              .toLowerCase()
-              .includes(query),
-        )
+            reportReference(report.reportId).toLowerCase().includes(query) ||
+            title.toLowerCase().includes(query) ||
+            dateText.toLowerCase().includes(query) ||
+            compactDate.toLowerCase().includes(query)
+          );
+        })
       : visibleReports;
     const bounded = matched.slice(0, REPORT_WINDOW_SIZE);
     if (selectedReport && !bounded.some((item) => item.reportId === selectedReport.reportId)) {
       bounded.unshift(selectedReport);
     }
-    return bounded.map((report) => ({
-      value: report.reportId,
-      label: reportChoiceLabel(report, projectName),
-      description: reportDate(report.capturedAt) ?? reportScopeLabel(report.scope),
-      keywords: [report.reportId],
-    }));
+    return bounded.map((report) => {
+      const fullDate = reportDate(report.capturedAt);
+      const compactDate = compactReportDate(report.capturedAt);
+      const ref = reportReference(report.reportId);
+      return {
+        value: report.reportId,
+        label: formatReportSearchLabel(report, projectName),
+        description: fullDate
+          ? `${fullDate} · ${ref}`
+          : `${reportScopeLabel(report.scope)} · ${ref}`,
+        keywords: [report.reportId, ref, compactDate ?? "", fullDate ?? ""],
+      };
+    });
   }, [projectName, reports, searchText, selectedReport, visibleReports]);
 
   return (
@@ -455,21 +554,59 @@ export function ReportsSpace({
   const [exportedArtifact, setExportedArtifact] = useState<ExportedReportArtifact | null>(null);
   const [exportDownloadBusy, setExportDownloadBusy] = useState(false);
   const [exportDownloadError, setExportDownloadError] = useState<string | null>(null);
+  const [exportDownloadNotice, setExportDownloadNotice] = useState<string | null>(null);
+  const [exportLocalFallbackOffer, setExportLocalFallbackOffer] = useState(false);
   const [exportRefCopied, setExportRefCopied] = useState(false);
+  const [exportRefCopyError, setExportRefCopyError] = useState<string | null>(null);
+  const [demoCreateNotice, setDemoCreateNotice] = useState<string | null>(null);
   const [selectedRepairAutomationKey, setSelectedRepairAutomationKey] = useState<string | null>(
     () => readUrlSearchParam("repairAuto"),
   );
   const [createdRepairDraft, setCreatedRepairDraft] = useState<{
     readonly draftRef: string;
     readonly targetLabel: string;
+    readonly projectId: string | null;
+    readonly reportId: string | null;
   } | null>(null);
+  const lastRepairSourceRef = useRef<{
+    readonly projectId: string | null;
+    readonly reportId: string | null;
+  }>({ projectId: null, reportId: null });
+  const reportReaderRef = useRef<HTMLDivElement | null>(null);
+  const reportListRef = useRef<HTMLElement | null>(null);
   const demoDiff = useMemo(() => (demoMode ? buildTenThousandLineDiff(40) : null), [demoMode]);
   const demoAst = useMemo(() => (demoMode ? buildInitialReportAst() : null), [demoMode]);
   const projectsDir = useProjectDirectory(transport, null, attempt, daemonReady);
   const activeProject = projectsDir.selectedProjectId;
   const projectName = projectsDir.selectedProject?.name ?? null;
+  const scrollToReportReader = useCallback(() => {
+    const reader = reportReaderRef.current;
+    if (!reader) return;
+    if (typeof reader.scrollIntoView === "function") {
+      reader.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    reader.focus();
+  }, []);
+  const scrollToReportList = useCallback(() => {
+    const list = reportListRef.current;
+    if (!list) return;
+    if (typeof list.scrollIntoView === "function") {
+      list.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    const activeBtn = list.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    if (activeBtn) {
+      activeBtn.focus();
+    } else {
+      list.focus();
+    }
+  }, []);
   function setSelectedReportId(id: string | null) {
     setSelection({ id, nonce: target?.nonce ?? null });
+    if (id && typeof window !== "undefined" && window.innerWidth <= 900) {
+      window.requestAnimationFrame(() => {
+        scrollToReportReader();
+      });
+    }
   }
   const selectedReportId =
     target?.kind === "report" &&
@@ -525,6 +662,8 @@ export function ReportsSpace({
       setCreatedRepairDraft({
         draftRef: receipt.result_ref ?? receipt.aggregate_id,
         targetLabel: selectedRepairAutomationKey ?? receipt.aggregate_id,
+        projectId: lastRepairSourceRef.current.projectId,
+        reportId: lastRepairSourceRef.current.reportId,
       });
     }
     // Conserver la pagination courante après export ou réparation pour ne pas perdre un rapport de page > 1.
@@ -711,29 +850,82 @@ export function ReportsSpace({
   const canRequestRepair =
     actionsEnabled && automationsRead.state === "ready" && repairAutomationVersionId !== null;
 
+  const triggerLocalProjectionDownload = useCallback((artifact: ExportedReportArtifact) => {
+    setExportDownloadError(null);
+    if (!artifact.snapshot) {
+      setExportDownloadError(
+        "La projection complète du rapport n’est pas disponible pour produire une copie locale.",
+      );
+      return;
+    }
+    const content =
+      artifact.format === "json"
+        ? buildCompleteReportJson(artifact.report, artifact.snapshot, artifact.projectName)
+        : buildCompleteReportMarkdown(artifact.report, artifact.snapshot, artifact.projectName);
+    const baseName = exportBaseFilename(artifact.report);
+    const ok =
+      artifact.format === "json"
+        ? downloadJsonFile(`${baseName}.json`, content)
+        : downloadMarkdownFile(`${baseName}.md`, content);
+    if (!ok) {
+      setExportDownloadError(
+        "Le navigateur n’a pas pu lancer le téléchargement du fichier. Vérifiez les autorisations puis utilisez le bouton de reprise ci-dessous.",
+      );
+      return;
+    }
+    setExportDownloadNotice(
+      "Copie locale générée depuis la projection de l’interface (distincte du fichier exporté côté service).",
+    );
+  }, []);
+
   const triggerExportDownload = useCallback(
     async (artifact: ExportedReportArtifact) => {
       setExportDownloadBusy(true);
       setExportDownloadError(null);
+      setExportDownloadNotice(null);
+      setExportLocalFallbackOffer(false);
       try {
         let content: string | null = null;
         if (artifact.resultRef && artifact.resultRef.startsWith("export:")) {
+          let readResult: ExportArtifactReadResult;
           try {
-            content = await readExportedArtifactContent(
+            readResult = await readExportedArtifactContent(
               transport,
               artifact.projectId,
               artifact.resultRef,
             );
           } catch {
-            content = null;
+            readResult = { kind: "unavailable" };
           }
-        }
-        if (content === null) {
+          if (readResult.kind === "truncated") {
+            setExportDownloadError(
+              `Le document exporté dépasse la limite de lecture navigateur (${String(MAX_EXPORT_ARTIFACT_CHUNKS)} blocs, ${readResult.bytesRead.toLocaleString("fr-FR")} octets lus, suite à l’octet ${String(readResult.nextOffsetBytes)}). Téléchargement interrompu pour éviter un fichier tronqué.`,
+            );
+            setExportLocalFallbackOffer(artifact.snapshot !== null);
+            return;
+          }
+          if (readResult.kind === "unavailable") {
+            setExportDownloadError(
+              artifact.snapshot
+                ? "Impossible de relire le document exporté depuis le service. Vous pouvez réessayer la lecture du service ou télécharger explicitement une copie locale générée depuis la projection."
+                : "Le document exporté est enregistré côté service mais sa lecture directe et la projection complète du rapport sont actuellement indisponibles. Réessayez après actualisation.",
+            );
+            setExportLocalFallbackOffer(artifact.snapshot !== null);
+            return;
+          }
+          const extracted = extractExportedReportContent(readResult.text, artifact.format);
+          if (extracted.kind === "missing_content") {
+            setExportDownloadError(
+              "L’enveloppe renvoyée par le service ne contient pas le contenu du rapport demandé (report_content absent). Aucun fichier brut n’a été enregistré.",
+            );
+            setExportLocalFallbackOffer(artifact.snapshot !== null);
+            return;
+          }
+          content = extracted.content;
+        } else {
           if (!artifact.snapshot) {
             setExportDownloadError(
-              artifact.resultRef
-                ? "Le document exporté est enregistré côté service mais sa lecture directe et la projection complète du rapport sont actuellement indisponibles. Réessayez après actualisation."
-                : "La projection complète du rapport n’est pas disponible pour produire le fichier localement.",
+              "La projection complète du rapport n’est pas disponible pour produire le fichier localement.",
             );
             return;
           }
@@ -754,6 +946,10 @@ export function ReportsSpace({
         if (!ok) {
           setExportDownloadError(
             "Le navigateur n’a pas pu lancer le téléchargement du fichier. Vérifiez les autorisations puis utilisez le bouton de reprise ci-dessous.",
+          );
+        } else if (!artifact.resultRef?.startsWith("export:")) {
+          setExportDownloadNotice(
+            "Copie locale générée depuis la projection de l’interface (aucune référence d’export distante fournie).",
           );
         }
       } catch (err) {
@@ -780,6 +976,27 @@ export function ReportsSpace({
       ? exportedArtifact
       : null;
 
+  const isIndependentDemoReport = Boolean(
+    effectiveAst && (demoMode || (providedAst !== undefined && !snapshot)),
+  );
+  const selectedCapturedLabel = reportDate(
+    snapshot?.capturedAt ?? selectedReport?.capturedAt ?? null,
+  );
+  const reportReaderSubtitle = isIndependentDemoReport
+    ? "Exemple de démonstration indépendant de la liste des rapports du projet."
+    : selectedReport
+      ? selectedCapturedLabel
+        ? `Capturé le ${selectedCapturedLabel} · ${reportStatusLabel(selectedReport.status)}`
+        : `Date de capture non renseignée · ${reportReference(selectedReport.reportId)} · ${reportStatusLabel(selectedReport.status)}`
+      : null;
+
+  const activeRepairDraft =
+    createdRepairDraft &&
+    createdRepairDraft.projectId === activeProject &&
+    createdRepairDraft.reportId === selectedReport?.reportId
+      ? createdRepairDraft
+      : null;
+
   return (
     <section className="catalog-page reports-space" aria-labelledby={headingId}>
       <CatalogHeader
@@ -795,6 +1012,12 @@ export function ReportsSpace({
               className="control-button control-button-primary"
               isDisabled={readOnlySession || !activeProject || busy}
               onPress={() => {
+                if (demoMode) {
+                  setDemoCreateNotice(
+                    "Mode démonstration : la création de rapport est simulée sans enregistrer de nouvel instantané ; le rapport d’exemple reste affiché.",
+                  );
+                  return;
+                }
                 if (!readOnlySession && activeProject)
                   void cmd.submit("CreateReportSnapshot", {
                     projectId: activeProject,
@@ -807,6 +1030,11 @@ export function ReportsSpace({
           </>
         }
       />
+      {demoCreateNotice ? (
+        <div className="space-warning-box" role="status" data-testid="report-demo-create-notice">
+          <span>{demoCreateNotice}</span>
+        </div>
+      ) : null}
       <CommandFeedbackBox
         state={cmd.state}
         testId="reports-command-feedback"
@@ -818,8 +1046,34 @@ export function ReportsSpace({
         }}
       />
       <div className={reportId || effectiveAst ? "catalog-layout" : "catalog-stack"}>
-        <section className="catalog-pane" aria-label="Rapports disponibles">
-          <h3>Rapports du projet</h3>
+        <section
+          ref={reportListRef}
+          tabIndex={-1}
+          className="catalog-pane"
+          aria-label="Rapports disponibles"
+        >
+          <div className="panel-header">
+            <h3>Rapports du projet</h3>
+            {selectedReport || effectiveAst ? (
+              <Button
+                className="control-button"
+                data-testid="jump-to-report-reader"
+                onPress={scrollToReportReader}
+              >
+                Lire le rapport sélectionné
+              </Button>
+            ) : null}
+          </div>
+          {isIndependentDemoReport ? (
+            <p
+              className="catalog-caption"
+              role="status"
+              data-testid="report-demo-provenance-notice"
+            >
+              Le rapport affiché dans le lecteur est un exemple de démonstration indépendant de
+              cette liste.
+            </p>
+          ) : null}
           {selectedReportId && !listedReport && reportsRead.state === "ready" ? (
             <p role="status">
               Le rapport demandé est absent de cette page. Sélectionnez un rapport ou chargez les
@@ -881,7 +1135,7 @@ export function ReportsSpace({
         </section>
 
         {reportId || effectiveAst ? (
-          <div className="catalog-stack">
+          <div ref={reportReaderRef} tabIndex={-1} className="catalog-stack">
             {outcome ? <SnapshotSectionView section={outcome} /> : null}
             {reportId && snapshotReq && snapshotRead.state === "loading" && !effectiveAst ? (
               <p role="status" className="catalog-pane">
@@ -892,6 +1146,19 @@ export function ReportsSpace({
                 mode="report"
                 diff={null}
                 reportAst={effectiveAst}
+                reportSubtitle={reportReaderSubtitle}
+                reportDetailsTitle="Détails du rendu"
+                reportHeaderAction={
+                  reports.length > 0 ? (
+                    <Button
+                      className="control-button"
+                      data-testid="return-to-report-list"
+                      onPress={scrollToReportList}
+                    >
+                      Retour à la liste
+                    </Button>
+                  ) : null
+                }
                 reportErrorLabel={
                   snapshotReq && snapshotRead.state === "error"
                     ? "Impossible d’ouvrir ce rapport."
@@ -921,7 +1188,7 @@ export function ReportsSpace({
             ) : null}
             {selectedReport ? (
               <section className="catalog-pane" aria-label="Actions pour le rapport sélectionné">
-                <div className="space-actions">
+                <div className="space-actions space-actions-align-end">
                   <label className="space-field">
                     <span>Format d’export</span>
                     <select
@@ -948,7 +1215,10 @@ export function ReportsSpace({
                       const capturedProjectId = activeProject;
                       const capturedProjectName = projectName;
                       setExportDownloadError(null);
+                      setExportDownloadNotice(null);
+                      setExportLocalFallbackOffer(false);
                       setExportRefCopied(false);
+                      setExportRefCopyError(null);
                       void (async () => {
                         const receipt = await cmd.submitReceipt("ExportReport", {
                           projectId: capturedProjectId,
@@ -1005,7 +1275,9 @@ export function ReportsSpace({
                           {" · "}Référence :{" "}
                           <span className="mono">{activeExportArtifact.resultRef}</span>
                         </>
-                      ) : null}
+                      ) : (
+                        <> · Copie locale uniquement (projection)</>
+                      )}
                     </p>
                     <div className="space-actions space-mt-1">
                       <Button
@@ -1016,23 +1288,55 @@ export function ReportsSpace({
                           void triggerExportDownload(activeExportArtifact);
                         }}
                       >
-                        Télécharger le document exporté
+                        {activeExportArtifact.resultRef?.startsWith("export:")
+                          ? "Télécharger le document exporté"
+                          : "Télécharger la copie locale (projection)"}
                       </Button>
+                      {exportLocalFallbackOffer && activeExportArtifact.snapshot ? (
+                        <Button
+                          className="control-button"
+                          data-testid="report-export-local-fallback"
+                          onPress={() => {
+                            triggerLocalProjectionDownload(activeExportArtifact);
+                          }}
+                        >
+                          Télécharger une copie locale (projection)
+                        </Button>
+                      ) : null}
                       {activeExportArtifact.resultRef ? (
                         <Button
                           className="control-button"
                           onPress={() => {
                             const ref = activeExportArtifact.resultRef;
                             if (!ref) return;
+                            setExportRefCopyError(null);
                             try {
-                              const clipboard: Clipboard | undefined = navigator.clipboard;
-                              if (typeof clipboard.writeText === "function") {
-                                void clipboard.writeText(ref).then(() => {
-                                  setExportRefCopied(true);
-                                });
+                              const clipboard =
+                                typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+                              if (clipboard && typeof clipboard.writeText === "function") {
+                                void clipboard.writeText(ref).then(
+                                  () => {
+                                    setExportRefCopied(true);
+                                    setExportRefCopyError(null);
+                                  },
+                                  () => {
+                                    setExportRefCopied(false);
+                                    setExportRefCopyError(
+                                      "Copie automatique refusée par le navigateur. Sélectionnez et copiez la référence manuellement ci-dessous.",
+                                    );
+                                  },
+                                );
+                              } else {
+                                setExportRefCopied(false);
+                                setExportRefCopyError(
+                                  "Presse-papiers indisponible dans ce contexte. Sélectionnez et copiez la référence manuellement ci-dessous.",
+                                );
                               }
                             } catch {
-                              // Presse-papiers indisponible dans ce contexte.
+                              setExportRefCopied(false);
+                              setExportRefCopyError(
+                                "Presse-papiers indisponible dans ce contexte. Sélectionnez et copiez la référence manuellement ci-dessous.",
+                              );
                             }
                           }}
                         >
@@ -1040,6 +1344,15 @@ export function ReportsSpace({
                         </Button>
                       ) : null}
                     </div>
+                    {exportDownloadNotice ? (
+                      <p
+                        role="status"
+                        className="space-subtitle space-mt-1"
+                        data-testid="report-export-download-notice"
+                      >
+                        {exportDownloadNotice}
+                      </p>
+                    ) : null}
                     {exportDownloadError ? (
                       <div
                         role="alert"
@@ -1047,6 +1360,25 @@ export function ReportsSpace({
                         data-testid="report-export-download-error"
                       >
                         <span>{exportDownloadError}</span>
+                      </div>
+                    ) : null}
+                    {exportRefCopyError && activeExportArtifact.resultRef ? (
+                      <div
+                        role="alert"
+                        className="space-error-box space-mt-1"
+                        data-testid="report-export-copy-error"
+                      >
+                        <span>{exportRefCopyError}</span>
+                        <input
+                          type="text"
+                          readOnly
+                          className="control-input mono"
+                          aria-label="Référence d’export à copier manuellement"
+                          value={activeExportArtifact.resultRef}
+                          onFocus={(event) => {
+                            event.currentTarget.select();
+                          }}
+                        />
                       </div>
                     ) : null}
                   </div>
@@ -1088,12 +1420,25 @@ export function ReportsSpace({
                       </Button>
                     </div>
                   ) : !noPublishedAutomation &&
-                    selectedRepairAutomationKey !== null &&
+                    (selectedRepairAutomationKey !== null ||
+                      (snapshot?.scope === "automation" && Boolean(snapshot.subject))) &&
                     !selectedRepairTarget ? (
-                    <p role="alert">
-                      La version choisie ne figure plus dans le catalogue. Choisissez une autre
-                      version.
-                    </p>
+                    automationsNextCursor && automationsNextCursor !== autoPage?.cursor ? (
+                      <p role="status" data-testid="repair-target-not-loaded-yet">
+                        La version cible n’est pas encore chargée dans les pages suivantes du
+                        catalogue. Chargez les automatisations suivantes pour la retrouver ou
+                        choisissez une autre version.
+                      </p>
+                    ) : selectedRepairAutomationKey !== null ? (
+                      <p role="alert">
+                        La version choisie ne figure plus dans le catalogue. Choisissez une autre
+                        version.
+                      </p>
+                    ) : (
+                      <p role="status" className="catalog-caption">
+                        Choisissez explicitement l’automatisation publiée à réparer pour ce rapport.
+                      </p>
+                    )
                   ) : !noPublishedAutomation &&
                     selectedRepairAutomationKey === null &&
                     !selectedRepairTarget &&
@@ -1157,6 +1502,10 @@ export function ReportsSpace({
                       isDisabled={!canRequestRepair}
                       onPress={() => {
                         if (!repairAutomationVersionId) return;
+                        lastRepairSourceRef.current = {
+                          projectId: activeProject,
+                          reportId: selectedReport.reportId,
+                        };
                         void cmd.submit("RepairAutomation", {
                           projectId: activeProject,
                           payload: {
@@ -1170,7 +1519,7 @@ export function ReportsSpace({
                       Demander une réparation
                     </Button>
                   </div>
-                  {createdRepairDraft ? (
+                  {activeRepairDraft ? (
                     <div
                       className="space-receipt-card space-mt-2"
                       role="status"
@@ -1178,13 +1527,13 @@ export function ReportsSpace({
                     >
                       <p className="space-subtitle">
                         Brouillon de réparation créé :{" "}
-                        <span className="mono">{createdRepairDraft.draftRef}</span>. Retrouvez-le
+                        <span className="mono">{activeRepairDraft.draftRef}</span>. Retrouvez-le
                         dans l’espace Automatisations pour le relire et le publier.
                       </p>
                     </div>
                   ) : null}
                 </CatalogDetails>
-                <CatalogDetails title="Détails techniques">
+                <CatalogDetails title="Références et métadonnées du rapport">
                   <CatalogMeta
                     rows={[
                       ["Identifiant", selectedReport.reportId],

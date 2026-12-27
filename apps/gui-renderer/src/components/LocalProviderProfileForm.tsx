@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useId, useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useId, useState, type SubmitEvent } from "react";
 import { ExternalLink, ShieldCheck } from "lucide-react";
 import {
   isEnterprisePolicyLocked,
@@ -104,7 +104,75 @@ const providers: readonly LocalProvider[] = [
 
 const INITIAL_LOCAL_PROVIDER: LocalProvider = providers[0] as LocalProvider;
 
-export function LocalProviderProfileForm({
+type LocalProviderDraft = {
+  readonly providerKind: string;
+  readonly endpoint: string;
+  readonly model: string;
+  readonly maxInflightInput: string;
+};
+
+function localDraftStorageKey(scope: string | null): string {
+  return `unleash:local-provider-draft:${scope ?? "personal"}`;
+}
+
+function readLocalProviderDraft(scope: string | null): LocalProviderDraft | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(localDraftStorageKey(scope));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+    const rec = parsed as Record<string, unknown>;
+    if (
+      typeof rec.providerKind !== "string" ||
+      typeof rec.endpoint !== "string" ||
+      typeof rec.model !== "string" ||
+      typeof rec.maxInflightInput !== "string"
+    ) {
+      return null;
+    }
+    if (!providers.some((entry) => entry.kind === rec.providerKind)) {
+      return null;
+    }
+    return {
+      providerKind: rec.providerKind,
+      endpoint: rec.endpoint,
+      model: rec.model,
+      maxInflightInput: rec.maxInflightInput,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalProviderDraft(scope: string | null, draft: LocalProviderDraft): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(localDraftStorageKey(scope), JSON.stringify(draft));
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
+export function clearLocalProviderDraft(scope: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(localDraftStorageKey(scope));
+  } catch {
+    // Ignore storage restrictions.
+  }
+}
+
+export function LocalProviderProfileForm(props: {
+  transport: TransportAdapter;
+  scope: string | null;
+  onSaved: () => void;
+  profiles?: readonly ProviderProfileRow[];
+}) {
+  return <LocalProviderProfileFormSession key={props.scope ?? "personal"} {...props} />;
+}
+
+function LocalProviderProfileFormSession({
   transport,
   scope,
   onSaved,
@@ -124,12 +192,44 @@ export function LocalProviderProfileForm({
     isK8sManagedWorkspace(runtime.remoteSession) ||
     runtime.persistentWorkspace !== null;
   const aiGuardProvidersUrl = resolveAiGuardProvidersUrl(runtime.remoteSession);
-  const [provider, setProvider] = useState<LocalProvider>(INITIAL_LOCAL_PROVIDER);
-  const [endpoint, setEndpoint] = useState<string>(INITIAL_LOCAL_PROVIDER.endpoint);
-  const [model, setModel] = useState("");
-  const [maxInflightInput, setMaxInflightInput] = useState("1");
-  const creation = useProfileCreation(transport, onSaved);
+  const [initialDraft] = useState<LocalProviderDraft | null>(() => readLocalProviderDraft(scope));
+  const [provider, setProvider] = useState<LocalProvider>(
+    () =>
+      (initialDraft
+        ? providers.find((entry) => entry.kind === initialDraft.providerKind)
+        : undefined) ?? INITIAL_LOCAL_PROVIDER,
+  );
+  const [endpoint, setEndpoint] = useState<string>(
+    () => initialDraft?.endpoint ?? INITIAL_LOCAL_PROVIDER.endpoint,
+  );
+  const [model, setModel] = useState<string>(() => initialDraft?.model ?? "");
+  const [maxInflightInput, setMaxInflightInput] = useState<string>(
+    () => initialDraft?.maxInflightInput ?? "1",
+  );
+  const handleSaved = useCallback(() => {
+    clearLocalProviderDraft(scope);
+    onSaved();
+  }, [onSaved, scope]);
+  const creation = useProfileCreation(transport, handleSaved);
   const { submission, setSubmission, perform, send } = creation;
+
+  useEffect(() => {
+    if (k8sOrEnterpriseLocked || submission.state === "saved") return;
+    writeLocalProviderDraft(scope, {
+      providerKind: provider.kind,
+      endpoint,
+      model,
+      maxInflightInput,
+    });
+  }, [
+    endpoint,
+    k8sOrEnterpriseLocked,
+    maxInflightInput,
+    model,
+    provider.kind,
+    scope,
+    submission.state,
+  ]);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();

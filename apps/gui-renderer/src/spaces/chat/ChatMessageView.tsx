@@ -22,6 +22,27 @@ function attachmentLabel(kind: string) {
   }
 }
 
+export function formatParticipantDetail(author: string): string | null {
+  const trimmed = author.trim();
+  if (trimmed.length === 0 || trimmed === "operator") {
+    return null;
+  }
+  if (trimmed.startsWith("uid:")) {
+    const uid = trimmed.slice(4).trim();
+    return uid.length > 0 ? `Compte #${uid}` : trimmed;
+  }
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx > 0 && colonIdx < trimmed.length - 1) {
+    const prefix = trimmed.slice(0, colonIdx).trim();
+    const id = trimmed.slice(colonIdx + 1).trim();
+    if (prefix === "agent") {
+      return `Agent ${id}`;
+    }
+    return `${id} (${prefix})`;
+  }
+  return trimmed;
+}
+
 export function ChatMessageView({
   item,
   mine,
@@ -41,6 +62,8 @@ export function ChatMessageView({
 }) {
   const assistant = item.author === "assistant";
   const human = operatorUid !== null && item.author === `uid:${String(operatorUid)}`;
+  const participantDetail =
+    !assistant && !mine && !human ? formatParticipantDetail(item.author) : null;
   return (
     <article
       className="chat-message"
@@ -51,6 +74,11 @@ export function ChatMessageView({
     >
       <div className="chat-message-meta">
         <strong>{assistant ? "Assistant" : mine || human ? "Vous" : "Participant"}</strong>
+        {participantDetail ? (
+          <span className="chat-message-author-detail" title={item.author}>
+            {participantDetail}
+          </span>
+        ) : null}
         <time dateTime={new Date(item.createdAt).toISOString()}>
           {CHAT_DATE.format(item.createdAt)}
         </time>

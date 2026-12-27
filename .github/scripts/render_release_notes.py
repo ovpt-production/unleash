@@ -159,7 +159,7 @@ def _collect_commits(
         parts = fields[pos:pos + 3]
         full_sha = parts[0].strip()
         subject = (parts[1].strip() if len(parts) > 1 else "") or "Commit sans objet"
-        body = parts[2].strip() if len(parts) > 2 else ""
+        body = parts[2] if len(parts) > 2 else ""
         short_sha = full_sha[:8]
         m = CONVENTIONAL_RE.match(subject)
         is_breaking = _breaking_trailer(body) or (m is not None and bool(m.group("bang")))

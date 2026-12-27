@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
 import {
@@ -52,6 +52,16 @@ type ReferencesPage = {
 };
 
 const TERMINAL_MISSION_STATES = new Set(["succeeded", "failed", "cancelled"]);
+
+export type AgentDelegationDraft = {
+  readonly level: AgentNode["level"];
+  readonly bootstrap: boolean;
+  readonly parent: string;
+  readonly owner: string;
+  readonly role: string;
+  readonly objective: string;
+  readonly scope: string;
+};
 
 function decodeRolesPage(value: unknown): RolePage {
   const items = decodeRecordList(value, ["items"]).flatMap((row) => {
@@ -113,6 +123,8 @@ export function AgentDelegationForm({
   command,
   attempt,
   initialLevel,
+  draft,
+  onDraftChange,
 }: {
   transport: TransportAdapter;
   projectId: string;
@@ -120,20 +132,46 @@ export function AgentDelegationForm({
   command: ReturnType<typeof useSpaceCommand>;
   attempt: number;
   initialLevel: AgentNode["level"];
+  draft?: AgentDelegationDraft | undefined;
+  onDraftChange?: ((next: AgentDelegationDraft) => void) | undefined;
 }) {
   const runtime = useRuntimeContext();
   const confinedEnterprise = isConfinedEnterpriseSession(runtime);
-  const [level, setLevel] = useState(initialLevel);
-  const [bootstrap, setBootstrap] = useState(initialLevel === "N+2");
-  const [parent, setParent] = useState("");
-  const [owner, setOwner] = useState("");
-  const [role, setRole] = useState("");
-  const [objective, setObjective] = useState("");
-  const [scope, setScope] = useState("");
+  const [level, setLevel] = useState<AgentNode["level"]>(draft?.level ?? initialLevel);
+  const [bootstrap, setBootstrap] = useState(draft?.bootstrap ?? initialLevel === "N+2");
+  const [parent, setParent] = useState(draft?.parent ?? "");
+  const [owner, setOwner] = useState(draft?.owner ?? "");
+  const [role, setRole] = useState(draft?.role ?? "");
+  const [objective, setObjective] = useState(draft?.objective ?? "");
+  const [scope, setScope] = useState(draft?.scope ?? "");
+  const updateDraft = useCallback(
+    (patch: Partial<AgentDelegationDraft>) => {
+      const next: AgentDelegationDraft = {
+        level: patch.level ?? level,
+        bootstrap: patch.bootstrap ?? bootstrap,
+        parent: patch.parent ?? parent,
+        owner: patch.owner ?? owner,
+        role: patch.role ?? role,
+        objective: patch.objective ?? objective,
+        scope: patch.scope ?? scope,
+      };
+      if (patch.level !== undefined) setLevel(patch.level);
+      if (patch.bootstrap !== undefined) setBootstrap(patch.bootstrap);
+      if (patch.parent !== undefined) setParent(patch.parent);
+      if (patch.owner !== undefined) setOwner(patch.owner);
+      if (patch.role !== undefined) setRole(patch.role);
+      if (patch.objective !== undefined) setObjective(patch.objective);
+      if (patch.scope !== undefined) setScope(patch.scope);
+      onDraftChange?.(next);
+    },
+    [bootstrap, level, objective, onDraftChange, owner, parent, role, scope],
+  );
   const [localRetry, setLocalRetry] = useState(0);
   const effectiveAttempt = attempt + localRetry;
   const missionId = mission?.id ?? null;
   const pageScopeKey = `${projectId}:${missionId ?? "none"}:${String(effectiveAttempt)}`;
+  const currentScopeKeyRef = useRef(pageScopeKey);
+  currentScopeKeyRef.current = pageScopeKey;
 
   const [extraAgents, setExtraAgents] = useState<{
     key: string;
@@ -228,10 +266,11 @@ export function AgentDelegationForm({
   const loadMoreAgents = useCallback(() => {
     if (!agentsNextCursor || activeExtraAgents?.loading) return;
     const cursorToFetch = agentsNextCursor;
+    const requestScopeKey = pageScopeKey;
     setExtraAgents((prev) => ({
-      key: pageScopeKey,
-      items: prev.key === pageScopeKey ? prev.items : [],
-      nextCursor: prev.key === pageScopeKey ? prev.nextCursor : cursorToFetch,
+      key: requestScopeKey,
+      items: prev.key === requestScopeKey ? prev.items : [],
+      nextCursor: prev.key === requestScopeKey ? prev.nextCursor : cursorToFetch,
       loading: true,
       error: null,
     }));
@@ -242,23 +281,31 @@ export function AgentDelegationForm({
       })
       .then(
         ({ result }) => {
+          if (currentScopeKeyRef.current !== requestScopeKey) return;
           const decoded = decodeHierarchyAgentPage(result);
-          setExtraAgents((prev) => ({
-            key: pageScopeKey,
-            items: [...(prev.key === pageScopeKey ? prev.items : []), ...decoded.items],
-            nextCursor: decoded.nextCursor,
-            loading: false,
-            error: null,
-          }));
+          setExtraAgents((prev) => {
+            if (currentScopeKeyRef.current !== requestScopeKey) return prev;
+            return {
+              key: requestScopeKey,
+              items: [...(prev.key === requestScopeKey ? prev.items : []), ...decoded.items],
+              nextCursor: decoded.nextCursor,
+              loading: false,
+              error: null,
+            };
+          });
         },
         () => {
-          setExtraAgents((prev) => ({
-            key: pageScopeKey,
-            items: prev.key === pageScopeKey ? prev.items : [],
-            nextCursor: cursorToFetch,
-            loading: false,
-            error: "Impossible de charger les agents suivants.",
-          }));
+          if (currentScopeKeyRef.current !== requestScopeKey) return;
+          setExtraAgents((prev) => {
+            if (currentScopeKeyRef.current !== requestScopeKey) return prev;
+            return {
+              key: requestScopeKey,
+              items: prev.key === requestScopeKey ? prev.items : [],
+              nextCursor: cursorToFetch,
+              loading: false,
+              error: "Impossible de charger les agents suivants.",
+            };
+          });
         },
       );
   }, [activeExtraAgents?.loading, agentsNextCursor, pageScopeKey, transport]);
@@ -266,10 +313,11 @@ export function AgentDelegationForm({
   const loadMoreRoles = useCallback(() => {
     if (!rolesNextCursor || activeExtraRoles?.loading) return;
     const cursorToFetch = rolesNextCursor;
+    const requestScopeKey = pageScopeKey;
     setExtraRoles((prev) => ({
-      key: pageScopeKey,
-      items: prev.key === pageScopeKey ? prev.items : [],
-      nextCursor: prev.key === pageScopeKey ? prev.nextCursor : cursorToFetch,
+      key: requestScopeKey,
+      items: prev.key === requestScopeKey ? prev.items : [],
+      nextCursor: prev.key === requestScopeKey ? prev.nextCursor : cursorToFetch,
       loading: true,
       error: null,
     }));
@@ -280,23 +328,31 @@ export function AgentDelegationForm({
       })
       .then(
         ({ result }) => {
+          if (currentScopeKeyRef.current !== requestScopeKey) return;
           const decoded = decodeRolesPage(result);
-          setExtraRoles((prev) => ({
-            key: pageScopeKey,
-            items: [...(prev.key === pageScopeKey ? prev.items : []), ...decoded.items],
-            nextCursor: decoded.nextCursor,
-            loading: false,
-            error: null,
-          }));
+          setExtraRoles((prev) => {
+            if (currentScopeKeyRef.current !== requestScopeKey) return prev;
+            return {
+              key: requestScopeKey,
+              items: [...(prev.key === requestScopeKey ? prev.items : []), ...decoded.items],
+              nextCursor: decoded.nextCursor,
+              loading: false,
+              error: null,
+            };
+          });
         },
         () => {
-          setExtraRoles((prev) => ({
-            key: pageScopeKey,
-            items: prev.key === pageScopeKey ? prev.items : [],
-            nextCursor: cursorToFetch,
-            loading: false,
-            error: "Impossible de charger les rôles suivants.",
-          }));
+          if (currentScopeKeyRef.current !== requestScopeKey) return;
+          setExtraRoles((prev) => {
+            if (currentScopeKeyRef.current !== requestScopeKey) return prev;
+            return {
+              key: requestScopeKey,
+              items: prev.key === requestScopeKey ? prev.items : [],
+              nextCursor: cursorToFetch,
+              loading: false,
+              error: "Impossible de charger les rôles suivants.",
+            };
+          });
         },
       );
   }, [activeExtraRoles?.loading, pageScopeKey, projectId, rolesNextCursor, transport]);
@@ -304,11 +360,12 @@ export function AgentDelegationForm({
   const loadMoreScopes = useCallback(() => {
     if (!missionId || !refsNextCursor || activeExtraRefs?.loading) return;
     const cursorToFetch = refsNextCursor;
+    const requestScopeKey = pageScopeKey;
     setExtraRefs((prev) => ({
-      key: pageScopeKey,
-      scopes: prev.key === pageScopeKey ? prev.scopes : [],
-      observedOwner: prev.key === pageScopeKey ? prev.observedOwner : null,
-      nextCursor: prev.key === pageScopeKey ? prev.nextCursor : cursorToFetch,
+      key: requestScopeKey,
+      scopes: prev.key === requestScopeKey ? prev.scopes : [],
+      observedOwner: prev.key === requestScopeKey ? prev.observedOwner : null,
+      nextCursor: prev.key === requestScopeKey ? prev.nextCursor : cursorToFetch,
       loading: true,
       error: null,
     }));
@@ -319,26 +376,34 @@ export function AgentDelegationForm({
       })
       .then(
         ({ result }) => {
+          if (currentScopeKeyRef.current !== requestScopeKey) return;
           const decoded = decodeReferencesPage(result);
-          setExtraRefs((prev) => ({
-            key: pageScopeKey,
-            scopes: [...(prev.key === pageScopeKey ? prev.scopes : []), ...decoded.scopes],
-            observedOwner:
-              (prev.key === pageScopeKey ? prev.observedOwner : null) ?? decoded.observedOwner,
-            nextCursor: decoded.nextCursor,
-            loading: false,
-            error: null,
-          }));
+          setExtraRefs((prev) => {
+            if (currentScopeKeyRef.current !== requestScopeKey) return prev;
+            return {
+              key: requestScopeKey,
+              scopes: [...(prev.key === requestScopeKey ? prev.scopes : []), ...decoded.scopes],
+              observedOwner:
+                (prev.key === requestScopeKey ? prev.observedOwner : null) ?? decoded.observedOwner,
+              nextCursor: decoded.nextCursor,
+              loading: false,
+              error: null,
+            };
+          });
         },
         () => {
-          setExtraRefs((prev) => ({
-            key: pageScopeKey,
-            scopes: prev.key === pageScopeKey ? prev.scopes : [],
-            observedOwner: prev.key === pageScopeKey ? prev.observedOwner : null,
-            nextCursor: cursorToFetch,
-            loading: false,
-            error: "Impossible de charger les périmètres suivants.",
-          }));
+          if (currentScopeKeyRef.current !== requestScopeKey) return;
+          setExtraRefs((prev) => {
+            if (currentScopeKeyRef.current !== requestScopeKey) return prev;
+            return {
+              key: requestScopeKey,
+              scopes: prev.key === requestScopeKey ? prev.scopes : [],
+              observedOwner: prev.key === requestScopeKey ? prev.observedOwner : null,
+              nextCursor: cursorToFetch,
+              loading: false,
+              error: "Impossible de charger les périmètres suivants.",
+            };
+          });
         },
       );
   }, [activeExtraRefs?.loading, missionId, pageScopeKey, projectId, refsNextCursor, transport]);
@@ -502,8 +567,8 @@ export function AgentDelegationForm({
             className="control-select"
             value={level}
             onChange={(event) => {
-              setLevel(event.currentTarget.value as AgentNode["level"]);
-              setBootstrap(event.currentTarget.value === "N+2");
+              const nextLevel = event.currentTarget.value as AgentNode["level"];
+              updateDraft({ level: nextLevel, bootstrap: nextLevel === "N+2" });
             }}
           >
             {HIERARCHY_LEVELS.map((item) => (
@@ -520,7 +585,9 @@ export function AgentDelegationForm({
             required
             loading={agentsRead.state === "loading" || activeExtraAgents?.loading === true}
             options={agentOptions}
-            onValueChange={setParent}
+            onValueChange={(value) => {
+              updateDraft({ parent: value });
+            }}
             emptyMessage={
               agentsRead.state === "error"
                 ? "Liste des agents indisponible."
@@ -538,7 +605,9 @@ export function AgentDelegationForm({
             required
             loading={agentsRead.state === "loading" || activeExtraAgents?.loading === true}
             options={agentOptions}
-            onValueChange={setOwner}
+            onValueChange={(value) => {
+              updateDraft({ owner: value });
+            }}
             emptyMessage={
               agentsRead.state === "error"
                 ? "Liste des responsables indisponible."
@@ -555,7 +624,9 @@ export function AgentDelegationForm({
           required
           loading={rolesRead.state === "loading" || activeExtraRoles?.loading === true}
           options={roles}
-          onValueChange={setRole}
+          onValueChange={(value) => {
+            updateDraft({ role: value });
+          }}
           emptyMessage={
             rolesRead.state === "error"
               ? "Catalogue des rôles indisponible."
@@ -612,7 +683,7 @@ export function AgentDelegationForm({
               type="checkbox"
               checked={bootstrap}
               onChange={(event) => {
-                setBootstrap(event.currentTarget.checked);
+                updateDraft({ bootstrap: event.currentTarget.checked });
               }}
             />{" "}
             Créer le responsable du projet
@@ -626,7 +697,7 @@ export function AgentDelegationForm({
           required
           value={objective}
           onChange={(event) => {
-            setObjective(event.currentTarget.value);
+            updateDraft({ objective: event.currentTarget.value });
           }}
           rows={3}
         />
@@ -639,7 +710,9 @@ export function AgentDelegationForm({
             required
             loading={referencesRead.state === "loading" || activeExtraRefs?.loading === true}
             options={scopes}
-            onValueChange={setScope}
+            onValueChange={(value) => {
+              updateDraft({ scope: value });
+            }}
             allowCustomValue
             placeholder="Référence du périmètre de mission"
             emptyMessage={

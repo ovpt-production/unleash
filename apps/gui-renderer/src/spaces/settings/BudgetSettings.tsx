@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { ExternalLink, ShieldCheck } from "lucide-react";
 import { BudgetAllocationChart } from "../../components/charts/BudgetAllocationChart";
@@ -72,6 +72,7 @@ export function BudgetSettings({
   transport: TransportAdapter;
   projectId?: string | null;
 }) {
+  const capacityHelpId = useId();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const isEnterpriseMode =
@@ -144,10 +145,18 @@ export function BudgetSettings({
   const authorityReady = generation !== null && isValidUuid(generation);
   const limitText = poolText ?? String(settings?.maxActiveExecutions ?? "");
   const limit = Number(limitText);
-  const canSaveLimit = Number.isInteger(limit) && limit >= 1 && limit <= 50;
+  const canSaveLimit =
+    limitText.trim() !== "" && Number.isInteger(limit) && limit >= 1 && limit <= 50;
   const budgetMicros = usdToMicros(budgetText);
-  const activeBudgetMicros = settings?.persistedBudgetMicros ?? sessionSavedBudgetMicros;
-  const chartLimitMicros = budgetMicros ?? activeBudgetMicros;
+  const persistedBudgetMicros = settings?.persistedBudgetMicros ?? null;
+  const budgetChartSourceCaption =
+    budgetMicros !== null
+      ? `Source du graphique : aperçu de la nouvelle saisie (${formatUsdMicros(budgetMicros)}).`
+      : persistedBudgetMicros !== null
+        ? `Source du graphique : répartition indicative par défaut (plafond confirmé par le service : ${formatUsdMicros(persistedBudgetMicros)}).`
+        : sessionSavedBudgetMicros !== null
+          ? `Source du graphique : répartition indicative par défaut (dernier plafond enregistré en session : ${formatUsdMicros(sessionSavedBudgetMicros)}).`
+          : "Source du graphique : répartition indicative par défaut (référence 10,00 $).";
   const command = useSpaceCommand(
     transport,
     () => {
@@ -158,12 +167,15 @@ export function BudgetSettings({
       setPendingTarget(null);
       refresh();
     },
-    () => {
-      submittedBudgetMicrosRef.current = null;
+    (_op, details) => {
+      // AUI-4542 : conserver le montant soumis tant que la commande est réessayable.
+      if (details.retryClass !== "after_backoff") {
+        submittedBudgetMicrosRef.current = null;
+      }
       setPendingTarget(null);
     },
     () => {
-      submittedBudgetMicrosRef.current = null;
+      // Conserver la référence tant que l'issue inconnue peut encore être confirmée.
       setPendingTarget(null);
     },
   );
@@ -254,6 +266,9 @@ export function BudgetSettings({
                       type="number"
                       min={1}
                       max={50}
+                      required
+                      aria-invalid={poolText !== null && !canSaveLimit}
+                      aria-describedby={capacityHelpId}
                       className="control-input"
                       value={limitText}
                       onChange={(event) => {
@@ -293,11 +308,23 @@ export function BudgetSettings({
                     Enregistrer la capacité
                   </Button>
                 </div>
-                {limitText.trim() !== "" && !canSaveLimit ? (
-                  <p role="status" className="space-subtitle">
-                    Saisissez un entier compris entre 1 et 50.
+                {poolText !== null && !canSaveLimit ? (
+                  <p
+                    id={capacityHelpId}
+                    role="status"
+                    className="space-subtitle"
+                    data-testid="capacity-limit-error"
+                  >
+                    {limitText.trim() === ""
+                      ? "Champ requis : saisissez un entier compris entre 1 et 50."
+                      : "Saisissez un entier compris entre 1 et 50."}
                   </p>
-                ) : readOnlySession ? (
+                ) : (
+                  <span id={capacityHelpId} className="sr-only">
+                    Champ requis : entier compris entre 1 et 50.
+                  </span>
+                )}
+                {poolText !== null && !canSaveLimit ? null : readOnlySession ? (
                   <p className="space-subtitle">
                     Modification désactivée en session lecture seule.
                   </p>
@@ -427,10 +454,15 @@ export function BudgetSettings({
           </div>
         </div>
         <div className="ui-budget-layout">
-          <BudgetAllocationChart
-            previewLimitMicros={chartLimitMicros}
-            modelPolicyCount={totalModelPolicyCount}
-          />
+          <div className="space-stack">
+            <BudgetAllocationChart
+              previewLimitMicros={budgetMicros}
+              modelPolicyCount={totalModelPolicyCount}
+            />
+            <p className="space-muted" data-testid="budget-chart-source-caption">
+              {budgetChartSourceCaption}
+            </p>
+          </div>
           <div className="ui-budget-controls">
             <div className="space-inline-form">
               <label className="space-field">

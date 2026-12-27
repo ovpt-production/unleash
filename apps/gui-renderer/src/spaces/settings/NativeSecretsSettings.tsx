@@ -14,6 +14,7 @@ import {
   CommandFeedbackBox,
   InlineConfirmDialog,
   QueryStateView,
+  asOptionalRecord,
   decodeSecretRefs,
   decodeRecordList,
   extractErrorDetails,
@@ -26,6 +27,22 @@ import {
 } from "../shared";
 
 type SecretRefItem = ReturnType<typeof decodeSecretRefs>[number];
+
+type SecretRefsPage = {
+  readonly items: SecretRefItem[];
+  readonly nextCursor: string | null;
+};
+
+function decodeSecretRefsPage(value: unknown): SecretRefsPage {
+  const rec = asOptionalRecord(value);
+  const nextCursor = rec
+    ? (readOptionalString(rec, "next_cursor") ?? readOptionalString(rec, "opaque_cursor"))
+    : null;
+  return {
+    items: decodeSecretRefs(value),
+    nextCursor,
+  };
+}
 
 function isRevokedStatus(status: string): boolean {
   return status === "revoked_local" || status === "revoked_remote";
@@ -58,6 +75,8 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
     managedModelsOnly || (runtime.runtimeMode === "web" && !transport.completeNativeSecretImport);
   const [attempt, setAttempt] = useState(0);
   const [connectorsAttempt, setConnectorsAttempt] = useState(0);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [cursorHistory, setCursorHistory] = useState<Array<string | null>>([]);
   const [confirmRevokeTarget, setConfirmRevokeTarget] = useState<SecretRefItem | null>(null);
   const [targetPreset, setTargetPreset] = useState<"native_os_prompt" | "connector">(
     "native_os_prompt",
@@ -74,6 +93,13 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
     readonly message: string;
   } | null>(null);
   const emptyReq = useMemo<GuiQueryInput>(() => ({ project_id: null, payload: {} }), []);
+  const secretRefsReq = useMemo<GuiQueryInput>(
+    () => ({
+      project_id: null,
+      payload: cursor ? { opaque_cursor: cursor } : {},
+    }),
+    [cursor],
+  );
   const { projects } = useProjectDirectory(transport, null, attempt);
   const projectNames = useMemo(
     () => new Map(projects.map(({ id, name }) => [id, name])),
@@ -90,8 +116,8 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
   const secretRefsRead = useIpcRead(
     transport,
     "GetSecretReferenceStatus",
-    emptyReq,
-    decodeSecretRefs,
+    secretRefsReq,
+    decodeSecretRefsPage,
     attempt,
   );
   const refresh = useCallback(() => {
@@ -102,7 +128,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
   });
 
   const refs = useMemo(
-    () => (secretRefsRead.state === "ready" ? secretRefsRead.data : []),
+    () => (secretRefsRead.state === "ready" ? secretRefsRead.data.items : []),
     [secretRefsRead],
   );
   // Exiger un choix explicite avant toute révocation (aucune présélection silencieuse).
@@ -113,6 +139,9 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
     confirmRevokeTarget &&
     selectedRef &&
     confirmRevokeTarget.refId === selectedRef.refId &&
+    confirmRevokeTarget.revision === selectedRef.revision &&
+    confirmRevokeTarget.scopeKind === selectedRef.scopeKind &&
+    confirmRevokeTarget.scopeId === selectedRef.scopeId &&
     !isRevokedStatus(selectedRef.status)
       ? selectedRef
       : null;
@@ -129,6 +158,14 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
       : item.scopeKind === "project" && item.scopeId
         ? `Projet · ${projectNames.get(item.scopeId) ?? "Nom indisponible"}`
         : "Portée indisponible";
+  const describeDestination = (item: SecretRefItem): string => {
+    if (item.targetKind && item.targetId) {
+      return `${formatEnumLabel(item.targetKind)} (${item.targetId})`;
+    }
+    if (item.targetKind) return formatEnumLabel(item.targetKind);
+    if (item.targetId) return item.targetId;
+    return "Non précisée";
+  };
 
   const submitting = cmd.state.kind === "submitting";
   const pendingOperation = cmd.state.kind === "submitting" ? cmd.state.operation : null;
@@ -156,54 +193,139 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
 
       <QueryStateView
         reading={secretRefsRead}
-        emptyCheck={(items) => items.length === 0}
-        emptyLabel="Aucune référence de secret enregistrée."
+        emptyCheck={(page) => page.items.length === 0}
+        emptyLabel={
+          cursor !== null
+            ? "Aucune référence de secret sur cette page."
+            : "Aucune référence de secret enregistrée."
+        }
         onRetry={refresh}
       >
-        {(items) => (
-          <ul className="space-list">
-            {items.map((item) => (
-              <li
-                key={item.refId}
-                className="space-list-row"
-                data-selected={selectedRef?.refId === item.refId}
+        {(page) => (
+          <>
+            {page.nextCursor !== null ? (
+              <p
+                className="space-muted space-mb-1"
+                role="status"
+                data-testid="secrets-partial-note"
               >
-                <div>
-                  <strong>{item.namespace}</strong>
-                  {item.purpose ? (
-                    <p className="space-subtitle">{formatEnumLabel(item.purpose)}</p>
-                  ) : null}
-                  <p className="space-subtitle">{describeScope(item)}</p>
-                  <details className="local-disclosure">
-                    <summary>Détails techniques</summary>
-                    <p className="mono">{item.refId}</p>
-                    {item.scopeKind === "project" && item.scopeId ? (
-                      <p className="mono">Projet {item.scopeId}</p>
+                Page {String(cursorHistory.length + 1)} : d’autres références sont disponibles sur
+                la page suivante.
+              </p>
+            ) : cursorHistory.length > 0 ? (
+              <p
+                className="space-muted space-mb-1"
+                role="status"
+                data-testid="secrets-partial-note"
+              >
+                Page {String(cursorHistory.length + 1)} (dernière page).
+              </p>
+            ) : null}
+            <ul className="space-list">
+              {page.items.map((item) => (
+                <li
+                  key={item.refId}
+                  className="space-list-row"
+                  data-selected={selectedRef?.refId === item.refId}
+                >
+                  <div>
+                    <strong>{item.namespace}</strong>
+                    {item.purpose ? (
+                      <p className="space-subtitle">{formatEnumLabel(item.purpose)}</p>
                     ) : null}
-                    {item.targetKind ? <p>{formatEnumLabel(item.targetKind)}</p> : null}
-                    {item.targetId ? <p className="mono">{item.targetId}</p> : null}
-                  </details>
-                </div>
-                <div className="header-meta">
-                  <span className={item.status === "active" ? "badge badge-success" : "badge"}>
-                    {formatEnumLabel(item.status)}
-                  </span>
-                  <Button
-                    className="control-button"
-                    aria-pressed={selectedRef?.refId === item.refId}
-                    onPress={() => {
-                      setSelectedRefId(item.refId);
-                      setConfirmRevokeTarget(null);
-                    }}
-                  >
-                    Sélectionner
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
+                    <p className="space-subtitle">{describeScope(item)}</p>
+                    {item.targetKind || item.targetId ? (
+                      <p className="space-subtitle">Destination : {describeDestination(item)}</p>
+                    ) : null}
+                    <details className="local-disclosure">
+                      <summary>Détails techniques</summary>
+                      <p className="mono">{item.refId}</p>
+                      {item.scopeKind === "project" && item.scopeId ? (
+                        <p className="mono">Projet {item.scopeId}</p>
+                      ) : null}
+                      {item.targetKind ? <p>{formatEnumLabel(item.targetKind)}</p> : null}
+                      {item.targetId ? <p className="mono">{item.targetId}</p> : null}
+                    </details>
+                  </div>
+                  <div className="header-meta">
+                    <span className={item.status === "active" ? "badge badge-success" : "badge"}>
+                      {formatEnumLabel(item.status)}
+                    </span>
+                    <Button
+                      className="control-button"
+                      aria-pressed={selectedRef?.refId === item.refId}
+                      onPress={() => {
+                        setSelectedRefId(item.refId);
+                        setConfirmRevokeTarget(null);
+                      }}
+                    >
+                      Sélectionner
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {cursorHistory.length > 0 || page.nextCursor !== null ? (
+              <div className="space-actions space-mt-2" data-testid="secrets-pagination">
+                <Button
+                  className="control-button"
+                  isDisabled={cursorHistory.length === 0}
+                  onPress={() => {
+                    const prev = cursorHistory[cursorHistory.length - 1] ?? null;
+                    setCursorHistory((hist) => hist.slice(0, -1));
+                    setCursor(prev);
+                    setSelectedRefId(null);
+                    setConfirmRevokeTarget(null);
+                  }}
+                >
+                  Page précédente
+                </Button>
+                <Button
+                  className="control-button"
+                  isDisabled={page.nextCursor === null}
+                  onPress={() => {
+                    if (!page.nextCursor) return;
+                    setCursorHistory((hist) => [...hist, cursor]);
+                    setCursor(page.nextCursor);
+                    setSelectedRefId(null);
+                    setConfirmRevokeTarget(null);
+                  }}
+                >
+                  Page suivante
+                </Button>
+              </div>
+            ) : null}
+          </>
         )}
       </QueryStateView>
+
+      {secretRefsRead.state === "error" && (cursor !== null || cursorHistory.length > 0) ? (
+        <div
+          className="space-actions space-mt-2"
+          role="status"
+          data-testid="secrets-error-pagination"
+        >
+          <Button
+            className="control-button"
+            onPress={() => {
+              const prev = cursorHistory[cursorHistory.length - 1] ?? null;
+              setCursorHistory((hist) => hist.slice(0, -1));
+              setCursor(prev);
+            }}
+          >
+            Page précédente
+          </Button>
+          <Button
+            className="control-button"
+            onPress={() => {
+              setCursorHistory([]);
+              setCursor(null);
+            }}
+          >
+            Première page
+          </Button>
+        </div>
+      ) : null}
 
       {isRemoteWebWithoutNativeVault ? (
         <div
@@ -584,7 +706,11 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
           pinnedRevokeRef
             ? `Cible : « ${pinnedRevokeRef.namespace} »${
                 pinnedRevokeRef.purpose ? ` (${formatEnumLabel(pinnedRevokeRef.purpose)})` : ""
-              } · Portée : ${describeScope(pinnedRevokeRef)} · Réf. ${pinnedRevokeRef.refId}. Effet local uniquement : la référence ne pourra plus être utilisée par les profils ou connecteurs locaux, sans révoquer la clé chez le fournisseur distant.`
+              } · Portée : ${describeScope(pinnedRevokeRef)} · Destination : ${describeDestination(
+                pinnedRevokeRef,
+              )} · Révision ${String(pinnedRevokeRef.revision)} · Réf. ${
+                pinnedRevokeRef.refId
+              }. Effet local uniquement : la référence ne pourra plus être utilisée par les profils ou connecteurs locaux, sans révoquer la clé chez le fournisseur distant.`
             : ""
         }
         confirmLabel="Confirmer la révocation"

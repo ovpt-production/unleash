@@ -197,7 +197,48 @@ function buildDeterministicLocalSuggestion(
   };
 }
 
-function extractVerifiedWorkflowProposal(
+const SUPPORTED_WORKFLOW_SCHEMA_VERSIONS = new Set([
+  "unleash.workflow.v1",
+  "unleash.workflow.v1.1",
+  "unleash.workflow.v1.2",
+]);
+
+const SUPPORTED_WORKFLOW_MODEL_POLICIES = new Set(["forbidden", "local_only", "allowed_bounded"]);
+
+const MAX_CONCURRENT_QUALIFICATION_READS = 3;
+
+type ResolvedAiTarget = {
+  readonly label: string;
+  readonly profileId: string;
+  readonly profileVersion: number;
+};
+
+function isAdmissibleEnterpriseModel(entry: DynamicModelEntry): boolean {
+  const status = entry.status.trim().toLowerCase();
+  return (
+    status !== "deprecated" &&
+    status !== "disabled" &&
+    status !== "revoked" &&
+    status !== "suspended" &&
+    status !== "inactive"
+  );
+}
+
+function profileMatchesEnterpriseModel(
+  profile: ProviderProfileRow,
+  entry: DynamicModelEntry,
+): boolean {
+  const entryId = entry.id.trim().toLowerCase();
+  const entryName = entry.display_name.trim().toLowerCase();
+  const profileModel = profile.model.trim().toLowerCase();
+  return (
+    profile.id.trim().toLowerCase() === entryId ||
+    profileModel === entryId ||
+    profileModel === entryName
+  );
+}
+
+function extractStructuredWorkflowProposal(
   modelReply: string,
   redactedSource: string,
 ): string | null {
@@ -210,7 +251,31 @@ function extractVerifiedWorkflowProposal(
     const rec = parsed as Record<string, unknown>;
     if (
       typeof rec.schema_version !== "string" ||
-      !rec.schema_version.startsWith("unleash.workflow.")
+      !SUPPORTED_WORKFLOW_SCHEMA_VERSIONS.has(rec.schema_version)
+    ) {
+      return null;
+    }
+    if (typeof rec.workflow_id !== "string" || rec.workflow_id.trim().length === 0) {
+      return null;
+    }
+    if (typeof rec.name !== "string" || rec.name.trim().length === 0) {
+      return null;
+    }
+    if (
+      typeof rec.model_policy !== "string" ||
+      !SUPPORTED_WORKFLOW_MODEL_POLICIES.has(rec.model_policy)
+    ) {
+      return null;
+    }
+    const budgetRec = asOptionalRecord(rec.budget);
+    const bodyRec = asOptionalRecord(rec.body);
+    const completionRec = asOptionalRecord(rec.completion);
+    if (
+      !budgetRec ||
+      !bodyRec ||
+      typeof bodyRec.kind !== "string" ||
+      bodyRec.kind.trim().length === 0 ||
+      !completionRec
     ) {
       return null;
     }
@@ -385,21 +450,35 @@ export function AiLogicAssistModal({
   const [proposal, setProposal] = useState<AiLogicAssistProposal | null>(null);
   const [invokeNotice, setInvokeNotice] = useState<string | null>(null);
   const [profileAttempt, setProfileAttempt] = useState(0);
-  const [enterpriseModels, setEnterpriseModels] = useState<readonly DynamicModelEntry[]>([]);
+  const [enterpriseCatalog, setEnterpriseCatalog] = useState<{
+    readonly models: readonly DynamicModelEntry[];
+    readonly defaultModelId: string | null;
+  }>({ models: [], defaultModelId: null });
   const [qualificationById, setQualificationById] = useState<
-    Readonly<Record<string, QualificationResolution>>
-  >({});
+    ReadonlyMap<string, QualificationResolution>
+  >(() => new Map());
   const pollAbortRef = useRef<AbortController | null>(null);
 
+  const isForbiddenByPolicy = modelPolicy === "forbidden";
+  const isLocalOnlyPolicy = modelPolicy === "local_only" || runtime.localOnlyEnforced;
+
   useEffect(() => {
-    if (!isOpen || !isEnterpriseLocked) {
+    if (!isOpen || !isEnterpriseLocked || isForbiddenByPolicy || isLocalOnlyPolicy) {
+      setEnterpriseCatalog((prev) =>
+        prev.models.length === 0 && prev.defaultModelId === null
+          ? prev
+          : { models: [], defaultModelId: null },
+      );
       return;
     }
     const controller = new AbortController();
     void fetchDynamicModels({ signal: controller.signal })
       .then((catalog) => {
         if (!controller.signal.aborted) {
-          setEnterpriseModels(catalog.models.filter((m) => m.status !== "deprecated"));
+          setEnterpriseCatalog({
+            models: catalog.models.filter(isAdmissibleEnterpriseModel),
+            defaultModelId: catalog.default_model_id ?? null,
+          });
         }
       })
       .catch(() => {
@@ -408,7 +487,7 @@ export function AiLogicAssistModal({
     return () => {
       controller.abort();
     };
-  }, [isEnterpriseLocked, isOpen]);
+  }, [isEnterpriseLocked, isForbiddenByPolicy, isLocalOnlyPolicy, isOpen]);
 
   // AUI-0740 : annule toute surveillance en cours au démontage, à la fermeture ou au changement de cible.
   useEffect(() => {
@@ -455,9 +534,6 @@ export function AiLogicAssistModal({
   const redactedError = useMemo(() => redactSecretsForAiPrompt(errorSummary), [errorSummary]);
   const redactedSource = useMemo(() => redactSecretsForAiPrompt(currentValue), [currentValue]);
   const totalRedactions = redactedError.redactionCount + redactedSource.redactionCount;
-
-  const isForbiddenByPolicy = modelPolicy === "forbidden";
-  const isLocalOnlyPolicy = modelPolicy === "local_only" || runtime.localOnlyEnforced;
 
   const projectProfilesData = profilesRead.state === "ready" ? profilesRead.data : null;
   const personalProfilesData =
@@ -516,47 +592,58 @@ export function AiLogicAssistModal({
     [profilesNeedingObservation],
   );
 
-  // AUI-0739 : qualifie chaque profil actif « required » d’après les observations GetProviderProfile.
+  // AUI-0739 & AUI-4477 : qualifie progressivement les profils « required » avec concurrence bornée et annulation à la fermeture.
   useEffect(() => {
     if (!isOpen || isForbiddenByPolicy || !observationSignature) {
-      setQualificationById((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+      setQualificationById((prev) => (prev.size === 0 ? prev : new Map()));
       return;
     }
     let cancelled = false;
+    const isCancelled = (): boolean => cancelled;
     const targets = profilesNeedingObservation;
-    const initial: Record<string, QualificationResolution> = {};
+    const initial = new Map<string, QualificationResolution>();
     for (const profile of targets) {
-      initial[profile.id] = "loading";
+      initial.set(profile.id, "loading");
     }
     setQualificationById(initial);
 
-    void Promise.all(
-      targets.map(async (profile) => {
+    let nextIndex = 0;
+    const workerCount = Math.min(MAX_CONCURRENT_QUALIFICATION_READS, targets.length);
+    const runWorker = async () => {
+      while (!isCancelled()) {
+        const currentIdx = nextIndex;
+        nextIndex += 1;
+        const profile = targets[currentIdx];
+        if (!profile) break;
+        let status: QualificationResolution;
         try {
           const resp = await transport.executeQuery("GetProviderProfile", {
             project_id: profile.scopeProjectId,
             payload: { profile_id: profile.id, profile_version: profile.version },
           });
+          if (isCancelled()) return;
           const detail = profileDetail(resp.result);
           if (isProfileRevokedOrSuspended(detail.subjectStatus)) {
-            return [profile.id, "revoked"] as const;
+            status = "revoked";
+          } else {
+            status = isProfileDetailQualified(detail) ? "qualified" : "unqualified";
           }
-          return [
-            profile.id,
-            isProfileDetailQualified(detail) ? "qualified" : "unqualified",
-          ] as const;
         } catch {
-          return [profile.id, "unknown"] as const;
+          if (isCancelled()) return;
+          status = "unknown";
         }
-      }),
-    ).then((entries) => {
-      if (cancelled) return;
-      const resolved: Record<string, QualificationResolution> = {};
-      for (const [id, status] of entries) {
-        resolved[id] = status;
+        if (isCancelled()) return;
+        setQualificationById((prev) => {
+          const updated = new Map(prev);
+          updated.set(profile.id, status);
+          return updated;
+        });
       }
-      setQualificationById(resolved);
-    });
+    };
+
+    for (let i = 0; i < workerCount; i += 1) {
+      void runWorker();
+    }
 
     return () => {
       cancelled = true;
@@ -569,7 +656,7 @@ export function AiLogicAssistModal({
     const qualified = activeNonRevokedProfiles.filter(
       (profile) =>
         isListRowDirectlyQualified(profile.qualification) ||
-        qualificationById[profile.id] === "qualified",
+        qualificationById.get(profile.id) === "qualified",
     );
     const priority = (profile: ProviderProfileRow): number => {
       if (profile.provider === "openai") return 0;
@@ -581,11 +668,18 @@ export function AiLogicAssistModal({
     return [...qualified].sort((a, b) => priority(a) - priority(b));
   }, [activeNonRevokedProfiles, isForbiddenByPolicy, qualificationById]);
 
+  const hasLoadingQualification = useMemo(() => {
+    for (const status of qualificationById.values()) {
+      if (status === "loading") return true;
+    }
+    return false;
+  }, [qualificationById]);
+
   const inventoryLoading =
     !isForbiddenByPolicy &&
     ((profileReq !== null && profilesRead.state === "loading") ||
       (personalProfileReq !== null && personalProfilesRead.state === "loading") ||
-      Object.values(qualificationById).some((status) => status === "loading"));
+      hasLoadingQualification);
 
   const scopeErrors = useMemo(() => {
     const errors: { readonly scope: string; readonly message: string }[] = [];
@@ -609,7 +703,7 @@ export function AiLogicAssistModal({
     for (const profile of combinedLocalityProfiles) {
       if (
         isProfileRevokedOrSuspended(profile.subjectStatus) ||
-        qualificationById[profile.id] === "revoked"
+        qualificationById.get(profile.id) === "revoked"
       ) {
         count += 1;
       }
@@ -619,35 +713,119 @@ export function AiLogicAssistModal({
 
   const unqualifiedCount = useMemo(
     () =>
-      activeNonRevokedProfiles.filter((profile) => qualificationById[profile.id] === "unqualified")
-        .length,
+      activeNonRevokedProfiles.filter(
+        (profile) => qualificationById.get(profile.id) === "unqualified",
+      ).length,
     [activeNonRevokedProfiles, qualificationById],
   );
 
   const unknownQualificationCount = useMemo(
     () =>
-      activeNonRevokedProfiles.filter((profile) => qualificationById[profile.id] === "unknown")
+      activeNonRevokedProfiles.filter((profile) => qualificationById.get(profile.id) === "unknown")
         .length,
     [activeNonRevokedProfiles, qualificationById],
   );
 
-  const activeModel = eligibleModels[0] ?? null;
-  const activeEnterpriseModel =
-    !isForbiddenByPolicy && isEnterpriseLocked
-      ? (enterpriseModels.find((m) => m.is_default) ?? enterpriseModels[0] ?? null)
-      : null;
-  const effectiveModelLabel = activeEnterpriseModel?.display_name ?? activeModel?.model ?? null;
-  const effectiveProfileId =
-    activeModel?.id ??
-    runtime.persistentWorkspace?.model_profile_id ??
-    activeEnterpriseModel?.id ??
-    null;
-  const effectiveProfileVersion = activeModel?.version ?? 1;
-  const hasReadyModel =
-    !isForbiddenByPolicy &&
-    effectiveProfileId !== null &&
-    effectiveModelLabel !== null &&
-    (activeModel !== null || activeEnterpriseModel !== null);
+  // AUI-3405, AUI-3406, AUI-3407, AUI-3408 : résoudre une seule cible cohérente (nom, profil, version)
+  // respectant local_only (aucun catalogue entreprise sans attestation de localité) et écartant les modèles désactivés.
+  const activeEnterpriseModel = useMemo<DynamicModelEntry | null>(() => {
+    if (isForbiddenByPolicy || isLocalOnlyPolicy || !isEnterpriseLocked) {
+      return null;
+    }
+    const admissible = enterpriseCatalog.models;
+    if (admissible.length === 0) {
+      return null;
+    }
+    if (enterpriseCatalog.defaultModelId) {
+      const byDefaultId = admissible.find((m) => m.id === enterpriseCatalog.defaultModelId);
+      if (byDefaultId) return byDefaultId;
+    }
+    return admissible.find((m) => m.is_default) ?? admissible[0] ?? null;
+  }, [enterpriseCatalog, isEnterpriseLocked, isForbiddenByPolicy, isLocalOnlyPolicy]);
+
+  const resolvedTarget = useMemo<ResolvedAiTarget | null>(() => {
+    if (isForbiddenByPolicy) {
+      return null;
+    }
+    const activeModel = eligibleModels[0] ?? null;
+    if (isLocalOnlyPolicy) {
+      return activeModel
+        ? {
+            label: activeModel.model,
+            profileId: activeModel.id,
+            profileVersion: activeModel.version,
+          }
+        : null;
+    }
+    if (activeEnterpriseModel) {
+      const matchedPreferred = eligibleModels.find((profile) =>
+        profileMatchesEnterpriseModel(profile, activeEnterpriseModel),
+      );
+      if (matchedPreferred) {
+        return {
+          label: activeEnterpriseModel.display_name,
+          profileId: matchedPreferred.id,
+          profileVersion: matchedPreferred.version,
+        };
+      }
+      const wsProfileId = runtime.persistentWorkspace?.model_profile_id?.trim() ?? null;
+      if (
+        wsProfileId &&
+        wsProfileId.toLowerCase() === activeEnterpriseModel.id.trim().toLowerCase()
+      ) {
+        return {
+          label: activeEnterpriseModel.display_name,
+          profileId: wsProfileId,
+          profileVersion: 1,
+        };
+      }
+      for (const entry of enterpriseCatalog.models) {
+        const matched = eligibleModels.find((profile) =>
+          profileMatchesEnterpriseModel(profile, entry),
+        );
+        if (matched) {
+          return {
+            label: entry.display_name,
+            profileId: matched.id,
+            profileVersion: matched.version,
+          };
+        }
+      }
+      if (activeModel) {
+        return {
+          label: activeModel.model,
+          profileId: activeModel.id,
+          profileVersion: activeModel.version,
+        };
+      }
+      return {
+        label: activeEnterpriseModel.display_name,
+        profileId: activeEnterpriseModel.id,
+        profileVersion: 1,
+      };
+    }
+    if (activeModel) {
+      return {
+        label: activeModel.model,
+        profileId: activeModel.id,
+        profileVersion: activeModel.version,
+      };
+    }
+    return null;
+  }, [
+    activeEnterpriseModel,
+    eligibleModels,
+    enterpriseCatalog.models,
+    isForbiddenByPolicy,
+    isLocalOnlyPolicy,
+    runtime.persistentWorkspace?.model_profile_id,
+  ]);
+
+  const effectiveModelLabel = resolvedTarget?.label ?? null;
+  const effectiveProfileId = resolvedTarget?.profileId ?? null;
+  const effectiveProfileVersion = resolvedTarget?.profileVersion ?? 1;
+  const requestedModelPolicy = isLocalOnlyPolicy ? "local_only" : "allowed_bounded";
+  const hasReadyModel = !isForbiddenByPolicy && resolvedTarget !== null;
 
   const localFallback = useMemo(
     () =>
@@ -691,7 +869,7 @@ export function AiLogicAssistModal({
           assistant_request: {
             profile_id: effectiveProfileId,
             profile_version: effectiveProfileVersion,
-            model_policy: "allowed_bounded",
+            model_policy: requestedModelPolicy,
             max_output_tokens: 512,
           },
         },
@@ -760,15 +938,15 @@ export function AiLogicAssistModal({
       if (isAborted()) return;
       // AUI-0742 : n’attribuer « ai_model » QUE lorsqu’un message assistant non vide est effectivement reçu.
       if (pollOutcome === "received" && modelExplanation !== null) {
-        const verifiedAiPatch =
+        const structuredAiPatch =
           domain === "workflow"
-            ? extractVerifiedWorkflowProposal(modelExplanation, redactedSource.redacted)
+            ? extractStructuredWorkflowProposal(modelExplanation, redactedSource.redacted)
             : null;
         setProposal({
           explanation: modelExplanation,
           explanationSource: "ai_model",
-          proposedValue: verifiedAiPatch ?? localFallback.proposedValue,
-          proposalSource: verifiedAiPatch ? "ai_model" : "local_rule",
+          proposedValue: structuredAiPatch ?? localFallback.proposedValue,
+          proposalSource: structuredAiPatch ? "ai_model" : "local_rule",
           source: "ai_model",
         });
         return;
@@ -821,6 +999,7 @@ export function AiLogicAssistModal({
     readOnlySession,
     redactedError.redacted,
     redactedSource.redacted,
+    requestedModelPolicy,
     transport,
   ]);
 
@@ -935,10 +1114,10 @@ export function AiLogicAssistModal({
                               ? "L’état de qualification des profils configurés est inconnu (vérification indisponible). Le diagnostic hors-ligne reste disponible."
                               : excludedRevokedCount > 0
                                 ? "Les profils détectés pour cette portée sont retirés ou suspendus et ne peuvent pas être utilisés."
-                                : isEnterpriseLocked
-                                  ? "Aucun modèle entreprise actif n’a été renvoyé pour le moment. Vous pouvez vérifier la correction structurelle proposée hors-ligne."
-                                  : isLocalOnlyPolicy
-                                    ? "Votre politique limite l’exécution aux modèles locaux. Ajoutez un modèle local qualifié pour activer l’analyse IA."
+                                : isLocalOnlyPolicy
+                                  ? "Votre politique limite l’exécution aux modèles locaux. Aucun profil local qualifié et attesté n’est disponible pour le moment ; le diagnostic hors-ligne reste consultable."
+                                  : isEnterpriseLocked
+                                    ? "Aucun modèle entreprise actif n’a été renvoyé pour le moment. Vous pouvez vérifier la correction structurelle proposée hors-ligne."
                                     : "Aucun modèle prêt n’est configuré pour le moment. Vous pouvez tout de même vérifier la correction structurelle proposée hors-ligne."}
                   </p>
                   {!isForbiddenByPolicy && scopeErrors.length > 0 ? (
@@ -973,8 +1152,9 @@ export function AiLogicAssistModal({
                 <div>
                   <strong>Modèle autorisé prêt : {effectiveModelLabel}</strong>
                   <p className="space-muted">
-                    L’appel reste strictement opt-in, borné en jetons et soumis à la politique
-                    active.
+                    {isLocalOnlyPolicy
+                      ? "L’appel reste strictement opt-in, borné en jetons et limité aux modèles locaux attestés (local_only)."
+                      : "L’appel reste strictement opt-in, borné en jetons et soumis à la politique active."}
                   </p>
                 </div>
                 <Button
@@ -1015,7 +1195,7 @@ export function AiLogicAssistModal({
                 <strong>Correctif proposé à l’application</strong>
                 <span className="badge" data-testid="ai-logic-assist-patch-source">
                   {displayedProposal.proposalSource === "ai_model"
-                    ? "Proposition structurée du modèle (vérifiée)"
+                    ? "Proposition structurée du modèle (forme JSON contrôlée — validation serveur requise)"
                     : "Correction locale déterministe (règles hors-ligne)"}
                 </span>
               </div>
@@ -1033,7 +1213,7 @@ export function AiLogicAssistModal({
                   beforeLabel: "Configuration actuelle",
                   afterLabel:
                     displayedProposal.proposalSource === "ai_model"
-                      ? "Proposition IA vérifiée"
+                      ? "Proposition IA (forme JSON contrôlée, à valider)"
                       : "Correction locale proposée",
                 }}
               />

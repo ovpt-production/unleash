@@ -36,15 +36,93 @@ export type SyncedSkillEntry = {
   readonly updated_at?: string | null;
 };
 
+export type SyncedSkillsSourceKind =
+  | "aifm_live"
+  | "aifm_central"
+  | "pvc_cache"
+  | "pvc_cache_offline_fallback"
+  | "pvc_write_failed"
+  | "pvc_read_failed"
+  | "empty"
+  | "unknown";
+
+export const MAX_SYNCED_SKILLS_DEFAULT_LIMIT = 256;
+
+const SYNCED_SKILLS_SOURCE_MAP: ReadonlyMap<string, SyncedSkillsSourceKind> = new Map([
+  ["aifm_live", "aifm_live"],
+  ["aifm_central", "aifm_central"],
+  ["pvc_cache", "pvc_cache"],
+  ["pvc_cache_offline_fallback", "pvc_cache_offline_fallback"],
+  ["pvc_write_failed", "pvc_write_failed"],
+  ["pvc_read_failed", "pvc_read_failed"],
+  ["read_error", "pvc_read_failed"],
+  ["empty", "empty"],
+]);
+
 export type SyncedSkillsCatalog = {
   readonly skills: readonly SyncedSkillEntry[];
   readonly synced_at?: string | null;
+  readonly checked_at?: string | null;
+  readonly content_updated_at?: string | null;
   readonly count: number;
+  readonly total_count?: number | null;
+  readonly limit?: number | null;
+  readonly truncated?: boolean;
   readonly source: string;
+  readonly persisted?: boolean | null;
+  readonly read_error?: boolean;
+  readonly last_sync_status?: string | null;
+  readonly warning?: string | null;
   readonly skills_dir?: string | null;
   readonly aifm_skills_url?: string | null;
   readonly enterprise_managed: boolean;
 };
+
+export function classifySyncedSkillsSource(
+  source: string | null | undefined,
+): SyncedSkillsSourceKind {
+  if (typeof source !== "string") return "unknown";
+  return SYNCED_SKILLS_SOURCE_MAP.get(source.trim()) ?? "unknown";
+}
+
+export function isSyncedSkillsWriteFailed(
+  catalog: SyncedSkillsCatalog | null | undefined,
+): boolean {
+  if (!catalog) return false;
+  return (
+    classifySyncedSkillsSource(catalog.source) === "pvc_write_failed" || catalog.persisted === false
+  );
+}
+
+export function isSyncedSkillsOfflineFallback(
+  catalog: SyncedSkillsCatalog | null | undefined,
+): boolean {
+  if (!catalog) return false;
+  return (
+    classifySyncedSkillsSource(catalog.source) === "pvc_cache_offline_fallback" ||
+    catalog.last_sync_status === "offline_fallback" ||
+    catalog.last_sync_status === "failed"
+  );
+}
+
+export function isSyncedSkillsReadError(catalog: SyncedSkillsCatalog | null | undefined): boolean {
+  if (!catalog) return false;
+  return (
+    classifySyncedSkillsSource(catalog.source) === "pvc_read_failed" || catalog.read_error === true
+  );
+}
+
+export function isSyncedSkillsTruncated(catalog: SyncedSkillsCatalog | null | undefined): boolean {
+  if (!catalog) return false;
+  if (catalog.truncated === true) return true;
+  if (typeof catalog.total_count === "number" && catalog.total_count > catalog.skills.length) {
+    return true;
+  }
+  if (typeof catalog.limit === "number" && catalog.limit > 0 && catalog.count >= catalog.limit) {
+    return true;
+  }
+  return catalog.skills.length >= MAX_SYNCED_SKILLS_DEFAULT_LIMIT;
+}
 
 export type PersistentWorkspaceDetails = {
   readonly workspaceDir: string;
@@ -73,6 +151,10 @@ function readStringArray(value: unknown): readonly string[] {
 
 function readFiniteNonNegativeNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function readOptionalNonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
 /**
@@ -257,6 +339,8 @@ export function formatContextWindow(contextWindow: number | null | undefined): s
   return `${contextWindow.toLocaleString("fr-FR")} jetons`;
 }
 
+let sharedSyncTimestampFormatter: Intl.DateTimeFormat | null = null;
+
 /** Formate un horodatage ISO-8601 de synchronisation de manière lisible en français. */
 export function formatSyncTimestamp(iso: string | null | undefined): string | null {
   if (typeof iso !== "string" || iso.trim().length === 0) {
@@ -266,12 +350,13 @@ export function formatSyncTimestamp(iso: string | null | undefined): string | nu
   if (Number.isNaN(parsed)) {
     return iso.trim();
   }
-  return new Intl.DateTimeFormat("fr-FR", {
+  sharedSyncTimestampFormatter ??= new Intl.DateTimeFormat("fr-FR", {
     day: "2-digit",
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
-  }).format(parsed);
+  });
+  return sharedSyncTimestampFormatter.format(parsed);
 }
 
 /** Parse et normalise le payload JSON de `GET /api/v1/models`. */
@@ -370,23 +455,54 @@ export function parseSyncedSkillsCatalog(value: unknown): SyncedSkillsCatalog {
       },
     ];
   });
-  const syncedAt =
-    typeof rec.synced_at === "string" && rec.synced_at.trim().length > 0
-      ? rec.synced_at.trim()
-      : null;
-  const skillsDir =
-    typeof rec.skills_dir === "string" && rec.skills_dir.trim().length > 0
-      ? rec.skills_dir.trim()
-      : null;
+  const syncedAt = readOptionalNonEmptyString(rec.synced_at);
+  const checkedAt =
+    readOptionalNonEmptyString(rec.checked_at) ??
+    readOptionalNonEmptyString(rec.last_checked_at) ??
+    readOptionalNonEmptyString(rec.verified_at);
+  const contentUpdatedAt =
+    readOptionalNonEmptyString(rec.content_updated_at) ??
+    readOptionalNonEmptyString(rec.updated_at);
+  const skillsDir = readOptionalNonEmptyString(rec.skills_dir);
   const aifmSkillsUrl =
     typeof rec.aifm_skills_url === "string" ? sanitizeScribePublicUrl(rec.aifm_skills_url) : null;
   const count = readFiniteNonNegativeNumber(rec.count) ?? skills.length;
+  const totalCount =
+    readFiniteNonNegativeNumber(rec.total_count) ?? readFiniteNonNegativeNumber(rec.upstream_total);
+  const limit =
+    readFiniteNonNegativeNumber(rec.limit) ?? readFiniteNonNegativeNumber(rec.max_skills);
+  const source = readOptionalNonEmptyString(rec.source) ?? "empty";
+  const persisted =
+    typeof rec.persisted === "boolean"
+      ? rec.persisted
+      : source === "pvc_write_failed"
+        ? false
+        : null;
+  const readError =
+    rec.read_error === true || source === "pvc_read_failed" || source === "read_error";
+  const lastSyncStatus = readOptionalNonEmptyString(rec.last_sync_status);
+  const warning =
+    readOptionalNonEmptyString(rec.warning) ??
+    readOptionalNonEmptyString(rec.last_sync_error) ??
+    readOptionalNonEmptyString(rec.error);
+  const truncated =
+    rec.truncated === true ||
+    (totalCount !== null && totalCount > skills.length) ||
+    (limit !== null && limit > 0 && count >= limit);
   return {
     skills,
     synced_at: syncedAt,
+    checked_at: checkedAt,
+    content_updated_at: contentUpdatedAt,
     count,
-    source:
-      typeof rec.source === "string" && rec.source.trim().length > 0 ? rec.source.trim() : "empty",
+    total_count: totalCount,
+    limit,
+    truncated,
+    source,
+    persisted,
+    read_error: readError,
+    last_sync_status: lastSyncStatus,
+    warning,
     skills_dir: skillsDir,
     aifm_skills_url: aifmSkillsUrl,
     enterprise_managed: rec.enterprise_managed === true,

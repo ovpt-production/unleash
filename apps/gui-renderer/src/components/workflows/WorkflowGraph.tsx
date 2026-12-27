@@ -255,6 +255,49 @@ function ObservedActionOutputs({
   );
 }
 
+const FAILURE_CODE_LABELS = new Map<string, string>([
+  ["SOURCE_INCOMPLETE", "Source incomplète"],
+  ["DONE_NOT_MET", "Condition de succès non satisfaite"],
+  ["BUDGET_EXCEEDED", "Budget épuisé"],
+  ["APPROVAL_DENIED", "Approbation refusée"],
+  ["APPROVAL_TIMEOUT", "Délai d’approbation dépassé"],
+  ["STEP_TIMEOUT", "Délai d’exécution dépassé"],
+  ["TIMEOUT", "Délai d’exécution dépassé"],
+  ["ACTION_FAILED", "Échec de l’action"],
+  ["POLICY_DENIED", "Bloqué par la politique de sécurité"],
+  ["CONTRACT_VIOLATION", "Violation du contrat de sortie"],
+  ["OUTCOME_UNKNOWN", "Issue inconnue (réconciliation requise)"],
+  ["CANCELLED", "Exécution annulée"],
+  ["VALIDATION_FAILED", "Validation échouée"],
+]);
+
+const ACTION_TYPE_LABELS = new Map<string, string>([
+  ["write_report", "Écriture du rapport"],
+  ["read_file", "Lecture de fichier"],
+  ["write_file", "Écriture de fichier"],
+  ["csv_reconcile", "Rapprochement CSV"],
+  ["reconcile_csv", "Rapprochement CSV"],
+  ["csv_import", "Import de données CSV"],
+  ["import_csv", "Import de données CSV"],
+  ["csv_validate", "Validation des données CSV"],
+  ["validate_csv", "Validation des données CSV"],
+  ["http_request", "Requête HTTP"],
+  ["shell_command", "Commande locale"],
+  ["browser_action", "Action navigateur"],
+  ["model_call", "Appel modèle borné"],
+  ["llm_call", "Appel modèle borné"],
+]);
+
+function formatFailureCodeLabel(code: string): string {
+  const normalized = code.trim().toUpperCase();
+  return FAILURE_CODE_LABELS.get(normalized) ?? "Motif technique non répertorié";
+}
+
+function formatActionTypeLabel(actionType: string): string {
+  const normalized = actionType.trim().toLowerCase();
+  return ACTION_TYPE_LABELS.get(normalized) ?? "Action technique non répertoriée";
+}
+
 function ObservedActivity({ node }: { node: WorkflowGraphNode }) {
   const terminal = asOptionalRecord(node.technical?.terminal_observation);
   const terminalState = terminal ? readOptionalString(terminal, "state") : null;
@@ -305,7 +348,12 @@ function ObservedActivity({ node }: { node: WorkflowGraphNode }) {
                       {workflowStateLabel("approval_required")}
                     </span>
                   ) : null}
-                  {failure ? <code>{failure}</code> : null}
+                  {failure ? (
+                    <span className="workflow-graph-failure-reason">
+                      {formatFailureCodeLabel(failure)} (
+                      <code title="Code technique">{failure}</code>)
+                    </span>
+                  ) : null}
                 </li>
               );
             })}
@@ -316,14 +364,18 @@ function ObservedActivity({ node }: { node: WorkflowGraphNode }) {
         <div className="workflow-graph-activity">
           <h5>Actions enregistrées</h5>
           <ul>
-            {actions.map((action) => (
-              <li key={readString(action, "action_id")}>
-                {readString(action, "action_type")} ·{" "}
-                {workflowStateLabel(readString(action, "state"))} ·{" "}
-                {durationLabel(action) ?? "Durée non observée"}
-                <ObservedActionOutputs action={action} node={node} />
-              </li>
-            ))}
+            {actions.map((action) => {
+              const actionType = readString(action, "action_type");
+              return (
+                <li key={readString(action, "action_id")}>
+                  {formatActionTypeLabel(actionType)}{" "}
+                  <code title="Type d’action technique">{actionType}</code> ·{" "}
+                  {workflowStateLabel(readString(action, "state"))} ·{" "}
+                  {durationLabel(action) ?? "Durée non observée"}
+                  <ObservedActionOutputs action={action} node={node} />
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : null}
@@ -334,7 +386,12 @@ function ObservedActivity({ node }: { node: WorkflowGraphNode }) {
             {workflowStateLabel(terminalState)}
           </p>
           {terminalMessage ? <p>{terminalMessage}</p> : null}
-          {typeof terminal.code === "string" ? <code>{terminal.code}</code> : null}
+          {typeof terminal.code === "string" && terminal.code.trim().length > 0 ? (
+            <p className="workflow-graph-terminal-code">
+              {formatFailureCodeLabel(terminal.code)} (
+              <code title="Code technique">{terminal.code}</code>)
+            </p>
+          ) : null}
         </div>
       ) : null}
     </>
@@ -693,8 +750,11 @@ export function WorkflowGraph({
       ) : null}
       <div className="workflow-graph-edge-hint-slot">
         {hintEdge ? (
-          <p className="workflow-graph-edge-hint" role="tooltip">
-            {hintEdge.label}
+          <p id={`${id}-edge-hint`} className="workflow-graph-edge-hint" role="tooltip">
+            {hintEdge.label} ·{" "}
+            {hintEdge.bindings
+              ? "Liaison de données — Entrée pour inspecter"
+              : "Liaison de parcours — Entrée pour inspecter"}
           </p>
         ) : null}
       </div>
@@ -790,6 +850,10 @@ export function WorkflowGraph({
                       const { d, labelX, labelY } = edgePlacement(from, to, edge);
                       const open = selectedEdge === edge;
                       const edgeState = resolveEdgeRuntimeState(from, to);
+                      const describedByIds = [
+                        hintEdge === edge ? `${id}-edge-hint` : null,
+                        !labelsReadable ? `${id}-edge-label-help` : null,
+                      ].filter((value): value is string => value !== null);
                       return (
                         <g
                           key={`${edge.from}>${edge.to}:${edge.label}`}
@@ -800,7 +864,9 @@ export function WorkflowGraph({
                           tabIndex={0}
                           aria-label={`${from.label} → ${to.label} · ${edge.label}`}
                           aria-pressed={open}
-                          aria-describedby={labelsReadable ? undefined : `${id}-edge-label-help`}
+                          aria-describedby={
+                            describedByIds.length > 0 ? describedByIds.join(" ") : undefined
+                          }
                           onMouseEnter={() => {
                             setHintEdge(edge);
                           }}

@@ -123,7 +123,8 @@ function readTerminalTheme(host: HTMLElement): ITheme {
   };
 }
 
-function applyHostTerminalTokens(host: HTMLElement, theme: ITheme): void {
+function applyHostTerminalTokens(host: HTMLElement, theme: ITheme, isDark: boolean): void {
+  host.dataset.terminalTheme = isDark ? "dark" : "light";
   if (theme.background) {
     host.style.setProperty("--xterm-bg", theme.background);
   }
@@ -283,6 +284,22 @@ function flushTerminalOutput(view: TerminalView) {
   else complete();
 }
 
+/** AUI-4743 : restaure la projection complète après changement de colonnes sans dupliquer les lignes ni perdre la position. */
+function replayRenderedAfterResize(view: TerminalView) {
+  if (view.disposed || !view.ready || view.writing || view.rendered.length === 0) return;
+  const snapshot = view.rendered;
+  const savedIntent = view.intent;
+  view.writing = true;
+  view.instance.reset();
+  const complete = () => {
+    if (view.disposed) return;
+    restoreScrollAnchor(view, savedIntent, true);
+    view.writing = false;
+    flushTerminalOutput(view);
+  };
+  view.instance.write(snapshot, complete);
+}
+
 type TerminalPanelProps = {
   terminal: TerminalProjection | null;
   transport: TransportAdapter;
@@ -290,6 +307,7 @@ type TerminalPanelProps = {
   showInput?: boolean;
   onInputSent?: () => void;
   historyKey?: string;
+  demoNotice?: string | null;
 };
 
 export function TerminalPanel({
@@ -299,6 +317,7 @@ export function TerminalPanel({
   showInput = true,
   onInputSent,
   historyKey = "live",
+  demoNotice = null,
 }: TerminalPanelProps) {
   const runtime = useRuntimeContext();
   const projectCtx = useContext(ProjectContext);
@@ -315,18 +334,33 @@ export function TerminalPanel({
   };
   const ptyInputRef = useRef<HTMLInputElement | null>(null);
   const titleId = useId();
-  const [commandInput, setCommandInput] = useState("");
+  const terminalKey = terminal
+    ? `${terminal.terminalId ?? "proc"}:${terminal.processRunUuid}:${String(terminal.fence)}`
+    : "none";
+  const [commandInputState, setCommandInputState] = useState<{
+    readonly key: string;
+    readonly value: string;
+  }>({ key: terminalKey, value: "" });
   const [inputSeq, setInputSeq] = useState<number>(terminal?.nextInputSeq ?? 1);
   const [extraLinesState, setExtraLinesState] = useState<{
     key: string;
     lines: string[];
   }>({ key: "", lines: [] });
-  const [lastReceipt, setLastReceipt] = useState<CommandReceipt | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string>("Lecture bornée active");
+  const [lastReceiptState, setLastReceiptState] = useState<{
+    readonly key: string;
+    readonly receipt: CommandReceipt | null;
+  }>({ key: "", receipt: null });
+  const [statusMessageState, setStatusMessageState] = useState<{
+    readonly key: string;
+    readonly message: string;
+  }>({ key: "", message: "Lecture bornée active" });
+  const [sendingForKey, setSendingForKey] = useState<string | null>(null);
 
-  const terminalKey = terminal
-    ? `${terminal.terminalId ?? "proc"}:${terminal.processRunUuid}:${String(terminal.fence)}`
-    : "none";
+  const commandInput = commandInputState.key === terminalKey ? commandInputState.value : "";
+  const lastReceipt = lastReceiptState.key === terminalKey ? lastReceiptState.receipt : null;
+  const statusMessage =
+    statusMessageState.key === terminalKey ? statusMessageState.message : "Lecture bornée active";
+  const isSending = sendingForKey === terminalKey;
 
   const lines = useMemo<readonly string[]>(() => {
     const base = terminal?.initialLines ?? [];
@@ -467,6 +501,9 @@ export function TerminalPanel({
           } finally {
             resizing = false;
           }
+          if (view && view.ready && !view.writing && view.rendered.length > 0) {
+            replayRenderedAfterResize(view);
+          }
         }
       }
       host.dataset.terminalFontSize = String(instance.options.fontSize);
@@ -479,7 +516,11 @@ export function TerminalPanel({
       measureContext = host.ownerDocument.createElement("canvas").getContext("2d");
       const { style, fontSize, lineHeight } = terminalFontMetrics(host);
       const initialTheme = readTerminalTheme(host);
-      applyHostTerminalTokens(host, initialTheme);
+      applyHostTerminalTokens(
+        host,
+        initialTheme,
+        host.ownerDocument.documentElement.dataset.theme === "dark",
+      );
       instance = new Terminal({
         convertEol: true,
         disableStdin: true,
@@ -582,7 +623,11 @@ export function TerminalPanel({
       const syncAppearance = () => {
         if (instance && !disposed) {
           const nextTheme = readTerminalTheme(host);
-          applyHostTerminalTokens(host, nextTheme);
+          applyHostTerminalTokens(
+            host,
+            nextTheme,
+            host.ownerDocument.documentElement.dataset.theme === "dark",
+          );
           instance.options.theme = nextTheme;
         }
         fit();
@@ -656,22 +701,30 @@ export function TerminalPanel({
   const effectiveProjectId = terminal.projectId ?? projectCtx?.projectId ?? null;
   const hasVerifiedTarget = Boolean(effectiveProjectId && terminal.terminalId);
   const canSend = Boolean(
-    !readOnlySession && hasVerifiedTarget && terminal.leaseId && commandInput.trim().length > 0,
+    !readOnlySession &&
+    !isSending &&
+    hasVerifiedTarget &&
+    terminal.leaseId &&
+    commandInput.trim().length > 0,
   );
   const sendDisabledReason = readOnlySession
     ? "Envoi désactivé en session lecture seule."
-    : !hasVerifiedTarget
-      ? "Vue consultative : le projet associé à ce terminal n’est pas attesté par cette projection. Ouvrez l’espace Activité et terminaux pour interagir."
-      : !terminal.leaseId
-        ? "Session interactive non acquise : obtenez un bail de contrôle avant d’envoyer une commande."
-        : commandInput.trim().length === 0
-          ? "Saisissez une commande pour activer l’envoi."
-          : null;
+    : isSending
+      ? "Envoi de la commande en cours…"
+      : !hasVerifiedTarget
+        ? "Vue consultative : le projet associé à ce terminal n’est pas attesté par cette projection. Ouvrez l’espace Activité et terminaux pour interagir."
+        : !terminal.leaseId
+          ? "Session interactive non acquise : obtenez un bail de contrôle avant d’envoyer une commande."
+          : commandInput.trim().length === 0
+            ? "Saisissez une commande pour activer l’envoi."
+            : null;
 
   const handleSendCommand = async (): Promise<void> => {
-    if (readOnlySession) {
+    if (readOnlySession || isSending) {
       return;
     }
+    const targetKey = terminalKey;
+    const submittedText = commandInput;
     const command = buildSendTerminalInputCommand({
       projectId: effectiveProjectId,
       terminalId: terminal.terminalId ?? null,
@@ -680,32 +733,43 @@ export function TerminalPanel({
       fence: terminal.fence,
       controlRevision: terminal.controlRevision ?? terminal.fence,
       inputSeq: effectiveSeq,
-      inputText: commandInput,
+      inputText: submittedText,
     });
     if (!command) {
       return;
     }
+    setSendingForKey(targetKey);
+    setStatusMessageState({ key: targetKey, message: "Envoi en cours…" });
     try {
       const receipt = await transport.submitCommand("SendTerminalInput", command);
-      setLastReceipt(receipt);
+      setLastReceiptState({ key: targetKey, receipt });
       if (receipt.state === "accepted" || receipt.state === "completed") {
-        const echoLine = `> ${commandInput.trim()}`;
+        const echoLine = `> ${submittedText.trim()}`;
         setExtraLinesState((prev) => ({
-          key: terminalKey,
-          lines: prev.key === terminalKey ? [...prev.lines, echoLine].slice(-2000) : [echoLine],
+          key: targetKey,
+          lines: prev.key === targetKey ? [...prev.lines, echoLine].slice(-2000) : [echoLine],
         }));
-        setStatusMessage("Commande envoyée");
-        setCommandInput("");
+        setStatusMessageState({ key: targetKey, message: "Commande envoyée" });
+        setCommandInputState((prev) =>
+          prev.key === targetKey && prev.value === submittedText
+            ? { key: targetKey, value: "" }
+            : prev,
+        );
         setInputSeq(effectiveSeq + 1);
         onInputSent?.();
       } else {
-        setStatusMessage("Envoi refusé par le service");
+        setStatusMessageState({ key: targetKey, message: "Envoi refusé par le service" });
         ptyInputRef.current?.focus();
       }
     } catch (error) {
       const details = extractErrorDetails(error);
-      setStatusMessage(`Échec de l’envoi vers le terminal : ${details.message}`);
+      setStatusMessageState({
+        key: targetKey,
+        message: `Échec de l’envoi vers le terminal : ${details.message}`,
+      });
       ptyInputRef.current?.focus();
+    } finally {
+      setSendingForKey((prev) => (prev === targetKey ? null : prev));
     }
   };
 
@@ -714,8 +778,13 @@ export function TerminalPanel({
       <div className="panel-header">
         <div>
           <h2 id={titleId} className="panel-title">
-            Terminal
+            {demoNotice ? "Terminal (exemple de démonstration)" : "Terminal"}
           </h2>
+          {demoNotice ? (
+            <p className="space-subtitle" data-testid="terminal-demo-provenance-notice">
+              {demoNotice}
+            </p>
+          ) : null}
           <TechnicalDetails
             title="Détails techniques du terminal"
             entries={[
@@ -856,13 +925,15 @@ export function TerminalPanel({
               disabled={readOnlySession}
               placeholder="Saisir une commande"
               onChange={(e) => {
-                setCommandInput(e.currentTarget.value);
+                const nextValue = e.currentTarget.value;
+                setCommandInputState({ key: terminalKey, value: nextValue });
               }}
             />
           </label>
           <Button
             type="submit"
             className="control-button control-button-primary"
+            isPending={isSending}
             isDisabled={!canSend}
           >
             Envoyer au terminal

@@ -42,15 +42,27 @@ export function CatalogDetails({
   );
 }
 
+function isCompactMetaValue(value: ReactNode): boolean {
+  if (typeof value === "number") return true;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 && trimmed.length <= 16 && !trimmed.includes("\n");
+  }
+  return false;
+}
+
 export function CatalogMeta({ rows }: { rows: ReadonlyArray<readonly [string, ReactNode]> }) {
   return (
     <dl className="catalog-meta">
-      {rows.map(([label, value]) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd>{value ?? "Non renseigné"}</dd>
-        </div>
-      ))}
+      {rows.map(([label, value]) => {
+        const compact = isCompactMetaValue(value);
+        return (
+          <div key={label} data-compact={compact ? "true" : undefined}>
+            <dt>{label}</dt>
+            <dd>{value ?? "Non renseigné"}</dd>
+          </div>
+        );
+      })}
     </dl>
   );
 }
@@ -105,8 +117,32 @@ export function branchLabel(branch: string): string {
   return branch.replace(/^refs\/heads\//, "");
 }
 
+const sharedDateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+export function clearDateFormatterCache(): void {
+  sharedDateFormatters.clear();
+}
+
+export function getSharedDateFormatter(
+  locale = "fr-FR",
+  dateStyle: "full" | "long" | "medium" | "short" = "medium",
+  timeStyle: "full" | "long" | "medium" | "short" = "short",
+  timeZone?: string,
+): Intl.DateTimeFormat {
+  const key = `${locale}|${dateStyle}|${timeStyle}|${timeZone ?? "default"}`;
+  const existing = sharedDateFormatters.get(key);
+  if (existing) return existing;
+  const created = new Intl.DateTimeFormat(locale, {
+    dateStyle,
+    timeStyle,
+    ...(timeZone ? { timeZone } : {}),
+  });
+  sharedDateFormatters.set(key, created);
+  return created;
+}
+
 export function dateLabel(timestamp: number): string | null {
   const date = new Date(timestamp);
   if (!Number.isFinite(date.getTime())) return null;
-  return new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" }).format(date);
+  return getSharedDateFormatter().format(date);
 }
