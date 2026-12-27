@@ -70,6 +70,7 @@ const profiles = [
 export const scopeLabels: Readonly<Record<string, string>> = {
   "read:metadata": "Lire les métadonnées",
   "read:content": "Lire le contenu",
+  read_content: "Lire le contenu",
   "read:catalog": "Lire le catalogue",
   "read:finops": "Lire les métriques FinOps",
   "write:content": "Modifier les documents",
@@ -89,7 +90,7 @@ export const scopeLabels: Readonly<Record<string, string>> = {
 const scopeSuggestions: Readonly<Record<string, readonly string[]>> = {
   google_drive: ["openid", "https://www.googleapis.com/auth/drive.readonly"],
   onedrive: ["openid", "offline_access", "Files.Read", "Files.Read.All"],
-  notion: ["read:metadata", "read:content"],
+  notion: ["read_content"],
 };
 
 const refScopeLabels: Readonly<Record<string, string>> = {

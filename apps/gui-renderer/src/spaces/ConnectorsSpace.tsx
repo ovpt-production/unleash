@@ -79,6 +79,7 @@ const assignmentStateLabels: Readonly<Record<string, string>> = {
 const readScopes = new Set([
   "read:metadata",
   "read:content",
+  "read_content",
   "https://www.googleapis.com/auth/drive.readonly",
   "drive.readonly",
   "https://www.googleapis.com/auth/drive.metadata.readonly",
