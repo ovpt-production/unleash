@@ -1122,21 +1122,18 @@ fn spec_connect_account(
         (!default_profile_ref.is_empty()).then_some(default_profile_ref),
         is_secret_ref,
     );
-    let default_secret_ref = extras
-        .and_then(|e| e.secret_ref_id.as_deref())
-        .unwrap_or("");
+    let default_secret_ref = conn
+        .and_then(|c| crate::spaces::settings::latest_connector_secret_ref(state, c, extras))
+        .unwrap_or_default();
+    let expected_revision = if is_secret_ref {
+        conn.map_or(Revision::INITIAL, |c| c.revision)
+    } else {
+        Revision::INITIAL
+    };
     let default_account_id = conn
         .filter(|c| c.revision > Revision::INITIAL && !c.account_id.is_empty())
         .map_or("", |c| c.account_id.as_str());
-    let (aggregate_id, expected_revision) = if is_secret_ref {
-        (
-            conn.and_then(|c| c.account_id.parse::<Uuid>().ok())
-                .unwrap_or(fresh),
-            conn.map_or(Revision::INITIAL, |c| c.revision),
-        )
-    } else {
-        (fresh, Revision::INITIAL)
-    };
+    let aggregate_id = fresh;
     CommandSpec {
         summary: "Initier la connexion OAuth PKCE ou SecretRef d'un connecteur",
         project_id: state.spaces.overview.selected_project,
@@ -1175,7 +1172,7 @@ fn spec_connect_account(
             txt(
                 "secret_ref_id",
                 "ID SecretRef",
-                default_secret_ref,
+                &default_secret_ref,
                 false,
                 "Requis si auth_mode=secret_ref",
             ),
@@ -1195,7 +1192,7 @@ fn spec_connect_account(
                 "Compte existant",
                 default_account_id,
                 false,
-                "Optionnel : renouveler un compte existant",
+                "Optionnel : renouveler ou reconnecter un compte existant",
             ),
         ],
     }

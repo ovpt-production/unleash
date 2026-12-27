@@ -5,6 +5,7 @@ import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
 import { isEnterprisePolicyLocked, resolveAiGuardProvidersUrl } from "../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../ipc/runtimeContext";
+import { newUuid } from "../ipc/uuid";
 import { CatalogDetails, CatalogMeta } from "./catalogPresentation";
 import { isValidUuid, type SecretRefRow, type useSpaceCommand } from "./shared";
 
@@ -165,18 +166,31 @@ export function ConnectorSetup({
       (!account || account.provider === "notion")
     );
   });
-
-  // AUI-1088 : préférer la référence associée au compte Notion sélectionné plutôt que le rang 0 arbitraire.
+  const isRotatedRef = (ref: SecretRefRow) =>
+    accounts.some(
+      (account) =>
+        account.id === ref.targetId &&
+        Boolean(account.secretRefId) &&
+        account.secretRefId !== ref.refId,
+    );
+  compatibleRefs.sort(
+    (a, b) =>
+      (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0) ||
+      Number(isRotatedRef(b)) - Number(isRotatedRef(a)),
+  );
+  // AUI-1088 + CLDB-452 : préférer la référence active la plus récente associée au compte Notion
+  // sélectionné (ou unique compte cible lors d'une rotation sur un même compte).
   const selectedAccountMatchingRef =
     selectedAccount?.provider === "notion"
       ? (compatibleRefs.find((ref) => ref.targetId === selectedAccount.id) ?? null)
       : null;
+  const uniqueTargetIds = new Set(compatibleRefs.map((ref) => ref.targetId));
   const secretRef =
     compatibleRefs.find((ref) => ref.refId === selectedRef) ??
     selectedAccountMatchingRef ??
-    (compatibleRefs.length === 1 ? (compatibleRefs[0] ?? null) : null);
+    (uniqueTargetIds.size === 1 ? (compatibleRefs[0] ?? null) : null);
   const ambiguousNotionRef =
-    secretFlow && refsState === "ready" && compatibleRefs.length > 1 && secretRef === null;
+    secretFlow && refsState === "ready" && uniqueTargetIds.size > 1 && secretRef === null;
 
   const targetId =
     secretRef?.targetId ??
@@ -205,7 +219,7 @@ export function ConnectorSetup({
   const canRenewOAuth = !busy && selectedOAuthAccount !== null && isValidUuid(selectedOAuthAccount.id);
 
   function renewSelectedOAuth() {
-    if (!canRenewOAuth || !selectedOAuthAccount) return;
+    if (!selectedOAuthAccount || busy || !isValidUuid(selectedOAuthAccount.id)) return;
     const requested =
       selectedOAuthAccount.consentedScopes.length > 0
         ? { requested_scopes: [...selectedOAuthAccount.consentedScopes] }
@@ -276,7 +290,7 @@ export function ConnectorSetup({
     if (secretFlow && secretRef && target) {
       void command.submit("ConnectAccount", {
         projectId: null,
-        aggregateId: target,
+        aggregateId: matchingAccount ? newUuid() : target,
         expectedRevision: matchingAccount?.revision ?? 0,
         payload: {
           provider: "notion",

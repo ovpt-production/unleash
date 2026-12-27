@@ -1684,10 +1684,12 @@ fn payload_connectors(
                     payload.insert(String::from("secret_ref_id"), Value::String(sr));
                 }
                 if *expected_revision > Revision::INITIAL {
-                    payload.insert(
-                        String::from("account_id"),
-                        Value::String(aggregate_id.to_string()),
-                    );
+                    let acc_id =
+                        opt_str(map, "account_id").unwrap_or_else(|| aggregate_id.to_string());
+                    if aggregate_id.to_string() == acc_id {
+                        *aggregate_id = crate::backend::fresh_uuid();
+                    }
+                    payload.insert(String::from("account_id"), Value::String(acc_id));
                 }
             } else {
                 let target_account_id = opt_str(map, "account_id").or_else(|| {

@@ -443,6 +443,7 @@ pub struct SettingsState {
     pub(crate) requested_settings_scopes: VecDeque<SettingsScopeExpectation>,
     /// Références opaques `SecretRef` connues.
     pub secret_refs: Vec<SecretRefMetadata>,
+    pub(crate) secret_ref_meta: BTreeMap<String, (i64, bool)>,
     /// Index du preset cible sélectionné pour `BeginSecretImport`.
     pub secret_target_index: usize,
     /// UUID brouillon stable pour un premier secret connecteur.
@@ -494,6 +495,7 @@ impl Default for SettingsState {
             requested_policy_scopes: VecDeque::new(),
             requested_settings_scopes: VecDeque::new(),
             secret_refs: Vec::new(),
+            secret_ref_meta: BTreeMap::new(),
             secret_target_index: 0,
             connector_secret_draft_target: crate::backend::fresh_uuid().to_string(),
             secret_prompt: None,
@@ -779,12 +781,7 @@ impl SettingsState {
         );
 
         let project_id: Option<ProjectId> = state.spaces.overview.selected_project;
-        let parsed_target = resolve_aggregate_id(Some(&prompt.target_id), None);
-        let aggregate_id = if parsed_target.is_nil() {
-            crate::backend::fresh_uuid()
-        } else {
-            parsed_target
-        };
+        let aggregate_id = crate::backend::fresh_uuid();
         match crate::spaces::theme::dispatch_tracked_command(
             &state.connection,
             state.authority_generation,
@@ -1273,6 +1270,7 @@ impl SettingsState {
         else {
             return;
         };
+        self.secret_ref_meta.clear();
         self.secret_refs = arr
             .iter()
             .filter_map(|item| {
@@ -1283,8 +1281,25 @@ impl SettingsState {
                     .get("status")
                     .and_then(Value::as_str)
                     .unwrap_or("unknown");
+                let clean_id = sanitize_single_line(ref_id);
+                let ts = item
+                    .get("updated_at_ms")
+                    .and_then(Value::as_i64)
+                    .filter(|&v| v > 0)
+                    .or_else(|| item.get("created_at_ms").and_then(Value::as_i64))
+                    .unwrap_or(0);
+                let compat_connector = item
+                    .get("purpose")
+                    .and_then(Value::as_str)
+                    .is_none_or(|p| p == "connector_auth")
+                    && item
+                        .get("target_kind")
+                        .and_then(Value::as_str)
+                        .is_none_or(|k| matches!(k, "connector" | "connector_account"));
+                self.secret_ref_meta
+                    .insert(clean_id.clone(), (ts, compat_connector));
                 Some(SecretRefMetadata {
-                    ref_id: sanitize_single_line(ref_id),
+                    ref_id: clean_id,
                     scope: sanitize_single_line(&format!("{ns}/{tid}")),
                     status: sanitize_single_line(status),
                 })
@@ -2174,11 +2189,50 @@ fn build_test_connector_payload(acc: &ConnectorView) -> Map<String, Value> {
     payload
 }
 
+pub(crate) fn latest_connector_secret_ref(
+    state: &TuiState,
+    acc: &ConnectorView,
+    extras: Option<&ConnectorExtras>,
+) -> Option<String> {
+    let current = extras.and_then(|e| e.secret_ref_id.as_deref());
+    let cfg = &state.spaces.settings;
+    let is_active = |s: &SecretRefMetadata| matches!(s.status.as_str(), "active" | "configured");
+    cfg.secret_refs
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            is_active(s)
+                && cfg
+                    .secret_ref_meta
+                    .get(&s.ref_id)
+                    .is_none_or(|(_, compat)| *compat)
+                && s.scope
+                    .strip_prefix("connectors/")
+                    .or_else(|| s.scope.strip_prefix("connector/"))
+                    == Some(acc.account_id.as_str())
+        })
+        .max_by_key(|(idx, s)| {
+            (
+                cfg.secret_ref_meta.get(&s.ref_id).map_or(0, |(ts, _)| *ts),
+                Some(s.ref_id.as_str()) != current,
+                *idx,
+            )
+        })
+        .map(|(_, s)| s.ref_id.clone())
+        .or_else(|| current.map(str::to_owned))
+        .or_else(|| {
+            cfg.secret_refs
+                .iter()
+                .find(|s| s.scope.starts_with("connector/") && is_active(s))
+                .map(|s| s.ref_id.clone())
+        })
+}
+
 fn build_connect_account_parts(
     state: &TuiState,
     acc: &ConnectorView,
     extras: Option<&ConnectorExtras>,
-    project_id: Option<ProjectId>,
+    _project_id: Option<ProjectId>,
 ) -> Result<(Uuid, Revision, Map<String, Value>), &'static str> {
     let is_secret_ref = acc.provider == "notion"
         || canonical_connector_auth_mode(&acc.auth_mode) == "secret_ref"
@@ -2195,23 +2249,9 @@ fn build_connect_account_parts(
         );
     }
     if is_secret_ref {
-        let resolved_secret = extras
-            .and_then(|e| e.secret_ref_id.clone())
-            .or_else(|| {
-                state
-                    .spaces
-                    .settings
-                    .secret_refs
-                    .iter()
-                    .find(|s| {
-                        s.scope == format!("connectors/{}", acc.account_id)
-                            && matches!(s.status.as_str(), "active" | "configured")
-                    })
-                    .map(|s| s.ref_id.clone())
-            })
-            .ok_or(
-                "ConnectAccount (secret_ref) requiert d'abord un SecretRef configuré ('s' ou formulaire ConnectAccount)",
-            )?;
+        let resolved_secret = latest_connector_secret_ref(state, acc, extras).ok_or(
+            "ConnectAccount (secret_ref) requiert d'abord un SecretRef configuré ('s' ou formulaire ConnectAccount)",
+        )?;
         payload.insert(
             String::from("auth_mode"),
             Value::String(String::from("secret_ref")),
@@ -2229,10 +2269,7 @@ fn build_connect_account_parts(
                 String::from("account_id"),
                 Value::String(acc.account_id.clone()),
             );
-            (
-                resolve_aggregate_id(Some(&acc.account_id), project_id),
-                acc.revision,
-            )
+            (crate::backend::fresh_uuid(), acc.revision)
         } else {
             (crate::backend::fresh_uuid(), Revision::INITIAL)
         };

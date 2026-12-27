@@ -1522,8 +1522,10 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     await waitFor(() => {
       expect(transport.commands("ConnectAccount")).toHaveLength(2);
     });
-    expect(transport.commands("ConnectAccount")[1]?.request).toMatchObject({
-      aggregate_id: EXISTING_NOTION_ACC_ID,
+    const reconnectReq = transport.commands("ConnectAccount")[1]?.request;
+    expect(reconnectReq?.aggregate_id).not.toBe(EXISTING_NOTION_ACC_ID);
+    expect(reconnectReq?.aggregate_id).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(reconnectReq).toMatchObject({
       expected_revision: 2,
       payload: {
         provider: "notion",
@@ -1550,8 +1552,10 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     await waitFor(() => {
       expect(transport.commands("BeginSecretImport")).toHaveLength(1);
     });
-    expect(transport.commands("BeginSecretImport")[0]?.request).toMatchObject({
-      aggregate_id: NOTION_ACCOUNT_TARGET_ID,
+    const beginReq = transport.commands("BeginSecretImport")[0]?.request;
+    expect(beginReq?.aggregate_id).not.toBe(NOTION_ACCOUNT_TARGET_ID);
+    expect(beginReq?.aggregate_id).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(beginReq).toMatchObject({
       expected_revision: 0,
       payload: {
         namespace: "connectors",

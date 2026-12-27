@@ -227,13 +227,34 @@ impl GuiAppState {
         op: OperationName,
         input: GuiCommandInput,
     ) -> Result<CommandReceipt, GuiError> {
+        let compat_target = (op == OperationName::BeginSecretImport
+            && input
+                .payload
+                .get("target_kind")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|k| k.trim() == "connector"))
+        .then(|| {
+            input
+                .payload
+                .get("target_id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .flatten();
         let (receipt, begin_import_meta) = self
             .core
             .submit_command(op, input)
             .await
             .map_err(GuiError::from)?;
         if let Some(meta) = begin_import_meta {
-            self.register_begin_import_session(&meta.session_id, &meta.target_ref, meta.purpose)?;
+            self.register_begin_import_session(
+                &meta.session_id,
+                &meta.target_ref,
+                compat_target.as_deref(),
+                meta.purpose,
+            )?;
         }
         Ok(receipt)
     }
@@ -242,6 +263,7 @@ impl GuiAppState {
         &self,
         session_id: &str,
         target_ref: &str,
+        compat_target: Option<&str>,
         purpose_opt: Option<String>,
     ) -> Result<(), GuiError> {
         let purpose = purpose_opt.ok_or_else(|| GuiError::InvalidInput {
@@ -253,7 +275,7 @@ impl GuiAppState {
             .map_err(|_| GuiError::SecretImport {
                 detail: String::from("Registre des sessions d'import secrètes corrompu"),
             })?;
-        reg.register_begin_session(session_id, target_ref, &purpose)
+        reg.register_begin_session_with_compat(session_id, target_ref, compat_target, &purpose)
     }
 
     /// Synchronise un snapshot initial + watermark puis lance une tâche continue consommant

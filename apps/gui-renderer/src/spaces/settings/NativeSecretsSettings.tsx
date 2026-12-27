@@ -404,13 +404,13 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               }
               const cleanTargetId = connectorTargetId.trim();
               const isConnector = targetPreset === "connector";
-              const importSessionId = isConnector ? cleanTargetId : newUuid();
+              const importSessionId = newUuid();
               const cleanNamespace =
                 namespace.trim() || (isConnector ? "connectors" : "providers.openai");
               const cleanPurpose = purpose.trim() || (isConnector ? "connector_auth" : "api_key");
               const resolvedTargetKind = isConnector ? "connector" : "native_os_prompt";
               const resolvedTargetId = isConnector ? cleanTargetId : importSessionId;
-              const boundSecretRefId = resolvedTargetId;
+              const boundSecretRefId = importSessionId;
               const matchedConnector = isConnector
                 ? connectorOptions.find((account) => account.id === cleanTargetId)
                 : undefined;

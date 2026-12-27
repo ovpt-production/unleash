@@ -411,6 +411,7 @@ export type SecretRefRow = {
   readonly scopeId: string | null;
   readonly status: string;
   readonly revision: number;
+  readonly updatedAtMs?: number | null;
 };
 
 export function decodeSecretRefs(value: unknown): SecretRefRow[] {
@@ -438,6 +439,11 @@ export function decodeSecretRefs(value: unknown): SecretRefRow[] {
         scopeId: readOptionalString(rec, "scope_id"),
         status,
         revision: hasRevision ? revision : 0,
+        updatedAtMs:
+          Math.max(
+            readOptionalNumber(rec, "updated_at_ms") ?? 0,
+            readOptionalNumber(rec, "created_at_ms") ?? 0,
+          ) || null,
       },
     ];
   });
