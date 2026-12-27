@@ -279,7 +279,8 @@ function EnterpriseChatModelPicker({
           className="chat-model-popover"
           placement="top start"
           offset={8}
-          containerPadding={72}
+          containerPadding={12}
+          isNonModal
         >
           <Dialog className="chat-model-dialog" aria-label="Choisir un modèle">
             <div className="catalog-row">
@@ -771,7 +772,8 @@ function LocalChatModelPicker({
           className="chat-model-popover"
           placement="top start"
           offset={8}
-          containerPadding={72}
+          containerPadding={12}
+          isNonModal
         >
           <Dialog className="chat-model-dialog" aria-label="Choisir un modèle">
             <Heading slot="title">Votre modèle</Heading>

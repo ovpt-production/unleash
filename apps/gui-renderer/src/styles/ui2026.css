@@ -216,7 +216,7 @@
   padding: 0 9px;
   white-space: nowrap;
   flex-shrink: 0;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-control-border);
   background: var(--color-surface);
   font-size: 0.8125rem;
 }
@@ -263,7 +263,7 @@
   gap: 8px;
   min-height: 34px;
   padding: 3px 10px 3px 4px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-control-border);
   border-radius: var(--radius-pill);
   background: var(--color-surface);
   color: var(--color-text-primary);
@@ -2570,7 +2570,7 @@ details.local-disclosure:not(.panel-card):not([open]) {
   min-height: 34px;
   padding: 4px 10px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-control-border);
   background: var(--color-surface-subtle);
   color: var(--color-text-primary);
   font-size: 0.78rem;
@@ -2972,7 +2972,7 @@ details.local-disclosure:not(.panel-card):not([open]) {
   padding: 7px 10px;
   text-align: left;
   border-radius: var(--radius-control);
-  border: 1px solid transparent;
+  border: 1px solid var(--color-control-border);
   background: var(--color-surface-subtle);
   color: var(--color-text-primary);
   font-size: 0.82rem;

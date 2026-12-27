@@ -555,9 +555,9 @@ export function WorkspacesSpace({
                         <CatalogDetails title="Détails techniques">
                           <CatalogMeta
                             rows={[
-                              ["Identifiant", item.id],
+                              ["Référence", `ws-${item.id.slice(0, 8)}`],
                               ["Chemin", item.path],
-                              ["Dépôt", item.repoId],
+                              ["Dépôt", item.repoId ? `repo-${item.repoId.slice(0, 8)}` : null],
                             ]}
                           />
                         </CatalogDetails>

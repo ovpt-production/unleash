@@ -52,7 +52,14 @@ const icons: Record<WorkflowNodeKind, string> = {
 
 export function WorkflowIcon({ kind }: { kind: WorkflowNodeKind }) {
   return (
-    <svg viewBox="0 0 18 18" width={18} height={18} aria-hidden="true">
+    <svg
+      viewBox="0 0 18 18"
+      width={18}
+      height={18}
+      fill="none"
+      stroke="currentColor"
+      aria-hidden="true"
+    >
       <path
         d={icons[kind]}
         fill="none"

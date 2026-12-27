@@ -213,6 +213,10 @@ function buildRelativeCanonicalPath(route: {
   }
 }
 
+const DESTINATION_ALIASES: Readonly<Record<string, Destination>> = {
+  studio: "skills",
+};
+
 function parseSegments(
   segments: readonly string[],
   defaultDestination: Destination,
@@ -221,10 +225,11 @@ function parseSegments(
   readonly itemId: string | null;
   readonly subView: string | null;
 } | null {
-  const head = segments[0]?.toLowerCase();
-  if (!head) {
+  const rawHead = segments[0]?.toLowerCase();
+  if (!rawHead) {
     return { destination: defaultDestination, itemId: null, subView: null };
   }
+  const head = DESTINATION_ALIASES[rawHead] ?? rawHead;
   if (!isDestination(head)) {
     return null;
   }

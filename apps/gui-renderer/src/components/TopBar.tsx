@@ -431,7 +431,7 @@ export function TopBar(props: Props) {
           <button
             ref={connectionTriggerRef}
             type="button"
-            className="inline-flex cursor-pointer items-center rounded-full border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ovpt-focus"
+            className="inline-flex min-h-7 cursor-pointer items-center rounded-full border-0 bg-transparent px-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ovpt-focus"
             aria-expanded={connectionOpen}
             aria-controls={connectionPanelId}
             aria-label={`${connectionPrefix} · ${props.status}`}
