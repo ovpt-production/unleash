@@ -32,6 +32,7 @@ export function GuidedTemplatePicker({
   onSearch,
   onSelect,
   onRetry,
+  readOnly = false,
 }: {
   reading: Reading<TemplateRow[]>;
   selectedId: string;
@@ -39,6 +40,7 @@ export function GuidedTemplatePicker({
   onSearch: (value: string) => void;
   onSelect: (id: string) => void;
   onRetry: () => void;
+  readOnly?: boolean;
 }) {
   const availableTemplates = reading.state === "ready" ? reading.data : reading.previousData;
   // AUI-1135 : conserver le champ de recherche tant qu’un filtre est actif même si le catalogue rétrécit.
@@ -117,8 +119,9 @@ export function GuidedTemplatePicker({
                   {firstMatch ? (
                     <Button
                       className="control-button control-button-primary"
+                      isDisabled={readOnly}
                       onPress={() => {
-                        onSelect(firstMatch.id);
+                        if (!readOnly) onSelect(firstMatch.id);
                       }}
                     >
                       Choisir « {firstMatch.label} »
@@ -126,13 +129,19 @@ export function GuidedTemplatePicker({
                   ) : null}
                   <Button
                     className="control-button"
+                    isDisabled={readOnly}
                     onPress={() => {
-                      onSelect("");
+                      if (!readOnly) onSelect("");
                     }}
                   >
                     Retirer la sélection hors filtre
                   </Button>
                 </div>
+                {readOnly ? (
+                  <p className="space-muted" role="status">
+                    Session lecture seule : seul l’effacement du filtre est disponible.
+                  </p>
+                ) : null}
               </div>
             ) : null;
 
@@ -184,8 +193,9 @@ export function GuidedTemplatePicker({
                     className="control-button"
                     aria-pressed={isSelected}
                     aria-label={`${visibleAction} ${tpl.label}`}
+                    isDisabled={readOnly}
                     onPress={() => {
-                      onSelect(tpl.id);
+                      if (!readOnly) onSelect(tpl.id);
                     }}
                   >
                     {visibleAction}
@@ -196,6 +206,16 @@ export function GuidedTemplatePicker({
           };
           return (
             <>
+              {readOnly ? (
+                <p
+                  className="space-muted space-mb-2"
+                  role="status"
+                  data-testid="guided-template-readonly-note"
+                >
+                  Consultation seule : vous pouvez rechercher et consulter les gabarits, mais le
+                  changement de sélection est désactivé.
+                </p>
+              ) : null}
               {hiddenSelectionNotice}
               <ul className="space-list">{visiblePrimary.map(renderTemplateRow)}</ul>
               {otherTemplates.length > 0 ? (

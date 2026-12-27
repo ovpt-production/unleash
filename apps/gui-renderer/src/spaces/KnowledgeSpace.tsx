@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { DiffAndReportPanel } from "../components/DiffAndReportPanel";
 import { SmartField } from "../components/SmartField";
 import { buildInitialReportAst, buildTenThousandLineDiff } from "../data/m0Fixtures";
 import { decodeWorkspaceDiffOutcome } from "../ipc/connectedProjections";
+import { ProjectContext } from "../ipc/projectContext";
 import type {
   DiffDocument,
   GuiQueryInput,
@@ -42,36 +43,37 @@ import {
 
 // AUI-0785 : seuls les types réellement distincts renvoyés par le service figurent dans le filtre
 // (`relation` et `symbol` sont tous deux projetés comme `symbol` côté daemon).
-const kindLabels: Readonly<Record<string, string>> = {
-  document: "Document",
-  symbol: "Symbole",
-  snapshot: "Version capturée",
-  artifact: "Espace de travail",
-};
+const kindLabels: ReadonlyMap<string, string> = new Map([
+  ["document", "Document"],
+  ["symbol", "Symbole"],
+  ["snapshot", "Version capturée"],
+  ["artifact", "Espace de travail"],
+]);
 const kindOptions = [
   { value: "all", label: "Tous les types" },
-  ...Object.entries(kindLabels).map(([value, label]) => ({ value, label })),
+  ...[...kindLabels.entries()].map(([value, label]) => ({ value, label })),
 ];
 
 // AUI-0791 : traduction française des valeurs internes de provenance et de confiance.
-const confidenceLabels: Readonly<Record<string, string>> = {
-  verified: "Vérifiée",
-  inferred: "Déduite",
-  unverified: "Non vérifiée",
-};
-const sourceKindLabels: Readonly<Record<string, string>> = {
-  source_snapshot: "Capture de source",
-  workspace: "Espace de travail",
-  discovery_receipt: "Reçu de découverte",
-  registry_entry: "Entrée de registre",
-  aifm_cdr_artifact: "Document AIFM assaini",
-  local_repo: "Dépôt local",
-  artifact: "Artefact",
-};
+const confidenceLabels: ReadonlyMap<string, string> = new Map([
+  ["verified", "Vérifiée"],
+  ["inferred", "Déduite"],
+  ["unverified", "Non vérifiée"],
+]);
+const sourceKindLabels: ReadonlyMap<string, string> = new Map([
+  ["source_snapshot", "Capture de source"],
+  ["workspace", "Espace de travail"],
+  ["discovery_receipt", "Reçu de découverte"],
+  ["registry_entry", "Entrée de registre"],
+  ["aifm_cdr_artifact", "Document AIFM assaini"],
+  ["local_repo", "Dépôt local"],
+  ["artifact", "Artefact"],
+]);
 
 const KNOWLEDGE_VIEW_STATE_KEY = "unleash.knowledge.viewState.v1";
 
 type SavedKnowledgeViewState = {
+  readonly projectId: string | null;
   readonly query: string;
   readonly kind: string;
   readonly cursor: string | null;
@@ -82,7 +84,7 @@ type SavedKnowledgeViewState = {
 function normalizeKindParam(raw: string | null): string {
   if (!raw || raw === "all") return "all";
   if (raw === "relation") return "symbol";
-  return Object.prototype.hasOwnProperty.call(kindLabels, raw) ? raw : "all";
+  return kindLabels.has(raw) ? raw : "all";
 }
 
 function readSavedKnowledgeState(): SavedKnowledgeViewState | null {
@@ -92,6 +94,8 @@ function readSavedKnowledgeState(): SavedKnowledgeViewState | null {
     if (!raw) return null;
     const rec = asOptionalRecord(JSON.parse(raw));
     if (!rec) return null;
+    const projectId =
+      typeof rec.projectId === "string" && rec.projectId.length > 0 ? rec.projectId : null;
     const query = typeof rec.query === "string" ? rec.query : "";
     const kind = normalizeKindParam(typeof rec.kind === "string" ? rec.kind : null);
     const cursor = typeof rec.cursor === "string" && rec.cursor.length > 0 ? rec.cursor : null;
@@ -102,7 +106,7 @@ function readSavedKnowledgeState(): SavedKnowledgeViewState | null {
         )
       : [];
     const resourcesOpen = rec.resourcesOpen === true;
-    return { query, kind, cursor, cursorHistory, resourcesOpen };
+    return { projectId, query, kind, cursor, cursorHistory, resourcesOpen };
   } catch {
     return null;
   }
@@ -280,8 +284,14 @@ export function KnowledgeSpace({
   daemonReady?: boolean;
 }) {
   const headingId = useId();
-  const { scribePublicUrl } = useRuntimeContext();
-  const [attempt, setAttempt] = useState(0);
+  const runtime = useRuntimeContext();
+  const { scribePublicUrl } = runtime;
+  const readOnlySession = runtime.remoteSession?.read_only === true;
+  const projectCtx = useContext(ProjectContext);
+  // AUI-4693 : compteurs de relance indépendants pour la recherche, les documents connectés et Git.
+  const [searchAttempt, setSearchAttempt] = useState(0);
+  const [resourcesAttempt, setResourcesAttempt] = useState(0);
+  const [gitAttempt, setGitAttempt] = useState(0);
 
   const [initialDiscoveryOpen] = useState(() => readUrlSearchParam("openDiscovery") === "1");
   const [returnDraftId] = useState<string | null>(() => {
@@ -300,22 +310,44 @@ export function KnowledgeSpace({
     kind: string;
     cursor: string | null;
     cursorHistory: readonly (string | null)[];
+    cursorProjectId: string | null;
   }>(() => {
     const saved = readSavedKnowledgeState();
     const urlQ = readUrlSearchParam("q");
     const urlKind = readUrlSearchParam("kind");
     const query = urlQ ?? saved?.query ?? "";
     const kind = urlKind !== null ? normalizeKindParam(urlKind) : (saved?.kind ?? "all");
-    const sameFilterAsSaved = saved !== null && saved.query === query && saved.kind === kind;
+    const initialCtxProject = projectCtx?.projectId ?? null;
+    if (
+      saved !== null &&
+      saved.projectId !== null &&
+      (initialCtxProject === null || saved.projectId === initialCtxProject) &&
+      saved.query === query &&
+      saved.kind === kind
+    ) {
+      return {
+        query,
+        kind,
+        cursor: saved.cursor,
+        cursorHistory: saved.cursorHistory,
+        cursorProjectId: saved.projectId,
+      };
+    }
     return {
       query,
       kind,
-      cursor: sameFilterAsSaved ? saved.cursor : null,
-      cursorHistory: sameFilterAsSaved ? saved.cursorHistory : [],
+      cursor: null,
+      cursorHistory: [],
+      cursorProjectId: initialCtxProject,
     };
   });
-  const { query, kind, cursor, cursorHistory } = search;
+  const { query, kind, cursor, cursorHistory, cursorProjectId } = search;
   const [debouncedQuery, setDebouncedQuery] = useState(() => query.trim());
+  // AUI-4694 : conserver un cliché de requête figé tant que l'index est annoncé indisponible.
+  const [committedFilter, setCommittedFilter] = useState<{
+    readonly query: string;
+    readonly kind: string;
+  }>(() => ({ query: query.trim(), kind }));
 
   const [selectedConnectorAccountId, setSelectedConnectorAccountId] = useState<string | null>(null);
   const [resourcesPagination, setResourcesPagination] = useState<{
@@ -339,17 +371,6 @@ export function KnowledgeSpace({
     };
   }, [debouncedQuery, query]);
 
-  // AUI-0787 : conserver l'état (y compris la pile de pages) hors URL pour ne pas publier de curseur opaque.
-  useEffect(() => {
-    writeSavedKnowledgeState({
-      query,
-      kind,
-      cursor,
-      cursorHistory,
-      resourcesOpen,
-    });
-  }, [cursor, cursorHistory, kind, query, resourcesOpen]);
-
   useUrlSearchParamSync({
     q: query.trim() || null,
     kind: kind === "all" ? null : kind,
@@ -358,11 +379,55 @@ export function KnowledgeSpace({
 
   const demoDiff = useMemo(() => (demoMode ? buildTenThousandLineDiff(40) : null), [demoMode]);
   const demoAst = useMemo(() => (demoMode ? buildInitialReportAst() : null), [demoMode]);
-  const projectsDir = useProjectDirectory(transport, null, attempt, daemonReady);
+  const projectsDir = useProjectDirectory(transport, null, 0, daemonReady);
   const activeProject = projectsDir.selectedProjectId;
   const activeRepoId = projectsDir.selectedWorkspaceId
     ? projectsDir.selectedWorkspaceRepoId
     : (projectsDir.selectedProject?.repositories[0]?.repoId ?? null);
+
+  // AUI-4482 : réinitialiser la pagination lorsque le projet actif change, sans jamais envoyer le curseur d'un autre projet.
+  const prevActiveProjectRef = useRef<string | null>(activeProject);
+  useEffect(() => {
+    if (!activeProject) return;
+    const prev = prevActiveProjectRef.current;
+    prevActiveProjectRef.current = activeProject;
+    if (prev !== null && prev !== activeProject) {
+      setSearch((current) => ({
+        ...current,
+        cursor: null,
+        cursorHistory: [],
+        cursorProjectId: activeProject,
+      }));
+      return;
+    }
+    if (cursorProjectId !== activeProject) {
+      setSearch((current) => ({
+        ...current,
+        cursor: null,
+        cursorHistory: [],
+        cursorProjectId: activeProject,
+      }));
+    }
+  }, [activeProject, cursorProjectId]);
+
+  const effectiveCursor = cursorProjectId === activeProject ? cursor : null;
+  const effectiveCursorHistory = useMemo(
+    () => (cursorProjectId === activeProject ? cursorHistory : []),
+    [activeProject, cursorHistory, cursorProjectId],
+  );
+
+  // AUI-0787 & AUI-4482 : conserver l'état (avec portée projet et pile de pages) hors URL.
+  useEffect(() => {
+    if (!activeProject) return;
+    writeSavedKnowledgeState({
+      projectId: activeProject,
+      query,
+      kind,
+      cursor: effectiveCursor,
+      cursorHistory: effectiveCursorHistory,
+      resourcesOpen,
+    });
+  }, [activeProject, effectiveCursor, effectiveCursorHistory, kind, query, resourcesOpen]);
 
   const searchReq = useMemo<GuiQueryInput | null>(
     () =>
@@ -370,13 +435,13 @@ export function KnowledgeSpace({
         ? {
             project_id: activeProject,
             payload: {
-              query: debouncedQuery,
-              ...(kind !== "all" ? { kinds: [kind] } : {}),
-              ...(cursor ? { opaque_cursor: cursor } : {}),
+              query: committedFilter.query,
+              ...(committedFilter.kind !== "all" ? { kinds: [committedFilter.kind] } : {}),
+              ...(effectiveCursor ? { opaque_cursor: effectiveCursor } : {}),
             },
           }
         : null,
-    [activeProject, cursor, daemonReady, debouncedQuery, kind],
+    [activeProject, committedFilter.kind, committedFilter.query, daemonReady, effectiveCursor],
   );
 
   // AUI-0788 : ne charger les comptes connecteurs qu'à l'ouverture de « Documents connectés » (P1-UI-04).
@@ -385,7 +450,7 @@ export function KnowledgeSpace({
     "ListConnectorAccounts",
     resourcesOpen && daemonReady && activeProject ? EMPTY_ACCOUNTS_REQ : null,
     decodeActiveConnectorAccounts,
-    attempt,
+    resourcesAttempt,
   );
   const activeAccounts = useMemo(
     () =>
@@ -449,14 +514,26 @@ export function KnowledgeSpace({
         : worktreesReq,
     [contextWorktreeId, worktreesReq],
   );
-  const knowledge = useIpcRead(transport, "SearchKnowledge", searchReq, decodeKnowledge, attempt);
-  const worktrees = useIpcRead(transport, "ListWorktrees", worktreesReq, decodeWorktrees, attempt);
+  const knowledge = useIpcRead(
+    transport,
+    "SearchKnowledge",
+    searchReq,
+    decodeKnowledge,
+    searchAttempt,
+  );
+  const worktrees = useIpcRead(
+    transport,
+    "ListWorktrees",
+    worktreesReq,
+    decodeWorktrees,
+    gitAttempt,
+  );
   const resources = useIpcRead(
     transport,
     "BrowseResources",
     resourcesReq,
     decodeResources,
-    attempt,
+    resourcesAttempt,
   );
   const decodeDiff = useCallback(
     (value: unknown) =>
@@ -468,7 +545,7 @@ export function KnowledgeSpace({
     "GetWorkspaceDiff",
     demoMode || providedDiff !== undefined ? null : diffReq,
     decodeDiff,
-    attempt,
+    gitAttempt,
   );
   const diffOutcome = diffRead.state === "ready" ? diffRead.data : null;
   const diffLoading = Boolean(
@@ -481,11 +558,35 @@ export function KnowledgeSpace({
         ? diffOutcome.diff
         : demoDiff;
   const effectiveAst = providedAst !== undefined ? providedAst : demoAst;
-  const refresh = useCallback(() => {
-    setAttempt((number) => number + 1);
+  const refreshSearch = useCallback(() => {
+    setSearchAttempt((number) => number + 1);
+  }, []);
+  const refreshResources = useCallback(() => {
+    setResourcesAttempt((number) => number + 1);
+  }, []);
+  const refreshGit = useCallback(() => {
+    setGitAttempt((number) => number + 1);
   }, []);
   const knowledgeData = knowledge.state === "ready" ? knowledge.data : knowledge.previousData;
+  const indexKnownUnavailable = Boolean(
+    knowledgeData &&
+    (knowledgeData.freshness === "unavailable" || knowledgeData.coverage === "unavailable"),
+  );
+
+  // AUI-4694 : tant que l'index est annoncé indisponible, différer la recherche tout en conservant le brouillon.
+  useEffect(() => {
+    if (indexKnownUnavailable) return;
+    setCommittedFilter((prev) =>
+      prev.query === debouncedQuery && prev.kind === kind ? prev : { query: debouncedQuery, kind },
+    );
+  }, [debouncedQuery, indexKnownUnavailable, kind]);
+
   const knowledgeRefreshing = knowledge.state === "loading" && knowledge.previousData !== undefined;
+  // AUI-4483 : suspendre la pagination tant qu'une recherche ou un changement de filtre est en cours.
+  const paginationSuspended =
+    knowledge.state !== "ready" ||
+    query.trim() !== committedFilter.query ||
+    kind !== committedFilter.kind;
   const suggestions = [...new Set(knowledgeData?.entries.map((item) => item.title))].map(
     (title) => ({ value: title, label: title }),
   );
@@ -500,7 +601,9 @@ export function KnowledgeSpace({
                 <div className="catalog-row">
                   <div className="catalog-row-name">
                     <strong>{knowledgeDisplayTitle(entry.title, entry.sourceKind)}</strong>
-                    <span className="catalog-caption">{kindLabels[entry.kind] ?? entry.kind}</span>
+                    <span className="catalog-caption">
+                      {kindLabels.get(entry.kind) ?? entry.kind}
+                    </span>
                   </div>
                   <CatalogStatus
                     label={
@@ -542,7 +645,7 @@ export function KnowledgeSpace({
                       [
                         "Type de source",
                         entry.sourceKind
-                          ? (sourceKindLabels[entry.sourceKind] ?? entry.sourceKind)
+                          ? (sourceKindLabels.get(entry.sourceKind) ?? entry.sourceKind)
                           : null,
                       ],
                       [
@@ -552,7 +655,7 @@ export function KnowledgeSpace({
                       [
                         "Confiance",
                         entry.confidence
-                          ? (confidenceLabels[entry.confidence] ?? entry.confidence)
+                          ? (confidenceLabels.get(entry.confidence) ?? entry.confidence)
                           : null,
                       ],
                     ]}
@@ -593,18 +696,21 @@ export function KnowledgeSpace({
             </ul>
           </CatalogDetails>
         ) : null}
-        {data.nextCursor || cursor ? (
+        {data.nextCursor || effectiveCursor ? (
           <div className="space-actions" aria-label="Pagination de la recherche">
-            {cursorHistory.length > 0 ? (
+            {effectiveCursorHistory.length > 0 ? (
               <Button
                 className="control-button"
+                isDisabled={paginationSuspended}
                 onPress={() => {
+                  if (paginationSuspended) return;
                   setSearch((p) => {
                     const prevCursor = p.cursorHistory.at(-1) ?? null;
                     return {
                       ...p,
                       cursor: prevCursor,
                       cursorHistory: p.cursorHistory.slice(0, -1),
+                      cursorProjectId: activeProject,
                     };
                   });
                 }}
@@ -612,11 +718,18 @@ export function KnowledgeSpace({
                 Page précédente
               </Button>
             ) : null}
-            {cursor ? (
+            {effectiveCursor ? (
               <Button
                 className="control-button"
+                isDisabled={paginationSuspended}
                 onPress={() => {
-                  setSearch((p) => ({ ...p, cursor: null, cursorHistory: [] }));
+                  if (paginationSuspended) return;
+                  setSearch((p) => ({
+                    ...p,
+                    cursor: null,
+                    cursorHistory: [],
+                    cursorProjectId: activeProject,
+                  }));
                 }}
               >
                 Première page
@@ -625,12 +738,15 @@ export function KnowledgeSpace({
             {data.nextCursor ? (
               <Button
                 className="control-button"
+                isDisabled={paginationSuspended}
                 onPress={() => {
+                  if (paginationSuspended) return;
                   const nextCursor = data.nextCursor;
                   setSearch((p) => ({
                     ...p,
                     cursor: nextCursor,
                     cursorHistory: [...p.cursorHistory, p.cursor],
+                    cursorProjectId: activeProject,
                   }));
                 }}
               >
@@ -648,19 +764,16 @@ export function KnowledgeSpace({
       <CatalogHeader
         id={headingId}
         title="Connaissances"
-        description="Retrouvez les documents et ressources de votre projet."
+        description="Retrouvez les documents et ressources du projet."
         actions={
           activeProject && knowledgeData ? (
             <KnowledgeIndexAction
               key={activeProject}
               transport={transport}
               projectId={activeProject}
-              unavailable={
-                knowledgeData.freshness === "unavailable" ||
-                knowledgeData.coverage === "unavailable"
-              }
+              unavailable={indexKnownUnavailable}
               disabled={!daemonReady}
-              onChange={refresh}
+              onChange={refreshSearch}
             />
           ) : undefined
         }
@@ -672,6 +785,17 @@ export function KnowledgeSpace({
       ) : (
         <div className="catalog-layout">
           <section className="catalog-pane" aria-label="Index de connaissance et fraîcheur">
+            {indexKnownUnavailable ? (
+              <p
+                className="catalog-caption"
+                role="status"
+                data-testid="knowledge-index-unavailable-banner"
+              >
+                L’index de connaissances n’est pas encore prêt pour ce projet. Votre saisie est
+                conservée localement et la recherche ne s’exécutera qu’après construction ou
+                vérification de l’index.
+              </p>
+            ) : null}
             <div className="catalog-search">
               <SmartField
                 label="Rechercher dans la connaissance"
@@ -687,6 +811,7 @@ export function KnowledgeSpace({
                       query: value,
                       cursor: normalizedChanged ? null : previous.cursor,
                       cursorHistory: normalizedChanged ? [] : previous.cursorHistory,
+                      cursorProjectId: activeProject,
                     };
                   });
                 }}
@@ -701,15 +826,24 @@ export function KnowledgeSpace({
                     kind: normalizeKindParam(value || "all"),
                     cursor: null,
                     cursorHistory: [],
+                    cursorProjectId: activeProject,
                   }));
                 }}
               />
             </div>
             <div className="space-actions">
               {knowledgeData ? <IndexStatus data={knowledgeData} /> : null}
-              <Button className="control-button" onPress={refresh}>
-                Actualiser les résultats
-              </Button>
+              {knowledge.state !== "error" ? (
+                <Button
+                  className="control-button"
+                  data-testid="knowledge-refresh-results"
+                  onPress={refreshSearch}
+                >
+                  {indexKnownUnavailable
+                    ? "Vérifier l’état de l’index"
+                    : "Actualiser les résultats"}
+                </Button>
+              ) : null}
             </div>
             {knowledgeRefreshing ? (
               <p role="status" className="catalog-caption">
@@ -719,21 +853,34 @@ export function KnowledgeSpace({
             {knowledgeRefreshing && knowledgeData ? (
               renderKnowledgeResults(knowledgeData)
             ) : (
-              <QueryStateView
-                reading={knowledge}
-                emptyCheck={() => false}
-                emptyLabel=""
-                loadingLabel="Recherche en cours…"
-                errorLabel="Impossible de charger l’index."
-                onRetry={refresh}
-              >
-                {(data) => renderKnowledgeResults(data)}
-              </QueryStateView>
+              <>
+                <QueryStateView
+                  reading={knowledge}
+                  emptyCheck={() => false}
+                  emptyLabel=""
+                  loadingLabel="Recherche en cours…"
+                  errorLabel="Impossible de charger l’index."
+                >
+                  {(data) => renderKnowledgeResults(data)}
+                </QueryStateView>
+                {/* AUI-4678 : une seule commande explicite de relance lorsque la lecture de l'index échoue */}
+                {knowledge.state === "error" ? (
+                  <div className="space-actions">
+                    <Button
+                      className="control-button"
+                      data-testid="knowledge-retry-index"
+                      onPress={refreshSearch}
+                    >
+                      Réessayer la lecture de l’index
+                    </Button>
+                  </div>
+                ) : null}
+              </>
             )}
             {/* AUI-3062 : permettre de revenir en première page (ou page précédente) même après erreur de curseur */}
-            {knowledge.state === "error" && cursor ? (
+            {knowledge.state === "error" && effectiveCursor ? (
               <div className="space-actions" data-testid="knowledge-pagination-recovery">
-                {cursorHistory.length > 0 ? (
+                {effectiveCursorHistory.length > 0 ? (
                   <Button
                     className="control-button"
                     onPress={() => {
@@ -741,6 +888,7 @@ export function KnowledgeSpace({
                         ...p,
                         cursor: p.cursorHistory.at(-1) ?? null,
                         cursorHistory: p.cursorHistory.slice(0, -1),
+                        cursorProjectId: activeProject,
                       }));
                     }}
                   >
@@ -750,7 +898,12 @@ export function KnowledgeSpace({
                 <Button
                   className="control-button control-button-primary"
                   onPress={() => {
-                    setSearch((p) => ({ ...p, cursor: null, cursorHistory: [] }));
+                    setSearch((p) => ({
+                      ...p,
+                      cursor: null,
+                      cursorHistory: [],
+                      cursorProjectId: activeProject,
+                    }));
                   }}
                 >
                   Revenir à la première page
@@ -788,15 +941,17 @@ export function KnowledgeSpace({
                 />
               ) : null}
               {noActiveConnectorAccounts ? (
-                <p>
-                  Aucun compte connecteur actif. Connectez un compte dans « Connecteurs » pour
-                  parcourir vos documents.
+                <p data-testid="knowledge-no-connector-message">
+                  {readOnlySession
+                    ? "Aucun compte connecteur actif. En session lecture seule, contactez un opérateur habilité pour connecter un compte."
+                    : "Aucun compte connecteur actif. Connectez un compte dans « Connecteurs » pour parcourir vos documents."}
                 </p>
               ) : resources.state === "error" && resources.code === "CapabilityDenied" ? (
                 <>
-                  <p>
-                    Aucun connecteur documentaire actif ou accès restreint pour cette session.
-                    Connectez un compte dans « Connecteurs » pour parcourir vos documents.
+                  <p data-testid="knowledge-capability-denied-message">
+                    {readOnlySession
+                      ? "Accès restreint aux documents connectés pour cette session en lecture seule. Demandez à un opérateur habilité d’autoriser ou de connecter un compte."
+                      : "Aucun connecteur documentaire actif ou accès restreint pour cette session. Connectez un compte dans « Connecteurs » pour parcourir vos documents."}
                   </p>
                   <CatalogDetails title="Détails techniques">
                     <p>Accès non autorisé sur la lecture des ressources connectées.</p>
@@ -809,7 +964,7 @@ export function KnowledgeSpace({
                     emptyCheck={(page) => page.items.length === 0}
                     emptyLabel="Aucun document connecté à ce projet."
                     errorLabel="Impossible de consulter les documents connectés."
-                    onRetry={refresh}
+                    onRetry={refreshResources}
                   >
                     {(page) => (
                       <>
@@ -895,7 +1050,7 @@ export function KnowledgeSpace({
                   emptyCheck={(items) => items.length === 0}
                   emptyLabel="Aucune copie Git observée."
                   errorLabel="Impossible d’observer le dépôt Git."
-                  onRetry={refresh}
+                  onRetry={refreshGit}
                 >
                   {(items) => (
                     <ul className="catalog-list">
@@ -927,7 +1082,22 @@ export function KnowledgeSpace({
               <p className="catalog-caption">Aucun dépôt Git dans la sélection actuelle.</p>
             )}
             {activeRepoId || effectiveDiff || effectiveAst ? (
-              <CatalogDetails title="Comparer les modifications">
+              <CatalogDetails
+                title={
+                  !activeRepoId
+                    ? demoMode
+                      ? "Comparer les modifications (exemple de démonstration)"
+                      : "Comparer les modifications (aperçu hors dépôt)"
+                    : "Comparer les modifications"
+                }
+              >
+                {!activeRepoId ? (
+                  <p className="catalog-caption" data-testid="knowledge-demo-diff-note">
+                    {demoMode
+                      ? "Exemple synthétique de comparaison : indépendant du projet sélectionné sans dépôt Git."
+                      : "Aperçu de comparaison fourni hors dépôt Git pour la sélection actuelle."}
+                  </p>
+                ) : null}
                 <DiffAndReportPanel
                   mode={effectiveAst ? "both" : "diff"}
                   diff={effectiveDiff}
@@ -958,7 +1128,13 @@ export function KnowledgeSpace({
         </div>
       )}
       {!activeProject && (effectiveDiff || effectiveAst) ? (
-        <CatalogDetails title="Comparer les modifications">
+        <CatalogDetails
+          title={
+            demoMode
+              ? "Comparer les modifications (exemple de démonstration)"
+              : "Comparer les modifications (aperçu hors dépôt)"
+          }
+        >
           <DiffAndReportPanel diff={effectiveDiff} reportAst={effectiveAst} />
         </CatalogDetails>
       ) : null}
@@ -970,7 +1146,7 @@ export function KnowledgeSpace({
         searchQuery={query}
         initialOpen={initialDiscoveryOpen}
         returnDraftId={returnDraftId}
-        onChange={refresh}
+        onChange={refreshSearch}
       />
     </section>
   );

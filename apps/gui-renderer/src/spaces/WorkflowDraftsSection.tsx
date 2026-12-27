@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Button } from "react-aria-components";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Button, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { CopyPlus, Download } from "lucide-react";
 import { useWorkflowCommand } from "../components/workflows/useWorkflowCommand";
 import { SmartField } from "../components/SmartField";
@@ -54,7 +63,6 @@ import {
   executeRunControlWithRetry,
   extractErrorDetails,
   formatEnumLabel,
-  inspectRunControlReceipt,
   isValidUuid,
   readNumber,
   readOptionalNumber,
@@ -182,11 +190,29 @@ type ProgressiveReading<T> = Reading<T> & {
   readonly loadingMore: boolean;
 };
 
-// AUI-1185 : publie la première page dès qu’elle arrive tout en poursuivant la lecture paginée bornée avec annulation.
+function mergeWorkflowRows(
+  prev: WorkflowCatalogRow[],
+  nextPage: WorkflowCatalogRow[],
+): WorkflowCatalogRow[] {
+  return [...prev, ...nextPage];
+}
+
+function mergeDraftsPage(
+  prev: ReturnType<typeof decodeDrafts>,
+  nextPage: ReturnType<typeof decodeDrafts>,
+): ReturnType<typeof decodeDrafts> {
+  return {
+    workflows: [...prev.workflows, ...nextPage.workflows],
+    actionCatalogue: prev.actionCatalogue,
+  };
+}
+
+// AUI-1185 & AUI-4596 : publie la première page dès qu’elle arrive et ne décode que les nouvelles entrées par page (O(N)).
 function useProgressiveWorkflowPages<T>(
   transport: TransportAdapter,
   request: GuiQueryInput | null,
   decode: (value: unknown) => T,
+  merge: (prev: T, nextPage: T) => T,
   attempt: number,
 ): ProgressiveReading<T> {
   const [settled, setSettled] = useState<{
@@ -230,18 +256,22 @@ function useProgressiveWorkflowPages<T>(
         const firstReply = await transport.executeQuery("ListWorkflows", requested);
         if (!isActive()) return;
         const firstRec = asOptionalRecord(firstReply.result);
-        const items = decodeRecordList(firstReply.result, ["workflows", "items"]);
+        const firstItems = decodeRecordList(firstReply.result, ["workflows", "items"]);
         let cursor = readOptionalString(firstRec ?? {}, "next_cursor");
-        const firstDecoded = decode(firstReply.result);
+        let accumulated = decode(firstReply.result);
         commit({
           state: "ready",
-          data: firstDecoded,
+          data: accumulated,
           complete: !cursor,
           loadingMore: Boolean(cursor),
         });
         if (!cursor) return;
 
-        const ids = new Set(items.map((item) => item.workflow_version_id));
+        const ids = new Set(
+          firstItems
+            .map((item) => item.workflow_version_id)
+            .filter((id): id is string => typeof id === "string" && id.length > 0),
+        );
         const seen = new Set<string>();
         while (cursor) {
           if (seen.has(cursor)) {
@@ -253,17 +283,25 @@ function useProgressiveWorkflowPages<T>(
             payload: { ...requested.payload, opaque_cursor: cursor },
           });
           if (!isActive()) return;
+          const freshEntries: Record<string, unknown>[] = [];
           for (const entry of decodeRecordList(page.result, ["workflows", "items"])) {
-            const id = entry.workflow_version_id;
+            const id =
+              typeof entry.workflow_version_id === "string" ? entry.workflow_version_id : "";
             if (id && ids.has(id)) continue;
-            ids.add(id);
-            items.push(entry);
+            if (id) ids.add(id);
+            freshEntries.push(entry);
           }
           cursor = readOptionalString(asOptionalRecord(page.result) ?? {}, "next_cursor");
-          const merged = { items, action_catalogue: firstRec?.action_catalogue };
+          if (freshEntries.length > 0) {
+            const pageDecoded = decode({
+              items: freshEntries,
+              action_catalogue: firstRec?.action_catalogue,
+            });
+            accumulated = merge(accumulated, pageDecoded);
+          }
           commit({
             state: "ready",
-            data: decode(merged),
+            data: accumulated,
             complete: !cursor,
             loadingMore: Boolean(cursor),
           });
@@ -283,7 +321,7 @@ function useProgressiveWorkflowPages<T>(
     return () => {
       active = false;
     };
-  }, [attempt, decode, request, transport]);
+  }, [attempt, decode, merge, request, transport]);
 
   const currentProjectId = request?.project_id ?? null;
   const previousData =
@@ -330,8 +368,9 @@ function decodeRunListPage(value: unknown): {
       {
         runId,
         workflowId:
+          readOptionalString(entry, "workflow_id") ??
           readOptionalString(entry, "workflow_version_id") ??
-          readString(entry, "workflow_id", "workflow"),
+          "workflow",
         state: readString(entry, "state", "prepared"),
         revision: readNumber(entry, "revision", 1),
         availableActions,
@@ -472,13 +511,25 @@ function setNestedPointer(target: Record<string, unknown>, pointer: string, valu
   }
 }
 
+function computeLoopFixturesSignature(
+  forEachPaths: readonly string[],
+  overrides: ReadonlyMap<string, LoopFixtureEntry>,
+): string {
+  return JSON.stringify(
+    forEachPaths.map((path) => {
+      const entry = overrides.get(path);
+      return [path, entry?.mode ?? "absent", entry?.mode === "custom" ? entry.jsonText : ""];
+    }),
+  );
+}
+
 function buildSimulationFixtures(
   forEachPaths: readonly string[],
-  overrides: Readonly<Record<string, LoopFixtureEntry>>,
+  overrides: ReadonlyMap<string, LoopFixtureEntry>,
 ): { readonly fixtures: Record<string, unknown>; readonly error: string | null } {
   const fixtures: Record<string, unknown> = { results: { root: { status: "ok" } } };
   for (const path of forEachPaths) {
-    const entry = overrides[path];
+    const entry = overrides.get(path);
     if (!entry || entry.mode === "absent") continue;
     if (entry.mode === "empty") {
       setNestedPointer(fixtures, path, []);
@@ -501,6 +552,127 @@ function buildSimulationFixtures(
     }
   }
   return { fixtures, error: null };
+}
+
+function classifyDraftRunReceipt(
+  receipt: unknown,
+  expectedCommandId: string,
+  expectedRunId: string,
+): { readonly verdict: "applied" | "refused" | "inconclusive"; readonly rawState: string } {
+  const outer = asOptionalRecord(receipt);
+  if (!outer) return { verdict: "inconclusive", rawState: "inconnu" };
+  const lineageStatus = readString(outer, "lineage_status");
+  if (lineageStatus && lineageStatus !== "current") {
+    return { verdict: "inconclusive", rawState: lineageStatus };
+  }
+  const rec = asOptionalRecord(outer.receipt) ?? outer;
+  const receiptCommandId = readString(rec, "command_id");
+  if (receiptCommandId && receiptCommandId !== expectedCommandId) {
+    return { verdict: "inconclusive", rawState: "commande différente" };
+  }
+  const receiptAggregateId = readString(rec, "aggregate_id");
+  if (receiptAggregateId && expectedRunId && receiptAggregateId !== expectedRunId) {
+    return { verdict: "inconclusive", rawState: "exécution différente" };
+  }
+  const rawState = readString(rec, "state", "inconnu");
+  const normalized = rawState.toLowerCase();
+  if (
+    normalized === "accepted" ||
+    normalized === "applied" ||
+    normalized === "completed" ||
+    normalized === "succeeded"
+  ) {
+    return { verdict: "applied", rawState };
+  }
+  if (
+    normalized === "rejected" ||
+    normalized === "blocked" ||
+    normalized === "refused" ||
+    normalized === "failed"
+  ) {
+    return { verdict: "refused", rawState };
+  }
+  return { verdict: "inconclusive", rawState };
+}
+
+// AUI-4597 : dialogue modal accessible avec titre, focus initial sur l’action de conservation et restitution au déclencheur.
+function WorkflowActionConfirmModal({
+  open,
+  title,
+  description,
+  ariaLabel,
+  testId,
+  onClose,
+  children,
+}: {
+  readonly open: boolean;
+  readonly title: string;
+  readonly description: string;
+  readonly ariaLabel: string;
+  readonly testId: string;
+  readonly onClose: () => void;
+  readonly children: (safeButtonRef: RefObject<HTMLButtonElement | null>) => ReactNode;
+}) {
+  const openerRef = useRef<HTMLElement | null>(null);
+  const safeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      openerRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const frame = window.requestAnimationFrame(() => {
+        safeButtonRef.current?.focus();
+      });
+      return () => {
+        window.cancelAnimationFrame(frame);
+      };
+    }
+    if (!open && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      const opener = openerRef.current;
+      openerRef.current = null;
+      if (opener && opener.isConnected) {
+        opener.focus();
+      }
+    }
+    return undefined;
+  }, [open]);
+
+  if (!open) return null;
+
+  return (
+    <ModalOverlay
+      className="ui-modal-backdrop"
+      isOpen={open}
+      isDismissable
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
+    >
+      <Modal className="ui-modal-shell ui-modal-sm">
+        <Dialog
+          role="alertdialog"
+          className="ui-modal-dialog space-stack"
+          aria-label={ariaLabel}
+          data-testid={testId}
+        >
+          <div className="ui-modal-header">
+            <div className="ui-modal-heading">
+              <Heading slot="title" className="ui-modal-title">
+                {title}
+              </Heading>
+            </div>
+          </div>
+          <div className="ui-modal-body space-stack">
+            <p className="space-muted">{description}</p>
+          </div>
+          <div className="ui-modal-footer space-actions">{children(safeButtonRef)}</div>
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
 }
 
 function formatRunStateActionsHint(state: string): string | null {
@@ -538,6 +710,9 @@ export function WorkflowDraftsSection({
   initialSnapshot,
   onLocalSnapshotChange,
   onIntentConsumed,
+  refreshSignal = 0,
+  restoredSnapshot,
+  onRestoredSnapshotConsumed,
 }: {
   transport: TransportAdapter;
   projectId: string | null;
@@ -546,11 +721,19 @@ export function WorkflowDraftsSection({
   initialIntent?: string;
   intentRequest?: number;
   sourceRef?: string;
-  createdDraft?: { readonly id: string; readonly source: string; readonly nonce: number };
+  createdDraft?: {
+    readonly id: string;
+    readonly source: string;
+    readonly nonce: number;
+    readonly forceReplace?: boolean;
+  };
   onCreatedDraftConsumed?: (nonce: number) => void;
   initialSnapshot?: LocalDraftSnapshot | null | undefined;
   onLocalSnapshotChange?: ((snapshot: LocalDraftSnapshot) => void) | undefined;
   onIntentConsumed?: ((intentKey: string) => void) | undefined;
+  refreshSignal?: number;
+  restoredSnapshot?: { readonly snapshot: LocalDraftSnapshot; readonly nonce: number } | undefined;
+  onRestoredSnapshotConsumed?: ((nonce: number) => void) | undefined;
 }) {
   const navigationTarget = useContext(NavigationTargetContext);
   const { dataWorkspaceScope, remoteSession } = useRuntimeContext();
@@ -559,21 +742,23 @@ export function WorkflowDraftsSection({
   const handledNavigation = useRef<number | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [draftsAttempt, setDraftsAttempt] = useState(0);
+  const lastRefreshSignalRef = useRef(refreshSignal);
 
   const urlDraftProjectMismatch = useMemo(() => {
     const fromUrlProject = readUrlSearchParam("draftProject");
     return Boolean(fromUrlProject && activeProject && fromUrlProject !== activeProject);
   }, [activeProject]);
 
-  const initialUrlDraftId = useMemo(() => {
+  // AUI-4595 : conserver la référence ?draft= demandée tant que la lecture n’a pas abouti ou été abandonnée.
+  const [requestedUrlDraftId, setRequestedUrlDraftId] = useState<string | null>(() => {
     if (initialSnapshot || createdDraft || urlDraftProjectMismatch) return null;
     const fromUrl = readUrlSearchParam("draft");
     return fromUrl && isValidUuid(fromUrl) ? fromUrl : null;
-  }, [createdDraft, initialSnapshot, urlDraftProjectMismatch]);
+  });
 
   const [urlDraftLoadState, setUrlDraftLoadState] = useState<
     "idle" | "loading" | "loaded" | "error"
-  >(() => (initialUrlDraftId ? "loading" : "idle"));
+  >(() => (requestedUrlDraftId ? "loading" : "idle"));
 
   const [draftSource, setDraftSource] = useState(
     () => initialSnapshot?.draftSource ?? DEFAULT_WORKFLOW_DRAFT_SOURCE,
@@ -606,7 +791,7 @@ export function WorkflowDraftsSection({
   const runControlLockRef = useRef(false);
   const [draftId, setDraftId] = useState(() => {
     if (initialSnapshot) return initialSnapshot.draftId;
-    return initialUrlDraftId ?? newUuid();
+    return requestedUrlDraftId ?? newUuid();
   });
   const latestDraftIdRef = useRef(draftId);
   latestDraftIdRef.current = draftId;
@@ -634,10 +819,11 @@ export function WorkflowDraftsSection({
   const latestRevisionRef = useRef<number>(draftRevision);
   latestRevisionRef.current = draftRevision;
 
-  // AUI-1186, AUI-3110, AUI-3111 : synchroniser ?draft (+ draftProject pour isoler par projet), ?draftStage, ?workflowFilter et retirer ?workflowVersion quand masqué.
+  // AUI-1186, AUI-3110, AUI-3111 & AUI-4595 : synchroniser ?draft (+ draftProject pour isoler par projet), ?draftStage, ?workflowFilter et retirer ?workflowVersion quand masqué.
   useUrlSearchParamSync({
-    draft: draftRevision > 0 ? draftId : null,
-    draftProject: draftRevision > 0 && activeProject ? activeProject : null,
+    draft: draftRevision > 0 ? draftId : requestedUrlDraftId,
+    draftProject:
+      (draftRevision > 0 || requestedUrlDraftId !== null) && activeProject ? activeProject : null,
     draftStage: stage === "goal" ? null : stage,
     workflowFilter: libraryFilter.trim() || null,
     workflowVersion: selectedVersion?.visible ? selectedVersion.id : null,
@@ -646,9 +832,20 @@ export function WorkflowDraftsSection({
   const expert = useRef<HTMLDetailsElement>(null);
   const sourceEditor = useRef<HTMLTextAreaElement>(null);
   const draftEpoch = useRef(0);
+  const simulationFixtureEpochRef = useRef(0);
+  const lastSubmittedFixturesSignatureRef = useRef<string | null>(null);
+  const lastSubmittedFixturesEpochRef = useRef(0);
+  const pendingCommittedImportRef = useRef<{
+    readonly draftId: string;
+    readonly source: string;
+    readonly workflowId: string;
+    readonly expectedPrevVersion: number;
+  } | null>(null);
   const pendingValidateAfterSaveRef = useRef(false);
   const pendingSimulateAfterValidateRef = useRef(false);
-  const [pendingSimConsent, setPendingSimConsent] = useState(false);
+  const [pendingSaveConsentIntent, setPendingSaveConsentIntent] = useState<
+    "validate" | "simulate" | null
+  >(null);
   const [dryRunVisible, setDryRunVisible] = useState(false);
   const [dryRunMissingProjectError, setDryRunMissingProjectError] = useState<string | null>(null);
   const [selectedEditorPath, setSelectedEditorPath] = useState<string | null>(null);
@@ -665,24 +862,41 @@ export function WorkflowDraftsSection({
   );
   const [validationReadNotice, setValidationReadNotice] = useState<string | null>(null);
   const [simulationView, setSimulationView] = useState<WorkflowSimulationView | null>(null);
+  const [simulationFixturesSignature, setSimulationFixturesSignature] = useState<string | null>(
+    null,
+  );
+  const [simulationFixturesEpoch, setSimulationFixturesEpoch] = useState<number | null>(null);
+  const [loopFixturesEpoch, setLoopFixturesEpoch] = useState(0);
   const [simulationReadError, setSimulationReadError] = useState<string | null>(null);
-  const [loopFixturesByPath, setLoopFixturesByPath] = useState<
-    Readonly<Record<string, LoopFixtureEntry>>
-  >({});
+  // AUI-4591 : isoler les données d’essai par brouillon et workflow_id dans une Map.
+  const [loopFixturesByDraft, setLoopFixturesByDraft] = useState<
+    ReadonlyMap<string, ReadonlyMap<string, LoopFixtureEntry>>
+  >(() => new Map());
   const [loopFixtureError, setLoopFixtureError] = useState<string | null>(null);
   const [runControlFeedbackByRun, setRunControlFeedbackByRun] = useState<
     ReadonlyMap<string, RunControlFeedbackState>
   >(() => new Map());
   const [runControlBusy, setRunControlBusy] = useState(false);
 
-  // Confirmations AUI-0779 (remplacement par modèle) et AUI-1180 (Nouveau brouillon sur modifications locales)
+  // Confirmations AUI-0779 (modèle), AUI-1180 (Nouveau brouillon), AUI-4589 (Import JSON), AUI-4590 (Retour conflit), AUI-4496 (Brouillon créé)
   const [pendingPresetReplace, setPendingPresetReplace] = useState<WorkflowTierPresetSpec | null>(
     null,
   );
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [pendingImportReplace, setPendingImportReplace] = useState<string | null>(null);
+  const [pendingSwitchDraft, setPendingSwitchDraft] = useState<{
+    readonly targetDraftId: string;
+    readonly label: string;
+  } | null>(null);
+  const [pendingCreatedDraftReplace, setPendingCreatedDraftReplace] = useState<{
+    readonly id: string;
+    readonly source: string;
+    readonly nonce: number;
+  } | null>(null);
 
-  // Signale au parent (WorkflowsSpace) l’instantané local pour AUI-0941.
+  // Signale au parent (WorkflowsSpace) l’instantané local pour AUI-0941 (sauf pendant la lecture initiale ?draft=).
   useEffect(() => {
+    if (urlDraftLoadState === "loading" || urlDraftLoadState === "error") return;
     onLocalSnapshotChange?.({
       draftId,
       draftRevision,
@@ -704,6 +918,7 @@ export function WorkflowDraftsSection({
     intentSource,
     onLocalSnapshotChange,
     stage,
+    urlDraftLoadState,
     workflowId,
   ]);
 
@@ -731,21 +946,39 @@ export function WorkflowDraftsSection({
     transport,
     projectReq,
     decodeWorkflows,
+    mergeWorkflowRows,
     attempt,
   );
 
-  // AUI-1176 : lecture paginée de ListRuns (plus de limite silencieuse aux 25 premières exécutions).
+  // AUI-1176 & AUI-4593 : lecture paginée de ListRuns distinguant chargement, erreur (en conservant la liste) et vide.
   const [runs, setRuns] = useState<readonly RunSummaryRow[]>([]);
   const [runsNextCursor, setRunsNextCursor] = useState<string | null>(null);
+  const [runsStatus, setRunsStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [runsError, setRunsError] = useState<string | null>(null);
+  const [runsLoadMoreError, setRunsLoadMoreError] = useState<string | null>(null);
+  const [runsAttempt, setRunsAttempt] = useState(0);
   const [runsLoadingMore, setRunsLoadingMore] = useState(false);
+  const runsProjectRef = useRef<string | null>(activeProject);
 
   useEffect(() => {
     if (!activeProject) {
+      runsProjectRef.current = null;
       setRuns([]);
       setRunsNextCursor(null);
+      setRunsStatus("idle");
+      setRunsError(null);
+      setRunsLoadMoreError(null);
       return;
     }
+    if (runsProjectRef.current !== activeProject) {
+      runsProjectRef.current = activeProject;
+      setRuns([]);
+      setRunsNextCursor(null);
+    }
     let active = true;
+    setRunsStatus("loading");
+    setRunsError(null);
+    setRunsLoadMoreError(null);
     void transport
       .executeQuery("ListRuns", { project_id: activeProject, payload: { page_size: 25 } })
       .then((resp) => {
@@ -753,20 +986,22 @@ export function WorkflowDraftsSection({
         const page = decodeRunListPage(resp.result);
         setRuns(page.items);
         setRunsNextCursor(page.nextCursor);
+        setRunsStatus("ready");
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!active) return;
-        setRuns([]);
-        setRunsNextCursor(null);
+        setRunsError(extractErrorDetails(err).message);
+        setRunsStatus("error");
       });
     return () => {
       active = false;
     };
-  }, [activeProject, attempt, transport]);
+  }, [activeProject, attempt, runsAttempt, transport]);
 
   const loadMoreRuns = useCallback(async () => {
     if (!activeProject || !runsNextCursor || runsLoadingMore) return;
     setRunsLoadingMore(true);
+    setRunsLoadMoreError(null);
     try {
       const resp = await transport.executeQuery("ListRuns", {
         project_id: activeProject,
@@ -778,8 +1013,9 @@ export function WorkflowDraftsSection({
         return [...prev, ...page.items.filter((r) => !seen.has(r.runId))];
       });
       setRunsNextCursor(page.nextCursor);
-    } catch {
-      // Conserve les exécutions déjà chargées
+      setRunsStatus("ready");
+    } catch (err: unknown) {
+      setRunsLoadMoreError(extractErrorDetails(err).message);
     } finally {
       setRunsLoadingMore(false);
     }
@@ -814,6 +1050,13 @@ export function WorkflowDraftsSection({
     setDraftsAttempt((n) => n + 1);
   }, []);
 
+  useEffect(() => {
+    if (refreshSignal !== lastRefreshSignalRef.current) {
+      lastRefreshSignalRef.current = refreshSignal;
+      refresh();
+    }
+  }, [refresh, refreshSignal]);
+
   const refreshDraftsOnly = useCallback(() => {
     setDraftsAttempt((n) => n + 1);
   }, []);
@@ -825,7 +1068,13 @@ export function WorkflowDraftsSection({
         : null,
     [activeProject],
   );
-  const draftsRead = useProgressiveWorkflowPages(transport, draftsReq, decodeDrafts, draftsAttempt);
+  const draftsRead = useProgressiveWorkflowPages(
+    transport,
+    draftsReq,
+    decodeDrafts,
+    mergeDraftsPage,
+    draftsAttempt,
+  );
   const actionCatalogue =
     draftsRead.state === "ready"
       ? draftsRead.data.actionCatalogue
@@ -839,15 +1088,24 @@ export function WorkflowDraftsSection({
     setNormalizedDigest("");
     setValidationReadNotice(null);
     setSimulationView(null);
+    setSimulationFixturesSignature(null);
+    setSimulationFixturesEpoch(null);
     setSimulationReadError(null);
     setLoopFixtureError(null);
     setDryRunVisible(false);
     setDryRunMissingProjectError(null);
-    setPendingSimConsent(false);
+    setPendingSaveConsentIntent(null);
     setPublished(false);
   }, []);
 
   const resetDraft = useCallback(() => {
+    const previousContextKey = `${latestDraftIdRef.current}::${workflowId}`;
+    setLoopFixturesByDraft((prev) => {
+      if (!prev.has(previousContextKey)) return prev;
+      const next = new Map(prev);
+      next.delete(previousContextKey);
+      return next;
+    });
     setMarkdownExportFailed(false);
     setStage("goal");
     const freshDraftId = newUuid();
@@ -868,10 +1126,11 @@ export function WorkflowDraftsSection({
     setIntentSource(null);
     setIntentEditedFromChat(false);
     setPendingIntentSuggestion(null);
+    setRequestedUrlDraftId(null);
     setUrlDraftLoadState("idle");
     pendingValidateAfterSaveRef.current = false;
     clearValidation();
-  }, [clearValidation]);
+  }, [clearValidation, workflowId]);
 
   const loadDraft = useCallback(
     async (target: string, revision?: number, options?: { readonly fromUrl?: boolean }) => {
@@ -910,6 +1169,7 @@ export function WorkflowDraftsSection({
         setDirty(false);
         setCreateAttemptFailed(false);
         setSelectedEditorPath(null);
+        setRequestedUrlDraftId(null);
         setUrlDraftLoadState("loaded");
         // AUI-1172 & AUI-1173 : rattacher la relecture au conflit du MÊME brouillon uniquement.
         setDraftConflict((prev) => {
@@ -942,21 +1202,52 @@ export function WorkflowDraftsSection({
     [activeProject, clearValidation, draftReadBusy, transport],
   );
 
-  // AUI-3110 : relire automatiquement le brouillon ciblé par ?draft=<uuid> au montage sans afficher wf.sample.
+  // AUI-3110 & AUI-4595 : relire automatiquement le brouillon ciblé par ?draft=<uuid> au montage sans afficher wf.sample.
   const urlDraftRequestedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!initialUrlDraftId || !activeProject) return;
-    if (urlDraftRequestedRef.current === `${activeProject}:${initialUrlDraftId}`) return;
-    urlDraftRequestedRef.current = `${activeProject}:${initialUrlDraftId}`;
-    void loadDraft(initialUrlDraftId, undefined, { fromUrl: true });
-  }, [activeProject, initialUrlDraftId, loadDraft]);
+    if (!requestedUrlDraftId || !activeProject) return;
+    if (urlDraftRequestedRef.current === `${activeProject}:${requestedUrlDraftId}`) return;
+    urlDraftRequestedRef.current = `${activeProject}:${requestedUrlDraftId}`;
+    void loadDraft(requestedUrlDraftId, undefined, { fromUrl: true });
+  }, [activeProject, loadDraft, requestedUrlDraftId]);
 
   const definition = useMemo(() => parseWorkflowSource(draftSource), [draftSource]);
   const forEachInputPaths = useMemo(() => extractForEachInputPaths(definition), [definition]);
+  const loopFixtureContextKey = `${draftId}::${workflowId}`;
+  const activeLoopFixtures = useMemo<ReadonlyMap<string, LoopFixtureEntry>>(
+    () => loopFixturesByDraft.get(loopFixtureContextKey) ?? new Map(),
+    [loopFixtureContextKey, loopFixturesByDraft],
+  );
+  const currentFixturesSignature = useMemo(
+    () => computeLoopFixturesSignature(forEachInputPaths, activeLoopFixtures),
+    [activeLoopFixtures, forEachInputPaths],
+  );
   const forEachPathsRef = useRef<readonly string[]>(forEachInputPaths);
   forEachPathsRef.current = forEachInputPaths;
-  const loopFixturesRef = useRef<Readonly<Record<string, LoopFixtureEntry>>>(loopFixturesByPath);
-  loopFixturesRef.current = loopFixturesByPath;
+  const loopFixturesRef = useRef<ReadonlyMap<string, LoopFixtureEntry>>(activeLoopFixtures);
+  loopFixturesRef.current = activeLoopFixtures;
+
+  const updateLoopFixture = useCallback(
+    (path: string, entry: LoopFixtureEntry) => {
+      simulationFixtureEpochRef.current += 1;
+      setLoopFixturesEpoch(simulationFixtureEpochRef.current);
+      setLoopFixtureError(null);
+      setLoopFixturesByDraft((prev) => {
+        const next = new Map(prev);
+        const existingForDraft = new Map(prev.get(loopFixtureContextKey) ?? []);
+        existingForDraft.set(path, entry);
+        next.set(loopFixtureContextKey, existingForDraft);
+        return next;
+      });
+    },
+    [loopFixtureContextKey],
+  );
+
+  const simulationIsStale =
+    simulationView !== null &&
+    ((simulationFixturesSignature !== null &&
+      simulationFixturesSignature !== currentFixturesSignature) ||
+      (simulationFixturesEpoch !== null && simulationFixturesEpoch !== loopFixturesEpoch));
 
   const cmd = useWorkflowCommand(
     activeProject,
@@ -974,6 +1265,25 @@ export function WorkflowDraftsSection({
         op === "SaveWorkflowDraft" ||
         op === "NormalizeWorkflowDraft"
       ) {
+        const committedImport =
+          op === "CreateWorkflowDraft" &&
+          pendingCommittedImportRef.current?.draftId === receipt.aggregate_id
+            ? pendingCommittedImportRef.current
+            : null;
+        if (committedImport) {
+          pendingCommittedImportRef.current = null;
+          latestDraftIdRef.current = committedImport.draftId;
+          setDraftId(committedImport.draftId);
+          setDraftSource(committedImport.source);
+          setWorkflowId(committedImport.workflowId);
+          setExpectedPrevVersion(committedImport.expectedPrevVersion);
+          setSelectedEditorPath(null);
+          setDraftReadError(null);
+          setDraftConflict(null);
+          setRequestedUrlDraftId(null);
+          setUrlDraftLoadState("idle");
+          setStage("graph");
+        }
         const rev = receipt.new_revision > 0 ? receipt.new_revision : 1;
         latestRevisionRef.current = rev;
         setDraftRevision(rev);
@@ -1032,7 +1342,15 @@ export function WorkflowDraftsSection({
                       forEachPathsRef.current,
                       loopFixturesRef.current,
                     );
-                    if (!built.error) {
+                    if (built.error) {
+                      setLoopFixtureError(built.error);
+                    } else {
+                      setLoopFixtureError(null);
+                      lastSubmittedFixturesSignatureRef.current = computeLoopFixturesSignature(
+                        forEachPathsRef.current,
+                        loopFixturesRef.current,
+                      );
+                      lastSubmittedFixturesEpochRef.current = simulationFixtureEpochRef.current;
                       void cmd.submit("SimulateWorkflow", {
                         projectId: activeProject,
                         aggregateId: newUuid(),
@@ -1062,11 +1380,15 @@ export function WorkflowDraftsSection({
         }
       } else if (op === "SimulateWorkflow") {
         const simulationEpoch = ++draftEpoch.current;
-        setSimulationView(null);
+        const capturedFixtureEpoch = lastSubmittedFixturesEpochRef.current;
+        const capturedFixtureSignature =
+          lastSubmittedFixturesSignatureRef.current ??
+          computeLoopFixturesSignature(forEachPathsRef.current, loopFixturesRef.current);
         const simId = receipt.result_ref?.startsWith("workflow-simulation:")
           ? receipt.result_ref.slice("workflow-simulation:".length).trim()
           : "";
         setSimulationReadError(null);
+        setSimulationView(null);
         const currentDraftId = latestDraftIdRef.current;
         if (activeProject && (simId || currentDraftId)) {
           void transport
@@ -1075,15 +1397,25 @@ export function WorkflowDraftsSection({
               payload: simId ? { simulation_id: simId } : { draft_id: currentDraftId },
             })
             .then((resp) => {
-              if (draftEpoch.current === simulationEpoch) {
+              if (
+                draftEpoch.current === simulationEpoch &&
+                simulationFixtureEpochRef.current === capturedFixtureEpoch
+              ) {
                 setSimulationView(
                   decodeWorkflowSimulationView(resp.result, simId || currentDraftId),
                 );
+                setSimulationFixturesSignature(capturedFixtureSignature);
+                setSimulationFixturesEpoch(capturedFixtureEpoch);
               }
             })
             .catch((err: unknown) => {
               const msg = extractErrorDetails(err).message;
-              if (draftEpoch.current === simulationEpoch) setSimulationReadError(msg);
+              if (
+                draftEpoch.current === simulationEpoch &&
+                simulationFixtureEpochRef.current === capturedFixtureEpoch
+              ) {
+                setSimulationReadError(msg);
+              }
             });
         }
       } else if (op === "PublishWorkflowVersion") {
@@ -1106,7 +1438,14 @@ export function WorkflowDraftsSection({
           "Le brouillon a changé depuis votre ouverture. Relisez sa version enregistrée avant de sauvegarder. Vos modifications locales sont conservées ci-dessous.",
         );
       } else if (op === "CreateWorkflowDraft") {
-        setCreateAttemptFailed(true);
+        if (pendingCommittedImportRef.current) {
+          pendingCommittedImportRef.current = null;
+          setDraftReadError(
+            `L’import JSON n’a pas pu être créé (${details.message}) : votre brouillon local précédent est conservé.`,
+          );
+        } else {
+          setCreateAttemptFailed(true);
+        }
       }
     },
   );
@@ -1286,10 +1625,12 @@ export function WorkflowDraftsSection({
   );
 
   const selectedPublished = workflowRows.find((wf) => wf.versionId === selectedVersion?.id);
-  const selectedPublishedInFilter = Boolean(
-    selectedPublished &&
-    filteredWorkflows.some((wf) => wf.versionId === selectedPublished.versionId),
-  );
+  const selectedPublishedIndex = selectedPublished
+    ? filteredWorkflows.findIndex((wf) => wf.versionId === selectedPublished.versionId)
+    : -1;
+  const selectedPublishedInFilter = selectedPublishedIndex >= 0;
+  const selectedPublishedInVisibleRows =
+    selectedPublishedIndex >= 0 && selectedPublishedIndex < visibleCatalogRows.length;
   // AUI-1185 : catalogReady attend la fin complète des pages pour garantir l’incrément de version lors d’une création.
   const catalogReady =
     !activeProject || (workflowsRead.state === "ready" && workflowsRead.complete);
@@ -1336,32 +1677,73 @@ export function WorkflowDraftsSection({
     clearValidation();
   };
 
-  const handledCreatedNonceRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (createdDraft && createdDraft.nonce !== handledCreatedNonceRef.current) {
-      const source = parseWorkflowSource(createdDraft.source);
-      handledCreatedNonceRef.current = createdDraft.nonce;
-      latestDraftIdRef.current = createdDraft.id;
-      setDraftId(createdDraft.id);
-      setDraftSource(createdDraft.source);
+  const applyCreatedDraftPayload = useCallback(
+    (incoming: { readonly id: string; readonly source: string; readonly nonce: number }) => {
+      const source = parseWorkflowSource(incoming.source);
+      latestDraftIdRef.current = incoming.id;
+      setDraftId(incoming.id);
+      setDraftSource(incoming.source);
       setWorkflowId(readString(source ?? {}, "workflow_id", "wf.sample"));
       setExpectedPrevVersion(Math.max(0, readNumber(source ?? {}, "version", 1) - 1));
       latestRevisionRef.current = 1;
       setDraftRevision(1);
       setDirty(false);
       setCreateAttemptFailed(false);
+      setRequestedUrlDraftId(null);
       setUrlDraftLoadState("loaded");
       setSelectedEditorPath(null);
       clearValidation();
       setStage("graph");
       setAttempt((n) => n + 1);
-      onCreatedDraftConsumed?.(createdDraft.nonce);
+      onCreatedDraftConsumed?.(incoming.nonce);
+    },
+    [clearValidation, onCreatedDraftConsumed],
+  );
+
+  const handledCreatedNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (createdDraft && createdDraft.nonce !== handledCreatedNonceRef.current) {
+      handledCreatedNonceRef.current = createdDraft.nonce;
+      if (dirty && createdDraft.id !== draftId && !createdDraft.forceReplace) {
+        setPendingCreatedDraftReplace({
+          id: createdDraft.id,
+          source: createdDraft.source,
+          nonce: createdDraft.nonce,
+        });
+        return;
+      }
+      applyCreatedDraftPayload(createdDraft);
     }
-  }, [clearValidation, createdDraft, onCreatedDraftConsumed]);
+  }, [applyCreatedDraftPayload, createdDraft, dirty, draftId]);
+
+  const handledRestoredNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (restoredSnapshot && restoredSnapshot.nonce !== handledRestoredNonceRef.current) {
+      handledRestoredNonceRef.current = restoredSnapshot.nonce;
+      const snap = restoredSnapshot.snapshot;
+      latestDraftIdRef.current = snap.draftId;
+      setDraftId(snap.draftId);
+      latestRevisionRef.current = snap.draftRevision;
+      setDraftRevision(snap.draftRevision);
+      setDraftSource(snap.draftSource);
+      setWorkflowId(snap.workflowId);
+      setExpectedPrevVersion(snap.expectedPrevVersion);
+      setDirty(snap.dirty);
+      setStage(snap.stage);
+      setIntent(snap.intent);
+      setIntentSource(snap.intentSource);
+      setSelectedEditorPath(null);
+      clearValidation();
+      onRestoredSnapshotConsumed?.(restoredSnapshot.nonce);
+    }
+  }, [clearValidation, onRestoredSnapshotConsumed, restoredSnapshot]);
 
   function activateDraftSource(
     nextSource: string,
-    options?: { readonly validateOnCreate?: boolean },
+    options?: {
+      readonly validateOnCreate?: boolean;
+      readonly preserveOnCreateFailure?: boolean;
+    },
   ) {
     const parsed = parseWorkflowSource(nextSource);
     const nextWorkflowId = readString(parsed ?? {}, "workflow_id", "wf.sample");
@@ -1376,6 +1758,57 @@ export function WorkflowDraftsSection({
         ? JSON.stringify({ ...parsed, version: publishedVersion + 1 }, null, 2)
         : nextSource;
     const freshDraftId = newUuid();
+    const validateOnCreate = Boolean(options?.validateOnCreate);
+
+    // AUI-4589 : en cas d’import JSON dans un projet actif, attendre la confirmation serveur avant d’écraser le brouillon local.
+    if (options?.preserveOnCreateFailure && activeProject) {
+      if (blockingCommand || draftReadBusy) {
+        setDraftReadError(
+          "Une autre opération est en cours : patientez avant d’importer une définition JSON.",
+        );
+        return;
+      }
+      pendingCommittedImportRef.current = {
+        draftId: freshDraftId,
+        source: effectiveSource,
+        workflowId: nextWorkflowId,
+        expectedPrevVersion: publishedVersion,
+      };
+      pendingValidateAfterSaveRef.current = validateOnCreate;
+      if (validateOnCreate) setDryRunVisible(true);
+      void cmd
+        .submit("CreateWorkflowDraft", {
+          projectId: activeProject,
+          aggregateId: freshDraftId,
+          expectedRevision: 0,
+          payload: { source: { kind: "text", text: effectiveSource } },
+        })
+        .then((created) => {
+          pendingValidateAfterSaveRef.current = false;
+          if (!created) {
+            if (pendingCommittedImportRef.current?.draftId === freshDraftId) {
+              pendingCommittedImportRef.current = null;
+              setDraftReadError(
+                "La création du workflow importé a été refusée : votre brouillon local précédent est conservé.",
+              );
+            }
+            return;
+          }
+          if (!validateOnCreate) return;
+          void cmd.submit("ValidateWorkflowDraft", {
+            projectId: activeProject,
+            aggregateId: newUuid(),
+            expectedRevision: 0,
+            payload: {
+              draft_id: freshDraftId,
+              draft_revision: latestRevisionRef.current,
+              catalogue_snapshot_ref: null,
+            },
+          });
+        });
+      return;
+    }
+
     latestDraftIdRef.current = freshDraftId;
     setDraftId(freshDraftId);
     setDraftSource(effectiveSource);
@@ -1385,6 +1818,7 @@ export function WorkflowDraftsSection({
     setDraftRevision(0);
     setDirty(!activeProject);
     setCreateAttemptFailed(false);
+    setRequestedUrlDraftId(null);
     setUrlDraftLoadState("idle");
     setSelectedEditorPath(null);
     setDraftReadError(null);
@@ -1392,7 +1826,6 @@ export function WorkflowDraftsSection({
     clearValidation();
     setStage("graph");
     if (activeProject && !blockingCommand && !draftReadBusy) {
-      const validateOnCreate = Boolean(options?.validateOnCreate);
       pendingValidateAfterSaveRef.current = validateOnCreate;
       if (validateOnCreate) setDryRunVisible(true);
       void cmd
@@ -1434,7 +1867,24 @@ export function WorkflowDraftsSection({
   }
 
   function handleImportWorkflowJson(formattedJson: string) {
-    activateDraftSource(formattedJson, { validateOnCreate: true });
+    // AUI-4589 : protéger les modifications locales avant d’importer une nouvelle définition JSON.
+    if (dirty) {
+      setPendingImportReplace(formattedJson);
+      return;
+    }
+    activateDraftSource(formattedJson, {
+      validateOnCreate: true,
+      preserveOnCreateFailure: true,
+    });
+  }
+
+  function requestLoadDraft(targetDraftId: string, label: string) {
+    // AUI-4590 : appliquer la même garde de modifications locales à tout changement de brouillon.
+    if (dirty && targetDraftId !== draftId) {
+      setPendingSwitchDraft({ targetDraftId, label });
+      return;
+    }
+    void loadDraft(targetDraftId);
   }
 
   async function persistDraftSource(
@@ -1469,7 +1919,7 @@ export function WorkflowDraftsSection({
     return true;
   }
 
-  // AUI-0770 : Simuler ne sauvegarde JAMAIS silencieusement un brouillon neuf ou modifié.
+  // AUI-0770 & AUI-4479 : Simuler / Valider ne sauvegardent JAMAIS silencieusement un brouillon neuf ou modifié.
   async function handleSimulateFromWorkbench() {
     if (!activeProject) {
       setDryRunMissingProjectError(
@@ -1480,18 +1930,20 @@ export function WorkflowDraftsSection({
     if (blockingCommand || draftReadBusy) return;
     setDryRunMissingProjectError(null);
     if (latestRevisionRef.current < 1 || dirty) {
-      setPendingSimConsent(true);
+      setPendingSaveConsentIntent("simulate");
       return;
     }
-    setPendingSimConsent(false);
+    setPendingSaveConsentIntent(null);
     setDryRunVisible(true);
     if (validationPassed && isValidUuid(validationReportId)) {
-      const built = buildSimulationFixtures(forEachInputPaths, loopFixturesByPath);
+      const built = buildSimulationFixtures(forEachInputPaths, activeLoopFixtures);
       if (built.error) {
         setLoopFixtureError(built.error);
         return;
       }
       setLoopFixtureError(null);
+      lastSubmittedFixturesSignatureRef.current = currentFixturesSignature;
+      lastSubmittedFixturesEpochRef.current = simulationFixtureEpochRef.current;
       await cmd.submit("SimulateWorkflow", {
         projectId: activeProject,
         aggregateId: newUuid(),
@@ -1528,10 +1980,10 @@ export function WorkflowDraftsSection({
     if (blockingCommand || draftReadBusy) return;
     setDryRunMissingProjectError(null);
     if (latestRevisionRef.current < 1 || dirty) {
-      setPendingSimConsent(true);
+      setPendingSaveConsentIntent("validate");
       return;
     }
-    setPendingSimConsent(false);
+    setPendingSaveConsentIntent(null);
     setDryRunVisible(true);
     pendingSimulateAfterValidateRef.current = false;
     await cmd.submit("ValidateWorkflowDraft", {
@@ -1546,12 +1998,13 @@ export function WorkflowDraftsSection({
     });
   }
 
-  async function handleConsentSaveAndSimulate() {
+  async function handleConsentSaveAndRun() {
     if (!activeProject || blockingCommand || draftReadBusy) return;
-    setPendingSimConsent(false);
+    const shouldSimulate = pendingSaveConsentIntent !== "validate";
+    setPendingSaveConsentIntent(null);
     setDryRunMissingProjectError(null);
     setDryRunVisible(true);
-    pendingSimulateAfterValidateRef.current = true;
+    pendingSimulateAfterValidateRef.current = shouldSimulate;
     const saved = await persistDraftSource(activeProject, { validateAfterSave: true });
     if (!saved) {
       pendingSimulateAfterValidateRef.current = false;
@@ -1747,39 +2200,41 @@ export function WorkflowDraftsSection({
         </div>
       </div>
 
-      {/* AUI-0779 : dialogue de confirmation avant remplacement par un autre modèle */}
-      {pendingPresetReplace ? (
-        <dialog
-          open
-          role="alertdialog"
-          aria-label="Remplacer les modifications non enregistrées par un modèle"
-          className="ovpt-dialog space-warning-box space-mt-2"
-          data-testid="workflow-preset-replace-confirm"
-        >
-          <div className="space-stack">
-            <strong>Modifications locales non enregistrées</strong>
-            <p className="space-muted">
-              Charger « {pendingPresetReplace.title} » remplacera vos modifications locales
-              {activeProject ? " et créera un nouveau brouillon dans le projet actif" : ""}.
-            </p>
-            <div className="space-actions">
-              {activeProject ? (
-                <Button
-                  className="control-button control-button-primary"
-                  onPress={() => {
-                    const preset = pendingPresetReplace;
-                    setPendingPresetReplace(null);
-                    void persistDraftSource(activeProject).then((saved) => {
-                      if (saved) activateDraftSource(buildWorkflowTierSource(preset));
-                    });
-                  }}
-                >
-                  Enregistrer puis charger ce modèle
-                </Button>
-              ) : null}
-              <Button className="control-button" onPress={downloadLocalBackupJson}>
-                Conserver une copie (.json)
+      {/* AUI-0779 & AUI-4597 : dialogue modal accessible avant remplacement par un autre modèle */}
+      <WorkflowActionConfirmModal
+        open={pendingPresetReplace !== null}
+        title="Modifications locales non enregistrées"
+        description={
+          pendingPresetReplace
+            ? `Charger « ${pendingPresetReplace.title} » remplacera vos modifications locales${activeProject ? " et créera un nouveau brouillon dans le projet actif" : ""}.`
+            : ""
+        }
+        ariaLabel="Remplacer les modifications non enregistrées par un modèle"
+        testId="workflow-preset-replace-confirm"
+        onClose={() => {
+          setPendingPresetReplace(null);
+        }}
+      >
+        {(safeButtonRef) => (
+          <>
+            {activeProject && pendingPresetReplace ? (
+              <Button
+                className="control-button control-button-primary"
+                onPress={() => {
+                  const preset = pendingPresetReplace;
+                  setPendingPresetReplace(null);
+                  void persistDraftSource(activeProject).then((saved) => {
+                    if (saved) activateDraftSource(buildWorkflowTierSource(preset));
+                  });
+                }}
+              >
+                Enregistrer puis charger ce modèle
               </Button>
+            ) : null}
+            <Button className="control-button" onPress={downloadLocalBackupJson}>
+              Conserver une copie (.json)
+            </Button>
+            {pendingPresetReplace ? (
               <Button
                 className="control-button control-button-danger"
                 onPress={() => {
@@ -1790,71 +2245,256 @@ export function WorkflowDraftsSection({
               >
                 Remplacer sans enregistrer
               </Button>
+            ) : null}
+            <button
+              ref={safeButtonRef}
+              type="button"
+              className="control-button"
+              onClick={() => {
+                setPendingPresetReplace(null);
+              }}
+            >
+              Annuler
+            </button>
+          </>
+        )}
+      </WorkflowActionConfirmModal>
+
+      {/* AUI-1180 & AUI-4597 : dialogue modal accessible avant Nouveau brouillon si dirty */}
+      <WorkflowActionConfirmModal
+        open={confirmResetOpen}
+        title="Modifications non enregistrées dans ce brouillon"
+        description="Créer un nouveau brouillon effacera vos modifications locales non enregistrées."
+        ariaLabel="Confirmer la réinitialisation du brouillon"
+        testId="workflow-reset-draft-confirm"
+        onClose={() => {
+          setConfirmResetOpen(false);
+        }}
+      >
+        {(safeButtonRef) => (
+          <>
+            {activeProject ? (
               <Button
-                className="control-button"
+                className="control-button control-button-primary"
                 onPress={() => {
-                  setPendingPresetReplace(null);
+                  setConfirmResetOpen(false);
+                  void persistDraftSource(activeProject).then((saved) => {
+                    if (saved) resetDraft();
+                  });
                 }}
               >
-                Annuler
+                Enregistrer puis réinitialiser
               </Button>
-            </div>
-          </div>
-        </dialog>
-      ) : null}
+            ) : null}
+            <Button className="control-button" onPress={downloadLocalBackupJson}>
+              Conserver une copie (.json)
+            </Button>
+            <Button
+              className="control-button control-button-danger"
+              onPress={() => {
+                setConfirmResetOpen(false);
+                resetDraft();
+              }}
+            >
+              Réinitialiser sans enregistrer
+            </Button>
+            <button
+              ref={safeButtonRef}
+              type="button"
+              className="control-button"
+              onClick={() => {
+                setConfirmResetOpen(false);
+              }}
+            >
+              Annuler
+            </button>
+          </>
+        )}
+      </WorkflowActionConfirmModal>
 
-      {/* AUI-1180 : dialogue de confirmation avant Nouveau brouillon si dirty */}
-      {confirmResetOpen ? (
-        <dialog
-          open
-          role="alertdialog"
-          aria-label="Confirmer la réinitialisation du brouillon"
-          className="ovpt-dialog space-warning-box space-mt-2"
-          data-testid="workflow-reset-draft-confirm"
-        >
-          <div className="space-stack">
-            <strong>Modifications non enregistrées dans ce brouillon</strong>
-            <p className="space-muted">
-              Créer un nouveau brouillon effacera vos modifications locales non enregistrées.
-            </p>
-            <div className="space-actions">
-              {activeProject ? (
-                <Button
-                  className="control-button control-button-primary"
-                  onPress={() => {
-                    setConfirmResetOpen(false);
-                    void persistDraftSource(activeProject).then((saved) => {
-                      if (saved) resetDraft();
-                    });
-                  }}
-                >
-                  Enregistrer puis réinitialiser
-                </Button>
-              ) : null}
-              <Button className="control-button" onPress={downloadLocalBackupJson}>
-                Conserver une copie (.json)
+      {/* AUI-4589 : confirmation accessible avant import JSON sur un brouillon modifié */}
+      <WorkflowActionConfirmModal
+        open={pendingImportReplace !== null}
+        title="Modifications non enregistrées avant import JSON"
+        description="Importer cette définition JSON remplacera votre brouillon courant après création. Choisissez comment traiter vos modifications locales."
+        ariaLabel="Confirmer l’import JSON sur un brouillon modifié"
+        testId="workflow-import-replace-confirm"
+        onClose={() => {
+          setPendingImportReplace(null);
+        }}
+      >
+        {(safeButtonRef) => (
+          <>
+            {activeProject && pendingImportReplace ? (
+              <Button
+                className="control-button control-button-primary"
+                onPress={() => {
+                  const json = pendingImportReplace;
+                  setPendingImportReplace(null);
+                  void persistDraftSource(activeProject).then((saved) => {
+                    if (saved) {
+                      activateDraftSource(json, {
+                        validateOnCreate: true,
+                        preserveOnCreateFailure: true,
+                      });
+                    }
+                  });
+                }}
+              >
+                Enregistrer puis importer
               </Button>
+            ) : null}
+            <Button className="control-button" onPress={downloadLocalBackupJson}>
+              Conserver une copie (.json)
+            </Button>
+            {pendingImportReplace ? (
               <Button
                 className="control-button control-button-danger"
                 onPress={() => {
-                  setConfirmResetOpen(false);
-                  resetDraft();
+                  const json = pendingImportReplace;
+                  setPendingImportReplace(null);
+                  activateDraftSource(json, {
+                    validateOnCreate: true,
+                    preserveOnCreateFailure: true,
+                  });
                 }}
               >
-                Réinitialiser sans enregistrer
+                Importer sans enregistrer
               </Button>
+            ) : null}
+            <button
+              ref={safeButtonRef}
+              type="button"
+              className="control-button"
+              onClick={() => {
+                setPendingImportReplace(null);
+              }}
+            >
+              Annuler
+            </button>
+          </>
+        )}
+      </WorkflowActionConfirmModal>
+
+      {/* AUI-4590 : confirmation accessible avant de basculer vers un autre brouillon (y compris le brouillon en conflit) */}
+      <WorkflowActionConfirmModal
+        open={pendingSwitchDraft !== null}
+        title="Modifications non enregistrées avant changement de brouillon"
+        description={
+          pendingSwitchDraft
+            ? `Ouvrir ${pendingSwitchDraft.label} remplacera vos modifications locales non enregistrées sur le brouillon courant.`
+            : ""
+        }
+        ariaLabel="Confirmer le changement de brouillon"
+        testId="workflow-switch-draft-confirm"
+        onClose={() => {
+          setPendingSwitchDraft(null);
+        }}
+      >
+        {(safeButtonRef) => (
+          <>
+            {activeProject && pendingSwitchDraft ? (
               <Button
-                className="control-button"
+                className="control-button control-button-primary"
                 onPress={() => {
-                  setConfirmResetOpen(false);
+                  const nextTarget = pendingSwitchDraft.targetDraftId;
+                  setPendingSwitchDraft(null);
+                  void persistDraftSource(activeProject).then((saved) => {
+                    if (saved) void loadDraft(nextTarget);
+                  });
                 }}
               >
-                Annuler
+                Enregistrer puis ouvrir
               </Button>
-            </div>
-          </div>
-        </dialog>
-      ) : null}
+            ) : null}
+            <Button className="control-button" onPress={downloadLocalBackupJson}>
+              Conserver une copie (.json)
+            </Button>
+            {pendingSwitchDraft ? (
+              <Button
+                className="control-button control-button-danger"
+                onPress={() => {
+                  const nextTarget = pendingSwitchDraft.targetDraftId;
+                  setPendingSwitchDraft(null);
+                  void loadDraft(nextTarget);
+                }}
+              >
+                Ouvrir sans enregistrer
+              </Button>
+            ) : null}
+            <button
+              ref={safeButtonRef}
+              type="button"
+              className="control-button"
+              onClick={() => {
+                setPendingSwitchDraft(null);
+              }}
+            >
+              Annuler
+            </button>
+          </>
+        )}
+      </WorkflowActionConfirmModal>
+
+      {/* AUI-4496 : garde défensive si une création externe arrive alors que le brouillon courant est modifié */}
+      <WorkflowActionConfirmModal
+        open={pendingCreatedDraftReplace !== null}
+        title="Un autre brouillon vient d’être créé"
+        description="Votre brouillon courant contient des modifications non enregistrées. Voulez-vous ouvrir le nouveau brouillon ou conserver vos modifications locales ?"
+        ariaLabel="Confirmer l’ouverture d’un brouillon créé"
+        testId="workflow-drafts-created-replace-confirm"
+        onClose={() => {
+          const cancelled = pendingCreatedDraftReplace;
+          setPendingCreatedDraftReplace(null);
+          if (cancelled) onCreatedDraftConsumed?.(cancelled.nonce);
+        }}
+      >
+        {(safeButtonRef) => (
+          <>
+            {activeProject && pendingCreatedDraftReplace ? (
+              <Button
+                className="control-button control-button-primary"
+                onPress={() => {
+                  const incoming = pendingCreatedDraftReplace;
+                  setPendingCreatedDraftReplace(null);
+                  void persistDraftSource(activeProject).then((saved) => {
+                    if (saved) applyCreatedDraftPayload(incoming);
+                  });
+                }}
+              >
+                Enregistrer puis ouvrir le nouveau brouillon
+              </Button>
+            ) : null}
+            <Button className="control-button" onPress={downloadLocalBackupJson}>
+              Conserver une copie (.json)
+            </Button>
+            {pendingCreatedDraftReplace ? (
+              <Button
+                className="control-button control-button-danger"
+                onPress={() => {
+                  const incoming = pendingCreatedDraftReplace;
+                  setPendingCreatedDraftReplace(null);
+                  applyCreatedDraftPayload(incoming);
+                }}
+              >
+                Ouvrir sans enregistrer
+              </Button>
+            ) : null}
+            <button
+              ref={safeButtonRef}
+              type="button"
+              className="control-button"
+              onClick={() => {
+                const cancelled = pendingCreatedDraftReplace;
+                setPendingCreatedDraftReplace(null);
+                if (cancelled) onCreatedDraftConsumed?.(cancelled.nonce);
+              }}
+            >
+              Annuler
+            </button>
+          </>
+        )}
+      </WorkflowActionConfirmModal>
 
       {markdownExportFailed ? (
         <p className="space-error-box" role="alert">
@@ -1933,12 +2573,12 @@ export function WorkflowDraftsSection({
           <strong>Impossible de relire le brouillon demandé dans l’adresse.</strong>
           <p>{draftReadError ?? "Ce brouillon est introuvable ou inaccessible dans ce projet."}</p>
           <div className="space-actions">
-            {initialUrlDraftId && activeProject ? (
+            {requestedUrlDraftId && activeProject ? (
               <Button
                 className="control-button"
                 onPress={() => {
                   setUrlDraftLoadState("loading");
-                  void loadDraft(initialUrlDraftId, undefined, { fromUrl: true });
+                  void loadDraft(requestedUrlDraftId, undefined, { fromUrl: true });
                 }}
               >
                 Réessayer la lecture
@@ -2038,40 +2678,48 @@ export function WorkflowDraftsSection({
                 </Button>
               ))}
             </div>
-            {pendingIntentSuggestion ? (
-              <div
-                className="space-warning-box space-stack"
-                role="alertdialog"
-                aria-label="Remplacer l’objectif actuel"
-                data-testid="workflow-intent-replace-confirm"
-              >
-                <p>
-                  Remplacer votre objectif actuel par l’exemple « {pendingIntentSuggestion} » ?
-                  {intentSource ? " La provenance issue du chat sera retirée." : ""}
-                </p>
-                <div className="space-actions">
-                  <Button
-                    className="control-button control-button-primary"
-                    onPress={() => {
-                      setIntent(pendingIntentSuggestion);
-                      setIntentSource(null);
-                      setIntentEditedFromChat(false);
-                      setPendingIntentSuggestion(null);
-                    }}
-                  >
-                    Remplacer par cet exemple
-                  </Button>
-                  <Button
+            <WorkflowActionConfirmModal
+              open={pendingIntentSuggestion !== null}
+              title="Remplacer l’objectif actuel ?"
+              description={
+                pendingIntentSuggestion
+                  ? `Remplacer votre objectif actuel par l’exemple « ${pendingIntentSuggestion} » ?${intentSource ? " La provenance issue du chat sera retirée." : ""}`
+                  : ""
+              }
+              ariaLabel="Remplacer l’objectif actuel"
+              testId="workflow-intent-replace-confirm"
+              onClose={() => {
+                setPendingIntentSuggestion(null);
+              }}
+            >
+              {(safeButtonRef) => (
+                <>
+                  {pendingIntentSuggestion ? (
+                    <Button
+                      className="control-button control-button-primary"
+                      onPress={() => {
+                        setIntent(pendingIntentSuggestion);
+                        setIntentSource(null);
+                        setIntentEditedFromChat(false);
+                        setPendingIntentSuggestion(null);
+                      }}
+                    >
+                      Remplacer par cet exemple
+                    </Button>
+                  ) : null}
+                  <button
+                    ref={safeButtonRef}
+                    type="button"
                     className="control-button"
-                    onPress={() => {
+                    onClick={() => {
                       setPendingIntentSuggestion(null);
                     }}
                   >
                     Conserver mon texte
-                  </Button>
-                </div>
-              </div>
-            ) : null}
+                  </button>
+                </>
+              )}
+            </WorkflowActionConfirmModal>
             <Button
               className="control-button control-button-primary"
               type="submit"
@@ -2133,13 +2781,22 @@ export function WorkflowDraftsSection({
               onValidateSyntax={() => {
                 void handleValidateSyntaxFromWorkbench();
               }}
-              saveConsentRequired={pendingSimConsent}
+              saveConsentRequired={pendingSaveConsentIntent !== null}
+              saveConsentIntent={pendingSaveConsentIntent}
               onConsentSaveAndSimulate={() => {
-                void handleConsentSaveAndSimulate();
+                void handleConsentSaveAndRun();
               }}
               onDismissSaveConsent={() => {
-                setPendingSimConsent(false);
+                setPendingSaveConsentIntent(null);
               }}
+              loopFixtureError={loopFixtureError}
+              onOpenLoopFixtures={
+                forEachInputPaths.length > 0
+                  ? () => {
+                      setStage("review");
+                    }
+                  : undefined
+              }
               onSelectStepOnGraph={(path) => {
                 setSelectedEditorPath(path);
               }}
@@ -2153,7 +2810,7 @@ export function WorkflowDraftsSection({
                     }
                   : null
               }
-              simulationReport={simulationView}
+              simulationReport={simulationIsStale ? null : simulationView}
               dryRunPending={blockingCommand}
               dryRunVisible={dryRunVisible}
               validationStatusLabel={
@@ -2168,6 +2825,7 @@ export function WorkflowDraftsSection({
               disabled={readOnlySession || draftReadBusy || blockingCommand || stage !== "graph"}
               canEditProject={Boolean(activeProject) && !readOnlySession}
               catalogReady={catalogReady}
+              hasUnsavedChanges={dirty}
             />
           ) : null}
           {dryRunMissingProjectError ? (
@@ -2362,7 +3020,7 @@ export function WorkflowDraftsSection({
           <Button
             className="control-button"
             onPress={() => {
-              void loadDraft(draftConflict.draftId);
+              requestLoadDraft(draftConflict.draftId, "le brouillon en conflit");
             }}
           >
             Revenir au brouillon en conflit
@@ -2427,7 +3085,7 @@ export function WorkflowDraftsSection({
                 Données d’entrée pour les boucles ({String(forEachInputPaths.length)})
               </strong>
               {forEachInputPaths.map((path) => {
-                const entry = loopFixturesByPath[path] ?? {
+                const entry = activeLoopFixtures.get(path) ?? {
                   mode: "absent",
                   jsonText: '[{"id": 1}]',
                 };
@@ -2446,11 +3104,10 @@ export function WorkflowDraftsSection({
                         className="control-button"
                         isDisabled={readOnlySession}
                         onPress={() => {
-                          setLoopFixtureError(null);
-                          setLoopFixturesByPath((prev) => ({
-                            ...prev,
-                            [path]: { mode: "custom", jsonText: '[{"id": 1, "label": "exemple"}]' },
-                          }));
+                          updateLoopFixture(path, {
+                            mode: "custom",
+                            jsonText: '[{"id": 1, "label": "exemple"}]',
+                          });
                         }}
                       >
                         Préremplir 1 élément
@@ -2459,11 +3116,7 @@ export function WorkflowDraftsSection({
                         className="control-button"
                         isDisabled={readOnlySession}
                         onPress={() => {
-                          setLoopFixtureError(null);
-                          setLoopFixturesByPath((prev) => ({
-                            ...prev,
-                            [path]: { mode: "empty", jsonText: "[]" },
-                          }));
+                          updateLoopFixture(path, { mode: "empty", jsonText: "[]" });
                         }}
                       >
                         Tableau vide []
@@ -2472,11 +3125,7 @@ export function WorkflowDraftsSection({
                         className="control-button"
                         isDisabled={readOnlySession}
                         onPress={() => {
-                          setLoopFixtureError(null);
-                          setLoopFixturesByPath((prev) => ({
-                            ...prev,
-                            [path]: { mode: "absent", jsonText: entry.jsonText },
-                          }));
+                          updateLoopFixture(path, { mode: "absent", jsonText: entry.jsonText });
                         }}
                       >
                         Laisser absente
@@ -2492,12 +3141,10 @@ export function WorkflowDraftsSection({
                           readOnly={readOnlySession}
                           onChange={(event) => {
                             if (readOnlySession) return;
-                            const nextText = event.currentTarget.value;
-                            setLoopFixtureError(null);
-                            setLoopFixturesByPath((prev) => ({
-                              ...prev,
-                              [path]: { mode: "custom", jsonText: nextText },
-                            }));
+                            updateLoopFixture(path, {
+                              mode: "custom",
+                              jsonText: event.currentTarget.value,
+                            });
                           }}
                         />
                       </label>
@@ -2557,12 +3204,14 @@ export function WorkflowDraftsSection({
               }
               onPress={() => {
                 if (!activeProject || draftRevision < 1 || !isValidUuid(validationReportId)) return;
-                const built = buildSimulationFixtures(forEachInputPaths, loopFixturesByPath);
+                const built = buildSimulationFixtures(forEachInputPaths, activeLoopFixtures);
                 if (built.error) {
                   setLoopFixtureError(built.error);
                   return;
                 }
                 setLoopFixtureError(null);
+                lastSubmittedFixturesSignatureRef.current = currentFixturesSignature;
+                lastSubmittedFixturesEpochRef.current = simulationFixtureEpochRef.current;
                 void cmd.submit("SimulateWorkflow", {
                   projectId: activeProject,
                   aggregateId: newUuid(),
@@ -2676,19 +3325,32 @@ export function WorkflowDraftsSection({
         </p>
       ) : null}
 
-      {/* AUI-2938 & AUI-2939 : distinguer statut d’exploration, condition de succès et borne d’étapes */}
+      {/* AUI-2938, AUI-2939 & AUI-4592 : distinguer statut d’exploration, condition de succès, borne d’étapes et péremption des fixtures */}
+      {simulationIsStale ? (
+        <p
+          className="space-warning-box space-mt-2"
+          role="status"
+          data-testid="workflow-simulation-stale-warning"
+        >
+          Les données de test des boucles ont changé depuis cette simulation : relancez la
+          simulation pour obtenir un bilan à jour.
+        </p>
+      ) : null}
       {simulationView ? (
         <div
           className={
-            simulationView.completionSatisfied === false || simulationView.resultStatus === "failed"
+            simulationIsStale ||
+            simulationView.completionSatisfied === false ||
+            simulationView.resultStatus === "failed"
               ? "space-warning-box space-mt-2"
               : "space-receipt-card space-mt-2"
           }
+          data-stale={simulationIsStale ? "true" : undefined}
           role="status"
           data-testid="workflow-simulation-summary"
         >
           <strong>
-            Simulation déterministe :{" "}
+            Simulation déterministe{simulationIsStale ? " (périmée)" : ""} :{" "}
             {simulationView.resultStatus === "bounded_partial"
               ? "Partielle"
               : formatEnumLabel(simulationView.resultStatus)}
@@ -2728,6 +3390,33 @@ export function WorkflowDraftsSection({
 
       <details className="ovpt-disclosure q20-tech-details workflow-editor" ref={expert}>
         <summary>Édition avancée et contrôle des exécutions</summary>
+        {runsStatus === "loading" && runs.length === 0 ? (
+          <p className="space-muted" role="status" data-testid="workflow-drafts-runs-loading">
+            Lecture des exécutions du projet…
+          </p>
+        ) : null}
+        {runsError ? (
+          <div
+            className="space-error-box space-actions"
+            role="alert"
+            data-testid="workflow-drafts-runs-error"
+          >
+            <span>Impossible de lire les exécutions : {runsError}</span>
+            <Button
+              className="control-button"
+              onPress={() => {
+                setRunsAttempt((n) => n + 1);
+              }}
+            >
+              Réessayer la lecture des exécutions
+            </Button>
+          </div>
+        ) : null}
+        {runsStatus === "ready" && runs.length === 0 ? (
+          <p className="space-muted" data-testid="workflow-drafts-runs-empty">
+            Aucune exécution enregistrée dans ce projet.
+          </p>
+        ) : null}
         {runs.length > 0 ? (
           <div className="space-stack">
             <SmartField
@@ -2753,6 +3442,24 @@ export function WorkflowDraftsSection({
                 L’exécution précédemment choisie n’est plus dans la liste chargée. Sélectionnez une
                 nouvelle cible avant d’envoyer une commande.
               </p>
+            ) : null}
+            {runsLoadMoreError ? (
+              <div
+                className="space-error-box space-actions"
+                role="alert"
+                data-testid="workflow-drafts-runs-loadmore-error"
+              >
+                <span>Impossible de charger la page suivante : {runsLoadMoreError}</span>
+                <Button
+                  className="control-button"
+                  isDisabled={runsLoadingMore}
+                  onPress={() => {
+                    void loadMoreRuns();
+                  }}
+                >
+                  Réessayer la page suivante
+                </Button>
+              </div>
             ) : null}
             {runsNextCursor ? (
               <div className="space-actions">
@@ -3126,10 +3833,43 @@ export function WorkflowDraftsSection({
               );
             }}
           </QueryStateView>
-          {/* AUI-1184 : signaler si la version ouverte est masquée par le filtre actif au lieu d’afficher un graphe orphelin, tout en préservant l’export monté lors d’un masquage/réaffichage */}
+          {/* AUI-1184 & AUI-4598 : signaler si la version ouverte est masquée par le filtre actif et fournir une fermeture indépendante de la pagination */}
           {selectedPublished && selectedVersion ? (
             <>
               <div hidden={!(selectedVersion.visible && selectedPublishedInFilter)}>
+                <div
+                  className="space-actions space-mb-2"
+                  data-testid="workflow-published-graph-bar"
+                >
+                  <span>
+                    Graphe affiché :{" "}
+                    <strong>
+                      {workflowLabel(selectedPublished.id)} · v{String(selectedPublished.version)}
+                    </strong>
+                  </span>
+                  {!selectedPublishedInVisibleRows && selectedPublishedIndex >= 0 ? (
+                    <Button
+                      className="control-button"
+                      data-testid="workflow-published-reveal-row"
+                      onPress={() => {
+                        setVisibleCatalogCount((current) =>
+                          Math.max(current, selectedPublishedIndex + 1),
+                        );
+                      }}
+                    >
+                      Afficher cette version dans la liste
+                    </Button>
+                  ) : null}
+                  <Button
+                    className="control-button"
+                    data-testid="workflow-published-close-graph"
+                    onPress={() => {
+                      setSelectedVersion({ id: selectedPublished.versionId, visible: false });
+                    }}
+                  >
+                    Fermer le graphe
+                  </Button>
+                </div>
                 <PublishedWorkflowGraph
                   transport={transport}
                   projectId={activeProject}
@@ -3174,24 +3914,105 @@ export function WorkflowDraftsSection({
         feedback={displayedRunFeedback?.feedback ?? null}
         testId="run-control-feedback"
         onInspectReceipt={() => {
-          if (displayedRunFeedback?.feedback.kind === "outcome_unknown") {
-            const targetRunId = displayedRunFeedback.runId;
-            void inspectRunControlReceipt(transport, displayedRunFeedback.feedback, (next) => {
+          if (displayedRunFeedback?.feedback.kind !== "outcome_unknown") return;
+          const targetRunId = displayedRunFeedback.runId;
+          const targetFeedback = displayedRunFeedback.feedback;
+          const targetCommandId = targetFeedback.commandId;
+          const targetOperation = targetFeedback.operation;
+          setRunControlFeedbackByRun((prev) => {
+            const currentFb = prev.get(targetRunId);
+            if (currentFb?.kind !== "outcome_unknown" || currentFb.commandId !== targetCommandId) {
+              return prev;
+            }
+            const updated = new Map(prev);
+            updated.set(targetRunId, {
+              ...currentFb,
+              inspectionStatus: "loading",
+              inspectionError: null,
+            });
+            return updated;
+          });
+          void transport
+            .executeQuery("GetCommandReceipt", {
+              project_id: targetFeedback.projectId,
+              payload: { command_id: targetCommandId },
+            })
+            .then((response) => {
+              // AUI-4594 : rapprocher le reçu de la commande et de l’exécution, puis lever le verrou uniquement si l’issue est définitive.
+              const classified = classifyDraftRunReceipt(
+                response.result,
+                targetCommandId,
+                targetRunId,
+              );
               setRunControlFeedbackByRun((prev) => {
-                const currentFb = prev.get(targetRunId) ?? null;
-                const resolved = typeof next === "function" ? next(currentFb) : next;
+                const currentFb = prev.get(targetRunId);
+                if (
+                  currentFb?.kind !== "outcome_unknown" ||
+                  currentFb.commandId !== targetCommandId
+                ) {
+                  return prev;
+                }
                 const updated = new Map(prev);
-                if (resolved === null) {
-                  updated.delete(targetRunId);
+                if (classified.verdict === "applied") {
+                  updated.set(targetRunId, {
+                    kind: "success",
+                    message: `Reçu vérifié : la commande ${targetOperation} est confirmée (${classified.rawState}). Relecture de l’exécution en cours.`,
+                    details: `cmd=${targetCommandId} · run=${targetRunId} · état=${classified.rawState}`,
+                  });
+                } else if (classified.verdict === "refused") {
+                  updated.set(targetRunId, {
+                    kind: "error",
+                    message: `Reçu vérifié : la commande ${targetOperation} a été refusée (${classified.rawState}). Les commandes de pilotage sont déverrouillées.`,
+                    details: `cmd=${targetCommandId} · run=${targetRunId} · état=${classified.rawState}`,
+                  });
                 } else {
-                  updated.set(targetRunId, resolved);
+                  updated.set(targetRunId, {
+                    ...currentFb,
+                    inspectedReceipt: response.result,
+                    inspectionStatus: "loaded",
+                    inspectionError: null,
+                  });
                 }
                 return updated;
               });
+              if (classified.verdict === "applied" || classified.verdict === "refused") {
+                setRunsAttempt((n) => n + 1);
+                refresh();
+              }
+            })
+            .catch((error: unknown) => {
+              const details = extractErrorDetails(error);
+              setRunControlFeedbackByRun((prev) => {
+                const currentFb = prev.get(targetRunId);
+                if (
+                  currentFb?.kind !== "outcome_unknown" ||
+                  currentFb.commandId !== targetCommandId
+                ) {
+                  return prev;
+                }
+                const updated = new Map(prev);
+                updated.set(targetRunId, {
+                  ...currentFb,
+                  inspectedReceipt: null,
+                  inspectionStatus: "error",
+                  inspectionError: details.message,
+                });
+                return updated;
+              });
             });
-          }
         }}
       />
+      {displayedRunFeedback?.feedback.kind === "outcome_unknown" &&
+      displayedRunFeedback.feedback.inspectionStatus === "loaded" ? (
+        <p
+          className="space-warning-box space-mt-1"
+          role="status"
+          data-testid="workflow-drafts-receipt-inconclusive"
+        >
+          Le reçu consulté ne tranche pas encore l’issue définitive de la commande : les commandes
+          de pilotage restent verrouillées jusqu’à confirmation.
+        </p>
+      ) : null}
 
       <CommandFeedbackBox
         state={cmd.state}

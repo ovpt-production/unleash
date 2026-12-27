@@ -55,12 +55,53 @@ type NoticeProps = {
   onOpenActivity: () => void;
 };
 
+type ConnectionLocality = "local" | "remote" | "confined" | "web_unknown";
+
+function resolveConnectionLocality(
+  runtime: ReturnType<typeof useRuntimeContext>,
+): ConnectionLocality {
+  if (
+    runtime.persistentWorkspace !== null ||
+    runtime.remoteSession?.auth_mode === "persistent_confined_ui"
+  ) {
+    return "confined";
+  }
+  if (runtime.remoteSession?.remote_mode === true) {
+    return "remote";
+  }
+  if (runtime.runtimeMode === "web") {
+    // AUI-3454 : distinguer explicitement Web local (`remote_mode === false`) d’un mode Web
+    // dont la localisation n’a pas encore été déterminée (`remoteSession === null`).
+    if (runtime.remoteSession !== null) {
+      return "local";
+    }
+    return "web_unknown";
+  }
+  return "local";
+}
+
+function hasDistinctDisconnectDetail(reason: string | null | undefined): boolean {
+  if (!reason) {
+    return false;
+  }
+  const trimmed = reason.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+  return !/^service(?:\s+unleash)?\s+(?:local\s+|distant\s+)?(?:est\s+)?(?:actuellement\s+)?(?:indisponible|déconnecté)\.?$/i.test(
+    trimmed,
+  );
+}
+
 function describeDisconnectHint(
   reason: string | null | undefined,
-  isRemoteOrConfined: boolean,
+  locality: ConnectionLocality,
 ): string {
-  if (isRemoteOrConfined) {
+  if (locality === "confined" || locality === "remote") {
     return "La connexion à votre espace distant Unleash a été interrompue. Les données et actions reprendront dès reconnexion.";
+  }
+  if (locality === "web_unknown") {
+    return "La connexion au service Unleash a été interrompue. Les données et actions reprendront dès reconnexion.";
   }
   if (!reason) {
     return "Impossible de joindre le service local. Vérifiez qu’Unleash est démarré sur votre session.";
@@ -88,10 +129,9 @@ export function HomeConnectionNotice({
 }: NoticeProps) {
   const headingId = useId();
   const runtime = useRuntimeContext();
-  const isRemoteOrConfined =
-    runtime.runtimeMode === "web" ||
-    runtime.remoteSession?.remote_mode === true ||
-    runtime.persistentWorkspace !== null;
+  const locality = resolveConnectionLocality(runtime);
+  const isRemoteOrConfined = locality !== "local";
+  const showDistinctDetail = hasDistinctDisconnectDetail(disconnectReason);
   const isRecovery = status === "daemon non prêt" && mode === "read_only_recovery";
   const recovery = useIpcRead(
     transport,
@@ -140,23 +180,29 @@ export function HomeConnectionNotice({
               Service Unleash déconnecté
             </h2>
             <p className="mission-objective">
-              {describeDisconnectHint(disconnectReason, isRemoteOrConfined)}
+              {describeDisconnectHint(disconnectReason, locality)}
             </p>
           </div>
           <div className="home-connection-guide">
             <p>
-              {isRemoteOrConfined
-                ? runtime.persistentWorkspace
-                  ? "Votre espace confiné AI-Guard est peut-être en veille ou en cours de redémarrage. Cliquez sur « Réessayer la connexion » ou rouvrez-le depuis AI-Guard."
-                  : "Le service distant Unleash est momentanément injoignable. Patientez quelques instants, cliquez sur « Réessayer la connexion » ou vérifiez votre accès auprès de votre administrateur."
-                : "Démarrez le service local Unleash sur votre poste puis cliquez sur « Réessayer la connexion »."}
+              {locality === "confined"
+                ? "Votre espace confiné AI-Guard est peut-être en veille ou en cours de redémarrage. Cliquez sur « Réessayer la connexion » ou rouvrez-le depuis AI-Guard."
+                : locality === "remote"
+                  ? "Le service distant Unleash est momentanément injoignable. Patientez quelques instants, cliquez sur « Réessayer la connexion » ou vérifiez votre accès auprès de votre administrateur."
+                  : locality === "web_unknown"
+                    ? "Le service Unleash est momentanément injoignable. Patientez quelques instants, cliquez sur « Réessayer la connexion » ou vérifiez votre accès auprès de votre administrateur."
+                    : "Démarrez le service local Unleash sur votre poste puis cliquez sur « Réessayer la connexion »."}
             </p>
-            {disconnectReason ? (
+            {showDistinctDetail && disconnectReason ? (
               <TechnicalDetails
                 title="Cause détaillée"
                 entries={[{ label: "Détail technique", value: disconnectReason }]}
               />
-            ) : null}
+            ) : (
+              <p className="space-muted" data-testid="disconnect-no-extra-detail">
+                Aucun détail technique supplémentaire n’a été transmis par le service.
+              </p>
+            )}
           </div>
           <div className="space-actions">
             <Button className="control-button control-button-primary" onPress={onRefresh}>

@@ -117,12 +117,35 @@ type PendingApprovalItem = {
   readonly workspaceSlug: string | null;
 };
 
+type PendingApprovalsPage = {
+  readonly items: PendingApprovalItem[];
+  readonly truncationWarning: string | null;
+};
+
 type ApprovalEventContext = {
   readonly operationSummary: string | null;
   readonly initiator: string | null;
   readonly requestedAtMs: number | null;
+  readonly lastActivityAtMs: number | null;
   readonly expiresAtMs: number | null;
 };
+
+const GUARD_MODE_FRENCH_LABELS = new Map<string, string>([
+  ["broker_only", "Courtier local seul"],
+  ["guard_optional", "Garde facultative (AI-Guard avec repli local)"],
+  ["guard_required", "Garde obligatoire (AI-Guard)"],
+  ["required_fail_closed", "Garde obligatoire (AI-Guard, fermeture par défaut)"],
+]);
+
+function formatGuardModeFrench(raw: string): string {
+  return GUARD_MODE_FRENCH_LABELS.get(raw) ?? formatEnumLabel(raw);
+}
+
+const APPROVAL_REQUEST_EVENT_TYPES = new Set([
+  "ApprovalRequested",
+  "ActionApprovalRequested",
+  "ActionAuthorizationRequested",
+]);
 
 type SubjectDirectoryEntry = {
   readonly id: string;
@@ -139,8 +162,15 @@ function parseTimestampMs(raw: unknown): number | null {
   return null;
 }
 
-function decodePendingApprovals(value: unknown): PendingApprovalItem[] {
-  return decodeRecordList(value, ["items", "pending_unknown_actions"]).flatMap((rec) => {
+function decodePendingApprovals(value: unknown): PendingApprovalsPage {
+  const root = asOptionalRecord(value);
+  const truncationWarning = root
+    ? (readOptionalString(root, "truncation_warning") ??
+      (root.truncated === true
+        ? "Rapport de reprise tronqué : seule une tranche a été lue."
+        : null))
+    : null;
+  const items = decodeRecordList(value, ["items", "pending_unknown_actions"]).flatMap((rec) => {
     const actionId = readOptionalString(rec, "action_id");
     const state = readString(rec, "state", "");
     if (!actionId || state !== "approval_required") {
@@ -175,15 +205,22 @@ function decodePendingApprovals(value: unknown): PendingApprovalItem[] {
       },
     ];
   });
+  return { items, truncationWarning };
 }
 
 function decodeApprovalEventContext(value: unknown): ApprovalEventContext {
   let operationSummary: string | null = null;
   let initiator: string | null = null;
   let requestedAtMs: number | null = null;
+  let lastActivityAtMs: number | null = null;
   let expiresAtMs: number | null = null;
   for (const rec of decodeRecordList(value, ["items", "events"])) {
     const payload = asOptionalRecord(rec.payload);
+    const eventType = readOptionalString(rec, "event_type") ?? "";
+    const occurredAtMs = parseTimestampMs(rec.occurred_at);
+    if (occurredAtMs !== null && (lastActivityAtMs === null || occurredAtMs > lastActivityAtMs)) {
+      lastActivityAtMs = occurredAtMs;
+    }
     if (!operationSummary && payload) {
       const candidate =
         readOptionalString(payload, "command_summary") ??
@@ -207,9 +244,14 @@ function decodeApprovalEventContext(value: unknown): ApprovalEventContext {
         readOptionalString(rec, "actor_id");
     }
     if (requestedAtMs === null) {
-      requestedAtMs =
-        (payload ? parseTimestampMs(payload.requested_at_ms ?? payload.requested_at) : null) ??
-        parseTimestampMs(rec.occurred_at);
+      const explicitPayloadRequest = payload
+        ? parseTimestampMs(payload.requested_at_ms ?? payload.requested_at)
+        : null;
+      if (explicitPayloadRequest !== null) {
+        requestedAtMs = explicitPayloadRequest;
+      } else if (APPROVAL_REQUEST_EVENT_TYPES.has(eventType) && occurredAtMs !== null) {
+        requestedAtMs = occurredAtMs;
+      }
     }
     if (expiresAtMs === null && payload) {
       expiresAtMs = parseTimestampMs(
@@ -217,7 +259,7 @@ function decodeApprovalEventContext(value: unknown): ApprovalEventContext {
       );
     }
   }
-  return { operationSummary, initiator, requestedAtMs, expiresAtMs };
+  return { operationSummary, initiator, requestedAtMs, lastActivityAtMs, expiresAtMs };
 }
 
 function synthesizeApprovalOperationSummary(item: PendingApprovalItem): string {
@@ -469,11 +511,19 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
   const daemonRead = useIpcRead(transport, "GetDaemonStatus", emptyReq, decodeDaemonMeta, attempt);
   const projectsDir = useProjectDirectory(transport, null, attempt);
   const activeProject = projectsDir.selectedProjectId;
-  const policyTarget = policyScopeKind === "project" ? activeProject : "global";
+  const effectivePolicyScopeKind: "project" | "global" = isEnterpriseMode
+    ? activeProject
+      ? "project"
+      : "global"
+    : policyScopeKind;
+  const policyTarget = effectivePolicyScopeKind === "project" ? activeProject : "global";
 
   const policyReq = useMemo<GuiQueryInput>(
-    () => ({ project_id: policyScopeKind === "project" ? activeProject : null, payload: {} }),
-    [activeProject, policyScopeKind],
+    () => ({
+      project_id: effectivePolicyScopeKind === "project" ? activeProject : null,
+      payload: {},
+    }),
+    [activeProject, effectivePolicyScopeKind],
   );
 
   const guardRead = useIpcRead(transport, "ReadGuardHealth", emptyReq, decodeGuardHealth, attempt);
@@ -504,7 +554,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
   );
 
   useUrlSearchParamSync({
-    guardScope: policyScopeKind === "global" ? "global" : null,
+    guardScope: !isEnterpriseMode && effectivePolicyScopeKind === "global" ? "global" : null,
     approval: examinedApprovalId,
   });
 
@@ -649,13 +699,19 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
     [secretRefsRead],
   );
   const approvals = useMemo(
-    () => (recoveryApprovalsRead.state === "ready" ? recoveryApprovalsRead.data : []),
+    () => (recoveryApprovalsRead.state === "ready" ? recoveryApprovalsRead.data.items : []),
     [recoveryApprovalsRead],
   );
+  const approvalsTruncationWarning =
+    recoveryApprovalsRead.state === "ready" ? recoveryApprovalsRead.data.truncationWarning : null;
   const examinedApproval = useMemo(
     () => approvals.find((a) => a.actionId === examinedApprovalId) ?? null,
     [approvals, examinedApprovalId],
   );
+  const missingTargetApprovalId =
+    examinedApprovalId && recoveryApprovalsRead.state === "ready" && !examinedApproval
+      ? examinedApprovalId
+      : null;
 
   // Consulter les événements de l’action examinée pour enrichir résumé d’opération, initiateur et échéance.
   const approvalEventsReq = useMemo<GuiQueryInput | null>(
@@ -802,8 +858,15 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
     : null;
   const examinedRequestedAtMs =
     examinedApproval?.requestedAtMs ?? examinedEventCtx?.requestedAtMs ?? null;
+  const examinedLastActivityAtMs = examinedEventCtx?.lastActivityAtMs ?? null;
   const examinedExpiresAtMs =
     examinedApproval?.expiresAtMs ?? examinedEventCtx?.expiresAtMs ?? null;
+  const effectivePolicyScopeLabel =
+    effectivePolicyScopeKind === "global"
+      ? "Portée globale (tous les projets)"
+      : activeProject
+        ? `Projet · ${resolveProjectTargetLabel(activeProject)}`
+        : "Portée globale (aucun projet actif)";
   const examinedWorkspaceBadge = examinedApproval
     ? resolveItemWorkspaceBadge(examinedApproval)
     : null;
@@ -843,15 +906,53 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             </Button>
           </div>
         ) : null}
+        {approvalsTruncationWarning ? (
+          <div
+            className="space-warning-box space-mb-2"
+            role="status"
+            data-testid="approvals-truncation-warning"
+          >
+            <span>
+              Rapport de reprise partiel : {approvalsTruncationWarning} Les compteurs ci-dessous
+              couvrent uniquement la tranche consultée.
+            </span>
+          </div>
+        ) : null}
+        {missingTargetApprovalId ? (
+          <div
+            className="space-warning-box space-mb-2"
+            role="status"
+            data-testid="approval-target-missing-notice"
+          >
+            <span>
+              La demande ciblée (<span className="mono">{missingTargetApprovalId}</span>) ne figure
+              plus dans la file en attente (elle a peut-être déjà été approuvée, refusée ou
+              expirée).
+            </span>
+            <Button
+              className="control-button"
+              onPress={() => {
+                setExaminedApprovalId(null);
+                setApprovalReason("");
+              }}
+            >
+              Revenir à la file
+            </Button>
+          </div>
+        ) : null}
         <QueryStateView
           reading={recoveryApprovalsRead}
-          emptyCheck={(items) => items.length === 0}
-          emptyLabel="Aucune action en attente d'approbation humaine."
+          emptyCheck={(page) => page.items.length === 0}
+          emptyLabel={
+            approvalsTruncationWarning
+              ? "Aucune demande d’approbation dans la tranche consultée (rapport tronqué)."
+              : "Aucune action en attente d'approbation humaine."
+          }
           onRetry={refresh}
         >
-          {(items) => (
+          {(page) => (
             <ul className="space-list">
-              {items.map((item) => {
+              {page.items.map((item) => {
                 const targetLabel = resolveProjectTargetLabel(item.projectId);
                 const requestedAtLabel = item.requestedAtMs
                   ? new Date(item.requestedAtMs).toLocaleString("fr-FR")
@@ -994,10 +1095,19 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 </div>
               ) : null}
               {examinedRequestedAtMs !== null ? (
-                <div>
+                <div data-testid="approval-examine-requested-at">
                   <dt>Demandée le</dt>
                   <dd>
                     <HumanTime value={examinedRequestedAtMs} />
+                  </dd>
+                </div>
+              ) : null}
+              {examinedLastActivityAtMs !== null &&
+              examinedLastActivityAtMs !== examinedRequestedAtMs ? (
+                <div data-testid="approval-examine-last-activity">
+                  <dt>Dernière activité</dt>
+                  <dd>
+                    <HumanTime value={examinedLastActivityAtMs} />
                   </dd>
                 </div>
               ) : null}
@@ -1105,7 +1215,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
         ) : null}
       </section>
 
-      <div className="space-grid">
+      <div className="space-grid space-mt-3">
         <section className="space-subcard" aria-label="Santé de la garde de sécurité">
           <div className="panel-header">
             <h4>Garde de sécurité</h4>
@@ -1130,7 +1240,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 <dl className="space-kv-list">
                   <div>
                     <dt>Mode</dt>
-                    <dd>{formatEnumLabel(guard.guardMode)}</dd>
+                    <dd>{formatGuardModeFrench(guard.guardMode)}</dd>
                   </div>
                   {guard.guardMode !== "broker_only" ? (
                     <div>
@@ -1150,7 +1260,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   ) : null}
                 </dl>
                 <details className="local-disclosure">
-                  <summary>Détails techniques du garde</summary>
+                  <summary>Détails techniques de la garde</summary>
                   <dl className="space-kv-list">
                     <div>
                       <dt>Profil</dt>
@@ -1177,6 +1287,10 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
           >
             {(policy) => (
               <dl className="space-kv-list">
+                <div data-testid="guard-isolation-scope">
+                  <dt>Portée des indicateurs</dt>
+                  <dd>{effectivePolicyScopeLabel}</dd>
+                </div>
                 <div>
                   <dt>Mode d&apos;isolation actif</dt>
                   <dd>
@@ -1242,7 +1356,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
         </section>
       ) : (
         <>
-          <div className="space-form-grid">
+          <div className="space-form-grid guard-policy-selectors">
             <SmartField
               label="Projet cible"
               value={activeProject ?? ""}
@@ -1276,7 +1390,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             <label className="space-field">
               <span>Mode d&apos;isolation cible</span>
               <select
-                className="control-input mono"
+                className="control-input"
                 value={targetIsolation}
                 onChange={(e) => {
                   const v = e.currentTarget.value;
@@ -1359,9 +1473,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     }
                   }}
                 >
-                  <option value="broker_only">Courtier seul</option>
-                  <option value="guard_optional">Guard facultatif · repli local</option>
-                  <option value="guard_required">Guard obligatoire</option>
+                  <option value="broker_only">Courtier local seul</option>
+                  <option value="guard_optional">Garde facultative · repli local (AI-Guard)</option>
+                  <option value="guard_required">Garde obligatoire (AI-Guard)</option>
                 </select>
               </label>
               <label className="space-field">
@@ -1668,7 +1782,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
           {
             label:
               guardRead.state === "ready"
-                ? formatEnumLabel(guardRead.data.guardMode)
+                ? formatGuardModeFrench(guardRead.data.guardMode)
                 : guardRead.state === "error"
                   ? "Garde indisponible"
                   : "Lecture en cours",
@@ -1682,15 +1796,19 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
           {
             label:
               recoveryApprovalsRead.state === "ready"
-                ? approvals.length > 0
-                  ? `${String(approvals.length)} validations en attente`
-                  : "Aucune validation en attente"
+                ? approvalsTruncationWarning
+                  ? approvals.length > 0
+                    ? `${String(approvals.length)} validations dans la tranche consultée (rapport tronqué)`
+                    : "Aucune validation dans la tranche consultée (rapport tronqué)"
+                  : approvals.length > 0
+                    ? `${String(approvals.length)} validations en attente`
+                    : "Aucune validation en attente"
                 : recoveryApprovalsRead.state === "error"
                   ? "File d’approbations indisponible"
                   : "Lecture des validations…",
             tone:
               recoveryApprovalsRead.state === "ready"
-                ? approvals.length > 0
+                ? approvals.length > 0 || approvalsTruncationWarning
                   ? "attention"
                   : "success"
                 : recoveryApprovalsRead.state === "error"
@@ -1703,7 +1821,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             label: "Mode de garde",
             value:
               guardRead.state === "ready"
-                ? formatEnumLabel(guardRead.data.guardMode)
+                ? formatGuardModeFrench(guardRead.data.guardMode)
                 : guardRead.state === "error"
                   ? "Lecture en échec"
                   : "Lecture en cours…",
@@ -1770,6 +1888,16 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
           }}
         >
           <summary>Suspension d’un sujet</summary>
+          {readOnlySession ? (
+            <p
+              className="space-warning-box space-mt-1"
+              role="status"
+              data-testid="suspend-readonly-notice"
+            >
+              Mode consultation (lecture seule) : la suspension de sujets est désactivée pour cette
+              session.
+            </p>
+          ) : null}
           <p className="space-muted space-mt-1" data-testid="suspend-global-scope-notice">
             <strong>Portée globale (tous les projets) :</strong> la suspension bloque le sujet dans
             l’ensemble des projets de cette instance, indépendamment du projet sélectionné.

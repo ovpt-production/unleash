@@ -17,16 +17,19 @@ export function CopyIdButton({
 }) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
   const { notify } = useToast();
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
+        timerRef.current = null;
       }
-    },
-    [],
-  );
+    };
+  }, []);
 
   const handleCopy = async (): Promise<void> => {
     const clipboard =
@@ -46,13 +49,20 @@ export function CopyIdButton({
     }
     try {
       await clipboard.writeText(value);
-      setCopied(true);
       notify({ title: "Identifiant copié", tone: "success", durationMs: 2200 });
+      // AUI-4243 : ne créer aucune minuterie ni mise à jour locale après démontage du bouton.
+      if (!mountedRef.current) {
+        return;
+      }
+      setCopied(true);
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
       }
       timerRef.current = window.setTimeout(() => {
-        setCopied(false);
+        timerRef.current = null;
+        if (mountedRef.current) {
+          setCopied(false);
+        }
       }, 1800);
     } catch {
       notify({

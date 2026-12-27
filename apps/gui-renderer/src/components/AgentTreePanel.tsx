@@ -3,6 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Skeleton } from "./Skeleton";
 import { Input, Label, SearchField } from "react-aria-components";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { AgentNode, PoolStatus } from "../ipc/types";
 import { formatEnumLabel } from "../spaces/shared";
 import { Network } from "lucide-react";
@@ -16,6 +17,7 @@ type AgentTreePanelProps = {
   compact?: boolean;
   loading?: boolean;
   errorMessage?: string | null;
+  readOnly?: boolean;
   selectedAgentId: string | null;
   onSelectAgent: (agent: AgentNode) => void;
 };
@@ -26,9 +28,12 @@ export function AgentTreePanel({
   compact = false,
   loading = false,
   errorMessage = null,
+  readOnly = false,
   selectedAgentId,
   onSelectAgent,
 }: AgentTreePanelProps) {
+  const runtime = useRuntimeContext();
+  const isReadOnly = readOnly || runtime.remoteSession?.read_only === true;
   const [filterInput, setFilterInput] = useState("");
   const [committedFilter, setCommittedFilter] = useState("");
   const [isComposing, setIsComposing] = useState(false);
@@ -39,10 +44,21 @@ export function AgentTreePanel({
     () => new Map(toHierarchyAgents(agents).map((agent) => [agent.node.id, agent.name])),
     [agents],
   );
-  const { searchIndex, activeCount, blockedCount, dormantCount } = useMemo(() => {
+  const {
+    searchIndex,
+    activeCount,
+    blockedCount,
+    dormantCount,
+    errorCount,
+    waitingCount,
+    otherCount,
+  } = useMemo(() => {
     let activeCount = 0;
     let blockedCount = 0;
     let dormantCount = 0;
+    let errorCount = 0;
+    let waitingCount = 0;
+    let otherCount = 0;
     const stateLabels = new Map<string, string>();
     const displayedState = (code: string) => {
       const known = stateLabels.get(code);
@@ -56,6 +72,9 @@ export function AgentTreePanel({
       if (state === "active") activeCount++;
       else if (state === "blocked") blockedCount++;
       else if (state === "dormant") dormantCount++;
+      else if (state === "error") errorCount++;
+      else if (state === "queued" || state === "waiting_tool") waitingCount++;
+      else otherCount++;
       return {
         agent,
         haystack: [
@@ -72,7 +91,15 @@ export function AgentTreePanel({
           .toLowerCase(),
       };
     });
-    return { searchIndex, activeCount, blockedCount, dormantCount };
+    return {
+      searchIndex,
+      activeCount,
+      blockedCount,
+      dormantCount,
+      errorCount,
+      waitingCount,
+      otherCount,
+    };
   }, [agents, displayNames]);
 
   const { visibleAgents, filteredParentIds, isFiltered } = useMemo(() => {
@@ -223,12 +250,35 @@ export function AgentTreePanel({
               `Arbre hiérarchique des agents (${String(agents.length)} logiques)`
             )}
           </h2>
-          <div className="header-meta panel-meta-offset">
-            <span className="badge badge-success">Actifs : {activeCount}</span>
+          <div className="header-meta panel-meta-offset" data-testid="agent-tree-summary-badges">
+            <span className={activeCount > 0 ? "badge badge-success" : "badge"}>
+              Actifs : {activeCount}
+            </span>
             <span className="badge">Dormants : {dormantCount}</span>
-            <span className="badge badge-danger">Bloqués : {blockedCount}</span>
+            <span className={blockedCount > 0 ? "badge badge-danger" : "badge"}>
+              Bloqués : {blockedCount}
+            </span>
+            <span className={errorCount > 0 ? "badge badge-danger" : "badge"}>
+              En erreur : {errorCount}
+            </span>
+            {waitingCount > 0 ? (
+              <span className="badge badge-attention">En attente : {waitingCount}</span>
+            ) : null}
+            {otherCount > 0 ? <span className="badge">Autres : {otherCount}</span> : null}
             {pool ? (
-              <span className="badge badge-attention">
+              <span
+                className={
+                  pool.activeSlots === 0 && (pool.queuedCount ?? 0) === 0
+                    ? "badge"
+                    : pool.configuredLimit > 0 && pool.activeSlots >= pool.configuredLimit
+                      ? "badge badge-danger"
+                      : (pool.configuredLimit > 0 &&
+                            pool.activeSlots / pool.configuredLimit >= 0.7) ||
+                          (pool.queuedCount ?? 0) > 0
+                        ? "badge badge-attention"
+                        : "badge badge-success"
+                }
+              >
                 Pool global : {pool.activeSlots}/{pool.configuredLimit} (max {pool.hardMaxLimit},
                 réserve {pool.controlReserve !== null ? pool.controlReserve : "—"}
                 {pool.queuedCount !== null ? `, file ${String(pool.queuedCount)}` : ", file —"})
@@ -293,7 +343,11 @@ export function AgentTreePanel({
             compact
             icon={<Network size={18} strokeWidth={1.75} />}
             title="Aucun agent logique enregistré pour le moment."
-            description="Créez un agent stratégique (N+2), de pilotage (N+1) ou d’exécution (N) depuis l’espace Agents."
+            description={
+              isReadOnly
+                ? "Aucun agent n’est actuellement disponible dans ce projet (session en lecture seule)."
+                : "Créez un agent stratégique (N+2), de pilotage (N+1) ou d’exécution (N) depuis l’espace Agents."
+            }
           />
         </div>
       ) : visibleAgents.length === 0 ? (
@@ -321,6 +375,11 @@ export function AgentTreePanel({
         <div
           ref={scrollContainerRef}
           className="virtual-scroll"
+          style={
+            visibleAgents.length <= 6 && virtualizer.getTotalSize() < 300
+              ? { height: "auto", maxHeight: "300px" }
+              : undefined
+          }
           role="tree"
           aria-label="Hiérarchie des agents logiques"
           data-testid="agent-tree-scroll"

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Destination } from "../components/ShellNavigation";
+import type { NavigationTarget } from "./navigationTarget";
 import { readWebBasePath, sanitizeWebBasePath } from "./webBridge";
 
 export type { Destination };
@@ -72,22 +73,22 @@ const VALID_SETTINGS_SUBVIEWS: ReadonlySet<string> = new Set([
   "system/maintenance",
 ]);
 
-const SETTINGS_SUBVIEW_ALIASES: Readonly<Record<string, string>> = {
-  profiles: "models",
-  budgets: "capacity",
-  guard: "security/guard",
-  guard_isolation: "security/guard",
-  secrets: "security/secrets",
-  connectors: "security/connectors",
-  backups: "system/backups",
-  display: "system/display",
-  appearance: "system/display",
-  accessibility: "system/display",
-  maintenance: "system/maintenance",
-  "security/guard_isolation": "security/guard",
-  "system/accessibility": "system/display",
-  "system/appearance": "system/display",
-};
+const SETTINGS_SUBVIEW_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["profiles", "models"],
+  ["budgets", "capacity"],
+  ["guard", "security/guard"],
+  ["guard_isolation", "security/guard"],
+  ["secrets", "security/secrets"],
+  ["connectors", "security/connectors"],
+  ["backups", "system/backups"],
+  ["display", "system/display"],
+  ["appearance", "system/display"],
+  ["accessibility", "system/display"],
+  ["maintenance", "system/maintenance"],
+  ["security/guard_isolation", "security/guard"],
+  ["system/accessibility", "system/display"],
+  ["system/appearance", "system/display"],
+]);
 
 function isDestination(value: string): value is Destination {
   return VALID_DESTINATIONS.has(value);
@@ -119,7 +120,7 @@ function normalizeSettingsSubView(raw: string | null | undefined): string | null
   if (VALID_SETTINGS_SUBVIEWS.has(cleaned)) {
     return cleaned;
   }
-  return SETTINGS_SUBVIEW_ALIASES[cleaned] ?? null;
+  return SETTINGS_SUBVIEW_ALIASES.get(cleaned) ?? null;
 }
 
 function normalizeQuery(
@@ -265,9 +266,7 @@ function buildRelativeCanonicalPath(route: {
   }
 }
 
-const DESTINATION_ALIASES: Readonly<Record<string, Destination>> = {
-  studio: "skills",
-};
+const DESTINATION_ALIASES: ReadonlyMap<string, Destination> = new Map([["studio", "skills"]]);
 
 function parseSegments(
   segments: readonly string[],
@@ -276,12 +275,15 @@ function parseSegments(
   readonly destination: Destination;
   readonly itemId: string | null;
   readonly subView: string | null;
+  readonly usedAlias: boolean;
 } | null {
   const rawHead = segments[0]?.toLowerCase();
   if (!rawHead) {
-    return { destination: defaultDestination, itemId: null, subView: null };
+    return { destination: defaultDestination, itemId: null, subView: null, usedAlias: false };
   }
-  const head = DESTINATION_ALIASES[rawHead] ?? rawHead;
+  const aliasTarget = DESTINATION_ALIASES.get(rawHead);
+  const head = aliasTarget ?? rawHead;
+  const usedAlias = aliasTarget !== undefined;
   if (!isDestination(head)) {
     return null;
   }
@@ -302,60 +304,60 @@ function parseSegments(
       if (itemId === undefined) {
         return null;
       }
-      return { destination: head, itemId, subView: null };
+      return { destination: head, itemId, subView: null, usedAlias };
     }
     case "overview":
     case "knowledge":
       if (tail.length > 0) {
         return null;
       }
-      return { destination: head, itemId: null, subView: null };
+      return { destination: head, itemId: null, subView: null, usedAlias };
     case "workflows": {
       if (tail.length === 0) {
-        return { destination: "workflows", itemId: null, subView: null };
+        return { destination: "workflows", itemId: null, subView: null, usedAlias };
       }
       if (second === "runs") {
         const runId = parseOptionalItemTail(tail.slice(1));
         if (runId === undefined) {
           return null;
         }
-        return { destination: "workflows", itemId: runId, subView: "runs" };
+        return { destination: "workflows", itemId: runId, subView: "runs", usedAlias };
       }
       if (second === "drafts" || second === "new" || second === "timeline") {
         if (tail.length > 1) {
           return null;
         }
-        return { destination: "workflows", itemId: null, subView: second };
+        return { destination: "workflows", itemId: null, subView: second, usedAlias };
       }
       const itemId = parseOptionalItemTail(tail);
       if (itemId === undefined) {
         return null;
       }
-      return { destination: "workflows", itemId, subView: null };
+      return { destination: "workflows", itemId, subView: null, usedAlias };
     }
     case "activity": {
       if (tail.length === 0) {
-        return { destination: "activity", itemId: null, subView: null };
+        return { destination: "activity", itemId: null, subView: null, usedAlias };
       }
       if (second === "terminals") {
         const terminalId = parseOptionalItemTail(tail.slice(1));
         if (terminalId === undefined) {
           return null;
         }
-        return { destination: "activity", itemId: terminalId, subView: "terminals" };
+        return { destination: "activity", itemId: terminalId, subView: "terminals", usedAlias };
       }
       return null;
     }
     case "settings": {
       if (tail.length === 0) {
-        return { destination: "settings", itemId: null, subView: null };
+        return { destination: "settings", itemId: null, subView: null, usedAlias };
       }
       const subParts = tail.map((segment) => decodeSegment(segment).toLowerCase());
       const normalizedSubView = normalizeSettingsSubView(subParts.join("/"));
       if (!normalizedSubView) {
         return null;
       }
-      return { destination: "settings", itemId: null, subView: normalizedSubView };
+      return { destination: "settings", itemId: null, subView: normalizedSubView, usedAlias };
     }
   }
 }
@@ -527,7 +529,7 @@ export function parseUnleashRoute(
     subView: promoted.subView,
     query,
     canonicalPath,
-    wasLegacy: promoted.promoted,
+    wasLegacy: promoted.promoted || (parsedMatch?.usedAlias ?? false),
     notFound,
     unknownPath: notFound ? relativePathname : null,
   };
@@ -584,4 +586,102 @@ export function formatUnleashPageTitle(destination?: Destination | null): string
   }
   const label = DESTINATION_TITLES[destination];
   return `OVPT · Unleash — ${label}`;
+}
+
+/**
+ * AUI-3451 : préserve le paramètre `?demo=...` entre navigation ordinaire et liens `href` du rail.
+ */
+export function readDemoPreserveQuery(search?: string | null): URLSearchParams | undefined {
+  const rawSearch =
+    search !== undefined && search !== null
+      ? search
+      : typeof window !== "undefined"
+        ? window.location.search
+        : "";
+  if (!rawSearch) {
+    return undefined;
+  }
+  const current = new URLSearchParams(rawSearch.startsWith("?") ? rawSearch.slice(1) : rawSearch);
+  const demo = current.get("demo");
+  if (!demo) {
+    return undefined;
+  }
+  const preserved = new URLSearchParams();
+  preserved.set("demo", demo);
+  return preserved;
+}
+
+export type RestoredRouteTarget = {
+  readonly target: NavigationTarget;
+  readonly fromRouteWithoutProject: boolean;
+};
+
+/**
+ * AUI-3392 : convertit un identifiant issu d'un chemin canonique (`/workflows/runs/:id`,
+ * `/workflows/:id`, `/conversations/:id`, `/reports/:id`, `/workspaces/:id`) en `NavigationTarget`
+ * exploitable au montage comme lors d'un retour ou d'une avance navigateur (`popstate`).
+ */
+export function routeToNavigationTarget(
+  route: ParsedUnleashRoute,
+  options: {
+    readonly fallbackProjectId: string | null;
+    readonly nonce: number;
+  },
+): RestoredRouteTarget | null {
+  if (route.notFound || route.itemId === null) {
+    return null;
+  }
+  const trimmedItemId = route.itemId.trim();
+  if (trimmedItemId.length === 0) {
+    return null;
+  }
+  const rawProject =
+    route.query.get("project") ?? route.query.get("runProject") ?? route.query.get("draftProject");
+  const explicitProjectId =
+    rawProject !== null && rawProject.trim().length > 0 ? rawProject.trim() : null;
+  const projectId = explicitProjectId ?? options.fallbackProjectId;
+  const fromRouteWithoutProject = explicitProjectId === null;
+
+  switch (route.destination) {
+    case "workflows":
+      if (route.subView === "runs") {
+        return {
+          target: { kind: "run", id: trimmedItemId, projectId, nonce: options.nonce },
+          fromRouteWithoutProject,
+        };
+      }
+      if (route.subView === null) {
+        const rawVersion = route.query.get("workflowVersion");
+        const workflowVersionId =
+          rawVersion !== null && rawVersion.trim().length > 0 ? rawVersion.trim() : null;
+        return {
+          target: {
+            kind: "workflow",
+            id: trimmedItemId,
+            projectId,
+            nonce: options.nonce,
+            ...(workflowVersionId ? { workflowVersionId } : {}),
+          },
+          fromRouteWithoutProject,
+        };
+      }
+      return null;
+    case "conversations":
+      return {
+        target: { kind: "mission", id: trimmedItemId, projectId, nonce: options.nonce },
+        fromRouteWithoutProject,
+      };
+    case "reports":
+      return {
+        target: { kind: "report", id: trimmedItemId, projectId, nonce: options.nonce },
+        fromRouteWithoutProject,
+      };
+    case "workspaces":
+      return {
+        target: { kind: "workspace", id: trimmedItemId, projectId, nonce: options.nonce },
+        fromRouteWithoutProject,
+      };
+    default:
+      return null;
+  }
 }

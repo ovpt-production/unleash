@@ -73,7 +73,7 @@ export function HumanUserChip({ session }: { readonly session: WebAuthStatus }) 
         className="ui-user-chip"
         data-testid="remote-actor-badge"
         aria-expanded={open}
-        aria-controls={menuId}
+        aria-controls={open ? menuId : undefined}
         title={`Compte connecté · ${actor.displayName}`}
         aria-label={`Compte connecté : ${actor.displayName}`}
         onClick={() => {

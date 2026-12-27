@@ -126,6 +126,7 @@ export function WorkflowRunFlowChart({
   readonly liveSteps?: readonly LiveWorkflowStepProgress[];
 }) {
   const animate = !prefersReducedMotion();
+  const stripRef = useRef<HTMLOListElement>(null);
   const activePillRef = useRef<HTMLLIElement>(null);
   const normalized = state.toLowerCase();
   const accessibleState = stateLabel ?? formatFlowStateLabel(state);
@@ -219,13 +220,25 @@ export function WorkflowRunFlowChart({
   }
 
   useEffect(() => {
+    const strip = stripRef.current;
     const el = activePillRef.current;
-    if (el && typeof el.scrollIntoView === "function") {
-      el.scrollIntoView({
+    if (!strip || !el) return;
+    // AUI-4242 : limiter le défilement au seul bandeau horizontal sans jamais déplacer la page verticale.
+    if (strip.scrollWidth <= strip.clientWidth) return;
+    const targetLeft = Math.max(
+      0,
+      Math.min(
+        strip.scrollWidth - strip.clientWidth,
+        el.offsetLeft - (strip.clientWidth - el.offsetWidth) / 2,
+      ),
+    );
+    if (typeof strip.scrollTo === "function") {
+      strip.scrollTo({
+        left: targetLeft,
         behavior: animate ? "smooth" : "auto",
-        block: "nearest",
-        inline: "center",
       });
+    } else {
+      strip.scrollLeft = targetLeft;
     }
   }, [activeLiveStep?.id, animate]);
 
@@ -269,6 +282,7 @@ export function WorkflowRunFlowChart({
         className="ui-flow-progress-track"
         role="progressbar"
         data-testid="workflow-run-progress-bar"
+        data-indeterminate={partialCoverage ? "true" : undefined}
         aria-label="Avancement global du workflow"
         aria-valuemin={0}
         aria-valuemax={100}
@@ -278,16 +292,28 @@ export function WorkflowRunFlowChart({
       >
         <div
           className="ui-flow-progress-fill"
+          data-indeterminate={partialCoverage ? "true" : undefined}
           data-status={
             isTerminalFailure
               ? "failed"
               : isPaused
                 ? "paused"
-                : progressPercent >= 100
-                  ? "done"
-                  : "active"
+                : partialCoverage
+                  ? "indeterminate"
+                  : progressPercent >= 100
+                    ? "done"
+                    : "active"
           }
-          style={{ width: `${String(partialCoverage ? 100 : progressPercent)}%` }}
+          style={
+            partialCoverage
+              ? {
+                  width: "32%",
+                  marginInline: "auto",
+                  backgroundImage:
+                    "repeating-linear-gradient(135deg, transparent 0 6px, rgba(255, 255, 255, 0.28) 6px 12px)",
+                }
+              : { width: `${String(progressPercent)}%` }
+          }
         />
       </div>
 
@@ -358,6 +384,7 @@ export function WorkflowRunFlowChart({
 
       {hasLiveSteps ? (
         <ol
+          ref={stripRef}
           className="ui-flow-live-strip"
           data-testid="workflow-live-steps-strip"
           aria-label="Étapes détaillées en cours d’exécution"

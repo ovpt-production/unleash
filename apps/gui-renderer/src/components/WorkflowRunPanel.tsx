@@ -421,6 +421,36 @@ function ObservedCsvReports({ snapshot }: { snapshot: Record<string, unknown> })
   ));
 }
 
+function classifyInspectedRunReceipt(
+  receipt: unknown,
+  expectedCommandId: string,
+): "applied" | "refused" | "inconclusive" {
+  const outer = asOptionalRecord(receipt);
+  if (!outer) return "inconclusive";
+  const lineageStatus = readString(outer, "lineage_status");
+  if (lineageStatus && lineageStatus !== "current") {
+    return "inconclusive";
+  }
+  const rec = asOptionalRecord(outer.receipt) ?? outer;
+  const receiptCommandId = readString(rec, "command_id");
+  if (receiptCommandId && isValidUuid(receiptCommandId) && receiptCommandId !== expectedCommandId) {
+    return "inconclusive";
+  }
+  const state = readString(rec, "state").toLowerCase();
+  if (
+    state === "accepted" ||
+    state === "applied" ||
+    state === "completed" ||
+    state === "succeeded"
+  ) {
+    return "applied";
+  }
+  if (state === "rejected" || state === "blocked" || state === "refused" || state === "failed") {
+    return "refused";
+  }
+  return "inconclusive";
+}
+
 function RunDetail({
   headingId,
   read,
@@ -443,6 +473,7 @@ function RunDetail({
   const { remoteSession } = useRuntimeContext();
   const readOnlySession = remoteSession?.read_only === true;
   const [feedback, setFeedback] = useState<StartFeedback | null>(null);
+  const [startReconcileNotice, setStartReconcileNotice] = useState<string | null>(null);
   const [controlStatus, setControlStatus] = useState<RunControlFeedbackState | null>(null);
   const [controlling, setControlling] = useState(false);
   const [batchKey, setBatchKey] = useState("");
@@ -557,6 +588,10 @@ function RunDetail({
   const isCancellable =
     detail !== null && (detail.rawState === "running" || detail.rawState === "paused");
   const outcomeUnknownLocked = controlStatus?.kind === "outcome_unknown";
+  const inspectedReceiptVerdict =
+    controlStatus?.kind === "outcome_unknown" && controlStatus.inspectionStatus === "loaded"
+      ? classifyInspectedRunReceipt(controlStatus.inspectedReceipt, controlStatus.commandId)
+      : null;
 
   useEffect(() => {
     if (confirmCancelOpen && !isCancellable) {
@@ -616,6 +651,7 @@ function RunDetail({
       payload: verified.previewDigest ? { expected_preview_digest: verified.previewDigest } : {},
     };
     sending.current = true;
+    setStartReconcileNotice(null);
     setFeedback({ kind: "submitting" });
     try {
       const receipt = await transport.submitCommand("StartRun", command);
@@ -722,24 +758,37 @@ function RunDetail({
         {detail && !verified ? <span className="space-muted">Dernière observation</span> : null}
       </div>
       {batches.length > 1 ? (
-        <label>
-          Lot du diagramme
-          <select
-            value={selected?.key ?? ""}
-            onChange={(event) => {
-              setBatchKey(event.currentTarget.value);
-            }}
-          >
-            <option value="">
-              {automatic ? "Automatique · " + batchLabel(automatic) : "Choisir un lot"}
-            </option>
-            {batches.map((c) => (
-              <option key={c.key} value={c.key}>
-                {batchLabel(c)}
+        <div className="space-stack" style={{ minWidth: 0, maxWidth: "100%" }}>
+          <label className="space-field" style={{ minWidth: 0, maxWidth: "100%" }}>
+            <span>Lot du diagramme</span>
+            <select
+              className="control-input"
+              style={{ width: "100%", maxWidth: "100%", minWidth: 0, textOverflow: "ellipsis" }}
+              value={selected?.key ?? ""}
+              onChange={(event) => {
+                setBatchKey(event.currentTarget.value);
+              }}
+            >
+              <option value="">
+                {automatic ? "Automatique · " + batchLabel(automatic) : "Choisir un lot"}
               </option>
-            ))}
-          </select>
-        </label>
+              {batches.map((c) => (
+                <option key={c.key} value={c.key}>
+                  {batchLabel(c)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {batch ? (
+            <p
+              className="space-muted"
+              data-testid="workflow-run-batch-full-name"
+              style={{ overflowWrap: "anywhere", margin: 0 }}
+            >
+              Lot affiché : <strong>{batchLabel(batch)}</strong>
+            </p>
+          ) : null}
+        </div>
       ) : null}
       {detail !== null ? (
         <WorkflowRunFlowChart
@@ -1002,17 +1051,60 @@ function RunDetail({
         }}
       />
       {controlStatus?.kind === "outcome_unknown" && controlStatus.inspectionStatus === "loaded" ? (
-        <div className="space-actions space-mt-1">
-          <Button
-            className="control-button"
-            onPress={() => {
-              setControlStatus(null);
-              refresh();
-            }}
+        inspectedReceiptVerdict === "inconclusive" ? (
+          <p
+            className="space-warning-box space-mt-1"
+            role="status"
+            data-testid="workflow-run-receipt-inconclusive"
           >
-            Réactualiser et déverrouiller les commandes
-          </Button>
-        </div>
+            Le reçu consulté ne tranche pas encore l’issue définitive de la commande : les commandes
+            restent verrouillées tant que la réconciliation n’est pas confirmée.
+          </p>
+        ) : (
+          <div className="space-actions space-mt-1">
+            <Button
+              className="control-button"
+              onPress={() => {
+                const wasStartRun = controlStatus.operation === "StartRun";
+                const expectedRev = controlStatus.expectedRevision;
+                setControlStatus(null);
+                if (wasStartRun) {
+                  if (inspectedReceiptVerdict === "refused") {
+                    setFeedback(null);
+                    setStartReconcileNotice(
+                      "Le reçu confirme que le démarrage précédent n’a pas été appliqué : vous pouvez relancer le démarrage.",
+                    );
+                  } else if (verified && !verified.isPrepared) {
+                    setFeedback(null);
+                    setStartReconcileNotice(
+                      "Le reçu confirme que le démarrage a bien été appliqué.",
+                    );
+                  } else {
+                    setFeedback({
+                      kind: "observing",
+                      previousRevision: verified?.revision ?? expectedRev,
+                    });
+                    setStartReconcileNotice(
+                      "Le reçu confirme l’acceptation du démarrage : relecture de l’état courant en cours…",
+                    );
+                  }
+                }
+                refresh();
+              }}
+            >
+              Réactualiser et déverrouiller les commandes
+            </Button>
+          </div>
+        )
+      ) : null}
+      {startReconcileNotice ? (
+        <p
+          className="space-muted space-mt-1"
+          role="status"
+          data-testid="workflow-run-start-reconciled"
+        >
+          {startReconcileNotice}
+        </p>
       ) : null}
       {submitting ? <p role="status">Demande de démarrage en cours…</p> : null}
       {waiting && read.state !== "loading" ? <p role="alert">Démarrage non confirmé.</p> : null}
@@ -1143,6 +1235,7 @@ function WorkflowRunList({
   id,
   projectId,
   onOpen,
+  onDescribeWorkflow,
   onCreateWorkflow,
   attempt,
   refresh,
@@ -1153,11 +1246,14 @@ function WorkflowRunList({
   activeOnly?: boolean;
   projectId: string;
   onOpen: (runId: string) => void;
+  onDescribeWorkflow?: (() => void) | undefined;
   onCreateWorkflow?: (() => void) | undefined;
   attempt: number;
   refresh: () => void;
   transport: TransportAdapter;
 }) {
+  const { remoteSession } = useRuntimeContext();
+  const readOnlySession = remoteSession?.read_only === true;
   const [cursor, setCursor] = useState<string | null>(() =>
     readUrlSearchParam("runCursorProject") === projectId ? readUrlSearchParam("runCursor") : null,
   );
@@ -1224,6 +1320,7 @@ function WorkflowRunList({
   });
   const totalOnPage = page?.items.length ?? 0;
   const hasTextFilter = normalizedNameFilter.length > 0;
+  const filtersUnavailable = read.state === "error" && page === null;
 
   return (
     <section className="workflow-run-list" id={id} aria-label="Exécutions du projet">
@@ -1247,6 +1344,7 @@ function WorkflowRunList({
           <input
             type="checkbox"
             checked={showActive}
+            disabled={filtersUnavailable}
             onChange={(event) => {
               setShowActive(event.target.checked);
             }}
@@ -1259,6 +1357,7 @@ function WorkflowRunList({
             type="search"
             className="control-input"
             value={nameFilter}
+            disabled={filtersUnavailable}
             placeholder="Nom du workflow ou état…"
             onChange={(event) => {
               setNameFilter(event.currentTarget.value);
@@ -1266,7 +1365,18 @@ function WorkflowRunList({
           />
         </label>
       </div>
-      {showActive ? <p className="space-muted">Exécutions non terminées de cette page.</p> : null}
+      {filtersUnavailable ? (
+        <p
+          className="space-muted"
+          role="status"
+          data-testid="workflow-run-filters-unavailable-note"
+        >
+          Filtres en attente : vos choix sont conservés et s’appliqueront dès le retour de la liste.
+        </p>
+      ) : null}
+      {showActive && !filtersUnavailable ? (
+        <p className="space-muted">Exécutions non terminées de cette page.</p>
+      ) : null}
       {page && rows.length === 0 ? (
         totalOnPage > 0 && hasTextFilter ? (
           <EmptyState
@@ -1316,13 +1426,25 @@ function WorkflowRunList({
                 ? "Aucune exécution active sur cette page."
                 : "Aucune exécution sur cette page."
             }
-            description="Décrivez un workflow à automatiser ou lancez une procédure préparée pour suivre ses étapes ici."
-            {...(onCreateWorkflow
+            description="Décrivez un workflow à automatiser, créez-en un depuis un modèle ou préparez une exécution ci-dessus pour suivre ses étapes ici."
+            {...(!readOnlySession && (onDescribeWorkflow || onCreateWorkflow)
               ? {
                   action: (
-                    <Button className="control-button" onPress={onCreateWorkflow}>
-                      Créer un workflow guidé
-                    </Button>
+                    <div className="space-actions">
+                      {onDescribeWorkflow ? (
+                        <Button
+                          className="control-button control-button-primary"
+                          onPress={onDescribeWorkflow}
+                        >
+                          Décrire un workflow
+                        </Button>
+                      ) : null}
+                      {onCreateWorkflow ? (
+                        <Button className="control-button" onPress={onCreateWorkflow}>
+                          Créer depuis un modèle
+                        </Button>
+                      ) : null}
+                    </div>
                   ),
                 }
               : {})}
@@ -1557,7 +1679,9 @@ export function WorkflowRunPanel({
   return (
     <section className="workflow-run-panel" aria-labelledby={`${formId}-title`}>
       <div className="workflow-run-panel-head">
-        <h2 id={`${formId}-title`}>Exécutions de workflow</h2>
+        <h3 id={`${formId}-title`} style={{ fontSize: "1.125rem", lineHeight: 1.3, margin: 0 }}>
+          Exécutions de workflow
+        </h3>
       </div>
       {useLocalContext && projectsRead.state === "loading" ? (
         <p role="status">Lecture des projets…</p>
@@ -1676,6 +1800,7 @@ export function WorkflowRunPanel({
           attempt={runsAttempt}
           refresh={refreshRuns}
           transport={transport}
+          {...(onPublishWorkflow ? { onDescribeWorkflow: onPublishWorkflow } : {})}
           {...(onCreateWorkflow ? { onCreateWorkflow } : {})}
           onOpen={(selectedRun) => {
             const selection = { projectId, runId: selectedRun, navigationNonce: navigation?.nonce };

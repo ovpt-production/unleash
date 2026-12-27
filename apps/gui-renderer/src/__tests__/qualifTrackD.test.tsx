@@ -137,7 +137,9 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
     render(<App transport={transport} agentCount={2} eventTotalCount={5} diffLineCount={5} />);
 
     // Aller sur OverviewSpace inline revise
-    const modifyBtn = await screen.findByRole("button", { name: /Modifier le nom ou le mandat/i });
+    const modifyBtn = await screen.findByRole("button", {
+      name: /Modifier le projet ou l’objectif/i,
+    });
     await user.click(modifyBtn);
 
     const nameInput = screen.getByLabelText(/Nom mis à jour du projet/i);

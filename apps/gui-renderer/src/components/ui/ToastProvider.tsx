@@ -158,7 +158,48 @@ export function ToastProvider({ children }: { readonly children: ReactNode }) {
       nextIdRef.current += 1;
       const tone: ToastTone = input.tone ?? "info";
       const durationMs = input.durationMs ?? 3400;
-      setItems((current) => [...current.slice(-3), { ...input, id, tone }]);
+      const newToast: ToastItem = { ...input, id, tone };
+      setItems((current) => {
+        // AUI-4472 : préserver toute notification focalisée lors d'une rafale (>= 4 éléments)
+        // et nettoyer explicitement les minuteries des entrées évincées.
+        const maxVisible = 4;
+        const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+        const isToastFocused = (toastId: number): boolean => {
+          if (timersRef.current.get(toastId)?.focused === true) {
+            return true;
+          }
+          const node = toastNodesRef.current.get(toastId);
+          return Boolean(node && activeEl instanceof Node && node.contains(activeEl));
+        };
+        const nextList = [...current];
+        const evictedIds: number[] = [];
+        while (nextList.length >= maxVisible) {
+          let evictIndex = nextList.findIndex(
+            (candidate) =>
+              !isToastFocused(candidate.id) &&
+              timersRef.current.get(candidate.id)?.hovered !== true,
+          );
+          if (evictIndex === -1) {
+            evictIndex = nextList.findIndex((candidate) => !isToastFocused(candidate.id));
+          }
+          if (evictIndex === -1) {
+            break;
+          }
+          const [evicted] = nextList.splice(evictIndex, 1);
+          if (evicted) {
+            evictedIds.push(evicted.id);
+          }
+        }
+        for (const evictedId of evictedIds) {
+          const entry = timersRef.current.get(evictedId);
+          if (entry?.timer !== null && entry?.timer !== undefined) {
+            window.clearTimeout(entry.timer);
+          }
+          timersRef.current.delete(evictedId);
+          toastNodesRef.current.delete(evictedId);
+        }
+        return [...nextList, newToast];
+      });
       if (typeof window !== "undefined" && durationMs > 0) {
         timersRef.current.set(id, {
           timer: null,

@@ -352,74 +352,10 @@ impl ModelsCatalogService {
         )
         .await;
 
-        let mut models = Vec::new();
-        let mut seen = HashSet::new();
-        if let Ok(Ok(resp)) = query_res {
-            let items = resp
-                .result
-                .as_array()
-                .or_else(|| {
-                    resp.result
-                        .get("items")
-                        .and_then(serde_json::Value::as_array)
-                })
-                .or_else(|| {
-                    resp.result
-                        .get("profiles")
-                        .and_then(serde_json::Value::as_array)
-                });
-            if let Some(arr) = items {
-                for item in arr.iter().take(MAX_MODELS_ENTRIES) {
-                    let Some(obj) = item.as_object() else {
-                        continue;
-                    };
-                    let state = obj
-                        .get("state")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("active");
-                    if state.eq_ignore_ascii_case("revoked")
-                        || state.eq_ignore_ascii_case("disabled")
-                    {
-                        continue;
-                    }
-                    let Some(model_id) = obj
-                        .get("model")
-                        .or_else(|| obj.get("model_id"))
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| {
-                            is_valid_model_id(s)
-                                && !s.eq_ignore_ascii_case("gpt-6-luna")
-                                && !s.eq_ignore_ascii_case("aifm-managed")
-                        })
-                    else {
-                        continue;
-                    };
-                    if !seen.insert(model_id.to_owned()) {
-                        continue;
-                    }
-                    let provider = obj
-                        .get("provider_kind")
-                        .and_then(serde_json::Value::as_str)
-                        .map_or_else(|| String::from("Actif"), humanize_provider_label);
-                    let capabilities = extract_capabilities(obj.get("declared_capabilities"));
-                    let context_window = obj
-                        .get("max_context_tokens")
-                        .or_else(|| obj.get("context_window"))
-                        .and_then(serde_json::Value::as_u64)
-                        .filter(|&v| v > 0);
-                    models.push(DynamicModelEntry {
-                        id: model_id.to_owned(),
-                        display_name: humanize_model_id(model_id),
-                        provider,
-                        capabilities,
-                        context_window,
-                        status: String::from("active"),
-                        is_default: models.is_empty(),
-                    });
-                }
-            }
-        }
+        let models = match query_res {
+            Ok(Ok(resp)) => build_models_from_provider_profiles_value(&resp.result),
+            _ => Vec::new(),
+        };
 
         let default_model_id = models.first().map(|m| m.id.clone());
         let source = if models.is_empty() {
@@ -436,6 +372,76 @@ impl ModelsCatalogService {
             models,
         }
     }
+}
+
+/// Construit la liste de modèles de secours depuis le JSON retourné par `ListProviderProfiles`
+/// en écartant tout profil non actif (`revoked`, `suspended`, `disabled`, ou tout statut != `active`)
+/// AVANT le regroupement par identifiant de modèle (`AUI-3512`).
+fn build_models_from_provider_profiles_value(result: &serde_json::Value) -> Vec<DynamicModelEntry> {
+    let items = result
+        .as_array()
+        .or_else(|| result.get("items").and_then(serde_json::Value::as_array))
+        .or_else(|| result.get("profiles").and_then(serde_json::Value::as_array));
+    let Some(arr) = items else {
+        return Vec::new();
+    };
+
+    let mut models = Vec::new();
+    let mut seen = HashSet::new();
+    for item in arr.iter().take(MAX_MODELS_ENTRIES) {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let raw_status = obj
+            .get("subject_status")
+            .filter(|v| !v.is_null())
+            .or_else(|| obj.get("state").filter(|v| !v.is_null()));
+        let is_active = match raw_status {
+            None => true,
+            Some(val) => val
+                .as_str()
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("active")),
+        };
+        if !is_active {
+            continue;
+        }
+        let Some(model_id) = obj
+            .get("model")
+            .or_else(|| obj.get("model_id"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| {
+                is_valid_model_id(s)
+                    && !s.eq_ignore_ascii_case("gpt-6-luna")
+                    && !s.eq_ignore_ascii_case("aifm-managed")
+            })
+        else {
+            continue;
+        };
+        if !seen.insert(model_id.to_owned()) {
+            continue;
+        }
+        let provider = obj
+            .get("provider_kind")
+            .and_then(serde_json::Value::as_str)
+            .map_or_else(|| String::from("Actif"), humanize_provider_label);
+        let capabilities = extract_capabilities(obj.get("declared_capabilities"));
+        let context_window = obj
+            .get("max_context_tokens")
+            .or_else(|| obj.get("context_window"))
+            .and_then(serde_json::Value::as_u64)
+            .filter(|&v| v > 0);
+        models.push(DynamicModelEntry {
+            id: model_id.to_owned(),
+            display_name: humanize_model_id(model_id),
+            provider,
+            capabilities,
+            context_window,
+            status: String::from("active"),
+            is_default: models.is_empty(),
+        });
+    }
+    models
 }
 
 /// Valide strictement une URL de catalogue de modèles (HTTPS hors loopback, anti-SSRF, `UX-26`).
@@ -898,5 +904,90 @@ mod tests {
                 .is_err()
         );
         assert!(validate_models_catalog_url("https://169.254.169.254/v1/models").is_err());
+    }
+
+    #[test]
+    fn aui_3512_fallback_filters_non_active_subject_status_and_state_before_dedup() {
+        // (a) Modèles distincts avec statuts active / revoked / suspended / disabled / autre.
+        let payload_distinct = serde_json::json!({
+            "profiles": [
+                {
+                    "model": "model-revoked-subject",
+                    "provider_kind": "openai",
+                    "subject_status": "revoked"
+                },
+                {
+                    "model": "model-suspended-subject",
+                    "provider_kind": "anthropic",
+                    "subject_status": "suspended"
+                },
+                {
+                    "model": "model-disabled-state",
+                    "provider_kind": "mistral",
+                    "state": "disabled"
+                },
+                {
+                    "model": "model-other-status",
+                    "provider_kind": "openai",
+                    "subject_status": "archived"
+                },
+                {
+                    "model": "model-null-subject-revoked-state",
+                    "provider_kind": "openai",
+                    "subject_status": null,
+                    "state": "revoked"
+                },
+                {
+                    "model": "astra-6.3",
+                    "provider_kind": "aifm_relay",
+                    "max_context_tokens": 200_000
+                },
+                {
+                    "model": "claude-haiku-5-5",
+                    "provider_kind": "anthropic",
+                    "subject_status": "active",
+                    "max_context_tokens": 128_000
+                }
+            ]
+        });
+
+        let models_a = build_models_from_provider_profiles_value(&payload_distinct);
+        let ids_a: Vec<&str> = models_a.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids_a, vec!["astra-6.3", "claude-haiku-5-5"]);
+        assert!(models_a.first().is_some_and(|m| m.is_default));
+        assert!(models_a.get(1).is_some_and(|m| !m.is_default));
+
+        // (b) Deux profils du même modèle : le premier révoqué (et un autre suspendu),
+        // le suivant actif -> le modèle reste disponible via le profil actif.
+        let payload_same_model = serde_json::json!({
+            "profiles": [
+                {
+                    "model": "astra-6.3",
+                    "provider_kind": "openai",
+                    "subject_status": "revoked",
+                    "max_context_tokens": 32_000
+                },
+                {
+                    "model": "astra-6.3",
+                    "provider_kind": "mistral",
+                    "subject_status": "suspended",
+                    "max_context_tokens": 64_000
+                },
+                {
+                    "model": "astra-6.3",
+                    "provider_kind": "aifm_relay",
+                    "subject_status": "active",
+                    "max_context_tokens": 200_000
+                }
+            ]
+        });
+
+        let models_b = build_models_from_provider_profiles_value(&payload_same_model);
+        assert_eq!(models_b.len(), 1);
+        let entry = models_b.first().expect("active profile kept");
+        assert_eq!(entry.id, "astra-6.3");
+        assert_eq!(entry.provider, "OVPT Cloud (C14)");
+        assert_eq!(entry.context_window, Some(200_000));
+        assert!(entry.is_default);
     }
 }

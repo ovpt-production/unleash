@@ -54,7 +54,7 @@
   background: var(--color-surface-subtle);
 }
 .shell-icon-button:focus-visible,
-.connection-popover summary:focus-visible {
+.connection-popover :is(summary, .connection-popover-trigger):focus-visible {
   outline: 2px solid var(--ovpt-focus);
   outline-offset: 2px;
 }
@@ -65,34 +65,47 @@
 .connection-popover {
   position: relative;
 }
-.connection-popover summary {
+.connection-popover summary,
+.connection-popover > .connection-popover-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
   cursor: pointer;
   list-style: none;
 }
 .connection-popover summary::-webkit-details-marker {
   display: none;
 }
-.connection-popover summary .badge {
+.connection-popover :is(summary, .connection-popover-trigger) .badge {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   color: var(--color-text-primary);
 }
-.connection-popover summary .badge::before {
+.connection-popover :is(summary, .connection-popover-trigger) .badge::before {
   content: "";
   border-radius: 100%;
   width: 8px;
   height: 8px;
+  flex: none;
   background: var(--color-text-secondary);
 }
-.connection-popover summary .badge-success::before {
+.connection-popover :is(summary, .connection-popover-trigger) .badge-success::before {
   background: var(--color-success);
 }
-.connection-popover summary .badge-danger::before {
+.connection-popover :is(summary, .connection-popover-trigger) .badge-danger::before {
   background: var(--color-danger);
 }
-.connection-popover summary .badge-attention::before {
+.connection-popover :is(summary, .connection-popover-trigger) .badge-attention::before {
   background: var(--color-attention);
+}
+.connection-status-icon {
+  flex: none;
 }
 .connection-detail {
   position: absolute;
@@ -289,19 +302,26 @@
     flex-wrap: wrap;
     min-width: 0;
   }
-  .connection-popover > summary {
-    display: grid;
+  .connection-popover > summary,
+  .connection-popover > .connection-popover-trigger {
+    display: inline-grid;
     place-items: center;
     min-width: 44px;
     min-height: 44px;
+    padding: 4px;
   }
-  .connection-popover summary .badge {
+  .connection-popover :is(summary, .connection-popover-trigger) .badge {
     border: 1px solid var(--color-border);
     background: var(--color-surface-subtle);
     padding: 4px 8px;
-    font-size: 0.75rem;
+    font-size: 0;
     gap: 6px;
     white-space: nowrap;
+  }
+  .connection-popover :is(summary, .connection-popover-trigger) .badge::after {
+    content: attr(data-status-label);
+    font-size: 0.75rem;
+    line-height: 1.2;
   }
   .workspace-grid.redesigned-grid[data-space] {
     display: block;
@@ -326,21 +346,42 @@
 
 .palette-dialog .space-shortcuts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
-.palette-dialog .space-shortcuts .control-button {
+.palette-dialog .space-shortcuts > [role="option"] {
+  min-width: 0;
+}
+.palette-dialog .space-shortcuts .control-button,
+.palette-dialog .space-shortcuts .ui-palette-dest {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-start;
+  width: 100%;
+  gap: 10px;
   min-height: 38px;
   padding: 7px 10px;
   text-align: left;
   background: var(--color-surface);
   border-color: var(--color-control-border);
 }
-.palette-dialog .space-shortcuts .control-button:hover {
+.palette-dialog .space-shortcuts .ui-palette-dest > svg {
+  flex: none;
+  width: 18px;
+  min-width: 18px;
+}
+.palette-dialog .space-shortcuts .control-button:hover,
+.palette-dialog .space-shortcuts .ui-palette-dest:hover {
   background: var(--color-surface-subtle);
+}
+.ui-palette-truncated-bar {
+  padding: 10px 16px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+.ui-palette-command-meta {
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
 }
 
 .shell-context-kind {
@@ -417,30 +458,45 @@
   outline-color: var(--color-nav-focus);
 }
 .app-shell:has(.redesigned-grid[data-collapsed="true"]):not([data-compact-nav="true"])
+  .shell-identity,
+.app-shell:not([data-compact-nav="true"]) .shell-identity[data-rail-collapsed="true"] {
+  justify-content: center;
+  padding-inline: 0;
+  gap: 0;
+}
+.app-shell:has(.redesigned-grid[data-collapsed="true"]):not([data-compact-nav="true"])
   .shell-identity
-  h1 {
+  :is(h1, .brand-title),
+.app-shell:not([data-compact-nav="true"])
+  .shell-identity[data-rail-collapsed="true"]
+  :is(h1, .brand-title) {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+  white-space: nowrap;
 }
 .project-topbar .shell-context-v2 {
   display: grid;
   align-items: center;
   max-inline-size: 52rem;
+  padding-inline: 4px;
+  overflow: visible;
 }
 .project-topbar .shell-context-choice {
   align-items: center;
+  overflow: visible;
 }
 .project-topbar .shell-context-choice .smart-field {
-  gap: 0;
+  gap: 5px;
 }
 .project-topbar .shell-context-choice .smart-field-label {
   padding-inline: 8px;
   color: var(--color-text-secondary);
   font-size: 0.72rem;
   font-weight: 500;
+  line-height: 1.35;
   letter-spacing: 0;
   text-transform: none;
 }
@@ -501,11 +557,122 @@
 .redesigned-grid .control-button {
   line-height: 1.35;
 }
-.app-shell .connection-popover summary .badge {
+.app-shell .connection-popover :is(summary, .connection-popover-trigger) .badge {
   min-block-size: 27px;
   padding-inline: 10px;
   border-radius: var(--radius-pill);
-  white-space: normal;
+  white-space: nowrap;
+}
+/* AUI-4856 : sous-libellé discret dans le rail de navigation (ex. Compétences & rôles). */
+.nav-label-stack {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.nav-sublabel {
+  font-size: 0.7rem;
+  font-weight: 400;
+  line-height: 1.2;
+  color: var(--color-nav-muted);
+}
+/* AUI-4626 : largeur lisible du menu déployé des sélecteurs TopBar, bornée au viewport. */
+.react-aria-Popover.smart-field-popover {
+  inline-size: max(var(--trigger-width, 0px), min(24rem, calc(100vw - 24px)));
+  max-inline-size: calc(100vw - 24px);
+}
+/* AUI-4627 : éviter tout recouvrement des jambages de libellés par l'anneau de focus sur mobile. */
+.app-shell[data-compact-nav="true"] .project-topbar .shell-context-choice .smart-field {
+  gap: 6px;
+}
+/* AUI-3176 / AUI-3181 : préserver la lisibilité des sélecteurs sur tablette (1024-1200px) et l'anneau gauche. */
+.app-shell:not([data-compact-nav="true"]) > header.top-header.project-topbar .shell-context-v2 {
+  max-inline-size: none;
+  padding-inline: 4px;
+  overflow: visible;
+}
+@media (max-width: 1200px) {
+  .app-shell:not([data-compact-nav="true"])
+    > header.top-header.project-topbar:has(.shell-context-v2) {
+    grid-template-columns: var(--rail-width, 220px) minmax(0, 1fr);
+    max-height: none;
+    row-gap: 6px;
+    padding-block-end: 8px;
+  }
+  .app-shell:not([data-compact-nav="true"])
+    > header.top-header.project-topbar:has(.shell-context-v2)
+    .shell-identity {
+    grid-column: 1;
+    grid-row: 1 / 3;
+  }
+  .app-shell:not([data-compact-nav="true"])
+    > header.top-header.project-topbar:has(.shell-context-v2)
+    .shell-tools {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    padding-block-start: 6px;
+  }
+  .app-shell:not([data-compact-nav="true"])
+    > header.top-header.project-topbar:has(.shell-context-v2)
+    .shell-context-v2 {
+    grid-column: 2;
+    grid-row: 2;
+    grid-template-columns: minmax(12rem, 1fr) minmax(12rem, 1fr);
+    padding-block-start: 6px;
+    border-top: 1px solid var(--color-border);
+  }
+}
+/* AUI-4251 / AUI-4906 / AUI-4729 : commandes et niveaux locaux du panneau Santé. */
+.ui-health-popover .ui-health-row-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ui-health-popover .ui-health-row-tone {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.3;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
+}
+.ui-health-popover .ui-health-row-tone[data-tone="ok"] {
+  color: var(--color-success);
+  border-color: color-mix(in srgb, var(--color-success) 35%, var(--color-border));
+}
+.ui-health-popover .ui-health-row-tone[data-tone="warn"] {
+  color: var(--color-attention);
+  border-color: color-mix(in srgb, var(--color-attention) 40%, var(--color-border));
+}
+.ui-health-popover .ui-health-row-tone[data-tone="error"] {
+  color: var(--color-danger);
+  border-color: color-mix(in srgb, var(--color-danger) 40%, var(--color-border));
+}
+.ui-health-popover .ui-health-row[data-tone="warn"] {
+  border-inline-start: 3px solid var(--color-attention);
+}
+.ui-health-popover .ui-health-row[data-tone="error"] {
+  border-inline-start: 3px solid var(--color-danger);
+}
+.ui-health-popover .ui-health-row[data-tone="ok"] {
+  border-inline-start: 3px solid var(--color-success);
+}
+.ui-health-popover .ui-health-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  text-decoration: none;
+}
+.ui-health-popover .ui-health-web-footer[data-tone="warn"] {
+  color: var(--color-attention);
+  font-weight: 600;
 }
 @media (max-width: 800px) {
   .redesigned-grid .orchestration-header .panel-title,

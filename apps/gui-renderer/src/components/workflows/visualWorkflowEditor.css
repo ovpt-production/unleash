@@ -75,8 +75,15 @@
   cursor: pointer;
   transition: background-color var(--transition-fast);
 }
-.visual-workflow-category:hover {
+.visual-workflow-category:hover:not(:disabled):not([data-disabled="true"]):not(
+    [aria-disabled="true"]
+  ) {
   background: var(--color-surface-subtle);
+}
+.visual-workflow-category:is(:disabled, [data-disabled="true"], [aria-disabled="true"]) {
+  cursor: not-allowed;
+  opacity: 0.55;
+  background: var(--color-surface);
 }
 .visual-workflow-category span {
   color: var(--color-text-secondary);
@@ -312,6 +319,10 @@
 
 .wf-dry-run-valid {
   border-inline-start: 3px solid var(--color-accent-border);
+}
+
+.wf-dry-run-warning {
+  border-inline-start: 3px solid var(--color-attention);
 }
 
 .wf-dry-run-invalid {

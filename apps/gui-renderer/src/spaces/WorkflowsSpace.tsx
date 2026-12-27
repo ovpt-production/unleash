@@ -157,9 +157,17 @@ export function WorkflowsSpace({
   });
 
   const [attempt, setAttempt] = useState(0);
+  const [draftsRefreshSignal, setDraftsRefreshSignal] = useState(0);
   const [preferredProjectId, setPreferredProjectId] = useState<string | null>(null);
   const localCatalogue = useContext(ProjectContext) === null;
   const navigationTarget = useContext(NavigationTargetContext);
+  const consumedNavigationNonceRef = useRef<number | null>(null);
+  const [startChoicesOpen, setStartChoicesOpen] = useState<boolean>(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return true;
+    }
+    return !window.matchMedia("(max-width: 640px)").matches;
+  });
   const { selectedProjectId, setSelectedProjectId } = useProjectDirectory(
     transport,
     preferredProjectId,
@@ -167,13 +175,28 @@ export function WorkflowsSpace({
     localCatalogue && daemonReady && subView !== "runs",
   );
 
-  // AUI-0941 : préserver les modifications locales par projet et avertir avant de quitter l’onglet Brouillons.
+  // AUI-0941 & AUI-4496 : préserver les modifications locales par projet et conserver les copies remplacées pour retour arrière.
   const [draftSnapshotsByProject, setDraftSnapshotsByProject] = useState<
     ReadonlyMap<string, LocalDraftSnapshot>
   >(() => new Map());
+  const [preservedLocalDrafts, setPreservedLocalDrafts] = useState<
+    ReadonlyMap<string, LocalDraftSnapshot>
+  >(() => new Map());
+  const [restoredSnapshot, setRestoredSnapshot] = useState<{
+    readonly projectId: string;
+    readonly snapshot: LocalDraftSnapshot;
+    readonly nonce: number;
+  } | null>(null);
+  const [pendingOpenCreatedDraft, setPendingOpenCreatedDraft] = useState<{
+    readonly id: string;
+    readonly name: string;
+    readonly source: string;
+    readonly projectId: string;
+  } | null>(null);
   const [pendingSubViewChange, setPendingSubViewChange] = useState<WorkflowView | null>(null);
   const projectKey = selectedProjectId ?? "__none__";
   const currentProjectSnapshot = draftSnapshotsByProject.get(projectKey) ?? null;
+  const currentPreservedDraft = preservedLocalDrafts.get(projectKey) ?? null;
 
   const handleLocalSnapshotChange = useCallback(
     (snapshot: LocalDraftSnapshot) => {
@@ -262,12 +285,13 @@ export function WorkflowsSpace({
     (boundIntent.originProjectId === null || boundIntent.originProjectId === selectedProjectId),
   );
 
-  // AUI-0885 & AUI-0886 : suivi des brouillons créés (y compris après changement de projet cible ou fermeture de modale).
+  // AUI-0885, AUI-0886 & AUI-4496 : suivi des brouillons créés (y compris après changement de projet cible ou fermeture de modale).
   const [createdDraft, setCreatedDraft] = useState<{
     id: string;
     source: string;
     projectId: string;
     nonce: number;
+    forceReplace?: boolean;
   } | null>(null);
   const [backgroundSubmissions, setBackgroundSubmissions] = useState<
     readonly TrackedWizardSubmission[]
@@ -277,9 +301,35 @@ export function WorkflowsSpace({
     setCreatedDraft((prev) => (prev?.nonce === nonce ? null : prev));
   }, []);
 
-  const openCreatedDraftInTargetProject = useCallback(
-    (id: string, source: string, targetProjectId: string) => {
-      setCreatedDraft({ id, source, projectId: targetProjectId, nonce: Date.now() });
+  const handleRestoredSnapshotConsumed = useCallback((nonce: number) => {
+    setRestoredSnapshot((prev) => (prev?.nonce === nonce ? null : prev));
+  }, []);
+
+  const applyOpenCreatedDraft = useCallback(
+    (
+      id: string,
+      source: string,
+      targetProjectId: string,
+      options?: {
+        readonly forceReplace?: boolean;
+        readonly preservePrevious?: LocalDraftSnapshot | null;
+      },
+    ) => {
+      if (options?.preservePrevious) {
+        const prevSnapshot = options.preservePrevious;
+        setPreservedLocalDrafts((prev) => {
+          const next = new Map(prev);
+          next.set(targetProjectId, prevSnapshot);
+          return next;
+        });
+      }
+      setCreatedDraft({
+        id,
+        source,
+        projectId: targetProjectId,
+        nonce: Date.now(),
+        ...(options?.forceReplace ? { forceReplace: true } : {}),
+      });
       if (targetProjectId !== selectedProjectId) {
         setPreferredProjectId(targetProjectId);
         setSelectedProjectId(targetProjectId);
@@ -290,6 +340,23 @@ export function WorkflowsSpace({
       onMutation?.();
     },
     [onMutation, selectedProjectId, setSelectedProjectId],
+  );
+
+  const openCreatedDraftInTargetProject = useCallback(
+    (id: string, source: string, targetProjectId: string, draftName?: string) => {
+      const existingSnapshot = draftSnapshotsByProject.get(targetProjectId) ?? null;
+      if (existingSnapshot?.dirty === true && existingSnapshot.draftId !== id) {
+        setPendingOpenCreatedDraft({
+          id,
+          name: draftName ?? "Nouveau brouillon",
+          source,
+          projectId: targetProjectId,
+        });
+        return;
+      }
+      applyOpenCreatedDraft(id, source, targetProjectId);
+    },
+    [applyOpenCreatedDraft, draftSnapshotsByProject],
   );
 
   const handleWizardSubmissionEvent = useCallback(
@@ -317,7 +384,7 @@ export function WorkflowsSpace({
             },
           ];
         }
-        if (!event.closedDuringRequest) {
+        if (!event.closedDuringRequest && !event.uncertain) {
           return without;
         }
         return [
@@ -364,8 +431,11 @@ export function WorkflowsSpace({
 
   useEffect(() => {
     if (!navigationTarget) return;
-    if (navigationTarget.projectId !== null && navigationTarget.projectId !== selectedProjectId)
+    if (navigationTarget.projectId !== null && navigationTarget.projectId !== selectedProjectId) {
       return;
+    }
+    if (consumedNavigationNonceRef.current === navigationTarget.nonce) return;
+    consumedNavigationNonceRef.current = navigationTarget.nonce;
     if (navigationTarget.kind === "run") navigateSubView("runs", { skipDirtyPrompt: true });
     if (navigationTarget.kind === "workflow") navigateSubView("drafts", { skipDirtyPrompt: true });
   }, [navigationTarget, navigateSubView, selectedProjectId]);
@@ -390,7 +460,9 @@ export function WorkflowsSpace({
         <div className="workflow-space-intro">
           <div className="panel-header">
             <div>
-              <h2 id={headingId}>Workflows</h2>
+              <h2 id={headingId} className="panel-title">
+                Workflows
+              </h2>
               <p>Créez une procédure réutilisable ou suivez son exécution.</p>
             </div>
             <Button
@@ -402,11 +474,25 @@ export function WorkflowsSpace({
               }}
             >
               <Sparkles size={15} strokeWidth={1.85} aria-hidden="true" />
-              <span>Nouveau workflow guidé</span>
+              <span>Créer un workflow à partir d’un modèle</span>
             </Button>
           </div>
           {!readOnlySession ? (
-            <WorkflowStartChoices onIntent={describe} onTemplate={templates} />
+            <details
+              className="ovpt-disclosure workflow-start-disclosure"
+              data-testid="workflow-start-choices-disclosure"
+              open={startChoicesOpen}
+              onToggle={(event) => {
+                setStartChoicesOpen(event.currentTarget.open);
+              }}
+            >
+              <summary>Démarrer un nouveau workflow ou une automatisation</summary>
+              <WorkflowStartChoices
+                activeMode="neutral"
+                onIntent={describe}
+                onTemplate={templates}
+              />
+            </details>
           ) : null}
         </div>
       ) : (
@@ -429,7 +515,7 @@ export function WorkflowsSpace({
             }}
           >
             <Sparkles size={15} strokeWidth={1.85} aria-hidden="true" />
-            <span>Nouveau workflow guidé</span>
+            <span>Créer un workflow à partir d’un modèle</span>
           </Button>
         </div>
       )}
@@ -468,10 +554,21 @@ export function WorkflowsSpace({
                   <Button
                     className="control-button control-button-primary"
                     onPress={() => {
-                      setBackgroundSubmissions((prev) =>
-                        prev.filter((item) => item.draftId !== entry.draftId),
+                      const existingSnapshot = draftSnapshotsByProject.get(entry.projectId) ?? null;
+                      const willConfirm =
+                        existingSnapshot?.dirty === true &&
+                        existingSnapshot.draftId !== entry.draftId;
+                      if (!willConfirm) {
+                        setBackgroundSubmissions((prev) =>
+                          prev.filter((item) => item.draftId !== entry.draftId),
+                        );
+                      }
+                      openCreatedDraftInTargetProject(
+                        entry.draftId,
+                        entry.source,
+                        entry.projectId,
+                        entry.name,
                       );
-                      openCreatedDraftInTargetProject(entry.draftId, entry.source, entry.projectId);
                     }}
                   >
                     Ouvrir le brouillon
@@ -497,7 +594,13 @@ export function WorkflowsSpace({
                   <Button
                     className="control-button"
                     onPress={() => {
+                      if (entry.projectId && entry.projectId !== selectedProjectId) {
+                        setPreferredProjectId(entry.projectId);
+                        setSelectedProjectId(entry.projectId);
+                      }
                       setAttempt((n) => n + 1);
+                      setDraftsRefreshSignal((n) => n + 1);
+                      navigateSubView("drafts");
                     }}
                   >
                     Actualiser les brouillons
@@ -590,6 +693,98 @@ export function WorkflowsSpace({
         }}
       />
 
+      {subView === "drafts" && currentPreservedDraft ? (
+        <div
+          className="space-warning-box space-actions"
+          role="status"
+          data-testid="workflow-preserved-local-draft-banner"
+        >
+          <span>
+            Votre brouillon local précédent (« {currentPreservedDraft.workflowId} ») reste conservé
+            en mémoire.
+          </span>
+          <Button
+            className="control-button"
+            onPress={() => {
+              const snapshotToRestore = currentPreservedDraft;
+              setPreservedLocalDrafts((prev) => {
+                const next = new Map(prev);
+                next.delete(projectKey);
+                return next;
+              });
+              setDraftSnapshotsByProject((prev) => {
+                const next = new Map(prev);
+                next.set(projectKey, snapshotToRestore);
+                return next;
+              });
+              setRestoredSnapshot({
+                projectId: projectKey,
+                snapshot: snapshotToRestore,
+                nonce: Date.now(),
+              });
+            }}
+          >
+            Revenir au brouillon local précédent
+          </Button>
+          <Button
+            className="control-button"
+            onPress={() => {
+              setPreservedLocalDrafts((prev) => {
+                const next = new Map(prev);
+                next.delete(projectKey);
+                return next;
+              });
+            }}
+          >
+            Fermer
+          </Button>
+        </div>
+      ) : null}
+
+      {/* AUI-4496 : confirmer avant d’ouvrir un brouillon créé par l’assistant si un brouillon local est modifié */}
+      <InlineConfirmDialog
+        open={pendingOpenCreatedDraft !== null}
+        title="Un brouillon local contient des modifications non enregistrées"
+        description={
+          pendingOpenCreatedDraft
+            ? `Ouvrir « ${pendingOpenCreatedDraft.name} » remplacera l’éditeur courant. Vos modifications locales actuelles seront conservées en mémoire pour vous permettre d’y revenir.`
+            : ""
+        }
+        confirmLabel="Ouvrir le nouveau brouillon (conserver l’ancien en mémoire)"
+        cancelLabel="Rester sur mon brouillon modifié"
+        tone="warning"
+        testId="workflow-created-draft-replace-confirm"
+        onConfirm={() => {
+          const next = pendingOpenCreatedDraft;
+          setPendingOpenCreatedDraft(null);
+          if (!next) return;
+          const existingSnapshot = draftSnapshotsByProject.get(next.projectId) ?? null;
+          setBackgroundSubmissions((prev) => prev.filter((item) => item.draftId !== next.id));
+          applyOpenCreatedDraft(next.id, next.source, next.projectId, {
+            forceReplace: true,
+            preservePrevious: existingSnapshot,
+          });
+        }}
+        onCancel={() => {
+          const deferred = pendingOpenCreatedDraft;
+          setPendingOpenCreatedDraft(null);
+          if (!deferred) return;
+          setBackgroundSubmissions((prev) => {
+            if (prev.some((item) => item.draftId === deferred.id)) return prev;
+            return [
+              ...prev,
+              {
+                kind: "created",
+                draftId: deferred.id,
+                name: deferred.name,
+                source: deferred.source,
+                projectId: deferred.projectId,
+              },
+            ];
+          });
+        }}
+      />
+
       {subView === "runs" ? (
         <WorkflowRunPanel
           transport={transport}
@@ -614,6 +809,16 @@ export function WorkflowsSpace({
           onIntentConsumed={handleIntentConsumed}
           initialSnapshot={currentProjectSnapshot}
           onLocalSnapshotChange={handleLocalSnapshotChange}
+          refreshSignal={draftsRefreshSignal}
+          {...(restoredSnapshot && restoredSnapshot.projectId === projectKey
+            ? {
+                restoredSnapshot: {
+                  snapshot: restoredSnapshot.snapshot,
+                  nonce: restoredSnapshot.nonce,
+                },
+                onRestoredSnapshotConsumed: handleRestoredSnapshotConsumed,
+              }
+            : {})}
           {...(createdDraft && createdDraft.projectId === selectedProjectId
             ? { createdDraft, onCreatedDraftConsumed: handleCreatedDraftConsumed }
             : {})}

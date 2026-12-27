@@ -462,19 +462,26 @@ export function VisualWorkflowEditor({
             </p>
           ) : null}
           <div className="visual-workflow-categories">
-            {categories.map(([kind, label, description]) => (
-              <Button
-                key={kind}
-                className="visual-workflow-category"
-                isDisabled={disabled || (versionOne && (kind === "action" || kind === "for_each"))}
-                onPress={() => {
-                  add(kind);
-                }}
-              >
-                <strong>{label}</strong>
-                <span>{description}</span>
-              </Button>
-            ))}
+            {categories.map(([kind, label, description]) => {
+              const unavailableInV1 = versionOne && (kind === "action" || kind === "for_each");
+              return (
+                <Button
+                  key={kind}
+                  className="visual-workflow-category"
+                  data-unavailable-v1={unavailableInV1 ? "true" : undefined}
+                  isDisabled={disabled || unavailableInV1}
+                  onPress={() => {
+                    add(kind);
+                  }}
+                >
+                  <strong>{label}</strong>
+                  <span>{description}</span>
+                  {unavailableInV1 ? (
+                    <small className="space-muted">Indisponible au format v1</small>
+                  ) : null}
+                </Button>
+              );
+            })}
           </div>
         </section>
       ) : null}

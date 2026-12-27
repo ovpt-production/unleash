@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Button } from "react-aria-components";
 import { Icon } from "../../components/Icons";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
@@ -12,6 +12,22 @@ import { useSearchTerm } from "./useSearchTerm";
 
 type ConversationPageData = ReturnType<typeof conversationPage>;
 
+export type ChatHistoryPageState = {
+  readonly term: string;
+  readonly cursor: string;
+  readonly stack: readonly (string | null)[];
+};
+
+export type ChatHistorySearchState = {
+  readonly input: string;
+  readonly page: ChatHistoryPageState | null;
+};
+
+export const EMPTY_HISTORY_SEARCH_STATE: ChatHistorySearchState = {
+  input: "",
+  page: null,
+};
+
 export function ChatHistory({
   id,
   transport,
@@ -19,9 +35,14 @@ export function ChatHistory({
   activeId,
   enabled,
   selectionLocked,
+  canCreate = true,
+  readOnlyReason,
   refresh,
+  searchState,
+  onSearchStateChange,
   onSelect,
   onNew,
+  onClose,
 }: {
   id: string;
   transport: TransportAdapter;
@@ -29,19 +50,35 @@ export function ChatHistory({
   activeId: string | null;
   enabled: boolean;
   selectionLocked: boolean;
+  canCreate?: boolean;
+  readOnlyReason?: string;
   refresh: number;
+  searchState?: ChatHistorySearchState;
+  onSearchStateChange?: (next: ChatHistorySearchState) => void;
   onSelect: (id: string) => void;
   onNew: () => void;
+  onClose?: () => void;
 }) {
   const runtime = useRuntimeContext();
   const isRemote = isRemoteRuntimeSession(runtime);
-  const [input, setInput] = useState("");
+  const unavailableId = useId();
+  const readOnlyHintId = useId();
+  const [localSearch, setLocalSearch] = useState<ChatHistorySearchState>(
+    EMPTY_HISTORY_SEARCH_STATE,
+  );
+  const currentSearch = searchState ?? localSearch;
+  const input = currentSearch.input;
+  const page = currentSearch.page;
+
+  function updateSearch(next: ChatHistorySearchState) {
+    if (onSearchStateChange) {
+      onSearchStateChange(next);
+    } else {
+      setLocalSearch(next);
+    }
+  }
+
   const [attempt, setAttempt] = useState(0);
-  const [page, setPage] = useState<{
-    term: string;
-    cursor: string;
-    stack: readonly (string | null)[];
-  } | null>(null);
   const [cachedPage, setCachedPage] = useState<{
     projectId: string | null;
     data: ConversationPageData;
@@ -83,19 +120,40 @@ export function ChatHistory({
 
   return (
     <aside id={id} className="chat-history" aria-label="Conversations récentes">
-      <Button className="chat-new-question" isDisabled={selectionLocked} onPress={onNew}>
-        <Icon name="plus" /> Nouvelle question
-      </Button>
+      <div className="chat-history-header-actions">
+        <Button
+          className="chat-new-question"
+          isDisabled={selectionLocked || !canCreate}
+          {...(!canCreate ? { "aria-describedby": readOnlyHintId } : {})}
+          onPress={onNew}
+        >
+          <Icon name="plus" /> Nouvelle question
+        </Button>
+        {onClose ? (
+          <Button
+            className="chat-text-button chat-history-close"
+            aria-label="Fermer l’historique"
+            onPress={onClose}
+          >
+            <Icon name="close" />
+          </Button>
+        ) : null}
+      </div>
+      {!canCreate ? (
+        <p id={readOnlyHintId} className="chat-muted chat-readonly-hint">
+          {readOnlyReason ?? "Création désactivée en session de lecture seule."}
+        </p>
+      ) : null}
       <input
         aria-label="Rechercher une conversation"
+        {...(!enabled ? { "aria-describedby": unavailableId, "data-unavailable": "true" } : {})}
         className="control-input"
         type="search"
-        placeholder="Rechercher…"
+        placeholder={enabled ? "Rechercher…" : "Recherche indisponible hors connexion"}
         value={input}
         disabled={!enabled}
         onChange={(event) => {
-          setInput(event.currentTarget.value);
-          setPage(null);
+          updateSearch({ input: event.currentTarget.value, page: null });
         }}
       />
       <h2>Conversations récentes</h2>
@@ -167,9 +225,12 @@ export function ChatHistory({
                     const previousCursor = cursorStack.at(-1) ?? null;
                     const remaining = cursorStack.slice(0, -1);
                     if (previousCursor === null) {
-                      setPage(null);
+                      updateSearch({ input, page: null });
                     } else {
-                      setPage({ term, cursor: previousCursor, stack: remaining });
+                      updateSearch({
+                        input,
+                        page: { term, cursor: previousCursor, stack: remaining },
+                      });
                     }
                   }}
                 >
@@ -180,7 +241,7 @@ export function ChatHistory({
                 <Button
                   className="control-button"
                   onPress={() => {
-                    setPage(null);
+                    updateSearch({ input, page: null });
                   }}
                 >
                   Début
@@ -190,7 +251,10 @@ export function ChatHistory({
                 <Button
                   className="control-button"
                   onPress={() => {
-                    setPage({ term, cursor: nextCursor, stack: [...cursorStack, cursor] });
+                    updateSearch({
+                      input,
+                      page: { term, cursor: nextCursor, stack: [...cursorStack, cursor] },
+                    });
                   }}
                 >
                   Conversations suivantes
@@ -200,7 +264,7 @@ export function ChatHistory({
           ) : null}
         </>
       ) : (
-        <p className="chat-muted">
+        <p id={unavailableId} className="chat-muted">
           {isRemote
             ? "L’historique s’ouvre dès que le service de l’espace est connecté."
             : "L’historique s’ouvre dès que le service local est connecté."}

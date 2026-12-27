@@ -32,6 +32,10 @@ export function MaintenanceSettings({
   onMutation?: (() => void) | undefined;
 }) {
   const runtime = useRuntimeContext();
+  const isDemoMode =
+    runtime.runtimeMode === "demo" ||
+    (typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("demo") === "1");
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const k8sManaged =
     isEnterprisePolicyLocked(runtime.remoteSession) ||
@@ -101,12 +105,13 @@ export function MaintenanceSettings({
   const pendingOperation = cmd.state.kind === "submitting" ? cmd.state.operation : null;
   const generation = statusRead.state === "ready" ? statusRead.data.authorityGeneration : null;
   const daemonRev = statusRead.state === "ready" ? statusRead.data.revision : null;
+  const retentionReady = settingsRead.state === "ready";
   const activeRetentionPolicy =
     settingsRead.state === "ready"
       ? settingsRead.data.retentionVersion
       : settingsRead.state === "loading"
-        ? "Lecture de la politique de rétention…"
-        : "unleash.retention.default.v1 (standard par défaut)";
+        ? "Lecture de la politique de rétention en cours…"
+        : "Indisponible (échec de lecture de la politique)";
   const canStopDaemon = Boolean(
     !readOnlySession &&
     !submitting &&
@@ -125,11 +130,13 @@ export function MaintenanceSettings({
         <div>
           <h3 className="panel-title">Maintenance</h3>
           <p className="space-subtitle">
-            {statusRead.state === "ready" && statusRead.data.mode
-              ? formatEnumLabel(statusRead.data.mode)
-              : statusRead.state === "error"
-                ? "État du service indisponible"
-                : "Lecture de l’état du service…"}
+            {isDemoMode
+              ? "Démonstration avec données synthétiques (état du service simulé)"
+              : statusRead.state === "ready" && statusRead.data.mode
+                ? formatEnumLabel(statusRead.data.mode)
+                : statusRead.state === "error"
+                  ? "État du service indisponible"
+                  : "Lecture de l’état du service…"}
           </p>
         </div>
         <Button className="control-button" onPress={refresh}>
@@ -200,12 +207,29 @@ export function MaintenanceSettings({
               <strong>Portée utilisateur (tous les projets) :</strong> cette purge s’applique à
               l’ensemble de l’historique du compte utilisateur (événements, journaux et instantanés
               expirés de tous les projets) et ne se limite pas au projet actif. Politique de
-              rétention : <span className="mono">{activeRetentionPolicy}</span>.
+              rétention :{" "}
+              <span className={retentionReady ? "mono" : undefined}>{activeRetentionPolicy}</span>.
             </p>
+            {settingsRead.state === "error" ? (
+              <div
+                className="space-error-box space-mt-1"
+                role="alert"
+                data-testid="maintenance-retention-error"
+              >
+                <span>
+                  Impossible de lire la politique de rétention active : la purge est verrouillée
+                  tant que la politique n’est pas vérifiée.
+                </span>
+                <Button className="control-button" onPress={refresh}>
+                  Relire la politique de rétention
+                </Button>
+              </div>
+            ) : null}
             <label className="space-checkbox">
               <input
                 type="checkbox"
                 checked={confirmPurgeHistory}
+                disabled={readOnlySession || !retentionReady}
                 onChange={(e) => {
                   setConfirmPurgeHistory(e.currentTarget.checked);
                 }}
@@ -218,9 +242,9 @@ export function MaintenanceSettings({
             <Button
               className="control-button"
               isPending={pendingOperation === "PurgeHistory"}
-              isDisabled={readOnlySession || submitting || !confirmPurgeHistory}
+              isDisabled={readOnlySession || submitting || !retentionReady || !confirmPurgeHistory}
               onPress={() => {
-                if (readOnlySession || submitting || !confirmPurgeHistory) {
+                if (readOnlySession || submitting || !retentionReady || !confirmPurgeHistory) {
                   return;
                 }
                 setConfirmPurgeHistory(false);
@@ -281,11 +305,13 @@ export function MaintenanceSettings({
 
           <details className="local-disclosure space-mt-2">
             <summary>Détails techniques de rétention</summary>
-            <p className="space-muted">
+            <p className="space-muted" data-testid="maintenance-retention-details">
               Politique de rétention active :{" "}
               {settingsRead.state === "ready"
                 ? `${settingsRead.data.retentionVersion} (portée utilisateur)`
-                : "standard par défaut (portée utilisateur)"}
+                : settingsRead.state === "loading"
+                  ? "lecture en cours (portée utilisateur)"
+                  : "indisponible — la lecture de la politique a échoué (portée utilisateur)"}
               .
             </p>
           </details>

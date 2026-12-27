@@ -30,7 +30,7 @@ RENDERER_PATH = REPO_ROOT / ".github" / "scripts" / "render_release_notes.py"
 MANIFEST_PATH = REPO_ROOT / ".github" / "release-manifest.json"
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "release.yml"
 
-EXPECTED_RENDERER_SHA256 = "ad354dd38c4a73d32257c61cde9a122dbd7de97d424199414db2cfbf82a013ee"
+EXPECTED_RENDERER_SHA256 = "8f9239478c7499820b6b592ffe96314603a70bb247bec29c4c4a447a81c6d3ab"
 EXPECTED_RELEASE_LINUX_RUNNER = (
     "${{ vars.CI_RELEASE_RUNS_ON && !github.event.pull_request.head.repo.fork "
     "&& fromJSON(vars.CI_RELEASE_RUNS_ON) || 'ubuntu-24.04' }}"

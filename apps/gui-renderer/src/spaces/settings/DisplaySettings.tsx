@@ -59,6 +59,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+type UnpersistedPreferences = {
+  readonly theme: boolean;
+  readonly uiScale: boolean;
+  readonly shortcutMode: boolean;
+};
+
+const EMPTY_UNPERSISTED: UnpersistedPreferences = {
+  theme: false,
+  uiScale: false,
+  shortcutMode: false,
+};
+
+function hasAnyUnpersisted(state: UnpersistedPreferences): boolean {
+  return state.theme || state.uiScale || state.shortcutMode;
+}
+
+function describeUnpersisted(state: UnpersistedPreferences): string {
+  const labels: string[] = [];
+  if (state.theme) labels.push("thème");
+  if (state.uiScale) labels.push("taille du texte");
+  if (state.shortcutMode) labels.push("raccourcis clavier");
+  return labels.join(", ");
+}
+
 export function DisplaySettings() {
   const [themePref, setThemePref] = useState<ThemePreference>(
     () => readThemePreference() ?? DEFAULT_THEME_PREFERENCE,
@@ -67,7 +91,8 @@ export function DisplaySettings() {
     readShortcutModePreference(),
   );
   const [uiScale, setUiScale] = useState<UiScalePercent>(() => readUiScalePreference());
-  const [storageUnavailable, setStorageUnavailable] = useState(false);
+  const [unpersisted, setUnpersisted] = useState<UnpersistedPreferences>(EMPTY_UNPERSISTED);
+  const storageUnavailable = hasAnyUnpersisted(unpersisted);
   const storageUnavailableRef = useRef(false);
   const inMemoryRef = useRef<{
     theme: ThemePreference;
@@ -82,6 +107,22 @@ export function DisplaySettings() {
   useEffect(() => {
     storageUnavailableRef.current = storageUnavailable;
   }, [storageUnavailable]);
+
+  const markPreferencePersistence = (
+    key: keyof UnpersistedPreferences,
+    persisted: boolean,
+  ): void => {
+    setUnpersisted((prev) => {
+      const next: UnpersistedPreferences =
+        key === "theme"
+          ? { ...prev, theme: !persisted }
+          : key === "uiScale"
+            ? { ...prev, uiScale: !persisted }
+            : { ...prev, shortcutMode: !persisted };
+      storageUnavailableRef.current = hasAnyUnpersisted(next);
+      return next;
+    });
+  };
 
   useEffect(() => {
     const syncPreferences = (event?: Event): void => {
@@ -177,8 +218,9 @@ export function DisplaySettings() {
           data-testid="display-storage-warning"
         >
           <span>
-            Stockage local indisponible : les réglages d’affichage sont appliqués immédiatement en
-            mémoire pour cette session, mais ne seront pas conservés après rechargement.
+            Stockage local indisponible ({describeUnpersisted(unpersisted)}) : ces réglages
+            d’affichage sont appliqués immédiatement en mémoire pour cette session, mais ne seront
+            pas conservés après rechargement.
           </span>
         </div>
       ) : null}
@@ -198,13 +240,9 @@ export function DisplaySettings() {
                 applyDocumentPreferences({ theme: v });
                 writeThemePreference(v);
                 const persisted = didPersistInLocalStorage(THEME_PREFERENCE_KEY, v);
+                markPreferencePersistence("theme", persisted);
                 if (!persisted) {
-                  storageUnavailableRef.current = true;
-                  setStorageUnavailable(true);
                   notifyFallbackEvent({ theme: v });
-                } else {
-                  storageUnavailableRef.current = false;
-                  setStorageUnavailable(false);
                 }
               }
             }}
@@ -229,13 +267,9 @@ export function DisplaySettings() {
                 applyDocumentPreferences({ uiScale: parsed });
                 writeUiScalePreference(parsed);
                 const persisted = didPersistInLocalStorage(UI_SCALE_STORAGE_KEY, String(parsed));
+                markPreferencePersistence("uiScale", persisted);
                 if (!persisted) {
-                  storageUnavailableRef.current = true;
-                  setStorageUnavailable(true);
                   notifyFallbackEvent({ uiScale: parsed });
-                } else {
-                  storageUnavailableRef.current = false;
-                  setStorageUnavailable(false);
                 }
               }
             }}
@@ -261,13 +295,9 @@ export function DisplaySettings() {
                 applyDocumentPreferences({ shortcutMode: v });
                 writeShortcutModePreference(v);
                 const persisted = didPersistInLocalStorage(SHORTCUT_MODE_STORAGE_KEY, v);
+                markPreferencePersistence("shortcutMode", persisted);
                 if (!persisted) {
-                  storageUnavailableRef.current = true;
-                  setStorageUnavailable(true);
                   notifyFallbackEvent({ shortcutMode: v });
-                } else {
-                  storageUnavailableRef.current = false;
-                  setStorageUnavailable(false);
                 }
               }
             }}

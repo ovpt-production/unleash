@@ -2,6 +2,7 @@
 import {
   memo,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -10,7 +11,7 @@ import {
 } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Dialog, Modal, ModalOverlay } from "react-aria-components";
-import { buildCanonicalUrl } from "../ipc/router";
+import { buildCanonicalUrl, readDemoPreserveQuery } from "../ipc/router";
 import type { SpaceId } from "../ipc/types";
 import { getSpaceDefinition } from "../spaces/registry";
 import { ShellIcon } from "./ShellIcon";
@@ -68,6 +69,7 @@ export const ShellNavigation = memo(function ShellNavigation({
   enterpriseMode = false,
   onSelect,
   onClose,
+  onAdvancedOpenChange,
 }: {
   active: Destination;
   narrow: boolean;
@@ -75,8 +77,10 @@ export const ShellNavigation = memo(function ShellNavigation({
   enterpriseMode?: boolean;
   onSelect: (id: Destination) => void;
   onClose: () => void;
+  onAdvancedOpenChange?: (open: boolean) => void;
 }) {
-  const tabs = useRef<Partial<Record<Destination, HTMLAnchorElement | null>>>({});
+  const tabs = useRef<Map<Destination, HTMLAnchorElement>>(new Map());
+  const skillsDescId = useId();
   const activeTab = active === "automations" ? "workflows" : active;
   const activeIsAdvanced = ENTERPRISE_ADVANCED_DESTINATIONS.includes(activeTab);
   const [advancedOpen, setAdvancedOpen] = useState<boolean>(
@@ -89,6 +93,10 @@ export const ShellNavigation = memo(function ShellNavigation({
     }
   }, [activeIsAdvanced, enterpriseMode]);
 
+  useEffect(() => {
+    onAdvancedOpenChange?.(enterpriseMode ? advancedOpen : true);
+  }, [advancedOpen, enterpriseMode, onAdvancedOpenChange]);
+
   const visibleNavigationDestinations = useMemo<readonly Destination[]>(() => {
     if (!enterpriseMode) {
       return navigationDestinations;
@@ -98,16 +106,32 @@ export const ShellNavigation = memo(function ShellNavigation({
       : ENTERPRISE_PRIMARY_DESTINATIONS;
   }, [advancedOpen, enterpriseMode]);
 
+  const activeIsVisible = visibleNavigationDestinations.includes(activeTab);
+  const firstVisibleDestination = visibleNavigationDestinations[0] ?? null;
+  const demoQuery = readDemoPreserveQuery();
+
   function onKey(event: KeyboardEvent, id: Destination) {
+    if (narrow && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      onSelect(id);
+      onClose();
+      return;
+    }
     const index = visibleNavigationDestinations.indexOf(id);
     if (index === -1) return;
-    const offsets: Record<string, number> = {
-      ArrowDown: 1,
-      ArrowRight: 1,
-      ArrowUp: -1,
-      ArrowLeft: -1,
-    };
-    const delta = offsets[event.key];
+    let delta: number | undefined;
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowRight":
+        delta = 1;
+        break;
+      case "ArrowUp":
+      case "ArrowLeft":
+        delta = -1;
+        break;
+      default:
+        delta = undefined;
+    }
     const next =
       event.key === "Home"
         ? 0
@@ -120,8 +144,10 @@ export const ShellNavigation = memo(function ShellNavigation({
     const target = visibleNavigationDestinations[next];
     if (!target) return;
     event.preventDefault();
-    onSelect(target);
-    tabs.current[target]?.focus();
+    if (!narrow) {
+      onSelect(target);
+    }
+    tabs.current.get(target)?.focus();
   }
 
   function handleNavClick(event: MouseEvent<HTMLAnchorElement>, id: Destination) {
@@ -135,24 +161,34 @@ export const ShellNavigation = memo(function ShellNavigation({
 
   const renderNavLink = (id: Destination, label: string) => {
     const isSelected = id === activeTab;
-    const href = buildCanonicalUrl({ destination: id });
+    const isTabStop = isSelected || (!activeIsVisible && id === firstVisibleDestination);
+    const navSubtitle = id === "skills" ? getSpaceDefinition("skills").navSubtitle : undefined;
+    const href = buildCanonicalUrl({
+      destination: id,
+      ...(demoQuery ? { query: demoQuery } : {}),
+    });
     return (
       <a
         key={id}
         id={"space-tab-" + id}
         ref={(el) => {
-          tabs.current[id] = el;
+          if (el) {
+            tabs.current.set(id, el);
+          } else {
+            tabs.current.delete(id);
+          }
         }}
         href={href}
         role="tab"
         className="nav-button"
         aria-label={label}
-        title={label}
+        aria-describedby={navSubtitle ? skillsDescId : undefined}
+        title={navSubtitle ? `${label} — ${navSubtitle}` : label}
         data-selected={isSelected}
         aria-selected={isSelected}
         aria-current={isSelected ? "page" : undefined}
         aria-controls={narrow ? undefined : "space-panel-" + (isSelected ? active : id)}
-        tabIndex={isSelected ? 0 : -1}
+        tabIndex={isTabStop ? 0 : -1}
         onKeyDown={(event) => {
           onKey(event, id);
         }}
@@ -161,7 +197,16 @@ export const ShellNavigation = memo(function ShellNavigation({
         }}
       >
         <ShellIcon name={id} />
-        <span>{label}</span>
+        {navSubtitle ? (
+          <span className="nav-label-stack">
+            <span>{label}</span>
+            <span className="nav-sublabel" aria-hidden="true">
+              {navSubtitle}
+            </span>
+          </span>
+        ) : (
+          <span>{label}</span>
+        )}
       </a>
     );
   };
@@ -173,6 +218,9 @@ export const ShellNavigation = memo(function ShellNavigation({
       aria-label="Espaces principaux OVPT · Unleash"
       data-enterprise-mode={enterpriseMode ? "true" : undefined}
     >
+      <span id={skillsDescId} className="sr-only">
+        Inclut la gestion des compétences, des rôles et des contrats
+      </span>
       {narrow && (
         <button className="drawer-close" type="button" onClick={onClose}>
           Fermer le menu
@@ -195,8 +243,14 @@ export const ShellNavigation = memo(function ShellNavigation({
             <button
               type="button"
               className="nav-button"
+              aria-label="Avancé"
+              title={
+                advancedOpen
+                  ? "Avancé — masquer les vues avancées"
+                  : "Avancé — afficher les vues avancées"
+              }
               aria-expanded={advancedOpen}
-              aria-controls="shell-nav-advanced-section"
+              aria-controls={advancedOpen ? "shell-nav-advanced-section" : undefined}
               data-testid="nav-advanced-toggle"
               onClick={() => {
                 setAdvancedOpen((current) => !current);

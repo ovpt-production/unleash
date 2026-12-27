@@ -88,6 +88,103 @@ type TemplateCustomizationDraft = {
   readonly customSource: string | null;
 };
 
+type UncertainWizardSubmission = {
+  readonly draftId: string;
+  readonly commandId: string;
+  readonly projectId: string;
+  readonly name: string;
+  readonly source: string;
+  readonly message: string;
+  readonly checking: boolean;
+  readonly checkMessage: string | null;
+  readonly confirmedAbsent: boolean;
+};
+
+const WIZARD_DRAFT_STORAGE_KEY = "unleash:workflow-wizard-draft";
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readStoredWizardDrafts(): Map<WorkflowTemplateSpec["id"], TemplateCustomizationDraft> {
+  const result = new Map<WorkflowTemplateSpec["id"], TemplateCustomizationDraft>();
+  if (typeof window === "undefined") return result;
+  try {
+    const raw = window.sessionStorage.getItem(WIZARD_DRAFT_STORAGE_KEY);
+    if (!raw) return result;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainRecord(parsed) || !Array.isArray(parsed.entries)) return result;
+    for (const item of parsed.entries) {
+      if (!Array.isArray(item) || item.length !== 2) continue;
+      const id: unknown = item[0];
+      const value: unknown = item[1];
+      if (typeof id !== "string" || !isPlainRecord(value)) continue;
+      const matchedSpec = WORKFLOW_TEMPLATES.find((t) => t.id === id);
+      if (!matchedSpec) continue;
+      const name = typeof value.name === "string" ? value.name : null;
+      const description = typeof value.description === "string" ? value.description : null;
+      const policy =
+        value.policy === "forbidden" || value.policy === "allowed_bounded" ? value.policy : null;
+      const customSource =
+        typeof value.customSource === "string"
+          ? value.customSource
+          : value.customSource === null
+            ? null
+            : undefined;
+      if (name !== null && description !== null && policy !== null && customSource !== undefined) {
+        result.set(matchedSpec.id, {
+          name,
+          description,
+          policy,
+          customSource,
+        });
+      }
+    }
+  } catch {
+    // Stockage de session indisponible ou corrompu : repli silencieux sur les valeurs du modèle.
+  }
+  return result;
+}
+
+function writeStoredWizardDrafts(
+  byTemplate: ReadonlyMap<WorkflowTemplateSpec["id"], TemplateCustomizationDraft>,
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (byTemplate.size === 0) {
+      window.sessionStorage.removeItem(WIZARD_DRAFT_STORAGE_KEY);
+      return;
+    }
+    window.sessionStorage.setItem(
+      WIZARD_DRAFT_STORAGE_KEY,
+      JSON.stringify({ entries: Array.from(byTemplate.entries()) }),
+    );
+  } catch {
+    // Stockage de session indisponible : la mémoire locale de l’assistant reste active.
+  }
+}
+
+function clearStoredWizardDrafts(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(WIZARD_DRAFT_STORAGE_KEY);
+  } catch {
+    // Aucun nettoyage possible hors stockage de session.
+  }
+}
+
+function isCustomizedFromTemplate(
+  spec: WorkflowTemplateSpec,
+  draft: TemplateCustomizationDraft,
+): boolean {
+  return (
+    draft.name !== spec.title ||
+    draft.description !== spec.summary ||
+    draft.policy !== spec.defaultPolicy ||
+    draft.customSource !== null
+  );
+}
+
 function normalizeWizardPolicy(raw: string): WorkflowWizardPolicy {
   return raw === "forbidden" ? "forbidden" : "allowed_bounded";
 }
@@ -243,8 +340,11 @@ export function WorkflowCreationWizard({
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const [wasOpen, setWasOpen] = useState(isOpen);
   const pendingDraft = useRef<string | null>(null);
-  const templateRadioRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const draftsByTemplateRef = useRef<Record<string, TemplateCustomizationDraft>>({});
+  const templateRadioRefs = useRef(new Map<WorkflowTemplateSpec["id"], HTMLButtonElement | null>());
+  const initialStoredDrafts = useMemo(() => readStoredWizardDrafts(), []);
+  const draftsByTemplateRef = useRef(
+    new Map<WorkflowTemplateSpec["id"], TemplateCustomizationDraft>(initialStoredDrafts),
+  );
   useLayoutEffect(() => {
     return () => {
       pendingDraft.current = null;
@@ -258,13 +358,30 @@ export function WorkflowCreationWizard({
   });
   const template =
     WORKFLOW_TEMPLATES.find((t) => t.id === selectedTemplateId) ?? WORKFLOW_TEMPLATES[0];
-  const [name, setName] = useState<string>(template.title);
-  const [description, setDescription] = useState<string>(template.summary);
-  const [policy, setPolicy] = useState<WorkflowWizardPolicy>(template.defaultPolicy);
-  const [customSource, setCustomSource] = useState<string | null>(null);
+  const initialRestoredDraft = initialStoredDrafts.get(template.id);
+  const [name, setName] = useState<string>(() => initialRestoredDraft?.name ?? template.title);
+  const [description, setDescription] = useState<string>(
+    () => initialRestoredDraft?.description ?? template.summary,
+  );
+  const [policy, setPolicy] = useState<WorkflowWizardPolicy>(
+    () => initialRestoredDraft?.policy ?? template.defaultPolicy,
+  );
+  const [customSource, setCustomSource] = useState<string | null>(
+    () => initialRestoredDraft?.customSource ?? null,
+  );
+  const [restoredNoticeKind, setRestoredNoticeKind] = useState<"session" | "defaults" | null>(
+    () => {
+      if (readUrlSearchParam("wizardStep") !== "2") return null;
+      if (initialRestoredDraft && isCustomizedFromTemplate(template, initialRestoredDraft)) {
+        return "session";
+      }
+      return "defaults";
+    },
+  );
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [uncertainOutcome, setUncertainOutcome] = useState<UncertainWizardSubmission | null>(null);
   const [chosenProjectId, setChosenProjectId] = useState<string | null>(initialProjectId);
   const [projectAttempt, setProjectAttempt] = useState(0);
 
@@ -272,7 +389,8 @@ export function WorkflowCreationWizard({
     setWasOpen(isOpen);
     if (isOpen) {
       const initialTemplate = WORKFLOW_TEMPLATES[0];
-      draftsByTemplateRef.current = {};
+      draftsByTemplateRef.current = new Map();
+      clearStoredWizardDrafts();
       setChosenProjectId(initialProjectId);
       setStep(1);
       setSelectedTemplateId(initialTemplate.id);
@@ -280,8 +398,10 @@ export function WorkflowCreationWizard({
       setDescription(initialTemplate.summary);
       setPolicy(initialTemplate.defaultPolicy);
       setCustomSource(null);
+      setRestoredNoticeKind(null);
       setSaveError(null);
       setSavedNotice(null);
+      setUncertainOutcome(null);
       setSaving(false);
     }
   }
@@ -317,8 +437,13 @@ export function WorkflowCreationWizard({
 
   if (!isOpen) return null;
 
+  function handleCloseWizard() {
+    clearStoredWizardDrafts();
+    onClose();
+  }
+
   function persistCurrentCustomization(nextOverrides?: Partial<TemplateCustomizationDraft>) {
-    draftsByTemplateRef.current[selectedTemplateId] = {
+    draftsByTemplateRef.current.set(selectedTemplateId, {
       name: nextOverrides?.name ?? name,
       description: nextOverrides?.description ?? description,
       policy: nextOverrides?.policy ?? policy,
@@ -326,30 +451,143 @@ export function WorkflowCreationWizard({
         nextOverrides && "customSource" in nextOverrides
           ? (nextOverrides.customSource ?? null)
           : customSource,
-    };
+    });
+    writeStoredWizardDrafts(draftsByTemplateRef.current);
   }
 
   // AUI-2886 : préserver les personnalisations par modèle lors de la navigation au clavier ou après Retour.
   function pickTemplate(next: WorkflowTemplateSpec) {
+    if (saving) return;
     persistCurrentCustomization();
-    const preserved = draftsByTemplateRef.current[next.id];
+    const preserved = draftsByTemplateRef.current.get(next.id);
     setSelectedTemplateId(next.id);
     setName(preserved ? preserved.name : next.title);
     setDescription(preserved ? preserved.description : next.summary);
     setPolicy(preserved ? preserved.policy : next.defaultPolicy);
     setCustomSource(preserved ? preserved.customSource : null);
+    setRestoredNoticeKind(null);
     setSaveError(null);
+    setUncertainOutcome(null);
+  }
+
+  function resetCurrentTemplateToDefaults() {
+    if (saving) return;
+    draftsByTemplateRef.current.delete(template.id);
+    writeStoredWizardDrafts(draftsByTemplateRef.current);
+    setName(template.title);
+    setDescription(template.summary);
+    setPolicy(template.defaultPolicy);
+    setCustomSource(null);
+    setRestoredNoticeKind(null);
+  }
+
+  async function verifyUncertainOutcome() {
+    if (!uncertainOutcome || uncertainOutcome.checking) return;
+    const target = uncertainOutcome;
+    setUncertainOutcome({ ...target, checking: true, checkMessage: null });
+    try {
+      await transport.executeQuery("GetWorkflowDraft", {
+        project_id: target.projectId,
+        payload: { draft_id: target.draftId },
+      });
+      clearStoredWizardDrafts();
+      onSubmissionStateChange?.({
+        kind: "created",
+        draftId: target.draftId,
+        name: target.name,
+        source: target.source,
+        projectId: target.projectId,
+        closedDuringRequest: false,
+      });
+      onCreated(target.draftId, target.source, target.projectId);
+      setUncertainOutcome(null);
+      onClose();
+      return;
+    } catch (draftError) {
+      const draftDetails = extractErrorDetails(draftError);
+      if (draftDetails.code !== "NotFound" && draftDetails.code !== "NotFoundOrHidden") {
+        setUncertainOutcome({
+          ...target,
+          checking: false,
+          checkMessage: `Impossible de confirmer l’existence du brouillon (${draftDetails.message}). Réessayez avant de créer un doublon.`,
+          confirmedAbsent: false,
+        });
+        return;
+      }
+    }
+    try {
+      const receiptResponse = await transport.executeQuery("GetCommandReceipt", {
+        project_id: target.projectId,
+        payload: { command_id: target.commandId },
+      });
+      const rec = isPlainRecord(receiptResponse.result) ? receiptResponse.result : null;
+      const state = typeof rec?.state === "string" ? rec.state.toLowerCase() : "";
+      if (state === "accepted" || state === "applied" || state === "completed") {
+        setUncertainOutcome({
+          ...target,
+          checking: false,
+          checkMessage:
+            "Le reçu indique que la commande a été acceptée. Relisez le brouillon ou actualisez l’onglet Brouillons avant de recommencer.",
+          confirmedAbsent: false,
+        });
+        return;
+      }
+      if (state === "rejected" || state === "blocked" || state === "failed") {
+        setUncertainOutcome({
+          ...target,
+          checking: false,
+          checkMessage:
+            "Le reçu confirme que la création précédente n’a pas abouti. Vous pouvez relancer un nouvel enregistrement.",
+          confirmedAbsent: true,
+        });
+        return;
+      }
+      setUncertainOutcome({
+        ...target,
+        checking: false,
+        checkMessage:
+          "Aucun brouillon trouvé pour cette référence, mais le reçu reste non concluant. Vérifiez l’onglet Brouillons ou relancez explicitement.",
+        confirmedAbsent: false,
+      });
+    } catch (receiptError) {
+      const receiptDetails = extractErrorDetails(receiptError);
+      if (receiptDetails.code === "NotFound" || receiptDetails.code === "NotFoundOrHidden") {
+        setUncertainOutcome({
+          ...target,
+          checking: false,
+          checkMessage:
+            "Aucun brouillon ni reçu trouvé pour cette référence. Vous pouvez relancer l’enregistrement.",
+          confirmedAbsent: true,
+        });
+        return;
+      }
+      setUncertainOutcome({
+        ...target,
+        checking: false,
+        checkMessage: `Vérification du reçu impossible (${receiptDetails.message}).`,
+        confirmedAbsent: false,
+      });
+    }
   }
 
   async function saveDraft() {
-    if (readOnlySession || saving || savedNotice) return;
+    if (
+      readOnlySession ||
+      saving ||
+      savedNotice ||
+      (uncertainOutcome !== null && !uncertainOutcome.confirmedAbsent)
+    ) {
+      return;
+    }
     if (!activeProjectId) {
       setSaveError("Créez ou sélectionnez d’abord un projet pour enregistrer ce workflow.");
       return;
     }
     setSaving(true);
     setSaveError(null);
+    setUncertainOutcome(null);
     const draftId = newUuid();
+    const commandId = newUuid();
     const draftTitle = name.trim() || template.title;
     const targetProjectId = activeProjectId;
     const sourceToSave = generatedSource;
@@ -369,7 +607,7 @@ export function WorkflowCreationWizard({
       const receipt = await transport.submitCommand("CreateWorkflowDraft", {
         project_id: targetProjectId,
         aggregate_id: draftId,
-        command_id: newUuid(),
+        command_id: commandId,
         expected_revision: 0,
         payload: { source: { kind: "text", text: sourceToSave } },
       });
@@ -475,20 +713,40 @@ export function WorkflowCreationWizard({
           closedDuringRequest: false,
         });
       }
+      clearStoredWizardDrafts();
       onClose();
     } catch (error) {
       const details = extractErrorDetails(error);
       const stillOpen = current();
+      const uncertain = isOutcomeUnknownError(details);
       onSubmissionStateChange?.({
         kind: "failed",
         draftId,
         name: draftTitle,
         projectId: targetProjectId,
         message: details.message,
-        uncertain: isOutcomeUnknownError(details),
+        uncertain,
         closedDuringRequest: !stillOpen,
       });
-      if (stillOpen) setSaveError(details.message);
+      if (stillOpen) {
+        if (uncertain) {
+          setUncertainOutcome({
+            draftId,
+            commandId,
+            projectId: targetProjectId,
+            name: draftTitle,
+            source: sourceToSave,
+            message: details.message,
+            checking: false,
+            checkMessage: null,
+            confirmedAbsent: false,
+          });
+          setSaveError(null);
+        } else {
+          setUncertainOutcome(null);
+          setSaveError(details.message);
+        }
+      }
     } finally {
       if (current()) {
         pendingDraft.current = null;
@@ -524,7 +782,7 @@ export function WorkflowCreationWizard({
       isOpen={isOpen}
       isDismissable
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) handleCloseWizard();
       }}
     >
       <Modal className="ui-modal-shell ui-modal-lg">
@@ -536,7 +794,7 @@ export function WorkflowCreationWizard({
           <div className="ui-modal-header">
             <div className="ui-modal-heading">
               <Heading slot="title" className="ui-modal-title">
-                Nouveau workflow guidé
+                Créer un workflow à partir d’un modèle
               </Heading>
               <p className="ui-modal-subtitle">
                 Choisissez un modèle prêt à l’emploi (4 paliers) ou un canevas à compléter, ajustez
@@ -546,7 +804,7 @@ export function WorkflowCreationWizard({
             <Button
               className="shell-icon-button ui-modal-close"
               aria-label="Fermer l’assistant workflow"
-              onPress={onClose}
+              onPress={handleCloseWizard}
             >
               <X size={16} strokeWidth={1.85} aria-hidden="true" />
             </Button>
@@ -591,10 +849,11 @@ export function WorkflowCreationWizard({
                     <button
                       key={item.id}
                       ref={(el) => {
-                        templateRadioRefs.current[item.id] = el;
+                        templateRadioRefs.current.set(item.id, el);
                       }}
                       type="button"
                       role="radio"
+                      disabled={saving}
                       aria-checked={active}
                       tabIndex={active ? 0 : -1}
                       className={active ? "ui-preset-card ui-preset-card-active" : "ui-preset-card"}
@@ -603,6 +862,7 @@ export function WorkflowCreationWizard({
                         pickTemplate(item);
                       }}
                       onKeyDown={(event) => {
+                        if (saving) return;
                         const delta =
                           event.key === "ArrowRight" || event.key === "ArrowDown"
                             ? 1
@@ -616,7 +876,7 @@ export function WorkflowCreationWizard({
                         const nextTemplate = WORKFLOW_TEMPLATES[nextIndex];
                         if (!nextTemplate) return;
                         pickTemplate(nextTemplate);
-                        templateRadioRefs.current[nextTemplate.id]?.focus();
+                        templateRadioRefs.current.get(nextTemplate.id)?.focus();
                       }}
                     >
                       <div className="ui-preset-card-top">
@@ -633,15 +893,47 @@ export function WorkflowCreationWizard({
 
             {!savedNotice && step === 2 ? (
               <div className="space-stack">
+                {restoredNoticeKind === "session" ? (
+                  <div
+                    className="space-warning-box space-stack"
+                    role="status"
+                    data-testid="workflow-wizard-restored-session-notice"
+                  >
+                    <span>
+                      Vos modifications locales non enregistrées ont été restaurées depuis cette
+                      session de navigateur.
+                    </span>
+                    <div className="space-actions">
+                      <Button
+                        className="control-button"
+                        isDisabled={saving}
+                        onPress={resetCurrentTemplateToDefaults}
+                      >
+                        Réinitialiser aux valeurs du modèle
+                      </Button>
+                    </div>
+                  </div>
+                ) : restoredNoticeKind === "defaults" ? (
+                  <p
+                    className="space-warning-box"
+                    role="status"
+                    data-testid="workflow-wizard-restored-defaults-notice"
+                  >
+                    Étape restaurée avec les valeurs par défaut du modèle : les modifications non
+                    enregistrées avant rechargement n’ont pas été conservées.
+                  </p>
+                ) : null}
                 <label className="space-field">
                   <span>Nom du workflow</span>
                   <input
                     className="control-input"
                     value={name}
+                    disabled={saving || readOnlySession}
                     onChange={(event) => {
                       const nextName = event.currentTarget.value;
                       setName(nextName);
                       setCustomSource(null);
+                      setRestoredNoticeKind(null);
                       persistCurrentCustomization({ name: nextName, customSource: null });
                     }}
                   />
@@ -652,10 +944,12 @@ export function WorkflowCreationWizard({
                     className="control-input"
                     rows={2}
                     value={description}
+                    disabled={saving || readOnlySession}
                     onChange={(event) => {
                       const nextDescription = event.currentTarget.value;
                       setDescription(nextDescription);
                       setCustomSource(null);
+                      setRestoredNoticeKind(null);
                       persistCurrentCustomization({
                         description: nextDescription,
                         customSource: null,
@@ -668,10 +962,12 @@ export function WorkflowCreationWizard({
                   <FilterableSelect
                     label="Politique IA"
                     value={policy}
+                    disabled={saving || readOnlySession}
                     onChange={(next) => {
                       if (next === "forbidden" || next === "allowed_bounded") {
                         setPolicy(next);
                         setCustomSource(null);
+                        setRestoredNoticeKind(null);
                         persistCurrentCustomization({ policy: next, customSource: null });
                       }
                     }}
@@ -700,6 +996,7 @@ export function WorkflowCreationWizard({
                     <FilterableSelect
                       label="Projet cible"
                       value={activeProjectId ?? ""}
+                      disabled={saving || readOnlySession}
                       onChange={(next) => {
                         setChosenProjectId(next || null);
                       }}
@@ -789,6 +1086,59 @@ export function WorkflowCreationWizard({
                     ))}
                   </ol>
                 </div>
+                {uncertainOutcome ? (
+                  <div
+                    className="space-warning-box space-stack"
+                    role="alert"
+                    data-testid="workflow-wizard-uncertain-outcome"
+                  >
+                    <strong>
+                      Résultat incertain : vérifiez avant de créer un nouveau brouillon
+                    </strong>
+                    <span>{uncertainOutcome.message}</span>
+                    <p className="space-muted">
+                      Référence du brouillon : <code>{uncertainOutcome.draftId}</code> · Commande :{" "}
+                      <code>{uncertainOutcome.commandId}</code>
+                    </p>
+                    {uncertainOutcome.checkMessage ? (
+                      <p role="status">{uncertainOutcome.checkMessage}</p>
+                    ) : null}
+                    <div className="space-actions">
+                      <Button
+                        className="control-button control-button-primary"
+                        data-testid="workflow-wizard-verify-uncertain"
+                        isPending={uncertainOutcome.checking}
+                        isDisabled={uncertainOutcome.checking}
+                        onPress={() => {
+                          void verifyUncertainOutcome();
+                        }}
+                      >
+                        Vérifier le brouillon existant
+                      </Button>
+                      {!uncertainOutcome.confirmedAbsent ? (
+                        <Button
+                          className="control-button"
+                          data-testid="workflow-wizard-unlock-uncertain"
+                          isDisabled={uncertainOutcome.checking}
+                          onPress={() => {
+                            setUncertainOutcome((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    confirmedAbsent: true,
+                                    checkMessage:
+                                      "Nouvelle création déverrouillée manuellement. Vérifiez vos brouillons en cas de doublon.",
+                                  }
+                                : null,
+                            );
+                          }}
+                        >
+                          Autoriser une nouvelle tentative
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
                 {saveError ? (
                   <div className="space-error-box space-stack" role="alert">
                     <span>{saveError}</span>
@@ -813,12 +1163,13 @@ export function WorkflowCreationWizard({
 
           <div className="ui-modal-footer">
             {savedNotice ? (
-              <Button className="control-button control-button-primary" onPress={onClose}>
+              <Button className="control-button control-button-primary" onPress={handleCloseWizard}>
                 Ouvrir le brouillon enregistré
               </Button>
             ) : step > 1 ? (
               <Button
                 className="control-button"
+                isDisabled={saving}
                 onPress={() => {
                   persistCurrentCustomization();
                   setStep(1);
@@ -828,7 +1179,7 @@ export function WorkflowCreationWizard({
                 <span>Retour</span>
               </Button>
             ) : (
-              <Button className="control-button" onPress={onClose}>
+              <Button className="control-button" onPress={handleCloseWizard}>
                 Annuler
               </Button>
             )}
@@ -836,6 +1187,7 @@ export function WorkflowCreationWizard({
               <Button
                 className="control-button control-button-primary"
                 data-testid="workflow-wizard-next"
+                isDisabled={saving}
                 onPress={() => {
                   setStep(2);
                 }}
@@ -848,7 +1200,11 @@ export function WorkflowCreationWizard({
                 className="control-button control-button-primary"
                 data-testid="workflow-wizard-save"
                 isPending={saving}
-                isDisabled={saving || readOnlySession}
+                isDisabled={
+                  saving ||
+                  readOnlySession ||
+                  (uncertainOutcome !== null && !uncertainOutcome.confirmedAbsent)
+                }
                 onPress={() => {
                   void saveDraft();
                 }}

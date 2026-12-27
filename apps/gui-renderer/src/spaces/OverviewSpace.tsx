@@ -183,8 +183,35 @@ export function OverviewSpace({
     };
   }, []);
 
-  const isLoaded = loadedExplicitly || autoLoad;
   const effectiveAttempt = attempt + refreshSignal;
+  const internalDaemonRead = useIpcRead(
+    transport,
+    "GetDaemonStatus",
+    daemonStatus ? null : GLOBAL_REQUEST,
+    decodeDaemonStatusSummary,
+    effectiveAttempt,
+  );
+  const effectiveDaemon = daemonStatus ?? internalDaemonRead;
+  const systemDetailsDaemon = useMemo<Reading<DaemonStatusSummary>>(() => {
+    if (effectiveDaemon.state !== "error") {
+      return effectiveDaemon;
+    }
+    const msg = effectiveDaemon.message ?? "";
+    const code = effectiveDaemon.code ?? "";
+    const isDecodeError = /mode du service absent|projection ipc illisible|illisible/i.test(msg);
+    const isAlreadyUnavailable = /unavailable|indisponible|503|down/i.test(`${code} ${msg}`);
+    const isLinkError =
+      /déconnecté|disconnected|network|fetch|offline|timeout|econnrefused|unreachable|connexion/i.test(
+        `${code} ${msg}`,
+      );
+    if (!isDecodeError && !isAlreadyUnavailable && !isLinkError) {
+      return { ...effectiveDaemon, code: "ServiceUnavailable" };
+    }
+    return effectiveDaemon;
+  }, [effectiveDaemon]);
+  // AUI-4818 : en état déconnecté, ne pas lancer les lectures de synthèse avant le retour de la connexion.
+  const daemonDisconnected = !autoLoad && effectiveDaemon.state === "error";
+  const isLoaded = !daemonDisconnected && (loadedExplicitly || autoLoad);
   const projectsDir = useProjectDirectory(transport, null, effectiveAttempt, isLoaded);
   const projectId = projectsDir.selectedProjectId;
   const global = isLoaded ? GLOBAL_REQUEST : null;
@@ -216,13 +243,6 @@ export function OverviewSpace({
         ? { project_id: projectId, payload: { limit: 50, after_profile_id: null } }
         : null,
     [isLoaded, projectId],
-  );
-  const internalDaemonRead = useIpcRead(
-    transport,
-    "GetDaemonStatus",
-    daemonStatus ? null : GLOBAL_REQUEST,
-    decodeDaemonStatusSummary,
-    effectiveAttempt,
   );
   // AUI-1071 : réutilise la lecture GetOverview fournie par le shell quand disponible.
   const internalOverviewRead = useIpcRead(
@@ -265,10 +285,12 @@ export function OverviewSpace({
   );
 
   const refresh = useCallback(() => {
-    setLoadedExplicitly(true);
+    if (!daemonDisconnected) {
+      setLoadedExplicitly(true);
+    }
     setAttempt((previous) => previous + 1);
     onRefresh?.();
-  }, [onRefresh]);
+  }, [daemonDisconnected, onRefresh]);
 
   const displayedOverview =
     overviewRead.state === "ready" ? overviewRead.data : (overviewRead.previousData ?? null);
@@ -507,11 +529,41 @@ export function OverviewSpace({
     internalFocusReq && (!focusRequest || internalFocusReq.nonce >= focusRequest.nonce)
       ? internalFocusReq
       : focusRequest;
-  const effectiveDaemon = daemonStatus ?? internalDaemonRead;
   const effectiveDaemonData =
     effectiveDaemon.state === "ready"
       ? effectiveDaemon.data
       : (effectiveDaemon.previousData ?? null);
+  // AUI-4696 : vérifier qu’un dépôt Git (ou la démo) est disponible avant d’annoncer « Diff Git ».
+  const hasGitRepo = Boolean(
+    demoAgents ||
+    projectsDir.selectedWorkspaceRepoId ||
+    (projectsDir.selectedProject?.repositories.length ?? 0) > 0,
+  );
+  // AUI-4817 : mettre en avant la configuration du modèle lorsqu’un modèle reste à préparer.
+  const needsModelConfigFirst = !hasVerifiedQualifiedModel && !enterpriseManaged;
+  // AUI-4816 : distinguer la destination Journal de la destination Terminal.
+  const openJournal = useCallback(() => {
+    syncUrlSearchParams({ activitySection: "journal" });
+    if (onOpenTarget) {
+      onOpenTarget({
+        kind: "event",
+        projectId,
+        nonce: Date.now(),
+      });
+    } else {
+      onNavigateSpace("activity");
+    }
+  }, [onNavigateSpace, onOpenTarget, projectId]);
+  const openTerminal = useCallback(() => {
+    syncUrlSearchParams({ activitySection: null });
+    onNavigateSpace("activity");
+  }, [onNavigateSpace]);
+  // AUI-4629 : expliciter le périmètre combiné des modèles dans la carte d’activité.
+  const modelsScopeLabel = projectId
+    ? projectsDir.selectedProject?.name
+      ? `Utilisateur et projet ${projectsDir.selectedProject.name}`
+      : "Utilisateur et projet courant"
+    : "Portée utilisateur";
   const profilesLoading =
     profilesRead.state === "loading" ||
     (projectId !== null && projectProfilesRead.state === "loading");
@@ -601,7 +653,11 @@ export function OverviewSpace({
           Vue d’ensemble
         </h2>
         <Button className="control-button" onPress={refresh}>
-          {isLoaded ? "Actualiser la vue" : "Charger la vue"}
+          {isLoaded
+            ? "Actualiser la vue"
+            : daemonDisconnected
+              ? "Reconnecter avant de charger"
+              : "Charger la vue"}
         </Button>
       </div>
       {showQuickstart ? (
@@ -631,7 +687,11 @@ export function OverviewSpace({
                     </Button>
                   ) : null}
                   <Button
-                    className="control-button"
+                    className={
+                      needsModelConfigFirst
+                        ? "control-button control-button-primary"
+                        : "control-button"
+                    }
                     onPress={() => {
                       if (onConfigureModel) {
                         onConfigureModel();
@@ -659,17 +719,53 @@ export function OverviewSpace({
                     : "Créez votre premier espace de travail."}
                 </p>
               </div>
-              <Button
-                className="control-button"
-                isDisabled={readOnlySession}
-                onPress={() => {
-                  if (!readOnlySession) {
-                    setInternalFocusReq({ target: "create_project", nonce: Date.now() });
+              {/* AUI-3188 : quand un projet actif existe déjà, orienter vers sa consultation et distinguer une nouvelle création. */}
+              {hasProjects ? (
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      if (onOpenTarget) {
+                        onOpenTarget({
+                          kind: "project",
+                          projectId,
+                          nonce: Date.now(),
+                        });
+                      } else {
+                        onNavigateSpace("workspaces");
+                      }
+                    }}
+                  >
+                    Consulter le projet actif
+                  </Button>
+                  {!readOnlySession ? (
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        setInternalFocusReq({ target: "create_project", nonce: Date.now() });
+                      }}
+                    >
+                      Créer un autre projet
+                    </Button>
+                  ) : null}
+                </div>
+              ) : (
+                <Button
+                  className={
+                    !needsModelConfigFirst
+                      ? "control-button control-button-primary"
+                      : "control-button"
                   }
-                }}
-              >
-                Créer un projet
-              </Button>
+                  isDisabled={readOnlySession}
+                  onPress={() => {
+                    if (!readOnlySession) {
+                      setInternalFocusReq({ target: "create_project", nonce: Date.now() });
+                    }
+                  }}
+                >
+                  Créer un projet
+                </Button>
+              )}
             </li>
             <li className="overview-quickstart-step" data-done={hasFirstActionDone}>
               <div>
@@ -683,7 +779,11 @@ export function OverviewSpace({
               </div>
               <div className="space-actions">
                 <Button
-                  className="control-button control-button-primary"
+                  className={
+                    !needsModelConfigFirst && hasProjects
+                      ? "control-button control-button-primary"
+                      : "control-button"
+                  }
                   onPress={() => {
                     onNavigateSpace("chat");
                   }}
@@ -699,18 +799,19 @@ export function OverviewSpace({
                 </Button>
                 <Button
                   className="control-button"
+                  data-diff-ready={hasGitRepo ? "true" : "false"}
+                  aria-label={
+                    hasGitRepo
+                      ? "Diff Git"
+                      : "Choisir un espace Git (aucun dépôt Git dans la sélection actuelle)"
+                  }
                   onPress={() => {
                     onNavigateSpace("workspaces");
                   }}
                 >
-                  Diff Git
+                  {hasGitRepo ? "Diff Git" : "Choisir un espace Git"}
                 </Button>
-                <Button
-                  className="control-button"
-                  onPress={() => {
-                    onNavigateSpace("activity");
-                  }}
-                >
+                <Button className="control-button" onPress={openTerminal}>
                   Terminal
                 </Button>
               </div>
@@ -737,18 +838,19 @@ export function OverviewSpace({
             </Button>
             <Button
               className="control-button"
+              data-diff-ready={hasGitRepo ? "true" : "false"}
+              aria-label={
+                hasGitRepo
+                  ? "Diff Git"
+                  : "Choisir un espace Git (aucun dépôt Git dans la sélection actuelle)"
+              }
               onPress={() => {
                 onNavigateSpace("workspaces");
               }}
             >
-              Diff Git
+              {hasGitRepo ? "Diff Git" : "Choisir un espace Git"}
             </Button>
-            <Button
-              className="control-button"
-              onPress={() => {
-                onNavigateSpace("activity");
-              }}
-            >
+            <Button className="control-button" onPress={openTerminal}>
               Terminal
             </Button>
           </div>
@@ -868,6 +970,8 @@ export function OverviewSpace({
                   qualifiedModels={qualifiedModelsCount}
                   totalModels={totalModelsCount}
                   modelsStatus={chartModelsStatus}
+                  scopeTitle="Activité · tous les projets"
+                  modelsScopeLabel={modelsScopeLabel}
                 />
                 <CapacityGaugeChart
                   activeSlots={activePoolSlots}
@@ -936,9 +1040,7 @@ export function OverviewSpace({
                 syncUrlSearchParams({ approval: approvalId });
               }
             }}
-            onOpenActivity={() => {
-              onNavigateSpace("activity");
-            }}
+            onOpenActivity={openJournal}
             onResumeDraft={(draft) => {
               if (draft.projectId) projectsDir.setSelectedProjectId(draft.projectId);
               resumeNonce.current += 1;
@@ -979,9 +1081,7 @@ export function OverviewSpace({
               },
             }
           : {})}
-        onOpenActivity={() => {
-          onNavigateSpace("activity");
-        }}
+        onOpenActivity={openJournal}
         {...(demoAgents ? { demoAgents } : {})}
       />
       <OverviewProjectControls
@@ -994,7 +1094,7 @@ export function OverviewSpace({
         onMutation={onMutation}
       />
       <OverviewSystemDetails
-        daemon={daemonStatus ?? internalDaemonRead}
+        daemon={systemDetailsDaemon}
         overview={displayedOverview}
         refresh={refresh}
       />

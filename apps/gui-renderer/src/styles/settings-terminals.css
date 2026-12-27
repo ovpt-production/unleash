@@ -108,7 +108,7 @@
 }
 
 .provider-settings .provider-settings-header h2 {
-  font-size: clamp(1.25rem, 2.15vw, 1.65rem);
+  font-size: clamp(1.2rem, 1.8vw, 1.45rem);
 }
 
 .provider-settings .provider-list {
@@ -262,16 +262,37 @@
   min-inline-size: 0;
 }
 
+.guard-policy-selectors {
+  align-items: end;
+}
+
+.guard-policy-selectors .smart-field-label,
+.guard-policy-selectors .space-field > span {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.guard-policy-selectors .smart-field-control,
+.guard-policy-selectors .space-field .control-input {
+  min-block-size: 40px;
+  background-color: var(--color-surface);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+}
+
 @media (max-width: 640px) {
   .settings-tablist {
-    flex-wrap: nowrap;
-    gap: 2px;
+    flex-wrap: wrap;
+    gap: var(--space-1);
   }
 
   .settings-tab {
-    flex: 0 0 auto;
-    padding: var(--space-2) 6px;
-    font-size: 0.78rem;
-    white-space: nowrap;
+    flex: 0 1 auto;
+    max-inline-size: 100%;
+    padding: var(--space-2) var(--space-3);
+    font-size: 0.8125rem;
+    white-space: normal;
+    text-align: left;
   }
 }

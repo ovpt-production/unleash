@@ -95,6 +95,7 @@ export type SpaceDefinition = {
   readonly id: SpaceId;
   readonly contractId: string;
   readonly label: string;
+  readonly navSubtitle?: string;
   readonly groupCountLabel: string;
   readonly description: string;
   readonly shortcut: string;
@@ -982,6 +983,7 @@ export const SPACE_DEFINITIONS: readonly SpaceDefinition[] = [
     id: "skills",
     contractId: "UI-SKILLS",
     label: "Atelier Compétences",
+    navSubtitle: "Compétences & rôles",
     groupCountLabel: "5 PAR",
     description:
       "Registre versionné Compétences, Rôles et Contrats : découverte, brouillon, validation, publication",

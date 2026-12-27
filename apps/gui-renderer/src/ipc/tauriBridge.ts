@@ -111,43 +111,96 @@ export function buildSafeFallbackMarkdownAst(markdown: string): MarkdownDocument
 
   const parseInlines = (text: string): MarkdownInlineNode[] => {
     const nodes: MarkdownInlineNode[] = [];
-    const linkPattern = /\[([^\]]+)\]\(([^)]+)\)/g;
-    let lastIndex = 0;
-    let match: RegExpExecArray | null = linkPattern.exec(text);
-    while (match !== null) {
-      if (match.index > lastIndex) {
-        nodes.push({ kind: "text", text: text.slice(lastIndex, match.index) });
+    let buffer = "";
+    let idx = 0;
+
+    const flushBuffer = (): void => {
+      if (buffer.length > 0) {
+        nodes.push({ kind: "text", text: buffer });
+        buffer = "";
       }
-      const label = match[1] ?? "";
-      const rawHref = match[2] ?? "";
-      const safeHref = sanitizeHttpUrl(rawHref);
-      if (safeHref === null) {
-        blockedUrls += 1;
-        nodes.push({ kind: "text", text: `${label} [URL bloquée]` });
-      } else {
-        nodes.push({
-          kind: "link",
-          href: safeHref,
-          title: null,
-          children: [{ kind: "text", text: label }],
-        });
+    };
+
+    while (idx < text.length) {
+      const ch = text[idx];
+      if (ch === "`") {
+        const end = text.indexOf("`", idx + 1);
+        if (end > idx + 1) {
+          flushBuffer();
+          nodes.push({ kind: "code", text: text.slice(idx + 1, end) });
+          idx = end + 1;
+          continue;
+        }
+      } else if (ch === "*" && text[idx + 1] === "*") {
+        const end = text.indexOf("**", idx + 2);
+        if (end > idx + 2) {
+          flushBuffer();
+          nodes.push({ kind: "strong", children: parseInlines(text.slice(idx + 2, end)) });
+          idx = end + 2;
+          continue;
+        }
+      } else if (ch === "*") {
+        const end = text.indexOf("*", idx + 1);
+        if (end > idx + 1) {
+          flushBuffer();
+          nodes.push({ kind: "emphasis", children: parseInlines(text.slice(idx + 1, end)) });
+          idx = end + 1;
+          continue;
+        }
+      } else if (ch === "[") {
+        const closeBracket = text.indexOf("]", idx + 1);
+        if (closeBracket > idx + 1 && text[closeBracket + 1] === "(") {
+          const closeParen = text.indexOf(")", closeBracket + 2);
+          if (closeParen > closeBracket + 2) {
+            flushBuffer();
+            const label = text.slice(idx + 1, closeBracket);
+            const rawHref = text.slice(closeBracket + 2, closeParen);
+            const safeHref = sanitizeHttpUrl(rawHref);
+            if (safeHref === null) {
+              blockedUrls += 1;
+              nodes.push({ kind: "text", text: `${label} [URL bloquée]` });
+            } else {
+              nodes.push({
+                kind: "link",
+                href: safeHref,
+                title: null,
+                children: parseInlines(label),
+              });
+            }
+            idx = closeParen + 1;
+            continue;
+          }
+        }
       }
-      lastIndex = match.index + match[0].length;
-      match = linkPattern.exec(text);
+      buffer += ch ?? "";
+      idx += 1;
     }
-    if (lastIndex < text.length) {
-      nodes.push({ kind: "text", text: text.slice(lastIndex) });
-    }
+
+    flushBuffer();
     return nodes.length > 0 ? nodes : [{ kind: "text", text: "" }];
   };
 
   let inCode = false;
   let codeLang: string | null = null;
   let codeLines: string[] = [];
+  let pendingListItems: MarkdownBlockNode[][] | null = null;
+
+  const flushList = (): void => {
+    if (pendingListItems !== null && pendingListItems.length > 0) {
+      blocks.push({
+        kind: "list",
+        ordered: false,
+        start: 1,
+        items: pendingListItems,
+      });
+      pendingListItems = null;
+    }
+  };
 
   for (const line of lines) {
     const trimmed = line.trim();
     if (trimmed.startsWith("```")) {
+      flushList();
       if (inCode) {
         blocks.push({ kind: "code_block", language: codeLang, code: codeLines.join("\n") });
         inCode = false;
@@ -165,9 +218,11 @@ export function buildSafeFallbackMarkdownAst(markdown: string): MarkdownDocument
       continue;
     }
     if (!trimmed) {
+      flushList();
       continue;
     }
     if (/^<\/?[a-zA-Z!]/.test(trimmed)) {
+      flushList();
       blockedRawHtml += 1;
       blocks.push({
         kind: "paragraph",
@@ -177,6 +232,7 @@ export function buildSafeFallbackMarkdownAst(markdown: string): MarkdownDocument
     }
     const headingMatch = /^(#{1,6})\s+(.*)$/.exec(trimmed);
     if (headingMatch) {
+      flushList();
       const level = Math.min(6, Math.max(1, (headingMatch[1] ?? "#").length));
       blocks.push({
         kind: "heading",
@@ -186,14 +242,11 @@ export function buildSafeFallbackMarkdownAst(markdown: string): MarkdownDocument
       continue;
     }
     if (trimmed.startsWith("- ")) {
-      blocks.push({
-        kind: "list",
-        ordered: false,
-        start: 1,
-        items: [[{ kind: "paragraph", children: parseInlines(trimmed.slice(2)) }]],
-      });
+      pendingListItems ??= [];
+      pendingListItems.push([{ kind: "paragraph", children: parseInlines(trimmed.slice(2)) }]);
       continue;
     }
+    flushList();
     if (trimmed.startsWith("> ")) {
       blocks.push({
         kind: "blockquote",
@@ -203,6 +256,7 @@ export function buildSafeFallbackMarkdownAst(markdown: string): MarkdownDocument
     }
     blocks.push({ kind: "paragraph", children: parseInlines(trimmed) });
   }
+  flushList();
 
   return {
     truncated: false,
@@ -233,6 +287,64 @@ function createServiceUnavailableError(): Error {
   });
 }
 
+function buildDemoQueryResult(operation: OperationName, request: GuiQueryInput): unknown {
+  switch (operation) {
+    case "ListProjects":
+      return [M0_PROJECT];
+    case "ListWorkspaces":
+      return { items: [], next_cursor: null };
+    case "ListConnectorAccounts":
+      return { accounts: [], next_cursor: null };
+    case "ListAssignments":
+      return { assignments: [], next_cursor: null };
+    case "BrowseResources":
+    case "SearchResources":
+      return { resources: [], next_cursor: null };
+    case "GetSecretReferenceStatus":
+      return { references: [], next_cursor: null };
+    case "ListWorktrees":
+      return { items: [], worktrees: [] };
+    case "ListProviderProfiles":
+      return { profiles: [], next_after_profile_id: null };
+    case "GetDaemonStatus":
+      return {
+        mode: "ready",
+        active_slots: 3,
+        configured_limit: 5,
+        hard_max_limit: 50,
+        control_reserve: 1,
+      };
+    case "GetHealth":
+      return { status: "healthy", mode: "ready", dead_letter_count: 0 };
+    case "ReadGuardHealth":
+      return { guard_mode: "broker_only", health_status: "healthy" };
+    case "InspectRecovery":
+      return { items: [], restore_requests: [], restore_imports: [], frozen_scopes: [] };
+    case "ListMissions":
+    case "ListGoals":
+    case "ListRuns":
+    case "ListWorkflows":
+    case "ListReports":
+    case "ListAlerts":
+    case "ListAgents":
+    case "ListProcesses":
+    case "ListConversations":
+    case "ListDecisions":
+    case "ListDependencies":
+    case "ListInvocations":
+    case "ListGuidedTemplates":
+    case "SearchSkills":
+    case "SearchRoles":
+    case "SearchAutomations":
+    case "SearchConversations":
+    case "SearchEvents":
+    case "SearchKnowledge":
+      return { items: [], next_cursor: null };
+    default:
+      return { operation, demo: true, fixture: true, payload: request.payload };
+  }
+}
+
 export function createTauriTransportAdapter(options?: { demoMode?: boolean }): TransportAdapter {
   const resolveDemoAllowed = (): boolean => options?.demoMode ?? isDemoQueryParamEnabled();
 
@@ -247,12 +359,7 @@ export function createTauriTransportAdapter(options?: { demoMode?: boolean }): T
         return {
           request_id: `demo-req-${operation}`,
           watermark: { stream_id: "00000000-0000-0000-0000-000000000001", sequence: 100000 },
-          result:
-            operation === "ListProjects"
-              ? [M0_PROJECT]
-              : operation === "ListWorkspaces"
-                ? { items: [], next_cursor: null }
-                : { operation, demo: true, fixture: true, payload: request.payload },
+          result: buildDemoQueryResult(operation, request),
         };
       }
       return tauri.invoke<QueryResponse>(operationToTauriCommand(operation), { input: request });

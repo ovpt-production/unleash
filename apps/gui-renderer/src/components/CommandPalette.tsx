@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button, Dialog, Modal, ModalOverlay } from "react-aria-components";
 import {
   ArrowRight,
@@ -16,7 +16,6 @@ import type { ThemeMode } from "../ipc/types";
 import { getSpaceDefinition, PARITY_GROUPS } from "../spaces/registry";
 import { ShellIcon } from "./ShellIcon";
 import { type Destination, destinations, destinationLabel } from "./ShellNavigation";
-import { TechnicalDetails } from "./ui/TechnicalDetails";
 
 function normalizeSearchText(value: string): string {
   return value
@@ -25,6 +24,23 @@ function normalizeSearchText(value: string): string {
     .trim()
     .toLowerCase();
 }
+
+/** AUI-3452 / AUI-4856 : synonymes d'espaces couvrant les modes standard et entreprise. */
+const DESTINATION_SEARCH_KEYWORDS: ReadonlyMap<Destination, readonly string[]> = new Map([
+  ["chat", ["chat", "poser une question", "assistant", "conversation"]],
+  ["overview", ["vue d'ensemble", "accueil", "overview", "tableau de bord"]],
+  ["workflows", ["workflows", "procedures", "executions", "runs", "brouillons"]],
+  ["automations", ["automatisations", "automations", "planification"]],
+  ["conversations", ["missions", "echanges", "conversations", "objectifs"]],
+  ["agents", ["agents", "hierarchie", "equipe"]],
+  ["knowledge", ["connaissances", "knowledge", "documents", "index"]],
+  ["activity", ["activite", "terminaux", "processus", "sauvegardes", "journal"]],
+  ["reports", ["rapports", "reports", "diff"]],
+  ["skills", ["competences", "roles", "rôles", "atelier", "studio", "skills", "contrats"]],
+  ["connectors", ["connecteurs", "connectors", "comptes", "integrations"]],
+  ["workspaces", ["espaces de travail", "dossier", "workspaces", "git", "worktrees"]],
+  ["settings", ["parametres", "reglages", "modeles", "securite", "garde", "settings"]],
+]);
 
 export function CommandPalette({
   theme,
@@ -46,7 +62,7 @@ export function CommandPalette({
   readOnly?: boolean;
   allowAddProvider?: boolean;
   selectSpace: (id: Destination) => void;
-  closePalette: () => void;
+  closePalette: (reason?: "cancel" | "navigate") => void;
   onCreate: () => void;
   onSwitchModel?: () => void;
   onAddProvider?: () => void;
@@ -59,12 +75,15 @@ export function CommandPalette({
 }) {
   const runtime = useRuntimeContext();
   const listboxId = useId();
-  const focusSearch = useCallback((input: HTMLInputElement | null) => {
-    input?.focus();
-  }, []);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [searchFocused, setSearchFocused] = useState(true);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [showAllGroups, setShowAllGroups] = useState(false);
+
+  useEffect(() => {
+    searchInputRef.current?.focus();
+  }, []);
 
   const isEnterpriseLocked =
     runtime.remoteSession?.enterprise_policy_locked === true ||
@@ -99,12 +118,19 @@ export function CommandPalette({
     const query = normalizeSearchText(paletteQuery);
     return destinations.filter((id) => {
       if (!query) return true;
+      const keywords = DESTINATION_SEARCH_KEYWORDS.get(id) ?? [];
+      if (
+        normalizeSearchText(destinationLabel(id)).includes(query) ||
+        normalizeSearchText(id).includes(query) ||
+        keywords.some((kw) => normalizeSearchText(kw).includes(query))
+      ) {
+        return true;
+      }
       if (id === "chat" || id === "automations" || id === "connectors") {
-        return normalizeSearchText(destinationLabel(id)).includes(query);
+        return false;
       }
       const space = getSpaceDefinition(id);
       return (
-        normalizeSearchText(destinationLabel(id)).includes(query) ||
         normalizeSearchText(space.description).includes(query) ||
         space.parityGroupIds.some((pid) => normalizeSearchText(pid).includes(query))
       );
@@ -132,7 +158,7 @@ export function CommandPalette({
           } else {
             selectSpace("chat");
           }
-          closePalette();
+          closePalette("navigate");
         },
       });
       items.push({
@@ -144,7 +170,7 @@ export function CommandPalette({
         run: () => {
           selectSpace("overview");
           onCreate();
-          closePalette();
+          closePalette("navigate");
         },
       });
     }
@@ -155,7 +181,7 @@ export function CommandPalette({
         icon: "plus",
         run: () => {
           onAddProvider();
-          closePalette();
+          closePalette("navigate");
         },
       });
     } else if (
@@ -174,7 +200,7 @@ export function CommandPalette({
           } else {
             runtime.openProviderSettings?.();
           }
-          closePalette();
+          closePalette("navigate");
         },
       });
     }
@@ -185,7 +211,7 @@ export function CommandPalette({
         icon: "sparkles",
         run: () => {
           onCreateWorkflow();
-          closePalette();
+          closePalette("navigate");
         },
       });
     }
@@ -198,7 +224,7 @@ export function CommandPalette({
         icon: "diff",
         run: () => {
           onOpenDiff();
-          closePalette();
+          closePalette("navigate");
         },
       });
     }
@@ -211,7 +237,7 @@ export function CommandPalette({
         icon: "terminal",
         run: () => {
           onOpenTerminals();
-          closePalette();
+          closePalette("navigate");
         },
       });
     }
@@ -222,7 +248,7 @@ export function CommandPalette({
         icon: "diff",
         run: () => {
           onOpenDiffTerminal();
-          closePalette();
+          closePalette("navigate");
         },
       });
     }
@@ -233,7 +259,7 @@ export function CommandPalette({
         icon: "shield",
         run: () => {
           onOpenSecurityGuard();
-          closePalette();
+          closePalette("navigate");
         },
       });
     }
@@ -291,7 +317,7 @@ export function CommandPalette({
 
   function openGroup(group: (typeof filteredPaletteGroups)[number]) {
     selectSpace(group.spaceId);
-    closePalette();
+    closePalette("navigate");
   }
 
   return (
@@ -301,7 +327,7 @@ export function CommandPalette({
       isOpen
       onOpenChange={(open) => {
         if (!open) {
-          closePalette();
+          closePalette("cancel");
         }
       }}
       isDismissable
@@ -325,16 +351,22 @@ export function CommandPalette({
               </label>
               <input
                 id="palette-search-input"
-                ref={focusSearch}
+                ref={searchInputRef}
                 type="search"
                 role="combobox"
                 aria-expanded={resultCount > 0}
                 aria-controls={listboxId}
                 aria-autocomplete="list"
-                aria-activedescendant={activeOptionId}
+                aria-activedescendant={searchFocused ? activeOptionId : undefined}
                 className="ui-palette-input"
-                placeholder="Aller à un espace ou lancer une action…"
+                placeholder="Page ou action…"
                 value={paletteQuery}
+                onFocus={() => {
+                  setSearchFocused(true);
+                }}
+                onBlur={() => {
+                  setSearchFocused(false);
+                }}
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing) return;
                   if (resultCount === 0) return;
@@ -352,7 +384,7 @@ export function CommandPalette({
                       quickAction.run();
                     } else if (destination) {
                       selectSpace(destination);
-                      closePalette();
+                      closePalette("navigate");
                     } else if (group) {
                       openGroup(group);
                     }
@@ -364,7 +396,12 @@ export function CommandPalette({
                   setShowAllGroups(false);
                 }}
               />
-              <Button className="ui-palette-esc" onPress={closePalette}>
+              <Button
+                className="ui-palette-esc"
+                onPress={() => {
+                  closePalette("cancel");
+                }}
+              >
                 <span>Fermer</span>
                 <kbd>Échap</kbd>
               </Button>
@@ -384,22 +421,29 @@ export function CommandPalette({
                     {visibleQuickActions.map((action, idx) => {
                       const optId = `${listboxId}-action-${action.id}`;
                       const isActive = idx === clampedIndex;
+                      const isVisuallyActive = searchFocused && isActive;
                       return (
                         <div
                           key={action.id}
                           id={optId}
                           role="option"
+                          tabIndex={-1}
                           aria-selected={isActive}
                           aria-label={action.label}
+                          onMouseEnter={() => {
+                            setSelectedIndex(idx);
+                          }}
                         >
-                          <Button
+                          <button
+                            type="button"
+                            tabIndex={-1}
                             className={
-                              isActive
+                              isVisuallyActive
                                 ? "control-button ui-palette-dest ui-palette-dest-active"
                                 : "control-button ui-palette-dest"
                             }
                             {...(action.testId ? { "data-testid": action.testId } : {})}
-                            onPress={action.run}
+                            onClick={action.run}
                           >
                             {action.icon === "cpu" ? (
                               <Cpu size={15} strokeWidth={1.85} aria-hidden="true" />
@@ -415,7 +459,7 @@ export function CommandPalette({
                               <ShieldCheck size={15} strokeWidth={1.85} aria-hidden="true" />
                             )}
                             <span>{action.label}</span>
-                          </Button>
+                          </button>
                         </div>
                       );
                     })}
@@ -430,30 +474,38 @@ export function CommandPalette({
                 <div className="space-shortcuts">
                   {visibleDestinations.map((id, idx) => {
                     const optId = `${listboxId}-dest-${id}`;
-                    const isActive = idx + destStart === clampedIndex;
+                    const optionIndex = idx + destStart;
+                    const isActive = optionIndex === clampedIndex;
+                    const isVisuallyActive = searchFocused && isActive;
                     const label = destinationLabel(id);
                     return (
                       <div
                         key={id}
                         id={optId}
                         role="option"
+                        tabIndex={-1}
                         aria-selected={isActive}
                         aria-label={label}
+                        onMouseEnter={() => {
+                          setSelectedIndex(optionIndex);
+                        }}
                       >
-                        <Button
+                        <button
+                          type="button"
+                          tabIndex={-1}
                           className={
-                            isActive
+                            isVisuallyActive
                               ? "control-button ui-palette-dest ui-palette-dest-active"
                               : "control-button ui-palette-dest"
                           }
-                          onPress={() => {
+                          onClick={() => {
                             selectSpace(id);
-                            closePalette();
+                            closePalette("navigate");
                           }}
                         >
                           <ShellIcon name={id} />
                           <span>{label}</span>
-                        </Button>
+                        </button>
                       </div>
                     );
                   })}
@@ -474,86 +526,110 @@ export function CommandPalette({
                   </p>
                 )}
                 {filteredPaletteGroups.length > 0 ? (
-                  <>
-                    <ul className="space-list">
-                      {filteredPaletteGroups.map((group, index) => {
-                        const optId = `${listboxId}-group-${group.id}`;
-                        const isActive = index + groupStart === clampedIndex;
-                        return (
-                          <li
-                            key={group.id}
-                            id={optId}
-                            role="option"
-                            aria-selected={isActive}
-                            aria-label={group.title}
-                            className="space-list-row ui-palette-command-row"
-                          >
-                            <div className="ui-palette-command-info">
-                              <strong>{group.title}</strong>
-                              <TechnicalDetails
-                                title="Détails techniques"
-                                entries={[
-                                  { label: "Groupe", value: group.id, copyable: true },
-                                  {
-                                    label: "Opérations",
-                                    value: group.operations.map((op) => op.operation).join(", "),
-                                  },
-                                ]}
-                              />
-                            </div>
-                            <Button
-                              className={
-                                isActive
-                                  ? "control-button ui-palette-dest-active"
-                                  : "control-button"
-                              }
-                              onPress={() => {
-                                openGroup(group);
-                              }}
-                            >
-                              <span>Aller à {getSpaceDefinition(group.spaceId).label}</span>
-                              <ArrowRight size={14} strokeWidth={1.85} aria-hidden="true" />
-                            </Button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                    {hiddenGroupsCount > 0 ? (
-                      <div
-                        className="space-actions space-mt-2"
-                        role="status"
-                        data-testid="command-palette-truncated-notice"
-                      >
-                        <span className="space-muted">
-                          {String(hiddenGroupsCount)} autres groupes correspondent à cette recherche
-                          — affinez le filtre ou développez la liste.
-                        </span>
-                        <Button
-                          className="control-button"
-                          data-testid="command-palette-show-all-groups"
-                          onPress={() => {
-                            setShowAllGroups(true);
+                  <ul className="space-list">
+                    {filteredPaletteGroups.map((group, index) => {
+                      const optId = `${listboxId}-group-${group.id}`;
+                      const optionIndex = index + groupStart;
+                      const isActive = optionIndex === clampedIndex;
+                      const isVisuallyActive = searchFocused && isActive;
+                      return (
+                        <li
+                          key={group.id}
+                          id={optId}
+                          role="option"
+                          aria-selected={isActive}
+                          aria-label={group.title}
+                          className="space-list-row ui-palette-command-row"
+                          onMouseEnter={() => {
+                            setSelectedIndex(optionIndex);
                           }}
                         >
-                          Afficher les {String(hiddenGroupsCount)} autres résultats
-                        </Button>
-                      </div>
-                    ) : null}
-                  </>
+                          <div className="ui-palette-command-info">
+                            <strong>{group.title}</strong>
+                            <span className="space-muted mono ui-palette-command-meta">
+                              {group.id} · {group.operations.map((op) => op.operation).join(", ")}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            className={
+                              isVisuallyActive
+                                ? "control-button ui-palette-dest-active"
+                                : "control-button"
+                            }
+                            onClick={() => {
+                              openGroup(group);
+                            }}
+                          >
+                            <span>Aller à {getSpaceDefinition(group.spaceId).label}</span>
+                            <ArrowRight size={14} strokeWidth={1.85} aria-hidden="true" />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 ) : null}
               </div>
             </div>
 
-            <footer className="ui-palette-footer" aria-hidden="true">
-              <span>
-                <kbd>↑</kbd> <kbd>↓</kbd> naviguer
-              </span>
-              <span>
-                <kbd>↵</kbd> ouvrir
-              </span>
-              <span>
-                <kbd>Échap</kbd> fermer
-              </span>
+            {hiddenGroupsCount > 0 ? (
+              <div
+                className="space-actions ui-palette-truncated-bar"
+                role="status"
+                data-testid="command-palette-truncated-notice"
+              >
+                <span className="space-muted">
+                  {String(hiddenGroupsCount)} autres groupes correspondent à cette recherche —
+                  affinez le filtre ou développez la liste.
+                </span>
+                <Button
+                  className="control-button"
+                  data-testid="command-palette-show-all-groups"
+                  onPress={() => {
+                    const firstRevealedIndex = groupStart + filteredPaletteGroups.length;
+                    setShowAllGroups(true);
+                    setSelectedIndex(firstRevealedIndex);
+                    setSearchFocused(true);
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  Afficher les {String(hiddenGroupsCount)} autres résultats
+                </Button>
+              </div>
+            ) : null}
+
+            <footer
+              className="ui-palette-footer"
+              aria-hidden="true"
+              data-testid="command-palette-footer"
+              data-focus-context={searchFocused ? "search" : "controls"}
+            >
+              {searchFocused ? (
+                <>
+                  <span>
+                    <kbd>↑</kbd> <kbd>↓</kbd> naviguer
+                  </span>
+                  <span>
+                    <kbd>↵</kbd> ouvrir
+                  </span>
+                  <span>
+                    <kbd>Échap</kbd> fermer
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>
+                    <kbd>Maj</kbd>+<kbd>Tab</kbd> revenir à la recherche
+                  </span>
+                  <span>
+                    <kbd>↵</kbd> activer le bouton ciblé
+                  </span>
+                  <span>
+                    <kbd>Échap</kbd> fermer
+                  </span>
+                </>
+              )}
             </footer>
           </div>
         </Dialog>

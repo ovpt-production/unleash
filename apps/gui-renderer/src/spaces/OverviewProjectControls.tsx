@@ -159,7 +159,8 @@ export function OverviewProjectControls({
   });
   // AUI-0804 : conserve les brouillons locaux par objectif lors d’un changement de sélection.
   const goalDraftsRef = useRef<Map<string, GoalDraftEntry>>(new Map());
-  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [reasons, setReasons] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [directGoalRetry, setDirectGoalRetry] = useState(0);
   const [conflictTarget, setConflictTarget] = useState<"project" | "goal" | null>(null);
   const [remoteProjectNotice, setRemoteProjectNotice] = useState<string | null>(null);
   const [remoteGoalNotice, setRemoteGoalNotice] = useState<string | null>(null);
@@ -273,7 +274,7 @@ export function OverviewProjectControls({
     "GetGoal",
     directGoalReq,
     decodeSingleGoal,
-    effectiveAttempt,
+    effectiveAttempt + directGoalRetry,
   );
   const directMatchedGoal =
     needsDirectGoalLookup &&
@@ -300,8 +301,23 @@ export function OverviewProjectControls({
         : (goals[0] ?? null),
     [goals, hasExplicitGoalTarget, selectedGoalId],
   );
+  // AUI-4486 : distinguer erreur transitoire de lecture directe, absence confirmée et autre projet.
+  const directGoalError = needsDirectGoalLookup && directGoalRead.state === "error";
+  const directGoalErrorLooksMissing =
+    directGoalRead.state === "error" &&
+    (directGoalRead.code === "NotFound" ||
+      /not.?found|absent|introuvable/i.test(directGoalRead.message ?? ""));
+  const directGoalReadFailed = directGoalError && !directGoalErrorLooksMissing;
+  const directGoalWrongProject =
+    needsDirectGoalLookup &&
+    directGoalRead.state === "ready" &&
+    directGoalRead.data !== null &&
+    !directMatchedGoal;
   const missingRequestedGoal =
-    needsDirectGoalLookup && directGoalRead.state !== "loading" && selectedGoal === null;
+    needsDirectGoalLookup &&
+    selectedGoal === null &&
+    ((directGoalRead.state === "ready" && directGoalRead.data === null) ||
+      directGoalErrorLooksMissing);
 
   useEffect(() => {
     if (requestedKind !== "goal" && requestedKind !== "project") return;
@@ -312,7 +328,7 @@ export function OverviewProjectControls({
   }, [requestedKind, target?.nonce, target?.id, target?.filter]);
 
   const editGoalReason = selectedGoal
-    ? (reasons[selectedGoal.goalId] ?? "Révision depuis Vue d'ensemble")
+    ? (reasons.get(selectedGoal.goalId) ?? "Révision depuis Vue d'ensemble")
     : "";
 
   const cmd = useSpaceCommand(
@@ -422,12 +438,31 @@ export function OverviewProjectControls({
     }
   }, [dirtyGoalFields, editGoalDefRef, editGoalPolicy]);
 
+  const hasDirtyProject = Boolean(
+    dirtyProjectFields.name || dirtyProjectFields.description || dirtyProjectFields.weight,
+  );
+  const hasDirtyGoal = Boolean(dirtyGoalFields.definitionRef || dirtyGoalFields.completionPolicy);
+
+  // AUI-4485 : conserver les saisies en cours au repli/réouverture du même projet ou objectif.
   const openInlineRevise = useCallback(() => {
-    syncProjectFormFields(selectedProject);
-    syncGoalFormFields(selectedGoal);
+    const sameProject = syncedProjectRef.current?.id === (selectedProject?.id ?? null);
+    if (!sameProject || !hasDirtyProject) {
+      syncProjectFormFields(selectedProject);
+    }
+    const sameGoal = syncedGoalRef.current?.goalId === (selectedGoal?.goalId ?? null);
+    if (!sameGoal || !hasDirtyGoal) {
+      syncGoalFormFields(selectedGoal);
+    }
     setConflictTarget(null);
     setShowInlineRevise(true);
-  }, [selectedGoal, selectedProject, syncGoalFormFields, syncProjectFormFields]);
+  }, [
+    hasDirtyGoal,
+    hasDirtyProject,
+    selectedGoal,
+    selectedProject,
+    syncGoalFormFields,
+    syncProjectFormFields,
+  ]);
 
   const loadMoreGoals = useCallback(async () => {
     if (!goalsNextCursor || !isLoaded || (!allProjectsGoals && !projectsDir.selectedProjectId)) {
@@ -911,6 +946,10 @@ export function OverviewProjectControls({
                   </span>
                 ) : needsDirectGoalLookup && directGoalRead.state === "loading" ? (
                   <span role="status">Recherche de l’objectif demandé…</span>
+                ) : directGoalReadFailed ? (
+                  <span>Vérification de l’objectif demandé en échec</span>
+                ) : directGoalWrongProject ? (
+                  <span>Objectif demandé rattaché à un autre projet</span>
                 ) : missingRequestedGoal ? (
                   <span>Objectif demandé introuvable</span>
                 ) : selectedGoal ? (
@@ -920,12 +959,13 @@ export function OverviewProjectControls({
                 )}
               </div>
             </div>
-            {/* AUI-0800 : permet toujours la fermeture en lecture seule ; libellé d’aperçu pour le lecteur. */}
+            {/* AUI-0800 / AUI-3845 / AUI-4695 : nommer l’objectif de façon constante et réserver sa mention à la présence d’un objectif modifiable. */}
             <Button
               className="control-button"
               aria-expanded={showInlineRevise}
               onPress={() => {
                 if (showInlineRevise) {
+                  saveCurrentGoalDraftIfDirty();
                   setShowInlineRevise(false);
                 } else {
                   openInlineRevise();
@@ -935,18 +975,57 @@ export function OverviewProjectControls({
               {readOnlySession
                 ? showInlineRevise
                   ? "Fermer l’aperçu"
-                  : "Consulter le mandat"
+                  : selectedGoal
+                    ? "Consulter le projet et l’objectif"
+                    : "Consulter le projet"
                 : showInlineRevise
                   ? "Fermer la modification"
-                  : "Modifier le nom ou le mandat"}
+                  : selectedGoal
+                    ? "Modifier le projet ou l’objectif"
+                    : "Modifier le projet"}
             </Button>
           </div>
 
-          {missingRequestedGoal ? (
-            <div className="space-error-box space-mt-2" role="alert">
+          {directGoalReadFailed ? (
+            <div
+              className="space-error-box space-mt-2"
+              role="alert"
+              data-testid="direct-goal-read-error"
+            >
               <span>
-                L’objectif demandé (<code className="mono">{selectedGoalId}</code>) est introuvable
-                dans ce projet.
+                Impossible de relire l’objectif demandé (
+                <code className="mono">{selectedGoalId}</code>) : la vérification a échoué.
+              </span>
+              <div className="space-actions">
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    setDirectGoalRetry((n) => n + 1);
+                  }}
+                >
+                  Réessayer la lecture
+                </Button>
+                {goals.length > 0 ? (
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setSelectedGoalId(null);
+                    }}
+                  >
+                    Sélectionner un objectif disponible
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : directGoalWrongProject ? (
+            <div
+              className="space-warning-box space-mt-2"
+              role="alert"
+              data-testid="direct-goal-wrong-project"
+            >
+              <span>
+                L’objectif demandé (<code className="mono">{selectedGoalId}</code>) appartient à un
+                autre projet.
               </span>
               {goals.length > 0 ? (
                 <Button
@@ -958,6 +1037,33 @@ export function OverviewProjectControls({
                   Sélectionner un objectif disponible
                 </Button>
               ) : null}
+            </div>
+          ) : missingRequestedGoal ? (
+            <div className="space-error-box space-mt-2" role="alert">
+              <span>
+                L’objectif demandé (<code className="mono">{selectedGoalId}</code>) est introuvable
+                dans ce projet.
+              </span>
+              <div className="space-actions">
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    setDirectGoalRetry((n) => n + 1);
+                  }}
+                >
+                  Réessayer la lecture
+                </Button>
+                {goals.length > 0 ? (
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setSelectedGoalId(null);
+                    }}
+                  >
+                    Sélectionner un objectif disponible
+                  </Button>
+                ) : null}
+              </div>
             </div>
           ) : null}
 
@@ -990,7 +1096,7 @@ export function OverviewProjectControls({
                       <dd>{formatEnumLabel(selectedGoal.completionPolicy)}</dd>
                     </div>
                     <div>
-                      <dt>Référence du mandat</dt>
+                      <dt>Référence technique de l’objectif</dt>
                       <dd className="mono">{selectedGoal.definitionRef || "—"}</dd>
                     </div>
                   </>
@@ -1090,6 +1196,18 @@ export function OverviewProjectControls({
                 >
                   Enregistrer projet
                 </Button>
+                {hasDirtyProject || hasDirtyGoal ? (
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      syncProjectFormFields(selectedProject);
+                      syncGoalFormFields(selectedGoal, { discardDraft: true });
+                      setConflictTarget(null);
+                    }}
+                  >
+                    Abandonner les modifications
+                  </Button>
+                ) : null}
                 {conflictTarget === "project" ? (
                   <>
                     <Button
@@ -1150,9 +1268,9 @@ export function OverviewProjectControls({
                     }}
                   />
                   <details className="ovpt-disclosure space-muted">
-                    <summary>Référence technique du mandat</summary>
+                    <summary>Référence technique de l’objectif</summary>
                     <label className="space-field">
-                      <span>Référence définition / mandat</span>
+                      <span>Référence de définition de l’objectif</span>
                       <input
                         className="control-input mono"
                         value={editGoalDefRef}
@@ -1189,7 +1307,11 @@ export function OverviewProjectControls({
                       value={editGoalReason}
                       onChange={(e) => {
                         const value = e.currentTarget.value;
-                        setReasons((prev) => ({ ...prev, [selectedGoal.goalId]: value }));
+                        setReasons((prev) => {
+                          const next = new Map(prev);
+                          next.set(selectedGoal.goalId, value);
+                          return next;
+                        });
                       }}
                     />
                   </label>
@@ -1198,7 +1320,8 @@ export function OverviewProjectControls({
 
               {goalDefRefClearedError ? (
                 <p className="space-error-box space-mt-2" role="alert">
-                  La référence du mandat ne peut pas être vide : conservez ou remplacez sa valeur.
+                  La référence de l’objectif ne peut pas être vide : conservez ou remplacez sa
+                  valeur.
                 </p>
               ) : null}
 

@@ -57,10 +57,225 @@ const eventLabel = new Map([
   ["ProviderProfileConfigured", "Profil de modèle configuré"],
   ["ProjectCreated", "Projet créé"],
   ["ProjectRevised", "Projet mis à jour"],
+  ["InvocationAdmitted", "Invocation acceptée"],
+  ["ActionProposed", "Action proposée"],
+  ["ActionAuthorized", "Action autorisée"],
+  ["ActionDispatched", "Action exécutée"],
+  ["ObservationRecorded", "Observation enregistrée"],
+  ["CheckpointReached", "Point de contrôle atteint"],
+  ["CheckpointCreated", "Point de contrôle créé"],
+  ["IntegrationBlocked", "Intégration bloquée"],
+  ["DocumentStaleDetected", "Document obsolète détecté"],
+  ["OutcomeUnknown", "Issue inconnue"],
+  ["ApprovalRequested", "Approbation demandée"],
+  ["ApprovalResolved", "Approbation tranchée"],
 ]);
+
+const DEMO_EVENT_TYPES = [
+  "InvocationAdmitted",
+  "ActionDispatched",
+  "ObservationRecorded",
+  "CheckpointReached",
+  "IntegrationBlocked",
+  "DocumentStaleDetected",
+] as const;
 
 const relativeTime = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
 const eventDate = new Intl.DateTimeFormat("fr", { dateStyle: "medium", timeStyle: "short" });
+const preciseEventTime = new Intl.DateTimeFormat("fr", {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+function normalizeSearchText(raw: string): string {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function severityLabel(severity: TimelineEventItem["severity"]): string {
+  if (severity === "danger") return "Critique";
+  if (severity === "attention") return "Attention";
+  return "Info";
+}
+
+function severityAccessibleLabel(severity: TimelineEventItem["severity"]): string {
+  if (severity === "danger") return "Critique";
+  if (severity === "attention") return "Attention";
+  return "Information";
+}
+
+function severitySymbol(severity: TimelineEventItem["severity"]): string {
+  if (severity === "danger") return "!";
+  if (severity === "attention") return "▲";
+  return "·";
+}
+
+function formatPreciseEventTime(iso: string): string | null {
+  const timestamp = Date.parse(iso);
+  return Number.isFinite(timestamp) ? preciseEventTime.format(timestamp) : null;
+}
+
+function demoSummaryForIndex(index: number, eventType: string): string {
+  return `#${String(index + 1)} ${eventType} — lot-${String((index % 12) + 1)} (agent worker-${String((index % 977) + 1).padStart(4, "0")})`;
+}
+
+function computeDemoFilteredPage(
+  query: string,
+  sourceCount: number,
+  pageSize: number,
+  requestedOffset: number,
+): {
+  readonly totalEvents: number;
+  readonly pageOffset: number;
+  readonly lastOffset: number;
+  readonly page: ReturnType<typeof buildEventPage>;
+} {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    const lastOffset = Math.max(0, Math.floor((sourceCount - 1) / pageSize) * pageSize);
+    const pageOffset = Math.min(lastOffset, Math.floor(requestedOffset / pageSize) * pageSize);
+    return {
+      totalEvents: sourceCount,
+      pageOffset,
+      lastOffset,
+      page: buildEventPage(pageOffset, pageSize, "", sourceCount),
+    };
+  }
+  const needle = trimmed.toLowerCase();
+  const normalizedNeedle = normalizeSearchText(trimmed);
+  const typeMatch = DEMO_EVENT_TYPES.map((eventType) => {
+    const rawLower = eventType.toLowerCase();
+    const frLabel = eventLabel.get(eventType) ?? eventType;
+    const frLower = frLabel.toLowerCase();
+    return (
+      rawLower.includes(needle) ||
+      frLower.includes(needle) ||
+      normalizeSearchText(frLower).includes(normalizedNeedle)
+    );
+  });
+  const tokens = normalizedNeedle.split(/\s+/).filter(Boolean);
+  const canOnlyMatchType =
+    /^[a-zà-öø-ÿœæ'\s]+$/i.test(trimmed) &&
+    tokens.length > 0 &&
+    !tokens.some(
+      (token) => "lot".includes(token) || "agent".includes(token) || "worker".includes(token),
+    );
+
+  // Fast path identical to demoEventWindows when raw summary matches and no French label matched
+  const matchedByFrenchLabel = typeMatch.some(
+    (matched, idx) => matched && !(DEMO_EVENT_TYPES[idx] ?? "").toLowerCase().includes(needle),
+  );
+  if (!matchedByFrenchLabel) {
+    const windows = demoEventWindows(trimmed, sourceCount, pageSize);
+    const totalEvents = windows?.total ?? sourceCount;
+    const lastOffset = Math.max(0, Math.floor((totalEvents - 1) / pageSize) * pageSize);
+    const pageOffset = Math.min(lastOffset, Math.floor(requestedOffset / pageSize) * pageSize);
+    const start = windows ? (windows.starts[pageOffset / pageSize] ?? sourceCount) : pageOffset;
+    return {
+      totalEvents,
+      pageOffset,
+      lastOffset,
+      page: buildEventPage(start, pageSize, trimmed, sourceCount),
+    };
+  }
+
+  const typeCount = DEMO_EVENT_TYPES.length;
+  const starts: number[] = [];
+  let total = 0;
+  for (let index = 0; index < sourceCount; index++) {
+    const typeIdx = index % typeCount;
+    let matched = typeMatch[typeIdx] ?? false;
+    if (!matched && !canOnlyMatchType) {
+      const eventType = DEMO_EVENT_TYPES[typeIdx] ?? "InvocationAdmitted";
+      const frLabel = eventLabel.get(eventType) ?? eventType;
+      const combined = `${demoSummaryForIndex(index, eventType)} ${frLabel}`;
+      matched =
+        combined.toLowerCase().includes(needle) ||
+        normalizeSearchText(combined).includes(normalizedNeedle);
+    }
+    if (!matched) continue;
+    if (total % pageSize === 0) starts.push(index);
+    total++;
+  }
+
+  const lastOffset = Math.max(0, Math.floor((total - 1) / pageSize) * pageSize);
+  const pageOffset = Math.min(lastOffset, Math.floor(requestedOffset / pageSize) * pageSize);
+  const start = starts[pageOffset / pageSize] ?? sourceCount;
+  const items: TimelineEventItem[] = [];
+  let index = start;
+  while (items.length < pageSize && index < sourceCount) {
+    const typeIdx = index % typeCount;
+    let matched = typeMatch[typeIdx] ?? false;
+    if (!matched && !canOnlyMatchType) {
+      const eventType = DEMO_EVENT_TYPES[typeIdx] ?? "InvocationAdmitted";
+      const frLabel = eventLabel.get(eventType) ?? eventType;
+      const combined = `${demoSummaryForIndex(index, eventType)} ${frLabel}`;
+      matched =
+        combined.toLowerCase().includes(needle) ||
+        normalizeSearchText(combined).includes(normalizedNeedle);
+    }
+    if (matched) {
+      const single = buildEventPage(index, 1, "", sourceCount).items[0];
+      if (single) items.push(single);
+    }
+    index++;
+  }
+  const cursorSequence = items[items.length - 1]?.envelope.sequence ?? 0;
+  return {
+    totalEvents: total,
+    pageOffset,
+    lastOffset,
+    page: {
+      items,
+      offset: start,
+      limit: pageSize,
+      totalCount: sourceCount,
+      laggingCount: 0,
+      cursor: {
+        stream_id: "00000000-0000-4000-8000-000000000001",
+        sequence: cursorSequence,
+      },
+    },
+  };
+}
+
+function computeDuplicateCompactLabels(items: readonly TimelineEventItem[]): ReadonlySet<string> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const name = eventLabel.get(item.envelope.event_type) ?? sharedEventLabel(item);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const duplicates = new Set<string>();
+  for (const [name, count] of counts.entries()) {
+    if (count > 1) {
+      duplicates.add(name);
+    }
+  }
+  return duplicates;
+}
+
+function buildRowAccessibleLabel(
+  item: TimelineEventItem,
+  compact: boolean,
+  isImplicitInspectTarget: boolean,
+): string {
+  const name = compact
+    ? (eventLabel.get(item.envelope.event_type) ?? sharedEventLabel(item))
+    : humanEventCaption(item);
+  const sev = severityAccessibleLabel(item.severity);
+  const precise = formatPreciseEventTime(item.envelope.occurred_at);
+  const parts = [
+    name,
+    `séquence #${String(item.envelope.sequence)}`,
+    `niveau ${sev}`,
+    precise ? `à ${precise}` : null,
+    isImplicitInspectTarget ? "cible d’inspection par défaut" : null,
+  ].filter(Boolean);
+  return parts.join(", ");
+}
 
 const UUID_ONLY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -109,42 +324,82 @@ function humanEventCaption(item: TimelineEventItem): string {
   return rawSummary.startsWith("#") ? `#${String(sequence)} ${full}` : full;
 }
 
-function TimelineEventCaption({ item, compact }: { item: TimelineEventItem; compact: boolean }) {
-  const { event_type: eventType, occurred_at: date } = item.envelope;
+function TimelineEventCaption({
+  item,
+  compact,
+  disambiguate = false,
+  isImplicitInspectTarget = false,
+}: {
+  item: TimelineEventItem;
+  compact: boolean;
+  disambiguate?: boolean;
+  isImplicitInspectTarget?: boolean;
+}) {
+  const { event_type: eventType, occurred_at: date, sequence } = item.envelope;
   const badgeClass =
     item.severity === "danger"
       ? "badge-danger"
       : item.severity === "attention"
         ? "badge-attention"
         : "";
+  const sevLabel = severityLabel(item.severity);
+  const sevSymbol = severitySymbol(item.severity);
   if (!compact) {
     return (
       <>
         <span className="workflow-timeline-caption">{humanEventCaption(item)}</span>
+        <span
+          className={`badge ${badgeClass}`}
+          data-severity={item.severity}
+          data-testid="timeline-severity-indicator"
+        >
+          {sevSymbol} {sevLabel}
+        </span>
+        {isImplicitInspectTarget ? (
+          <span className="badge" data-testid="timeline-implicit-target-badge">
+            Cible d’inspection
+          </span>
+        ) : null}
         <span className={`badge ${badgeClass}`}>{formatEnumLabel(item.envelope.sensitivity)}</span>
       </>
     );
   }
   const timestamp = Date.parse(date);
   const elapsedMinutes = Math.round((timestamp - Date.now()) / 60_000);
+  const precise = formatPreciseEventTime(date);
   const when = Number.isFinite(timestamp)
-    ? Math.abs(elapsedMinutes) < 60
-      ? relativeTime.format(elapsedMinutes, "minute")
-      : Math.abs(elapsedMinutes) < 24 * 60
-        ? relativeTime.format(Math.round(elapsedMinutes / 60), "hour")
-        : eventDate.format(timestamp)
+    ? disambiguate && precise
+      ? precise
+      : Math.abs(elapsedMinutes) < 60
+        ? relativeTime.format(elapsedMinutes, "minute")
+        : Math.abs(elapsedMinutes) < 24 * 60
+          ? relativeTime.format(Math.round(elapsedMinutes / 60), "hour")
+          : eventDate.format(timestamp)
     : null;
   const name = eventLabel.get(eventType) ?? sharedEventLabel(item);
   return (
     <>
-      <span className="workflow-timeline-caption" title={name}>
+      <span className="workflow-timeline-caption" title={`${name} · #${String(sequence)}`}>
         <span aria-hidden="true" className="workflow-event-dot" data-severity={item.severity} />
-        {name}
+        <span>{name}</span>
+        {disambiguate ? <span className="mono"> #{String(sequence)}</span> : null}
       </span>
+      <span
+        className={`badge ${badgeClass}`}
+        data-severity={item.severity}
+        data-testid="timeline-severity-indicator"
+      >
+        {sevSymbol} {sevLabel}
+      </span>
+      {isImplicitInspectTarget ? (
+        <span className="badge" data-testid="timeline-implicit-target-badge">
+          Cible d’inspection
+        </span>
+      ) : null}
       {when ? (
         <time
           className="workflow-timeline-time"
-          title={eventDate.format(timestamp)}
+          title={Number.isFinite(timestamp) ? eventDate.format(timestamp) : undefined}
           dateTime={date}
         >
           {when}
@@ -190,17 +445,13 @@ function DemoTimelinePanel({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const pageSize = Math.min(200, Math.max(1, requestedSize));
-  const windows = useMemo(
-    () => demoEventWindows(committedFilter, sourceCount, pageSize),
-    [committedFilter, sourceCount, pageSize],
+  const { totalEvents, pageOffset, lastOffset, page } = useMemo(
+    () => computeDemoFilteredPage(committedFilter, sourceCount, pageSize, requestedOffset),
+    [committedFilter, sourceCount, pageSize, requestedOffset],
   );
-  const totalEvents = windows?.total ?? sourceCount;
-  const lastOffset = Math.max(0, Math.floor((totalEvents - 1) / pageSize) * pageSize);
-  const pageOffset = Math.min(lastOffset, Math.floor(requestedOffset / pageSize) * pageSize);
-  const start = windows ? (windows.starts[pageOffset / pageSize] ?? sourceCount) : pageOffset;
-  const page = useMemo(
-    () => buildEventPage(start, pageSize, committedFilter, sourceCount),
-    [start, pageSize, committedFilter, sourceCount],
+  const duplicateCompactLabels = useMemo(
+    () => (compact ? computeDuplicateCompactLabels(page.items) : new Set<string>()),
+    [compact, page.items],
   );
 
   const virtualizer = useVirtualizer({
@@ -261,6 +512,11 @@ function DemoTimelinePanel({
                   Fenêtre : {totalEvents ? pageOffset + 1 : 0}..
                   {Math.min(totalEvents, pageOffset + pageSize)}
                 </span>
+                <span className="badge">
+                  {laggingCount !== null && laggingCount > 0
+                    ? `Retard simulé : ${String(laggingCount)} en attente`
+                    : "Retard simulé : aucun événement en attente"}
+                </span>
               </details>
             ) : (
               <>
@@ -272,11 +528,19 @@ function DemoTimelinePanel({
               </>
             )}
             {laggingCount !== null && laggingCount > 0 ? (
-              <span className="badge badge-attention" role="status">
-                Flux retardé : {laggingCount} en attente
+              <span
+                className="badge badge-attention"
+                role="status"
+                data-testid="timeline-demo-stream-status"
+              >
+                {compact
+                  ? "Démonstration · flux retardé"
+                  : `Flux simulé retardé : ${String(laggingCount)} en attente`}
               </span>
             ) : (
-              <span className="badge badge-success">Flux à jour</span>
+              <span className="badge badge-success" data-testid="timeline-demo-stream-status">
+                {compact ? "Démonstration · flux simulé à jour" : "Flux simulé à jour"}
+              </span>
             )}
           </div>
         </div>
@@ -377,6 +641,9 @@ function DemoTimelinePanel({
                 return null;
               }
               const isSelected = item.envelope.event_id === effectiveSelectedEventId;
+              const compactLabel =
+                eventLabel.get(item.envelope.event_type) ?? sharedEventLabel(item);
+              const disambiguate = compact && duplicateCompactLabels.has(compactLabel);
               return (
                 <div
                   key={item.envelope.event_id}
@@ -391,6 +658,7 @@ function DemoTimelinePanel({
                   <button
                     type="button"
                     aria-pressed={isSelected}
+                    aria-label={buildRowAccessibleLabel(item, compact, false)}
                     data-selected={isSelected}
                     data-testid={`event-row-${String(item.envelope.sequence)}`}
                     className="virtual-row timeline-measured-row"
@@ -402,7 +670,11 @@ function DemoTimelinePanel({
                       onSelectEvent(item);
                     }}
                   >
-                    <TimelineEventCaption item={item} compact={compact} />
+                    <TimelineEventCaption
+                      item={item}
+                      compact={compact}
+                      disambiguate={disambiguate}
+                    />
                   </button>
                 </div>
               );
@@ -787,18 +1059,19 @@ function ConnectedTimelinePanel({
       };
     }
 
-    // AUI-1077: keep previous results visible while a new search query is in flight
+    // AUI-1077 / AUI-4558: keep previous results visible while a new search query is in flight,
+    // but never expose the stale nextCursor from the previous filter before confirmation.
     if (searchRead.state === "loading" && searchRead.previousData) {
       const prevItems = searchRead.previousData.items;
-      const merged = activeCursor === null ? mergeFirstPage(prevItems).merged : prevItems;
+      const mergedResult = activeCursor === null ? mergeFirstPage(prevItems) : null;
       return {
-        items: merged,
-        nextCursor: searchRead.previousData.nextCursor,
+        items: mergedResult ? mergedResult.merged : prevItems,
+        nextCursor: null as string | null,
         isLoading: false,
         isRefreshing: true,
         hasError: false,
         degradedRecent: false,
-        liveArrivalsCount: activeCursor === null ? mergeFirstPage(prevItems).liveAdded : 0,
+        liveArrivalsCount: mergedResult ? mergedResult.liveAdded : 0,
         pageItemCount: prevItems.length,
       };
     }
@@ -890,6 +1163,12 @@ function ConnectedTimelinePanel({
         ? (items[0] ?? null)
         : (items.find((entry) => entry.envelope.event_id === effectiveSelectedEventId) ?? null),
     [effectiveSelectedEventId, items],
+  );
+  const isImplicitInspectDefault =
+    effectiveSelectedEventId === null && activeInspectableItem !== null;
+  const duplicateCompactLabels = useMemo(
+    () => (compact ? computeDuplicateCompactLabels(items) : new Set<string>()),
+    [compact, items],
   );
 
   const resolvedInspectedItem = useMemo(
@@ -1063,11 +1342,14 @@ function ConnectedTimelinePanel({
             <Button
               className="control-button"
               data-testid="structured-detail-open-event"
+              aria-label={`Inspecter l’événement #${String(activeInspectableItem.envelope.sequence)}${
+                isImplicitInspectDefault ? " (cible par défaut)" : ""
+              }`}
               onPress={() => {
                 openInspector(activeInspectableItem);
               }}
             >
-              Inspecter
+              Inspecter (#{String(activeInspectableItem.envelope.sequence)})
             </Button>
           ) : effectiveSelectedEventId && items.length > 0 ? (
             <span className="space-muted" role="status">
@@ -1151,6 +1433,12 @@ function ConnectedTimelinePanel({
                 return null;
               }
               const isSelected = item.envelope.event_id === effectiveSelectedEventId;
+              const isImplicitTarget =
+                isImplicitInspectDefault &&
+                item.envelope.event_id === activeInspectableItem.envelope.event_id;
+              const compactLabel =
+                eventLabel.get(item.envelope.event_type) ?? sharedEventLabel(item);
+              const disambiguate = compact && duplicateCompactLabels.has(compactLabel);
               return (
                 <div
                   key={item.envelope.event_id}
@@ -1165,7 +1453,9 @@ function ConnectedTimelinePanel({
                   <button
                     type="button"
                     aria-pressed={isSelected}
+                    aria-label={buildRowAccessibleLabel(item, compact, isImplicitTarget)}
                     data-selected={isSelected}
+                    data-inspect-target={isImplicitTarget ? "true" : undefined}
                     data-testid={`event-row-${String(item.envelope.sequence)}`}
                     className="virtual-row timeline-measured-row"
                     onClick={() => {
@@ -1176,7 +1466,12 @@ function ConnectedTimelinePanel({
                       onSelectEvent(item);
                     }}
                   >
-                    <TimelineEventCaption item={item} compact={compact} />
+                    <TimelineEventCaption
+                      item={item}
+                      compact={compact}
+                      disambiguate={disambiguate}
+                      isImplicitInspectTarget={isImplicitTarget}
+                    />
                   </button>
                 </div>
               );
@@ -1189,8 +1484,11 @@ function ConnectedTimelinePanel({
         <div className="timeline-pagination-actions">
           <Button
             className="control-button"
-            isDisabled={cursorHistory.length === 0}
+            isDisabled={isRefreshing || cursorHistory.length === 0}
             onPress={() => {
+              if (isRefreshing) {
+                return;
+              }
               const prevCursor = cursorHistory[cursorHistory.length - 1] ?? null;
               setCursorHistory((hist) => hist.slice(0, -1));
               setActiveCursor(prevCursor);
@@ -1200,9 +1498,9 @@ function ConnectedTimelinePanel({
           </Button>
           <Button
             className="control-button"
-            isDisabled={nextCursor === null}
+            isDisabled={isRefreshing || nextCursor === null}
             onPress={() => {
-              if (nextCursor === null) {
+              if (isRefreshing || nextCursor === null) {
                 return;
               }
               setCursorHistory((hist) => [...hist, activeCursor]);

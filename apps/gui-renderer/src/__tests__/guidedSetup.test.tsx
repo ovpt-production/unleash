@@ -144,7 +144,7 @@ describe("FUN-002 — Cycle complet du démarrage guidé Q-20 (ApplyGuidedSetup)
 
     // 2. Étape 1 edit goal + Étape 2 save -> SaveGuidedSetupDraft (rev 2, sans template_id)
     await user.click(screen.getByRole("button", { name: /Étape 1/i }));
-    const goalInput = screen.getByLabelText(/Objectif du setup guidé/i);
+    const goalInput = screen.getByLabelText(/Objectif de l’automatisation/i);
     await user.clear(goalInput);
     await user.type(goalInput, "Rapprocher exports Q4");
     await user.click(screen.getByRole("button", { name: /Enregistrer et continuer/i }));

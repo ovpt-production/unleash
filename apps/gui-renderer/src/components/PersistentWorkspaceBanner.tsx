@@ -9,18 +9,34 @@ import {
   type PersistentWorkspaceStatus,
 } from "../ipc/webBridge";
 
+export type PersistentModelsCatalogStatus = "available" | "empty" | "loading" | "error";
+
 export type PersistentWorkspaceBannerProps = {
   readonly workspace: PersistentWorkspaceStatus;
   readonly dataWorkspaceScope?: DataWorkspaceScopeStatus | null;
   readonly connected: boolean;
   readonly guardHealthStatus?: "healthy" | "degraded" | "unavailable" | "unknown" | null;
+  readonly modelsCatalogStatus?: PersistentModelsCatalogStatus | null;
 };
+
+function normalizePersistentWorkspaceLabel(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return "";
+  }
+  // AUI-3835 : remplacer la seule valeur de secours anglaise par son équivalent français.
+  if (/^workspace\s+persistant$/i.test(trimmed)) {
+    return "Espace persistant";
+  }
+  return trimmed;
+}
 
 export function PersistentWorkspaceBanner({
   workspace,
   dataWorkspaceScope = null,
   connected,
   guardHealthStatus,
+  modelsCatalogStatus,
 }: PersistentWorkspaceBannerProps) {
   const safeReturnUrl = workspace.return_url ? sanitizeHttpsUrl(workspace.return_url) : null;
   const guardRequired = workspace.guardport_mode === "required_fail_closed";
@@ -28,6 +44,7 @@ export function PersistentWorkspaceBanner({
   // ne passer au vert « GuardPort v1.1 actif » que si ReadGuardHealth confirme `healthy`.
   const guardVerifiedHealthy =
     connected && (guardHealthStatus === undefined || guardHealthStatus === "healthy");
+  const displayWorkspaceLabel = normalizePersistentWorkspaceLabel(workspace.label);
   const effectiveScope: DataWorkspaceScopeStatus | null =
     dataWorkspaceScope ??
     (workspace.data_workspace_id || workspace.data_workspace_slug || workspace.data_workspace_label
@@ -66,14 +83,46 @@ export function PersistentWorkspaceBanner({
           ? "Protection à vérifier"
           : "Protection requise"
     : "Protection AI-Guard";
-  const modelsTooltip = workspace.c14_relay_configured
-    ? workspace.model_profile_id
-      ? `Relais IA entreprise · ${workspace.model_profile_id}`
-      : "Relais IA entreprise actif"
-    : "Modèles gérés par votre organisation";
-  const modelsVisibleLabel = workspace.c14_relay_configured
-    ? "Modèles entreprise actifs"
-    : "Modèles entreprise";
+
+  // AUI-3445 : ne déclarer les modèles entreprise actifs (classe positive) que lorsque le service
+  // est connecté et que la disponibilité des modèles n'est pas vide, en cours ou en erreur.
+  const modelsVerifiedActive =
+    workspace.c14_relay_configured &&
+    connected &&
+    (modelsCatalogStatus === undefined ||
+      modelsCatalogStatus === null ||
+      modelsCatalogStatus === "available");
+  const effectiveModelsState = !workspace.c14_relay_configured
+    ? "unconfigured"
+    : !connected
+      ? "offline"
+      : (modelsCatalogStatus ?? "available");
+  const modelsTooltip = !workspace.c14_relay_configured
+    ? "Modèles gérés par votre organisation"
+    : !connected
+      ? workspace.model_profile_id
+        ? `Relais IA entreprise configuré (${workspace.model_profile_id}) — connexion au service requise`
+        : "Relais IA entreprise configuré — connexion au service requise"
+      : modelsCatalogStatus === "loading"
+        ? "Vérification de la disponibilité des modèles entreprise en cours"
+        : modelsCatalogStatus === "empty"
+          ? "Relais IA entreprise configuré, mais aucun modèle n’est actuellement disponible"
+          : modelsCatalogStatus === "error"
+            ? "Relais IA entreprise configuré, mais le catalogue de modèles est indisponible"
+            : workspace.model_profile_id
+              ? `Relais IA entreprise · ${workspace.model_profile_id}`
+              : "Relais IA entreprise actif";
+  const modelsVisibleLabel = !workspace.c14_relay_configured
+    ? "Modèles entreprise"
+    : !connected
+      ? "Relais configuré (hors ligne)"
+      : modelsCatalogStatus === "loading"
+        ? "Vérification des modèles…"
+        : modelsCatalogStatus === "empty"
+          ? "Relais configuré · aucun modèle"
+          : modelsCatalogStatus === "error"
+            ? "Relais configuré · catalogue indisponible"
+            : "Modèles entreprise actifs";
 
   return (
     <div
@@ -87,9 +136,9 @@ export function PersistentWorkspaceBanner({
           <ShieldCheck size={14} strokeWidth={2} aria-hidden="true" />
           <span>Confiné par AI-Guard</span>
         </span>
-        {workspace.label.length > 0 ? (
+        {displayWorkspaceLabel.length > 0 ? (
           <strong className="persistent-workspace-name" data-testid="persistent-workspace-label">
-            {workspace.label}
+            {displayWorkspaceLabel}
           </strong>
         ) : null}
         {scopeLabel && scopeTooltip ? (
@@ -121,11 +170,12 @@ export function PersistentWorkspaceBanner({
         </span>
         <span
           className={
-            workspace.c14_relay_configured
+            modelsVerifiedActive
               ? "persistent-workspace-pill persistent-workspace-pill-ok"
               : "persistent-workspace-pill"
           }
           data-testid="persistent-workspace-c14-pill"
+          data-models-status={effectiveModelsState}
           title={modelsTooltip}
         >
           <Cpu size={13} strokeWidth={2} aria-hidden="true" />

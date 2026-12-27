@@ -255,14 +255,18 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
   simulationReport = null,
   observedGuardStatus = null,
   saveConsentRequired = false,
+  saveConsentIntent = null,
   onConsentSaveAndSimulate,
   onDismissSaveConsent,
+  loopFixtureError = null,
+  onOpenLoopFixtures,
   dryRunPending = false,
   dryRunVisible = false,
   validationStatusLabel,
   disabled = false,
   canEditProject = true,
   catalogReady = true,
+  hasUnsavedChanges = false,
 }: {
   readonly definition: WorkflowDocument | null;
   readonly sourceText: string;
@@ -276,14 +280,18 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
   readonly simulationReport?: WorkbenchSimulationView | null | undefined;
   readonly observedGuardStatus?: string | null | undefined;
   readonly saveConsentRequired?: boolean;
+  readonly saveConsentIntent?: "validate" | "simulate" | null | undefined;
   readonly onConsentSaveAndSimulate?: (() => void) | undefined;
   readonly onDismissSaveConsent?: (() => void) | undefined;
+  readonly loopFixtureError?: string | null | undefined;
+  readonly onOpenLoopFixtures?: (() => void) | undefined;
   readonly dryRunPending?: boolean;
   readonly dryRunVisible?: boolean;
   readonly validationStatusLabel: string;
   readonly disabled?: boolean;
   readonly canEditProject?: boolean;
   readonly catalogReady?: boolean;
+  readonly hasUnsavedChanges?: boolean;
 }) {
   const [searchTerm, setSearchTerm] = useState("");
   const [filterKind, setFilterKind] = useState<WorkflowFilterKind>("all");
@@ -431,10 +439,29 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
     setPendingFileName(null);
     setFailedFileName(null);
     onImportWorkflowJson(parsed.formattedJson);
-    setStepNotice("JSON chargé dans l’éditeur. Consultez le résultat de la commande.");
+    setStepNotice(
+      hasUnsavedChanges
+        ? "Confirmation requise avant de remplacer le brouillon local modifié."
+        : "JSON chargé dans l’éditeur. Consultez le résultat de la commande.",
+    );
   }
 
   const showResultCard = dryRunVisible && (dryRunReport !== null || simulationReport !== null);
+  const effectiveConsentIntent: "validate" | "simulate" = saveConsentIntent ?? "simulate";
+  const resultTone: "invalid" | "warning" | "valid" =
+    dryRunReport?.status === "invalid" || simulationReport?.resultStatus === "failed"
+      ? "invalid"
+      : simulationReport?.completionSatisfied === false ||
+          simulationReport?.resultStatus === "bounded_partial"
+        ? "warning"
+        : "valid";
+  const simulationTone: "invalid" | "warning" | "valid" =
+    simulationReport?.resultStatus === "failed"
+      ? "invalid"
+      : simulationReport?.completionSatisfied === false ||
+          simulationReport?.resultStatus === "bounded_partial"
+        ? "warning"
+        : "valid";
 
   return (
     <section
@@ -532,19 +559,27 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
         </Button>
       </div>
 
-      {/* AUI-0770 : demande de consentement explicite au lieu d’une sauvegarde silencieuse au clic Simuler */}
+      {/* AUI-0770 & AUI-4479 : demande de consentement explicite alignée sur l’action demandée (valider vs simuler) */}
       {saveConsentRequired ? (
         <div
           className="space-warning-box space-stack"
           role="alertdialog"
-          aria-label="Enregistrement requis avant simulation"
+          aria-label={
+            effectiveConsentIntent === "validate"
+              ? "Enregistrement requis avant validation"
+              : "Enregistrement requis avant simulation"
+          }
           data-testid="workflow-simulation-save-required"
         >
-          <strong>Enregistrement requis avant validation ou simulation</strong>
+          <strong>
+            {effectiveConsentIntent === "validate"
+              ? "Enregistrement requis avant validation"
+              : "Enregistrement requis avant validation et simulation"}
+          </strong>
           <p className="space-muted">
-            Ce brouillon n’est pas encore enregistré ou contient des modifications locales. Aucune
-            sauvegarde automatique n’a été envoyée. Confirmez pour enregistrer la révision puis
-            lancer la validation et la simulation.
+            {effectiveConsentIntent === "validate"
+              ? "Ce brouillon n’est pas encore enregistré ou contient des modifications locales. Aucune sauvegarde automatique n’a été envoyée. Confirmez pour enregistrer la révision puis lancer la validation structurelle uniquement."
+              : "Ce brouillon n’est pas encore enregistré ou contient des modifications locales. Aucune sauvegarde automatique n’a été envoyée. Confirmez pour enregistrer la révision puis lancer la validation et la simulation."}
           </p>
           <div className="space-actions">
             {onConsentSaveAndSimulate ? (
@@ -554,7 +589,9 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                 isDisabled={disabled || !canEditProject || dryRunPending}
                 onPress={onConsentSaveAndSimulate}
               >
-                Enregistrer puis simuler
+                {effectiveConsentIntent === "validate"
+                  ? "Enregistrer puis valider"
+                  : "Enregistrer puis simuler"}
               </Button>
             ) : null}
             {onDismissSaveConsent ? (
@@ -563,6 +600,25 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               </Button>
             ) : null}
           </div>
+        </div>
+      ) : null}
+
+      {/* AUI-4480 : signaler directement toute donnée de boucle invalide bloquant la simulation */}
+      {loopFixtureError ? (
+        <div
+          className="space-error-box space-stack"
+          role="alert"
+          data-testid="workflow-workbench-loop-fixture-error"
+        >
+          <strong>Simulation bloquée par une donnée de boucle invalide</strong>
+          <span>{loopFixtureError}</span>
+          {onOpenLoopFixtures ? (
+            <div className="space-actions">
+              <Button className="control-button" onPress={onOpenLoopFixtures}>
+                Corriger les données de boucle
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -695,14 +751,17 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
         </div>
       ) : null}
 
-      {/* AUI-0773 & AUI-0774 : séparer validation structurelle, simulation déterministe et garde observée */}
+      {/* AUI-0773, AUI-0774 & AUI-4481 : séparer validation structurelle, simulation déterministe et garde observée */}
       {showResultCard ? (
         <section
           className={
-            dryRunReport?.status === "invalid" || simulationReport?.resultStatus === "failed"
+            resultTone === "invalid"
               ? "wf-dry-run-card wf-dry-run-invalid"
-              : "wf-dry-run-card wf-dry-run-valid"
+              : resultTone === "warning"
+                ? "wf-dry-run-card wf-dry-run-warning"
+                : "wf-dry-run-card wf-dry-run-valid"
           }
+          data-tone={resultTone}
           aria-label="Résultat de validation et simulation"
           data-testid="workflow-dry-run-card"
         >
@@ -731,7 +790,14 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
 
           {simulationReport ? (
             <div
-              className="space-receipt-card space-mt-1"
+              className={
+                simulationTone === "invalid"
+                  ? "space-error-box space-mt-1"
+                  : simulationTone === "warning"
+                    ? "space-warning-box space-mt-1"
+                    : "space-receipt-card space-mt-1"
+              }
+              data-tone={simulationTone}
               data-testid="workflow-workbench-simulation-result"
             >
               <strong>
