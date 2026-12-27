@@ -158,6 +158,41 @@ pub struct RegistryBundleDocument {
     pub metadata: Value,
 }
 
+/// Extrait le document canonique `unleash.role.v1`/`unleash.skill.v1` encapsulé dans une enveloppe Studio.
+#[must_use]
+pub fn unwrap_canonical_registry_bytes(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    if let Ok(bundle) = serde_json::from_slice::<RegistryBundleDocument>(bytes)
+        && let Ok(inner) = serde_json::from_str::<Value>(&bundle.instructions_markdown)
+        && matches!(
+            inner.get("schema_version").and_then(Value::as_str),
+            Some("unleash.role.v1" | "unleash.skill.v1")
+        )
+    {
+        return std::borrow::Cow::Owned(bundle.instructions_markdown.into_bytes());
+    }
+    std::borrow::Cow::Borrowed(bytes)
+}
+
+/// Union des permissions de l'enveloppe et des `requested_capabilities` du document canonique encapsulé.
+#[must_use]
+pub fn effective_registry_permissions(doc: &RegistryBundleDocument) -> BTreeSet<String> {
+    let mut perms: BTreeSet<String> = doc.permissions.iter().cloned().collect();
+    if let Ok(inner) = serde_json::from_str::<Value>(&doc.instructions_markdown)
+        && matches!(
+            inner.get("schema_version").and_then(Value::as_str),
+            Some("unleash.role.v1" | "unleash.skill.v1")
+        )
+        && let Some(caps) = inner
+            .get("requested_capabilities")
+            .and_then(Value::as_array)
+    {
+        for cap in caps.iter().filter_map(Value::as_str) {
+            perms.insert(cap.to_owned());
+        }
+    }
+    perms
+}
+
 /// Diagnostic de validation structurelle/contractuelle F007.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2057,10 +2092,9 @@ fn tx_publish_studio_version(
             .optional()?;
         if let Some(prev_hash_str) = prev_hash_opt {
             let prev_doc = read_bundle_doc_conn(tx, config, prev_hash_str.parse()?)?;
-            let prev_perms: BTreeSet<&str> =
-                prev_doc.permissions.iter().map(String::as_str).collect();
-            for perm in &doc.permissions {
-                if !prev_perms.contains(perm.as_str()) {
+            let prev_perms = effective_registry_permissions(&prev_doc);
+            for perm in effective_registry_permissions(&doc) {
+                if !prev_perms.contains(&perm) {
                     return Err(StoreError::CapabilityDenied {
                         reason: ReasonCode::PermissionExpansionDenied,
                         message: format!(
@@ -2565,7 +2599,9 @@ fn diff_versions_conn(
     let left_doc = read_bundle_doc_conn(conn, config, left_ver.content_hash)?;
     let right_doc = read_bundle_doc_conn(conn, config, right_ver.content_hash)?;
 
-    let components: [(&str, Value, Value); 5] = [
+    let left_perms = effective_registry_permissions(&left_doc);
+    let right_perms = effective_registry_permissions(&right_doc);
+    let components: [(&str, Value, Value); 6] = [
         (
             "instructions_markdown",
             Value::String(left_doc.instructions_markdown),
@@ -2576,6 +2612,11 @@ fn diff_versions_conn(
             "permissions",
             json!(left_doc.permissions),
             json!(right_doc.permissions),
+        ),
+        (
+            "requested_capabilities",
+            json!(left_perms),
+            json!(right_perms),
         ),
         (
             "dependencies",
@@ -2597,16 +2638,8 @@ fn diff_versions_conn(
         });
     }
 
-    let left_perms: BTreeSet<&str> = left_doc.permissions.iter().map(String::as_str).collect();
-    let right_perms: BTreeSet<&str> = right_doc.permissions.iter().map(String::as_str).collect();
-    let added_permissions = right_perms
-        .difference(&left_perms)
-        .map(|s| (*s).to_owned())
-        .collect();
-    let removed_permissions = left_perms
-        .difference(&right_perms)
-        .map(|s| (*s).to_owned())
-        .collect();
+    let added_permissions = right_perms.difference(&left_perms).cloned().collect();
+    let removed_permissions = left_perms.difference(&right_perms).cloned().collect();
 
     let left_deps: BTreeSet<&str> = left_doc.dependencies.iter().map(String::as_str).collect();
     let right_deps: BTreeSet<&str> = right_doc.dependencies.iter().map(String::as_str).collect();

@@ -839,8 +839,9 @@ fn read_worker_document<T: DeserializeOwned>(
 }
 
 fn decode_document<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, StoreError> {
+    let bytes = crate::registry_studio::unwrap_canonical_registry_bytes(bytes);
     let json =
-        std::str::from_utf8(bytes).map_err(|_| invalid("published document must be UTF-8"))?;
+        std::str::from_utf8(&bytes).map_err(|_| invalid("published document must be UTF-8"))?;
     Ok(from_json_str_strict(json)?)
 }
 

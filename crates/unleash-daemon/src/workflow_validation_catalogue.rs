@@ -349,6 +349,14 @@ fn select_entry<'a>(
     }
 }
 
+#[cfg(test)]
+pub(crate) fn read_registry_document_for_test(
+    store: &UnleashStore,
+    entry: &WorkflowValidationRegistryEntry,
+) -> Result<Value, StoreError> {
+    read_document(store, entry)
+}
+
 fn read_document(
     store: &UnleashStore,
     entry: &WorkflowValidationRegistryEntry,
@@ -374,6 +382,7 @@ fn read_registry_json(
     entry: &WorkflowValidationRegistryEntry,
 ) -> Result<Value, StoreError> {
     let bytes = store.read_verified_object_bytes(entry.content_hash)?;
+    let bytes = unleash_store::registry_studio::unwrap_canonical_registry_bytes(&bytes);
     std::str::from_utf8(&bytes)
         .ok()
         .and_then(|text| parse_json_value_strict(text).ok())

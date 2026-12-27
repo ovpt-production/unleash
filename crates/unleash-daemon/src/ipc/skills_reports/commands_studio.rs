@@ -12,7 +12,6 @@ use rusqlite::Transaction;
 use rusqlite::params;
 use serde_json::Value;
 use serde_json::json;
-use std::collections::BTreeSet;
 use std::collections::HashSet;
 use std::sync::Arc;
 use unleash_domain::ActorId;
@@ -898,10 +897,11 @@ pub(super) async fn cmd_publish_studio_version(
                         .map_err(|e| {
                             StoreError::StorageCorrupt(format!("bundle précédent corrompu : {e}"))
                         })?;
-                    let prev_perms: BTreeSet<&str> =
-                        prev_doc.permissions.iter().map(String::as_str).collect();
-                    for perm in &doc.permissions {
-                        if !prev_perms.contains(perm.as_str()) {
+                    let prev_perms =
+                        unleash_store::registry_studio::effective_registry_permissions(&prev_doc);
+                    for perm in unleash_store::registry_studio::effective_registry_permissions(&doc)
+                    {
+                        if !prev_perms.contains(&perm) {
                             return Err(StoreError::CapabilityDenied {
                                 reason: ReasonCode::PermissionExpansionDenied,
                                 message: String::from(
