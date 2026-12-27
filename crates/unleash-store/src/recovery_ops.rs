@@ -469,11 +469,35 @@ fn resolve_blocked_run_tx(
                 [action_id.to_string()],
             )?;
         }
-        let next_run_state = if remaining_blocking == 0 && run_state == "blocked" && !expired {
-            "running"
+        let pause_requested: bool = tx
+            .query_row(
+                "SELECT event_type = 'RunBlocked'
+                        AND json_type(payload_json, '$.has_active_activities') IS NOT NULL
+                 FROM events
+                 WHERE aggregate_type = 'workflow_run'
+                   AND aggregate_id = ?1
+                   AND event_type IN ('RunBlocked', 'RunPaused', 'RunResumed')
+                 ORDER BY sequence DESC
+                 LIMIT 1",
+                [run_id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(StoreError::from_rusqlite)?
+            .unwrap_or(false);
+        let next_run_state_owned = if run_state == "blocked" && !expired {
+            unleash_domain::states::run::transition_run(
+                unleash_domain::RunState::Blocked,
+                unleash_domain::states::run::RunEvent::EffectOutcomeResolved {
+                    all_barriers_cleared: remaining_blocking == 0,
+                    pause_requested,
+                },
+            )?
+            .to_string()
         } else {
-            run_state.as_str()
+            run_state.clone()
         };
+        let next_run_state = next_run_state_owned.as_str();
         tx.execute(
             "UPDATE workflow_runs SET state = ?1, revision = ?2 WHERE run_id = ?3",
             rusqlite::params![next_run_state, next_run_rev, run_id.to_string()],
@@ -495,19 +519,46 @@ fn resolve_blocked_run_tx(
             Value::String(next_run_state.to_owned()),
         );
 
+        let agg_rev = Revision::new(u64::try_from(next_run_rev).unwrap_or(1));
         generated_events.push(EventAppendSpec {
             event_type: "EffectOutcomeResolved".to_owned(),
             aggregate_type: AggregateKind::WorkflowRun,
             aggregate_id: run_id.as_uuid(),
-            aggregate_revision: Revision::new(u64::try_from(next_run_rev).unwrap_or(1)),
+            aggregate_revision: agg_rev,
             project_id,
             correlation_id: action_id.as_uuid(),
             causation_kind: EventCausationKind::Command,
             causation_id: None,
             payload,
             sensitivity: Sensitivity::Project,
-            outbox_destinations: vec!["scheduler".to_owned()],
+            outbox_destinations: if next_run_state == "paused" {
+                vec![]
+            } else {
+                vec!["scheduler".to_owned()]
+            },
         });
+        if next_run_state == "paused" && run_state != "paused" {
+            let mut pause_payload = Map::new();
+            pause_payload.insert("run_id".to_owned(), Value::String(run_id.to_string()));
+            pause_payload.insert("state".to_owned(), Value::String("paused".to_owned()));
+            pause_payload.insert(
+                "reason".to_owned(),
+                Value::String("pause_requested".to_owned()),
+            );
+            generated_events.push(EventAppendSpec {
+                event_type: "RunPaused".to_owned(),
+                aggregate_type: AggregateKind::WorkflowRun,
+                aggregate_id: run_id.as_uuid(),
+                aggregate_revision: agg_rev,
+                project_id,
+                correlation_id: action_id.as_uuid(),
+                causation_kind: EventCausationKind::Command,
+                causation_id: None,
+                payload: pause_payload,
+                sensitivity: Sensitivity::Project,
+                outbox_destinations: vec![],
+            });
+        }
     }
 
     Ok(())
@@ -2275,3 +2326,6 @@ mod tests {
         assert!(encoded_json_bytes(&report).expect("encode bounded") <= tight_budget);
     }
 }
+
+#[cfg(test)]
+mod cldb_403_tests;
