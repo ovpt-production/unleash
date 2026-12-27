@@ -1575,7 +1575,12 @@ impl<A: ReplayActionPort> ReplayAstContext<'_, A> {
         let (root_seg, suffix) = raw.split_once('/').unwrap_or((raw, ""));
         let base: Option<&Value> = match (path.root(), root_seg) {
             (Root::Input, "input") => {
-                if let Some(inputs) = self.pinned_inputs_value.as_ref() {
+                // Une révision active dessert la boucle et ses conditions, même en cas
+                // de réutilisation des paramètres d'un export antérieur.
+                if let Some(inputs) = self.pinned_inputs_value.as_ref()
+                    && !(self.has_automation_rows
+                        && (suffix == "rows" || suffix.starts_with("rows/")))
+                {
                     if suffix.is_empty() {
                         return ProjectionRead::Present(inputs);
                     }
@@ -1584,6 +1589,13 @@ impl<A: ReplayActionPort> ReplayAstContext<'_, A> {
                     }
                 }
                 if suffix == "rows" {
+                    // Sans révision ni lignes externes, les entrées épinglées font foi.
+                    if self.pinned_inputs_value.is_some()
+                        && !self.has_automation_rows
+                        && self.top_items.is_empty()
+                    {
+                        return ProjectionRead::Absent;
+                    }
                     return ProjectionRead::Present(&self.top_items_value);
                 }
                 if let Some(sub) = suffix.strip_prefix("rows/") {
