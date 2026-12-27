@@ -326,6 +326,12 @@ impl WorktreeItem {
             || !self.operation_branches_complete
     }
 
+    /// Indique si les opérations ou branches réservées restent incertaines (hors propreté des sous-modules).
+    #[must_use]
+    pub fn is_branch_observation_uncertain(&self) -> bool {
+        !self.operations_complete || !self.operation_branches_complete
+    }
+
     /// Contrôle un élément selon le contrat fermé des items de `ListWorktrees`.
     ///
     /// # Errors

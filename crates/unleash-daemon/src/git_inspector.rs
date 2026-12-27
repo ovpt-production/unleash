@@ -168,6 +168,19 @@ pub(crate) struct WorktreeInventory {
     pub(crate) items: Vec<WorktreeItem>,
     /// Couverture de la collecte.
     pub(crate) coverage: InventoryCoverage,
+    /// `true` quand au moins un worktree non représentable a été omis.
+    worktrees_omitted: bool,
+}
+
+impl WorktreeInventory {
+    /// Indique si les worktrees, leurs opérations et leurs branches réservées sont certains.
+    pub(crate) fn branches_known(&self) -> bool {
+        !self.worktrees_omitted
+            && !self
+                .items
+                .iter()
+                .any(WorktreeItem::is_branch_observation_uncertain)
+    }
 }
 
 /// Classe la propriété d'un worktree par son chemin observé.
@@ -1055,6 +1068,7 @@ pub(crate) async fn collect(
         git_profile_digest,
         items,
         coverage: InventoryCoverage { status },
+        worktrees_omitted: listing.omitted,
     })
 }
 

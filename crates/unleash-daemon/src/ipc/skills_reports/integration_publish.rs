@@ -1820,7 +1820,7 @@ async fn prepare_cas_publication_prechecks(
             },
         });
     }
-    if inventory.coverage.status != InventoryCoverageStatus::Complete {
+    if !inventory.branches_known() {
         return Err(GitCasPublishOutcome::FailedOrUnknown {
             error: IpcError::new(
                 ErrorCode::ResourceBusy,
@@ -1943,7 +1943,7 @@ async fn verify_post_cas_observation(
         }
     };
     let checked_out_now = target_is_checked_out_or_reserved(&post_inv, target_ref);
-    if post_inv.coverage.status != InventoryCoverageStatus::Complete {
+    if !post_inv.branches_known() {
         return GitCasPublishOutcome::FailedOrUnknown {
             error: IpcError::from_reason(
                 ReasonCode::GitOutcomeUnknown,

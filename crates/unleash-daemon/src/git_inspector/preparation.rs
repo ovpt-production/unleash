@@ -7,8 +7,8 @@ use std::time::Duration;
 use serde_json::json;
 use tokio::{fs, time::Instant};
 use unleash_protocol::{
-    ErrorCode, GitObjectFormat, GitObjectId, InventoryCoverageStatus, IpcError, ReasonCode,
-    RetryClass, canonical_sha256, git_integration::PrepareIntegrationPayload,
+    ErrorCode, GitObjectFormat, GitObjectId, IpcError, ReasonCode, RetryClass, canonical_sha256,
+    git_integration::PrepareIntegrationPayload,
 };
 use unleash_store::FastForwardGitEvidence;
 
@@ -47,7 +47,7 @@ pub(crate) async fn inspect(
             "La branche cible est checkout ou réservée par une opération Git",
         ));
     }
-    if inventory.coverage.status != InventoryCoverageStatus::Complete {
+    if !inventory.branches_known() {
         return Err(IpcError::new(
             ErrorCode::ResourceBusy,
             None,
