@@ -692,6 +692,11 @@ fn complete_prior_epoch_checkpoint_tx(
             "recovered_prior_epoch": row.daemon_epoch.as_u64(),
         }),
     )?;
+    crate::workflow_simulations::settle_agent_runs_tx(
+        tx,
+        (config, daemon, now),
+        Some(row.invocation_id),
+    )?;
     Ok(WorkerNeutralizationOutcome::CompletedPriorEpoch {
         event_cursor: cursor,
     })

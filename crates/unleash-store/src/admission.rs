@@ -2162,7 +2162,7 @@ pub(crate) fn complete_checkpoint(
     }
     tx_release_lease(tx, observation.lease_id)?;
     tx_release_capacity_reservation_verified(tx, now, reservation)?;
-    append_event(
+    let c = append_event(
         tx,
         config,
         &daemon,
@@ -2176,7 +2176,11 @@ pub(crate) fn complete_checkpoint(
             AdmissionUnit::Probe(_) => "ProviderProbeCheckpointed",
         },
         &json!({"reservation_id":reservation,"checkpoint_evidence":observation.checkpoint_published,"neutralization_evidence":observation.continuation_neutralized,"wait_reason":reason}),
-    )
+    )?;
+    if let AdmissionUnit::Invocation(id) = observation.unit {
+        crate::workflow_simulations::settle_agent_runs_tx(tx, (config, &daemon, now), Some(id))?;
+    }
+    Ok(c)
 }
 
 pub(crate) fn requeue(
