@@ -350,3 +350,6 @@ async fn ensure_managed_parent(worktree: &Path) -> Result<(), IpcError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod cldut_050_tests;

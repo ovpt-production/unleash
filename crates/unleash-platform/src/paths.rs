@@ -501,3 +501,6 @@ fn macos_darwin_user_temp_dir() -> Option<PathBuf> {
     let _ = CStr::from_bytes_with_nul;
     None
 }
+
+#[cfg(test)]
+mod cldut_050_tests;

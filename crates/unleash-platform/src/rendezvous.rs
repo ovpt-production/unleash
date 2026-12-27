@@ -787,3 +787,6 @@ pub fn open_confined_regular_file(root: &Path, rel: &str) -> Result<Option<File>
     }
     Ok(None)
 }
+
+#[cfg(test)]
+mod cldut_050_tests;

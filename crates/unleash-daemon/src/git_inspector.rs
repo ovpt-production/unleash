@@ -1488,3 +1488,6 @@ mod tests {
         assert_eq!(before, snapshot(repo.path()));
     }
 }
+
+#[cfg(test)]
+mod cldut_050_tests;
