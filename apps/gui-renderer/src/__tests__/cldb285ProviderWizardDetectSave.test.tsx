@@ -58,10 +58,12 @@ function makeStatefulCloudTransport(liveModels: readonly { name: string }[]) {
       }),
       ReadPolicySummary: okQuery({ global_policy: { revision: 2 }, provider_probe_mandates: [] }),
       GetProviderProfile: (input) => {
-        const pid = typeof input.payload.profile_id === "string"
-          ? input.payload.profile_id
-          : "00000000-0000-4000-8000-000000000999";
-        const ver = typeof input.payload.profile_version === "number" ? input.payload.profile_version : 1;
+        const pid =
+          typeof input.payload.profile_id === "string"
+            ? input.payload.profile_id
+            : "00000000-0000-4000-8000-000000000999";
+        const ver =
+          typeof input.payload.profile_version === "number" ? input.payload.profile_version : 1;
         return okQuery({
           profile_id: pid,
           profile_version: ver,
@@ -102,7 +104,9 @@ function makeStatefulCloudTransport(liveModels: readonly { name: string }[]) {
         if (input.expected_revision !== cur) {
           return Promise.reject(
             Object.assign(
-              new Error(`Conflit de révision : courante ${String(cur)}, attendue ${String(input.expected_revision)}`),
+              new Error(
+                `Conflit de révision : courante ${String(cur)}, attendue ${String(input.expected_revision)}`,
+              ),
               { code: "RevisionConflict" },
             ),
           );
@@ -116,7 +120,9 @@ function makeStatefulCloudTransport(liveModels: readonly { name: string }[]) {
         if (input.expected_revision !== cur) {
           return Promise.reject(
             Object.assign(
-              new Error(`Conflit de révision profil : courante ${String(cur)}, attendue ${String(input.expected_revision)}`),
+              new Error(
+                `Conflit de révision profil : courante ${String(cur)}, attendue ${String(input.expected_revision)}`,
+              ),
               { code: "RevisionConflict" },
             ),
           );
@@ -140,7 +146,10 @@ function makeStatefulCloudTransport(liveModels: readonly { name: string }[]) {
       byte_length_accepted: 32,
     }),
   );
-  return { transport: Object.assign(transport, { completeNativeSecretImport: completeMock }), completeMock };
+  return {
+    transport: Object.assign(transport, { completeNativeSecretImport: completeMock }),
+    completeMock,
+  };
 }
 
 describe("CLDB-285 ProviderSetupWizard détection puis enregistrement sans double clé ni RevisionConflict", () => {

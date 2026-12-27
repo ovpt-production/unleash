@@ -31,7 +31,10 @@ describe("CLDB-282 NativeSecretsSettings enregistre exactement outcome.secret_re
     const storedKeys: string[] = [];
     const transport = new FixtureTransport({
       queries: {
-        GetDaemonStatus: okQuery({ mode: "ready", authority_generation: "00000000-0000-4000-8000-000000000010" }),
+        GetDaemonStatus: okQuery({
+          mode: "ready",
+          authority_generation: "00000000-0000-4000-8000-000000000010",
+        }),
         ListProjects: okQuery([]),
         ReadSettings: okQuery({}),
         GetSecretReferenceStatus: okQuery({ references: [] }),

@@ -146,9 +146,10 @@ describe("CLDB-452 Notion token renewal host alignment & latest active secret se
     });
     const beginReq = base.commands("BeginSecretImport")[0]?.request;
     const setRefReq = base.commands("SetSecretReference")[0]?.request;
-    expect(beginReq?.aggregate_id, "CLDB-452: import_session_id doit être distinct du compte").not.toBe(
-      EXISTING_NOTION_ACC_ID,
-    );
+    expect(
+      beginReq?.aggregate_id,
+      "CLDB-452: import_session_id doit être distinct du compte",
+    ).not.toBe(EXISTING_NOTION_ACC_ID);
     expect(beginReq?.payload).toMatchObject({
       target_kind: "connector",
       target_id: EXISTING_NOTION_ACC_ID,

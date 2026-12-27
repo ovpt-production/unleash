@@ -44,10 +44,7 @@ describe("CLDB-615 — renouvellement OAuth d’un compte existant", () => {
               client_profile: "ovpt_official",
               profile_ref: null,
               secret_ref_id: null,
-              consented_scopes: [
-                "openid",
-                "https://www.googleapis.com/auth/drive.readonly",
-              ],
+              consented_scopes: ["openid", "https://www.googleapis.com/auth/drive.readonly"],
               revision: 2,
             },
           ],
@@ -78,10 +75,7 @@ describe("CLDB-615 — renouvellement OAuth d’un compte existant", () => {
       client_profile: "ovpt_official",
       pkce: true,
       account_id: ACCOUNT_ID,
-      requested_scopes: [
-        "openid",
-        "https://www.googleapis.com/auth/drive.readonly",
-      ],
+      requested_scopes: ["openid", "https://www.googleapis.com/auth/drive.readonly"],
     });
   });
 

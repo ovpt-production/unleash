@@ -13,7 +13,12 @@ const loop = {
   items: { source: "path", path: "/input/table" },
   body: item,
 };
-const repeat = { kind: "repeat", id: "suite", until: { op: "exists", path: "/input/done" }, body: item };
+const repeat = {
+  kind: "repeat",
+  id: "suite",
+  until: { op: "exists", path: "/input/done" },
+  body: item,
+};
 
 function summary(body: unknown) {
   return flattenWorkflowSteps({ body: body as Record<string, unknown> })[0]?.summary;

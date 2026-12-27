@@ -28,7 +28,11 @@ function okReceipt(input: GuiCommandInput): CommandReceipt {
   };
 }
 
-async function pickSmartOption(user: ReturnType<typeof userEvent.setup>, comboboxName: string, optionName: string) {
+async function pickSmartOption(
+  user: ReturnType<typeof userEvent.setup>,
+  comboboxName: string,
+  optionName: string,
+) {
   const input = screen.getByRole("combobox", { name: comboboxName });
   const group = input.closest("[role=group]") as HTMLElement;
   await user.click(within(group).getByRole("button", { name: /Afficher les choix/ }));

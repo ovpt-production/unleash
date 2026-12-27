@@ -85,9 +85,7 @@ describe("CLDB-456 default minimal OAuth scopes in GUI", () => {
     await user.click(await screen.findByRole("option", { name: "Notion" }));
     await user.click(screen.getByRole("combobox", { name: "Connexion Notion" }));
     await user.keyboard("{ArrowDown}");
-    await user.click(
-      await screen.findByRole("option", { name: /Autoriser dans le navigateur/i }),
-    );
+    await user.click(await screen.findByRole("option", { name: /Autoriser dans le navigateur/i }));
     await user.click(within(accountsRegion).getByRole("button", { name: "Connecter le compte" }));
     await waitFor(() => {
       expect(transport.commands("ConnectAccount")).toHaveLength(3);

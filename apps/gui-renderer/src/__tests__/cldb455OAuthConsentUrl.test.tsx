@@ -46,8 +46,7 @@ describe("CLDB-455 OAuth consent_url presentation and opening", () => {
         GetSecretReferenceStatus: okQuery({ items: [] }),
         GetAccountConnection: ({ payload }) =>
           okQuery({
-            connection_id:
-              typeof payload.connection_id === "string" ? payload.connection_id : "",
+            connection_id: typeof payload.connection_id === "string" ? payload.connection_id : "",
             state: "user_action_required",
             consent_url: CONSENT_URL,
           }),

@@ -217,7 +217,8 @@ export function ConnectorSetup({
     selectedAccount.clientProfile !== "internal_token"
       ? selectedAccount
       : null;
-  const canRenewOAuth = !busy && selectedOAuthAccount !== null && isValidUuid(selectedOAuthAccount.id);
+  const canRenewOAuth =
+    !busy && selectedOAuthAccount !== null && isValidUuid(selectedOAuthAccount.id);
 
   function renewSelectedOAuth() {
     if (!selectedOAuthAccount || busy || !isValidUuid(selectedOAuthAccount.id)) return;
@@ -330,239 +331,241 @@ export function ConnectorSetup({
           </Button>
         </div>
       ) : null}
-    <CatalogDetails title="Ajouter un compte" action>
-      <div className="catalog-fields">
-        <SmartField
-          label="Fournisseur documentaire"
-          options={providers}
-          value={provider}
-          onValueChange={(value) => {
-            if (value !== provider) {
-              setProvider(value);
-              setScopes([]);
-              setLastScope("");
-              setCustomScopes("");
-              // AUI-1087 : réinitialiser le profil personnalisé lors du changement de fournisseur.
-              setProfile("ovpt_official");
-              setCustomProfile("");
-              setSelectedRef("");
-              // AUI-1085 : sur le Web sans coffre natif ni référence existante, proposer directement OAuth navigateur.
-              if (
-                value === "notion" &&
-                !canImportNativeSecrets &&
-                refsState === "ready" &&
-                compatibleRefs.length === 0 &&
-                remoteOauthAllowed
-              ) {
-                setNotionAuthMode("oauth_pkce");
-              }
-            }
-          }}
-          disabled={busy || commandBlocked}
-        />
-        {provider === "notion" ? (
+      <CatalogDetails title="Ajouter un compte" action>
+        <div className="catalog-fields">
           <SmartField
-            label="Connexion Notion"
-            options={authModes}
-            value={notionAuthMode}
-            onValueChange={setNotionAuthMode}
-            disabled={busy || commandBlocked}
-          />
-        ) : null}
-        {secretFlow ? (
-          <SmartField
-            label="Référence de secret Notion"
-            options={compatibleRefs.map((ref) => {
-              const linkedAccount = accounts.find((account) => account.id === ref.targetId);
-              const scopeSuffix = ref.scopeKind
-                ? ` (${refScopeLabels[ref.scopeKind] ?? ref.scopeKind})`
-                : "";
-              const targetShort = ref.targetId ? `#${ref.targetId.slice(0, 8)}` : "";
-              const label = linkedAccount
-                ? `${connectorAccountDisplayName(linkedAccount, accounts)}${scopeSuffix}`
-                : `Notion · nouveau compte ${targetShort}${scopeSuffix}`.trim();
-              return {
-                value: ref.refId,
-                label,
-                description: linkedAccount ? "Compte Notion existant" : "Nouveau compte Notion",
-                keywords: [
-                  ref.refId,
-                  ...(ref.targetId ? [ref.targetId] : []),
-                  ...(linkedAccount?.profileRef ? [linkedAccount.profileRef] : []),
-                  ...(linkedAccount?.tenantOrWorkspaceId
-                    ? [linkedAccount.tenantOrWorkspaceId]
-                    : []),
-                  ...(linkedAccount?.principalSubjectId ? [linkedAccount.principalSubjectId] : []),
-                ],
-              };
-            })}
-            value={secretRef?.refId ?? ""}
-            onValueChange={setSelectedRef}
-            loading={refsState === "loading"}
-            disabled={busy || commandBlocked || refsState === "error"}
-            placeholder={ambiguousNotionRef ? "Choisissez le compte Notion cible" : "Rechercher…"}
-            emptyMessage={
-              refsState === "error"
-                ? "Lecture des références en échec."
-                : "Aucune référence de connecteur disponible."
-            }
-          />
-        ) : null}
-        {!secretFlow ? (
-          <SmartField
-            label="Profil client"
-            options={profiles}
-            value={profile}
-            onValueChange={(next) => {
-              setProfile(next);
-              if (next !== "bring_your_own") {
+            label="Fournisseur documentaire"
+            options={providers}
+            value={provider}
+            onValueChange={(value) => {
+              if (value !== provider) {
+                setProvider(value);
+                setScopes([]);
+                setLastScope("");
+                setCustomScopes("");
+                // AUI-1087 : réinitialiser le profil personnalisé lors du changement de fournisseur.
+                setProfile("ovpt_official");
                 setCustomProfile("");
+                setSelectedRef("");
+                // AUI-1085 : sur le Web sans coffre natif ni référence existante, proposer directement OAuth navigateur.
+                if (
+                  value === "notion" &&
+                  !canImportNativeSecrets &&
+                  refsState === "ready" &&
+                  compatibleRefs.length === 0 &&
+                  remoteOauthAllowed
+                ) {
+                  setNotionAuthMode("oauth_pkce");
+                }
               }
             }}
             disabled={busy || commandBlocked}
           />
-        ) : null}
-        {!secretFlow && profile === "bring_your_own" ? (
-          <SmartField
-            label="Référence du profil personnalisé"
-            options={knownProfiles.map((ref) => ({ value: ref, label: ref }))}
-            value={customProfile}
-            onValueChange={setCustomProfile}
-            allowCustomValue
-            disabled={busy || commandBlocked}
-          />
-        ) : null}
-      </div>
-      {secretFlow && refsState === "error" ? (
-        <div className="space-error-box" role="alert" data-testid="connector-refs-error">
-          <span>Impossible de lire les références de secrets Notion depuis le service.</span>
-          {onRetryRefs ? (
-            <Button className="control-button" onPress={onRetryRefs}>
-              Réessayer la lecture des références
-            </Button>
-          ) : null}
-        </div>
-      ) : secretFlow && refsState === "ready" && !secretRef && compatibleRefs.length === 0 ? (
-        <div className="catalog-stack" data-testid="connector-notion-empty-help">
-          <p className="catalog-caption">
-            {enterpriseLocked ? (
-              <>
-                Les secrets de connecteurs sont gérés de manière centralisée dans AI-Guard.
-                {aiGuardProvidersUrl ? (
-                  <>
-                    {" "}
-                    <a href={aiGuardProvidersUrl} target="_blank" rel="noopener noreferrer">
-                      Ouvrir AI-Guard
-                    </a>
-                  </>
-                ) : null}
-              </>
-            ) : !canImportNativeSecrets ? (
-              remoteOauthAllowed ? (
-                "L’import interactif d’un jeton dans le Coffre de secrets est indisponible depuis le navigateur. Utilisez l’autorisation navigateur ou demandez à un opérateur local de préparer la référence."
-              ) : (
-                "L’import interactif de secret et l’OAuth distant sont désactivés dans cette session Web. Demandez à l’opérateur de l’hôte local de préparer la référence de secret Notion."
-              )
-            ) : (
-              "Importez d’abord une référence de connecteur dans Paramètres → Sécurité & Garde → Coffre de secrets."
-            )}
-          </p>
-          {!enterpriseLocked && !canImportNativeSecrets && remoteOauthAllowed ? (
-            <div className="space-actions">
-              <Button
-                className="control-button"
-                isDisabled={busy || commandBlocked}
-                onPress={() => {
-                  setNotionAuthMode("oauth_pkce");
-                }}
-              >
-                Passer à l’autorisation dans le navigateur
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      <details className="ovpt-disclosure">
-        <summary>Options d’authentification</summary>
-        <div className="ovpt-disclosure__body space-stack">
-          {knownScopes.length > 0 ? (
+          {provider === "notion" ? (
             <SmartField
-              label="Ajouter une autorisation connue"
-              options={knownScopes.map((scope) => ({
-                value: scope,
-                label: scopeLabels[scope] ?? scope,
-                description: scopes.includes(scope) ? "Déjà ajoutée" : undefined,
-                keywords: [scope],
-              }))}
-              value={lastScope}
-              onValueChange={(scope) => {
-                if (scope) {
-                  setScopes((current) => [...new Set([...current, scope])]);
-                  setLastScope(scope);
+              label="Connexion Notion"
+              options={authModes}
+              value={notionAuthMode}
+              onValueChange={setNotionAuthMode}
+              disabled={busy || commandBlocked}
+            />
+          ) : null}
+          {secretFlow ? (
+            <SmartField
+              label="Référence de secret Notion"
+              options={compatibleRefs.map((ref) => {
+                const linkedAccount = accounts.find((account) => account.id === ref.targetId);
+                const scopeSuffix = ref.scopeKind
+                  ? ` (${refScopeLabels[ref.scopeKind] ?? ref.scopeKind})`
+                  : "";
+                const targetShort = ref.targetId ? `#${ref.targetId.slice(0, 8)}` : "";
+                const label = linkedAccount
+                  ? `${connectorAccountDisplayName(linkedAccount, accounts)}${scopeSuffix}`
+                  : `Notion · nouveau compte ${targetShort}${scopeSuffix}`.trim();
+                return {
+                  value: ref.refId,
+                  label,
+                  description: linkedAccount ? "Compte Notion existant" : "Nouveau compte Notion",
+                  keywords: [
+                    ref.refId,
+                    ...(ref.targetId ? [ref.targetId] : []),
+                    ...(linkedAccount?.profileRef ? [linkedAccount.profileRef] : []),
+                    ...(linkedAccount?.tenantOrWorkspaceId
+                      ? [linkedAccount.tenantOrWorkspaceId]
+                      : []),
+                    ...(linkedAccount?.principalSubjectId
+                      ? [linkedAccount.principalSubjectId]
+                      : []),
+                  ],
+                };
+              })}
+              value={secretRef?.refId ?? ""}
+              onValueChange={setSelectedRef}
+              loading={refsState === "loading"}
+              disabled={busy || commandBlocked || refsState === "error"}
+              placeholder={ambiguousNotionRef ? "Choisissez le compte Notion cible" : "Rechercher…"}
+              emptyMessage={
+                refsState === "error"
+                  ? "Lecture des références en échec."
+                  : "Aucune référence de connecteur disponible."
+              }
+            />
+          ) : null}
+          {!secretFlow ? (
+            <SmartField
+              label="Profil client"
+              options={profiles}
+              value={profile}
+              onValueChange={(next) => {
+                setProfile(next);
+                if (next !== "bring_your_own") {
+                  setCustomProfile("");
                 }
               }}
               disabled={busy || commandBlocked}
             />
           ) : null}
-          {scopes.length > 0 ? (
-            <ul className="catalog-list" aria-label="Autorisations demandées">
-              {scopes.map((scope) => (
-                <li key={scope}>
-                  <div className="catalog-row">
-                    <span>{scopeLabels[scope] ?? scope}</span>
-                    <Button
-                      className="control-button"
-                      aria-label={`Retirer l’autorisation ${scopeLabels[scope] ?? scope}`}
-                      onPress={() => {
-                        setScopes((current) => current.filter((value) => value !== scope));
-                        if (scope === lastScope) setLastScope("");
-                      }}
-                      isDisabled={busy || commandBlocked}
-                    >
-                      Retirer
-                    </Button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {secretFlow && secretRef ? (
-            <CatalogMeta
-              rows={[
-                ["Référence du coffre", secretRef.refId],
-                ["Cible", secretRef.targetId],
-              ]}
-            />
-          ) : null}
-          <label className="space-field">
-            <span>Autorisations supplémentaires</span>
-            <input
-              className="control-input"
-              value={customScopes}
-              onChange={(event) => {
-                setCustomScopes(event.currentTarget.value);
-              }}
-              placeholder="Séparez les valeurs par des virgules"
+          {!secretFlow && profile === "bring_your_own" ? (
+            <SmartField
+              label="Référence du profil personnalisé"
+              options={knownProfiles.map((ref) => ({ value: ref, label: ref }))}
+              value={customProfile}
+              onValueChange={setCustomProfile}
+              allowCustomValue
               disabled={busy || commandBlocked}
             />
-          </label>
+          ) : null}
         </div>
-      </details>
-      <div className="space-actions">
-        <Button
-          className="control-button control-button-primary"
-          isDisabled={!canConnect}
-          onPress={connect}
-        >
-          {secretFlow ? "Connecter avec la référence" : "Connecter le compte"}
-        </Button>
-      </div>
-      {!canConnect && !busy && disabledReason ? (
-        <p className="catalog-caption" data-testid="connector-setup-disabled-reason">
-          {disabledReason}
-        </p>
-      ) : null}
-    </CatalogDetails>
+        {secretFlow && refsState === "error" ? (
+          <div className="space-error-box" role="alert" data-testid="connector-refs-error">
+            <span>Impossible de lire les références de secrets Notion depuis le service.</span>
+            {onRetryRefs ? (
+              <Button className="control-button" onPress={onRetryRefs}>
+                Réessayer la lecture des références
+              </Button>
+            ) : null}
+          </div>
+        ) : secretFlow && refsState === "ready" && !secretRef && compatibleRefs.length === 0 ? (
+          <div className="catalog-stack" data-testid="connector-notion-empty-help">
+            <p className="catalog-caption">
+              {enterpriseLocked ? (
+                <>
+                  Les secrets de connecteurs sont gérés de manière centralisée dans AI-Guard.
+                  {aiGuardProvidersUrl ? (
+                    <>
+                      {" "}
+                      <a href={aiGuardProvidersUrl} target="_blank" rel="noopener noreferrer">
+                        Ouvrir AI-Guard
+                      </a>
+                    </>
+                  ) : null}
+                </>
+              ) : !canImportNativeSecrets ? (
+                remoteOauthAllowed ? (
+                  "L’import interactif d’un jeton dans le Coffre de secrets est indisponible depuis le navigateur. Utilisez l’autorisation navigateur ou demandez à un opérateur local de préparer la référence."
+                ) : (
+                  "L’import interactif de secret et l’OAuth distant sont désactivés dans cette session Web. Demandez à l’opérateur de l’hôte local de préparer la référence de secret Notion."
+                )
+              ) : (
+                "Importez d’abord une référence de connecteur dans Paramètres → Sécurité & Garde → Coffre de secrets."
+              )}
+            </p>
+            {!enterpriseLocked && !canImportNativeSecrets && remoteOauthAllowed ? (
+              <div className="space-actions">
+                <Button
+                  className="control-button"
+                  isDisabled={busy || commandBlocked}
+                  onPress={() => {
+                    setNotionAuthMode("oauth_pkce");
+                  }}
+                >
+                  Passer à l’autorisation dans le navigateur
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        <details className="ovpt-disclosure">
+          <summary>Options d’authentification</summary>
+          <div className="ovpt-disclosure__body space-stack">
+            {knownScopes.length > 0 ? (
+              <SmartField
+                label="Ajouter une autorisation connue"
+                options={knownScopes.map((scope) => ({
+                  value: scope,
+                  label: scopeLabels[scope] ?? scope,
+                  description: scopes.includes(scope) ? "Déjà ajoutée" : undefined,
+                  keywords: [scope],
+                }))}
+                value={lastScope}
+                onValueChange={(scope) => {
+                  if (scope) {
+                    setScopes((current) => [...new Set([...current, scope])]);
+                    setLastScope(scope);
+                  }
+                }}
+                disabled={busy || commandBlocked}
+              />
+            ) : null}
+            {scopes.length > 0 ? (
+              <ul className="catalog-list" aria-label="Autorisations demandées">
+                {scopes.map((scope) => (
+                  <li key={scope}>
+                    <div className="catalog-row">
+                      <span>{scopeLabels[scope] ?? scope}</span>
+                      <Button
+                        className="control-button"
+                        aria-label={`Retirer l’autorisation ${scopeLabels[scope] ?? scope}`}
+                        onPress={() => {
+                          setScopes((current) => current.filter((value) => value !== scope));
+                          if (scope === lastScope) setLastScope("");
+                        }}
+                        isDisabled={busy || commandBlocked}
+                      >
+                        Retirer
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {secretFlow && secretRef ? (
+              <CatalogMeta
+                rows={[
+                  ["Référence du coffre", secretRef.refId],
+                  ["Cible", secretRef.targetId],
+                ]}
+              />
+            ) : null}
+            <label className="space-field">
+              <span>Autorisations supplémentaires</span>
+              <input
+                className="control-input"
+                value={customScopes}
+                onChange={(event) => {
+                  setCustomScopes(event.currentTarget.value);
+                }}
+                placeholder="Séparez les valeurs par des virgules"
+                disabled={busy || commandBlocked}
+              />
+            </label>
+          </div>
+        </details>
+        <div className="space-actions">
+          <Button
+            className="control-button control-button-primary"
+            isDisabled={!canConnect}
+            onPress={connect}
+          >
+            {secretFlow ? "Connecter avec la référence" : "Connecter le compte"}
+          </Button>
+        </div>
+        {!canConnect && !busy && disabledReason ? (
+          <p className="catalog-caption" data-testid="connector-setup-disabled-reason">
+            {disabledReason}
+          </p>
+        ) : null}
+      </CatalogDetails>
     </>
   );
 }

@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Contre-audit BARB2-116 (groupe M-UNL2) : contrat ASCII, lecture lineaire, statuts reels du daemon.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 use unleash_domain::{AuthorityGeneration, ProjectId};
 use unleash_protocol::{OperationKind, OperationName as Op};
-use tokio::sync::mpsc;
 use unleash_tui::{
     BackendCommand, BackendUpdate, Space, TerminalCapabilities, TuiState, apply_backend_update,
     handle_terminal_event, render_once,
@@ -83,7 +88,10 @@ fn contre_116_ascii_lineaire_et_standard() {
             fautes.push(format!("lineaire={linear} : {bad:?}"));
         }
     }
-    assert!(fautes.is_empty(), "chrome non ASCII en --ascii : {fautes:?}");
+    assert!(
+        fautes.is_empty(),
+        "chrome non ASCII en --ascii : {fautes:?}"
+    );
 }
 
 /// Ouvre la palette au clavier, tape le nom exact, valide, et rend le projet de la requete emise.
@@ -98,7 +106,11 @@ fn palette(s: &mut TuiState, op: Op) -> Option<Option<ProjectId>> {
     }
     press(s, KeyCode::Enter, KeyModifiers::NONE);
     while let Ok(cmd) = rx.try_recv() {
-        if let BackendCommand::Query { operation, project_id, .. } = cmd
+        if let BackendCommand::Query {
+            operation,
+            project_id,
+            ..
+        } = cmd
             && operation == op
         {
             return Some(project_id);
@@ -123,20 +135,36 @@ fn contre_116_autres_lectures_en_lineaire() {
         let mut emise = false;
         for (k, linear) in [false, true].into_iter().enumerate() {
             let mut s = state(false, linear, Space::Overview);
-            let Some(project_id) = palette(&mut s, op) else { break };
+            let Some(project_id) = palette(&mut s, op) else {
+                break;
+            };
             emise = true;
-            apply_backend_update(&mut s, BackendUpdate::QueryAnswered {
-                operation: op,
-                project_id,
-                result: json!({"temoin":"VALEUR-TEMOIN-42"}),
-                watermark: None,
-            });
+            apply_backend_update(
+                &mut s,
+                BackendUpdate::QueryAnswered {
+                    operation: op,
+                    project_id,
+                    result: json!({"temoin":"VALEUR-TEMOIN-42"}),
+                    watermark: None,
+                },
+            );
             let text = screen(&mut s, 100, 40);
             vu[k] = text.contains("VALEUR-TEMOIN-42");
             // Aucun espace ne traite cette lecture : l'inspecteur est sa seule restitution.
             if op == Op::GetClientCapabilities {
-                println!("--- {} lineaire={linear}, reponse visible={}", op.as_str(), vu[k]);
-                println!("{}", text.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"));
+                println!(
+                    "--- {} lineaire={linear}, reponse visible={}",
+                    op.as_str(),
+                    vu[k]
+                );
+                println!(
+                    "{}",
+                    text.lines()
+                        .map(str::trim_end)
+                        .filter(|l| !l.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                );
             }
         }
         if emise {
@@ -146,7 +174,14 @@ fn contre_116_autres_lectures_en_lineaire() {
             omises.push(op.as_str());
         }
     }
-    println!("lectures emises au clavier sans selection : {emises} ; lisibles en standard mais pas en lineaire : {}", omises.len());
+    println!(
+        "lectures emises au clavier sans selection : {emises} ; lisibles en standard mais pas en lineaire : {}",
+        omises.len()
+    );
     println!("{}", omises.join(", "));
-    assert!(omises.is_empty(), "{} reponses annoncees lues restent invisibles en lecture lineaire", omises.len());
+    assert!(
+        omises.is_empty(),
+        "{} reponses annoncees lues restent invisibles en lecture lineaire",
+        omises.len()
+    );
 }

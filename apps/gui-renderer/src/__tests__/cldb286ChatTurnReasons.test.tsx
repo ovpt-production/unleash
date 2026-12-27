@@ -29,7 +29,10 @@ function makeFailedTurn(reason: string): AssistantTurn {
 describe("CLDB-286 ChatTurnStatus reconnaît les ReasonCode majuscules du démon", () => {
   it("cldb_286_affiche_explications_pour_BUDGET_EXHAUSTED_MODEL_CALLS_FORBIDDEN_et_PRICING_UNKNOWN", () => {
     const cases: ReadonlyArray<readonly [string, string]> = [
-      ["BUDGET_EXHAUSTED", "Le budget configuré pour ce modèle ou ce projet est atteint ou manquant."],
+      [
+        "BUDGET_EXHAUSTED",
+        "Le budget configuré pour ce modèle ou ce projet est atteint ou manquant.",
+      ],
       ["MODEL_CALLS_FORBIDDEN", "La politique interdit les appels au modèle."],
       ["PRICING_UNKNOWN", "Ce modèle n’a pas de tarif connu."],
     ];

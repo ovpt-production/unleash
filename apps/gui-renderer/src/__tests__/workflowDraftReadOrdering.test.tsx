@@ -120,14 +120,12 @@ it.each(["avant le reçu", "après le reçu"])(
       await release();
       await finish();
     }
-    const output = bus
-      .commands("SaveWorkflowDraft")
-      .map(({ request: q }) => ({
-        id: q.aggregate_id,
-        revision: q.expected_revision,
-        title: (JSON.parse(String(q.payload.text)) as { name: string }).name,
-      }));
-    const revision = sourceField().labels?.[0]?.textContent?.match(/révision (\d+)/)?.[1];
+    const output = bus.commands("SaveWorkflowDraft").map(({ request: q }) => ({
+      id: q.aggregate_id,
+      revision: q.expected_revision,
+      title: (JSON.parse(String(q.payload.text)) as { name: string }).name,
+    }));
+    const revision = sourceField().labels[0]?.textContent.match(/révision (\d+)/)?.[1];
     const back = screen.queryByRole("button", { name: "Revoir les étapes" });
     if (back) await user.click(back);
     expect(title()).toHaveValue("Sud");

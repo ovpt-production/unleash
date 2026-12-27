@@ -25,7 +25,10 @@ function shown(ast: MarkdownDocumentAst) {
 }
 
 it("témoin : la projection corrigée affiche tous ses nœuds", () => {
-  const ast = reportSnapshotToMarkdownAst({ title: "Essai", rows: [{ key: "A", verdict: "Terminé" }] });
+  const ast = reportSnapshotToMarkdownAst({
+    title: "Essai",
+    rows: [{ key: "A", verdict: "Terminé" }],
+  });
   expect(ast.total_nodes).toBe(count(ast.blocks));
   expect(shown(ast)).toContain(String(count(ast.blocks)));
 });
@@ -36,11 +39,15 @@ it("lecteur de repli du navigateur", async () => {
   );
   expect(ast).toEqual(buildSafeFallbackMarkdownAst(M0_SAMPLE_MARKDOWN_REPORT));
   expect(shown(ast)).toContain(String(count(ast.blocks)));
-  expect(ast.total_nodes, "le compte comprend les nœuds enfants du rapport").toBe(count(ast.blocks));
+  expect(ast.total_nodes, "le compte comprend les nœuds enfants du rapport").toBe(
+    count(ast.blocks),
+  );
 });
 
 it("rapport d’exemple de la démonstration", () => {
   const ast = buildInitialReportAst();
   expect(shown(ast)).toContain(String(count(ast.blocks)));
-  expect(ast.total_nodes, "le compte comprend les nœuds enfants du rapport").toBe(count(ast.blocks));
+  expect(ast.total_nodes, "le compte comprend les nœuds enfants du rapport").toBe(
+    count(ast.blocks),
+  );
 });

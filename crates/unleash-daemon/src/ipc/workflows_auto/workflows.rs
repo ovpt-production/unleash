@@ -3073,7 +3073,6 @@ fn t_f006_008_parallel_uses_only_the_branches_reached_in_this_run() {
 #[cfg(test)]
 mod cldb_402_tests;
 
-
 // M298-R7-R01
 // T-F006-008 / REQ-WF-005. La trace d'une jointure tient compte des échecs arrivés avant le seuil.
 #[cfg(test)]
