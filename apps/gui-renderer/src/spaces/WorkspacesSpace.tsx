@@ -2,10 +2,16 @@
 
 import { useCallback, useContext, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
+import { FolderCheck, HardDrive } from "lucide-react";
 import { DiffAndReportPanel } from "../components/DiffAndReportPanel";
 import { SmartField } from "../components/SmartField";
 import { buildInitialReportAst, buildTenThousandLineDiff } from "../data/m0Fixtures";
 import { decodeWorkspaceDiffOutcome } from "../ipc/connectedProjections";
+import {
+  formatBytesAsMib,
+  isK8sManagedWorkspace,
+  resolvePersistentWorkspaceInfo,
+} from "../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type {
   DiffDocument,
@@ -28,6 +34,7 @@ import {
 } from "./catalogPresentation";
 import {
   CommandFeedbackBox,
+  InlineConfirmDialog,
   ParityOperationDrawer,
   QueryStateView,
   asOptionalRecord,
@@ -37,8 +44,10 @@ import {
   readOptionalNumber,
   readOptionalString,
   readString,
+  readUrlSearchParam,
   useProjectDirectory,
   useSpaceCommand,
+  useUrlSearchParamSync,
 } from "./shared";
 
 const workspaceKindLabels: Readonly<Record<string, string>> = {
@@ -152,17 +161,25 @@ export function WorkspacesSpace({
 }) {
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
+  const k8sManaged =
+    isK8sManagedWorkspace(runtime.remoteSession) || runtime.persistentWorkspace !== null;
+  const persistentInfo = useMemo(
+    () => (k8sManaged ? resolvePersistentWorkspaceInfo(runtime.remoteSession) : null),
+    [k8sManaged, runtime.remoteSession],
+  );
   const headingId = useId();
   const [attempt, setAttempt] = useState(0);
   const context = useContext(ProjectContext);
   const [adding, setAdding] = useState(false);
   const [dismissedRequest, setDismissedRequest] = useState(0);
-  const showAdd = adding || createRequest !== dismissedRequest;
+  const showAdd = !k8sManaged && (adding || createRequest !== dismissedRequest);
   const [selected, setSelected] = useState<{
     repo: string;
     workspace: string | null;
     path: string;
   } | null>(null);
+  const [urlWorktreePath] = useState<string | null>(() => readUrlSearchParam("worktree"));
+  const [confirmRetireOpen, setConfirmRetireOpen] = useState(false);
   const [prepared, setPrepared] = useState<{ repo: string; source: string; id: string } | null>(
     null,
   );
@@ -222,7 +239,7 @@ export function WorkspacesSpace({
   const scopedSelection =
     selected && selected.repo === activeRepoId && selected.workspace === workspaceId
       ? selected.path
-      : null;
+      : urlWorktreePath;
   const manualWorktree = worktrees.find((item) => item.path === scopedSelection);
   const observedWorktree =
     manualWorktree ??
@@ -340,15 +357,48 @@ export function WorkspacesSpace({
       ? prepared.id
       : selectedId;
 
+  useUrlSearchParamSync({
+    worktree: selected?.path ?? null,
+  });
+
+  const usedBytes = persistentInfo?.storageUsedBytes ?? 0;
+  const usedMibExact = usedBytes / (1024 * 1024);
+  const limitMib = persistentInfo?.storageLimitMib ?? null;
+  const storagePercent =
+    limitMib !== null && limitMib > 0
+      ? Math.min(100, Math.round((usedMibExact / limitMib) * 100))
+      : null;
+
+  const canRetireWorktree = Boolean(
+    !readOnlySession &&
+    managed &&
+    managed.revision !== null &&
+    managed.state !== "retired" &&
+    command.state.kind !== "submitting",
+  );
+  const retireDisabledReason = readOnlySession
+    ? "Action désactivée en session lecture seule."
+    : command.state.kind === "submitting"
+      ? "Retrait en cours…"
+      : !managed || managed.revision === null
+        ? "Seule une copie gérée par Unleash peut être retirée."
+        : managed.state === "retired"
+          ? "Cette copie est déjà retirée."
+          : null;
+
   return (
     <section className="catalog-page exploration-page workspaces-page" aria-labelledby={headingId}>
       <CatalogHeader
         id={headingId}
         title="Espaces de travail"
-        description="Retrouvez les dossiers et copies Git de votre projet."
+        description={
+          k8sManaged
+            ? "Votre dossier de travail persistant est monté automatiquement et conservé au redémarrage."
+            : "Retrouvez les dossiers et copies Git de votre projet."
+        }
         actions={
           <>
-            {activeProject && workspaceRows.length > 0 ? (
+            {!k8sManaged && activeProject && workspaceRows.length > 0 ? (
               <Button
                 className="control-button control-button-primary"
                 onPress={() => {
@@ -364,7 +414,56 @@ export function WorkspacesSpace({
           </>
         }
       />
-      {activeProject && showAdd ? (
+      {k8sManaged && persistentInfo ? (
+        <section
+          className="persistent-workspace-card"
+          aria-label="Dossier de travail persistant"
+          data-testid="persistent-workspace-card"
+        >
+          <div className="catalog-row">
+            <div className="ui-remote-card-head">
+              <FolderCheck size={18} strokeWidth={1.85} aria-hidden="true" />
+              <h3>Dossier de travail persistant</h3>
+            </div>
+            <span className="badge badge-success" data-testid="persistent-workspace-badge">
+              Persistant · conservé au redémarrage
+            </span>
+          </div>
+          <p className="space-subtitle">
+            {persistentInfo.label
+              ? `Espace « ${persistentInfo.label} » monté automatiquement. Vos fichiers et dépôts enregistrés dans ce dossier survivent aux mises en veille et redémarrages.`
+              : "Votre volume de travail est monté automatiquement. Vos fichiers survivent aux mises en veille et redémarrages."}
+          </p>
+          <dl className="ui-struct-kv-grid">
+            <div className="ui-struct-kv-item">
+              <dt>Dossier monté</dt>
+              <dd className="mono" data-testid="persistent-workspace-dir">
+                {persistentInfo.workspaceDir}
+              </dd>
+            </div>
+            <div className="ui-struct-kv-item" data-testid="persistent-workspace-storage-gauge">
+              <dt>
+                <HardDrive size={13} strokeWidth={1.85} aria-hidden="true" /> Stockage persistant
+              </dt>
+              <dd className="space-stack">
+                <span>
+                  {limitMib !== null
+                    ? `${formatBytesAsMib(usedBytes)} / ${limitMib.toLocaleString("fr-FR")} Mio${storagePercent !== null ? ` (${String(storagePercent)} %)` : ""}`
+                    : `${formatBytesAsMib(usedBytes)} utilisés`}
+                </span>
+                {limitMib !== null && limitMib > 0 ? (
+                  <progress
+                    value={Math.min(usedMibExact, limitMib)}
+                    max={limitMib}
+                    aria-label="Utilisation du dossier de travail persistant"
+                  />
+                ) : null}
+              </dd>
+            </div>
+          </dl>
+        </section>
+      ) : null}
+      {!k8sManaged && activeProject && showAdd ? (
         <WorkspaceAddForm
           key={activeProject}
           transport={transport}
@@ -397,15 +496,21 @@ export function WorkspacesSpace({
                 items.length === 0 ? (
                   <div className="exploration-empty">
                     <h4>Votre projet, à portée de main</h4>
-                    <p>Aucun espace enregistré pour ce projet.</p>
-                    <Button
-                      className="control-button control-button-primary"
-                      onPress={() => {
-                        setAdding(true);
-                      }}
-                    >
-                      Ajouter un espace de travail
-                    </Button>
+                    <p>
+                      {k8sManaged && persistentInfo
+                        ? `Votre dossier persistant (${persistentInfo.workspaceDir}) est prêt et monté automatiquement.`
+                        : "Aucun espace enregistré pour ce projet."}
+                    </p>
+                    {!k8sManaged ? (
+                      <Button
+                        className="control-button control-button-primary"
+                        onPress={() => {
+                          setAdding(true);
+                        }}
+                      >
+                        Ajouter un espace de travail
+                      </Button>
+                    ) : null}
                   </div>
                 ) : (
                   <ul className="exploration-cards">
@@ -565,38 +670,51 @@ export function WorkspacesSpace({
                 <div className="space-actions">
                   <Button
                     className="control-button"
-                    isDisabled={
-                      readOnlySession ||
-                      !managed ||
-                      managed.revision === null ||
-                      managed.state === "retired" ||
-                      command.state.kind === "submitting"
-                    }
+                    isDisabled={!canRetireWorktree}
                     onPress={() => {
-                      if (readOnlySession || managed?.revision === null || !managed) return;
-                      retiringIdRef.current = selectedId;
-                      setRetiringId(selectedId);
-                      void command
-                        .submit("RetireWorktree", {
-                          projectId: activeProject,
-                          aggregateId: selectedId,
-                          expectedRevision: managed.revision,
-                          payload: {
-                            worktree_id: selectedId,
-                            reason: "Nettoyage post-intégration",
-                          },
-                        })
-                        .then((ok) => {
-                          if (!ok && retiringIdRef.current === selectedId) {
-                            retiringIdRef.current = null;
-                            setRetiringId(null);
-                          }
-                        });
+                      if (!canRetireWorktree) return;
+                      setConfirmRetireOpen(true);
                     }}
                   >
                     Retirer cette copie
                   </Button>
                 </div>
+                {retireDisabledReason ? (
+                  <p className="catalog-caption">{retireDisabledReason}</p>
+                ) : null}
+                <InlineConfirmDialog
+                  open={confirmRetireOpen}
+                  title="Retirer cette copie gérée ?"
+                  description={`La copie Git ${preferredWorktree?.path ?? selectedId} sera retirée de cet espace de travail.`}
+                  confirmLabel="Confirmer le retrait"
+                  isPending={command.state.kind === "submitting"}
+                  testId="worktree-retire-confirm-dialog"
+                  onConfirm={() => {
+                    setConfirmRetireOpen(false);
+                    if (readOnlySession || managed?.revision === null || !managed) return;
+                    retiringIdRef.current = selectedId;
+                    setRetiringId(selectedId);
+                    void command
+                      .submit("RetireWorktree", {
+                        projectId: activeProject,
+                        aggregateId: selectedId,
+                        expectedRevision: managed.revision,
+                        payload: {
+                          worktree_id: selectedId,
+                          reason: "Nettoyage post-intégration",
+                        },
+                      })
+                      .then((ok) => {
+                        if (!ok && retiringIdRef.current === selectedId) {
+                          retiringIdRef.current = null;
+                          setRetiringId(null);
+                        }
+                      });
+                  }}
+                  onCancel={() => {
+                    setConfirmRetireOpen(false);
+                  }}
+                />
               </CatalogDetails>
             ) : null}
           </section>

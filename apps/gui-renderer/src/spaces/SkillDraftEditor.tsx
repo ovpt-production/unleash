@@ -3,6 +3,11 @@
 import { useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
+import {
+  isEnterprisePolicyLocked,
+  isK8sManagedWorkspace,
+  resolveAifmSkillsUrl,
+} from "../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
@@ -64,7 +69,12 @@ export function SkillDraftEditor({
   readOnlySession?: boolean;
   onChange: () => void;
 }) {
-  const { remoteSession } = useRuntimeContext();
+  const { remoteSession, persistentWorkspace } = useRuntimeContext();
+  const enterpriseLocked =
+    isEnterprisePolicyLocked(remoteSession) ||
+    isK8sManagedWorkspace(remoteSession) ||
+    persistentWorkspace !== null;
+  const aifmSkillsUrl = resolveAifmSkillsUrl(remoteSession);
   const isReadOnly = readOnlySession ?? remoteSession?.read_only === true;
   const [name, setName] = useState("skill.relecture");
   const [content, setContent] = useState(initialContent);
@@ -97,6 +107,29 @@ export function SkillDraftEditor({
     command.state.kind === "receipt" &&
     command.state.operation === "PublishSkillVersion" &&
     command.state.receipt.state === "completed";
+
+  if (enterpriseLocked) {
+    return (
+      <div
+        className="ui-wizard-info-box space-mt-2"
+        role="note"
+        data-testid="skill-draft-enterprise-notice"
+      >
+        <span>
+          Les compétences de cet espace sont publiées dans l’Atelier Compétences AIFM puis
+          synchronisées automatiquement.
+          {aifmSkillsUrl ? (
+            <>
+              {" "}
+              <a href={aifmSkillsUrl} target="_blank" rel="noopener noreferrer">
+                Ouvrir l’Atelier Compétences AIFM
+              </a>
+            </>
+          ) : null}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <CatalogDetails title="Nouvelle compétence" action>
@@ -168,7 +201,7 @@ export function SkillDraftEditor({
           <SmartField
             label="Reçu de découverte"
             options={choices}
-            placeholder="Choisir le reçu lié à cette compétence"
+            placeholder="Optionnel : associer un reçu de découverte existant"
             clearable
             value={selectedDiscovery?.value ?? ""}
             onValueChange={setDiscoveryId}
@@ -177,24 +210,27 @@ export function SkillDraftEditor({
               discoveries.state === "error"
                 ? "Impossible de charger les reçus de découverte."
                 : projectId
-                  ? "Aucun reçu de découverte dans le projet."
+                  ? "Aucun reçu de découverte dans le projet (générable depuis Connaissances)."
                   : "Aucun reçu de découverte global disponible."
             }
           />
           <p className="catalog-caption">
-            La publication nécessite une vérification réussie et un reçu de découverte.
+            {selectedDiscovery
+              ? "Reçu de découverte sélectionné — vérifiez le brouillon avant publication."
+              : "Astuce : vous pouvez consigner un reçu préalable dans Connaissances si votre politique locale l’exige, ou lancer la publication directement."}
           </p>
           <div className="space-actions">
             <Button
               className="control-button"
-              isDisabled={isReadOnly || busy || dirty || !selectedDiscovery}
+              isDisabled={isReadOnly || busy || dirty}
               onPress={() => {
-                if (!selectedDiscovery) return;
                 void command.submit("PublishSkillVersion", {
                   projectId,
                   aggregateId: draftId,
                   expectedRevision: revision,
-                  payload: { discovery_receipt_id: selectedDiscovery.value },
+                  payload: selectedDiscovery
+                    ? { discovery_receipt_id: selectedDiscovery.value }
+                    : {},
                 });
               }}
             >

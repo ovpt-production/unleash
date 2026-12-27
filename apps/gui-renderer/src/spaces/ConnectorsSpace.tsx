@@ -3,6 +3,7 @@
 import { useCallback, useId, useMemo, useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
+import { isK8sManagedWorkspace, resolvePersistentWorkspaceInfo } from "../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
@@ -31,8 +32,10 @@ import {
   readNumber,
   readOptionalString,
   readString,
+  readUrlSearchParam,
   useProjectDirectory,
   useSpaceCommand,
+  useUrlSearchParamSync,
 } from "./shared";
 
 const states: Readonly<Record<string, string>> = {
@@ -139,9 +142,14 @@ export function ConnectorsSpace({
 }) {
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
+  const k8sManaged =
+    isK8sManagedWorkspace(runtime.remoteSession) || runtime.persistentWorkspace !== null;
+  const persistentInfo = k8sManaged ? resolvePersistentWorkspaceInfo(runtime.remoteSession) : null;
   const headingId = useId();
   const [attempt, setAttempt] = useState(0);
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(() =>
+    readUrlSearchParam("account"),
+  );
   const [allowedRoot, setAllowedRoot] = useState("");
   const [connectionId, setConnectionId] = useState<string | null>(null);
   const projectsDir = useProjectDirectory(transport, projectId, attempt, projectId === undefined);
@@ -206,6 +214,8 @@ export function ConnectorsSpace({
   const selectedName = selectedAccount
     ? connectorProviderLabel(selectedAccount.provider)
     : "Compte documentaire";
+
+  useUrlSearchParamSync({ account: selectedAccountId });
 
   return (
     <section className="catalog-page exploration-page connectors-page" aria-labelledby={headingId}>
@@ -362,6 +372,11 @@ export function ConnectorsSpace({
                   Synchroniser les documents
                 </Button>
               </div>
+              {!activeProject ? (
+                <p className="catalog-caption">
+                  Sélectionnez un projet actif pour synchroniser les documents de ce compte.
+                </p>
+              ) : null}
               <CatalogDetails title={`Déconnecter ${selectedName}`}>
                 <p className="catalog-caption">
                   Retirer ce compte de cette installation d’Unleash.
@@ -442,34 +457,49 @@ export function ConnectorsSpace({
                   </ul>
                 )}
               </QueryStateView>
-              <CatalogDetails title="Autoriser un dossier en lecture">
-                <SmartField
-                  label="Dossier à autoriser"
-                  placeholder="Chemin exact du dossier dans le service"
-                  options={[...new Set(assignments.map((item) => item.root))].map((root) => ({
-                    value: root,
-                    label: root,
-                  }))}
-                  value={allowedRoot}
-                  onValueChange={setAllowedRoot}
-                  allowCustomValue
-                />
-                <div className="space-actions">
-                  <Button
-                    className="control-button"
-                    isDisabled={readOnlySession || busy || !allowedRoot.trim()}
-                    onPress={() => {
-                      if (readOnlySession) return;
-                      void command.submit("AssignDocumentScope", {
-                        projectId: activeProject,
-                        payload: { root: allowedRoot.trim(), access_mode: "read_only" },
-                      });
-                    }}
-                  >
-                    Autoriser ce dossier
-                  </Button>
+              {k8sManaged && persistentInfo ? (
+                <div
+                  className="ui-wizard-info-box space-mt-2"
+                  role="note"
+                  data-testid="connectors-k8s-workspace-note"
+                >
+                  <span>
+                    Dans cet espace confiné Kubernetes, l’accès par chemin disque local est
+                    désactivé. Déposez vos documents directement dans votre dossier persistant{" "}
+                    <code className="mono">{persistentInfo.workspaceDir}</code> ou utilisez un
+                    connecteur autorisé.
+                  </span>
                 </div>
-              </CatalogDetails>
+              ) : (
+                <CatalogDetails title="Autoriser un dossier en lecture">
+                  <SmartField
+                    label="Dossier à autoriser"
+                    placeholder="Chemin exact du dossier dans le service"
+                    options={[...new Set(assignments.map((item) => item.root))].map((root) => ({
+                      value: root,
+                      label: root,
+                    }))}
+                    value={allowedRoot}
+                    onValueChange={setAllowedRoot}
+                    allowCustomValue
+                  />
+                  <div className="space-actions">
+                    <Button
+                      className="control-button"
+                      isDisabled={readOnlySession || busy || !allowedRoot.trim()}
+                      onPress={() => {
+                        if (readOnlySession) return;
+                        void command.submit("AssignDocumentScope", {
+                          projectId: activeProject,
+                          payload: { root: allowedRoot.trim(), access_mode: "read_only" },
+                        });
+                      }}
+                    >
+                      Autoriser ce dossier
+                    </Button>
+                  </div>
+                </CatalogDetails>
+              )}
             </>
           ) : (
             <p className="catalog-empty">

@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { AlertTriangle, CheckCircle2, ShieldCheck, Sparkles, X } from "lucide-react";
+import {
+  fetchDynamicModels,
+  isEnterprisePolicyLocked,
+  isK8sManagedWorkspace,
+  type DynamicModelEntry,
+} from "../../ipc/enterpriseCatalog";
 import { profilePage, type ProviderProfileRow } from "../../ipc/providerProfileViews";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
@@ -38,6 +44,7 @@ function buildDeterministicLocalSuggestion(
   domain: AiLogicAssistDomain,
   errorSummary: string,
   currentValue: string,
+  enterpriseLocked = false,
 ): { readonly explanation: string; readonly proposedValue: string } {
   const cleanSummary = errorSummary.trim().replace(/\.+$/, "");
   const safeCurrent = redactSecretsForAiPrompt(currentValue).redacted;
@@ -152,9 +159,13 @@ function buildDeterministicLocalSuggestion(
       .replace(/\/api\/chat\/?$/i, "")
       .replace(/\/chat\/completions\/?$/i, "");
     const suggested =
-      cleaned.length > 0 && cleaned !== trimmed ? cleaned : "http://127.0.0.1:11434";
+      cleaned.length > 0 && cleaned !== trimmed
+        ? cleaned
+        : enterpriseLocked
+          ? trimmed || "https://llm.internal/v1"
+          : "http://127.0.0.1:11434";
     return {
-      explanation: `La sonde fournisseur a échoué (${cleanSummary}). Vérifiez que l’adresse cible pointe vers la racine du serveur sans paramètres d’URL ni identifiants, et que le service écoute bien.`,
+      explanation: `La vérification du fournisseur a échoué (${cleanSummary}). Vérifiez que l’adresse cible pointe vers la racine du serveur sans paramètres d’URL ni identifiants, et que le service répond.`,
       proposedValue: suggested,
     };
   }
@@ -172,6 +183,23 @@ function buildDeterministicLocalSuggestion(
     explanation: `Erreur détectée dans l’automatisation (${cleanSummary}). Vérifiez les paramètres et la politique IA autorisée avant de relancer la validation.`,
     proposedValue: safeCurrent,
   };
+}
+
+function waitAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function decodeProfiles(value: unknown): readonly ProviderProfileRow[] {
@@ -224,9 +252,49 @@ export function AiLogicAssistModal({
   readonly onClose: () => void;
 }) {
   const runtime = useRuntimeContext();
+  const isEnterpriseLocked =
+    isEnterprisePolicyLocked(runtime.remoteSession) ||
+    isK8sManagedWorkspace(runtime.remoteSession) ||
+    runtime.persistentWorkspace !== null ||
+    !runtime.allowLocalApiKeys;
   const [analyzing, setAnalyzing] = useState(false);
   const [proposal, setProposal] = useState<AiLogicAssistProposal | null>(null);
   const [invokeNotice, setInvokeNotice] = useState<string | null>(null);
+  const [enterpriseModels, setEnterpriseModels] = useState<readonly DynamicModelEntry[]>([]);
+  const pollAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !isEnterpriseLocked) {
+      return;
+    }
+    const controller = new AbortController();
+    void fetchDynamicModels({ signal: controller.signal })
+      .then((catalog) => {
+        if (!controller.signal.aborted) {
+          setEnterpriseModels(catalog.models.filter((m) => m.status !== "deprecated"));
+        }
+      })
+      .catch(() => {
+        // Repli silencieux sur les profils du daemon ou le diagnostic hors-ligne.
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [isEnterpriseLocked, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      pollAbortRef.current?.abort();
+      pollAbortRef.current = null;
+      setAnalyzing(false);
+      setProposal(null);
+      setInvokeNotice(null);
+    }
+    return () => {
+      pollAbortRef.current?.abort();
+      pollAbortRef.current = null;
+    };
+  }, [isOpen]);
 
   const profileReq = useMemo<GuiQueryInput | null>(
     () =>
@@ -289,21 +357,35 @@ export function AiLogicAssistModal({
   }, [isForbiddenByPolicy, isLocalOnlyPolicy, personalProfilesRead, profilesRead]);
 
   const activeModel = eligibleModels[0] ?? null;
+  const activeEnterpriseModel =
+    !isForbiddenByPolicy && isEnterpriseLocked
+      ? (enterpriseModels.find((m) => m.is_default) ?? enterpriseModels[0] ?? null)
+      : null;
+  const effectiveModelLabel = activeEnterpriseModel?.display_name ?? activeModel?.model ?? null;
+  const effectiveProfileId =
+    activeModel?.id ??
+    runtime.persistentWorkspace?.model_profile_id ??
+    activeEnterpriseModel?.id ??
+    null;
+  const effectiveProfileVersion = activeModel?.version ?? 1;
+  const hasReadyModel = !isForbiddenByPolicy && effectiveProfileId !== null;
   const localFallback = useMemo(
     () =>
-      buildDeterministicLocalSuggestion(domain, redactedError.redacted, redactedSource.redacted),
-    [domain, redactedError.redacted, redactedSource.redacted],
+      buildDeterministicLocalSuggestion(
+        domain,
+        redactedError.redacted,
+        redactedSource.redacted,
+        isEnterpriseLocked,
+      ),
+    [domain, isEnterpriseLocked, redactedError.redacted, redactedSource.redacted],
   );
 
-  useEffect(() => {
-    if (!isOpen) {
-      setProposal(null);
-      setInvokeNotice(null);
-    }
-  }, [isOpen]);
-
   const runOptInAiAnalysis = useCallback(async () => {
-    if (isForbiddenByPolicy || !activeModel || analyzing) return;
+    if (isForbiddenByPolicy || !effectiveProfileId || !effectiveModelLabel || analyzing) return;
+    pollAbortRef.current?.abort();
+    const controller = new AbortController();
+    pollAbortRef.current = controller;
+    const isAborted = (): boolean => controller.signal.aborted;
     setAnalyzing(true);
     setInvokeNotice(null);
     try {
@@ -323,13 +405,14 @@ export function AiLogicAssistModal({
           body: safePrompt,
           attachments: [],
           assistant_request: {
-            profile_id: activeModel.id,
-            profile_version: activeModel.version,
+            profile_id: effectiveProfileId,
+            profile_version: effectiveProfileVersion,
             model_policy: "allowed_bounded",
             max_output_tokens: 512,
           },
         },
       });
+      if (isAborted()) return;
       if (receipt.state === "blocked" || receipt.state === "rejected") {
         setInvokeNotice(
           "La politique de sécurité a bloqué l’appel au modèle. Un diagnostic local sans IA vous est proposé ci-dessous.",
@@ -340,6 +423,7 @@ export function AiLogicAssistModal({
 
       let modelExplanation: string | null = null;
       for (let attempt = 0; attempt < 45; attempt += 1) {
+        if (isAborted()) return;
         let queryResult: unknown = null;
         try {
           const resp = await transport.executeQuery("GetConversation", {
@@ -352,6 +436,7 @@ export function AiLogicAssistModal({
           // on conserve immédiatement la proposition structurée après validation de SendHumanMessage.
           break;
         }
+        if (isAborted()) return;
         if (queryResult !== null && queryResult !== undefined) {
           const detail = conversationDetail(queryResult);
           const turn = detail.turns[0] ?? null;
@@ -365,33 +450,43 @@ export function AiLogicAssistModal({
           }
           if (turn && (turn.state === "failed" || turn.state === "blocked")) {
             setInvokeNotice(
-              `Le modèle « ${activeModel.model} » n’a pas pu finaliser la réponse (${turn.reason ?? turn.state}). Diagnostic local conservé ci-dessous.`,
+              `Le modèle « ${effectiveModelLabel} » n’a pas pu finaliser la réponse (${turn.reason ?? turn.state}). Diagnostic local conservé ci-dessous.`,
             );
             break;
           }
         }
-        await new Promise((resolve) => setTimeout(resolve, 400));
+        const continued = await waitAbortable(400, controller.signal);
+        if (!continued) return;
       }
 
+      if (isAborted()) return;
       setProposal({
         explanation:
           modelExplanation ??
-          `Analyse transmise au modèle « ${activeModel.model} » (contexte expurgé). Vérifiez le diff ci-dessous avant d’appliquer la correction.`,
+          `Analyse transmise au modèle « ${effectiveModelLabel} » (contexte expurgé). Vérifiez le diff ci-dessous avant d’appliquer la correction.`,
         proposedValue: localFallback.proposedValue,
         source: "ai_model",
       });
     } catch {
+      if (isAborted()) return;
       setInvokeNotice(
         "Le modèle n’est pas joignable pour l’instant. Une explication et correction hors-ligne restent disponibles.",
       );
       setProposal({ ...localFallback, source: "local_rule" });
     } finally {
-      setAnalyzing(false);
+      if (pollAbortRef.current === controller) {
+        pollAbortRef.current = null;
+      }
+      if (!isAborted()) {
+        setAnalyzing(false);
+      }
     }
   }, [
-    activeModel,
     analyzing,
     domain,
+    effectiveModelLabel,
+    effectiveProfileId,
+    effectiveProfileVersion,
     isForbiddenByPolicy,
     localFallback,
     projectId,
@@ -456,7 +551,7 @@ export function AiLogicAssistModal({
               <p>{redactedError.redacted}</p>
             </div>
 
-            {isForbiddenByPolicy || !activeModel ? (
+            {!hasReadyModel ? (
               <div
                 className="ui-ai-fallback-card"
                 data-testid="ai-logic-assist-fallback"
@@ -467,16 +562,18 @@ export function AiLogicAssistModal({
                   <strong>
                     {isForbiddenByPolicy
                       ? "Assistance IA externe désactivée par la politique active"
-                      : "Aucun modèle IA qualifié disponible pour cette politique"}
+                      : "Aucun modèle IA disponible pour cette politique"}
                   </strong>
                   <p>
                     {isForbiddenByPolicy
                       ? "Cette procédure interdit tout appel de modèle. Aucun modèle n’a été contacté ; un diagnostic local déterministe est affiché ci-dessous."
-                      : isLocalOnlyPolicy
-                        ? "Votre politique limite l’exécution aux modèles locaux. Ajoutez et qualifiez un modèle local pour activer l’analyse IA."
-                        : "Aucun modèle prêt n’est configuré pour le moment. Vous pouvez tout de même vérifier la correction structurelle proposée hors-ligne."}
+                      : isEnterpriseLocked
+                        ? "Aucun modèle entreprise actif n’a été renvoyé pour le moment. Vous pouvez vérifier la correction structurelle proposée hors-ligne."
+                        : isLocalOnlyPolicy
+                          ? "Votre politique limite l’exécution aux modèles locaux. Ajoutez un modèle local prêt pour activer l’analyse IA."
+                          : "Aucun modèle prêt n’est configuré pour le moment. Vous pouvez tout de même vérifier la correction structurelle proposée hors-ligne."}
                   </p>
-                  {!isForbiddenByPolicy && onConfigureModel ? (
+                  {!isForbiddenByPolicy && !isEnterpriseLocked && onConfigureModel ? (
                     <Button
                       className="control-button space-mt-2"
                       onPress={() => {
@@ -492,7 +589,7 @@ export function AiLogicAssistModal({
             ) : (
               <div className="ui-ai-optin-bar">
                 <div>
-                  <strong>Modèle autorisé prêt : {activeModel.model}</strong>
+                  <strong>Modèle autorisé prêt : {effectiveModelLabel}</strong>
                   <p className="space-muted">
                     L’appel reste strictement opt-in, borné en jetons et soumis à la politique
                     active.

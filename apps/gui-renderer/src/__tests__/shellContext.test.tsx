@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../App";
 import type { QueryResponse } from "../ipc/types";
 import { FixtureTransport } from "../test/fixtureTransport";
+
+afterEach(() => {
+  window.history.replaceState(null, "", "/");
+});
 
 const alpha = "00000000-0000-4000-8000-000000000001";
 const beta = "00000000-0000-4000-8000-000000000002";

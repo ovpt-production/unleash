@@ -251,7 +251,8 @@ describe("UX-28 & UX-07 — Workflows, Agents, Espaces & Persistance URL", () =>
     const doc = buildWorkflowTierDocument(WORKFLOW_TIER_PRESETS[0]);
     render(
       <WorkflowScaleWorkbench
-        document={doc}
+        definition={doc}
+        sourceText={JSON.stringify(doc)}
         validationStatusLabel="Valide"
         dryRunReport={{
           status: "valid",
@@ -264,8 +265,8 @@ describe("UX-28 & UX-07 — Workflows, Agents, Espaces & Persistance URL", () =>
         canEditProject
         onDryRun={vi.fn()}
         onCloneWorkflow={vi.fn()}
-        onApplyDocument={vi.fn()}
-        onImportJson={vi.fn()}
+        onUpdateDocument={vi.fn()}
+        onImportWorkflowJson={vi.fn()}
       />,
     );
     expect(screen.getByTestId("workflow-dry-run-button")).toHaveTextContent("Simulation à blanc");
@@ -372,6 +373,7 @@ describe("UX-28 & UX-07 — Workflows, Agents, Espaces & Persistance URL", () =>
           terminalId: "term-1",
           processRunUuid: "proc-1",
           worktree: "/workspace/work",
+          attached: true,
           leaseId: null,
           fence: 1,
           initialLines: ["prêt"],

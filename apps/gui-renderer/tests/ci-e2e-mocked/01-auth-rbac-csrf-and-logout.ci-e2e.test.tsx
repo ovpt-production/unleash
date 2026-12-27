@@ -162,7 +162,7 @@ describe("@ci-hermetic E2E 01 — Auth modes, RBAC viewer, CSRF, launch token & 
     );
     expect(screen.queryByTestId("oidc-end-session-link")).not.toBeInTheDocument();
     await user.click(screen.getByTestId("remote-auth-oidc-button"));
-    expect(navSpy).toHaveBeenCalledWith("/api/v1/auth/oidc/login");
+    expect(navSpy).toHaveBeenCalledWith("/api/v1/auth/oidc/login?return_to=%2F");
 
     // trusted_proxy, persistent_confined_ui and none launch-link headings
     for (const mode of ["trusted_proxy", "persistent_confined_ui", "none"] as const) {

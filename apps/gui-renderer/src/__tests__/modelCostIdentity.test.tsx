@@ -157,7 +157,7 @@ it("numérote aussi les références de comparaison sans les confondre avec les 
     ["M1", a.model, "Local", "0", "0"],
     ["M2", b.model, "Auto-hébergé", "0", "0"],
     ["M3", "Gemini Flash (réf.)", "Référence", "0,15", "0,6"],
-    ["M4", "GPT-6 Luna (réf.)", "Référence", "0,4", "1,6"],
+    ["M4", "GPT-5 Mini (réf.)", "Référence", "0,25", "1"],
     ["M5", "Claude Haiku (réf.)", "Référence", "0,8", "4"],
   ]);
 });

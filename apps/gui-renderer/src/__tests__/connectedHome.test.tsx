@@ -102,7 +102,7 @@ describe("FUN-003 — Accueil et Timeline alimentés par le daemon réel (m0Fixt
     expect(await screen.findByText(/Aucun projet ni mission active/i)).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId("connected-home-summary")).toHaveTextContent(
-        /Pool global : 0\/5 \(max 50\)/i,
+        /Capacité globale : 0\/5 \(max 50\)/i,
       );
     });
 
@@ -389,7 +389,7 @@ describe("FUN-003 — Accueil et Timeline alimentés par le daemon réel (m0Fixt
     const entry = await within(journal).findByRole("button", { name: /Exécution préparée/ });
     expect(entry).not.toHaveTextContent("RunCreated");
     await user.click(entry);
-    await user.click(screen.getByText("Inspecter la sélection", { selector: "summary" }));
+    await user.click(screen.getByRole("button", { name: "Inspecter la sélection" }));
     expect(await screen.findByText("Type : Exécution préparée")).toBeVisible();
     expect(screen.getByText("Sensibilité : Projet")).toBeVisible();
     expect(screen.getByText("Séquence : 11")).toBeVisible();

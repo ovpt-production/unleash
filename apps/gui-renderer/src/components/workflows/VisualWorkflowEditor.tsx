@@ -89,7 +89,7 @@ export function VisualWorkflowEditor({
   );
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState("");
-  const panel = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLElement>(null);
   const pickerTrigger = useRef<HTMLElement | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);

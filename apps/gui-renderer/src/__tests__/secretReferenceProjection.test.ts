@@ -107,6 +107,10 @@ describe("Projection de l’état des références de secrets", () => {
     await user.click(within(referenceRow).getByRole("button", { name: "Sélectionner" }));
     expect(revoke).toBeEnabled();
     await user.click(revoke);
+    const confirmDialog = await screen.findByTestId("secret-revoke-confirm-dialog");
+    await user.click(
+      within(confirmDialog).getByRole("button", { name: "Confirmer la révocation" }),
+    );
 
     expect(transport.commands("RevokeSecretReference")).toHaveLength(1);
     expect(transport.commands("RevokeSecretReference")[0]?.request).toMatchObject({

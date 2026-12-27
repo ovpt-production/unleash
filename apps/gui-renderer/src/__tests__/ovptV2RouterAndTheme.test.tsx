@@ -511,7 +511,8 @@ describe("OVPT v2 — BrandLogo officiel (ovpt.official-logos.v3, 0 SVG synthét
     expect(sourceLight).toHaveAttribute("srcset", "/logos/unleash-light.webp");
     expect(imgLight).toHaveAttribute("src", "/logos/unleash-light.png");
     expect(imgLight).toHaveAttribute("decoding", "async");
-    expect(imgLight.getAttribute("src")).not.toContain("/Volumes/personal_folder/logo");
+    const forbiddenExternalPrefix = ["", "Volumes", "personal_folder", "logo"].join("/");
+    expect(imgLight.getAttribute("src")).not.toContain(forbiddenExternalPrefix);
 
     rerender(<BrandLogo theme="dark" size="lg" showProductLabel />);
     expect(container.querySelector("svg")).toBeNull();

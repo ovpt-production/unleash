@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { NavigationTargetContext } from "../ipc/navigationTarget";
+import {
+  fetchDynamicModels,
+  formatContextWindow,
+  formatDynamicCapabilityLabel,
+  formatSyncTimestamp,
+  isEnterprisePolicyLocked,
+  isK8sManagedWorkspace,
+  resolveAiGuardProvidersUrl,
+  type DynamicModelCatalogResponse,
+} from "../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import { Button } from "react-aria-components";
 import {
@@ -25,10 +35,14 @@ import { newUuid } from "../ipc/uuid";
 import {
   asOptionalRecord,
   asRecord,
+  InlineConfirmDialog,
   readOptionalNumber,
   readOptionalString,
+  readUrlSearchParam,
+  syncUrlSearchParams,
   useProjectDirectory,
   useSpaceCommand,
+  useUrlSearchParamSync,
   CommandFeedbackBox,
 } from "../spaces/shared";
 import { isOrchestrationCommandLocked } from "../spaces/useOrchestrationCommand";
@@ -52,11 +66,13 @@ import {
   Cloud,
   CopyPlus,
   Cpu,
+  ExternalLink,
   FileText,
   HardDrive,
   Info,
   PlusCircle,
   RefreshCw,
+  ShieldCheck,
   Trash2,
 } from "lucide-react";
 import "./providerProfilesV2.css";
@@ -662,6 +678,7 @@ function ProfileRow({
   onSelect,
   isDefault,
   canSetDefault,
+  canMutate = true,
   onSetDefault,
   onDuplicate,
   onDelete,
@@ -676,6 +693,7 @@ function ProfileRow({
   onSelect: () => void;
   isDefault: boolean;
   canSetDefault: boolean;
+  canMutate?: boolean;
   onSetDefault: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -870,24 +888,28 @@ function ProfileRow({
                 setInspectOpen(true);
               },
             },
-            {
-              id: "duplicate",
-              label: "Dupliquer",
-              icon: <CopyPlus size={14} strokeWidth={1.85} />,
-              testId: `provider-profile-duplicate-${profile.id}`,
-              disabled: mutating,
-              onAction: onDuplicate,
-            },
-            {
-              id: "delete",
-              label: "Retirer",
-              icon: <Trash2 size={14} strokeWidth={1.85} />,
-              testId: `provider-profile-delete-${profile.id}`,
-              disabled: mutating,
-              destructive: true,
-              separatorBefore: true,
-              onAction: onDelete,
-            },
+            ...(canMutate
+              ? [
+                  {
+                    id: "duplicate",
+                    label: "Dupliquer",
+                    icon: <CopyPlus size={14} strokeWidth={1.85} />,
+                    testId: `provider-profile-duplicate-${profile.id}`,
+                    disabled: mutating,
+                    onAction: onDuplicate,
+                  },
+                  {
+                    id: "delete",
+                    label: "Retirer",
+                    icon: <Trash2 size={14} strokeWidth={1.85} />,
+                    testId: `provider-profile-delete-${profile.id}`,
+                    disabled: mutating,
+                    destructive: true,
+                    separatorBefore: true,
+                    onAction: onDelete,
+                  },
+                ]
+              : []),
           ]}
         />
       </div>
@@ -961,6 +983,176 @@ function ProfileRow({
   );
 }
 
+function EnterpriseManagedModelsView() {
+  const runtime = useRuntimeContext();
+  const aiGuardProvidersUrl = resolveAiGuardProvidersUrl(runtime.remoteSession);
+  const [catalog, setCatalog] = useState<DynamicModelCatalogResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
+
+  const loadModels = useCallback((forceRefresh: boolean) => {
+    const seq = requestSeqRef.current + 1;
+    requestSeqRef.current = seq;
+    if (forceRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
+    setErrorMessage(null);
+    const controller = new AbortController();
+    void fetchDynamicModels({ refresh: forceRefresh, signal: controller.signal })
+      .then((data) => {
+        if (requestSeqRef.current !== seq) return;
+        setCatalog(data);
+        setLoading(false);
+        setRefreshing(false);
+      })
+      .catch((err: unknown) => {
+        if (requestSeqRef.current !== seq || controller.signal.aborted) return;
+        setErrorMessage(
+          err instanceof Error ? err.message : "Impossible de lire le catalogue de modèles.",
+        );
+        setLoading(false);
+        setRefreshing(false);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    return loadModels(false);
+  }, [loadModels]);
+
+  const activeModels = useMemo(
+    () => (catalog?.models ?? []).filter((entry) => entry.status !== "deprecated"),
+    [catalog],
+  );
+  const fetchedLabel = formatSyncTimestamp(catalog?.fetched_at);
+
+  return (
+    <section
+      className="provider-settings space-stack"
+      aria-labelledby="provider-settings-title"
+      data-testid="enterprise-models-panel"
+    >
+      <div className="provider-settings-header">
+        <div>
+          <h2 id="provider-settings-title">Modèles gouvernés par votre entreprise (AI-Guard)</h2>
+          <p className="space-subtitle">
+            Catalogue découvert automatiquement depuis la passerelle entreprise — prêt à l’emploi
+            sans clé API locale.
+          </p>
+        </div>
+        <div className="space-actions">
+          <Button
+            className="control-button"
+            data-testid="enterprise-models-refresh"
+            isPending={refreshing}
+            isDisabled={refreshing}
+            onPress={() => {
+              loadModels(true);
+            }}
+          >
+            <RefreshCw size={14} strokeWidth={1.85} aria-hidden="true" />
+            <span>{refreshing ? "Actualisation…" : "Actualiser"}</span>
+          </Button>
+          {aiGuardProvidersUrl ? (
+            <a
+              href={aiGuardProvidersUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="control-button control-button-primary"
+              data-testid="enterprise-models-aiguard-link"
+            >
+              <span>Gérer dans AI-Guard</span>
+              <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
+            </a>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="ui-wizard-info-box" role="note" data-testid="managed-models-aifm-notice">
+        <ShieldCheck size={16} strokeWidth={1.85} aria-hidden="true" />
+        <span>
+          <strong>Modèles gérés par votre organisation via AIFM</strong> — les clés API et
+          fournisseurs sont gouvernés de manière centralisée dans AI-Guard pour cet espace de
+          travail confiné.
+          {fetchedLabel ? ` Dernière actualisation : ${fetchedLabel}.` : ""}
+        </span>
+      </div>
+
+      {loading && catalog === null ? (
+        <p role="status" className="space-muted">
+          Découverte des modèles entreprise en cours…
+        </p>
+      ) : null}
+
+      {errorMessage ? (
+        <div className="space-warning-box" role="alert">
+          <span>{errorMessage}</span>
+        </div>
+      ) : null}
+
+      {!loading && activeModels.length === 0 ? (
+        <EmptyState
+          icon={<Cpu size={20} strokeWidth={1.75} />}
+          title="Aucun modèle entreprise actif détecté."
+          description="Vérifiez les fournisseurs activés pour votre organisation dans AI-Guard puis actualisez la liste."
+        />
+      ) : null}
+
+      {activeModels.length > 0 ? (
+        <ul
+          className="enterprise-models-list"
+          aria-label="Modèles entreprise disponibles"
+          data-testid="enterprise-models-list"
+        >
+          {activeModels.map((entry) => {
+            const isDefault = entry.is_default || entry.id === catalog?.default_model_id;
+            const capabilityLabels = [
+              ...new Set(
+                entry.capabilities
+                  .map(formatDynamicCapabilityLabel)
+                  .filter((item): item is string => item !== null),
+              ),
+            ];
+            const contextLabel = formatContextWindow(entry.context_window);
+            return (
+              <li key={entry.id} data-testid={`enterprise-model-item-${entry.id}`}>
+                <div className="provider-row-name">
+                  <strong>{entry.display_name}</strong>
+                  <span className="space-subtitle">
+                    {entry.provider}
+                    {contextLabel ? ` · ${contextLabel}` : ""}
+                  </span>
+                </div>
+                <div className="provider-badges">
+                  {isDefault ? <span className="badge badge-success">Par défaut</span> : null}
+                  {capabilityLabels.map((label) => (
+                    <span key={label} className="badge">
+                      {label}
+                    </span>
+                  ))}
+                  <span
+                    className={
+                      entry.status === "active" ? "badge badge-success" : "badge badge-attention"
+                    }
+                  >
+                    {entry.status === "active" ? "Actif" : entry.status}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 export function ProviderProfilesPanel({
   transport,
   openWizardRequest,
@@ -968,11 +1160,21 @@ export function ProviderProfilesPanel({
   transport: TransportAdapter;
   openWizardRequest?: number;
 }) {
+  const runtime = useRuntimeContext();
+  const isEnterpriseMode =
+    isEnterprisePolicyLocked(runtime.remoteSession) ||
+    isK8sManagedWorkspace(runtime.remoteSession) ||
+    runtime.persistentWorkspace !== null;
   const target = useContext(NavigationTargetContext);
+  const initialUrlScope = readUrlSearchParam("modelScope");
   const [scopeOverride, setScopeOverride] = useState<{
     project: boolean;
     nonce: number | null;
-  } | null>(null);
+  } | null>(() =>
+    initialUrlScope && initialUrlScope !== USER_SCOPE
+      ? { project: true, nonce: target?.nonce ?? null }
+      : null,
+  );
   const projectScope =
     scopeOverride?.nonce === (target?.nonce ?? null)
       ? scopeOverride.project
@@ -981,8 +1183,16 @@ export function ProviderProfilesPanel({
     setScopeOverride({ project, nonce: target?.nonce ?? null });
   }
   const [projectAttempt, setProjectAttempt] = useState(0);
-  const projects = useProjectDirectory(transport, null, projectAttempt);
+  const projects = useProjectDirectory(transport, null, projectAttempt, !isEnterpriseMode);
   const scope = projectScope ? projects.selectedProjectId : null;
+
+  useUrlSearchParamSync({
+    modelScope: isEnterpriseMode ? null : (scope ?? null),
+  });
+
+  if (isEnterpriseMode) {
+    return <EnterpriseManagedModelsView />;
+  }
 
   return (
     <section className="provider-settings" aria-labelledby="provider-settings-title">
@@ -1011,6 +1221,7 @@ export function ProviderProfilesPanel({
           ]}
           loading={projects.projectsRead.state === "loading"}
           onValueChange={(value) => {
+            syncUrlSearchParams({ modelProfile: null });
             if (value === USER_SCOPE) {
               setProjectScope(false);
             } else {
@@ -1070,6 +1281,10 @@ function ScopedProfiles({
   const [targetNonce, setTargetNonce] = useState<number | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<ProviderProfileRow | null>(null);
+  const [urlProfileId, setUrlProfileId] = useState<string | null>(() =>
+    readUrlSearchParam("modelProfile"),
+  );
+  const [pendingDeleteProfile, setPendingDeleteProfile] = useState<ProviderProfileRow | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [creating, setCreating] = useState<ProfileKind | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -1162,11 +1377,17 @@ function ScopedProfiles({
   const selectedProfile =
     target?.kind === "model" && target.projectId === scope && target.nonce !== targetNonce
       ? (knownProfiles?.find((profile) => profile.id === target.id) ?? selected)
-      : selected;
+      : (selected ??
+        (urlProfileId
+          ? (knownProfiles?.find((profile) => profile.id === urlProfileId) ?? null)
+          : null));
   function selectProfile(profile: ProviderProfileRow) {
     setSelected(profile);
+    setUrlProfileId(profile.id);
     setTargetNonce(target?.nonce ?? null);
   }
+
+  useUrlSearchParamSync({ modelProfile: selectedProfile?.id ?? null });
 
   function moveToPage(after: string | null) {
     setCursor(after);
@@ -1306,7 +1527,7 @@ function ScopedProfiles({
   }
 
   async function deleteProfile(profile: ProviderProfileRow) {
-    if (mutatingRow) return;
+    if (mutatingRow || readOnlySession || managedModelsOnly) return;
     setMutatingRow(true);
     setRowActionMessage(null);
     try {
@@ -1330,6 +1551,7 @@ function ScopedProfiles({
       setOptimisticRevokedIds((prev) => new Set(prev).add(profile.id));
       if (selected?.id === profile.id) {
         setSelected(null);
+        setUrlProfileId(null);
       }
       setRowActionMessage(`Profil « ${profileDisplayName(profile)} » retiré.`);
       reload();
@@ -1351,8 +1573,8 @@ function ScopedProfiles({
           <Cpu size={16} strokeWidth={1.85} aria-hidden="true" />
           <span>
             <strong>Modèles gérés par votre organisation via AIFM</strong> — les clés API locales
-            sont désactivées dans ce workspace persistant confiné ; sélectionnez directement un
-            profil souverain provisionné via le relais IA AIFM.
+            sont désactivées dans cet espace de travail persistant confiné ; sélectionnez
+            directement un modèle autorisé par votre organisation.
           </span>
         </div>
       ) : null}
@@ -1501,6 +1723,7 @@ function ScopedProfiles({
                       settings.profileVersion === profile.version
                     }
                     canSetDefault={canSetDefault}
+                    canMutate={!readOnlySession}
                     mutating={mutatingRow}
                     onSetDefault={() => {
                       setDefault(profile);
@@ -1512,7 +1735,8 @@ function ScopedProfiles({
                       void duplicateProfile(profile);
                     }}
                     onDelete={() => {
-                      void deleteProfile(profile);
+                      if (readOnlySession) return;
+                      setPendingDeleteProfile(profile);
                     }}
                     onObservedQualification={handleObservedQualification}
                   />
@@ -1572,6 +1796,28 @@ function ScopedProfiles({
           Préférence de modèle indisponible. Actualisez les profils pour réessayer.
         </p>
       ) : null}
+      <InlineConfirmDialog
+        open={pendingDeleteProfile !== null}
+        title="Retirer ce profil de modèle ?"
+        description={
+          pendingDeleteProfile
+            ? `Le profil « ${profileDisplayName(pendingDeleteProfile)} » (${pendingDeleteProfile.model}) sera révoqué et ne pourra plus être utilisé dans vos conversations.`
+            : ""
+        }
+        confirmLabel="Confirmer le retrait"
+        isPending={mutatingRow}
+        testId="provider-delete-confirm-dialog"
+        onConfirm={() => {
+          const targetProfile = pendingDeleteProfile;
+          setPendingDeleteProfile(null);
+          if (targetProfile) {
+            void deleteProfile(targetProfile);
+          }
+        }}
+        onCancel={() => {
+          setPendingDeleteProfile(null);
+        }}
+      />
       <CommandFeedbackBox
         state={defaultCommand.state}
         testId="provider-default-feedback"

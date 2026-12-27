@@ -502,21 +502,29 @@ export function ReportsSpace({
                       if (isRemoteRuntimeSession(runtime)) {
                         const baseName = sanitizeFilenameSegment(
                           selectedReport.title || selectedReport.reportId,
+                          "rapport",
                         );
                         if (exportFormat === "json") {
-                          downloadJsonFile(`${baseName}.json`, {
-                            report_id: selectedReport.reportId,
-                            title: selectedReport.title,
-                            status: selectedReport.status,
-                            revision: selectedReport.revision,
-                            snapshot: snapshot ?? null,
-                          });
+                          downloadJsonFile(
+                            `${baseName}.json`,
+                            JSON.stringify(
+                              {
+                                report_id: selectedReport.reportId,
+                                title: selectedReport.title,
+                                status: selectedReport.status,
+                                revision: selectedReport.revision,
+                                snapshot: snapshot ?? null,
+                              },
+                              null,
+                              2,
+                            ),
+                          );
                         } else {
                           const lines = [
                             `# ${selectedReport.title || "Rapport"}`,
                             "",
                             ...(snapshot?.sections.flatMap((section) => [
-                              `## ${reportSectionLabel(section.key, section.title)}`,
+                              `## ${section.label || reportSectionLabel(section.key)}`,
                               ...section.measures.map(
                                 (m) => `- **${m.label}** : ${String(m.value)}`,
                               ),

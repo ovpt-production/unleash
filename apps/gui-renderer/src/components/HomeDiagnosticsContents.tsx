@@ -13,6 +13,7 @@ import {
   reportSummaryToMarkdownAst,
   resolveMissionDisplayHeading,
 } from "../ipc/connectedProjections";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { formatEnumLabel } from "../spaces/shared";
@@ -20,6 +21,7 @@ import { AgentTreePanel } from "./AgentTreePanel";
 import { DiffAndReportPanel } from "./DiffAndReportPanel";
 import { TerminalPanel } from "./TerminalPanel";
 import { TimelinePanel } from "./TimelinePanel";
+import { TechnicalDetails } from "./ui/TechnicalDetails";
 import "../styles/home-diagnostics.css";
 
 import type { DiagnosticsProps } from "./HomeDiagnostics";
@@ -39,6 +41,13 @@ export function HomeDiagnosticsContents({
   agentTree,
   timeline,
 }: DiagnosticsProps) {
+  const runtime = useRuntimeContext();
+  const isRemoteOrConfined =
+    runtime.runtimeMode === "web" ||
+    runtime.remoteSession?.remote_mode === true ||
+    runtime.persistentWorkspace !== null;
+  const serviceLabel = isRemoteOrConfined ? "service Unleash" : "service local";
+
   const connected = !demo && status === "connected";
   const request = useMemo<GuiQueryInput | null>(
     () => (connected ? { project_id: projectId, payload: {} } : null),
@@ -174,19 +183,19 @@ export function HomeDiagnosticsContents({
         diffBadgeLabel={connected && diffOutcome?.kind === "empty" ? "Aucun changement" : undefined}
         diffSubtitle={
           connected && diffOutcome?.kind === "empty"
-            ? "Comparaison Git / worktree à jour"
+            ? "Comparaison Git / espace de travail à jour"
             : undefined
         }
         diffEmptyLabel={
           connected && diffOutcome?.kind === "empty"
             ? diffOutcome.emptyLabel
             : !demo && !connected
-              ? "Diff indisponible tant que le service local n’est pas connecté."
+              ? `Diff indisponible tant que le ${serviceLabel} n’est pas connecté.`
               : "Aucun dépôt ou espace de travail Git sélectionné."
         }
         reportEmptyLabel={
           !demo && !connected
-            ? "Rapport indisponible tant que le service local n’est pas connecté."
+            ? `Rapport indisponible tant que le ${serviceLabel} n’est pas connecté.`
             : "Aucun rapport généré pour le moment."
         }
       />
@@ -195,7 +204,7 @@ export function HomeDiagnosticsContents({
         transport={transport}
         emptyLabel={
           !demo && !connected
-            ? "Terminal indisponible tant que le service local n’est pas connecté."
+            ? `Terminal indisponible tant que le ${serviceLabel} n’est pas connecté.`
             : "Aucun terminal actif."
         }
       />
@@ -273,42 +282,33 @@ function ConnectedMissionSummary({
           <p className="mission-objective">
             {formatEnumLabel(mission.state)} · {formatEnumLabel(mission.completionPolicy)}
           </p>
-          <details className="space-muted space-mt-2">
-            <summary>Détails techniques</summary>
-            <dl className="mono">
-              <div>
-                <dt>mission_id</dt>
-                <dd>{mission.missionId}</dd>
-              </div>
-              <div>
-                <dt>state</dt>
-                <dd>{mission.state}</dd>
-              </div>
-              <div>
-                <dt>owner_kind</dt>
-                <dd>{mission.ownerKind}</dd>
-              </div>
-              <div>
-                <dt>owner_ref</dt>
-                <dd>{mission.ownerRef}</dd>
-              </div>
-              <div>
-                <dt>completion_policy</dt>
-                <dd>{mission.completionPolicy}</dd>
-              </div>
-              <div>
-                <dt>revision</dt>
-                <dd>{mission.revision}</dd>
-              </div>
-            </dl>
-          </details>
+          <TechnicalDetails
+            className="space-mt-2"
+            title="Détails techniques"
+            entries={[
+              { label: "Identifiant de mission", value: mission.missionId, copyable: true },
+              { label: "État", value: formatEnumLabel(mission.state), mono: false },
+              {
+                label: "Type de responsable",
+                value: formatEnumLabel(mission.ownerKind),
+                mono: false,
+              },
+              { label: "Responsable", value: mission.ownerRef },
+              {
+                label: "Règle de clôture",
+                value: formatEnumLabel(mission.completionPolicy),
+                mono: false,
+              },
+              { label: "Révision", value: mission.revision },
+            ]}
+          />
         </>
       ) : null}
       <div className="status-strip">
         {stats ? (
           <span className="badge">
-            Projets : {stats.projectsCount} · Goals : {stats.activeGoalsCount} · Missions :{" "}
-            {stats.activeMissionsCount} · Runs : {stats.activeRunsCount}
+            Projets : {stats.projectsCount} · Objectifs : {stats.activeGoalsCount} · Missions :{" "}
+            {stats.activeMissionsCount} · Exécutions : {stats.activeRunsCount}
             {countersUnavailable ? " (périmé)" : ""}
           </span>
         ) : !countersUnavailable ? (
@@ -326,10 +326,10 @@ function ConnectedMissionSummary({
         ) : null}
         {pool ? (
           <span className="badge badge-attention">
-            Pool global : {pool.activeSlots}/{pool.configuredLimit} (max {pool.hardMaxLimit})
+            Capacité globale : {pool.activeSlots}/{pool.configuredLimit} (max {pool.hardMaxLimit})
           </span>
         ) : (
-          <span className="badge">Pool global : indisponible</span>
+          <span className="badge">Capacité globale : indisponible</span>
         )}
         {stats ? (
           <span className={stats.alerts.length > 0 ? "badge badge-danger" : "badge"}>

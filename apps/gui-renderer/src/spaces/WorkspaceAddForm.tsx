@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
 import type { WorkspaceChoice } from "../ipc/projectContext";
+import { isK8sManagedWorkspace, resolvePersistentWorkspaceInfo } from "../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
@@ -31,6 +32,9 @@ export function WorkspaceAddForm({
 }) {
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
+  const k8sManaged =
+    isK8sManagedWorkspace(runtime.remoteSession) || runtime.persistentWorkspace !== null;
+  const persistentInfo = k8sManaged ? resolvePersistentWorkspaceInfo(runtime.remoteSession) : null;
   const [path, setPath] = useState("");
   const [access, setAccess] = useState("read_write");
   const [attempt, setAttempt] = useState(0);
@@ -140,6 +144,29 @@ export function WorkspaceAddForm({
         "Le projet est enregistré. La sélection de l’espace est indisponible, actualisez la liste.",
       );
     }
+  }
+
+  if (k8sManaged && persistentInfo) {
+    return (
+      <section
+        className="catalog-pane workspace-add-form"
+        ref={formRef}
+        aria-label="Dossier persistant auto-monté"
+        data-testid="workspace-add-k8s-blocked"
+      >
+        <div className="catalog-row">
+          <h3>Dossier de travail persistant auto-monté</h3>
+          <Button className="control-button" onPress={onClose}>
+            Fermer
+          </Button>
+        </div>
+        <p className="catalog-caption">
+          Dans cet espace confiné Kubernetes, votre dossier persistant{" "}
+          <code className="mono">{persistentInfo.workspaceDir}</code> est déjà monté
+          automatiquement. L’ajout manuel d’un chemin disque local est désactivé.
+        </p>
+      </section>
+    );
   }
 
   return (

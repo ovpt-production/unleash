@@ -2,7 +2,7 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectContext } from "../ipc/projectContext";
 import type { GuiCommandInput, NativeSecretImportSpec, QueryResponse } from "../ipc/types";
 import { SettingsSpace } from "../spaces/SettingsSpace";
@@ -100,6 +100,9 @@ it("guide vers le contrôle explicite du PTY après l’échéance observée", a
 });
 
 describe("Paramètres et terminaux — T-F014-009, T-F014-010, T-F014-012", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
   it("permet de rejoindre le réglage de budget au clavier et soumet le montant exact", async () => {
     const user = userEvent.setup();
     const transport = new FixtureTransport({
@@ -303,6 +306,10 @@ describe("Paramètres et terminaux — T-F014-009, T-F014-010, T-F014-012", () =
       if (hasScope) {
         expect(await screen.findByText("Projet · Atelier B")).toBeVisible();
         await user.click(revoke);
+        const confirmDialog = await screen.findByTestId("secret-revoke-confirm-dialog");
+        await user.click(
+          within(confirmDialog).getByRole("button", { name: "Confirmer la révocation" }),
+        );
         expect(transport.commands("RevokeSecretReference")).toHaveLength(1);
         expect(transport.commands("RevokeSecretReference")[0]?.request).toMatchObject({
           project_id: projectId,

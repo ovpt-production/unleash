@@ -129,6 +129,7 @@ function chatFixture(missionId?: string) {
 describe("ChatSpace", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
+    window.history.replaceState(null, "", "/");
   });
   it("crée un fil au premier envoi, lit le message et reprend à la révision du fil", async () => {
     const { transport, submitted } = chatFixture();

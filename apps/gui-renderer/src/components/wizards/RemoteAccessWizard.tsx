@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Check, Copy, Globe, Laptop, Lock, ShieldCheck, Wifi } from "lucide-react";
+import { isEnterprisePolicyLocked, isK8sManagedWorkspace } from "../../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import { useToast } from "../ui/ToastProvider";
 import { resolveHumanActor } from "../ui/humanIdentity";
@@ -18,7 +19,7 @@ function authModeHumanLabel(mode: WebAuthMode): string {
     case "trusted_proxy":
       return "Authentification par passerelle frontale";
     case "persistent_confined_ui":
-      return "Workspace persistant confiné par AI-Guard";
+      return "Espace persistant confiné par AI-Guard";
     case "none":
       return "Accès local sans authentification";
   }
@@ -31,6 +32,10 @@ export function RemoteAccessWizard() {
   const [copiedCmd, setCopiedCmd] = useState(false);
 
   const session = runtime.remoteSession;
+  const isConfinedK8s =
+    isEnterprisePolicyLocked(session) ||
+    isK8sManagedWorkspace(session) ||
+    runtime.persistentWorkspace !== null;
   const actor = session ? resolveHumanActor(session) : null;
   const isWeb = runtime.runtimeMode === "web";
   const isSecure = typeof window === "undefined" ? true : window.isSecureContext;
@@ -38,6 +43,7 @@ export function RemoteAccessWizard() {
   const recommendedCli = isWeb
     ? "unleash worker pair --help"
     : "unleash web serve --bind 127.0.0.1:8443 --auth-mode one_time_code";
+  const activeStep: 1 | 2 = isConfinedK8s ? 1 : step;
 
   function copyCommand() {
     const notifyFailure = () => {
@@ -89,32 +95,34 @@ export function RemoteAccessWizard() {
         </span>
       </div>
 
-      <nav className="ui-wizard-steps" aria-label="Étapes de l’assistant d’accès distant">
-        <button
-          type="button"
-          className="ui-wizard-step-tab"
-          aria-current={step === 1 ? "step" : undefined}
-          onClick={() => {
-            setStep(1);
-          }}
-        >
-          <span>1</span>
-          État de la connexion
-        </button>
-        <button
-          type="button"
-          className="ui-wizard-step-tab"
-          aria-current={step === 2 ? "step" : undefined}
-          onClick={() => {
-            setStep(2);
-          }}
-        >
-          <span>2</span>
-          Guide d’appairage
-        </button>
-      </nav>
+      {!isConfinedK8s ? (
+        <nav className="ui-wizard-steps" aria-label="Étapes de l’assistant d’accès distant">
+          <button
+            type="button"
+            className="ui-wizard-step-tab"
+            aria-current={activeStep === 1 ? "step" : undefined}
+            onClick={() => {
+              setStep(1);
+            }}
+          >
+            <span>1</span>
+            État de la connexion
+          </button>
+          <button
+            type="button"
+            className="ui-wizard-step-tab"
+            aria-current={activeStep === 2 ? "step" : undefined}
+            onClick={() => {
+              setStep(2);
+            }}
+          >
+            <span>2</span>
+            Guide d’appairage
+          </button>
+        </nav>
+      ) : null}
 
-      {step === 1 ? (
+      {activeStep === 1 ? (
         <div className="ui-remote-cards">
           <article className="space-subcard">
             <div className="ui-remote-card-head">
@@ -126,9 +134,11 @@ export function RemoteAccessWizard() {
               <strong>Mode d’exécution actif</strong>
             </div>
             <p className="space-subtitle">
-              {isWeb
-                ? "Interface Web servie par la passerelle dédiée, sans exposer le service local sur le réseau."
-                : "Application bureau connectée directement au service local de votre session."}
+              {isConfinedK8s
+                ? "Espace isolé et sécurisé par AI-Guard : l’authentification, les clés et le réseau sont entièrement gouvernés côté plateforme."
+                : isWeb
+                  ? "Interface Web servie par la passerelle dédiée, sans exposer le service sur le réseau."
+                  : "Application bureau connectée directement au service de votre session."}
             </p>
             <dl className="ui-struct-kv-grid">
               <div className="ui-struct-kv-item">
