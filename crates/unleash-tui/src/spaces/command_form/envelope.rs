@@ -1690,6 +1690,9 @@ fn payload_connectors(
                     );
                 }
             } else {
+                let target_account_id = opt_str(map, "account_id").or_else(|| {
+                    (*expected_revision > Revision::INITIAL).then(|| aggregate_id.to_string())
+                });
                 if *expected_revision > Revision::INITIAL {
                     *aggregate_id = crate::backend::fresh_uuid();
                     *expected_revision = Revision::INITIAL;
@@ -1711,6 +1714,9 @@ fn payload_connectors(
                     && let Some(pref) = profile_ref
                 {
                     payload.insert(String::from("profile_ref"), Value::String(pref));
+                }
+                if let Some(acc_id) = target_account_id {
+                    payload.insert(String::from("account_id"), Value::String(acc_id));
                 }
                 payload.insert(String::from("pkce"), Value::Bool(true));
                 let scopes: Vec<Value> = opt_str(map, "requested_scopes")

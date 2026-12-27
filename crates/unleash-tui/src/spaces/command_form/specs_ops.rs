@@ -1125,6 +1125,9 @@ fn spec_connect_account(
     let default_secret_ref = extras
         .and_then(|e| e.secret_ref_id.as_deref())
         .unwrap_or("");
+    let default_account_id = conn
+        .filter(|c| c.revision > Revision::INITIAL && !c.account_id.is_empty())
+        .map_or("", |c| c.account_id.as_str());
     let (aggregate_id, expected_revision) = if is_secret_ref {
         (
             conn.and_then(|c| c.account_id.parse::<Uuid>().ok())
@@ -1186,6 +1189,13 @@ fn spec_connect_account(
                 },
                 false,
                 "Scopes séparés par virgules",
+            ),
+            txt(
+                "account_id",
+                "Compte existant",
+                default_account_id,
+                false,
+                "Optionnel : renouveler un compte existant",
             ),
         ],
     }

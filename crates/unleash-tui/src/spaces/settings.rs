@@ -2258,6 +2258,12 @@ fn build_connect_account_parts(
         payload.insert(String::from("profile_ref"), Value::String(pref.to_owned()));
     }
     payload.insert(String::from("pkce"), Value::Bool(true));
+    if acc.revision > Revision::INITIAL && !acc.account_id.is_empty() {
+        payload.insert(
+            String::from("account_id"),
+            Value::String(acc.account_id.clone()),
+        );
+    }
     Ok((crate::backend::fresh_uuid(), Revision::INITIAL, payload))
 }
 

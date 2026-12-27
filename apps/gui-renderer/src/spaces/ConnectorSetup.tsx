@@ -196,6 +196,37 @@ export function ConnectorSetup({
     (secretFlow
       ? refsState === "ready" && Boolean(target && secretRef)
       : profile !== "bring_your_own" || Boolean(customProfile.trim()));
+  const selectedOAuthAccount =
+    selectedAccount &&
+    selectedAccount.provider !== "mcp" &&
+    selectedAccount.clientProfile !== "internal_token"
+      ? selectedAccount
+      : null;
+  const canRenewOAuth = !busy && selectedOAuthAccount !== null && isValidUuid(selectedOAuthAccount.id);
+
+  function renewSelectedOAuth() {
+    if (!canRenewOAuth || !selectedOAuthAccount) return;
+    const requested =
+      selectedOAuthAccount.consentedScopes.length > 0
+        ? { requested_scopes: [...selectedOAuthAccount.consentedScopes] }
+        : {};
+    const clientProfile =
+      selectedOAuthAccount.clientProfile === "bring_your_own" ? "bring_your_own" : "ovpt_official";
+    void command.submit("ConnectAccount", {
+      projectId: null,
+      payload: {
+        provider: selectedOAuthAccount.provider,
+        auth_mode: "oauth_pkce",
+        client_profile: clientProfile,
+        pkce: true,
+        account_id: selectedOAuthAccount.id,
+        ...(clientProfile === "bring_your_own" && selectedOAuthAccount.profileRef
+          ? { profile_ref: selectedOAuthAccount.profileRef }
+          : {}),
+        ...requested,
+      },
+    });
+  }
 
   const disabledReason = readOnlySession
     ? "Action désactivée en session lecture seule."
@@ -272,6 +303,18 @@ export function ConnectorSetup({
   }
 
   return (
+    <>
+      {selectedOAuthAccount ? (
+        <div className="space-actions">
+          <Button
+            className="control-button control-button-primary"
+            isDisabled={!canRenewOAuth}
+            onPress={renewSelectedOAuth}
+          >
+            Renouveler l’autorisation
+          </Button>
+        </div>
+      ) : null}
     <CatalogDetails title="Ajouter un compte" action>
       <div className="catalog-fields">
         <SmartField
@@ -505,5 +548,6 @@ export function ConnectorSetup({
         </p>
       ) : null}
     </CatalogDetails>
+    </>
   );
 }
