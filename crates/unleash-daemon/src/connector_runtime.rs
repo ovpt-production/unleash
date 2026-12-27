@@ -139,6 +139,7 @@ pub struct VerificationAccountInput {
     pub(crate) runtime: Arc<ConnectorRuntimeRegistry>,
     /// Détail d'authentification demandé par l'appelant (ex. `auth_mode`).
     pub detail_hint: Option<String>,
+    pub(crate) store: Option<Arc<UnleashStore>>,
 }
 
 impl fmt::Debug for VerificationAccountInput {
@@ -1954,6 +1955,53 @@ async fn verify_oauth_provider_account(
     .await
 }
 
+pub(crate) async fn purge_if_inactive(i: &VerificationAccountInput, fb: Option<SecretRef>) -> bool {
+    let Some(st) = i.store.clone() else {
+        return false;
+    };
+    let (kr, rt, acc, auth_gen) = (
+        Arc::clone(&i.keyring),
+        Arc::clone(&i.runtime),
+        i.account.connector_account_id.clone(),
+        i.account.auth_generation,
+    );
+    let fb = fb.or_else(|| {
+        i.opaque_secret_ref
+            .as_deref()
+            .and_then(|s| SecretRef::new(s).ok())
+    });
+    tokio::task::spawn_blocking(move || {
+        use rusqlite::OptionalExtension as _;
+        let q = "SELECT a.state, a.auth_generation, s.opaque_secret_ref, s.status FROM connector_accounts a LEFT JOIN secret_references s ON s.secret_ref_id = a.secret_ref_id WHERE a.connector_account_id = ?1";
+        let row: Option<(String, i64, Option<String>, Option<String>)> = st.read_snapshot(|c, _| Ok(c.query_row(q, [&acc], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?)).ok().flatten();
+        let inact = row.as_ref().is_none_or(|(s, _, _, sec)| s == "disconnected" || sec.as_deref() != Some("active"));
+        let stale = row.as_ref().is_some_and(|(_, g, _, _)| i64::try_from(auth_gen).ok() != Some(*g));
+        if inact {
+            let _ = row.and_then(|(_, _, o, _)| o).and_then(|o| SecretRef::new(&o).ok()).map(|r| kr.delete(&r));
+            let _ = fb.as_ref().map(|r| kr.delete(r));
+            rt.evict_account_tokens(&acc);
+        } else if stale && let Some(ref r) = fb && row.as_ref().and_then(|(_, _, o, _)| o.as_deref()) != Some(r.to_string().as_str()) {
+            let _ = kr.delete(r);
+        }
+        inact || stale
+    })
+    .await
+    .unwrap_or(true)
+}
+
+async fn abort_if_inactive(
+    i: &VerificationAccountInput,
+    fb: &SecretRef,
+) -> Result<(), AccountVerificationVerdict> {
+    if purge_if_inactive(i, Some(fb.clone())).await {
+        return Err(verdict_only(
+            ConnectorAccountTestOutcome::AuthRequired,
+            "compte ou secret révoqué",
+        ));
+    }
+    Ok(())
+}
+
 async fn refresh_and_rotate(
     input: &VerificationAccountInput,
     secret_ref: &SecretRef,
@@ -2002,6 +2050,7 @@ async fn refresh_and_rotate(
         None
     };
 
+    abort_if_inactive(input, secret_ref).await?;
     // specs/connectors.md:30 : rotation atomique du refresh_token dans le coffre AVANT usage.
     if let Some(new_rt) = tokens.refresh_token.take().filter(|s| !s.is_empty())
         && let Err(kerr) =
@@ -2019,6 +2068,7 @@ async fn refresh_and_rotate(
         });
     }
 
+    abort_if_inactive(input, secret_ref).await?;
     let scopes = tokens
         .scope
         .as_deref()
@@ -2870,3 +2920,6 @@ async fn collect_watch_page_changes(
     }
     Ok(specs)
 }
+
+#[cfg(test)]
+mod cldb_391_tests;

@@ -2086,6 +2086,7 @@ async fn cmd_test_account(
         keyring: Arc::clone(&state.provider_transport.keyring),
         runtime: Arc::clone(&registry),
         detail_hint: payload.auth_mode.clone(),
+        store: Some(Arc::clone(&state.store)),
     };
     let verdict = registry
         .verification_port()
@@ -2099,6 +2100,7 @@ async fn cmd_test_account(
         account_id,
         payload.auth_mode,
         verdict,
+        &verif_input,
     )
     .await
 }
@@ -2110,11 +2112,12 @@ async fn commit_test_account_verdict(
     account_id: String,
     auth_mode: Option<String>,
     verdict: AccountVerificationVerdict,
+    verif: &VerificationAccountInput,
 ) -> Result<CommandReceipt, IpcError> {
     let store = Arc::clone(&state.store);
     let actor = actor_id.clone();
     let cmd_clone = cmd.clone();
-    let (receipt, num_events) = tokio::task::spawn_blocking(move || {
+    let commit_res = tokio::task::spawn_blocking(move || {
         let ctx = connector_ctx(&actor, &cmd_clone);
         let res =
             store.test_connector_account_attributed(TestConnectorAccountAttributedRequest {
@@ -2139,8 +2142,19 @@ async fn commit_test_account_verdict(
         Ok::<_, StoreError>((receipt, num_events))
     })
     .await
-    .map_err(|_| internal_ipc_error("TestConnectorAccount interrompu", Some(cmd.command_id)))?
-    .map_err(|e| store_error_to_ipc_error(&e, Some(cmd.command_id)))?;
+    .map_err(|_| internal_ipc_error("TestConnectorAccount interrompu", Some(cmd.command_id)))?;
+    let (receipt, num_events) = match commit_res {
+        Ok(ok) => ok,
+        Err(e) => {
+            if matches!(
+                e,
+                StoreError::RevisionConflict { .. } | StoreError::ContractViolation { .. }
+            ) {
+                let _ = crate::connector_runtime::purge_if_inactive(verif, None).await;
+            }
+            return Err(store_error_to_ipc_error(&e, Some(cmd.command_id)));
+        }
+    };
 
     publish_committed_events_ordered(
         state,
