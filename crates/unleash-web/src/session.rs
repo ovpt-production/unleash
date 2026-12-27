@@ -66,9 +66,14 @@ fn sign_session_payload(
     msg.extend_from_slice(body_b64.as_bytes());
     let tag = hmac::sign(&key, &msg);
     let sig_b64 = URL_SAFE_NO_PAD.encode(tag.as_ref());
-    Ok(Zeroizing::new(format!(
-        "{SIGNED_SESSION_PREFIX}{body_b64}.{sig_b64}"
-    )))
+    let token = Zeroizing::new(format!("{SIGNED_SESSION_PREFIX}{body_b64}.{sig_b64}"));
+    if token.len() > MAX_SIGNED_COOKIE_BYTES {
+        return Err(WebError::Server(format!(
+            "cookie de session signé trop volumineux ({} octets > {MAX_SIGNED_COOKIE_BYTES})",
+            token.len()
+        )));
+    }
+    Ok(token)
 }
 
 fn verify_signed_session_payload(
