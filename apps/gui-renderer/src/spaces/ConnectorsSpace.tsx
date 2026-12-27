@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
 import { isK8sManagedWorkspace, resolvePersistentWorkspaceInfo } from "../ipc/enterpriseCatalog";
@@ -10,6 +10,8 @@ import { useIpcRead } from "../ipc/useIpcRead";
 import "./explorationV2.css";
 import {
   ConnectorSetup,
+  connectorAccountAlias,
+  connectorAccountDisplayName,
   connectorProviderLabel,
   scopeLabels as permissionLabels,
   type ConnectorAccount,
@@ -20,16 +22,19 @@ import {
   CatalogMeta,
   CatalogStatus,
   CatalogSteps,
+  dateLabel,
 } from "./catalogPresentation";
 import {
   CommandFeedbackBox,
   ParityOperationDrawer,
   QueryStateView,
+  asOptionalRecord,
   asRecord,
   decodeRecordList,
   decodeSecretRefs,
   isValidUuid,
   readNumber,
+  readOptionalNumber,
   readOptionalString,
   readString,
   readUrlSearchParam,
@@ -38,6 +43,7 @@ import {
   useUrlSearchParamSync,
 } from "./shared";
 
+// AUI-0911 : couvrir l'ensemble des états de ConnectorAccountState et AccountConnectionState.
 const states: Readonly<Record<string, string>> = {
   connected: "Connecté",
   active: "Actif",
@@ -45,9 +51,29 @@ const states: Readonly<Record<string, string>> = {
   pending: "En attente",
   auth_required: "Autorisation à renouveler",
   access_unverified: "Accès à vérifier",
+  access_revoked: "Accès révoqué",
+  identity_mismatch: "Identité divergente",
   disconnected: "Déconnecté",
+  cancelled: "Annulé",
   canceled: "Annulé",
+  expired: "Expiré",
   failed: "Échec",
+};
+
+const accountStateGuidance: Readonly<Record<string, string>> = {
+  auth_required: "Renouvelez l’autorisation de ce compte via « Ajouter un compte ».",
+  access_revoked:
+    "L’accès a été révoqué par le fournisseur ou localement : reconnectez le compte pour rétablir la lecture.",
+  identity_mismatch:
+    "L’identité distante ne correspond plus au compte enregistré : vérifiez le compte cible avant de reconnecter.",
+  access_unverified: "Lancez « Vérifier la connexion » pour confirmer les droits effectifs.",
+  disconnected: "Ce compte est déconnecté : lancez une nouvelle connexion pour le réactiver.",
+};
+
+const assignmentStateLabels: Readonly<Record<string, string>> = {
+  active: "Actif",
+  removed: "Retiré",
+  access_revoked: "Accès révoqué",
 };
 
 const readScopes = new Set([
@@ -69,8 +95,14 @@ const writeScopes = new Set([
   "Files.ReadWrite.All",
 ]);
 
-function decodeConnectors(value: unknown): ConnectorAccount[] {
-  return decodeRecordList(value, ["accounts", "connectors", "items"]).flatMap((record) => {
+type ConnectorsPage = {
+  readonly items: readonly ConnectorAccount[];
+  readonly nextCursor: string | null;
+};
+
+function decodeConnectors(value: unknown): ConnectorsPage {
+  const page = asOptionalRecord(value);
+  const items = decodeRecordList(value, ["accounts", "connectors", "items"]).flatMap((record) => {
     const id = readOptionalString(record, "account_id");
     if (!id) return [];
     const rawScopes = Array.isArray(record.consented_scopes)
@@ -89,25 +121,131 @@ function decodeConnectors(value: unknown): ConnectorAccount[] {
         secretRefId: readOptionalString(record, "secret_ref_id"),
         consentedScopes: rawScopes.length > 0 ? rawScopes : scope ? [scope] : [],
         revision: readNumber(record, "revision", 1),
+        principalSubjectId: readOptionalString(record, "principal_subject_id"),
+        tenantOrWorkspaceId: readOptionalString(record, "tenant_or_workspace_id"),
+      },
+    ];
+  });
+  return {
+    items,
+    nextCursor: page ? readOptionalString(page, "next_cursor") : null,
+  };
+}
+
+type AssignmentRow = {
+  readonly id: string;
+  readonly root: string;
+  readonly mode: string;
+  readonly state: string;
+  readonly targetKind: string;
+  readonly connectorAccountId: string | null;
+  readonly resourceId: string | null;
+};
+
+type AssignmentsPage = {
+  readonly items: readonly AssignmentRow[];
+  readonly nextCursor: string | null;
+};
+
+function decodeAssignments(value: unknown): AssignmentsPage {
+  const page = asOptionalRecord(value);
+  const items = decodeRecordList(value, ["assignments", "items"]).map((record, index) => ({
+    id: readString(record, "assignment_id", String(index)),
+    root: readString(record, "root", "/"),
+    mode: readString(record, "access_mode", "unknown"),
+    state: readString(record, "state", "active"),
+    targetKind: readString(record, "target_kind", "document_scope"),
+    connectorAccountId: readOptionalString(record, "connector_account_id"),
+    resourceId: readOptionalString(record, "resource_id"),
+  }));
+  return {
+    items,
+    nextCursor: page ? readOptionalString(page, "next_cursor") : null,
+  };
+}
+
+type AccountResourceItem = {
+  readonly id: string;
+  readonly title: string;
+  readonly path: string;
+  readonly resourceKind: string;
+  readonly parentRefs: readonly string[];
+};
+
+function decodeAccountResources(value: unknown): readonly AccountResourceItem[] {
+  return decodeRecordList(value, ["resources", "items"]).flatMap((record) => {
+    const id = readOptionalString(record, "resource_id");
+    if (!id) return [];
+    const parentRefs = Array.isArray(record.parent_refs)
+      ? record.parent_refs.filter(
+          (item): item is string => typeof item === "string" && item.trim().length > 0,
+        )
+      : [];
+    return [
+      {
+        id,
+        title: readString(record, "title", readString(record, "path", id)),
+        path: readString(record, "path", ""),
+        resourceKind: readString(record, "resource_kind", "document"),
+        parentRefs,
       },
     ];
   });
 }
 
-function decodeAssignments(value: unknown) {
-  return decodeRecordList(value, ["assignments", "items"]).map((record, index) => ({
-    id: readString(record, "assignment_id", String(index)),
-    root: readString(record, "root", "/"),
-    mode: readString(record, "access_mode", "unknown"),
-  }));
+function extractRemediationText(value: unknown): string | null {
+  if (typeof value === "string" && value.trim().length > 0) {
+    return value.trim();
+  }
+  const rec = asOptionalRecord(value);
+  if (!rec) return null;
+  const parts = [
+    readOptionalString(rec, "summary"),
+    readOptionalString(rec, "message"),
+    readOptionalString(rec, "instruction"),
+    readOptionalString(rec, "instructions"),
+    readOptionalString(rec, "action"),
+    readOptionalString(rec, "next_step"),
+  ].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(" — ") : null;
+}
+
+function sanitizeOAuthConsentUrl(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.username || parsed.password) return null;
+    const isHttps = parsed.protocol === "https:";
+    const isLoopbackHttp =
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "localhost" ||
+        parsed.hostname === "[::1]");
+    if (!isHttps && !isLoopbackHttp) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 function decodeConnection(value: unknown) {
   const record = asRecord(value);
+  const rawConsentUrl = readOptionalString(record, "consent_url");
+  const consentUrl = rawConsentUrl ? sanitizeOAuthConsentUrl(rawConsentUrl) : null;
   return {
     state: readString(record, "state", "unknown"),
     message: readOptionalString(record, "error_message") ?? readOptionalString(record, "reason"),
+    consentUrl,
+    remediation: extractRemediationText(record.remediation),
+    failureReasonCode: readOptionalString(record, "failure_reason_code"),
+    expiresAtMs: readOptionalNumber(record, "expires_at_ms"),
   };
+}
+
+function accessModeLabel(mode: string): string {
+  if (mode === "read_only") return "Lecture seule";
+  if (mode === "read_snapshot_pinned") return "Lecture de la version épinglée";
+  if (mode === "read_write") return "Lecture et écriture";
+  return "Accès non renseigné";
 }
 
 function ConnectionStatus({ status, scopes = [] }: { status: string; scopes?: readonly string[] }) {
@@ -123,12 +261,13 @@ function ConnectionStatus({ status, scopes = [] }: { status: string; scopes?: re
         : "";
     return <CatalogStatus label={`${states[status] ?? status}${access}`} tone="success" />;
   }
-  return (
-    <CatalogStatus
-      label={states[status] ?? "État non renseigné"}
-      tone={status === "failed" ? "danger" : "attention"}
-    />
-  );
+  const tone =
+    status === "failed" || status === "access_revoked" || status === "identity_mismatch"
+      ? "danger"
+      : status === "disconnected" || status === "cancelled" || status === "canceled"
+        ? "neutral"
+        : "attention";
+  return <CatalogStatus label={states[status] ?? "État non renseigné"} tone={tone} />;
 }
 
 export function ConnectorsSpace({
@@ -142,6 +281,8 @@ export function ConnectorsSpace({
 }) {
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
+  const remoteOauthAllowed =
+    runtime.runtimeMode !== "web" || runtime.remoteSession?.capabilities.remote_oauth !== false;
   const k8sManaged =
     isK8sManagedWorkspace(runtime.remoteSession) || runtime.persistentWorkspace !== null;
   const persistentInfo = k8sManaged ? resolvePersistentWorkspaceInfo(runtime.remoteSession) : null;
@@ -150,16 +291,48 @@ export function ConnectorsSpace({
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(() =>
     readUrlSearchParam("account"),
   );
+  const [rememberedAccounts, setRememberedAccounts] = useState<
+    Readonly<Record<string, ConnectorAccount>>
+  >({});
+  const [accountsPagination, setAccountsPagination] = useState<{
+    readonly cursor: string | null;
+    readonly history: readonly (string | null)[];
+  }>({ cursor: null, history: [] });
+  const [assignmentsPagination, setAssignmentsPagination] = useState<{
+    readonly cursor: string | null;
+    readonly history: readonly (string | null)[];
+  }>({ cursor: null, history: [] });
+  const [selectedResourceId, setSelectedResourceId] = useState<string>("");
   const [allowedRoot, setAllowedRoot] = useState("");
   const [connectionId, setConnectionId] = useState<string | null>(null);
   const projectsDir = useProjectDirectory(transport, projectId, attempt, projectId === undefined);
   const activeProject = projectId ?? projectsDir.selectedProjectId;
   const projectName = explicitProjectName ?? projectsDir.selectedProject?.name ?? null;
 
+  useEffect(() => {
+    setAssignmentsPagination({ cursor: null, history: [] });
+    setSelectedResourceId("");
+  }, [activeProject]);
+
+  const accountsReq = useMemo<GuiQueryInput>(
+    () => ({
+      project_id: null,
+      payload: accountsPagination.cursor ? { opaque_cursor: accountsPagination.cursor } : {},
+    }),
+    [accountsPagination.cursor],
+  );
   const emptyReq = useMemo<GuiQueryInput>(() => ({ project_id: null, payload: {} }), []);
   const assignReq = useMemo<GuiQueryInput | null>(
-    () => (activeProject ? { project_id: activeProject, payload: {} } : null),
-    [activeProject],
+    () =>
+      activeProject
+        ? {
+            project_id: activeProject,
+            payload: assignmentsPagination.cursor
+              ? { opaque_cursor: assignmentsPagination.cursor }
+              : {},
+          }
+        : null,
+    [activeProject, assignmentsPagination.cursor],
   );
   const connectionReq = useMemo<GuiQueryInput | null>(
     () => (connectionId ? { project_id: null, payload: { connection_id: connectionId } } : null),
@@ -169,7 +342,7 @@ export function ConnectorsSpace({
   const accountsRead = useIpcRead(
     transport,
     "ListConnectorAccounts",
-    emptyReq,
+    accountsReq,
     decodeConnectors,
     attempt,
   );
@@ -195,6 +368,68 @@ export function ConnectorsSpace({
     attempt,
   );
 
+  const accountsPage =
+    accountsRead.state === "ready" ? accountsRead.data : accountsRead.previousData;
+  const accounts = useMemo(() => accountsPage?.items ?? [], [accountsPage]);
+
+  useEffect(() => {
+    if (accountsRead.state !== "ready" || accountsRead.data.items.length === 0) return;
+    setRememberedAccounts((prev) => {
+      let changed = false;
+      const next: Record<string, ConnectorAccount> = { ...prev };
+      for (const account of accountsRead.data.items) {
+        if (next[account.id] !== account) {
+          next[account.id] = account;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [accountsRead]);
+
+  const allKnownAccounts = useMemo(() => {
+    const merged = new Map<string, ConnectorAccount>();
+    for (const acc of Object.values(rememberedAccounts)) merged.set(acc.id, acc);
+    for (const acc of accounts) merged.set(acc.id, acc);
+    return [...merged.values()];
+  }, [accounts, rememberedAccounts]);
+
+  const selectedAccount =
+    accounts.find((account) => account.id === selectedAccountId) ??
+    (selectedAccountId ? rememberedAccounts[selectedAccountId] : undefined) ??
+    accounts[0] ??
+    null;
+
+  const selectedActiveAccount =
+    selectedAccount &&
+    (selectedAccount.status === "active" || selectedAccount.status === "connected")
+      ? selectedAccount
+      : null;
+
+  const accountResourcesReq = useMemo<GuiQueryInput | null>(
+    () =>
+      activeProject && selectedActiveAccount
+        ? {
+            project_id: activeProject,
+            payload: { connector_account_id: selectedActiveAccount.id },
+          }
+        : null,
+    [activeProject, selectedActiveAccount],
+  );
+  const accountResourcesRead = useIpcRead(
+    transport,
+    "BrowseResources",
+    accountResourcesReq,
+    decodeAccountResources,
+    attempt,
+  );
+  const accountResources = useMemo(
+    () => (accountResourcesRead.state === "ready" ? accountResourcesRead.data : []),
+    [accountResourcesRead],
+  );
+  const selectedResource =
+    accountResources.find((item) => item.id === selectedResourceId) ?? accountResources[0] ?? null;
+
   const refresh = useCallback(() => {
     setAttempt((number) => number + 1);
   }, []);
@@ -204,16 +439,81 @@ export function ConnectorsSpace({
     refresh();
   });
   const busy = command.state.kind === "submitting";
-  const accounts =
-    accountsRead.state === "ready" ? accountsRead.data : (accountsRead.previousData ?? []);
-  const selectedAccount =
-    accounts.find((account) => account.id === selectedAccountId) ?? accounts[0] ?? null;
+  const commandBlocked =
+    command.state.kind === "outcome_unknown" ||
+    command.state.kind === "retryable" ||
+    command.state.kind === "stale_lineage";
+
   const refs = refsRead.state === "ready" ? refsRead.data : [];
-  const assignments = assignmentsRead.state === "ready" ? assignmentsRead.data : [];
-  const validAccountTarget = selectedAccount && accountsRead.state === "ready" && !busy;
+  const assignmentsPage =
+    assignmentsRead.state === "ready" ? assignmentsRead.data : assignmentsRead.previousData;
+  const assignments = useMemo(() => assignmentsPage?.items ?? [], [assignmentsPage]);
+  const activeAssignments = useMemo(
+    () => assignments.filter((item) => item.state === "active"),
+    [assignments],
+  );
+  const inactiveAssignments = useMemo(
+    () => assignments.filter((item) => item.state !== "active"),
+    [assignments],
+  );
+
+  // AUI-0916 : combiner les racines découvertes du compte et les dossiers déjà actifs.
+  const folderSuggestions = useMemo(() => {
+    const activeRoots = new Set(
+      activeAssignments.filter((item) => item.targetKind !== "resource").map((item) => item.root),
+    );
+    const optionsMap = new Map<
+      string,
+      { readonly value: string; readonly label: string; readonly description: string }
+    >();
+    for (const resource of accountResources) {
+      for (const parentRef of resource.parentRefs) {
+        if (!optionsMap.has(parentRef)) {
+          optionsMap.set(parentRef, {
+            value: parentRef,
+            label: parentRef,
+            description: activeRoots.has(parentRef) ? "Déjà autorisé" : "Dossier du compte",
+          });
+        }
+      }
+      if (
+        resource.path &&
+        (resource.resourceKind === "folder" ||
+          resource.resourceKind === "container" ||
+          resource.resourceKind === "database")
+      ) {
+        if (!optionsMap.has(resource.path)) {
+          optionsMap.set(resource.path, {
+            value: resource.path,
+            label: resource.path,
+            description: activeRoots.has(resource.path) ? "Déjà autorisé" : "Dossier du compte",
+          });
+        }
+      }
+    }
+    for (const root of activeRoots) {
+      if (!optionsMap.has(root)) {
+        optionsMap.set(root, { value: root, label: root, description: "Déjà autorisé" });
+      }
+    }
+    return [...optionsMap.values()];
+  }, [accountResources, activeAssignments]);
+
+  const validAccountTarget = Boolean(
+    selectedAccount && accountsRead.state === "ready" && !busy && !commandBlocked,
+  );
   const selectedName = selectedAccount
-    ? connectorProviderLabel(selectedAccount.provider)
+    ? connectorAccountDisplayName(selectedAccount, allKnownAccounts)
     : "Compte documentaire";
+
+  const canAssignScope = Boolean(
+    !readOnlySession &&
+    !busy &&
+    !commandBlocked &&
+    accountsRead.state === "ready" &&
+    selectedActiveAccount &&
+    allowedRoot.trim().length > 0,
+  );
 
   useUrlSearchParamSync({ account: selectedAccountId });
 
@@ -233,72 +533,153 @@ export function ConnectorsSpace({
         <section className="catalog-pane" aria-label="Comptes documentaires connectés">
           <h3>Comptes connectés</h3>
           <ConnectorSetup
-            accounts={accounts}
+            accounts={allKnownAccounts}
             selectedAccount={selectedAccount}
             refs={refs}
+            refsState={refsRead.state}
+            onRetryRefs={refresh}
             command={command}
           />
           <QueryStateView
             reading={accountsRead}
-            emptyCheck={(items) => items.length === 0}
+            emptyCheck={(page) => page.items.length === 0}
             emptyLabel="Aucun compte connecté. Ajoutez Google Drive, OneDrive ou Notion."
             loadingLabel="Chargement des comptes…"
             errorLabel="Impossible de charger les comptes."
             onRetry={refresh}
           >
-            {(items) => (
-              <ul className="exploration-cards">
-                {items.map((account) => (
-                  <li key={account.id} className="exploration-card">
-                    <Button
-                      className="catalog-row"
-                      aria-pressed={selectedAccount?.id === account.id}
-                      onPress={() => {
-                        setSelectedAccountId(account.id);
-                      }}
-                    >
-                      <strong>{connectorProviderLabel(account.provider)}</strong>
-                      <ConnectionStatus status={account.status} scopes={account.consentedScopes} />
-                    </Button>
-                    {account.consentedScopes.length > 0 ? (
-                      <ul className="exploration-permissions" aria-label="Autorisations accordées">
-                        {[
-                          ...new Set(
-                            account.consentedScopes.map(
-                              (scope) =>
-                                permissionLabels[scope] ?? "Autorisation spécifique au fournisseur",
-                            ),
-                          ),
-                        ].map((label) => (
-                          <li key={label}>{label}</li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="catalog-caption">Autorisations accordées non renseignées.</p>
-                    )}
-                    <CatalogDetails title="Détails techniques du compte">
-                      <CatalogMeta
-                        rows={[
-                          ["Identifiant", account.id],
-                          ["État", account.status],
-                          ["Profil client", account.clientProfile],
-                          ["Référence du profil", account.profileRef],
-                          ["Référence de secret", account.secretRefId],
-                          [
-                            "Autorisations consenties",
-                            account.consentedScopes.join(", ") || "Aucune",
-                          ],
-                          ["Révision", account.revision],
-                        ]}
-                      />
-                    </CatalogDetails>
-                  </li>
-                ))}
-              </ul>
+            {(page) => (
+              <>
+                <ul className="exploration-cards">
+                  {page.items.map((account) => {
+                    const alias = connectorAccountAlias(account, allKnownAccounts);
+                    const guidance = accountStateGuidance[account.status] ?? null;
+                    return (
+                      <li key={account.id} className="exploration-card">
+                        <Button
+                          className="catalog-row"
+                          aria-pressed={selectedAccount?.id === account.id}
+                          onPress={() => {
+                            setSelectedAccountId(account.id);
+                            setSelectedResourceId("");
+                          }}
+                        >
+                          <div className="catalog-row-name">
+                            <strong>{connectorProviderLabel(account.provider)}</strong>
+                            {alias ? <span className="catalog-caption">{alias}</span> : null}
+                          </div>
+                          <ConnectionStatus
+                            status={account.status}
+                            scopes={account.consentedScopes}
+                          />
+                        </Button>
+                        {guidance ? <p className="catalog-caption">{guidance}</p> : null}
+                        {account.consentedScopes.length > 0 ? (
+                          <ul
+                            className="exploration-permissions"
+                            aria-label="Autorisations accordées"
+                          >
+                            {[
+                              ...new Set(
+                                account.consentedScopes.map(
+                                  (scope) =>
+                                    permissionLabels[scope] ??
+                                    "Autorisation spécifique au fournisseur",
+                                ),
+                              ),
+                            ].map((label) => (
+                              <li key={label}>{label}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="catalog-caption">
+                            Autorisations accordées non renseignées.
+                          </p>
+                        )}
+                        <CatalogDetails title="Détails techniques du compte">
+                          <CatalogMeta
+                            rows={[
+                              ["Identifiant", account.id],
+                              ["État", account.status],
+                              ["Profil client", account.clientProfile],
+                              ["Référence du profil", account.profileRef],
+                              ["Sujet distant", account.principalSubjectId ?? null],
+                              ["Espace fournisseur", account.tenantOrWorkspaceId ?? null],
+                              ["Référence de secret", account.secretRefId],
+                              [
+                                "Autorisations consenties",
+                                account.consentedScopes.join(", ") || "Aucune",
+                              ],
+                              ["Révision", account.revision],
+                            ]}
+                          />
+                        </CatalogDetails>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {page.nextCursor || accountsPagination.cursor ? (
+                  <div className="space-actions" aria-label="Pagination des comptes">
+                    {accountsPagination.history.length > 0 ? (
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setAccountsPagination((prev) => ({
+                            cursor: prev.history.at(-1) ?? null,
+                            history: prev.history.slice(0, -1),
+                          }));
+                        }}
+                      >
+                        Page précédente
+                      </Button>
+                    ) : null}
+                    {accountsPagination.cursor ? (
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setAccountsPagination({ cursor: null, history: [] });
+                        }}
+                      >
+                        Première page
+                      </Button>
+                    ) : null}
+                    {page.nextCursor ? (
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          const next = page.nextCursor;
+                          setAccountsPagination((prev) => ({
+                            cursor: next,
+                            history: [...prev.history, prev.cursor],
+                          }));
+                        }}
+                      >
+                        Page suivante
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </>
             )}
           </QueryStateView>
+          {accountsRead.state === "error" && accountsPagination.cursor ? (
+            <div className="space-actions">
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setAccountsPagination({ cursor: null, history: [] });
+                }}
+              >
+                Revenir à la première page des comptes
+              </Button>
+            </div>
+          ) : null}
           {connectionId ? (
-            <section className="catalog-stack" aria-label="Connexion en cours">
+            <section
+              className="catalog-stack"
+              aria-label="Connexion en cours"
+              data-testid="connector-connection-tracker"
+            >
               <h4>Suivi de la connexion</h4>
               <QueryStateView
                 reading={connection}
@@ -308,44 +689,134 @@ export function ConnectorsSpace({
                 errorLabel="Statut de la connexion indisponible."
                 onRetry={refresh}
               >
-                {(data) => (
-                  <>
-                    <ConnectionStatus status={data.state} />
-                    {data.message ? <p>{data.message}</p> : null}
-                  </>
-                )}
+                {(data) => {
+                  const isTerminal =
+                    data.state === "connected" ||
+                    data.state === "cancelled" ||
+                    data.state === "canceled" ||
+                    data.state === "expired" ||
+                    data.state === "failed";
+                  const expiresLabel =
+                    data.expiresAtMs !== null ? dateLabel(data.expiresAtMs) : null;
+                  return (
+                    <div className="catalog-stack">
+                      <ConnectionStatus status={data.state} />
+                      {data.message ? <p>{data.message}</p> : null}
+                      {data.remediation ? (
+                        <p
+                          className="catalog-caption"
+                          data-testid="connector-connection-remediation"
+                        >
+                          {data.remediation}
+                        </p>
+                      ) : null}
+                      {data.state === "user_action_required" ? (
+                        data.consentUrl && remoteOauthAllowed ? (
+                          <div className="space-actions">
+                            <a
+                              href={data.consentUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="control-button control-button-primary"
+                              data-testid="connector-consent-link"
+                            >
+                              Poursuivre l’autorisation dans le navigateur
+                            </a>
+                            <Button className="control-button" onPress={refresh}>
+                              Vérifier l’avancement
+                            </Button>
+                          </div>
+                        ) : (
+                          <p
+                            className="catalog-caption"
+                            role="note"
+                            data-testid="connector-consent-instructions"
+                          >
+                            {!remoteOauthAllowed
+                              ? "L’autorisation OAuth interactive depuis ce navigateur distant est désactivée : finalisez la connexion depuis le poste hôte local ou demandez à l’administrateur de configurer la référence de secret."
+                              : "Aucune adresse de consentement externe n’a été fournie par le service : actualisez l’état ou vérifiez la configuration du fournisseur."}
+                          </p>
+                        )
+                      ) : null}
+                      {data.state === "user_action_required" && expiresLabel ? (
+                        <p className="catalog-caption">Expire le {expiresLabel}.</p>
+                      ) : null}
+                      {data.state === "expired" ? (
+                        <p className="catalog-caption">
+                          La tentative a expiré : relancez une connexion dans « Ajouter un compte ».
+                        </p>
+                      ) : null}
+                      {data.failureReasonCode ? (
+                        <CatalogDetails title="Détails techniques de la tentative">
+                          <CatalogMeta rows={[["Code d’échec", data.failureReasonCode]]} />
+                        </CatalogDetails>
+                      ) : null}
+                      {isTerminal ? (
+                        <div className="space-actions">
+                          <Button
+                            className="control-button"
+                            onPress={() => {
+                              setConnectionId(null);
+                            }}
+                          >
+                            Fermer ce suivi
+                          </Button>
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                }}
               </QueryStateView>
-              <div className="space-actions">
-                <Button
-                  className="control-button"
-                  isDisabled={readOnlySession || busy}
-                  onPress={() => {
-                    if (readOnlySession) return;
-                    const aggregateId = connectionId.replace(/^conn-/, "");
-                    if (!isValidUuid(aggregateId)) return;
-                    void command.submit("CancelAccountConnection", {
-                      projectId: null,
-                      aggregateId,
-                      payload: {
-                        connection_id: connectionId,
-                        reason: "Annulation depuis les connecteurs",
-                      },
-                    });
-                  }}
-                >
-                  Annuler la tentative
-                </Button>
-              </div>
+              {connection.state !== "ready" ||
+              !["connected", "cancelled", "canceled", "expired", "failed"].includes(
+                connection.data.state,
+              ) ? (
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    isDisabled={readOnlySession || busy || commandBlocked}
+                    onPress={() => {
+                      if (readOnlySession || commandBlocked) return;
+                      const aggregateId = connectionId.replace(/^conn-/, "");
+                      if (!isValidUuid(aggregateId)) return;
+                      void command.submit("CancelAccountConnection", {
+                        projectId: null,
+                        aggregateId,
+                        payload: {
+                          connection_id: connectionId,
+                          reason: "Annulation depuis les connecteurs",
+                        },
+                      });
+                    }}
+                  >
+                    Annuler la tentative
+                  </Button>
+                </div>
+              ) : null}
             </section>
           ) : null}
           {selectedAccount ? (
             <section className="catalog-stack" aria-label={`Actions pour ${selectedName}`}>
+              {accountResources.length > 0 ? (
+                <SmartField
+                  label="Document à synchroniser"
+                  options={accountResources.map((resource) => ({
+                    value: resource.id,
+                    label: resource.title,
+                    description: resource.path || undefined,
+                    keywords: [resource.id, resource.path],
+                  }))}
+                  value={selectedResource?.id ?? ""}
+                  onValueChange={setSelectedResourceId}
+                  disabled={readOnlySession || !validAccountTarget}
+                />
+              ) : null}
               <div className="space-actions">
                 <Button
                   className="control-button"
                   isDisabled={readOnlySession || !validAccountTarget}
                   onPress={() => {
-                    if (readOnlySession) return;
+                    if (readOnlySession || commandBlocked) return;
                     void command.submit("TestConnectorAccount", {
                       projectId: null,
                       aggregateId: selectedAccount.id,
@@ -360,33 +831,44 @@ export function ConnectorsSpace({
                   className="control-button"
                   isDisabled={readOnlySession || !validAccountTarget || !activeProject}
                   onPress={() => {
-                    if (readOnlySession) return;
+                    if (readOnlySession || commandBlocked) return;
                     void command.submit("RefreshResource", {
                       projectId: activeProject,
                       aggregateId: selectedAccount.id,
                       expectedRevision: selectedAccount.revision,
-                      payload: { mode: "delta_sync" },
+                      payload: {
+                        connector_account_id: selectedAccount.id,
+                        ...(selectedResource ? { resource_id: selectedResource.id } : {}),
+                        mode: "delta_sync",
+                      },
                     });
                   }}
                 >
-                  Synchroniser les documents
+                  {selectedResource
+                    ? `Synchroniser « ${selectedResource.title} »`
+                    : "Synchroniser les documents"}
                 </Button>
               </div>
               {!activeProject ? (
                 <p className="catalog-caption">
-                  Sélectionnez un projet actif pour synchroniser les documents de ce compte.
+                  Sélectionnez un projet actif pour synchroniser un document de {selectedName}.
+                </p>
+              ) : !selectedResource ? (
+                <p className="catalog-caption">
+                  Sans document spécifique listé, la synchronisation cible le premier document
+                  accessible pour {selectedName}.
                 </p>
               ) : null}
               <CatalogDetails title={`Déconnecter ${selectedName}`}>
                 <p className="catalog-caption">
-                  Retirer ce compte de cette installation d’Unleash.
+                  Retirer le compte « {selectedName} » de cette installation d’Unleash.
                 </p>
                 <div className="space-actions">
                   <Button
                     className="control-button"
                     isDisabled={readOnlySession || !validAccountTarget}
                     onPress={() => {
-                      if (readOnlySession) return;
+                      if (readOnlySession || commandBlocked) return;
                       void command.submit("DisconnectAccount", {
                         projectId: null,
                         aggregateId: selectedAccount.id,
@@ -432,31 +914,115 @@ export function ConnectorsSpace({
               />
               <QueryStateView
                 reading={assignmentsRead}
-                emptyCheck={(items) => items.length === 0}
+                emptyCheck={() =>
+                  activeAssignments.length === 0 && inactiveAssignments.length === 0
+                }
                 emptyLabel="Aucun dossier autorisé pour ce projet."
                 loadingLabel="Chargement des dossiers…"
                 errorLabel="Impossible de lire les dossiers autorisés."
                 onRetry={refresh}
               >
-                {(items) => (
-                  <ul className="catalog-list">
-                    {items.map((item) => (
-                      <li key={item.id} className="catalog-row">
-                        <strong>{item.root}</strong>
-                        <CatalogStatus
-                          label={
-                            item.mode === "read_only"
-                              ? "Lecture seule"
-                              : item.mode === "read_write"
-                                ? "Lecture et écriture"
-                                : "Accès non renseigné"
-                          }
-                        />
-                      </li>
-                    ))}
-                  </ul>
+                {(page) => (
+                  <>
+                    {activeAssignments.length > 0 ? (
+                      <ul className="catalog-list" aria-label="Affectations actives">
+                        {activeAssignments.map((item) => (
+                          <li key={item.id} className="catalog-row">
+                            <div className="catalog-row-name">
+                              <strong>{item.root}</strong>
+                              <span className="catalog-caption">
+                                {item.targetKind === "resource"
+                                  ? "Ressource individuelle"
+                                  : "Dossier autorisé"}
+                              </span>
+                            </div>
+                            <CatalogStatus label={accessModeLabel(item.mode)} tone="success" />
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="space-empty-note">Aucun dossier actif pour ce projet.</p>
+                    )}
+                    {inactiveAssignments.length > 0 ? (
+                      <CatalogDetails title="Affectations retirées ou révoquées">
+                        <ul className="catalog-list" aria-label="Historique des affectations">
+                          {inactiveAssignments.map((item) => (
+                            <li key={item.id} className="catalog-row">
+                              <div className="catalog-row-name">
+                                <strong>{item.root}</strong>
+                                <span className="catalog-caption">
+                                  {item.targetKind === "resource"
+                                    ? "Ressource individuelle"
+                                    : "Dossier"}
+                                  {" · "}
+                                  {accessModeLabel(item.mode)}
+                                </span>
+                              </div>
+                              <CatalogStatus
+                                label={assignmentStateLabels[item.state] ?? item.state}
+                                tone={item.state === "access_revoked" ? "danger" : "neutral"}
+                              />
+                            </li>
+                          ))}
+                        </ul>
+                      </CatalogDetails>
+                    ) : null}
+                    {page.nextCursor || assignmentsPagination.cursor ? (
+                      <div className="space-actions" aria-label="Pagination des affectations">
+                        {assignmentsPagination.history.length > 0 ? (
+                          <Button
+                            className="control-button"
+                            onPress={() => {
+                              setAssignmentsPagination((prev) => ({
+                                cursor: prev.history.at(-1) ?? null,
+                                history: prev.history.slice(0, -1),
+                              }));
+                            }}
+                          >
+                            Page précédente
+                          </Button>
+                        ) : null}
+                        {assignmentsPagination.cursor ? (
+                          <Button
+                            className="control-button"
+                            onPress={() => {
+                              setAssignmentsPagination({ cursor: null, history: [] });
+                            }}
+                          >
+                            Première page
+                          </Button>
+                        ) : null}
+                        {page.nextCursor ? (
+                          <Button
+                            className="control-button"
+                            onPress={() => {
+                              const next = page.nextCursor;
+                              setAssignmentsPagination((prev) => ({
+                                cursor: next,
+                                history: [...prev.history, prev.cursor],
+                              }));
+                            }}
+                          >
+                            Page suivante
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </>
                 )}
               </QueryStateView>
+              {assignmentsRead.state === "error" && assignmentsPagination.cursor ? (
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setAssignmentsPagination({ cursor: null, history: [] });
+                    }}
+                  >
+                    Revenir à la première page des dossiers
+                  </Button>
+                </div>
+              ) : null}
               {k8sManaged && persistentInfo ? (
                 <div
                   className="ui-wizard-info-box space-mt-2"
@@ -472,26 +1038,43 @@ export function ConnectorsSpace({
                 </div>
               ) : (
                 <CatalogDetails title="Autoriser un dossier en lecture">
+                  <p className="catalog-caption">
+                    Indiquez une racine documentaire du fournisseur (ex.{" "}
+                    <code className="mono">/Specs</code> ou un dossier de votre espace distant,
+                    distinct d’un chemin local sur votre poste).
+                    {selectedActiveAccount ? ` Compte cible : ${selectedName}.` : ""}
+                  </p>
                   <SmartField
                     label="Dossier à autoriser"
-                    placeholder="Chemin exact du dossier dans le service"
-                    options={[...new Set(assignments.map((item) => item.root))].map((root) => ({
-                      value: root,
-                      label: root,
-                    }))}
+                    placeholder="Ex. /Specs ou racine documentaire du fournisseur"
+                    options={folderSuggestions}
                     value={allowedRoot}
                     onValueChange={setAllowedRoot}
                     allowCustomValue
+                    disabled={!selectedActiveAccount || busy || commandBlocked}
                   />
+                  {!selectedActiveAccount ? (
+                    <p
+                      className="catalog-caption"
+                      role="note"
+                      data-testid="assign-scope-no-account"
+                    >
+                      Sélectionnez un compte connecteur actif avant d’autoriser un dossier.
+                    </p>
+                  ) : null}
                   <div className="space-actions">
                     <Button
                       className="control-button"
-                      isDisabled={readOnlySession || busy || !allowedRoot.trim()}
+                      isDisabled={!canAssignScope}
                       onPress={() => {
-                        if (readOnlySession) return;
+                        if (!canAssignScope || !selectedActiveAccount) return;
                         void command.submit("AssignDocumentScope", {
                           projectId: activeProject,
-                          payload: { root: allowedRoot.trim(), access_mode: "read_only" },
+                          payload: {
+                            connector_account_id: selectedActiveAccount.id,
+                            root: allowedRoot.trim(),
+                            access_mode: "read_only",
+                          },
                         });
                       }}
                     >

@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useContext, useId, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useMemo, useState } from "react";
 import { NavigationTargetContext } from "../ipc/navigationTarget";
 import { Button } from "react-aria-components";
 import { HierarchyPanel } from "../components/HierarchyPanel";
 import { SmartField } from "../components/SmartField";
-import { decodeMissionRows, missionTitle } from "../components/hierarchyData";
+import { decodeMissionRows, missionTitle, type MissionRow } from "../components/hierarchyData";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { AgentNode, GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { MissionExchanges } from "./MissionExchanges";
 import { MissionDependencies } from "./MissionDependencies";
+import { alertSeverityMeta, alertStateLabel, decodeOverviewAlerts } from "./OverviewSignals";
 import {
   CommandFeedbackBox,
   ParityOperationDrawer,
   QueryStateView,
+  asOptionalRecord,
   decodeRecordList,
   formatEnumLabel,
+  readOptionalNumber,
   readOptionalString,
   readString,
   readUrlSearchParam,
@@ -41,6 +44,34 @@ const DECISION_KIND_LABELS: Record<string, string> = {
   approval: "Approbation",
 };
 
+type PersistedMissionView = {
+  readonly missionId: string;
+  readonly activeOnly: boolean | null;
+  readonly showExchanges: boolean | null;
+  readonly showDecisions: boolean;
+};
+
+// AUI-0794 : conserve la sélection, le filtre et les panneaux ouverts au sein d’une session
+// transport (sans fuite entre instances de test distinctes).
+const SESSION_MISSION_VIEW = new WeakMap<TransportAdapter, PersistedMissionView>();
+
+type MissionsPage = {
+  readonly items: readonly MissionRow[];
+  readonly nextCursor: string | null;
+};
+
+type DecisionItem = {
+  readonly id: string;
+  readonly title: string;
+  readonly reason: string | null;
+  readonly status: string;
+};
+
+type DecisionsPage = {
+  readonly items: readonly DecisionItem[];
+  readonly nextCursor: string | null;
+};
+
 function formatDecisionTitle(record: Record<string, unknown>): string {
   const rawTitle = readString(record, "title", "").trim();
   const kind = readOptionalString(record, "decision_kind") ?? "";
@@ -58,8 +89,42 @@ function formatDecisionTitle(record: Record<string, unknown>): string {
   return verdictLabel ? `${kindLabel} · ${verdictLabel}` : kindLabel;
 }
 
-function decodeDecisions(value: unknown) {
-  return decodeRecordList(value, ["items", "decisions"]).flatMap((record) => {
+// AUI-0795 : conserve next_cursor pour la pagination de ListMissions.
+function decodeMissionsPage(value: unknown): MissionsPage {
+  const rec = asOptionalRecord(value);
+  return {
+    items: decodeMissionRows(value),
+    nextCursor: rec ? readOptionalString(rec, "next_cursor") : null,
+  };
+}
+
+function decodeSingleMission(value: unknown): MissionRow | null {
+  const rec = asOptionalRecord(value);
+  if (!rec) {
+    return null;
+  }
+  const id = readOptionalString(rec, "mission_id");
+  const revision = readOptionalNumber(rec, "revision");
+  if (!id || revision === null) {
+    return null;
+  }
+  const ownerRef = readString(rec, "owner_ref", "user");
+  return {
+    id,
+    projectId: readString(rec, "project_id", ""),
+    title: readString(rec, "title", ""),
+    state: readString(rec, "state", "unknown"),
+    revision,
+    ownerRef,
+    ownerEpoch: readOptionalNumber(rec, "owner_epoch") ?? 0,
+    leaderAgentId: readOptionalString(rec, "leader_agent_id"),
+    ownerAgentId: rec.owner_kind === "agent" ? ownerRef : null,
+  };
+}
+
+// AUI-0792 : conserve next_cursor pour parcourir tout l’historique de décisions.
+function decodeDecisionsPage(value: unknown): DecisionsPage {
+  const items = decodeRecordList(value, ["items", "decisions"]).flatMap((record) => {
     const id = readOptionalString(record, "decision_id");
     return id
       ? [
@@ -72,21 +137,43 @@ function decodeDecisions(value: unknown) {
         ]
       : [];
   });
+  const rec = asOptionalRecord(value);
+  return {
+    items,
+    nextCursor: rec ? readOptionalString(rec, "next_cursor") : null,
+  };
 }
 
-function decodeAlerts(value: unknown) {
-  return decodeRecordList(value, ["items", "alerts"]).flatMap((record) => {
-    const id = readOptionalString(record, "alert_id");
-    return id
-      ? [
-          {
-            id,
-            message: readString(record, "message", "Alerte"),
-            severity: readString(record, "severity", "attention"),
-          },
-        ]
-      : [];
-  });
+function pushMissionHistoryParams(updates: Readonly<Record<string, string | null>>): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    let changed = false;
+    for (const [key, val] of Object.entries(updates)) {
+      if (val) {
+        if (params.get(key) !== val) {
+          params.set(key, val);
+          changed = true;
+        }
+      } else if (params.has(key)) {
+        params.delete(key);
+        changed = true;
+      }
+    }
+    if (!changed) {
+      return;
+    }
+    const search = params.toString();
+    window.history.pushState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${search ? `?${search}` : ""}`,
+    );
+  } catch {
+    // Ignore hors navigateur
+  }
 }
 
 export function MissionsSpace({
@@ -104,8 +191,10 @@ export function MissionsSpace({
   const exchangesId = useId();
   const [attempt, setAttempt] = useState(0);
   const target = useContext(NavigationTargetContext);
+  const persistedInitial = SESSION_MISSION_VIEW.get(transport);
+
   const [selection, setSelection] = useState<{ id: string; nonce: number | null }>(() => ({
-    id: readUrlSearchParam("mission") ?? "",
+    id: readUrlSearchParam("mission") ?? persistedInitial?.missionId ?? "",
     nonce: null,
   }));
   const [filterOverride, setFilterOverride] = useState<{
@@ -113,15 +202,46 @@ export function MissionsSpace({
     nonce: number | null;
   } | null>(() => {
     const fromUrl = readUrlSearchParam("missionActive");
-    return fromUrl === "1" ? { active: true, nonce: null } : null;
+    if (fromUrl === "1") return { active: true, nonce: null };
+    if (fromUrl === "0") return { active: false, nonce: null };
+    if (persistedInitial?.activeOnly !== null && persistedInitial?.activeOnly !== undefined) {
+      return { active: persistedInitial.activeOnly, nonce: null };
+    }
+    return null;
   });
   const [showExchanges, setShowExchanges] = useState<boolean | null>(() => {
     const fromUrl = readUrlSearchParam("missionExchanges");
-    return fromUrl === "1" ? true : fromUrl === "0" ? false : null;
+    if (fromUrl === "1") return true;
+    if (fromUrl === "0") return false;
+    return persistedInitial?.showExchanges ?? null;
   });
-  const [showDecisions, setShowDecisions] = useState(
-    () => readUrlSearchParam("missionDecisions") === "1",
-  );
+  const [showDecisions, setShowDecisions] = useState<boolean>(() => {
+    const fromUrl = readUrlSearchParam("missionDecisions");
+    if (fromUrl === "1") return true;
+    if (fromUrl === "0") return false;
+    return persistedInitial?.showDecisions ?? false;
+  });
+  const [allProjectsOverride, setAllProjectsOverride] = useState<{
+    all: boolean;
+    nonce: number | null;
+  } | null>(null);
+  const [extraMissions, setExtraMissions] = useState<{
+    readonly scopeKey: string;
+    readonly items: readonly MissionRow[];
+    readonly nextCursor: string | null;
+    readonly loading: boolean;
+    readonly error: boolean;
+  } | null>(null);
+  const [decisionPages, setDecisionPages] = useState<{
+    readonly missionId: string | null;
+    readonly cursors: readonly string[];
+  }>({ missionId: null, cursors: [] });
+  const [alertPages, setAlertPages] = useState<{
+    readonly scopeKey: string;
+    readonly cursors: readonly string[];
+  }>({ scopeKey: "", cursors: [] });
+  const [showResolvedAlerts, setShowResolvedAlerts] = useState(false);
+
   const [verdict, setVerdict] = useState<Verdict>("accept");
   const [reasonDraft, setReasonDraft] = useState<{ id: string; value: string } | null>(null);
   const [confirmed, setConfirmed] = useState<{ id: string; revision: number } | null>(null);
@@ -139,53 +259,242 @@ export function MissionsSpace({
     filterOverride?.nonce === (missionTarget?.nonce ?? null)
       ? filterOverride.active
       : missionTarget?.filter === "active";
+
+  // AUI-1067 : si la navigation vient d’un compteur global (projectId null) dans un espace
+  // multi-projets, afficher les missions de tous les projets par défaut.
+  const canQueryAllProjects = projectsDir.projects.length > 1;
+  const allProjectsMode =
+    canQueryAllProjects &&
+    (allProjectsOverride?.nonce === (missionTarget?.nonce ?? null)
+      ? allProjectsOverride.all
+      : missionTarget?.projectId === null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onPopState = (): void => {
+      const m = readUrlSearchParam("mission") ?? "";
+      setSelection({ id: m, nonce: missionTarget?.nonce ?? null });
+      const act = readUrlSearchParam("missionActive");
+      setFilterOverride(
+        act === "1" || act === "0"
+          ? { active: act === "1", nonce: missionTarget?.nonce ?? null }
+          : null,
+      );
+      const exch = readUrlSearchParam("missionExchanges");
+      setShowExchanges(exch === "1" ? true : exch === "0" ? false : null);
+      setShowDecisions(readUrlSearchParam("missionDecisions") === "1");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, [missionTarget?.nonce]);
+
   const request = useMemo<GuiQueryInput | null>(
     () => (daemonReady && projectId ? { project_id: projectId, payload: {} } : null),
     [daemonReady, projectId],
   );
-  const missionsRequest = useMemo<GuiQueryInput | null>(
-    () => (activeOnly && request ? { ...request, payload: { state: "active" } } : request),
-    [activeOnly, request],
-  );
+  const missionsRequest = useMemo<GuiQueryInput | null>(() => {
+    if (!daemonReady || (!projectId && !allProjectsMode)) {
+      return null;
+    }
+    return {
+      project_id: allProjectsMode ? null : projectId,
+      payload: activeOnly ? { state: "active" } : {},
+    };
+  }, [activeOnly, allProjectsMode, daemonReady, projectId]);
+
+  const missionsScopeKey = `${allProjectsMode ? "all" : (projectId ?? "")}|${String(activeOnly)}|${String(attempt)}`;
   const missionsRead = useIpcRead(
     transport,
     "ListMissions",
     missionsRequest,
-    decodeMissionRows,
+    decodeMissionsPage,
     attempt,
   );
-  const missionRows =
-    missionsRead.state === "ready" ? missionsRead.data : (missionsRead.previousData ?? []);
-  const missions = missionRows
-    .filter((mission) => !activeOnly || mission.state === "active")
-    .map((mission, index) => ({
-      ...mission,
-      title: missionTitle(mission, index, projectsDir.selectedProject?.name),
-    }));
-  const mission = missions.find((item) => item.id === selectedMissionId) ?? missions[0] ?? null;
+  const pageOneMissionRows = useMemo(
+    () =>
+      missionsRead.state === "ready"
+        ? missionsRead.data.items
+        : (missionsRead.previousData?.items ?? []),
+    [missionsRead],
+  );
+  const scopedExtraMissions = extraMissions?.scopeKey === missionsScopeKey ? extraMissions : null;
+  const missionRows = useMemo(() => {
+    const merged = new Map<string, MissionRow>();
+    for (const row of pageOneMissionRows) {
+      merged.set(row.id, row);
+    }
+    for (const row of scopedExtraMissions?.items ?? []) {
+      merged.set(row.id, row);
+    }
+    return [...merged.values()];
+  }, [pageOneMissionRows, scopedExtraMissions]);
+
+  const missionsNextCursor =
+    scopedExtraMissions !== null
+      ? scopedExtraMissions.nextCursor
+      : missionsRead.state === "ready"
+        ? missionsRead.data.nextCursor
+        : null;
+
+  const projectNamesById = useMemo(
+    () => new Map(projectsDir.projects.map((p) => [p.id, p.name])),
+    [projectsDir.projects],
+  );
+
+  const baseMissions = useMemo(
+    () =>
+      missionRows
+        .filter((item) => !activeOnly || item.state === "active")
+        .map((item, index) => ({
+          ...item,
+          title: missionTitle(
+            item,
+            index,
+            projectNamesById.get(item.projectId) ?? projectsDir.selectedProject?.name,
+          ),
+        })),
+    [activeOnly, missionRows, projectNamesById, projectsDir.selectedProject?.name],
+  );
+
+  // AUI-0796 : distingue absence de cible et cible explicite ; ne jamais substituer silencieusement missions[0].
+  const hasExplicitMissionTarget = selectedMissionId.length > 0;
+  const targetInList = hasExplicitMissionTarget
+    ? (baseMissions.find((item) => item.id === selectedMissionId) ?? null)
+    : null;
+  const needsDirectMissionLookup = Boolean(
+    daemonReady &&
+    (projectId || allProjectsMode) &&
+    hasExplicitMissionTarget &&
+    missionsRead.state === "ready" &&
+    targetInList === null,
+  );
+  const directMissionRequest = useMemo<GuiQueryInput | null>(
+    () =>
+      needsDirectMissionLookup
+        ? {
+            project_id: allProjectsMode ? null : projectId,
+            payload: { mission_id: selectedMissionId },
+          }
+        : null,
+    [allProjectsMode, needsDirectMissionLookup, projectId, selectedMissionId],
+  );
+  const directMissionRead = useIpcRead(
+    transport,
+    "GetMission",
+    directMissionRequest,
+    decodeSingleMission,
+    attempt,
+  );
+  const fetchedMission =
+    needsDirectMissionLookup && directMissionRead.state === "ready" ? directMissionRead.data : null;
+  const fetchedMissionFilteredOut = Boolean(
+    fetchedMission && activeOnly && fetchedMission.state !== "active",
+  );
+  const fetchedMissionFormatted = useMemo(() => {
+    if (!fetchedMission || fetchedMissionFilteredOut) {
+      return null;
+    }
+    return {
+      ...fetchedMission,
+      title: missionTitle(
+        fetchedMission,
+        baseMissions.length,
+        projectNamesById.get(fetchedMission.projectId) ?? projectsDir.selectedProject?.name,
+      ),
+    };
+  }, [
+    baseMissions.length,
+    fetchedMission,
+    fetchedMissionFilteredOut,
+    projectNamesById,
+    projectsDir.selectedProject?.name,
+  ]);
+
+  const missions = useMemo(() => {
+    if (
+      fetchedMissionFormatted &&
+      !baseMissions.some((item) => item.id === fetchedMissionFormatted.id)
+    ) {
+      return [fetchedMissionFormatted, ...baseMissions];
+    }
+    return baseMissions;
+  }, [baseMissions, fetchedMissionFormatted]);
+
+  const mission = hasExplicitMissionTarget
+    ? (missions.find((item) => item.id === selectedMissionId) ?? null)
+    : (missions[0] ?? null);
   const missionId = mission?.id ?? null;
+  const explicitMissionMissing =
+    needsDirectMissionLookup &&
+    directMissionRead.state !== "loading" &&
+    !fetchedMissionFilteredOut &&
+    mission === null;
+
+  // Persiste l'état de navigation dans la session transport (AUI-0794).
+  useEffect(() => {
+    SESSION_MISSION_VIEW.set(transport, {
+      missionId: selectedMissionId,
+      activeOnly: filterOverride ? filterOverride.active : null,
+      showExchanges,
+      showDecisions,
+    });
+  }, [filterOverride, selectedMissionId, showDecisions, showExchanges, transport]);
+
   useUrlSearchParamSync({
     mission: selectedMissionId || null,
     missionActive: activeOnly ? "1" : null,
     missionExchanges: showExchanges === null ? null : showExchanges ? "1" : "0",
     missionDecisions: showDecisions ? "1" : null,
   });
+
+  const activeDecisionCursors = decisionPages.missionId === missionId ? decisionPages.cursors : [];
+  const decisionCursor = activeDecisionCursors.at(-1) ?? null;
   const reason = reasonDraft?.id === missionId ? reasonDraft.value : "";
   const decisionsRequest = useMemo<GuiQueryInput | null>(
     () =>
       showDecisions && request && missionId
-        ? { ...request, payload: { subject_kind: "mission", subject_id: missionId } }
+        ? {
+            ...request,
+            project_id: mission?.projectId || request.project_id,
+            payload: {
+              subject_kind: "mission",
+              subject_id: missionId,
+              ...(decisionCursor ? { opaque_cursor: decisionCursor } : {}),
+            },
+          }
         : null,
-    [missionId, request, showDecisions],
+    [decisionCursor, mission?.projectId, missionId, request, showDecisions],
   );
   const decisions = useIpcRead(
     transport,
     "ListDecisions",
     decisionsRequest,
-    decodeDecisions,
+    decodeDecisionsPage,
     attempt,
   );
-  const alerts = useIpcRead(transport, "ListAlerts", request, decodeAlerts, attempt);
+
+  // AUI-0793 / AUI-0797 : filtre par défaut les alertes actives et pagine via opaque_cursor.
+  const alertScopeKey = `${projectId ?? ""}|${String(showResolvedAlerts)}|${String(attempt)}`;
+  const activeAlertCursors = alertPages.scopeKey === alertScopeKey ? alertPages.cursors : [];
+  const alertCursor = activeAlertCursors.at(-1) ?? null;
+  const alertsRequest = useMemo<GuiQueryInput | null>(
+    () =>
+      request
+        ? {
+            ...request,
+            payload: {
+              ...(showResolvedAlerts ? {} : { state: "active" }),
+              ...(alertCursor ? { opaque_cursor: alertCursor } : {}),
+            },
+          }
+        : null,
+    [alertCursor, request, showResolvedAlerts],
+  );
+  const alerts = useIpcRead(transport, "ListAlerts", alertsRequest, decodeOverviewAlerts, attempt);
 
   const refresh = useCallback(() => {
     setAttempt((previous) => previous + 1);
@@ -199,19 +508,130 @@ export function MissionsSpace({
   const canDecide = Boolean(
     !readOnlySession &&
     daemonReady &&
-    projectId &&
+    (mission?.projectId || projectId) &&
     mission &&
     missionsRead.state === "ready" &&
     reason.trim() &&
     !isOrchestrationCommandLocked(command.state),
   );
 
-  function chooseMission(id: string) {
+  const loadMoreMissions = useCallback(async () => {
+    if (!missionsNextCursor || !daemonReady || (!projectId && !allProjectsMode)) {
+      return;
+    }
+    const existing = extraMissions?.scopeKey === missionsScopeKey ? extraMissions.items : [];
+    setExtraMissions({
+      scopeKey: missionsScopeKey,
+      items: existing,
+      nextCursor: missionsNextCursor,
+      loading: true,
+      error: false,
+    });
+    try {
+      const response = await transport.executeQuery("ListMissions", {
+        project_id: allProjectsMode ? null : projectId,
+        payload: {
+          ...(activeOnly ? { state: "active" } : {}),
+          opaque_cursor: missionsNextCursor,
+        },
+      });
+      const page = decodeMissionsPage(response.result);
+      setExtraMissions((prev) => {
+        if (prev && prev.scopeKey !== missionsScopeKey) {
+          return prev;
+        }
+        return {
+          scopeKey: missionsScopeKey,
+          items: [...existing, ...page.items],
+          nextCursor: page.nextCursor,
+          loading: false,
+          error: false,
+        };
+      });
+    } catch {
+      setExtraMissions({
+        scopeKey: missionsScopeKey,
+        items: existing,
+        nextCursor: missionsNextCursor,
+        loading: false,
+        error: true,
+      });
+    }
+  }, [
+    activeOnly,
+    allProjectsMode,
+    daemonReady,
+    extraMissions,
+    missionsNextCursor,
+    missionsScopeKey,
+    projectId,
+    transport,
+  ]);
+
+  function chooseMission(id: string, options?: { ensureVisible?: boolean }) {
+    const matched = missions.find((item) => item.id === id);
+    if (matched && matched.projectId && matched.projectId !== projectId) {
+      projectsDir.setSelectedProjectId(matched.projectId);
+    }
+    if (options?.ensureVisible && activeOnly && !matched) {
+      setFilterOverride({ active: false, nonce: missionTarget?.nonce ?? null });
+    }
     setSelection({ id, nonce: missionTarget?.nonce ?? null });
     setConfirmed(null);
     setReasonDraft(null);
     setVerdict("accept");
+    pushMissionHistoryParams({ mission: id || null });
   }
+
+  // AUI-3063 : construit le motif exact de désactivation depuis la garde qui bloque.
+  const decisionHelpMessage = useMemo<string | null>(() => {
+    if (canDecide && confirmedRevision) {
+      return null;
+    }
+    if (readOnlySession) {
+      return "Les décisions et révisions de mission sont désactivées en lecture seule.";
+    }
+    if (!daemonReady) {
+      return "Le service n’est pas connecté : les décisions sont temporairement indisponibles.";
+    }
+    if (missionsRead.state === "loading") {
+      return "Actualisation de la mission en cours : patientez avant d’enregistrer une décision.";
+    }
+    if (missionsRead.state === "error") {
+      return "Impossible de vérifier la dernière révision de la mission. Réessayez la lecture avant de décider.";
+    }
+    if (command.state.kind === "submitting") {
+      return "Envoi de la commande en cours pour cette mission…";
+    }
+    if (command.state.kind === "outcome_unknown") {
+      return "Résultat de la commande précédente à vérifier : inspectez le reçu avant toute nouvelle décision.";
+    }
+    if (command.state.kind === "retryable") {
+      return "La commande précédente peut être reprise : utilisez le bouton de reprise ou actualisez.";
+    }
+    if (!reason.trim()) {
+      return "Renseignez un motif pour activer la décision ou la proposition de révision.";
+    }
+    if (!confirmedRevision) {
+      return "Cochez la case de confirmation explicite pour valider la décision.";
+    }
+    return null;
+  }, [
+    canDecide,
+    command.state.kind,
+    confirmedRevision,
+    daemonReady,
+    missionsRead.state,
+    readOnlySession,
+    reason,
+  ]);
+
+  const decisionsNextCursor = decisions.state === "ready" ? decisions.data.nextCursor : null;
+  const alertsNextCursor = alerts.state === "ready" ? alerts.data.nextCursor : null;
+  const hasVisibleAlerts =
+    (alerts.state === "ready" && alerts.data.items.length > 0) ||
+    activeAlertCursors.length > 0 ||
+    showResolvedAlerts;
 
   return (
     <section
@@ -228,7 +648,9 @@ export function MissionsSpace({
             aria-expanded={showExchanges === true}
             aria-controls={exchangesId}
             onPress={() => {
-              setShowExchanges((open) => !open);
+              const next = !showExchanges;
+              setShowExchanges(next);
+              pushMissionHistoryParams({ missionExchanges: next ? "1" : "0" });
             }}
           >
             {showExchanges ? "Fermer les échanges" : "Voir les échanges"}
@@ -238,7 +660,9 @@ export function MissionsSpace({
             aria-expanded={showDecisions}
             isDisabled={!mission}
             onPress={() => {
-              setShowDecisions((open) => !open);
+              const next = !showDecisions;
+              setShowDecisions(next);
+              pushMissionHistoryParams({ missionDecisions: next ? "1" : null });
             }}
           >
             {showDecisions ? "Fermer les décisions" : "Examiner une décision"}
@@ -247,30 +671,54 @@ export function MissionsSpace({
       </div>
 
       <section className="mission-selection" aria-label="Mission active">
-        {missionRows.length > 0 || activeOnly ? (
-          <label className="space-checkbox">
-            <input
-              type="checkbox"
-              checked={activeOnly}
-              onChange={(event) => {
-                setFilterOverride({
-                  active: event.currentTarget.checked,
-                  nonce: missionTarget?.nonce ?? null,
-                });
-              }}
-            />
-            <span>Missions actives uniquement</span>
-          </label>
-        ) : null}
-        {activeOnly && missionTarget?.projectId === null ? (
+        <div className="space-actions">
+          {missionRows.length > 0 || activeOnly ? (
+            <label className="space-checkbox">
+              <input
+                type="checkbox"
+                checked={activeOnly}
+                onChange={(event) => {
+                  const nextActive = event.currentTarget.checked;
+                  setFilterOverride({
+                    active: nextActive,
+                    nonce: missionTarget?.nonce ?? null,
+                  });
+                  pushMissionHistoryParams({ missionActive: nextActive ? "1" : null });
+                }}
+              />
+              <span>Missions actives uniquement</span>
+            </label>
+          ) : null}
+          {canQueryAllProjects ? (
+            <label className="space-checkbox">
+              <input
+                type="checkbox"
+                checked={allProjectsMode}
+                onChange={(event) => {
+                  setAllProjectsOverride({
+                    all: event.currentTarget.checked,
+                    nonce: missionTarget?.nonce ?? null,
+                  });
+                }}
+              />
+              <span>Missions de tous les projets</span>
+            </label>
+          ) : null}
+        </div>
+        {activeOnly && missionTarget?.projectId === null && !allProjectsMode ? (
           <p className="space-muted">
             Missions actives de {projectsDir.selectedProject?.name ?? "ce projet"}.
           </p>
         ) : null}
-        {projectId ? (
+        {allProjectsMode ? (
+          <p className="space-muted">Affichage cumulé sur tous les projets visibles.</p>
+        ) : null}
+        {projectId || allProjectsMode ? (
           <QueryStateView
             reading={missionsRead}
-            emptyCheck={() => missions.length === 0}
+            emptyCheck={() =>
+              missions.length === 0 && !explicitMissionMissing && !fetchedMissionFilteredOut
+            }
             emptyLabel={
               activeOnly
                 ? "Aucune mission active dans ce projet."
@@ -279,23 +727,98 @@ export function MissionsSpace({
             errorLabel="Impossible de charger les missions."
             onRetry={refresh}
           >
-            {() =>
-              missions.length > 1 ? (
-                <SmartField
-                  label="Mission"
-                  value={missionId ?? ""}
-                  options={missions.map((item) => ({
-                    value: item.id,
-                    label: item.title,
-                    description: formatEnumLabel(item.state),
-                    keywords: [item.id],
-                  }))}
-                  onValueChange={chooseMission}
-                />
-              ) : mission ? (
-                <h3>{mission.title}</h3>
-              ) : null
-            }
+            {() => (
+              <div className="space-stack">
+                {needsDirectMissionLookup && directMissionRead.state === "loading" ? (
+                  <p role="status" className="space-muted">
+                    Recherche de la mission demandée…
+                  </p>
+                ) : null}
+                {fetchedMissionFilteredOut ? (
+                  <div className="space-warning-box" role="alert">
+                    <span>
+                      La mission demandée (<code className="mono">{selectedMissionId}</code>) est
+                      masquée par le filtre « Missions actives uniquement ».
+                    </span>
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        setFilterOverride({ active: false, nonce: missionTarget?.nonce ?? null });
+                      }}
+                    >
+                      Afficher toutes les missions
+                    </Button>
+                  </div>
+                ) : null}
+                {explicitMissionMissing ? (
+                  <div className="space-error-box" role="alert">
+                    <span>
+                      La mission demandée (<code className="mono">{selectedMissionId}</code>) est
+                      introuvable ou indisponible dans ce périmètre.
+                    </span>
+                    {missions.length > 0 ? (
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          chooseMission("");
+                        }}
+                      >
+                        Afficher les missions disponibles
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {!explicitMissionMissing && !fetchedMissionFilteredOut ? (
+                  missions.length > 1 ? (
+                    <SmartField
+                      label="Mission"
+                      value={missionId ?? ""}
+                      options={missions.map((item) => {
+                        const projName = allProjectsMode
+                          ? projectNamesById.get(item.projectId)
+                          : undefined;
+                        return {
+                          value: item.id,
+                          label: item.title,
+                          description: projName
+                            ? `${formatEnumLabel(item.state)} · ${projName}`
+                            : formatEnumLabel(item.state),
+                          keywords: [item.id, ...(projName ? [projName] : [])],
+                        };
+                      })}
+                      onValueChange={(id) => {
+                        chooseMission(id);
+                      }}
+                    />
+                  ) : mission ? (
+                    <h3>{mission.title}</h3>
+                  ) : null
+                ) : null}
+                {missionsNextCursor ? (
+                  <div className="space-actions">
+                    <Button
+                      className="control-button"
+                      isPending={scopedExtraMissions?.loading === true}
+                      isDisabled={scopedExtraMissions?.loading === true}
+                      onPress={() => {
+                        void loadMoreMissions();
+                      }}
+                    >
+                      Charger plus de missions
+                    </Button>
+                    {scopedExtraMissions?.error ? (
+                      <span role="alert" className="space-muted">
+                        Impossible de charger les missions suivantes.
+                      </span>
+                    ) : (
+                      <span className="space-muted">
+                        Catalogue partiel ({String(missions.length)} missions chargées)
+                      </span>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            )}
           </QueryStateView>
         ) : (
           <p className="space-empty-note">Choisissez un projet pour voir ses missions.</p>
@@ -329,10 +852,14 @@ export function MissionsSpace({
           <MissionExchanges
             key={projectId ?? "none"}
             transport={transport}
-            projectId={projectId}
+            projectId={mission?.projectId || projectId}
             mission={mission}
             daemonReady={daemonReady}
-            missionLoading={projectId !== null && missionsRead.state === "loading" && !mission}
+            missionLoading={
+              (projectId !== null || allProjectsMode) &&
+              missionsRead.state === "loading" &&
+              !mission
+            }
             command={command}
             attempt={attempt}
             refresh={refresh}
@@ -343,7 +870,7 @@ export function MissionsSpace({
       <HierarchyPanel
         compactOrganization
         transport={transport}
-        projectId={projectId}
+        projectId={mission?.projectId || projectId}
         mission={missionsRead.state === "ready" ? mission : null}
         enabled={daemonReady}
         attempt={attempt}
@@ -358,6 +885,7 @@ export function MissionsSpace({
           : {})}
         onOpenDecision={() => {
           setShowDecisions(true);
+          pushMissionHistoryParams({ missionDecisions: "1" });
         }}
       />
 
@@ -369,7 +897,9 @@ export function MissionsSpace({
           missions={missions}
           attempt={attempt}
           refresh={refresh}
-          onSelectMission={chooseMission}
+          onSelectMission={(targetId) => {
+            chooseMission(targetId, { ensureVisible: true });
+          }}
         />
       ) : null}
 
@@ -378,24 +908,60 @@ export function MissionsSpace({
           <h3>Décisions · {mission.title}</h3>
           <QueryStateView
             reading={decisions}
-            emptyCheck={(items) => items.length === 0}
+            emptyCheck={(page) => page.items.length === 0}
             emptyLabel="Aucune décision enregistrée pour cette mission."
             onRetry={refresh}
           >
-            {(items) => (
-              <ul className="space-list">
-                {items.map((item) => (
-                  <li key={item.id} className="space-list-row">
-                    <div>
-                      <strong>{item.title}</strong>
-                      {item.reason ? <p className="space-subtitle">{item.reason}</p> : null}
-                    </div>
-                    <span className="badge">{formatEnumLabel(item.status)}</span>
-                  </li>
-                ))}
-              </ul>
+            {(page) => (
+              <>
+                <ul className="space-list">
+                  {page.items.map((item) => (
+                    <li key={item.id} className="space-list-row">
+                      <div>
+                        <strong>{item.title}</strong>
+                        {item.reason ? <p className="space-subtitle">{item.reason}</p> : null}
+                      </div>
+                      <span className="badge">{formatEnumLabel(item.status)}</span>
+                    </li>
+                  ))}
+                </ul>
+                {page.nextCursor ? (
+                  <p className="space-muted space-mt-1" role="status">
+                    D’autres décisions sont disponibles sur la page suivante.
+                  </p>
+                ) : null}
+              </>
             )}
           </QueryStateView>
+          {activeDecisionCursors.length > 0 || decisionsNextCursor ? (
+            <div className="space-actions">
+              <Button
+                className="control-button"
+                isDisabled={activeDecisionCursors.length === 0}
+                onPress={() => {
+                  setDecisionPages({
+                    missionId,
+                    cursors: activeDecisionCursors.slice(0, -1),
+                  });
+                }}
+              >
+                Décisions précédentes
+              </Button>
+              <Button
+                className="control-button"
+                isDisabled={!decisionsNextCursor}
+                onPress={() => {
+                  if (!decisionsNextCursor) return;
+                  setDecisionPages({
+                    missionId,
+                    cursors: [...activeDecisionCursors, decisionsNextCursor],
+                  });
+                }}
+              >
+                Décisions suivantes
+              </Button>
+            </div>
+          ) : null}
           <div className="space-form-grid">
             <label className="space-field">
               <span>Décision</span>
@@ -446,10 +1012,11 @@ export function MissionsSpace({
               className="control-button control-button-primary"
               isDisabled={!canDecide || !confirmedRevision}
               onPress={() => {
-                if (!projectId || !canDecide || !confirmedRevision) return;
+                const targetProjectId = mission.projectId || projectId;
+                if (!targetProjectId || !canDecide || !confirmedRevision) return;
                 void command
                   .submit("RecordMissionDecision", {
-                    projectId,
+                    projectId: targetProjectId,
                     aggregateId: mission.id,
                     expectedRevision: mission.revision,
                     payload: {
@@ -475,9 +1042,10 @@ export function MissionsSpace({
               className="control-button"
               isDisabled={!canDecide}
               onPress={() => {
-                if (!projectId || !canDecide) return;
+                const targetProjectId = mission.projectId || projectId;
+                if (!targetProjectId || !canDecide) return;
                 void command.submit("ReviseMission", {
-                  projectId,
+                  projectId: targetProjectId,
                   aggregateId: mission.id,
                   expectedRevision: mission.revision,
                   payload: { reason: reason.trim() },
@@ -487,44 +1055,117 @@ export function MissionsSpace({
               Proposer une révision
             </Button>
           </div>
-          {!canDecide || !confirmedRevision ? (
-            <p className="space-muted space-mt-1">
-              {readOnlySession
-                ? "Les décisions et révisions de mission sont désactivées en lecture seule."
-                : !reason.trim()
-                  ? "Renseignez un motif pour activer la décision ou la proposition de révision."
-                  : !confirmedRevision
-                    ? "Cochez la case de confirmation explicite pour valider la décision."
-                    : "Une commande est déjà en cours pour cette mission."}
-            </p>
+          {decisionHelpMessage ? (
+            <p className="space-muted space-mt-1">{decisionHelpMessage}</p>
           ) : null}
         </section>
       ) : null}
 
-      {alerts.state === "ready" && alerts.data.length > 0 ? (
-        <section className="space-subcard" aria-label="Alertes du projet">
-          <h3>Alertes</h3>
-          <ul className="space-list">
-            {alerts.data.map((alert) => (
-              <li key={alert.id} className="space-list-row">
-                <span>{alert.message}</span>
-                <span className="badge badge-attention">{formatEnumLabel(alert.severity)}</span>
-              </li>
-            ))}
-          </ul>
+      {hasVisibleAlerts ? (
+        <section className="space-subcard space-stack" aria-label="Alertes du projet">
+          <div className="panel-header">
+            <h3>Alertes</h3>
+            <label className="space-checkbox">
+              <input
+                type="checkbox"
+                checked={showResolvedAlerts}
+                onChange={(event) => {
+                  setShowResolvedAlerts(event.currentTarget.checked);
+                  setAlertPages({ scopeKey: "", cursors: [] });
+                }}
+              />
+              <span>Inclure les alertes résolues</span>
+            </label>
+          </div>
+          <QueryStateView
+            reading={alerts}
+            emptyCheck={(page) => page.items.length === 0}
+            emptyLabel={showResolvedAlerts ? "Aucune alerte enregistrée." : "Aucune alerte active."}
+            onRetry={refresh}
+          >
+            {(page) => (
+              <>
+                <ul className="space-list">
+                  {page.items.map((alert) => {
+                    const sev = alertSeverityMeta(alert.severity, alert.blocking);
+                    return (
+                      <li key={alert.id} className="space-list-row">
+                        <span>{alert.message}</span>
+                        <div className="space-actions">
+                          {alert.state !== "active" ? (
+                            <span className="badge badge-unknown">
+                              {alertStateLabel(alert.state)}
+                            </span>
+                          ) : null}
+                          <span className={sev.className}>{sev.label}</span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {page.nextCursor ? (
+                  <p className="space-muted space-mt-1" role="status">
+                    D’autres alertes sont disponibles sur la page suivante.
+                  </p>
+                ) : null}
+              </>
+            )}
+          </QueryStateView>
+          {activeAlertCursors.length > 0 || alertsNextCursor ? (
+            <div className="space-actions">
+              <Button
+                className="control-button"
+                isDisabled={activeAlertCursors.length === 0}
+                onPress={() => {
+                  setAlertPages({
+                    scopeKey: alertScopeKey,
+                    cursors: activeAlertCursors.slice(0, -1),
+                  });
+                }}
+              >
+                Alertes précédentes
+              </Button>
+              <Button
+                className="control-button"
+                isDisabled={!alertsNextCursor}
+                onPress={() => {
+                  if (!alertsNextCursor) return;
+                  setAlertPages({
+                    scopeKey: alertScopeKey,
+                    cursors: [...activeAlertCursors, alertsNextCursor],
+                  });
+                }}
+              >
+                Alertes suivantes
+              </Button>
+            </div>
+          ) : null}
         </section>
       ) : (
         <details className="orchestration-disclosure">
           <summary>État des alertes</summary>
           {projectId ? (
-            <QueryStateView
-              reading={alerts}
-              emptyCheck={(items) => items.length === 0}
-              emptyLabel="Aucune alerte active."
-              onRetry={refresh}
-            >
-              {() => null}
-            </QueryStateView>
+            <div className="space-stack space-mt-1">
+              <label className="space-checkbox">
+                <input
+                  type="checkbox"
+                  checked={showResolvedAlerts}
+                  onChange={(event) => {
+                    setShowResolvedAlerts(event.currentTarget.checked);
+                    setAlertPages({ scopeKey: "", cursors: [] });
+                  }}
+                />
+                <span>Inclure les alertes résolues</span>
+              </label>
+              <QueryStateView
+                reading={alerts}
+                emptyCheck={(page) => page.items.length === 0}
+                emptyLabel="Aucune alerte active."
+                onRetry={refresh}
+              >
+                {() => null}
+              </QueryStateView>
+            </div>
           ) : (
             <p className="space-empty-note">Aucun projet sélectionné.</p>
           )}
@@ -544,7 +1185,7 @@ export function MissionsSpace({
       <ParityOperationDrawer
         spaceId="conversations"
         transport={transport}
-        projectId={projectId}
+        projectId={mission?.projectId || projectId}
         defaultAggregateId={mission?.id ?? null}
       />
     </section>

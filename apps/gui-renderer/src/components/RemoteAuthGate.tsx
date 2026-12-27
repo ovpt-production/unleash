@@ -19,21 +19,72 @@ import "./remoteAuth.css";
 
 export const SSO_SILENT_TRIED_STORAGE_KEY = "ovpt-unleash-sso-tried";
 
+export type AuthRetryOutcome = "authenticated" | "unauthenticated" | "unreachable";
+
 export type RemoteAuthGateProps = {
   readonly authStatus: WebAuthStatus;
   readonly theme: ThemeMode;
   readonly onToggleTheme?: () => void;
   readonly onSubmitLogin: (payload: WebLoginPayload) => Promise<WebAuthStatus>;
   readonly onAuthenticated: (status: WebAuthStatus) => void;
-  readonly onRetryStatus: () => void | Promise<void>;
+  readonly onRetryStatus: (() => Promise<AuthRetryOutcome>) | (() => Promise<void>) | (() => void);
   readonly oidcLoginUrl?: string;
   readonly onNavigateUrl?: (url: string) => void;
   readonly postLogoutEndSessionUrl?: string | null;
   readonly postLogoutPropagation?: WebLogoutRevocationPropagation | null;
+  readonly sessionExpired?: boolean;
 };
 
 type InvalidField = "username" | "password" | "code" | null;
+type AuthErrorKind = "invalid_credentials" | "rate_limited" | "service_unavailable" | null;
 type AuthGateVisualState = "unauthenticated" | "session-expired" | "loading" | "error";
+
+function readHttpErrorStatus(error: unknown): number | null {
+  if (
+    error !== null &&
+    typeof error === "object" &&
+    "status" in error &&
+    typeof (error as { status?: unknown }).status === "number"
+  ) {
+    return (error as { status: number }).status;
+  }
+  return null;
+}
+
+function classifySubmitError(
+  error: unknown,
+  fallbackCredentialsMessage: string,
+): { readonly kind: Exclude<AuthErrorKind, null>; readonly message: string } {
+  const status = readHttpErrorStatus(error);
+  const details = extractErrorDetails(error);
+  if (status === 429 || /trop de tentatives|rate.?limit/i.test(details.message)) {
+    return {
+      kind: "rate_limited",
+      message:
+        details.message.length > 0
+          ? details.message
+          : "Trop de tentatives de connexion. Patientez quelques instants avant de réessayer.",
+    };
+  }
+  if (
+    (status !== null && status >= 500) ||
+    details.code === "InternalFailure" ||
+    details.retryClass === "after_backoff" ||
+    /service indisponible|réseau|network|timeout|délai dépassé/i.test(details.message)
+  ) {
+    return {
+      kind: "service_unavailable",
+      message:
+        details.message.length > 0 && !/^service indisponible$/i.test(details.message)
+          ? `Service d’authentification momentanément indisponible (${details.message}). Réessayez dans quelques instants.`
+          : "Service d’authentification momentanément indisponible. Patientez quelques instants puis réessayez.",
+    };
+  }
+  return {
+    kind: "invalid_credentials",
+    message: details.message.length > 0 ? details.message : fallbackCredentialsMessage,
+  };
+}
 
 const USERNAME_INPUT_ID = "remote-auth-username";
 const PASSWORD_INPUT_ID = "remote-auth-password";
@@ -177,6 +228,7 @@ export function RemoteAuthGate({
   onNavigateUrl,
   postLogoutEndSessionUrl = null,
   postLogoutPropagation = null,
+  sessionExpired = false,
 }: RemoteAuthGateProps) {
   const effectiveOidcLoginUrl = oidcLoginUrl ?? `${readWebBasePath()}/api/v1/auth/oidc/login`;
   const [username, setUsername] = useState("");
@@ -185,12 +237,19 @@ export function RemoteAuthGate({
   const [oneTimeCode, setOneTimeCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<AuthErrorKind>(null);
   const [invalidField, setInvalidField] = useState<InvalidField>(null);
   const [silentSsoRedirecting, setSilentSsoRedirecting] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(false);
+  const [retryFeedback, setRetryFeedback] = useState<{
+    readonly tone: "warning" | "danger";
+    readonly text: string;
+  } | null>(null);
 
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
+  const errorAlertRef = useRef<HTMLDivElement>(null);
   const silentRedirectTriggeredRef = useRef(false);
 
   const heading = describeAuthModeHeading(authStatus.auth_mode);
@@ -224,11 +283,15 @@ export function RemoteAuthGate({
     [onNavigateUrl],
   );
 
+  const showSessionExpiredNotice =
+    sessionExpired && postLogoutEndSessionUrl === null && postLogoutPropagation === null;
+
   const shouldAutoSilentSso =
     authStatus.auth_mode === "oidc" &&
     !authStatus.authenticated &&
     !urlQueryState.ssoRequired &&
     !urlQueryState.hasAuthError &&
+    !showSessionExpiredNotice &&
     postLogoutEndSessionUrl === null &&
     postLogoutPropagation === null &&
     errorMessage === null &&
@@ -256,30 +319,39 @@ export function RemoteAuthGate({
     const trimmedUser = username.trim();
     if (trimmedUser.length === 0) {
       setErrorMessage("Saisissez votre identifiant.");
+      setErrorKind("invalid_credentials");
       setInvalidField("username");
       usernameRef.current?.focus();
       return;
     }
     if (password.length === 0) {
       setErrorMessage("Saisissez votre mot de passe.");
+      setErrorKind("invalid_credentials");
       setInvalidField("password");
       passwordRef.current?.focus();
       return;
     }
     setSubmitting(true);
     setErrorMessage(null);
+    setErrorKind(null);
     setInvalidField(null);
     try {
       const nextStatus = await onSubmitLogin({ username: trimmedUser, password });
       setPassword("");
       onAuthenticated(nextStatus);
     } catch (error) {
-      const details = extractErrorDetails(error);
-      setErrorMessage(
-        details.message.length > 0 ? details.message : "Identifiant ou mot de passe refusé.",
-      );
-      setInvalidField("password");
-      passwordRef.current?.focus();
+      const classified = classifySubmitError(error, "Identifiant ou mot de passe refusé.");
+      setErrorMessage(classified.message);
+      setErrorKind(classified.kind);
+      if (classified.kind === "invalid_credentials") {
+        setInvalidField("password");
+        passwordRef.current?.focus();
+      } else {
+        setInvalidField(null);
+        queueMicrotask(() => {
+          errorAlertRef.current?.focus();
+        });
+      }
     } finally {
       setSubmitting(false);
     }
@@ -293,26 +365,69 @@ export function RemoteAuthGate({
     const trimmedCode = oneTimeCode.trim();
     if (trimmedCode.length === 0) {
       setErrorMessage("Saisissez ou collez le code à usage unique.");
+      setErrorKind("invalid_credentials");
       setInvalidField("code");
       codeRef.current?.focus();
       return;
     }
     setSubmitting(true);
     setErrorMessage(null);
+    setErrorKind(null);
     setInvalidField(null);
     try {
       const nextStatus = await onSubmitLogin({ code: trimmedCode });
       setOneTimeCode("");
       onAuthenticated(nextStatus);
     } catch (error) {
-      const details = extractErrorDetails(error);
-      setErrorMessage(
-        details.message.length > 0 ? details.message : "Code à usage unique invalide ou expiré.",
-      );
-      setInvalidField("code");
-      codeRef.current?.focus();
+      const classified = classifySubmitError(error, "Code à usage unique invalide ou expiré.");
+      setErrorMessage(classified.message);
+      setErrorKind(classified.kind);
+      if (classified.kind === "invalid_credentials") {
+        setInvalidField("code");
+        codeRef.current?.focus();
+      } else {
+        setInvalidField(null);
+        queueMicrotask(() => {
+          errorAlertRef.current?.focus();
+        });
+      }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleRetryStatusClick = async (): Promise<void> => {
+    if (checkingSession) {
+      return;
+    }
+    setCheckingSession(true);
+    setRetryFeedback(null);
+    try {
+      const outcome = await onRetryStatus();
+      if (outcome === "authenticated") {
+        return;
+      }
+      if (outcome === "unreachable") {
+        setRetryFeedback({
+          tone: "danger",
+          text: "Le serveur Web Unleash est momentanément injoignable. Vérifiez votre connexion puis réessayez.",
+        });
+      } else {
+        setRetryFeedback({
+          tone: "warning",
+          text:
+            authStatus.auth_mode === "persistent_confined_ui"
+              ? "Aucune session active n’a été détectée. Rouvrez votre espace depuis AI-Guard puis réessayez."
+              : "Aucune session autorisée n’a été détectée. Vérifiez l’authentification du proxy frontal puis réessayez.",
+        });
+      }
+    } catch {
+      setRetryFeedback({
+        tone: "danger",
+        text: "La vérification de session a échoué (service injoignable). Réessayez dans quelques instants.",
+      });
+    } finally {
+      setCheckingSession(false);
     }
   };
 
@@ -335,7 +450,9 @@ export function RemoteAuthGate({
     ? "loading"
     : errorMessage !== null
       ? "error"
-      : postLogoutPropagation !== null || authStatus.auth_mode === "persistent_confined_ui"
+      : showSessionExpiredNotice ||
+          postLogoutPropagation !== null ||
+          authStatus.auth_mode === "persistent_confined_ui"
         ? "session-expired"
         : "unauthenticated";
 
@@ -376,6 +493,20 @@ export function RemoteAuthGate({
               ) : null}
             </div>
 
+            {showSessionExpiredNotice ? (
+              <div
+                className="ovpt-auth-gate__alert ovpt-auth-gate__alert--warn"
+                role="status"
+                data-testid="session-expired-notice"
+              >
+                <Icon name="alert" />
+                <span>
+                  Votre session a expiré ou a été interrompue. Reconnectez-vous pour reprendre votre
+                  travail sur cette vue.
+                </span>
+              </div>
+            ) : null}
+
             {logoutPropagationNotice !== null ? (
               <div
                 className={
@@ -415,13 +546,31 @@ export function RemoteAuthGate({
 
             {errorMessage !== null ? (
               <div
+                ref={errorAlertRef}
+                tabIndex={-1}
                 id={ERROR_ALERT_ID}
                 className="ovpt-auth-gate__alert ovpt-auth-gate__alert--danger"
                 role="alert"
                 data-testid="remote-auth-error"
+                data-error-kind={errorKind ?? undefined}
               >
                 <Icon name="alert" />
                 <span>{errorMessage}</span>
+              </div>
+            ) : null}
+
+            {retryFeedback !== null ? (
+              <div
+                className={
+                  retryFeedback.tone === "danger"
+                    ? "ovpt-auth-gate__alert ovpt-auth-gate__alert--danger"
+                    : "ovpt-auth-gate__alert ovpt-auth-gate__alert--warn"
+                }
+                role={retryFeedback.tone === "danger" ? "alert" : "status"}
+                data-testid="remote-auth-retry-feedback"
+              >
+                <Icon name="alert" />
+                <span>{retryFeedback.text}</span>
               </div>
             ) : null}
 
@@ -628,13 +777,15 @@ export function RemoteAuthGate({
                       ? "remote-auth-secondary-action"
                       : "ovpt-auth-gate__cta"
                   }
+                  disabled={checkingSession}
+                  aria-busy={checkingSession}
                   onClick={() => {
-                    void onRetryStatus();
+                    void handleRetryStatusClick();
                   }}
                   data-testid="remote-auth-retry-button"
                 >
                   <RefreshCw size={16} strokeWidth={2} aria-hidden="true" />
-                  <span>Vérifier la session</span>
+                  <span>{checkingSession ? "Vérification en cours…" : "Vérifier la session"}</span>
                 </button>
               </div>
             )}

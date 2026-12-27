@@ -116,7 +116,9 @@ it.each([0, 1, 3])(
     expect(rows()).toEqual([head - 2, head - 3]);
     head = 14;
     await act(async () => {
-      fireEvent.change(screen.getByTestId("timeline-filter-input"), { target: { value: "autre" } });
+      const input = screen.getByTestId("timeline-filter-input");
+      fireEvent.change(input, { target: { value: "autre" } });
+      fireEvent.keyDown(input, { key: "Enter" });
       await Promise.resolve();
     });
     expect(rows()).toEqual([13, 11]);

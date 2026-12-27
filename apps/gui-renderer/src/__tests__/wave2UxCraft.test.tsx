@@ -359,7 +359,8 @@ describe("Wave 2 UX Craft — GlobalHealthPill, Wizards & Charts", () => {
 
   it("valide l’URL dans ProviderSetupWizard et détecte les modèles en direct en 1 clic", async () => {
     const user = userEvent.setup();
-    const probeId = "00000000-0000-4000-8000-000000000777";
+    // AUI-1127 : la sonde exige une correspondance stricte probeId === aggregate_id de TestProviderProfile
+    let activeProbeId = "00000000-0000-4000-8000-000000000777";
     const transport = new FixtureTransport({
       queries: {
         GetDaemonStatus: okQuery({
@@ -389,7 +390,7 @@ describe("Wave 2 UX Craft — GlobalHealthPill, Wizards & Charts", () => {
             configuration_digest: "sha256:fixture-wizard-digest",
             configuration_receipt_id: profileId,
             latest_probe_outcome: {
-              probe_id: probeId,
+              probe_id: activeProbeId,
               phase: "inventory",
               state: "ended",
               outcome: "succeeded",
@@ -397,10 +398,10 @@ describe("Wave 2 UX Craft — GlobalHealthPill, Wizards & Charts", () => {
             },
             observations: [
               {
-                probe_id: probeId,
+                probe_id: activeProbeId,
                 phase: "inventory",
                 status: "inventory_observed",
-                result_ref: `provider-probe:${probeId}`,
+                result_ref: `provider-probe:${activeProbeId}`,
                 observed_at_ms: Date.now(),
                 inventory: { models: [{ name: "qwen2.5-coder:7b" }, { name: "llama3.2:3b" }] },
               },
@@ -411,7 +412,10 @@ describe("Wave 2 UX Craft — GlobalHealthPill, Wizards & Charts", () => {
       commands: {
         SetProviderProfile: okReceipt,
         SetPolicy: okReceipt,
-        TestProviderProfile: okReceipt,
+        TestProviderProfile: (input) => {
+          activeProbeId = input.aggregate_id;
+          return okReceipt(input);
+        },
       },
     });
 

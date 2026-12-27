@@ -47,7 +47,7 @@ it.each([
     const pending = open(names);
     await expect(pending, "catalogue de versions affichable").resolves.toBeDefined();
     const transport = await pending;
-    expect(screen.getAllByRole("button", { name: "Voir le graphe" })).toHaveLength(names.length);
+    expect(screen.getAllByRole("button", { name: /^Voir le graphe/ })).toHaveLength(names.length);
     for (const [index, name] of names.entries()) {
       expect(
         screen.getAllByTitle(name).some((e) => e.textContent.endsWith("v" + String(index + 1))),

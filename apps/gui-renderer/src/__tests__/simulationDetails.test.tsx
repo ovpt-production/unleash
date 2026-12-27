@@ -206,12 +206,13 @@ it.each(cases)(
       expect(result).not.toHaveTextContent("Branches non explorées");
     }
     expect(result, "étapes réellement parcourues").toHaveTextContent(
-      "Étapes simulées · " + item.visited.join(" · "),
+      `Étapes simulées (${String(item.visited.length)}) · ${item.visited.join(" · ")}`,
     );
     expect(result).toHaveTextContent("Simulation déterministe : " + item.label);
     expect(result).toHaveTextContent(
-      "Chemins explorés · " + String(item.explored_paths_count) + " sur " + String(item.max_paths),
+      `Scénario exploré · ${String(item.explored_paths_count)} ${item.explored_paths_count > 1 ? "chemins" : "chemin"} · Plafond d’étapes · ${String(item.max_paths)}`,
     );
+    expect(result).toHaveTextContent("Condition de succès · Non renseignée");
     expect(result).toHaveTextContent("Données de test · results");
     expect(page.transport.commands("SimulateWorkflow")).toHaveLength(1);
   },
@@ -231,5 +232,6 @@ it("une ancienne projection sans trace ne crée pas une liste ou un plafond fict
   expect(result).not.toHaveTextContent(
     /Étapes simulées|Branches non explorées|Données de test|sur 0/,
   );
-  expect(result).toHaveTextContent("Chemins explorés · 3");
+  expect(result).toHaveTextContent("Scénario exploré · 3 chemins");
+  expect(result).toHaveTextContent("Condition de succès · Non renseignée");
 });

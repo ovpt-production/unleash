@@ -989,6 +989,22 @@ impl UnleashStore {
         self.project_snapshot(move |conn| read_conversation_detail_conn(conn, &query))
     }
 
+    /// Lit la fin d'une conversation (ou la tranche immédiatement antérieure à `before_offset`)
+    /// dans un snapshot cohérent (`AUI-1054`). Retourne `(detail, prev_before_offset)`.
+    ///
+    /// # Errors
+    /// Retourne [`StoreError::NotFound`] si la conversation est absente.
+    pub fn get_conversation_tail(
+        &self,
+        conversation_id: Uuid,
+        limit: Option<u32>,
+        before_offset: Option<u32>,
+    ) -> Result<SnapshotProjection<(ConversationDetail, Option<u32>)>, StoreError> {
+        self.project_snapshot(move |conn| {
+            read_conversation_tail_conn(conn, conversation_id, limit, before_offset)
+        })
+    }
+
     /// Liste les conversations filtrées et paginées (`ListConversations`).
     ///
     /// # Errors
@@ -2385,6 +2401,57 @@ fn read_conversation_detail_conn(
         total_messages: u64::try_from(total).unwrap_or(0),
         next_offset,
     })
+}
+
+fn read_conversation_tail_conn(
+    conn: &Connection,
+    conversation_id: Uuid,
+    limit: Option<u32>,
+    before_offset: Option<u32>,
+) -> Result<(ConversationDetail, Option<u32>), StoreError> {
+    let conversation = read_conversation_conn(conn, conversation_id)?;
+    let bounded = bounded_limit(limit, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT);
+    let total: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = ?1",
+        [conversation_id.to_string()],
+        |r| r.get(0),
+    )?;
+    let end = before_offset.map_or(total, |before| i64::from(before).min(total));
+    let start = (end - bounded).max(0);
+    let slice_len = (end - start).max(0);
+    let mut stmt = conn.prepare(
+        "SELECT message_id, conversation_id, sender_principal_id, recipient_agent_id,
+                audience, body_text, attachments_json, visible_to_n2, needs_processing,
+                scheduled_invocation_id, causation_event_id, command_receipt_id, created_at_ms
+           FROM conversation_messages
+          WHERE conversation_id = ?1
+          ORDER BY created_at_ms ASC, message_id ASC
+          LIMIT ?2 OFFSET ?3",
+    )?;
+    let messages = stmt
+        .query_map(
+            params![conversation_id.to_string(), slice_len, start],
+            map_message_row,
+        )?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    let prev_before = (start > 0).then(|| u32::try_from(start).unwrap_or(u32::MAX));
+    let ids = messages
+        .iter()
+        .map(|message| message.message_id)
+        .collect::<Vec<_>>();
+    let assistant_turns = crate::conversation_turns::read_turns(conn, conversation_id, &ids)?;
+    Ok((
+        ConversationDetail {
+            assistant_turns,
+            conversation,
+            messages,
+            total_messages: u64::try_from(total).unwrap_or(0),
+            next_offset: None,
+        },
+        prev_before,
+    ))
 }
 
 fn list_conversations_conn(

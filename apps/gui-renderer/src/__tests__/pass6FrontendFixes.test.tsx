@@ -235,7 +235,8 @@ describe("UXP6-01 — Garde read_only cohérente sur Workflows, Export publié, 
     fireEvent.click(screen.getByText("Préparer les données CSV et évaluer une automatisation"));
     expect(screen.getByRole("button", { name: "Importer données CSV" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Valider données CSV" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /Lancer l'évaluation/i })).toBeDisabled();
+    // AUI-1150 : retrait de « dry-run » au profit de « Lancer la simulation sans effet »
+    expect(screen.getByRole("button", { name: /Lancer la simulation sans effet/i })).toBeDisabled();
   });
 
   it("propage readOnlySession de StudioSpace à SkillDraftEditor, autorise la lecture d’aperçus et bloque toutes les mutations", async () => {
@@ -633,7 +634,10 @@ describe("UXP6-06 / UXP6-14 / UXP6-15 — Localisation Sensitivity/event_type, E
     await user.click(screen.getByTestId("structured-detail-open-event"));
     const modal = await screen.findByRole("dialog");
     expect(within(modal).getByText("Sensibilité : Confidentielle")).toBeVisible();
-    expect(within(modal).getByText("Version du workflow publiée")).toBeVisible();
+    // AUI-1082 : le libellé localisé figure à la fois dans le titre et dans la synthèse structurée
+    expect(
+      within(modal).getByRole("heading", { name: "Version du workflow publiée" }),
+    ).toBeVisible();
   });
 });
 
@@ -682,9 +686,10 @@ describe("UXP6-07 & UXP6-10 & UXP6-14 — Import sans backticks, Enter/title et 
     );
 
     const stepInput = screen.getByLabelText("Identifiant de l’étape");
+    // AUI-2880 : l'aide inclut désormais la borne maximale 1 à 128 caractères ASCII
     expect(stepInput).toHaveAttribute(
       "title",
-      expect.stringContaining("Lettres minuscules, chiffres"),
+      expect.stringMatching(/lettres minuscules, chiffres/i),
     );
 
     // Valeur invalide + Enter -> bloquée
@@ -773,7 +778,8 @@ describe("UXP6-11 & RBH-014 — Navigation fléchée radiogroup et masquage éta
   it("assure la navigation fléchée et tabIndex itinérant dans ProviderSetupWizard y compris après filtrage de famille", () => {
     const transport = new FixtureTransport({});
     render(
-      <RuntimeContext.Provider value={makeRuntime({ remoteSession: null })}>
+      // AUI-1118 : en mode web sans canal secret natif, Cloud chiffré est masqué dès l'étape 1 ; tester en contexte bureau Tauri
+      <RuntimeContext.Provider value={makeRuntime({ runtimeMode: "tauri", remoteSession: null })}>
         <ProviderSetupWizard
           isOpen
           onClose={vi.fn()}
@@ -846,7 +852,8 @@ describe("UXP6-09 & RBH-015 & RBH-016 & RBH-017 — WorkflowDraftsSection fiabil
     const { rerender } = render(
       renderWithTarget({ kind: "workflow", id: "wf.recueil", projectId: PROJECT_ID, nonce: 1 }),
     );
-    expect(await screen.findByRole("button", { name: "Masquer le graphe" })).toHaveAttribute(
+    // AUI-1189 : le nom accessible inclut désormais le nom et la version (WCAG 2.5.3)
+    expect(await screen.findByRole("button", { name: /^Masquer le graphe/ })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -856,7 +863,7 @@ describe("UXP6-09 & RBH-015 & RBH-016 & RBH-017 — WorkflowDraftsSection fiabil
       renderWithTarget({ kind: "workflow", id: "wf.inexistant", projectId: PROJECT_ID, nonce: 2 }),
     );
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: "Masquer le graphe" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Masquer le graphe/ })).toBeNull();
     });
     expect(screen.getByText("La version demandée ne figure pas dans le catalogue.")).toBeVisible();
 

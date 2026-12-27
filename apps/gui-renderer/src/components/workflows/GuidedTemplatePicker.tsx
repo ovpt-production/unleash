@@ -41,22 +41,38 @@ export function GuidedTemplatePicker({
   onRetry: () => void;
 }) {
   const availableTemplates = reading.state === "ready" ? reading.data : reading.previousData;
+  // AUI-1135 : conserver le champ de recherche tant qu’un filtre est actif même si le catalogue rétrécit.
+  const showSearchField =
+    (availableTemplates !== undefined && availableTemplates.length > 2) ||
+    templateSearch.length > 0;
 
   return (
     <>
       <h3>Choisir un gabarit de workflow</h3>
-      {availableTemplates && availableTemplates.length > 2 ? (
-        <label className="space-field workflow-template-search">
-          <span>Rechercher un gabarit de workflow</span>
-          <input
-            type="search"
-            className="control-input"
-            value={templateSearch}
-            onChange={(event) => {
-              onSearch(event.currentTarget.value);
-            }}
-          />
-        </label>
+      {showSearchField ? (
+        <div className="space-actions workflow-template-search">
+          <label className="space-field">
+            <span>Rechercher un gabarit de workflow</span>
+            <input
+              type="search"
+              className="control-input"
+              value={templateSearch}
+              onChange={(event) => {
+                onSearch(event.currentTarget.value);
+              }}
+            />
+          </label>
+          {templateSearch.length > 0 ? (
+            <Button
+              className="control-button"
+              onPress={() => {
+                onSearch("");
+              }}
+            >
+              Effacer la recherche
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       <QueryStateView
         reading={reading}
@@ -71,19 +87,87 @@ export function GuidedTemplatePicker({
                 normalizeSearchText(`${template.label} ${template.summary}`).includes(query),
               )
             : templates;
-          if (matches.length === 0)
-            return <p className="space-empty-note">Aucun gabarit correspondant.</p>;
+          const activeTemplate = templates.find((tpl) => tpl.id === selectedId) ?? null;
+          const selectedHiddenByFilter = Boolean(
+            query && activeTemplate && !matches.some((tpl) => tpl.id === selectedId),
+          );
+          const firstMatch = matches[0] ?? null;
+
+          const hiddenSelectionNotice =
+            selectedHiddenByFilter && activeTemplate ? (
+              <div
+                className="space-warning-box space-stack space-mb-2"
+                role="status"
+                data-testid="guided-template-hidden-selection"
+              >
+                <p>
+                  Le gabarit actuellement choisi (« {activeTemplate.label} ») est masqué par le
+                  filtre actif. Choisissez un résultat visible ou effacez le filtre avant de
+                  continuer.
+                </p>
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      onSearch("");
+                    }}
+                  >
+                    Effacer le filtre
+                  </Button>
+                  {firstMatch ? (
+                    <Button
+                      className="control-button control-button-primary"
+                      onPress={() => {
+                        onSelect(firstMatch.id);
+                      }}
+                    >
+                      Choisir « {firstMatch.label} »
+                    </Button>
+                  ) : null}
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      onSelect("");
+                    }}
+                  >
+                    Retirer la sélection hors filtre
+                  </Button>
+                </div>
+              </div>
+            ) : null;
+
+          if (matches.length === 0) {
+            return (
+              <div className="space-stack">
+                {hiddenSelectionNotice}
+                <p className="space-empty-note">Aucun gabarit correspondant.</p>
+                {query ? (
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      onSearch("");
+                    }}
+                  >
+                    Effacer le filtre
+                  </Button>
+                ) : null}
+              </div>
+            );
+          }
+
           const mainTemplate = matches.find((tpl) => tpl.id === selectedId) ?? matches[0];
           const visiblePrimary = query ? matches : mainTemplate ? [mainTemplate] : [];
           const primaryIds = new Set(visiblePrimary.map((tpl) => tpl.id));
           const otherTemplates = matches.filter((tpl) => !primaryIds.has(tpl.id));
           const renderTemplateRow = (tpl: TemplateRow) => {
             const badge = modeBadge(tpl.mode);
+            const isSelected = selectedId === tpl.id;
+            const visibleAction = isSelected ? "Choisi" : "Choisir";
             return (
               <li
                 key={tpl.id}
                 className="space-list-row workflow-template-card"
-                data-selected={selectedId === tpl.id}
+                data-selected={isSelected}
               >
                 <div className="space-row-main">
                   <strong>{tpl.label}</strong>
@@ -98,13 +182,13 @@ export function GuidedTemplatePicker({
                   <span className={badge.className}>{badge.label}</span>
                   <Button
                     className="control-button"
-                    aria-pressed={selectedId === tpl.id}
-                    aria-label={`Sélectionner (${tpl.label})`}
+                    aria-pressed={isSelected}
+                    aria-label={`${visibleAction} ${tpl.label}`}
                     onPress={() => {
                       onSelect(tpl.id);
                     }}
                   >
-                    {selectedId === tpl.id ? "Choisi" : "Choisir"}
+                    {visibleAction}
                   </Button>
                 </div>
               </li>
@@ -112,6 +196,7 @@ export function GuidedTemplatePicker({
           };
           return (
             <>
+              {hiddenSelectionNotice}
               <ul className="space-list">{visiblePrimary.map(renderTemplateRow)}</ul>
               {otherTemplates.length > 0 ? (
                 <section className="space-mt-2" data-testid="q20-other-templates">

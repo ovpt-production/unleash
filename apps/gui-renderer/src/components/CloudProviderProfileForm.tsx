@@ -302,6 +302,9 @@ export function CloudProviderProfileForm({
   const aiGuardProvidersUrl = resolveAiGuardProvidersUrl(runtime.remoteSession);
   const isRemoteWebSession =
     runtime.remoteSession?.remote_mode === true || isK8sManagedWorkspace(runtime.remoteSession);
+  const isWebMode = runtime.runtimeMode === "web" || isRemoteWebSession;
+  const hasNativeSecretChannel = transport.completeNativeSecretImport !== undefined;
+  const hideCloudWithoutNativeChannel = isWebMode && !hasNativeSecretChannel;
   const visibleProviders = PROVIDERS.filter((item) => {
     if (!runtime.hasAifmConfigured && item.kind === "aifm_relay") {
       return false;
@@ -309,11 +312,16 @@ export function CloudProviderProfileForm({
     if (runtime.localOnlyEnforced && item.defaultPlacement === "external_cloud") {
       return false;
     }
+    if (hideCloudWithoutNativeChannel && !item.supportsSelfHosted) {
+      return false;
+    }
     return true;
   });
   const firstVisibleProvider = visibleProviders[0] ?? INITIAL_PROVIDER;
   const [profileId] = useState(newUuid);
   const [provider, setProvider] = useState<RemoteProviderPreset>(firstVisibleProvider);
+  const [vertexProjectId, setVertexProjectId] = useState("");
+  const [vertexRegion, setVertexRegion] = useState("europe-west4");
   const [endpoint, setEndpoint] = useState<string>(firstVisibleProvider.endpoint);
   const [placementClass, setPlacementClass] = useState<RemotePlacement>(
     firstVisibleProvider.defaultPlacement,
@@ -339,16 +347,58 @@ export function CloudProviderProfileForm({
   const [inputPrice, setInputPrice] = useState("");
   const [outputPrice, setOutputPrice] = useState("");
   const [validUntil, setValidUntil] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<
+      Record<
+        | "endpoint"
+        | "vertexProject"
+        | "model"
+        | "inputPrice"
+        | "outputPrice"
+        | "validUntil"
+        | "maxInflight",
+        string
+      >
+    >
+  >({});
+  const endpointInputRef = useRef<HTMLInputElement>(null);
+  const vertexProjectInputRef = useRef<HTMLInputElement>(null);
+  const inputPriceRef = useRef<HTMLInputElement>(null);
+  const outputPriceRef = useRef<HTMLInputElement>(null);
+  const validUntilRef = useRef<HTMLInputElement>(null);
+  const maxInflightRef = useRef<HTMLInputElement>(null);
   const creation = useProfileCreation(transport, onSaved);
   const { submission, setSubmission, perform, send } = creation;
   const capture = useRef<"not_started" | "unconfirmed" | "captured">("not_started");
   const pendingImport = useRef<GuiCommandInput | null>(null);
 
+  function buildVertexEndpoint(project: string, region: string): string {
+    const safeRegion = region.trim() || "europe-west4";
+    const safeProject = project.trim();
+    return safeProject
+      ? `https://${safeRegion}-aiplatform.googleapis.com/v1/projects/${safeProject}/locations/${safeRegion}/publishers/google`
+      : `https://${safeRegion}-aiplatform.googleapis.com/v1/projects/PROJECT/locations/${safeRegion}/publishers/google`;
+  }
+
   function selectProvider(next: RemoteProviderPreset) {
-    setEndpoint((previous) => (previous === provider.endpoint ? next.endpoint : previous));
     setProvider(next);
+    setVertexProjectId("");
+    setVertexRegion("europe-west4");
+    setEndpoint(next.endpoint);
     setPlacementClass(next.defaultPlacement);
     setMaxInflightInput(String(next.defaultMaxInflight));
+    setModel("");
+    setInputPrice("");
+    setOutputPrice("");
+    setValidUntil("");
+    setCaCertFile("");
+    setClientCertFile("");
+    setClientKeyFile("");
+    setExtraHeadersText("");
+    setFieldErrors({});
+    if (submission.state === "editing" && submission.error) {
+      setSubmission({ state: "editing" });
+    }
     if (next.defaultPlacement === "self_hosted_private") {
       setAuthMode("none");
       setPricingMode("none_local");
@@ -451,22 +501,35 @@ export function CloudProviderProfileForm({
     const requiresSecret = authMode === "secret_ref" || placementClass === "external_cloud";
     if (requiresSecret && !transport.completeNativeSecretImport) return;
 
+    setFieldErrors({});
     const trimmedEndpoint = endpoint.trim();
     if (!trimmedEndpoint.startsWith("https://") || !isEndpointWithoutCredentials(trimmedEndpoint)) {
-      setSubmission({
-        state: "editing",
-        error:
-          "Renseignez une adresse HTTPS valide sans identifiants ni paramètres (TLS obligatoire hors loopback).",
-      });
+      const msg =
+        "Renseignez une adresse HTTPS valide sans identifiants ni paramètres (TLS obligatoire hors loopback).";
+      setFieldErrors({ endpoint: msg });
+      setSubmission({ state: "editing", error: msg });
+      endpointInputRef.current?.focus();
+      return;
+    }
+
+    if (
+      activeProvider.kind === "google_vertex" &&
+      /(?:^|\/)projects\/PROJECT(?:\/|$)/iu.test(trimmedEndpoint)
+    ) {
+      const msg =
+        "Remplacez le projet GCP d’exemple (PROJECT) par votre identifiant de projet Vertex AI.";
+      setFieldErrors({ vertexProject: msg, endpoint: msg });
+      setSubmission({ state: "editing", error: msg });
+      (vertexProjectInputRef.current ?? endpointInputRef.current)?.focus();
       return;
     }
 
     const maxInflight = Number(maxInflightInput);
     if (!Number.isSafeInteger(maxInflight) || maxInflight < 1 || maxInflight > 50) {
-      setSubmission({
-        state: "editing",
-        error: "Le nombre d’exécutions simultanées doit être un entier entre 1 et 50.",
-      });
+      const msg = "Le nombre d’exécutions simultanées doit être un entier entre 1 et 50.";
+      setFieldErrors({ maxInflight: msg });
+      setSubmission({ state: "editing", error: msg });
+      maxInflightRef.current?.focus();
       return;
     }
 
@@ -497,13 +560,12 @@ export function CloudProviderProfileForm({
       return;
     }
 
-    // AUD-P5-UNLEASH-003 : refus fail-closed OpenRouter payant sous OPENROUTER_FREE_ONLY=true.
+    // AUD-P5-UNLEASH-003 : refus fail-closed OpenRouter payant sous politique modèles gratuits.
     if (openrouterFreeEnforced && model.trim().length > 0 && !isFreeOpenRouterModel(model)) {
-      setSubmission({
-        state: "editing",
-        error:
-          "Politique OPENROUTER_FREE_ONLY active : seuls les modèles OpenRouter `:free` (ou `openrouter/free`) sont autorisés.",
-      });
+      const msg =
+        "Politique modèles gratuits active : seuls les modèles OpenRouter « :free » ou « openrouter/free » sont autorisés.";
+      setFieldErrors({ model: msg });
+      setSubmission({ state: "editing", error: msg });
       return;
     }
 
@@ -513,20 +575,39 @@ export function CloudProviderProfileForm({
     const outputMicros = useNoneLocalPricing ? null : usdToMicros(outputPrice);
     const noticedAt = Date.now();
     const endOfDay = useNoneLocalPricing ? noticedAt : Date.parse(`${validUntil}T23:59:59.999Z`);
-    if (
-      !model.trim() ||
-      (!useNoneLocalPricing &&
-        (inputMicros === null ||
-          outputMicros === null ||
-          !Number.isSafeInteger(endOfDay) ||
-          endOfDay < noticedAt))
-    ) {
-      setSubmission({
-        state: "editing",
-        error: useNoneLocalPricing
-          ? "Renseignez un identifiant de modèle."
-          : "Renseignez le modèle, ses deux tarifs observés et une date de validité.",
-      });
+    const nextFieldErrors: Partial<
+      Record<"model" | "inputPrice" | "outputPrice" | "validUntil", string>
+    > = {};
+    if (!model.trim()) {
+      nextFieldErrors.model = "Renseignez un identifiant de modèle.";
+    }
+    if (!useNoneLocalPricing) {
+      if (inputMicros === null) {
+        nextFieldErrors.inputPrice =
+          "Tarif d’entrée invalide : indiquez un montant USD positif ou nul (jusqu’à 6 décimales, ex. 1,50).";
+      }
+      if (outputMicros === null) {
+        nextFieldErrors.outputPrice =
+          "Tarif de sortie invalide : indiquez un montant USD positif ou nul (jusqu’à 6 décimales, ex. 5,00).";
+      }
+      if (!validUntil.trim() || !Number.isSafeInteger(endOfDay) || endOfDay < noticedAt) {
+        nextFieldErrors.validUntil =
+          "Date de validité invalide : indiquez une date d’aujourd’hui ou ultérieure.";
+      }
+    }
+    const firstPricingOrModelError =
+      nextFieldErrors.model ??
+      nextFieldErrors.inputPrice ??
+      nextFieldErrors.outputPrice ??
+      nextFieldErrors.validUntil;
+    if (firstPricingOrModelError) {
+      setFieldErrors(nextFieldErrors);
+      setSubmission({ state: "editing", error: firstPricingOrModelError });
+      if (!nextFieldErrors.model) {
+        if (nextFieldErrors.inputPrice) inputPriceRef.current?.focus();
+        else if (nextFieldErrors.outputPrice) outputPriceRef.current?.focus();
+        else if (nextFieldErrors.validUntil) validUntilRef.current?.focus();
+      }
       return;
     }
 
@@ -667,12 +748,37 @@ export function CloudProviderProfileForm({
     : "Enregistrer le profil";
 
   return (
-    <form className="provider-create" aria-labelledby={titleId} onSubmit={submit}>
-      <h3 id={titleId}>Nouveau profil cloud ou auto-hébergé</h3>
+    <form className="provider-create" aria-labelledby={titleId} onSubmit={submit} noValidate>
+      <h3 id={titleId}>
+        {hideCloudWithoutNativeChannel
+          ? "Nouveau profil auto-hébergé privé"
+          : "Nouveau profil cloud ou auto-hébergé"}
+      </h3>
       <p className="provider-create-note">
-        Tous les modèles sont libres (catalogue, preview Gemini, LoRA ou serveur interne). Les
-        tarifs cloud sont exprimés en USD par million de jetons.
+        {openrouterFreeEnforced
+          ? "Politique de sélection active : pour OpenRouter, seuls les modèles gratuits (:free ou openrouter/free) sont autorisés."
+          : "Saisissez librement l’identifiant du modèle (catalogue, aperçu, LoRA ou serveur interne). Les tarifs cloud sont exprimés en USD par million de jetons (jusqu’à 6 décimales)."}
       </p>
+      {hideCloudWithoutNativeChannel ? (
+        <div className="ui-wizard-info-box space-mb-2" role="note">
+          <ShieldCheck size={16} strokeWidth={1.85} aria-hidden="true" />
+          <span>
+            Mode Web sans canal de clé natif : les fournisseurs cloud nécessitant une clé API
+            doivent être provisionnés côté hôte ou dans AI-Guard. Seuls les serveurs auto-hébergés
+            privés sans clé navigateur sont proposés ici.
+          </span>
+          {aiGuardProvidersUrl ? (
+            <a
+              href={aiGuardProvidersUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="control-button"
+            >
+              Ouvrir AI-Guard
+            </a>
+          ) : null}
+        </div>
+      ) : null}
       <fieldset className="provider-create-fields" disabled={submission.state !== "editing"}>
         <label>
           Fournisseur
@@ -681,7 +787,7 @@ export function CloudProviderProfileForm({
             disabled={capture.current !== "not_started"}
             value={activeProvider.kind}
             onChange={(event) => {
-              const next = PROVIDERS.find(({ kind }) => kind === event.currentTarget.value);
+              const next = visibleProviders.find(({ kind }) => kind === event.currentTarget.value);
               if (next) selectProvider(next);
             }}
           >
@@ -692,19 +798,71 @@ export function CloudProviderProfileForm({
             ))}
           </select>
         </label>
-        <label>
-          Adresse du serveur (HTTPS)
+        {activeProvider.kind === "google_vertex" ? (
+          <>
+            <div className="space-field">
+              <label htmlFor={`${titleId}-vertex-project`}>Identifiant de projet GCP</label>
+              <input
+                id={`${titleId}-vertex-project`}
+                ref={vertexProjectInputRef}
+                className="control-input mono"
+                type="text"
+                autoComplete="off"
+                placeholder="ex. mon-projet-gcp-123"
+                value={vertexProjectId}
+                aria-invalid={fieldErrors.vertexProject ? true : undefined}
+                aria-describedby={fieldErrors.vertexProject ? `${titleId}-vertex-err` : undefined}
+                onChange={(event) => {
+                  const nextProject = event.currentTarget.value;
+                  setVertexProjectId(nextProject);
+                  setEndpoint(buildVertexEndpoint(nextProject, vertexRegion));
+                }}
+              />
+              {fieldErrors.vertexProject ? (
+                <small id={`${titleId}-vertex-err`} role="alert">
+                  {fieldErrors.vertexProject}
+                </small>
+              ) : null}
+            </div>
+            <label>
+              Région Vertex AI
+              <input
+                className="control-input mono"
+                type="text"
+                autoComplete="off"
+                placeholder="europe-west4"
+                value={vertexRegion}
+                onChange={(event) => {
+                  const nextRegion = event.currentTarget.value;
+                  setVertexRegion(nextRegion);
+                  setEndpoint(buildVertexEndpoint(vertexProjectId, nextRegion));
+                }}
+              />
+            </label>
+          </>
+        ) : null}
+        <div className="space-field">
+          <label htmlFor={`${titleId}-endpoint`}>Adresse du serveur (HTTPS)</label>
           <input
+            id={`${titleId}-endpoint`}
+            ref={endpointInputRef}
             className="control-input"
             type="url"
             autoComplete="off"
             value={endpoint}
+            aria-invalid={fieldErrors.endpoint ? true : undefined}
+            aria-describedby={fieldErrors.endpoint ? `${titleId}-endpoint-err` : undefined}
             required
             onChange={(event) => {
               setEndpoint(event.currentTarget.value);
             }}
           />
-        </label>
+          {fieldErrors.endpoint ? (
+            <small id={`${titleId}-endpoint-err`} role="alert">
+              {fieldErrors.endpoint}
+            </small>
+          ) : null}
+        </div>
         <SmartField
           label="Modèle"
           value={model}
@@ -732,44 +890,77 @@ export function CloudProviderProfileForm({
         ) : null}
         {pricingMode === "user_declared" ? (
           <>
-            <label>
-              Tarif d’entrée
+            <div className="space-field">
+              <label htmlFor={`${titleId}-input-price`}>Tarif d’entrée</label>
               <input
+                id={`${titleId}-input-price`}
+                ref={inputPriceRef}
                 className="control-input"
                 inputMode="decimal"
                 placeholder="Ex. 1,50"
                 value={inputPrice}
+                aria-invalid={fieldErrors.inputPrice ? true : undefined}
+                aria-describedby={`${titleId}-input-price-hint${fieldErrors.inputPrice ? ` ${titleId}-input-price-err` : ""}`}
                 onChange={(event) => {
                   setInputPrice(event.currentTarget.value);
                 }}
                 required
               />
-            </label>
-            <label>
-              Tarif de sortie
+              <small id={`${titleId}-input-price-hint`} className="space-muted">
+                USD / 1M jetons (jusqu’à 6 décimales).
+              </small>
+              {fieldErrors.inputPrice ? (
+                <small id={`${titleId}-input-price-err`} role="alert">
+                  {fieldErrors.inputPrice}
+                </small>
+              ) : null}
+            </div>
+            <div className="space-field">
+              <label htmlFor={`${titleId}-output-price`}>Tarif de sortie</label>
               <input
+                id={`${titleId}-output-price`}
+                ref={outputPriceRef}
                 className="control-input"
                 inputMode="decimal"
                 placeholder="Ex. 5,00"
                 value={outputPrice}
+                aria-invalid={fieldErrors.outputPrice ? true : undefined}
+                aria-describedby={`${titleId}-output-price-hint${fieldErrors.outputPrice ? ` ${titleId}-output-price-err` : ""}`}
                 onChange={(event) => {
                   setOutputPrice(event.currentTarget.value);
                 }}
                 required
               />
-            </label>
-            <label>
-              Valables jusqu’au
+              <small id={`${titleId}-output-price-hint`} className="space-muted">
+                USD / 1M jetons (jusqu’à 6 décimales).
+              </small>
+              {fieldErrors.outputPrice ? (
+                <small id={`${titleId}-output-price-err`} role="alert">
+                  {fieldErrors.outputPrice}
+                </small>
+              ) : null}
+            </div>
+            <div className="space-field">
+              <label htmlFor={`${titleId}-valid-until`}>Valables jusqu’au</label>
               <input
+                id={`${titleId}-valid-until`}
+                ref={validUntilRef}
                 className="control-input"
                 type="date"
                 value={validUntil}
+                aria-invalid={fieldErrors.validUntil ? true : undefined}
+                aria-describedby={fieldErrors.validUntil ? `${titleId}-valid-until-err` : undefined}
                 onChange={(event) => {
                   setValidUntil(event.currentTarget.value);
                 }}
                 required
               />
-            </label>
+              {fieldErrors.validUntil ? (
+                <small id={`${titleId}-valid-until-err`} role="alert">
+                  {fieldErrors.validUntil}
+                </small>
+              ) : null}
+            </div>
           </>
         ) : null}
       </fieldset>
@@ -788,8 +979,10 @@ export function CloudProviderProfileForm({
                 }
               }}
             >
-              <option value="external_cloud">Cloud externe public (HTTPS)</option>
-              <option value="self_hosted_private" disabled={!provider.supportsSelfHosted}>
+              <option value="external_cloud" disabled={!hasNativeSecretChannel}>
+                Cloud externe public (HTTPS)
+              </option>
+              <option value="self_hosted_private" disabled={!activeProvider.supportsSelfHosted}>
                 Auto-hébergé privé (LAN / VPC / K8s)
               </option>
             </select>
@@ -806,7 +999,9 @@ export function CloudProviderProfileForm({
                 }
               }}
             >
-              <option value="secret_ref">Clé API (coffre sécurisé)</option>
+              <option value="secret_ref" disabled={!hasNativeSecretChannel}>
+                Clé API (coffre sécurisé)
+              </option>
               <option value="none" disabled={placementClass !== "self_hosted_private"}>
                 Aucune (réseau privé / mTLS uniquement)
               </option>
@@ -833,12 +1028,14 @@ export function CloudProviderProfileForm({
           <label>
             Exécutions simultanées
             <input
+              ref={maxInflightRef}
               className="control-input"
               type="number"
               min={1}
               max={50}
               step={1}
               value={maxInflightInput}
+              aria-invalid={fieldErrors.maxInflight ? true : undefined}
               onChange={(event) => {
                 setMaxInflightInput(event.currentTarget.value);
               }}

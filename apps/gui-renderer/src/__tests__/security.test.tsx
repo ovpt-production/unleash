@@ -4,7 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { App } from "../App";
 import { DiffAndReportPanel } from "../components/DiffAndReportPanel";
-import { buildSafeFallbackMarkdownAst, sanitizeHttpUrl } from "../ipc/tauriBridge";
+import {
+  buildSafeFallbackMarkdownAst,
+  createTauriTransportAdapter,
+  sanitizeHttpUrl,
+} from "../ipc/tauriBridge";
 import type { MarkdownDocumentAst } from "../ipc/types";
 import { ChatMarkdown } from "../spaces/chat/ChatMarkdown";
 import { FixtureTransport } from "../test/fixtureTransport";
@@ -29,8 +33,15 @@ describe("AC-F014-014 — Neutralisation des injections et absence de canari sec
     expect(ast.blocked_raw_html_count).toBeGreaterThanOrEqual(2);
     expect(ast.blocked_url_count).toBe(2);
 
+    // AUI-0848 : passer explicitement le transport local Tauri pour ne pas déclencher l'écran de sonde Web auto.
     const { container } = render(
-      <App agentCount={10} eventTotalCount={10} diffLineCount={20} initialReportAst={ast} />,
+      <App
+        transport={createTauriTransportAdapter()}
+        agentCount={10}
+        eventTotalCount={10}
+        diffLineCount={20}
+        initialReportAst={ast}
+      />,
     );
     const user = userEvent.setup();
     await user.click(screen.getByRole("tab", { name: "Vue d'ensemble" }));
@@ -80,7 +91,14 @@ describe("AC-F014-014 — Neutralisation des injections et absence de canari sec
       }
     };
 
-    const { container } = render(<App agentCount={10} eventTotalCount={10} diffLineCount={20} />);
+    const { container } = render(
+      <App
+        transport={createTauriTransportAdapter()}
+        agentCount={10}
+        eventTotalCount={10}
+        diffLineCount={20}
+      />,
+    );
     expect(container.textContent).not.toContain(canarySecret);
     for (const el of Array.from(container.querySelectorAll("*"))) {
       for (const attr of Array.from(el.attributes)) {

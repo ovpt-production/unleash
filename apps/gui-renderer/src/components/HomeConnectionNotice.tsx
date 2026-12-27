@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 import { Button } from "react-aria-components";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
@@ -11,6 +11,7 @@ import {
   formatEnumLabel,
   readOptionalString,
 } from "../spaces/shared";
+import { HumanTime } from "./ui/HumanTime";
 import { TechnicalDetails, type TechnicalDetailEntry } from "./ui/TechnicalDetails";
 
 export type ConnectionNoticeState = "connected" | "daemon non prêt" | "disconnected" | "connecting";
@@ -99,6 +100,13 @@ export function HomeConnectionNotice({
     decodeRecovery,
     refreshSignal,
   );
+  const [lastRecoveryCheckedAt, setLastRecoveryCheckedAt] = useState<string | null>(null);
+  const recoveryReadyData = recovery.state === "ready" ? recovery.data : null;
+  useEffect(() => {
+    if (isRecovery && recoveryReadyData !== null) {
+      setLastRecoveryCheckedAt(new Date().toISOString());
+    }
+  }, [isRecovery, recoveryReadyData]);
 
   if (status === "connected") {
     return null;
@@ -114,6 +122,13 @@ export function HomeConnectionNotice({
         <RecoveryNotice
           headingId={headingId}
           isRemoteOrConfined={isRemoteOrConfined}
+          readingState={recovery.state}
+          errorMessage={
+            recovery.state === "error"
+              ? (recovery.message ?? "Impossible de relire l’état de reprise auprès du service.")
+              : null
+          }
+          lastUpdatedAt={lastRecoveryCheckedAt}
           data={recovery.state === "ready" ? recovery.data : (recovery.previousData ?? null)}
           onOpenActivity={onOpenActivity}
           onRefresh={onRefresh}
@@ -133,7 +148,7 @@ export function HomeConnectionNotice({
               {isRemoteOrConfined
                 ? runtime.persistentWorkspace
                   ? "Votre espace confiné AI-Guard est peut-être en veille ou en cours de redémarrage. Cliquez sur « Réessayer la connexion » ou rouvrez-le depuis AI-Guard."
-                  : "Le service distant Unleash est momentanément injoignable. Patientez quelques instants puis cliquez sur « Réessayer la connexion »."
+                  : "Le service distant Unleash est momentanément injoignable. Patientez quelques instants, cliquez sur « Réessayer la connexion » ou vérifiez votre accès auprès de votre administrateur."
                 : "Démarrez le service local Unleash sur votre poste puis cliquez sur « Réessayer la connexion »."}
             </p>
             {disconnectReason ? (
@@ -174,15 +189,22 @@ export function HomeConnectionNotice({
 function RecoveryNotice({
   headingId,
   isRemoteOrConfined,
+  readingState,
+  errorMessage,
+  lastUpdatedAt,
   data,
   onOpenActivity,
   onRefresh,
 }: Pick<NoticeProps, "onOpenActivity" | "onRefresh"> & {
   headingId: string;
   isRemoteOrConfined: boolean;
+  readingState: "loading" | "error" | "ready";
+  errorMessage: string | null;
+  lastUpdatedAt: string | null;
   data: ReturnType<typeof decodeRecovery> | null;
 }) {
   const handedOver = data?.state === "handed_over";
+  const isStale = readingState === "error" && data !== null;
   const restorePath = data?.manifestCommandId ? `data/restored/${data.manifestCommandId}/` : null;
 
   const recoveryEntries: TechnicalDetailEntry[] = data
@@ -218,8 +240,11 @@ function RecoveryNotice({
         <h2 id={headingId} className="mission-title">
           Reprise en lecture seule
         </h2>
-        {handedOver ? (
+        {readingState === "loading" && !data ? (
+          <p className="mission-objective">Vérification de l’état de reprise en cours…</p>
+        ) : handedOver ? (
           <p className="mission-objective">
+            {isStale ? "Dernier état connu (périmé — non confirmé) : " : ""}
             La restauration est prête
             {restorePath ? (
               <>
@@ -234,18 +259,38 @@ function RecoveryNotice({
           </p>
         ) : data?.state === "blocked" ? (
           <p className="mission-objective">
+            {isStale ? "Dernier état connu (périmé — non confirmé) : " : ""}
             La restauration est bloquée.{" "}
             {data.blockedReason ?? "Vérifiez les exécuteurs et les périmètres gelés."}
           </p>
         ) : (
           <p className="mission-objective">
-            Les modifications restent suspendues jusqu’au redémarrage sur la base restaurée.
+            Les sauvegardes et leur manifeste restent consultables en lecture seule ; les
+            modifications restent suspendues jusqu’au redémarrage sur la base restaurée.
           </p>
         )}
+        {readingState === "loading" && data ? (
+          <p className="space-muted">Actualisation de l’état de reprise…</p>
+        ) : null}
+        {lastUpdatedAt ? (
+          <p className="space-muted" data-testid="recovery-last-checked">
+            Dernier état confirmé : <HumanTime value={lastUpdatedAt} />
+          </p>
+        ) : null}
         {data && data.frozenScopesCount > 0 ? (
           <p className="badge badge-attention">Périmètres gelés · {data.frozenScopesCount}</p>
         ) : null}
       </div>
+      {readingState === "error" ? (
+        <div className="space-error-box space-mt-2" role="alert" data-testid="recovery-read-error">
+          <span>
+            Impossible d’actualiser l’état de reprise ({errorMessage ?? "erreur de lecture"}).
+            {data
+              ? " Les informations affichées ci-dessus sont périmées et ne doivent pas être considérées comme confirmées avant une nouvelle lecture."
+              : " Cliquez sur « Actualiser l’état » avant toute démarche opérateur."}
+          </span>
+        </div>
+      ) : null}
       <div className="space-actions">
         <Button className="control-button" onPress={onOpenActivity}>
           Ouvrir Activité et sauvegardes

@@ -73,8 +73,10 @@ function setup({
 it("V2-40 place préparation et consultation avant les titres longs et le détail avant l’historique", async () => {
   const transport = setup();
   const user = userEvent.setup();
-  const history = await screen.findByRole("region", { name: "Runs du projet" });
-  await within(history).findByRole("button", { name: `Ouvrir le run ${ids[0]}` });
+  const history = await screen.findByRole("region", { name: "Exécutions du projet" });
+  await within(history).findByRole("button", {
+    name: new RegExp(`^Ouvrir .*${ids[0].slice(-8)}$`),
+  });
   for (const title of ["Préparer une exécution", "Ouvrir par identifiant"]) {
     const summary = screen.getByText(title, { exact: true });
     expect(
@@ -83,7 +85,7 @@ it("V2-40 place préparation et consultation avant les titres longs et le détai
     expect(summary.closest("details")).not.toHaveAttribute("open");
   }
   await user.click(screen.getByText("Ouvrir par identifiant", { exact: true }));
-  const input = screen.getByRole("textbox", { name: "Identifiant du run" });
+  const input = screen.getByRole("textbox", { name: "Identifiant de l’exécution" });
   await user.click(input);
   await user.type(input, ids[1]);
   expect(input).toHaveFocus();
@@ -92,12 +94,12 @@ it("V2-40 place préparation et consultation avant les titres longs et le détai
   expect(detail.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(transport.queries("GetRun")[0]?.request.payload).toEqual({ run_id: ids[1] });
   expect(transport.commands("CreateRun")).toHaveLength(0);
-  expect(within(history).getAllByRole("button", { name: /^Ouvrir le run / })).toHaveLength(2);
+  expect(within(history).getAllByRole("button", { name: /^Ouvrir / })).toHaveLength(2);
   await user.click(within(history).getByRole("checkbox", { name: "Exécutions non terminées" }));
   expect(
-    within(history).queryByRole("button", { name: `Ouvrir le run ${ids[1]}` }),
+    within(history).queryByRole("button", { name: new RegExp(ids[1].slice(-8)) }),
   ).not.toBeInTheDocument();
-  expect(within(history).getByRole("button", { name: `Ouvrir le run ${ids[0]}` })).toBeVisible();
+  expect(within(history).getByRole("button", { name: new RegExp(ids[0].slice(-8)) })).toBeVisible();
 });
 
 it("V2-40 garde les actions repliables disponibles dans un projet sans run", async () => {
@@ -114,8 +116,8 @@ it("V2-40 garde les actions repliables disponibles dans un projet sans run", asy
 it("V2-40 expose les noms longs homonymes et les références intégrales par dépliage", async () => {
   setup();
   const user = userEvent.setup();
-  const history = await screen.findByRole("region", { name: "Runs du projet" });
-  await within(history).findByRole("button", { name: `Ouvrir le run ${ids[0]}` });
+  const history = await screen.findByRole("region", { name: "Exécutions du projet" });
+  await within(history).findByRole("button", { name: new RegExp(ids[0].slice(-8)) });
   const identities = history.querySelectorAll(".workflow-run-identity");
   expect(identities).toHaveLength(2);
   const first = identities[0];
@@ -139,7 +141,7 @@ it("V2-40 expose les noms longs homonymes et les références intégrales par d�
 
 it("V2-40 conserve un nom court publié sans le remplacer par sa référence", async () => {
   setup({ name: "factures" });
-  const history = await screen.findByRole("region", { name: "Runs du projet" });
+  const history = await screen.findByRole("region", { name: "Exécutions du projet" });
   const labels = await within(history).findAllByText("Factures · v1");
   expect(labels).toHaveLength(2);
   expect(labels[0]).toBeVisible();
@@ -148,7 +150,7 @@ it("V2-40 conserve un nom court publié sans le remplacer par sa référence", a
 it("V2-44 garde une liste accessible et un repère décoratif pour le dépliage des identités", async () => {
   const user = userEvent.setup();
   setup({ name: "factures" });
-  const history = await screen.findByRole("region", { name: "Runs du projet" });
+  const history = await screen.findByRole("region", { name: "Exécutions du projet" });
   const list = await within(history).findByRole("list");
   expect(list).toHaveAttribute("role", "list");
   const rows = within(list).getAllByRole("listitem");
@@ -172,12 +174,14 @@ it("V2-40 amène le focus au détail demandé depuis une ligne de l’historique
   const transport = setup();
   transport.hold("GetRun");
   const user = userEvent.setup();
-  const history = await screen.findByRole("region", { name: "Runs du projet" });
-  await user.click(await within(history).findByRole("button", { name: `Ouvrir le run ${ids[1]}` }));
+  const history = await screen.findByRole("region", { name: "Exécutions du projet" });
+  await user.click(
+    await within(history).findByRole("button", { name: new RegExp(ids[1].slice(-8)) }),
+  );
   const selection = screen.getByRole("group", { name: "Exécution sélectionnée" });
   expect(selection).toHaveFocus();
   await act(() => transport.release("GetRun"));
-  expect(within(selection).getByRole("region", { name: "Détail du run" })).toBeVisible();
+  expect(within(selection).getByRole("region", { name: "Détail de l’exécution" })).toBeVisible();
   expect(selection).toHaveFocus();
 });
 
@@ -190,18 +194,18 @@ it.each([
     const transport = setup({ refusedRun });
     transport.hold("GetRun");
     const user = userEvent.setup();
-    const history = await screen.findByRole("region", { name: "Runs du projet" });
+    const history = await screen.findByRole("region", { name: "Exécutions du projet" });
     await user.click(
-      await within(history).findByRole("button", { name: `Ouvrir le run ${ids[0]}` }),
+      await within(history).findByRole("button", { name: new RegExp(ids[0].slice(-8)) }),
     );
-    expect(screen.getByText("Lecture du run…", { exact: true })).toBeVisible();
+    expect(screen.getByText("Lecture de l’exécution…", { exact: true })).toBeVisible();
     const filter = within(history).getByRole("checkbox", { name: "Exécutions non terminées" });
     await user.click(filter);
     expect(filter).toHaveFocus();
     await act(() => transport.release("GetRun"));
     if (refusedRun) {
       expect(await screen.findByRole("alert")).toHaveTextContent(
-        "Run introuvable ou inaccessible dans ce projet.",
+        "Exécution introuvable ou inaccessible dans ce projet.",
       );
     } else {
       expect(await screen.findByTestId("workflow-run-state")).toBeVisible();

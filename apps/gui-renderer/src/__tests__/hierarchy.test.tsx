@@ -356,12 +356,20 @@ describe("T-F014 — organisation et échanges alimentés par les projections du
     await user.click(screen.getByRole("button", { name: /Agent créé/ }));
     expect(screen.getByText("Agent lié · Exécutant 1")).toBeVisible();
     expect(screen.getByRole("button", { name: "Inspecter Exécutant 1 — N" })).toHaveAttribute(
+      "data-highlighted",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Inspecter Exécutant 1 — N" })).toHaveAttribute(
       "aria-pressed",
+      "false",
+    );
+    expect(screen.getByRole("button", { name: "Inspecter Responsable 1 — N+1" })).toHaveAttribute(
+      "data-highlighted",
       "true",
     );
     expect(screen.getByRole("button", { name: "Inspecter Responsable 1 — N+1" })).toHaveAttribute(
       "aria-pressed",
-      "true",
+      "false",
     );
   });
   it("inspecte les trois niveaux, leur lien attesté et un événement sans exposer l’une des révisions par défaut", async () => {
@@ -430,7 +438,9 @@ describe("T-F014 — organisation et échanges alimentés par les projections du
     await user.click(within(timeline).getByRole("button", { name: /Tâche affectée/i }));
     expect(screen.getByRole("heading", { name: "Tâche affectée" })).toBeVisible();
     expect(screen.getByText("Agent lié · Exécutant 1")).toBeVisible();
-    expect(worker).toHaveAttribute("aria-pressed", "true");
+    expect(worker).toHaveAttribute("data-highlighted", "true");
+    expect(worker).toHaveAttribute("aria-pressed", "false");
+    expect(manager).toHaveAttribute("data-highlighted", "false");
     expect(manager).toHaveAttribute("aria-pressed", "false");
     await user.click(worker);
     expect(within(timeline).getByRole("button", { name: /Tâche affectée/i })).toHaveAttribute(
@@ -721,7 +731,8 @@ describe("T-F014 — organisation et échanges alimentés par les projections du
       await screen.findByRole("option", { name: /Fil du .+2026/, selected: true }),
     ).toBeVisible();
     await user.keyboard("{Escape}");
-    expect(screen.getByText("Utilisateur local")).toBeVisible();
+    // AUI-3099 : distingue chaque auteur local uid:<n> en « Utilisateur local #<n> »
+    expect(screen.getByText("Utilisateur local #0")).toBeVisible();
     expect(screen.getByText("uid:0")).not.toBeVisible();
     await user.click(screen.getByText("Détails du message"));
     expect(screen.getByText("uid:0")).toBeVisible();

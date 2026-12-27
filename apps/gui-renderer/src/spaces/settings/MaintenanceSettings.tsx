@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "react-aria-components";
 import { isEnterprisePolicyLocked, isK8sManagedWorkspace } from "../../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
@@ -14,9 +14,13 @@ import {
   isValidUuid,
   useSpaceCommand,
 } from "../shared";
-import { decodeDaemonMeta } from "./settingsReads";
+import { decodeDaemonMeta, decodeSettings } from "./settingsReads";
 
 const STATUS_REQUEST = { project_id: null, payload: {} };
+const USER_SETTINGS_REQUEST = {
+  project_id: null,
+  payload: { scope_kind: "user", scope_id: "default" },
+};
 
 export function MaintenanceSettings({
   transport,
@@ -34,6 +38,7 @@ export function MaintenanceSettings({
     isK8sManagedWorkspace(runtime.remoteSession) ||
     runtime.persistentWorkspace !== null;
   const [attempt, setAttempt] = useState(0);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [confirmPurgeHistory, setConfirmPurgeHistory] = useState(false);
   const [confirmStopDaemon, setConfirmStopDaemon] = useState(false);
   const statusRead = useIpcRead(
@@ -43,19 +48,65 @@ export function MaintenanceSettings({
     decodeDaemonMeta,
     attempt,
   );
+  const settingsRead = useIpcRead(
+    transport,
+    "ReadSettings",
+    k8sManaged ? null : USER_SETTINGS_REQUEST,
+    decodeSettings,
+    attempt,
+  );
   const refresh = useCallback(() => {
     setAttempt((n) => n + 1);
   }, []);
-  const cmd = useSpaceCommand(transport, (op) => {
-    refresh();
-    if (op === "StopDaemon") {
-      onMutation?.();
-    }
-  });
+  const resetConfirmations = useCallback(() => {
+    setConfirmPurgeHistory(false);
+    setConfirmStopDaemon(false);
+  }, []);
+  const cmd = useSpaceCommand(
+    transport,
+    (op) => {
+      if (op === "PurgeHistory") {
+        setConfirmPurgeHistory(false);
+      }
+      if (op === "StopDaemon") {
+        setConfirmStopDaemon(false);
+        onMutation?.();
+      }
+      refresh();
+    },
+    (op) => {
+      if (op === "PurgeHistory") {
+        setConfirmPurgeHistory(false);
+      }
+      if (op === "StopDaemon") {
+        setConfirmStopDaemon(false);
+      }
+    },
+    (op) => {
+      if (op === "PurgeHistory") {
+        setConfirmPurgeHistory(false);
+      }
+      if (op === "StopDaemon") {
+        setConfirmStopDaemon(false);
+      }
+    },
+  );
+
+  // Réinitialiser les confirmations sensibles lors d’un changement de projet cible.
+  useEffect(() => {
+    resetConfirmations();
+  }, [projectId, resetConfirmations]);
 
   const submitting = cmd.state.kind === "submitting";
+  const pendingOperation = cmd.state.kind === "submitting" ? cmd.state.operation : null;
   const generation = statusRead.state === "ready" ? statusRead.data.authorityGeneration : null;
   const daemonRev = statusRead.state === "ready" ? statusRead.data.revision : null;
+  const activeRetentionPolicy =
+    settingsRead.state === "ready"
+      ? settingsRead.data.retentionVersion
+      : settingsRead.state === "loading"
+        ? "Lecture de la politique de rétention…"
+        : "unleash.retention.default.v1 (standard par défaut)";
   const canStopDaemon = Boolean(
     !readOnlySession &&
     !submitting &&
@@ -89,7 +140,7 @@ export function MaintenanceSettings({
       <div className="space-actions">
         <Button
           className="control-button"
-          isPending={submitting}
+          isPending={pendingOperation === "RebuildIndex"}
           isDisabled={readOnlySession || submitting || !projectId || !isValidUuid(projectId)}
           onPress={() => {
             if (readOnlySession || submitting || !projectId || !isValidUuid(projectId)) {
@@ -109,11 +160,15 @@ export function MaintenanceSettings({
           Reconstruire l’index
         </Button>
       </div>
-      {!projectId ? (
+      {projectId ? (
+        <p className="space-muted">
+          Portée de la reconstruction d’index : projet actif uniquement.
+        </p>
+      ) : (
         <p className="space-muted">
           Sélectionnez un projet actif dans la barre supérieure pour reconstruire son index.
         </p>
-      ) : null}
+      )}
 
       {k8sManaged ? (
         <div
@@ -128,9 +183,25 @@ export function MaintenanceSettings({
           </span>
         </div>
       ) : (
-        <details className="local-disclosure">
+        <details
+          className="local-disclosure"
+          open={advancedOpen}
+          onToggle={(event) => {
+            const isOpen = event.currentTarget.open;
+            setAdvancedOpen(isOpen);
+            if (!isOpen) {
+              resetConfirmations();
+            }
+          }}
+        >
           <summary>Entretien avancé</summary>
-          <div className="space-warning-box space-mt-3">
+          <div className="space-warning-box space-mt-3" data-testid="maintenance-purge-scope-box">
+            <p className="space-muted">
+              <strong>Portée utilisateur (tous les projets) :</strong> cette purge s’applique à
+              l’ensemble de l’historique du compte utilisateur (événements, journaux et instantanés
+              expirés de tous les projets) et ne se limite pas au projet actif. Politique de
+              rétention : <span className="mono">{activeRetentionPolicy}</span>.
+            </p>
             <label className="space-checkbox">
               <input
                 type="checkbox"
@@ -139,16 +210,20 @@ export function MaintenanceSettings({
                   setConfirmPurgeHistory(e.currentTarget.checked);
                 }}
               />
-              <span>Confirmer la purge irréversible selon la politique de rétention</span>
+              <span>
+                Confirmer la purge irréversible de l’historique utilisateur (tous les projets) selon
+                la politique de rétention
+              </span>
             </label>
             <Button
               className="control-button"
-              isPending={submitting}
+              isPending={pendingOperation === "PurgeHistory"}
               isDisabled={readOnlySession || submitting || !confirmPurgeHistory}
               onPress={() => {
                 if (readOnlySession || submitting || !confirmPurgeHistory) {
                   return;
                 }
+                setConfirmPurgeHistory(false);
                 void cmd.submit("PurgeHistory", {
                   projectId: null,
                   aggregateId: newUuid(),
@@ -166,6 +241,10 @@ export function MaintenanceSettings({
           </div>
 
           <div className="space-warning-box space-mt-3">
+            <p className="space-muted">
+              <strong>Portée service local :</strong> l’arrêt contrôlé interrompt le service Unleash
+              pour l’ensemble des projets et sessions connectées.
+            </p>
             <label className="space-checkbox">
               <input
                 type="checkbox"
@@ -178,12 +257,13 @@ export function MaintenanceSettings({
             </label>
             <Button
               className="control-button"
-              isPending={submitting}
+              isPending={pendingOperation === "StopDaemon"}
               isDisabled={!canStopDaemon}
               onPress={() => {
                 if (!canStopDaemon || !generation || daemonRev === null) {
                   return;
                 }
+                setConfirmStopDaemon(false);
                 void cmd.submit("StopDaemon", {
                   projectId: null,
                   aggregateId: generation,
@@ -201,7 +281,13 @@ export function MaintenanceSettings({
 
           <details className="local-disclosure space-mt-2">
             <summary>Détails techniques de rétention</summary>
-            <p className="space-muted">Politique de rétention active : standard par défaut.</p>
+            <p className="space-muted">
+              Politique de rétention active :{" "}
+              {settingsRead.state === "ready"
+                ? `${settingsRead.data.retentionVersion} (portée utilisateur)`
+                : "standard par défaut (portée utilisateur)"}
+              .
+            </p>
           </details>
         </details>
       )}

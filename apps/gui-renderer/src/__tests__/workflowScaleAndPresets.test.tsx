@@ -85,6 +85,20 @@ describe("Mission C — Galerie 4 paliers, outils grande échelle (26 étapes) &
             normalized_digest: DIGEST,
             diagnostics: [],
           }),
+        GetWorkflowSimulation: () =>
+          okQuery({
+            simulation_id: "sim-m309-1",
+            result_status: "completed",
+            explored_paths_count: 1,
+            max_paths: 8,
+            assumptions: { fixture_keys: ["results"] },
+            trace: {
+              completion_satisfied: true,
+              steps: [{ node_id: "step_01_init_contexte_v2_copie", kind: "action" }],
+            },
+            unexplored_branches: [],
+            limitations: ["Simulation déterministe pure."],
+          }),
       },
       commands: {
         CreateWorkflowDraft: (input) => {
@@ -98,6 +112,8 @@ describe("Mission C — Galerie 4 paliers, outils grande échelle (26 étapes) &
         },
         ValidateWorkflowDraft: (input) =>
           okReceipt(input, lastRevision, `workflow-validation:${REPORT_ID}`),
+        SimulateWorkflow: (input) =>
+          okReceipt(input, lastRevision, "workflow-simulation:sim-m309-1"),
       },
     });
 
@@ -131,7 +147,7 @@ describe("Mission C — Galerie 4 paliers, outils grande échelle (26 étapes) &
       "aria-expanded",
       "false",
     );
-    expect(within(firstRow).getByText("Emplacement")).not.toBeVisible();
+    expect(within(firstRow).queryByText("Emplacement")).toBeNull();
 
     // Recherche & filtre par type
     await user.click(screen.getByTestId("workflow-filter-loop"));
@@ -225,11 +241,18 @@ describe("Mission C — Galerie 4 paliers, outils grande échelle (26 étapes) &
     expect(summarizeWorkflowScale(parsed)).toMatchObject({ actionSteps: 27, parallelBranches: 4 });
     expect(flattenWorkflowSteps(parsed)[0]?.id).toBe("step_01_init_contexte_v2_copie");
 
-    // Simulation Dry-Run pré-exécution (auto-sauvegarde + ValidateWorkflowDraft sans StartWorkflowRun)
+    // AUI-0770 & AUI-0773 : Simuler ne sauvegarde JAMAIS silencieusement un brouillon modifié ;
+    // il demande un consentement explicite, puis valide la structure sans lancer de StartRun/CreateRun.
     await user.click(screen.getByTestId("workflow-dry-run-button"));
+    expect(await screen.findByTestId("workflow-simulation-save-required")).toBeVisible();
+    expect(transport.commands("SaveWorkflowDraft")).toHaveLength(0);
+    await user.click(screen.getByTestId("workflow-simulation-consent-save"));
     const dryRunCard = await screen.findByTestId("workflow-dry-run-card");
-    expect(dryRunCard).toHaveTextContent("Prêt pour exécution (aucune exécution réelle consommée)");
+    expect(dryRunCard).toHaveTextContent("Validation structurelle : Schéma et contrat valides");
     expect(dryRunCard).toHaveTextContent("27 actions");
+    await waitFor(() => {
+      expect(transport.commands("SimulateWorkflow")).toHaveLength(1);
+    });
     expect(transport.commands("ValidateWorkflowDraft").length).toBeGreaterThanOrEqual(1);
     const validation = transport.commands("ValidateWorkflowDraft").at(-1)?.request.payload;
     expect(lastRevision).toBeGreaterThan(1);
@@ -508,7 +531,8 @@ describe("Mission B — Non-régression GuardSettings (zéro UUID façade) & Ove
     expect(approvalRegion).toHaveTextContent("Portée globale · En attente d'envoi");
     expect(approvalRegion).not.toHaveTextContent("state:approval_required");
     expect(approvalRegion).not.toHaveTextContent("not dispatched");
-    await user.click(within(approvalRegion).getByRole("button", { name: "Examiner" }));
+    // AUI-0964 : nom accessible distinct par cible (WCAG 2.5.3)
+    await user.click(within(approvalRegion).getByRole("button", { name: /^Examiner/ }));
     const examinePanel = screen.getByTestId("approval-examine-panel");
     expect(within(examinePanel).getByText("Opération protégée (périmètre vérifié)")).toBeVisible();
     expect(screen.getByText("Opérationnel")).toBeVisible();
@@ -516,7 +540,7 @@ describe("Mission B — Non-régression GuardSettings (zéro UUID façade) & Ove
     expect(
       within(approvalRegion).getAllByText("Détails techniques", { selector: "summary" }),
     ).toHaveLength(1);
-    const hideBtn = within(approvalRegion).getByRole("button", { name: "Masquer" });
+    const hideBtn = within(approvalRegion).getByRole("button", { name: /^Masquer/ });
     expect(hideBtn).toHaveAttribute("aria-expanded", "true");
     await user.click(hideBtn);
     expect(screen.queryByTestId("approval-examine-panel")).not.toBeInTheDocument();
@@ -638,7 +662,8 @@ describe("Mission B — Non-régression GuardSettings (zéro UUID façade) & Ove
         projectName="OVPT FinOps Atlas"
       />,
     );
-    const mcpMatches = await screen.findAllByText("Serveur MCP");
+    // AUI-0913 : le compte sélectionné inclut son alias distinctif (ex. « Serveur MCP · mcp-local »)
+    const mcpMatches = await screen.findAllByText(/Serveur MCP/);
     expect(mcpMatches.length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText(/OVPT FinOps Atlas/)).toBeVisible();
     expect(screen.queryByText(/^mcp$/)).not.toBeInTheDocument();

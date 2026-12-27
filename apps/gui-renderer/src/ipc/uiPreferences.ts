@@ -349,56 +349,89 @@ export function subscribeOvptThemeBridge(
   };
 }
 
+let memoryShortcutMode: SpaceShortcutMode | null = null;
+let shortcutModeMemoryOnly = false;
+let memoryUiScale: UiScalePercent | null = null;
+let uiScaleMemoryOnly = false;
+
 export function readShortcutModePreference(): SpaceShortcutMode {
   if (typeof window === "undefined") {
-    return "single_key";
+    return memoryShortcutMode ?? "single_key";
   }
   try {
     const raw = window.localStorage.getItem(SHORTCUT_MODE_KEY);
     if (raw === "alt_modifier" || raw === "disabled" || raw === "single_key") {
+      memoryShortcutMode = raw;
+      shortcutModeMemoryOnly = false;
       return raw;
     }
-  } catch {
+    if (shortcutModeMemoryOnly && memoryShortcutMode !== null) {
+      return memoryShortcutMode;
+    }
+    memoryShortcutMode = null;
     return "single_key";
+  } catch {
+    return memoryShortcutMode ?? "single_key";
   }
-  return "single_key";
 }
 
 export function writeShortcutModePreference(mode: SpaceShortcutMode): void {
+  memoryShortcutMode = mode;
   if (typeof window === "undefined") {
     return;
   }
   try {
     window.localStorage.setItem(SHORTCUT_MODE_KEY, mode);
-    window.dispatchEvent(new CustomEvent(UI_PREFERENCES_CHANGED_EVENT));
+    shortcutModeMemoryOnly = false;
   } catch {
-    // Stockage local indisponible
+    // Stockage local indisponible : repli mémoire de session (AUI-0958).
+    shortcutModeMemoryOnly = true;
   }
+  window.dispatchEvent(new CustomEvent(UI_PREFERENCES_CHANGED_EVENT, { detail: { mode } }));
 }
 
 export function readUiScalePreference(): UiScalePercent {
   if (typeof window === "undefined") {
-    return 100;
+    return memoryUiScale ?? 100;
   }
   try {
     const raw = window.localStorage.getItem(UI_SCALE_KEY);
-    if (raw === "125") return 125;
-    if (raw === "150") return 150;
-    if (raw === "200") return 200;
-  } catch {
+    if (raw === "125") {
+      memoryUiScale = 125;
+      uiScaleMemoryOnly = false;
+      return 125;
+    }
+    if (raw === "150") {
+      memoryUiScale = 150;
+      uiScaleMemoryOnly = false;
+      return 150;
+    }
+    if (raw === "200") {
+      memoryUiScale = 200;
+      uiScaleMemoryOnly = false;
+      return 200;
+    }
+    if (uiScaleMemoryOnly && memoryUiScale !== null) {
+      return memoryUiScale;
+    }
+    memoryUiScale = null;
     return 100;
+  } catch {
+    return memoryUiScale ?? 100;
   }
-  return 100;
 }
 
 export function writeUiScalePreference(scale: UiScalePercent): void {
+  memoryUiScale = scale;
   if (typeof window === "undefined") {
     return;
   }
   try {
     window.localStorage.setItem(UI_SCALE_KEY, String(scale));
-    window.dispatchEvent(new CustomEvent(UI_PREFERENCES_CHANGED_EVENT));
+    uiScaleMemoryOnly = false;
   } catch {
-    // Stockage local indisponible
+    // Stockage local indisponible : repli mémoire de session (AUI-0958).
+    uiScaleMemoryOnly = true;
   }
+  window.dispatchEvent(new CustomEvent(UI_PREFERENCES_CHANGED_EVENT, { detail: { scale } }));
 }

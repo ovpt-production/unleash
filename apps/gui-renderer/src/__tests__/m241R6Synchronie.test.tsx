@@ -327,6 +327,10 @@ describe("M241 185-R6 — Synchronie des formulaires et registre (FIAB-1326..133
         await act(() => transport.release("GetCommandReceipt"));
         const note = screen.getByTestId("overview-command-feedback");
         expect(note).toHaveTextContent(next ? "CreateGoal" : "CreateProject");
+        // AUI-0974 : un échec GetCommandReceipt affiche « Échec de la lecture du reçu » et jamais « Reçu relu »
+        if (shouldFail && !next) {
+          expect(screen.getByText("Échec de la lecture du reçu")).toBeInTheDocument();
+        }
         results.push(Boolean(screen.queryByText("Reçu relu")));
         view.unmount();
       }
@@ -371,7 +375,8 @@ describe("M241 185-R6 — Synchronie des formulaires et registre (FIAB-1326..133
       await Promise.resolve();
     });
     results.push(Boolean(screen.queryByText("Erreur ancienne")));
-    expect(results).toEqual([true, false, true, false, false]);
+    // AUI-0974 : [ok+same=true, ok+next=false, err+same=false (échec affiché), err+next=false, staleErr=false]
+    expect(results).toEqual([true, false, false, false, false]);
   });
 
   it("FIAB-1331 : garde la version et la portée de compétence cohérentes après actualisation du registre", async () => {

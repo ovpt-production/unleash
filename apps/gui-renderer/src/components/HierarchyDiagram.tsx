@@ -187,7 +187,11 @@ export function HierarchyDiagram({
               {agents
                 .filter(({ node }) => node.level === level)
                 .map(({ node, name, governance, globalGovernance, roleVersionId, projectId }) => {
-                  const policyId = `${arrowId}-policy-${encodeURIComponent(node.id)}`;
+                  const encodedId = encodeURIComponent(node.id);
+                  const policyId = `${arrowId}-policy-${encodedId}`;
+                  const stateId = `${arrowId}-state-${encodedId}`;
+                  const missionId = `${arrowId}-mission-${encodedId}`;
+                  const blockedId = `${arrowId}-blocked-${encodedId}`;
                   const parent = agents.find((agent) => agent.node.id === node.parentId);
                   const relatedEvents =
                     events?.filter((item) => eventRelatesToAgent(item, node.id)) ?? [];
@@ -212,7 +216,11 @@ export function HierarchyDiagram({
                       ))
                       ? mission
                       : null;
-                  const highlighted = selected?.id === node.id || highlightedIds.includes(node.id);
+                  const isDirectlySelected = selected?.kind === "agent" && selected.id === node.id;
+                  const highlighted =
+                    isDirectlySelected ||
+                    (selected?.kind === "link" && selected.id === node.id) ||
+                    highlightedIds.includes(node.id);
                   const governanceState =
                     globalGovernance && globalGovernance.status !== "active"
                       ? globalGovernance.status
@@ -221,14 +229,23 @@ export function HierarchyDiagram({
                     governanceState && governanceState !== "active"
                       ? governanceState
                       : node.logicalState;
+                  const describedByIds = [
+                    stateId,
+                    assignedMission ? missionId : null,
+                    policyId,
+                    node.blockedReason ? blockedId : null,
+                  ]
+                    .filter((item): item is string => item !== null)
+                    .join(" ");
                   return (
                     <article className="hierarchy-agent-card" key={node.id}>
                       <button
                         type="button"
                         className="hierarchy-node"
                         aria-label={`Inspecter ${name} — ${level}`}
-                        aria-describedby={policyId}
-                        aria-pressed={highlighted}
+                        aria-describedby={describedByIds}
+                        aria-pressed={isDirectlySelected}
+                        data-highlighted={highlighted ? "true" : "false"}
                         data-agent-id={node.id}
                         data-agent-level={level}
                         data-state={state}
@@ -251,7 +268,7 @@ export function HierarchyDiagram({
                               }
                             />
                           </span>
-                          <span className="hierarchy-node-state">
+                          <span className="hierarchy-node-state" id={stateId}>
                             <span aria-hidden="true" />
                             {state === "suspended"
                               ? "Suspendu"
@@ -262,7 +279,9 @@ export function HierarchyDiagram({
                         </span>
                         <strong>{name}</strong>
                         {assignedMission ? (
-                          <span className="hierarchy-node-detail">{assignedMission.title}</span>
+                          <span className="hierarchy-node-detail" id={missionId}>
+                            {assignedMission.title}
+                          </span>
                         ) : null}
                         {!roleVersionId && node.role && node.role !== "non renseigné" ? (
                           <span className="hierarchy-node-detail">{node.role}</span>
@@ -294,7 +313,9 @@ export function HierarchyDiagram({
                           </span>
                         ) : null}
                         {node.blockedReason ? (
-                          <span className="hierarchy-node-detail">{node.blockedReason}</span>
+                          <span className="hierarchy-node-detail" id={blockedId}>
+                            {node.blockedReason}
+                          </span>
                         ) : null}
                       </button>
                       {parent ? (

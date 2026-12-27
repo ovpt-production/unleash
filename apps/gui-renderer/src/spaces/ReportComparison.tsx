@@ -22,6 +22,8 @@ import {
   decodeRecordList,
   readOptionalString,
   readString,
+  readUrlSearchParam,
+  useUrlSearchParamSync,
 } from "./shared";
 
 const comparisonLabels = new Map([
@@ -140,11 +142,32 @@ export function ReportComparison({
   leftSnapshot: ReportSnapshot | null;
   attempt: number;
 }) {
-  const [selection, setSelection] = useState({ rightId: "", cursor: null as string | null });
-  const { rightId, cursor } = selection;
+  const [selection, setSelection] = useState<{
+    rightId: string;
+    cursor: string | null;
+    cursorHistory: readonly (string | null)[];
+  }>(() => {
+    const initialRightId = readUrlSearchParam("compareReport") ?? "";
+    const initialCursor = initialRightId ? readUrlSearchParam("compareCursor") : null;
+    return { rightId: initialRightId, cursor: initialCursor, cursorHistory: [] };
+  });
+  const { rightId, cursor, cursorHistory } = selection;
+  const [detailsOpen, setDetailsOpen] = useState(() => {
+    const initialRightId = readUrlSearchParam("compareReport");
+    return Boolean(
+      initialRightId &&
+      initialRightId !== reportId &&
+      reports.some((report) => report.reportId === initialRightId),
+    );
+  });
   const [retry, setRetry] = useState(0);
+  const [snapshotRetry, setSnapshotRetry] = useState(0);
   const candidates = reports.filter((report) => report.reportId !== reportId);
   const rightSelected = candidates.some((report) => report.reportId === rightId);
+  useUrlSearchParamSync({
+    compareReport: rightSelected ? rightId : null,
+    compareCursor: rightSelected ? cursor : null,
+  });
   const request = useMemo<GuiQueryInput | null>(
     () =>
       rightSelected
@@ -175,7 +198,7 @@ export function ReportComparison({
     "GetReportSnapshot",
     comparisonSnapshotReq,
     decodeReportSnapshot,
-    attempt + retry,
+    attempt + retry + snapshotRetry,
   );
   const rightSnapshot =
     comparisonSnapshot.state === "ready" && comparisonSnapshot.data.id === rightId
@@ -184,173 +207,215 @@ export function ReportComparison({
   const left = leftSnapshot?.id === reportId ? leftSnapshot : null;
 
   return (
-    <CatalogDetails title="Comparer avec un autre rapport">
-      <SmartField
-        label="Rapport de comparaison"
-        options={candidates.map((report) => ({
-          value: report.reportId,
-          label: reportChoiceLabel(report, projectName),
-          description: reportDate(report.capturedAt),
-          keywords: [report.reportId],
-        }))}
-        value={rightSelected ? rightId : ""}
-        onValueChange={(id) => {
-          setSelection({ rightId: id, cursor: null });
-        }}
-      />
-      {request ? (
-        <QueryStateView
-          reading={comparison}
-          emptyCheck={() => false}
-          emptyLabel=""
-          loadingLabel="Comparaison en cours…"
-          errorLabel="Impossible de comparer ces deux rapports."
-          onRetry={() => {
-            setRetry((number) => number + 1);
+    <details
+      className="catalog-details"
+      open={detailsOpen}
+      onToggle={(event) => {
+        setDetailsOpen(event.currentTarget.open);
+      }}
+    >
+      <summary>Comparer avec un autre rapport</summary>
+      <div className="catalog-details-body">
+        <SmartField
+          label="Rapport de comparaison"
+          options={candidates.map((report) => ({
+            value: report.reportId,
+            label: reportChoiceLabel(report, projectName),
+            description: reportDate(report.capturedAt),
+            keywords: [report.reportId],
+          }))}
+          value={rightSelected ? rightId : ""}
+          onValueChange={(id) => {
+            setSelection({ rightId: id, cursor: null, cursorHistory: [] });
           }}
-        >
-          {(page) => (
-            <section className="catalog-stack" aria-label="Résultats de la comparaison">
-              <p
-                className="report-comparison-summary"
-                aria-label="Bilan de cette page de comparaison"
-              >
-                {comparisonSummary(page.entries)}
-              </p>
-              <p className="space-subtitle">
-                Évolution du rapport ouvert vers le rapport de comparaison, même si ce dernier est
-                plus ancien.
-              </p>
-              <p className="space-subtitle" aria-label="Instantanés comparés">
-                {reportReference(reportId)} (
-                {reportDate(left?.capturedAt ?? null) ?? "date non renseignée"}){" → "}
-                {reportReference(rightId)} (
-                {reportDate(rightSnapshot?.capturedAt ?? null) ?? "date non renseignée"})
-              </p>
-              {page.missing.length > 0 ? (
-                <p role="status">
-                  {page.missing.length === 1
-                    ? "Une source indisponible pour la comparaison."
-                    : `${String(page.missing.length)} sources indisponibles pour la comparaison.`}
+        />
+        {request ? (
+          <QueryStateView
+            reading={comparison}
+            emptyCheck={() => false}
+            emptyLabel=""
+            loadingLabel="Comparaison en cours…"
+            errorLabel="Impossible de comparer ces deux rapports."
+            onRetry={() => {
+              setRetry((number) => number + 1);
+            }}
+          >
+            {(page) => (
+              <section className="catalog-stack" aria-label="Résultats de la comparaison">
+                <p
+                  className="report-comparison-summary"
+                  aria-label="Bilan de cette page de comparaison"
+                >
+                  {comparisonSummary(page.entries)}
                 </p>
-              ) : null}
-              {page.truncated ? <p role="status">Comparaison partielle.</p> : null}
-              {!rightSnapshot ? (
-                <p role="status">
-                  {comparisonSnapshot.state === "loading"
-                    ? "Lecture des mesures du second rapport…"
-                    : "Mesures du second rapport indisponibles."}
+                <p className="space-subtitle">
+                  Évolution du rapport ouvert vers le rapport de comparaison, même si ce dernier est
+                  plus ancien.
                 </p>
-              ) : null}
-              {page.entries.length > 0 ? (
-                <ul className="catalog-list">
-                  {page.entries.map((entry, index) => {
-                    const measures =
-                      left &&
-                      rightSnapshot &&
-                      ["modified", "added", "removed"].includes(entry.status)
-                        ? changedMeasures(entry.key, left, rightSnapshot)
-                        : [];
-                    return (
-                      <li key={`${entry.key}-${String(index)}`}>
-                        <div className="catalog-row">
-                          <div className="catalog-row-name">
-                            <strong>{entry.label}</strong>
-                            {entry.statusLabel ? null : (
-                              <span className="catalog-caption">{entry.summary}</span>
-                            )}
-                          </div>
-                          {entry.statusLabel ? (
-                            <CatalogStatus
-                              label={entry.statusLabel}
-                              tone={entry.status === "unchanged" ? "neutral" : "attention"}
-                            />
-                          ) : null}
-                        </div>
-                        {measures.length > 0 ? (
-                          <dl className="report-deltas">
-                            {measures.map((measure) => (
-                              <div key={measure.label}>
-                                <dt>{measure.label}</dt>
-                                <dd>
-                                  <span>
-                                    {measure.before ?? "Non renseigné"} →{" "}
-                                    {measure.after ?? "Non renseigné"}
-                                  </span>
-                                  {measure.delta !== null ? (
-                                    <span
-                                      className="report-delta"
-                                      data-direction={measure.delta > 0 ? "increase" : "decrease"}
-                                      data-tone={deltaTone(measure.key, measure.delta)}
-                                      aria-label={`Évolution de ${measure.label}`}
-                                    >
-                                      {measure.delta > 0 ? "+" : "−"}
-                                      {Math.abs(measure.delta)}
-                                    </span>
-                                  ) : null}
-                                </dd>
-                              </div>
-                            ))}
-                          </dl>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p>Aucun écart observé dans cette page.</p>
-              )}
-              {page.nextCursor || cursor ? (
-                <div className="space-actions">
-                  {cursor ? (
-                    <Button
-                      className="control-button"
-                      onPress={() => {
-                        setSelection({ rightId, cursor: null });
-                      }}
+                <p className="space-subtitle" aria-label="Instantanés comparés">
+                  {reportReference(reportId)} (
+                  {reportDate(left?.capturedAt ?? null) ?? "date non renseignée"}){" → "}
+                  {reportReference(rightId)} (
+                  {reportDate(rightSnapshot?.capturedAt ?? null) ?? "date non renseignée"})
+                </p>
+                {page.missing.length > 0 ? (
+                  <p role="status">
+                    {page.missing.length === 1
+                      ? "Une source indisponible pour la comparaison."
+                      : `${String(page.missing.length)} sources indisponibles pour la comparaison.`}
+                  </p>
+                ) : null}
+                {page.truncated ? <p role="status">Comparaison partielle.</p> : null}
+                {!rightSnapshot ? (
+                  comparisonSnapshot.state === "error" ? (
+                    <div
+                      role="alert"
+                      className="space-error-box"
+                      data-testid="comparison-snapshot-error"
                     >
-                      Première page
-                    </Button>
-                  ) : null}
-                  {page.nextCursor ? (
-                    <Button
-                      className="control-button"
-                      onPress={() => {
-                        setSelection({ rightId, cursor: page.nextCursor });
-                      }}
-                    >
-                      Page suivante
-                    </Button>
-                  ) : null}
-                </div>
-              ) : null}
-              {page.missing.length > 0 ||
-              page.entries.some((entry) => entry.before || entry.after) ? (
-                <CatalogDetails title="Détails techniques de la comparaison">
-                  {page.entries.map((entry, index) => (
-                    <div className="catalog-stack" key={`${entry.key}-${String(index)}`}>
-                      <strong>{entry.label}</strong>
-                      <CatalogMeta
-                        rows={[
-                          ["Rapport ouvert", entry.before],
-                          ["Second rapport", entry.after],
-                        ]}
-                      />
+                      <span>Mesures du second rapport indisponibles.</span>
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setSnapshotRetry((number) => number + 1);
+                        }}
+                      >
+                        Réessayer les mesures du second rapport
+                      </Button>
                     </div>
-                  ))}
-                  {page.missing.length > 0 ? (
-                    <ul>
-                      {page.missing.map((source, index) => (
-                        <li key={index}>{source}</li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </CatalogDetails>
-              ) : null}
-            </section>
-          )}
-        </QueryStateView>
-      ) : null}
-    </CatalogDetails>
+                  ) : (
+                    <p role="status">Lecture des mesures du second rapport…</p>
+                  )
+                ) : null}
+                {page.entries.length > 0 ? (
+                  <ul className="catalog-list">
+                    {page.entries.map((entry, index) => {
+                      const measures =
+                        left &&
+                        rightSnapshot &&
+                        ["modified", "added", "removed"].includes(entry.status)
+                          ? changedMeasures(entry.key, left, rightSnapshot)
+                          : [];
+                      return (
+                        <li key={`${entry.key}-${String(index)}`}>
+                          <div className="catalog-row">
+                            <div className="catalog-row-name">
+                              <strong>{entry.label}</strong>
+                              {entry.statusLabel ? null : (
+                                <span className="catalog-caption">{entry.summary}</span>
+                              )}
+                            </div>
+                            {entry.statusLabel ? (
+                              <CatalogStatus
+                                label={entry.statusLabel}
+                                tone={entry.status === "unchanged" ? "neutral" : "attention"}
+                              />
+                            ) : null}
+                          </div>
+                          {measures.length > 0 ? (
+                            <dl className="report-deltas">
+                              {measures.map((measure) => (
+                                <div key={measure.label}>
+                                  <dt>{measure.label}</dt>
+                                  <dd>
+                                    <span>
+                                      {measure.before ?? "Non renseigné"} →{" "}
+                                      {measure.after ?? "Non renseigné"}
+                                    </span>
+                                    {measure.delta !== null ? (
+                                      <span
+                                        className="report-delta"
+                                        data-direction={measure.delta > 0 ? "increase" : "decrease"}
+                                        data-tone={deltaTone(measure.key, measure.delta)}
+                                        aria-label={`Évolution de ${measure.label}`}
+                                      >
+                                        {measure.delta > 0 ? "+" : "−"}
+                                        {Math.abs(measure.delta)}
+                                      </span>
+                                    ) : null}
+                                  </dd>
+                                </div>
+                              ))}
+                            </dl>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p>Aucun écart observé dans cette page.</p>
+                )}
+                {page.nextCursor || cursor || cursorHistory.length > 0 ? (
+                  <div className="space-actions">
+                    {cursor ? (
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setSelection({ rightId, cursor: null, cursorHistory: [] });
+                        }}
+                      >
+                        Première page
+                      </Button>
+                    ) : null}
+                    {cursorHistory.length > 0 ? (
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          const previousCursor = cursorHistory.at(-1) ?? null;
+                          setSelection({
+                            rightId,
+                            cursor: previousCursor,
+                            cursorHistory: cursorHistory.slice(0, -1),
+                          });
+                        }}
+                      >
+                        Page précédente
+                      </Button>
+                    ) : null}
+                    {page.nextCursor ? (
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setSelection({
+                            rightId,
+                            cursor: page.nextCursor,
+                            cursorHistory: [...cursorHistory, cursor],
+                          });
+                        }}
+                      >
+                        Page suivante
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {page.missing.length > 0 ||
+                page.entries.some((entry) => entry.before || entry.after) ? (
+                  <CatalogDetails title="Détails techniques de la comparaison">
+                    {page.entries.map((entry, index) => (
+                      <div className="catalog-stack" key={`${entry.key}-${String(index)}`}>
+                        <strong>{entry.label}</strong>
+                        <CatalogMeta
+                          rows={[
+                            ["Rapport ouvert", entry.before],
+                            ["Second rapport", entry.after],
+                          ]}
+                        />
+                      </div>
+                    ))}
+                    {page.missing.length > 0 ? (
+                      <ul>
+                        {page.missing.map((source, index) => (
+                          <li key={index}>{source}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </CatalogDetails>
+                ) : null}
+              </section>
+            )}
+          </QueryStateView>
+        ) : null}
+      </div>
+    </details>
   );
 }

@@ -703,7 +703,8 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     expect(screen.getByTestId("guided-draft-status-strip")).toHaveTextContent(NORMALIZED_DIGEST);
 
     // La préparation Q-20 ne suffit pas à autoriser une évaluation.
-    const dryRunBtn = screen.getByRole("button", { name: "Lancer l'évaluation dry-run" });
+    // AUI-1150 : retrait de « dry-run » au profit de « Lancer la simulation sans effet »
+    const dryRunBtn = screen.getByRole("button", { name: "Lancer la simulation sans effet" });
     expect(dryRunBtn).toBeDisabled();
     expect(transport.commands("EvaluateAutomationDraft")).toHaveLength(0);
 
@@ -734,10 +735,10 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
       },
     });
 
-    // Passage en cible live : libellé honnête, alerte explicite, confirmation décochée bloquante
+    // Passage en cible live : libellé honnête, alerte explicite, confirmation décochée bloquante (AUI-1150)
     await user.selectOptions(screen.getByLabelText(/Cible d'évaluation/i), "live");
     const liveEvalBtn = screen.getByRole("button", {
-      name: "Lancer l'évaluation sur cible réelle (effets explicites)",
+      name: "Lancer l’évaluation sur cible réelle (effets explicites)",
     });
     expect(liveEvalBtn).toBeDisabled();
     expect(dataTools.getByRole("alert")).toHaveTextContent(/véritables effets externes/i);
@@ -778,8 +779,15 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     const transport = new FixtureTransport({
       queries: {
         ListProjects: okQuery([{ project_id: PROJECT_ID, name: "Atlas", revision: 1 }]),
+        // AUI-0907 : Pause mission exige une mission à l'état active
         ListMissions: okQuery([
-          { mission_id: AGGREGATE_ID, project_id: PROJECT_ID, title: "M5", revision: 4 },
+          {
+            mission_id: AGGREGATE_ID,
+            project_id: PROJECT_ID,
+            title: "M5",
+            state: "active",
+            revision: 4,
+          },
         ]),
         ListAgents: okQuery(agents),
         ListInvocations: okQuery([
@@ -841,7 +849,9 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     });
 
     await user.click(screen.getByText("Exécutions et commandes d’agent"));
-    await user.click(await screen.findByRole("button", { name: /Pause mission/i }));
+    // AUI-0908 : cibler la section Commandes de mission (distincte du tiroir ParityOperationDrawer)
+    const missionCommands = within(screen.getByRole("region", { name: "Commandes de mission" }));
+    await user.click(await missionCommands.findByRole("button", { name: /Pause mission/i }));
     expect(transport.commands("PauseMission")[0]?.request.aggregate_id).toBe(AGGREGATE_ID);
 
     const interrupt = screen.getByRole("button", { name: /Interrompre invocation/i });
@@ -1085,11 +1095,13 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
             },
           ],
         }),
-        GetCommandReceipt: okQuery({
-          lineage_status: "current",
-          authority_generation: AUTHORITY_GENERATION,
-          receipt: { state: "accepted", command_id: "cmd-unknown" },
-        }),
+        // AUI-0932 : readCurrentCommandReceipt exige un reçu complet correspondant à la commande inconnue pour lever le verrou
+        GetCommandReceipt: ({ payload }) =>
+          okQuery({
+            lineage_status: "current",
+            authority_generation: AUTHORITY_GENERATION,
+            receipt: okReceipt(String(payload.command_id), TERMINAL_ID, "accepted", 4),
+          }),
       },
       commands: {
         AcquireTerminal: ({ command_id, aggregate_id }) =>
@@ -1146,11 +1158,11 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
       },
     });
 
-    // Inspection manuelle du reçu via GetCommandReceipt
+    // Inspection manuelle du reçu via GetCommandReceipt (AUI-0932 : reçu réconcilié en Action acceptée)
     await user.click(screen.getByRole("button", { name: /^Inspecter le reçu$/i }));
     expect(transport.queries("GetCommandReceipt")).toHaveLength(1);
     expect(await screen.findByTestId("terminals-command-feedback")).toHaveTextContent(
-      /Lineage status|current_lineage/i,
+      /Action acceptée|SendTerminalInput · accepted/i,
     );
 
     // Réconciliation manuelle exacte
@@ -1415,6 +1427,11 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     );
     expect(await screen.findByText(/Rapport M5/)).toBeInTheDocument();
     await user.click(screen.getByText("Réparation d’automatisation", { selector: "summary" }));
+    // AUI-0927 : sélection explicite de l'automatisation publiée avant réparation
+    await user.click(
+      await screen.findByRole("button", { name: /Afficher les choix Automatisation à réparer/i }),
+    );
+    await user.click(await screen.findByRole("option", { name: /v1/i }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Demander une réparation" })).toBeEnabled();
     });

@@ -393,7 +393,8 @@ describe("CVE-Shield Web coverage — AiLogicAssistModal & Button", () => {
       />,
     );
     expect(screen.getByText(/La vérification du fournisseur a échoué/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /Configurer un modèle IA/i }));
+    // AUI-0738 : le bouton n'apparaît qu'après résolution de ListProviderProfiles
+    await user.click(await screen.findByRole("button", { name: /Configurer un modèle IA/i }));
     expect(onConfigureModel).toHaveBeenCalledTimes(1);
 
     rerender(

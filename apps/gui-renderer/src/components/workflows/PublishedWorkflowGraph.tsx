@@ -33,6 +33,7 @@ type RuntimeProps = {
   runSnapshot?: Record<string, unknown>;
   actionsForNode?: ((node: WorkflowGraphNode) => ReactNode) | undefined;
   onPlannedStepCount?: ((count: number) => void) | undefined;
+  onObservationCoverage?: ((truncated: boolean) => void) | undefined;
 };
 
 function countPlannedSteps(graph: NonNullable<ReturnType<typeof buildWorkflowGraph>>): number {
@@ -134,10 +135,69 @@ function WorkflowExportGraph({
   const { remoteSession } = useRuntimeContext();
   const readOnlySession = remoteSession?.read_only === true;
   const command = useSpaceCommand(transport);
-  const reference = readWorkflowExportRef(command.state);
+  const [verifiedRef, setVerifiedRef] = useState<{ commandId: string; reference: string } | null>(
+    null,
+  );
+  const [receiptCheck, setReceiptCheck] = useState<{
+    commandId: string;
+    status: "checking" | "still_incomplete" | "error";
+    message?: string;
+  } | null>(null);
+  const rawReference = readWorkflowExportRef(command.state);
+  const activeCommandId =
+    command.state.kind === "receipt" ? command.state.command.command_id : null;
+  const reference =
+    rawReference ??
+    (verifiedRef !== null && verifiedRef.commandId === activeCommandId
+      ? verifiedRef.reference
+      : null);
   const [read, setRead] = useState<ExportRead | null>(null);
   const [attempt, setAttempt] = useState(0);
   const current = read && read.reference === reference && read.attempt === attempt ? read : null;
+  const currentReceiptCheck =
+    receiptCheck !== null && receiptCheck.commandId === activeCommandId ? receiptCheck : null;
+  const incompleteCompletedReceipt =
+    !reference && command.state.kind === "receipt" && command.state.receipt.state === "completed";
+
+  async function verifyIncompleteReceipt() {
+    if (command.state.kind !== "receipt") return;
+    const cmdId = command.state.command.command_id;
+    setReceiptCheck({ commandId: cmdId, status: "checking" });
+    try {
+      const response = await transport.executeQuery("GetCommandReceipt", {
+        project_id: projectId,
+        payload: { command_id: cmdId },
+      });
+      const result = asOptionalRecord(response.result);
+      const inspected = asOptionalRecord(result?.receipt) ?? result;
+      const recovered =
+        inspected !== null
+          ? readWorkflowExportRef({
+              kind: "receipt",
+              operation: command.state.operation,
+              command: command.state.command,
+              receipt: inspected as typeof command.state.receipt,
+            })
+          : null;
+      if (recovered) {
+        setVerifiedRef({ commandId: cmdId, reference: recovered });
+        setReceiptCheck(null);
+        return;
+      }
+      setReceiptCheck({
+        commandId: cmdId,
+        status: "still_incomplete",
+        message:
+          "Le reçu vérifié ne contient toujours aucune référence d’export exploitable. Vous pouvez demander un nouvel export.",
+      });
+    } catch (error) {
+      setReceiptCheck({
+        commandId: cmdId,
+        status: "error",
+        message: `Vérification du reçu impossible (${extractErrorDetails(error).message}).`,
+      });
+    }
+  }
 
   useEffect(() => {
     if (!reference) return;
@@ -250,10 +310,44 @@ function WorkflowExportGraph({
           }}
         />
       )}
-      {!reference &&
-      command.state.kind === "receipt" &&
-      command.state.receipt.state === "completed" ? (
-        <p role="alert">Le reçu de l’export est incomplet. Les étapes restent indisponibles.</p>
+      {incompleteCompletedReceipt ? (
+        <div className="space-stack">
+          <p role="alert">
+            {currentReceiptCheck?.message ??
+              "Le reçu de l’export est incomplet. Vérifiez le reçu existant avant de demander un nouvel export."}
+          </p>
+          <div className="space-actions">
+            <Button
+              className="control-button"
+              isPending={currentReceiptCheck?.status === "checking"}
+              onPress={() => {
+                void verifyIncompleteReceipt();
+              }}
+            >
+              Vérifier le reçu existant
+            </Button>
+            {currentReceiptCheck?.status === "still_incomplete" ? (
+              <Button
+                className="control-button"
+                isDisabled={readOnlySession}
+                onPress={() => {
+                  setReceiptCheck(null);
+                  setVerifiedRef(null);
+                  void command.submit("ExportBundle", {
+                    projectId,
+                    payload: {
+                      target_ref: { kind: "workflow_version", id: versionId, digest },
+                      format: "json",
+                      include_dependencies: false,
+                    },
+                  });
+                }}
+              >
+                Demander un nouvel export
+              </Button>
+            ) : null}
+          </div>
+        </div>
       ) : null}
     </div>
   );
@@ -268,6 +362,7 @@ export function PublishedWorkflowGraph({
   runSnapshot,
   actionsForNode,
   onPlannedStepCount,
+  onObservationCoverage,
 }: RuntimeProps & {
   transport: TransportAdapter;
   projectId: string;
@@ -276,6 +371,11 @@ export function PublishedWorkflowGraph({
   title?: string;
 }) {
   const [retryAttempt, setRetryAttempt] = useState(0);
+  const stepsCoverageTruncated =
+    asOptionalRecord(runSnapshot?.steps_coverage)?.status === "truncated";
+  useEffect(() => {
+    onObservationCoverage?.(stepsCoverageTruncated);
+  }, [onObservationCoverage, stepsCoverageTruncated]);
   const versionRequest = useMemo<GuiQueryInput>(
     () => ({
       project_id: projectId,
@@ -388,6 +488,43 @@ export function PublishedWorkflowGraph({
       </>
     );
   }
+  const readError =
+    versionRead.state === "error"
+      ? versionRead
+      : reportId !== null && reportRead.state === "error"
+        ? reportRead
+        : draftRequest !== null && draftRead.state === "error"
+          ? draftRead
+          : null;
+  const isMissingSourceError =
+    readError !== null &&
+    readError !== versionRead &&
+    (readError.code === "NotFoundOrHidden" || readError.code === "ScopeDenied");
+  if (readError && !isMissingSourceError) {
+    return (
+      <>
+        <ObservedGraph
+          title={title}
+          {...(runSnapshot ? { runSnapshot } : {})}
+          actionsForNode={actionsForNode}
+        />
+        <div className="space-error-box space-actions" role={runSnapshot ? "status" : "alert"}>
+          <span>
+            Incident temporaire lors de la lecture de la définition ({readError.message}). Relancez
+            la lecture avant de demander un export.
+          </span>
+          <Button
+            className="control-button"
+            onPress={() => {
+              setRetryAttempt((n) => n + 1);
+            }}
+          >
+            Réessayer
+          </Button>
+        </div>
+      </>
+    );
+  }
   if (exactDigest && VERSION_DIGEST.test(exactDigest) && version) {
     return (
       <WorkflowExportGraph
@@ -402,40 +539,6 @@ export function PublishedWorkflowGraph({
         actionsForNode={actionsForNode}
         onPlannedStepCount={onPlannedStepCount}
       />
-    );
-  }
-  const readError =
-    versionRead.state === "error"
-      ? versionRead
-      : reportId !== null && reportRead.state === "error"
-        ? reportRead
-        : draftRequest !== null && draftRead.state === "error"
-          ? draftRead
-          : null;
-  if (readError) {
-    return (
-      <>
-        <ObservedGraph
-          title={title}
-          {...(runSnapshot ? { runSnapshot } : {})}
-          actionsForNode={actionsForNode}
-        />
-        <div className="space-error-box space-actions" role={runSnapshot ? "status" : "alert"}>
-          <span>
-            La source de la révision validée est indisponible pour cette version (
-            {readError.message}
-            ).
-          </span>
-          <Button
-            className="control-button"
-            onPress={() => {
-              setRetryAttempt((n) => n + 1);
-            }}
-          >
-            Réessayer
-          </Button>
-        </div>
-      </>
     );
   }
   return (

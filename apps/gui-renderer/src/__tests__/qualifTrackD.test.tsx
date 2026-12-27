@@ -412,8 +412,9 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
       opaque_secret_ref: expect.stringMatching(/^os-secret:/) as unknown,
       target_id: secondBegin?.aggregate_id,
     });
+    // AUI-1101 : le statut nomme désormais explicitement la cible enregistrée dans le coffre
     expect(screen.getByTestId("native-secret-status")).toHaveTextContent(
-      "Référence enregistrée dans le coffre.",
+      /Référence enregistrée dans le coffre/i,
     );
   });
 
@@ -901,6 +902,12 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
       expect(publishBtn).toBeDisabled();
     });
 
+    // AUI-1174 : sélectionner explicitement l'exécution à contrôler avant PauseRun (aucune présélection silencieuse)
+    await user.click(
+      screen.getByRole("button", { name: /Afficher les choix Exécution à contrôler/i }),
+    );
+    await user.click(await screen.findByRole("option", { name: /En cours/i }));
+
     // PauseRun retente automatiquement après RevisionConflict
     await user.click(screen.getByRole("button", { name: "Mettre en pause" }));
     await waitFor(() => {
@@ -1013,10 +1020,11 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
     fireEvent.change(cellInput, { target: { value: "5" } });
     expect(importBtn).toBeEnabled();
 
-    const maxRowsInput = screen.getByLabelText(/Limite de lignes CSV \(max_rows\)/i);
+    // AUI-1153 : libellé humain « Nombre maximal de lignes » sans identifiant technique max_rows
+    const maxRowsInput = screen.getByLabelText("Nombre maximal de lignes");
     fireEvent.change(maxRowsInput, { target: { value: "0" } });
     expect(await screen.findByTestId("csv-validation-issues")).toHaveTextContent(
-      /max_rows doit être un entier >= 1/i,
+      /max_rows doit être un entier >= 1|entier supérieur ou égal à 1/i,
     );
     expect(importBtn).toBeDisabled();
 
@@ -1034,7 +1042,8 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
     expect(await screen.findByTestId("csv-revision-summary")).toHaveTextContent(DATA_REV_ID);
 
     // Le brouillon d’automatisation et la révision CSV sont relus avant l’évaluation.
-    const dryRunBtn = screen.getByRole("button", { name: /Lancer l'évaluation dry-run/i });
+    // AUI-1150 : retrait de « dry-run » au profit de « Lancer la simulation sans effet »
+    const dryRunBtn = screen.getByRole("button", { name: /Lancer la simulation sans effet/i });
     expect(dryRunBtn).toBeDisabled();
     await user.click(screen.getByText("Brouillon, publication et références avancées"));
     await user.type(
@@ -1054,9 +1063,10 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
       payload: { data_revision_id: DATA_REV_ID, target: "fixture", dry_run: true },
     });
     const evalBox = await screen.findByTestId("automation-evaluation-summary");
-    expect(evalBox).toHaveTextContent(/Évaluation à blanc/i);
+    // AUI-1150 : retrait de « Évaluation à blanc » au profit de « Simulation sans effet »
+    expect(evalBox).toHaveTextContent(/Simulation sans effet/i);
     expect(evalBox).toHaveTextContent(EVAL_ID);
-    expect(evalBox).toHaveTextContent(/appels modèle=0/i);
+    expect(evalBox).toHaveTextContent(/Appels modèle : 0/i);
 
     // Cible réelle live -> jamais « Évaluation à blanc »
     evalTargetCat = "live";
@@ -1064,7 +1074,9 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
     await user.click(
       screen.getByRole("checkbox", { name: /Confirmer l'évaluation sur cible réelle/i }),
     );
-    await user.click(screen.getByRole("button", { name: /Lancer l'évaluation sur cible réelle/i }));
+    await user.click(
+      screen.getByRole("button", { name: /Lancer l['’]évaluation sur cible réelle/i }),
+    );
     await waitFor(() => {
       expect(screen.getByTestId("automation-evaluation-summary")).toHaveTextContent(
         /Évaluation sur cible réelle/i,
@@ -1077,6 +1089,8 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
 
   it("A04-108 / A04-011 / A04-110 : affiche la décision concurrente sur approbation et applique l'échelle 200% + mode raccourcis", async () => {
     const user = userEvent.setup();
+    // AUI-0960 : sur RevisionConflict, GuardSettings relit InspectRecovery pour vérifier l'état réel de la demande
+    let concurrentApprovalState: "approval_required" | "approved" = "approval_required";
     const transport = new FixtureTransport({
       queries: {
         ListProjects: okQuery([]),
@@ -1091,28 +1105,32 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
           transport: "none",
           revision: 1,
         }),
-        InspectRecovery: okQuery({
-          items: [
-            {
-              action_id: ACTION_ID,
-              project_id: PROJECT_ID,
-              scope_key: "connector:write",
-              state: "approval_required",
-              classification: "external_write",
-              reconcile_strategy: "observe_then_decide",
-              approval_scope: "slack:post",
-              payload_hash: DIGEST_A,
-              reason: "Message externe",
-              revision: 1,
-            },
-          ],
-        }),
+        InspectRecovery: () =>
+          okQuery({
+            items: [
+              {
+                action_id: ACTION_ID,
+                project_id: PROJECT_ID,
+                scope_key: "connector:write",
+                state: concurrentApprovalState,
+                classification: "external_write",
+                reconcile_strategy: "observe_then_decide",
+                approval_scope: "slack:post",
+                payload_hash: DIGEST_A,
+                reason: "Message externe",
+                revision: concurrentApprovalState === "approved" ? 2 : 1,
+                ...(concurrentApprovalState === "approved" ? { disposition: "approved" } : {}),
+              },
+            ],
+          }),
       },
       commands: {
-        ResolveActionApproval: () =>
-          Promise.reject(
+        ResolveActionApproval: () => {
+          concurrentApprovalState = "approved";
+          return Promise.reject(
             Object.assign(new Error("RevisionConflict"), { code: "RevisionConflict" }),
-          ),
+          );
+        },
       },
     });
 

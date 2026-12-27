@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useId, useRef, useState } from "react";
 import { MergeView } from "@codemirror/merge";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { sanitizeHttpUrl } from "../ipc/tauriBridge";
 import type {
@@ -79,7 +79,18 @@ function renderBlockNodes(blocks: readonly MarkdownBlockNode[], keyPrefix: strin
         const content = renderInlineNodes(block.children, key);
         if (block.level === 1) return <h3 key={key}>{content}</h3>;
         if (block.level === 2) return <h4 key={key}>{content}</h4>;
-        return <h5 key={key}>{content}</h5>;
+        if (block.level === 3) return <h5 key={key}>{content}</h5>;
+        if (block.level === 4) return <h6 key={key}>{content}</h6>;
+        return (
+          <div
+            key={key}
+            role="heading"
+            aria-level={Math.max(7, block.level + 2)}
+            className="markdown-heading-deep"
+          >
+            {content}
+          </div>
+        );
       }
       case "paragraph":
         return <p key={key}>{renderInlineNodes(block.children, key)}</p>;
@@ -142,6 +153,27 @@ function renderBlockNodes(blocks: readonly MarkdownBlockNode[], keyPrefix: strin
   });
 }
 
+function buildOvptEditorTheme(isDark: boolean) {
+  return EditorView.theme(
+    {
+      "&": {
+        backgroundColor: "var(--ovpt-surface, transparent)",
+        color: "var(--ovpt-text-primary, inherit)",
+        borderColor: "var(--ovpt-border, currentColor)",
+      },
+      ".cm-gutters": {
+        backgroundColor: "var(--ovpt-surface-elevated, var(--ovpt-canvas, transparent))",
+        color: "var(--ovpt-text-muted, inherit)",
+        borderRightColor: "var(--ovpt-border, currentColor)",
+      },
+      ".cm-activeLine": {
+        backgroundColor: "var(--ovpt-surface-elevated, transparent)",
+      },
+    },
+    { dark: isDark },
+  );
+}
+
 export function DiffAndReportPanel({
   diff,
   reportAst,
@@ -156,18 +188,27 @@ export function DiffAndReportPanel({
   const diffTitleId = useId();
   const reportTitleId = useId();
   const mergeHostRef = useRef<HTMLDivElement | null>(null);
-  const [themeRevision, setThemeRevision] = useState(0);
+  const mergeViewRef = useRef<MergeView | null>(null);
+  const themeCompartmentRef = useRef<Compartment>(new Compartment());
+  const [isDarkTheme, setIsDarkTheme] = useState<boolean>(
+    () => typeof document !== "undefined" && document.documentElement.dataset.theme === "dark",
+  );
+  const isDarkThemeRef = useRef(isDarkTheme);
+  isDarkThemeRef.current = isDarkTheme;
 
   useEffect(() => {
     if (typeof document === "undefined" || typeof MutationObserver === "undefined") {
       return;
     }
-    const observer = new MutationObserver(() => {
-      setThemeRevision((rev) => rev + 1);
-    });
+    const syncDark = () => {
+      const next = document.documentElement.dataset.theme === "dark";
+      setIsDarkTheme((prev) => (prev === next ? prev : next));
+    };
+    syncDark();
+    const observer = new MutationObserver(syncDark);
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme", "class"],
+      attributeFilter: ["data-theme"],
     });
     return () => {
       observer.disconnect();
@@ -180,25 +221,8 @@ export function DiffAndReportPanel({
       return;
     }
 
-    const isDark = container.ownerDocument.documentElement.dataset.theme === "dark";
-    const ovptEditorTheme = EditorView.theme(
-      {
-        "&": {
-          backgroundColor: "var(--ovpt-surface, transparent)",
-          color: "var(--ovpt-text-primary, inherit)",
-          borderColor: "var(--ovpt-border, currentColor)",
-        },
-        ".cm-gutters": {
-          backgroundColor: "var(--ovpt-surface-elevated, var(--ovpt-canvas, transparent))",
-          color: "var(--ovpt-text-muted, inherit)",
-          borderRightColor: "var(--ovpt-border, currentColor)",
-        },
-        ".cm-activeLine": {
-          backgroundColor: "var(--ovpt-surface-elevated, transparent)",
-        },
-      },
-      { dark: isDark },
-    );
+    const themeCompartment = themeCompartmentRef.current;
+    const ovptEditorTheme = buildOvptEditorTheme(isDarkThemeRef.current);
 
     const supportsConstructableShadow =
       typeof container.attachShadow === "function" &&
@@ -218,7 +242,7 @@ export function DiffAndReportPanel({
       a: {
         doc: diff.originalText,
         extensions: [
-          ovptEditorTheme,
+          themeCompartment.of(ovptEditorTheme),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
           EditorView.contentAttributes.of({ "aria-label": "Révision de base du diff" }),
@@ -227,7 +251,7 @@ export function DiffAndReportPanel({
       b: {
         doc: diff.modifiedText,
         extensions: [
-          ovptEditorTheme,
+          themeCompartment.of(ovptEditorTheme),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
           EditorView.contentAttributes.of({ "aria-label": "Révision cible du diff" }),
@@ -236,14 +260,27 @@ export function DiffAndReportPanel({
       parent: mountParent,
       ...(hostRoot ? { root: hostRoot } : {}),
     });
+    mergeViewRef.current = view;
 
     return () => {
+      mergeViewRef.current = null;
       view.destroy();
       if (hostRoot) {
         hostRoot.replaceChildren();
       }
     };
-  }, [diff, mode, themeRevision]);
+  }, [diff, mode]);
+
+  useEffect(() => {
+    const view = mergeViewRef.current;
+    if (!view) {
+      return;
+    }
+    const nextTheme = buildOvptEditorTheme(isDarkTheme);
+    const effect = themeCompartmentRef.current.reconfigure(nextTheme);
+    view.a.dispatch({ effects: effect });
+    view.b.dispatch({ effects: effect });
+  }, [isDarkTheme]);
 
   return (
     <div className={mode === "both" ? "split-grid" : undefined}>

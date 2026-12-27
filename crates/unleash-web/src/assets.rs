@@ -99,8 +99,12 @@ impl StaticAssets {
             return Ok(resp);
         }
 
-        // Fallback SPA contrôlé uniquement hors `/api/*` et sans extension de fichier.
-        if !trimmed.starts_with("api/") && trimmed != "api" && !has_file_extension(trimmed) {
+        // Fallback SPA contrôlé uniquement hors `/api/*` et sans extension de fichier
+        // (ou sur une route applicative connue dont l'identifiant contient des points, ex. `/workflows/wf.palier1.debutant`, AUI-3048).
+        if !trimmed.starts_with("api/")
+            && trimmed != "api"
+            && (!has_file_extension(trimmed) || is_known_spa_app_route(trimmed))
+        {
             let mut resp = read_confined_asset(root, Path::new("index.html"), false)?;
             apply_base_path_to_html(&mut resp, base_path);
             return Ok(resp);
@@ -186,6 +190,54 @@ fn validate_raw_asset_uri_path(raw_path: &str) -> Result<(), HttpApiError> {
 fn has_file_extension(rel_path: &str) -> bool {
     let last_segment = rel_path.rsplit('/').next().unwrap_or("");
     matches!(last_segment.rfind('.'), Some(idx) if idx > 0 && idx + 1 < last_segment.len())
+}
+
+fn is_known_spa_app_route(rel_path: &str) -> bool {
+    let first_segment = rel_path.split('/').next().unwrap_or("");
+    let is_app_space = matches!(
+        first_segment,
+        "overview"
+            | "chat"
+            | "agents"
+            | "missions"
+            | "workflows"
+            | "automations"
+            | "skills"
+            | "studio"
+            | "knowledge"
+            | "connectors"
+            | "workspaces"
+            | "reports"
+            | "terminals"
+            | "settings"
+    );
+    if !is_app_space {
+        return false;
+    }
+    let last_segment = rel_path.rsplit('/').next().unwrap_or("");
+    let ext = last_segment
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase());
+    !matches!(
+        ext.as_deref(),
+        Some(
+            "js" | "mjs"
+                | "css"
+                | "map"
+                | "png"
+                | "webp"
+                | "svg"
+                | "ico"
+                | "jpg"
+                | "jpeg"
+                | "gif"
+                | "woff"
+                | "woff2"
+                | "json"
+                | "html"
+                | "htm"
+        )
+    )
 }
 
 fn read_confined_asset(
@@ -381,5 +433,16 @@ mod tests {
         assert!(root_html.contains("src=\"/assets/app.js\""));
         assert!(root_html.contains("href=\"/favicon.svg\""));
         assert!(root_html.contains("src=\"/theme-sync.js\""));
+        // AUI-3048 : un identifiant de workflow contenant des points reste une route SPA,
+        // tandis qu'un asset statique manquant sous ce préfixe reste 404.
+        let dotted_wf = assets
+            .resolve_with_base_path("/workflows/wf.palier1.debutant", Some(base_path))
+            .expect("dotted workflow id spa route");
+        assert_eq!(dotted_wf.content_type, "text/html; charset=utf-8");
+        assert!(
+            assets
+                .resolve_with_base_path("/workflows/missing.js", Some(base_path))
+                .is_err()
+        );
     }
 }

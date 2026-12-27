@@ -3,6 +3,7 @@
 import { Compass } from "lucide-react";
 import type { AgentNode, TimelineEventItem } from "../ipc/types";
 import { formatEnumLabel } from "../spaces/shared";
+import { eventLabel as sharedEventLabel } from "./hierarchyData";
 import { EmptyState } from "./ui/EmptyState";
 import { HumanTime } from "./ui/HumanTime";
 import { TechnicalDetails } from "./ui/TechnicalDetails";
@@ -11,6 +12,41 @@ type InspectorPanelProps = {
   selectedAgent: AgentNode | null;
   selectedEvent: TimelineEventItem | null;
 };
+
+function renderAgentStatus(agent: AgentNode) {
+  if (agent.blockedReason) {
+    return (
+      <span className="badge badge-danger">Blocage : {formatEnumLabel(agent.blockedReason)}</span>
+    );
+  }
+  switch (agent.logicalState) {
+    case "active":
+      return "Opérationnel";
+    case "error":
+      return (
+        <span className="badge badge-danger">En erreur (aucun motif de blocage renseigné)</span>
+      );
+    case "blocked":
+      return <span className="badge badge-danger">Bloqué (aucun motif de blocage renseigné)</span>;
+    case "retired":
+      return <span className="badge">Retiré</span>;
+    default:
+      return formatEnumLabel(agent.logicalState);
+  }
+}
+
+function resolveEventTypeLabel(item: TimelineEventItem): string {
+  const fromJournal = sharedEventLabel(item);
+  if (fromJournal !== "Événement du projet") {
+    return fromJournal;
+  }
+  const raw = item.envelope.event_type;
+  const fromEnum = formatEnumLabel(raw);
+  if (fromEnum !== raw) {
+    return fromEnum;
+  }
+  return "Événement du projet";
+}
 
 export function InspectorPanel({ selectedAgent, selectedEvent }: InspectorPanelProps) {
   return (
@@ -32,16 +68,7 @@ export function InspectorPanel({ selectedAgent, selectedEvent }: InspectorPanelP
             <li>Modèle effectif : {selectedAgent.model}</li>
             <li>État logique : {formatEnumLabel(selectedAgent.logicalState)}</li>
             <li>Invocation : {formatEnumLabel(selectedAgent.invocationState)}</li>
-            <li>
-              Statut :{" "}
-              {selectedAgent.blockedReason ? (
-                <span className="badge badge-danger">
-                  Blocage : {formatEnumLabel(selectedAgent.blockedReason)}
-                </span>
-              ) : (
-                "Opérationnel"
-              )}
-            </li>
+            <li>Statut : {renderAgentStatus(selectedAgent)}</li>
           </ul>
           <TechnicalDetails
             title="Détails techniques"
@@ -61,7 +88,7 @@ export function InspectorPanel({ selectedAgent, selectedEvent }: InspectorPanelP
         <div className="inspector-block" data-testid="inspector-event">
           <h3 className="inspector-heading">Événement sélectionné</h3>
           <ul className="inspector-list">
-            <li>Type : {formatEnumLabel(selectedEvent.envelope.event_type)}</li>
+            <li>Type : {resolveEventTypeLabel(selectedEvent)}</li>
             <li>Séquence : {selectedEvent.envelope.sequence}</li>
             <li>
               Horodatage : <HumanTime value={selectedEvent.envelope.occurred_at} />

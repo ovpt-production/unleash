@@ -1,11 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { Check, ChevronRight, Clock, Copy, FileCode2, X } from "lucide-react";
-import { HumanTime } from "./HumanTime";
+import { formatExactTimeFr, HumanTime } from "./HumanTime";
 import { looksLikeMachineId } from "./humanIdentity";
 import { useToast } from "./ToastProvider";
+
+const rawSerializationCache = new WeakMap<object, string>();
+
+function serializeRawData(data: unknown): string | null {
+  if (data === undefined || data === null) {
+    return null;
+  }
+  if (typeof data === "string") {
+    return data;
+  }
+  if (typeof data === "object") {
+    const cached = rawSerializationCache.get(data);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const serialized = JSON.stringify(data, null, 2);
+    rawSerializationCache.set(data, serialized);
+    return serialized;
+  }
+  return JSON.stringify(data, null, 2);
+}
 
 export type StructuredBadge = {
   readonly label: string;
@@ -212,17 +233,34 @@ export function computeSimpleLineDiff(
 
 export function VisualDiffView({ diff }: { readonly diff: StructuredDiffBlock }) {
   const rows = computeSimpleLineDiff(diff.before, diff.after);
+  const addedCount = rows.filter((row) => row.kind === "add").length;
+  const removedCount = rows.filter((row) => row.kind === "remove").length;
   return (
     <div className="ui-diff-view" role="region" aria-label="Comparaison avant et après">
       <div className="ui-diff-header">
         <span className="ui-diff-pill ui-diff-pill-remove">{diff.beforeLabel ?? "Avant"}</span>
         <span className="ui-diff-pill ui-diff-pill-add">{diff.afterLabel ?? "Après"}</span>
+        <span className="sr-only">
+          {String(addedCount)} {addedCount > 1 ? "lignes ajoutées" : "ligne ajoutée"},{" "}
+          {String(removedCount)} {removedCount > 1 ? "lignes supprimées" : "ligne supprimée"}.
+        </span>
       </div>
       <div className="ui-diff-lines">
         {rows.map((row, idx) => (
-          <div key={idx} className={`ui-diff-line ui-diff-line-${row.kind}`}>
+          <div
+            key={idx}
+            className={`ui-diff-line ui-diff-line-${row.kind}`}
+            data-diff-kind={row.kind}
+          >
             <span className="ui-diff-gutter" aria-hidden="true">
               {row.kind === "add" ? "+" : row.kind === "remove" ? "−" : " "}
+            </span>
+            <span className="sr-only">
+              {row.kind === "add"
+                ? "Ligne ajoutée : "
+                : row.kind === "remove"
+                  ? "Ligne supprimée : "
+                  : "Ligne inchangée : "}
             </span>
             <code className="ui-diff-text">{row.line || " "}</code>
           </div>
@@ -261,63 +299,113 @@ export function StructuredDataView({
   readonly compact?: boolean;
   readonly includeIdentifiers?: boolean;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copiedSummary, setCopiedSummary] = useState(false);
+  const [copiedRaw, setCopiedRaw] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
-  const timerRef = useRef<number | null>(null);
+  const summaryTimerRef = useRef<number | null>(null);
+  const rawTimerRef = useRef<number | null>(null);
   useEffect(
     () => () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      if (summaryTimerRef.current !== null) window.clearTimeout(summaryTimerRef.current);
+      if (rawTimerRef.current !== null) window.clearTimeout(rawTimerRef.current);
     },
     [],
   );
 
-  const resolvedFields =
-    fields && fields.length > 0 ? fields : extractStructuredFields(data, 14, includeIdentifiers);
-  const rawText =
-    typeof data === "string"
-      ? data
-      : data !== undefined && data !== null
-        ? JSON.stringify(data, null, 2)
-        : null;
+  const resolvedFields = useMemo(
+    () =>
+      fields && fields.length > 0 ? fields : extractStructuredFields(data, 14, includeIdentifiers),
+    [data, fields, includeIdentifiers],
+  );
+  const hasRawData = data !== undefined && data !== null;
+  const rawText = useMemo(
+    () => (rawOpen && hasRawData ? serializeRawData(data) : null),
+    [data, hasRawData, rawOpen],
+  );
 
   const { notify } = useToast();
-  const copyRaw = useCallback(() => {
-    const textToCopy =
-      rawText ??
-      resolvedFields
-        .filter((f) => f.value !== null && f.value !== undefined)
-        .map((f) => `${f.label}: ${String(f.value)}`)
-        .join("\n");
-    if (!textToCopy) return;
-    const notifyFailure = () => {
-      notify({
-        title: "Copie indisponible",
-        description: "Le presse-papiers requiert une connexion sécurisée (HTTPS ou localhost).",
-        tone: "attention",
-      });
-    };
-    try {
+  const writeClipboardText = useCallback(
+    (textToCopy: string, successTitle: string, onCopied: () => void): void => {
+      const isInsecureContext = typeof window !== "undefined" && !window.isSecureContext;
       const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
       if (!clipboard?.writeText) {
-        notifyFailure();
+        notify({
+          title: "Copie indisponible",
+          description: isInsecureContext
+            ? "Le presse-papiers automatique requiert une connexion sécurisée (HTTPS ou localhost). Sélectionnez le texte manuellement pour le copier."
+            : "Le presse-papiers automatique est indisponible dans cet environnement. Sélectionnez le texte manuellement pour le copier.",
+          tone: "attention",
+        });
         return;
       }
-      void clipboard.writeText(textToCopy).then(() => {
-        setCopied(true);
-        notify({ title: "Détails copiés", tone: "success", durationMs: 2200 });
-        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-        timerRef.current = window.setTimeout(() => {
-          setCopied(false);
-        }, 1600);
-      }, notifyFailure);
-    } catch {
-      notifyFailure();
+      const notifyDenied = () => {
+        notify({
+          title: "Copie refusée",
+          description: isInsecureContext
+            ? "Le presse-papiers automatique requiert une connexion sécurisée (HTTPS ou localhost). Sélectionnez le texte manuellement pour le copier."
+            : "Le navigateur a refusé l’accès au presse-papiers. Sélectionnez le texte manuellement pour le copier.",
+          tone: "attention",
+        });
+      };
+      try {
+        void clipboard.writeText(textToCopy).then(() => {
+          onCopied();
+          notify({ title: successTitle, tone: "success", durationMs: 2200 });
+        }, notifyDenied);
+      } catch {
+        notifyDenied();
+      }
+    },
+    [notify],
+  );
+
+  const copySummary = useCallback(() => {
+    const fieldLines = resolvedFields
+      .filter(
+        (f) =>
+          (f.value !== null && f.value !== undefined && String(f.value) !== "") ||
+          Boolean(f.timestamp),
+      )
+      .map((f) => {
+        const displayValue = f.timestamp
+          ? formatExactTimeFr(f.timestamp)
+          : typeof f.value === "boolean"
+            ? f.value
+              ? "Oui"
+              : "Non"
+            : String(f.value);
+        return `${f.label}: ${displayValue}`;
+      });
+    const textToCopy = fieldLines.join("\n");
+    if (!textToCopy) {
+      return;
     }
-  }, [notify, rawText, resolvedFields]);
+    writeClipboardText(textToCopy, "Résumé copié", () => {
+      setCopiedSummary(true);
+      if (summaryTimerRef.current !== null) window.clearTimeout(summaryTimerRef.current);
+      summaryTimerRef.current = window.setTimeout(() => {
+        setCopiedSummary(false);
+      }, 1600);
+    });
+  }, [resolvedFields, writeClipboardText]);
+
+  const copyRawSource = useCallback(() => {
+    const textToCopy = serializeRawData(data);
+    if (!textToCopy) {
+      return;
+    }
+    writeClipboardText(textToCopy, "Source technique copiée", () => {
+      setCopiedRaw(true);
+      if (rawTimerRef.current !== null) window.clearTimeout(rawTimerRef.current);
+      rawTimerRef.current = window.setTimeout(() => {
+        setCopiedRaw(false);
+      }, 1600);
+    });
+  }, [data, writeClipboardText]);
 
   return (
     <div className={compact ? "ui-struct-card ui-struct-card-compact" : "ui-struct-card"}>
-      {title || (badges && badges.length > 0) || rawText ? (
+      {title || (badges && badges.length > 0) || resolvedFields.length > 0 || hasRawData ? (
         <div className="ui-struct-head">
           <div className="ui-struct-head-main">
             {title ? <strong className="ui-struct-title">{title}</strong> : null}
@@ -342,20 +430,20 @@ export function StructuredDataView({
               </div>
             ) : null}
           </div>
-          {rawText || resolvedFields.length > 0 ? (
+          {resolvedFields.length > 0 ? (
             <button
               type="button"
               className="ui-copy-id-btn ui-copy-id-btn-compact"
               data-testid={copyTestId}
-              aria-label="Copier les informations"
-              onClick={copyRaw}
+              aria-label="Copier le résumé"
+              onClick={copySummary}
             >
-              {copied ? (
+              {copiedSummary ? (
                 <Check size={13} strokeWidth={2.2} aria-hidden="true" />
               ) : (
                 <Copy size={13} strokeWidth={1.85} aria-hidden="true" />
               )}
-              <span>{copied ? "Copié" : "Copier"}</span>
+              <span>{copiedSummary ? "Résumé copié" : "Copier le résumé"}</span>
             </button>
           ) : null}
         </div>
@@ -420,27 +508,43 @@ export function StructuredDataView({
 
       {diff ? <VisualDiffView diff={diff} /> : null}
 
-      {rawText ? (
+      {hasRawData ? (
         <div className="ui-tech-details ui-struct-raw">
-          <button
-            type="button"
-            className="ui-tech-details-summary ui-struct-raw-btn"
-            aria-expanded={rawOpen}
-            data-testid={rawTestId}
-            onClick={() => {
-              setRawOpen((prev) => !prev);
-            }}
-          >
-            <ChevronRight
-              size={14}
-              strokeWidth={2}
-              className={rawOpen ? "ui-tech-chevron ui-tech-chevron-open" : "ui-tech-chevron"}
-              aria-hidden="true"
-            />
-            <FileCode2 size={13} strokeWidth={1.85} aria-hidden="true" />
-            <span>{rawLabel}</span>
-          </button>
-          {rawOpen ? (
+          <div className="ui-struct-head">
+            <button
+              type="button"
+              className="ui-tech-details-summary ui-struct-raw-btn"
+              aria-expanded={rawOpen}
+              data-testid={rawTestId}
+              onClick={() => {
+                setRawOpen((prev) => !prev);
+              }}
+            >
+              <ChevronRight
+                size={14}
+                strokeWidth={2}
+                className={rawOpen ? "ui-tech-chevron ui-tech-chevron-open" : "ui-tech-chevron"}
+                aria-hidden="true"
+              />
+              <FileCode2 size={13} strokeWidth={1.85} aria-hidden="true" />
+              <span>{rawLabel}</span>
+            </button>
+            <button
+              type="button"
+              className="ui-copy-id-btn ui-copy-id-btn-compact"
+              data-testid={copyTestId ? `${copyTestId}-raw` : "structured-detail-copy-raw"}
+              aria-label="Copier la source technique"
+              onClick={copyRawSource}
+            >
+              {copiedRaw ? (
+                <Check size={13} strokeWidth={2.2} aria-hidden="true" />
+              ) : (
+                <Copy size={13} strokeWidth={1.85} aria-hidden="true" />
+              )}
+              <span>{copiedRaw ? "Source copiée" : "Copier la source technique"}</span>
+            </button>
+          </div>
+          {rawOpen && rawText !== null ? (
             <div className="ui-tech-details-body" data-testid="structured-detail-raw">
               <code className="ui-struct-raw-code">{rawText}</code>
             </div>

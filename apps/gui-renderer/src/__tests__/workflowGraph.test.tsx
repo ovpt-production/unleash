@@ -412,7 +412,7 @@ describe("T-F014-004 — graphe de workflow et inspecteur", () => {
       });
       Object.defineProperty(canvas, "clientWidth", { value: 320 });
       Object.defineProperty(canvas, "clientHeight", { value: 180 });
-      const reset = screen.getByRole("button", { name: "Réinitialiser la vue du graphe" });
+      const reset = screen.getByRole("button", { name: /Réinitialiser la vue du graphe/ });
       expect(reset).toHaveTextContent(/100\s*%/);
       await user.click(screen.getByRole("button", { name: "Ajuster à la vue" }));
       expect(reset).toHaveTextContent(/20\s*%/);
@@ -434,7 +434,7 @@ describe("T-F014-004 — graphe de workflow et inspecteur", () => {
     Object.defineProperty(canvas, "clientHeight", { value: 400 });
     await userEvent.setup().click(screen.getByRole("button", { name: "Ajuster à la vue" }));
     expect(
-      screen.getByRole("button", { name: "Réinitialiser la vue du graphe" }),
+      screen.getByRole("button", { name: /Réinitialiser la vue du graphe/ }),
     ).toHaveTextContent(/100\s*%/);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(canvas.querySelectorAll("[data-workflow-node]")).toHaveLength(3);
@@ -669,7 +669,8 @@ describe("T-F014-004 — graphe de workflow et inspecteur", () => {
         onNavigateRuns={() => undefined}
       />,
     );
-    await user.click(await screen.findByRole("button", { name: "Voir le graphe" }));
+    // AUI-1189 : le nom accessible inclut désormais le nom et la version (WCAG 2.5.3)
+    await user.click(await screen.findByRole("button", { name: /^Voir le graphe/ }));
     const exportButton = await screen.findByRole("button", {
       name: "Créer un export local et afficher les étapes",
     });
@@ -691,9 +692,10 @@ describe("T-F014-004 — graphe de workflow et inspecteur", () => {
     expect(
       transport.queries("ReadArtifact").map((call) => call.request.payload.offset_bytes),
     ).toEqual([0, firstBlockSize]);
-    await user.click(screen.getByRole("button", { name: "Masquer le graphe" }));
+    // AUI-1189 : le nom accessible inclut désormais le nom et la version (WCAG 2.5.3)
+    await user.click(screen.getByRole("button", { name: /^Masquer le graphe/ }));
     expect(screen.queryByRole("button", { name: /Dates · Boucle/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Voir le graphe" }));
+    await user.click(screen.getByRole("button", { name: /^Voir le graphe/ }));
     expect(screen.getByRole("button", { name: /Dates · Boucle/ })).toBeVisible();
     expect(transport.commands("ExportBundle")).toHaveLength(1);
     expect(transport.queries("ReadArtifact")).toHaveLength(2);
@@ -1003,12 +1005,10 @@ describe("T-F014-004 — graphe de workflow et inspecteur", () => {
     await user.click(screen.getByRole("button", { name: "Classer des factures par date" }));
     await user.click(screen.getByRole("button", { name: "Créer le brouillon" }));
     await user.click(await screen.findByRole("button", { name: /Inspecter le reçu/i }));
-    const alerts = await screen.findAllByRole("alert");
-    expect(
-      alerts.some((el) =>
-        el.textContent.includes("Le brouillon relu ne correspond pas à la révision demandée."),
-      ),
-    ).toBe(true);
+    const mismatchAlert = await screen.findByText(
+      "Le brouillon relu ne correspond pas à la révision demandée.",
+    );
+    expect(mismatchAlert).toHaveAttribute("role", "alert");
     expect(screen.queryByRole("button", { name: "Continuer vers la vérification" })).toBeNull();
     expect(transport.commands("DraftWorkflowFromIntent")).toHaveLength(1);
   });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -10,7 +11,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Button } from "react-aria-components";
+import { Button, Dialog, Modal, ModalOverlay } from "react-aria-components";
 import { Skeleton } from "../components/Skeleton";
 import { StructuredDataView } from "../components/ui/StructuredDetailModal";
 import { ProjectContext } from "../ipc/projectContext";
@@ -18,7 +19,6 @@ import { PROJECTS_REQUEST } from "../ipc/projections";
 import { useRuntimeContext, type RuntimeContextValue } from "../ipc/runtimeContext";
 import type {
   CommandReceipt,
-  EventCursor,
   GuiCommandInput,
   GuiQueryInput,
   GuiStreamNotification,
@@ -138,7 +138,7 @@ export function useUrlSearchParamSync(
   }, []);
 }
 
-/** Dialogue natif accessible de confirmation d'action destructive (jamais `window.confirm`). */
+/** Dialogue modal accessible de confirmation d'action destructive (jamais `window.confirm`). */
 export function InlineConfirmDialog({
   open,
   title,
@@ -164,48 +164,110 @@ export function InlineConfirmDialog({
 }) {
   const titleId = useId();
   const descId = useId();
+  const cancelBtnRef = useRef<HTMLButtonElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open) {
+      if (!wasOpenRef.current && typeof document !== "undefined") {
+        const activeEl = document.activeElement;
+        openerRef.current = activeEl instanceof HTMLElement ? activeEl : null;
+      }
+      wasOpenRef.current = true;
+      queueMicrotask(() => {
+        cancelBtnRef.current?.focus();
+      });
+      return;
+    }
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      const opener = openerRef.current;
+      openerRef.current = null;
+      if (opener?.isConnected) {
+        queueMicrotask(() => {
+          opener.focus();
+        });
+      }
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || typeof document === "undefined") {
+      return;
+    }
+    const handleEscape = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      if (!isPending) {
+        onCancel();
+      }
+    };
+    document.addEventListener("keydown", handleEscape, true);
+    return () => {
+      document.removeEventListener("keydown", handleEscape, true);
+    };
+  }, [isPending, onCancel, open]);
+
   if (!open) {
     return null;
   }
+
   return (
-    <dialog
-      open
-      role="alertdialog"
-      aria-labelledby={titleId}
-      aria-describedby={descId}
-      className={
-        tone === "danger"
-          ? "ovpt-dialog space-error-box space-mt-2"
-          : "ovpt-dialog space-warning-box space-mt-2"
-      }
-      data-testid={testId}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.stopPropagation();
+    <ModalOverlay
+      className="ui-modal-backdrop"
+      isOpen={open}
+      isDismissable={!isPending}
+      isKeyboardDismissDisabled={isPending}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !isPending) {
           onCancel();
         }
       }}
     >
-      <div className="space-stack">
-        <strong id={titleId}>{title}</strong>
-        <p id={descId} className="space-muted">
-          {description}
-        </p>
-        <div className="space-actions">
-          <Button
-            className="control-button control-button-danger"
-            isDisabled={isPending}
-            isPending={isPending}
-            onPress={onConfirm}
-          >
-            {confirmLabel}
-          </Button>
-          <Button className="control-button" isDisabled={isPending} onPress={onCancel}>
-            {cancelLabel}
-          </Button>
-        </div>
-      </div>
-    </dialog>
+      <Modal className="ui-modal-shell">
+        <Dialog
+          role="alertdialog"
+          aria-labelledby={titleId}
+          aria-describedby={descId}
+          className={
+            tone === "danger"
+              ? "ovpt-dialog ui-modal-dialog space-error-box"
+              : "ovpt-dialog ui-modal-dialog space-warning-box"
+          }
+          data-testid={testId}
+        >
+          <div className="space-stack">
+            <strong id={titleId}>{title}</strong>
+            <p id={descId} className="space-muted">
+              {description}
+            </p>
+            <div className="space-actions">
+              <Button
+                ref={cancelBtnRef}
+                className="control-button"
+                isDisabled={isPending}
+                onPress={onCancel}
+              >
+                {cancelLabel}
+              </Button>
+              <Button
+                className="control-button control-button-danger"
+                isDisabled={isPending}
+                isPending={isPending}
+                onPress={onConfirm}
+              >
+                {confirmLabel}
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
   );
 }
 
@@ -381,6 +443,28 @@ export function decodeSecretRefs(value: unknown): SecretRefRow[] {
   });
 }
 
+export type SharedProjectDirectoryValue = {
+  readonly transport: TransportAdapter;
+  readonly enabled?: boolean;
+  readonly projectsRead: Reading<ProjectSummaryItem[]>;
+  readonly projects: ProjectSummaryItem[];
+  readonly onRefresh?: () => void;
+};
+
+const ProjectDirectoryContext = createContext<SharedProjectDirectoryValue | null>(null);
+
+export function ProjectDirectoryProvider({
+  value,
+  children,
+}: {
+  readonly value: SharedProjectDirectoryValue;
+  readonly children: ReactNode;
+}) {
+  return (
+    <ProjectDirectoryContext.Provider value={value}>{children}</ProjectDirectoryContext.Provider>
+  );
+}
+
 export function useProjectDirectory(
   transport: TransportAdapter,
   preferredProjectId: string | null | undefined,
@@ -388,18 +472,43 @@ export function useProjectDirectory(
   enabled = true,
 ) {
   const global = useContext(ProjectContext);
-  const projectsRead = useIpcRead(
+  const sharedDirectory = useContext(ProjectDirectoryContext);
+  const usesSharedDirectory =
+    sharedDirectory !== null &&
+    sharedDirectory.enabled !== false &&
+    sharedDirectory.transport === transport;
+  const initialAttemptRef = useRef(attempt);
+  const sharedRefreshRef = useRef(sharedDirectory?.onRefresh);
+  sharedRefreshRef.current = sharedDirectory?.onRefresh;
+
+  useEffect(() => {
+    if (!usesSharedDirectory) {
+      return;
+    }
+    if (attempt !== initialAttemptRef.current) {
+      initialAttemptRef.current = attempt;
+      sharedRefreshRef.current?.();
+    }
+  }, [attempt, usesSharedDirectory]);
+
+  const localProjectsRead = useIpcRead(
     transport,
     "ListProjects",
-    enabled ? PROJECTS_REQUEST : null,
+    enabled && !usesSharedDirectory ? PROJECTS_REQUEST : null,
     decodeProjectList,
     attempt,
   );
+  const projectsRead = usesSharedDirectory ? sharedDirectory.projectsRead : localProjectsRead;
   const [selectedOverride, setSelectedOverride] = useState<string | null>(null);
 
   const projects = useMemo(
-    () => (projectsRead.state === "ready" ? projectsRead.data : (projectsRead.previousData ?? [])),
-    [projectsRead],
+    () =>
+      usesSharedDirectory
+        ? sharedDirectory.projects
+        : projectsRead.state === "ready"
+          ? projectsRead.data
+          : (projectsRead.previousData ?? []),
+    [projectsRead, sharedDirectory, usesSharedDirectory],
   );
 
   const selectedProjectId = useMemo(() => {
@@ -448,6 +557,8 @@ export type SpaceCommandState =
       command: GuiCommandInput;
       reason: string;
       inspectedReceipt: unknown;
+      inspectionStatus?: "idle" | "loading" | "loaded" | "error";
+      inspectionError?: string | null;
     }
   | {
       kind: "retryable";
@@ -586,9 +697,29 @@ const ENUM_LABELS: Record<string, string> = {
   project: "Projet",
   confidential: "Confidentielle",
   restricted: "Restreinte",
+  published: "Publiée",
+  deprecated: "Dépréciée",
+  identity_mismatch: "Identité non concordante",
+  lost: "Perdu",
+  draft: "Brouillon",
+  archived: "Archivée",
+  revoked: "Révoqué",
+  suspended: "Suspendu",
+  exited: "Terminé",
+  terminated: "Arrêté",
+  timed_out: "Délai dépassé",
+  unverified: "Non vérifiée",
+  compatible: "Compatible",
+  incompatible: "Incompatible",
+  qualified: "Qualifié",
+  unqualified: "Non qualifié",
+  probation: "En mise à l’épreuve",
+  activated: "Activée",
   ProjectCreated: "Projet créé",
   ProjectRevised: "Projet mis à jour",
+  ProjectLeaderBootstrapped: "Responsable du projet créé",
   WorkflowDraftCreated: "Brouillon de workflow créé",
+  WorkflowDraftCreatedFromIntent: "Brouillon de workflow préparé",
   WorkflowDraftValidated: "Brouillon de workflow validé",
   WorkflowVersionPublished: "Version du workflow publiée",
   RunCreated: "Exécution préparée",
@@ -598,7 +729,10 @@ const ENUM_LABELS: Record<string, string> = {
   RunCompleted: "Exécution terminée",
   RunFailed: "Exécution échouée",
   RunCancelled: "Exécution annulée",
+  RunCancelRequested: "Annulation du workflow demandée",
+  RunTerminated: "Workflow arrêté",
   RunBlocked: "Exécution bloquée",
+  NodeActivated: "Étape activée",
   MissionCreated: "Mission créée",
   MissionAssigned: "Mission attribuée",
   MissionCompleted: "Mission terminée",
@@ -606,24 +740,79 @@ const ENUM_LABELS: Record<string, string> = {
   MissionResumed: "Mission reprise",
   MissionCancelled: "Mission annulée",
   AgentCreated: "Agent créé",
+  AgentReassignmentRequested: "Réaffectation demandée",
+  InvocationAdmitted: "Exécution admise",
+  InvocationQueued: "Exécution mise en file",
+  InvocationStarted: "Exécution démarrée",
+  InvocationCompleted: "Exécution terminée",
+  InvocationFailed: "Échec d’exécution",
   ActionIntentRecorded: "Intention d’action enregistrée",
+  ActionAuthorizationRequested: "Autorisation de l’action demandée",
   ActionAuthorized: "Action autorisée",
+  ActionDispatchCommitted: "Envoi de l’action enregistré",
+  ActionDispatchStarted: "Envoi de l’action démarré",
   ActionBlocked: "Action bloquée",
+  ActionObserved: "Résultat de l’action observé",
+  ActionOutcomeObserved: "Résultat de l’action observé",
   ActionObservedSuccess: "Succès d’action observé",
   ActionOutcomeUnknown: "Issue d’action inconnue",
   ActionReconciled: "Action réconciliée",
   ApprovalRequested: "Approbation demandée",
   DecisionRecorded: "Décision enregistrée",
   ProviderProfileConfigured: "Profil modèle configuré",
+  ProviderProbeAdmitted: "Test du fournisseur admis",
+  ProviderProbeCompleted: "Test du fournisseur terminé",
+  ProviderProbeFailed: "Échec du test du fournisseur",
+  ProcessStarted: "Processus démarré",
+  ProcessLaunchPrepared: "Lancement du processus préparé",
+  ProcessStopRequested: "Arrêt du processus demandé",
+  ProcessStopObserved: "Arrêt du processus observé",
+  ProcessExited: "Processus terminé",
+  TerminalAcquired: "Contrôle du terminal obtenu",
+  TerminalReleased: "Contrôle du terminal libéré",
+  TerminalCapacityReleased: "Capacité du terminal libérée",
+  TerminalInputPrepared: "Saisie du terminal préparée",
+  TerminalInputWritePrepared: "Écriture dans le terminal préparée",
+  ReplayWorkerAdmitted: "Relecture admise",
+  ReplayWorkerQueued: "Relecture mise en file",
+  ReplayWorkerStarted: "Relecture démarrée",
+  ReplayWorkerEnded: "Relecture terminée",
+  ReplayWorkerCheckpointed: "Point de reprise de relecture enregistré",
   BackupRequested: "Sauvegarde demandée",
+  BackupValidated: "Sauvegarde validée",
   GoalCreated: "Objectif créé",
   HumanMessageSent: "Message envoyé",
   SubjectSuspended: "Accès suspendu",
   SubjectResumed: "Accès rétabli",
   SubjectRevoked: "Accès révoqué",
   BundleExported: "Paquet exporté",
+  SourceSnapshotCaptured: "Instantané de source créé",
+  IndexGenerationPublished: "Index de recherche publié",
+  RoleDraftCreated: "Brouillon de rôle créé",
+  RoleValidated: "Rôle validé",
+  RoleVersionPublished: "Rôle publié",
+  RoleEvaluationCompleted: "Évaluation du rôle terminée",
+  RoleValidationCompleted: "Validation du rôle terminée",
+  SkillDraftCreated: "Brouillon de compétence créé",
+  SkillValidated: "Compétence validée",
+  SkillVersionPublished: "Compétence publiée",
+  AutomationDraftCreated: "Brouillon d’automatisation créé",
+  AutomationDataImported: "Données d’automatisation importées",
+  AutomationDataValidated: "Données d’automatisation validées",
+  AutomationEvaluationCompleted: "Évaluation de l’automatisation terminée",
+  AutomationValidationCompleted: "Validation de l’automatisation terminée",
+  AutomationVersionPublished: "Automatisation publiée",
   GuidedSetupDraftCreated: "Préparation créée",
   GuidedSetupDraftApplied: "Préparation appliquée",
+  GuidedSetupApplied: "Configuration guidée appliquée",
+  GuidedSetupDraftSaved: "Configuration guidée enregistrée",
+  GuidedSetupValidated: "Configuration guidée validée",
+  TaskAssigned: "Tâche affectée",
+  ReportSnapshotCreated: "Instantané de rapport créé",
+  DiscoveryReceiptRecorded: "Recherche prise en compte",
+  DiscoveryQueryExecuted: "Recherche effectuée",
+  DiscoveryQueryRecorded: "Recherche enregistrée",
+  WorkIntentDeclared: "Intention de travail enregistrée",
 };
 
 export function formatEnumLabel(value: string): string {
@@ -747,6 +936,8 @@ export type RunControlFeedbackState =
       readonly expectedRevision: number;
       readonly reason: string;
       readonly inspectedReceipt: unknown;
+      readonly inspectionStatus?: "idle" | "loading" | "loaded" | "error";
+      readonly inspectionError?: string | null;
     };
 
 export async function executeRunControlWithRetry(
@@ -870,6 +1061,11 @@ export async function inspectRunControlReceipt(
     next: (prev: RunControlFeedbackState | null) => RunControlFeedbackState | null,
   ) => void,
 ): Promise<void> {
+  setFeedback((prev) =>
+    prev?.kind === "outcome_unknown" && prev.commandId === feedback.commandId
+      ? { ...prev, inspectionStatus: "loading", inspectionError: null }
+      : prev,
+  );
   try {
     const response = await transport.executeQuery("GetCommandReceipt", {
       project_id: feedback.projectId,
@@ -877,14 +1073,24 @@ export async function inspectRunControlReceipt(
     });
     setFeedback((prev) =>
       prev?.kind === "outcome_unknown" && prev.commandId === feedback.commandId
-        ? { ...prev, inspectedReceipt: response.result }
+        ? {
+            ...prev,
+            inspectedReceipt: response.result,
+            inspectionStatus: "loaded",
+            inspectionError: null,
+          }
         : prev,
     );
   } catch (error) {
     const details = extractErrorDetails(error);
     setFeedback((prev) =>
       prev?.kind === "outcome_unknown" && prev.commandId === feedback.commandId
-        ? { ...prev, inspectedReceipt: { error: details.message } }
+        ? {
+            ...prev,
+            inspectedReceipt: null,
+            inspectionStatus: "error",
+            inspectionError: details.message,
+          }
         : prev,
     );
   }
@@ -1008,6 +1214,11 @@ export function useSpaceCommand(
       return;
     }
     const request = ++inspection.current;
+    setState((prev) =>
+      prev.kind === "outcome_unknown" && prev.command.command_id === state.command.command_id
+        ? { ...prev, inspectionStatus: "loading", inspectionError: null }
+        : prev,
+    );
     try {
       const response = await transport.executeQuery("GetCommandReceipt", {
         project_id: state.command.project_id,
@@ -1016,7 +1227,12 @@ export function useSpaceCommand(
       if (request !== inspection.current) return;
       setState((prev) =>
         prev.kind === "outcome_unknown" && prev.command.command_id === state.command.command_id
-          ? { ...prev, inspectedReceipt: response.result }
+          ? {
+              ...prev,
+              inspectedReceipt: response.result,
+              inspectionStatus: "loaded",
+              inspectionError: null,
+            }
           : prev,
       );
     } catch (error) {
@@ -1024,7 +1240,12 @@ export function useSpaceCommand(
       if (request !== inspection.current) return;
       setState((prev) =>
         prev.kind === "outcome_unknown" && prev.command.command_id === state.command.command_id
-          ? { ...prev, inspectedReceipt: { error: details.message } }
+          ? {
+              ...prev,
+              inspectedReceipt: null,
+              inspectionStatus: "error",
+              inspectionError: details.message,
+            }
           : prev,
       );
     }
@@ -1046,12 +1267,123 @@ function receiptBadgeClass(receiptState: CommandReceipt["state"]): string {
   }
 }
 
+const OPERATION_HUMAN_LABELS: Readonly<Record<string, string>> = {
+  StopDaemon: "l’arrêt du service",
+  PurgeHistory: "la purge de l’historique",
+  ReadSettings: "la lecture des paramètres",
+  GetCommandReceipt: "la vérification du reçu",
+  GetRun: "la lecture de l’exécution",
+  ResolveActionOutcome: "la résolution d’issue d’action",
+  ReconcileAction: "la réconciliation d’action",
+  ResolveActionApproval: "la décision d’approbation",
+  ValidateBackup: "la validation de sauvegarde",
+  RestoreBackup: "la restauration de sauvegarde",
+  RequestBackup: "la création de sauvegarde",
+  SubscribeEvents: "l’abonnement au flux d’événements",
+  CreateProject: "la création du projet",
+  ReviseProject: "la mise à jour du projet",
+  CreateGoal: "la création d’objectif",
+  CreateAgent: "la création d’agent",
+  RevokeSubject: "la révocation d’accès",
+  SuspendSubject: "la suspension d’accès",
+  ResumeSubject: "la reprise d’accès",
+  CancelRun: "l’annulation d’exécution",
+  PauseRun: "la mise en pause d’exécution",
+  ResumeRun: "la reprise d’exécution",
+  StartRun: "le démarrage d’exécution",
+  CancelMission: "l’annulation de mission",
+};
+
+function formatOperationHumanLabel(operation: string): string {
+  const known = OPERATION_HUMAN_LABELS[operation];
+  if (known) {
+    return known;
+  }
+  return "la demande";
+}
+
+function formatParityOperationTitle(operation: string): string {
+  const exact: Readonly<Record<string, string>> = {
+    StopDaemon: "Arrêter le service",
+    PurgeHistory: "Purger l’historique",
+    ReadSettings: "Consulter les paramètres",
+    GetCommandReceipt: "Vérifier un reçu de commande",
+    GetRun: "Consulter une exécution",
+    ResolveActionOutcome: "Résoudre une issue d’action",
+    ReconcileAction: "Réconcilier une action",
+    ResolveActionApproval: "Statuer sur une approbation",
+    ValidateBackup: "Valider une sauvegarde",
+    RestoreBackup: "Restaurer une sauvegarde",
+    RequestBackup: "Demander une sauvegarde",
+    SubscribeEvents: "S’abonner au flux d’événements",
+    CreateProject: "Créer un projet",
+    ReviseProject: "Modifier un projet",
+    ListProjects: "Lister les projets",
+    GetProject: "Consulter un projet",
+    GetOverview: "Consulter la vue d’ensemble",
+    RevokeSubject: "Révoquer un accès",
+    SuspendSubject: "Suspendre un accès",
+    ResumeSubject: "Rétablir un accès",
+    CancelRun: "Annuler une exécution",
+    PauseRun: "Mettre en pause une exécution",
+    ResumeRun: "Reprendre une exécution",
+    CancelMission: "Annuler une mission",
+    StopProcess: "Arrêter un processus",
+    ReleaseTerminal: "Libérer un terminal",
+    RetireWorktree: "Retirer un espace de travail",
+    DisconnectAccount: "Déconnecter un compte",
+  };
+  const direct = exact[operation];
+  if (direct) {
+    return direct;
+  }
+  const words = operation.replace(/([a-z])([A-Z])/g, "$1 $2").trim();
+  const prefixes: ReadonlyArray<readonly [RegExp, string]> = [
+    [/^List\s+/u, "Lister : "],
+    [/^Get\s+/u, "Consulter : "],
+    [/^Read\s+/u, "Lire : "],
+    [/^Search\s+/u, "Rechercher : "],
+    [/^Create\s+/u, "Créer : "],
+    [/^Revise\s+/u, "Modifier : "],
+    [/^Update\s+/u, "Mettre à jour : "],
+    [/^Cancel\s+/u, "Annuler : "],
+    [/^Revoke\s+/u, "Révoquer : "],
+    [/^Suspend\s+/u, "Suspendre : "],
+    [/^Resume\s+/u, "Reprendre : "],
+    [/^Deprecate\s+/u, "Déprécier : "],
+    [/^Request\s+/u, "Demander : "],
+    [/^Record\s+/u, "Enregistrer : "],
+    [/^Validate\s+/u, "Valider : "],
+    [/^Publish\s+/u, "Publier : "],
+  ];
+  for (const [pattern, replacement] of prefixes) {
+    if (pattern.test(words)) {
+      return words.replace(pattern, replacement);
+    }
+  }
+  return words;
+}
+
+function extractInspectionErrorFromReceipt(value: unknown): string | null {
+  const rec = asOptionalRecord(value);
+  if (!rec) {
+    return null;
+  }
+  const keys = Object.keys(rec);
+  if (keys.length === 1 && typeof rec.error === "string" && rec.error.trim().length > 0) {
+    return rec.error;
+  }
+  return null;
+}
+
 function OutcomeUnknownReceiptCard({
   operation,
   commandId,
   expectedRevision,
   reason,
   inspectedReceipt,
+  inspectionStatus,
+  inspectionError,
   onInspectReceipt,
 }: {
   operation: string;
@@ -1059,8 +1391,18 @@ function OutcomeUnknownReceiptCard({
   expectedRevision: number;
   reason: string;
   inspectedReceipt: unknown;
+  inspectionStatus?: "idle" | "loading" | "loaded" | "error" | undefined;
+  inspectionError?: string | null | undefined;
   onInspectReceipt?: (() => void) | undefined;
 }) {
+  const legacyReceiptError = extractInspectionErrorFromReceipt(inspectedReceipt);
+  const resolvedError =
+    inspectionStatus === "error"
+      ? (inspectionError ?? "Impossible de relire le reçu auprès du service.")
+      : legacyReceiptError;
+  const isLoading = inspectionStatus === "loading";
+  const hasValidReceipt = !isLoading && resolvedError === null && inspectedReceipt !== null;
+
   return (
     <div className="space-receipt-card" role="alert">
       <div className="header-meta">
@@ -1074,7 +1416,7 @@ function OutcomeUnknownReceiptCard({
       </p>
       {onInspectReceipt ? (
         <Button className="control-button space-mt-2" onPress={onInspectReceipt}>
-          Inspecter le reçu
+          {resolvedError !== null ? "Réessayer l’inspection du reçu" : "Inspecter le reçu"}
         </Button>
       ) : null}
       <details className="ovpt-disclosure space-muted space-mt-1">
@@ -1087,7 +1429,29 @@ function OutcomeUnknownReceiptCard({
           <span>{reason}</span>
         </div>
       </details>
-      {inspectedReceipt !== null ? (
+      {isLoading ? (
+        <p
+          className="space-muted space-mt-2"
+          role="status"
+          data-testid="receipt-inspection-loading"
+        >
+          Lecture du reçu en cours… L’issue de la commande reste inconnue jusqu’à réception du reçu.
+        </p>
+      ) : null}
+      {resolvedError !== null ? (
+        <div
+          className="space-error-box space-mt-2"
+          role="alert"
+          data-testid="receipt-inspection-error"
+        >
+          <strong>Échec de la lecture du reçu</strong>
+          <span>
+            {resolvedError} — l’issue de la commande reste inconnue ; réessayez l’inspection sans
+            réémettre la commande.
+          </span>
+        </div>
+      ) : null}
+      {hasValidReceipt ? (
         <StructuredDataView title="Reçu relu" compact data={inspectedReceipt} />
       ) : null}
     </div>
@@ -1115,6 +1479,8 @@ export function RunControlFeedbackBanner({
           expectedRevision={feedback.expectedRevision}
           reason={feedback.reason}
           inspectedReceipt={feedback.inspectedReceipt}
+          inspectionStatus={feedback.inspectionStatus}
+          inspectionError={feedback.inspectionError}
           onInspectReceipt={onInspectReceipt}
         />
       </div>
@@ -1153,12 +1519,17 @@ export function CommandFeedbackBox({
   return (
     <div className="space-feedback" data-testid={testId} aria-live="polite">
       {state.kind === "submitting" ? (
-        <p className="badge" role="status">
-          Envoi en cours…
-          <span className="sr-only">
-            Soumission {state.operation} (command_id={state.commandId})
-          </span>
-        </p>
+        <div className="space-receipt-card">
+          <p className="badge" role="status">
+            Envoi de {formatOperationHumanLabel(state.operation)} en cours…
+          </p>
+          <details className="ovpt-disclosure space-muted space-mt-1">
+            <summary>Détails techniques</summary>
+            <span className="mono">
+              {state.operation} · cmd={state.commandId}
+            </span>
+          </details>
+        </div>
       ) : null}
       {state.kind === "receipt" ? (
         <div className="space-receipt-card" role="status">
@@ -1191,6 +1562,8 @@ export function CommandFeedbackBox({
           expectedRevision={state.command.expected_revision}
           reason={state.reason}
           inspectedReceipt={state.inspectedReceipt}
+          inspectionStatus={state.inspectionStatus}
+          inspectionError={state.inspectionError}
           onInspectReceipt={onInspectReceipt}
         />
       ) : null}
@@ -1246,7 +1619,7 @@ export function QueryStateView<T>({
   onRetry?: () => void;
   children: (data: T) => ReactNode;
 }) {
-  if (reading.state === "loading") {
+  if (reading.state === "loading" && reading.previousData === undefined) {
     return <Skeleton variant="inline" label={loadingLabel} />;
   }
   if (reading.state === "error") {
@@ -1275,10 +1648,25 @@ export function QueryStateView<T>({
       </div>
     );
   }
-  if (emptyCheck(reading.data)) {
-    return <p className="space-empty-note">{emptyLabel}</p>;
+  const activeData = reading.state === "ready" ? reading.data : reading.previousData;
+  if (activeData === undefined) {
+    return <Skeleton variant="inline" label={loadingLabel} />;
   }
-  return <>{children(reading.data)}</>;
+  const isRefreshing = reading.state === "loading";
+  return (
+    <div className="query-state-content" aria-busy={isRefreshing || undefined}>
+      {isRefreshing ? (
+        <p className="space-muted" role="status" data-testid="query-refreshing-status">
+          Actualisation en cours…
+        </p>
+      ) : null}
+      {emptyCheck(activeData) ? (
+        <p className="space-empty-note">{emptyLabel}</p>
+      ) : (
+        children(activeData)
+      )}
+    </div>
+  );
 }
 
 export function SpaceSubNav({
@@ -1388,6 +1776,43 @@ function defaultPayloadTemplate(operation: OperationName, projectId: string | nu
   }
 }
 
+const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+
+function isValidNonNilUuid(value: string): boolean {
+  const trimmed = value.trim();
+  return isValidUuid(trimmed) && trimmed.toLowerCase() !== NIL_UUID;
+}
+
+function extractNotificationSequence(
+  notification: GuiStreamNotification,
+  sub: StreamSubscription | null,
+): number | null {
+  let latest: number | null = null;
+  if ("cursor" in notification) {
+    latest = notification.cursor.sequence;
+  }
+  if (notification.kind === "events" && notification.events.length > 0) {
+    for (const ev of notification.events) {
+      if (latest === null || ev.sequence > latest) {
+        latest = ev.sequence;
+      }
+    }
+  }
+  if (sub && typeof sub.cursor.sequence === "number") {
+    if (latest === null || sub.cursor.sequence > latest) {
+      latest = sub.cursor.sequence;
+    }
+  }
+  return latest;
+}
+
+type ParityFieldErrors = {
+  readonly project?: string;
+  readonly aggregate?: string;
+  readonly revision?: string;
+  readonly payload?: string;
+};
+
 export function ParityOperationDrawer({
   spaceId,
   transport,
@@ -1402,28 +1827,50 @@ export function ParityOperationDrawer({
   groupFilter?: readonly ParityGroupId[];
 }) {
   const runtime = useRuntimeContext();
+  const sharedDirectory = useContext(ProjectDirectoryContext);
+  const readOnlySession = runtime.remoteSession?.read_only === true;
   const editorTitleId = useId();
+  const projectErrId = useId();
+  const aggregateErrId = useId();
+  const revisionErrId = useId();
+  const payloadErrId = useId();
   const allGroups = getParityGroupsForSpace(spaceId);
   const groups = groupFilter ? allGroups.filter((g) => groupFilter.includes(g.id)) : allGroups;
+  const [expertMode, setExpertMode] = useState(false);
   const [selectedOp, setSelectedOp] = useState<MappedOperation | null>(null);
   const [projectInput, setProjectInput] = useState(projectId ?? "");
   const [aggregateInput, setAggregateInput] = useState(defaultAggregateId ?? "");
   const [revisionInput, setRevisionInput] = useState("0");
   const [payloadText, setPayloadText] = useState("{}");
-  const [destructiveConfirmed, setDestructiveConfirmed] = useState(false);
+  const [confirmedSignature, setConfirmedSignature] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [queryPreview, setQueryPreview] = useState<unknown>(null);
+  const [fieldErrors, setFieldErrors] = useState<ParityFieldErrors>({});
+  const [queryPreview, setQueryPreview] = useState<{
+    readonly operation: OperationName;
+    readonly kind: "query" | "stream";
+    readonly data: unknown;
+  } | null>(null);
 
   const [streamState, setStreamState] = useState<{
-    sub: StreamSubscription;
-    cursor: EventCursor;
+    readonly sub: StreamSubscription;
+    readonly streamId: string;
+    readonly initialSequence: number;
+    readonly currentSequence: number;
   } | null>(null);
+  const [streamConnecting, setStreamConnecting] = useState(false);
   const [streamEvents, setStreamEvents] = useState<GuiStreamNotification[]>([]);
   const streamSubRef = useRef<StreamSubscription | null>(null);
+  const streamAttemptRef = useRef(0);
+  const querySeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const cmd = useSpaceCommand(transport);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      streamAttemptRef.current += 1;
+      querySeqRef.current += 1;
       streamSubRef.current?.close();
       streamSubRef.current = null;
     };
@@ -1434,7 +1881,33 @@ export function ParityOperationDrawer({
     return null;
   }
 
+  const knownProjects = sharedDirectory?.projects ?? [];
+
+  const targetSignature = selectedOp
+    ? JSON.stringify({
+        operation: selectedOp.operation,
+        project: projectInput.trim(),
+        aggregate: aggregateInput.trim(),
+        revision: revisionInput.trim(),
+        payload: payloadText,
+      })
+    : "";
+  const destructiveConfirmed =
+    confirmedSignature !== null &&
+    targetSignature.length > 0 &&
+    confirmedSignature === targetSignature;
+
+  const stopStream = (): void => {
+    streamAttemptRef.current += 1;
+    streamSubRef.current?.close();
+    streamSubRef.current = null;
+    setStreamConnecting(false);
+    setStreamState(null);
+    setQueryPreview((prev) => (prev?.kind === "stream" ? null : prev));
+  };
+
   const selectOperation = (mapped: MappedOperation): void => {
+    querySeqRef.current += 1;
     setSelectedOp(mapped);
     setProjectInput(projectId ?? "");
     if (mapped.kind === "command") {
@@ -1446,64 +1919,93 @@ export function ParityOperationDrawer({
     }
     setRevisionInput("0");
     setPayloadText(defaultPayloadTemplate(mapped.operation, projectId));
-    setDestructiveConfirmed(false);
+    setConfirmedSignature(null);
     setValidationError(null);
+    setFieldErrors({});
     setQueryPreview(null);
   };
 
-  const stopStream = (): void => {
-    streamSubRef.current?.close();
-    streamSubRef.current = null;
-    setStreamState(null);
+  const closeEditor = (): void => {
+    stopStream();
+    querySeqRef.current += 1;
+    setSelectedOp(null);
+    setConfirmedSignature(null);
+    setValidationError(null);
+    setFieldErrors({});
+    setQueryPreview(null);
   };
 
   const isSensitive =
     selectedOp !== null &&
     selectedOp.kind === "command" &&
     SENSITIVE_PARITY_COMMANDS.has(selectedOp.operation);
+  const isCommandBlockedByReadOnly =
+    readOnlySession && selectedOp !== null && selectedOp.kind === "command";
 
   const executeSelected = async (): Promise<void> => {
-    if (!selectedOp) {
+    if (!selectedOp || isCommandBlockedByReadOnly) {
       return;
     }
     setValidationError(null);
+    setFieldErrors({});
 
-    let parsedPayload: Record<string, unknown>;
-    try {
-      const parsed: unknown = JSON.parse(payloadText);
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        setValidationError("Le payload JSON doit être un objet JSON (ex: {}).");
+    let parsedPayload: Record<string, unknown> = {};
+    if (selectedOp.kind !== "stream") {
+      try {
+        const parsed: unknown = JSON.parse(payloadText);
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+          const msg = "Les paramètres JSON doivent être un objet JSON (ex. {}).";
+          setFieldErrors({ payload: msg });
+          setValidationError(msg);
+          return;
+        }
+        parsedPayload = parsed as Record<string, unknown>;
+      } catch {
+        const msg = "Paramètres JSON syntaxiquement invalides.";
+        setFieldErrors({ payload: msg });
+        setValidationError(msg);
         return;
       }
-      parsedPayload = parsed as Record<string, unknown>;
-    } catch {
-      setValidationError("Payload JSON syntaxiquement invalide.");
-      return;
     }
 
     const effectiveProject = projectInput.trim() ? projectInput.trim() : null;
     if (effectiveProject && !isValidUuid(effectiveProject)) {
-      setValidationError("project_id doit être un UUID valide ou vide.");
+      const msg = "L’identifiant de projet doit être un UUID valide ou rester vide.";
+      setFieldErrors({ project: msg });
+      setValidationError(msg);
       return;
     }
 
     if (selectedOp.kind === "command") {
       if (isSensitive && !destructiveConfirmed) {
         setValidationError(
-          `Confirmation explicite requise avant d'exécuter l'acte sensible ${selectedOp.operation}.`,
+          `Confirmation explicite requise pour cette cible avant d'exécuter l'acte sensible ${selectedOp.operation}.`,
         );
         return;
       }
       const agg = aggregateInput.trim();
-      if (!isValidUuid(agg)) {
-        setValidationError("aggregate_id doit être un UUID valide non nul.");
+      if (!isValidNonNilUuid(agg)) {
+        const msg = "L’identifiant de cible (aggregate_id) doit être un UUID valide non nul.";
+        setFieldErrors({ aggregate: msg });
+        setValidationError(msg);
         return;
       }
-      const parsedRev = Number(revisionInput.trim());
+      const trimmedRev = revisionInput.trim();
+      if (trimmedRev.length === 0 || !/^\d+$/.test(trimmedRev)) {
+        const msg =
+          "La révision attendue (expected_revision) est obligatoire et doit être un entier >= 0 (ex. 0).";
+        setFieldErrors({ revision: msg });
+        setValidationError(msg);
+        return;
+      }
+      const parsedRev = Number(trimmedRev);
       if (!Number.isSafeInteger(parsedRev) || parsedRev < 0) {
-        setValidationError("expected_revision doit être un entier >= 0.");
+        const msg = "La révision attendue (expected_revision) doit être un entier >= 0.";
+        setFieldErrors({ revision: msg });
+        setValidationError(msg);
         return;
       }
+      setConfirmedSignature(null);
       await cmd.submit(selectedOp.operation, {
         projectId: effectiveProject,
         aggregateId: agg,
@@ -1514,10 +2016,25 @@ export function ParityOperationDrawer({
     }
 
     if (selectedOp.kind === "stream") {
+      if (streamConnecting) {
+        return;
+      }
       stopStream();
       setStreamEvents([]);
+      const attempt = ++streamAttemptRef.current;
+      const opName = selectedOp.operation;
+      setStreamConnecting(true);
       const agg = aggregateInput.trim();
+      if (agg.length > 0 && !isValidNonNilUuid(agg)) {
+        setStreamConnecting(false);
+        const msg =
+          "L’identifiant de cible (aggregate_id) doit être un UUID valide non nul ou vide.";
+        setFieldErrors({ aggregate: msg });
+        setValidationError(msg);
+        return;
+      }
       try {
+        const observedSeq = { value: null as number | null };
         const sub = await transport.subscribeEvents(
           {
             project_id: effectiveProject,
@@ -1525,57 +2042,152 @@ export function ParityOperationDrawer({
             batch_limit: 20,
           },
           (notification) => {
+            if (!mountedRef.current || attempt !== streamAttemptRef.current) {
+              return;
+            }
             setStreamEvents((prev) => [...prev, notification].slice(-20));
+            const nextSeq = extractNotificationSequence(notification, streamSubRef.current);
+            if (nextSeq !== null) {
+              observedSeq.value =
+                observedSeq.value === null ? nextSeq : Math.max(observedSeq.value, nextSeq);
+              setStreamState((prev) =>
+                prev && nextSeq > prev.currentSequence
+                  ? { ...prev, currentSequence: nextSeq }
+                  : prev,
+              );
+            }
           },
         );
+        if (!mountedRef.current || attempt !== streamAttemptRef.current) {
+          sub.close();
+          return;
+        }
         streamSubRef.current = sub;
-        setStreamState({ sub, cursor: sub.cursor });
-        setQueryPreview(
-          `Abonnement SubscribeEvents actif (stream=${sub.cursor.stream_id}, seq=${String(sub.cursor.sequence)}).`,
-        );
+        const startSeq = sub.cursor.sequence;
+        const initialCurrent =
+          observedSeq.value !== null ? Math.max(startSeq, observedSeq.value) : startSeq;
+        setStreamState({
+          sub,
+          streamId: sub.cursor.stream_id,
+          initialSequence: startSeq,
+          currentSequence: initialCurrent,
+        });
+        setQueryPreview({
+          operation: opName,
+          kind: "stream",
+          data: `Abonnement en direct actif (départ seq=${String(startSeq)}).`,
+        });
       } catch (error) {
+        if (!mountedRef.current || attempt !== streamAttemptRef.current) {
+          return;
+        }
         const details = extractErrorDetails(error);
         setValidationError(`Erreur SubscribeEvents : ${details.message}`);
+      } finally {
+        if (mountedRef.current && attempt === streamAttemptRef.current) {
+          setStreamConnecting(false);
+        }
       }
       return;
     }
 
+    const reqSeq = ++querySeqRef.current;
+    const opName = selectedOp.operation;
     const query: GuiQueryInput = { project_id: effectiveProject, payload: parsedPayload };
     try {
-      const response = await transport.executeQuery(selectedOp.operation, query);
-      setQueryPreview(response.result);
+      const response = await transport.executeQuery(opName, query);
+      if (!mountedRef.current || reqSeq !== querySeqRef.current) {
+        return;
+      }
+      setQueryPreview({ operation: opName, kind: "query", data: response.result });
     } catch (error) {
+      if (!mountedRef.current || reqSeq !== querySeqRef.current) {
+        return;
+      }
       const details = extractErrorDetails(error);
-      setValidationError(`${selectedOp.operation} → erreur : ${details.message}`);
+      setValidationError(`${formatParityOperationTitle(opName)} → erreur : ${details.message}`);
     }
   };
 
   return (
-    <details className="space-parity-drawer">
+    <details
+      className="space-parity-drawer"
+      onToggle={(event) => {
+        if (!event.currentTarget.open && streamSubRef.current) {
+          stopStream();
+        }
+      }}
+    >
       <summary>Commandes avancées</summary>
-      <p className="space-muted">
-        Parité catalogue · {groups.length} groupes ·{" "}
-        {groups.reduce((acc, g) => acc + g.operations.length, 0)} correspondances
-      </p>
+      <div className="panel-header space-mt-1">
+        <p className="space-muted">
+          Actions complémentaires · {groups.length} catégories ·{" "}
+          {groups.reduce((acc, g) => acc + g.operations.length, 0)} opérations
+          <span className="sr-only"> (Parité catalogue)</span>
+        </p>
+        <label className="space-checkbox">
+          <input
+            type="checkbox"
+            checked={expertMode}
+            data-testid="parity-expert-mode-toggle"
+            onChange={(event) => {
+              setExpertMode(event.currentTarget.checked);
+            }}
+          />
+          <span>Mode expert (noms techniques)</span>
+        </label>
+      </div>
+      {readOnlySession ? (
+        <p className="space-muted space-mt-1" role="status" data-testid="parity-readonly-notice">
+          Session en lecture seule : les actions de modification sont désactivées ; les
+          consultations et abonnements restent accessibles.
+        </p>
+      ) : null}
+      {streamState ? (
+        <div
+          className="space-actions space-mt-2"
+          role="status"
+          data-testid="parity-active-stream-bar"
+        >
+          <span className="badge badge-success mono" data-testid="parity-stream-cursor-badge">
+            flux départ seq={String(streamState.initialSequence)} · courant seq=
+            {String(streamState.currentSequence)}
+          </span>
+          <Button className="control-button" onPress={stopStream}>
+            Arrêter l&apos;abonnement
+          </Button>
+        </div>
+      ) : null}
       <div className="space-parity-list">
         {groups.map((group) => (
           <div key={group.id} className="space-parity-group">
             <div className="header-meta">
-              <span className="badge mono">{group.id}</span>
+              {expertMode ? <span className="badge mono">{group.id}</span> : null}
               <span>{group.title}</span>
             </div>
             <div className="space-parity-ops">
-              {group.operations.map((op) => (
-                <Button
-                  key={`${group.id}-${op.operation}`}
-                  className="control-button mono"
-                  onPress={() => {
-                    selectOperation(op);
-                  }}
-                >
-                  {op.operation} ({op.tauriCommand})
-                </Button>
-              ))}
+              {group.operations.map((op) => {
+                const blockedReadOnly = readOnlySession && op.kind === "command";
+                const businessTitle = formatParityOperationTitle(op.operation);
+                return (
+                  <Button
+                    key={`${group.id}-${op.operation}`}
+                    className={expertMode ? "control-button mono" : "control-button"}
+                    isDisabled={blockedReadOnly}
+                    onPress={() => {
+                      if (!blockedReadOnly) {
+                        selectOperation(op);
+                      }
+                    }}
+                  >
+                    <span>{businessTitle}</span>
+                    <span className={expertMode ? "mono space-muted" : "sr-only"}>
+                      {" "}
+                      {op.operation} ({op.tauriCommand})
+                    </span>
+                  </Button>
+                );
+              })}
             </div>
           </div>
         ))}
@@ -1584,85 +2196,157 @@ export function ParityOperationDrawer({
       {selectedOp ? (
         <section className="space-parity-editor" aria-labelledby={editorTitleId}>
           <div className="panel-header">
-            <h4 id={editorTitleId} className="panel-title mono">
-              {selectedOp.operation} ({selectedOp.kind} · {selectedOp.tauriCommand})
+            <h4 id={editorTitleId} className="panel-title">
+              {formatParityOperationTitle(selectedOp.operation)}
+              {expertMode ? (
+                <span className="mono space-muted">
+                  {" "}
+                  — {selectedOp.operation} ({selectedOp.kind} · {selectedOp.tauriCommand})
+                </span>
+              ) : null}
             </h4>
-            <Button
-              className="control-button"
-              onPress={() => {
-                setSelectedOp(null);
-              }}
-            >
+            <Button className="control-button" onPress={closeEditor}>
               Fermer éditeur
             </Button>
           </div>
 
           <div className="space-form-grid">
             <label className="space-field">
-              <span>project_id (UUID ou vide)</span>
+              <span>
+                {expertMode ? "Projet · project_id (UUID ou vide)" : "Projet cible (optionnel)"}
+              </span>
+              {knownProjects.length > 0 ? (
+                <select
+                  className="control-input"
+                  aria-label="Choisir un projet connu"
+                  value={knownProjects.some((p) => p.id === projectInput) ? projectInput : ""}
+                  onChange={(e) => {
+                    setProjectInput(e.currentTarget.value);
+                    setConfirmedSignature(null);
+                  }}
+                >
+                  <option value="">Portée globale / saisie libre</option>
+                  {knownProjects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               <input
                 className="control-input mono"
+                aria-invalid={fieldErrors.project ? "true" : undefined}
+                aria-describedby={fieldErrors.project ? projectErrId : undefined}
+                placeholder="UUID du projet ou vide"
                 value={projectInput}
                 onChange={(e) => {
                   setProjectInput(e.currentTarget.value);
+                  setConfirmedSignature(null);
                 }}
               />
+              {fieldErrors.project ? (
+                <span id={projectErrId} className="badge badge-danger" role="alert">
+                  {fieldErrors.project}
+                </span>
+              ) : null}
             </label>
             {selectedOp.kind !== "query" ? (
               <label className="space-field">
-                <span>aggregate_id (UUID)</span>
+                <span>
+                  {expertMode
+                    ? "Cible · aggregate_id (UUID non nul)"
+                    : "Identifiant de la cible (UUID non nul)"}
+                </span>
                 <input
                   className="control-input mono"
+                  aria-invalid={fieldErrors.aggregate ? "true" : undefined}
+                  aria-describedby={fieldErrors.aggregate ? aggregateErrId : undefined}
+                  placeholder="UUID non nul de la ressource cible"
                   value={aggregateInput}
                   onChange={(e) => {
                     setAggregateInput(e.currentTarget.value);
+                    setConfirmedSignature(null);
                   }}
                 />
+                {fieldErrors.aggregate ? (
+                  <span id={aggregateErrId} className="badge badge-danger" role="alert">
+                    {fieldErrors.aggregate}
+                  </span>
+                ) : null}
               </label>
             ) : null}
             {selectedOp.kind === "command" ? (
               <label className="space-field">
-                <span>expected_revision</span>
+                <span>
+                  {expertMode
+                    ? "Révision attendue · expected_revision (entier >= 0)"
+                    : "Révision attendue (entier >= 0, obligatoire)"}
+                </span>
                 <input
                   type="number"
                   min={0}
+                  required
                   className="control-input mono"
+                  aria-invalid={fieldErrors.revision ? "true" : undefined}
+                  aria-describedby={fieldErrors.revision ? revisionErrId : undefined}
                   value={revisionInput}
                   onChange={(e) => {
                     setRevisionInput(e.currentTarget.value);
+                    setConfirmedSignature(null);
                   }}
                 />
+                {fieldErrors.revision ? (
+                  <span id={revisionErrId} className="badge badge-danger" role="alert">
+                    {fieldErrors.revision}
+                  </span>
+                ) : null}
               </label>
             ) : null}
           </div>
 
           {selectedOp.kind !== "stream" ? (
             <label className="space-field">
-              <span>Payload JSON typé</span>
+              <span>{expertMode ? "Payload JSON typé" : "Paramètres complémentaires (JSON)"}</span>
               <textarea
                 className="control-input mono"
                 rows={4}
+                aria-invalid={fieldErrors.payload ? "true" : undefined}
+                aria-describedby={fieldErrors.payload ? payloadErrId : undefined}
                 value={payloadText}
                 onChange={(e) => {
                   setPayloadText(e.currentTarget.value);
+                  setConfirmedSignature(null);
                 }}
               />
+              {fieldErrors.payload ? (
+                <span id={payloadErrId} className="badge badge-danger" role="alert">
+                  {fieldErrors.payload}
+                </span>
+              ) : null}
             </label>
           ) : null}
 
           {isSensitive ? (
-            <div className="space-warning-box" role="alert">
+            <div className="space-warning-box" role="alert" data-testid="parity-sensitive-confirm">
+              <p className="space-muted">
+                Récapitulatif de la cible :{" "}
+                <strong>{formatParityOperationTitle(selectedOp.operation)}</strong> · projet{" "}
+                <code className="mono">{projectInput.trim() || "global"}</code> · cible{" "}
+                <code className="mono">{aggregateInput.trim() || "non renseignée"}</code> · révision{" "}
+                <code className="mono">{revisionInput.trim() || "vide"}</code>. Toute modification
+                d’un champ annule cette confirmation.
+              </p>
               <label className="space-checkbox">
                 <input
                   type="checkbox"
                   checked={destructiveConfirmed}
                   onChange={(e) => {
-                    setDestructiveConfirmed(e.currentTarget.checked);
+                    setConfirmedSignature(e.currentTarget.checked ? targetSignature : null);
                   }}
                 />
                 <span>
                   Je confirme l&apos;exécution explicite de l&apos;acte sensible{" "}
-                  <code>{selectedOp.operation}</code>
+                  <code>{selectedOp.operation}</code> pour cette cible exacte
                 </span>
               </label>
             </div>
@@ -1671,23 +2355,20 @@ export function ParityOperationDrawer({
           <div className="space-actions">
             <Button
               className="control-button control-button-primary"
-              isDisabled={isSensitive && !destructiveConfirmed}
+              isDisabled={
+                isCommandBlockedByReadOnly ||
+                (isSensitive && !destructiveConfirmed) ||
+                (selectedOp.kind === "stream" && streamConnecting)
+              }
+              isPending={selectedOp.kind === "stream" && streamConnecting}
               onPress={() => {
                 void executeSelected();
               }}
             >
-              Exécuter l&apos;opération
+              {selectedOp.kind === "stream" && streamConnecting
+                ? "Connexion au flux…"
+                : "Exécuter l'opération"}
             </Button>
-            {streamState ? (
-              <>
-                <span className="badge badge-success mono">
-                  flux seq={String(streamState.cursor.sequence)}
-                </span>
-                <Button className="control-button" onPress={stopStream}>
-                  Arrêter l&apos;abonnement
-                </Button>
-              </>
-            ) : null}
           </div>
         </section>
       ) : null}
@@ -1700,14 +2381,14 @@ export function ParityOperationDrawer({
 
       {queryPreview !== null ? (
         <div className="space-mt-2" role="status" aria-live="polite">
-          {typeof queryPreview === "string" ? (
-            <p className="space-muted">{queryPreview}</p>
+          {typeof queryPreview.data === "string" ? (
+            <p className="space-muted">{queryPreview.data}</p>
           ) : (
             <StructuredDataView
-              title="Résultat de la requête"
+              title={`Résultat · ${formatParityOperationTitle(queryPreview.operation)}`}
               compact
               includeIdentifiers
-              data={queryPreview}
+              data={queryPreview.data}
             />
           )}
         </div>

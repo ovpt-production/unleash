@@ -477,7 +477,8 @@ describe("T-F014-004 · conversation IA réelle projetée", () => {
     render(<ChatSpace transport={transport} projectId={project} onConfigureModel={vi.fn()} />);
     await user.click(await screen.findByRole("button", { name: /Choisir un modèle, local-test/ }));
     expect(await screen.findByText("Aucune sonde enregistrée.")).toBeVisible();
-    const qualify = screen.getByRole("button", { name: "Qualifier ce modèle" });
+    await user.click(screen.getByText("Administration du profil & inventaire"));
+    const qualify = screen.getByRole("button", { name: "Actualiser les modèles disponibles" });
     await waitFor(() => {
       expect(qualify).toBeEnabled();
     });

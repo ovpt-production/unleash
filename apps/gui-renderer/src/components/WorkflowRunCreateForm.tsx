@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { record, text } from "../ipc/projections";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { newUuid } from "../ipc/uuid";
@@ -24,7 +25,8 @@ type RunReference = {
   automation?: AutomationRunSource;
 };
 type Submission =
-  { state: "refused"; message: string } | { state: "sending" | "observing"; target: RunReference };
+  | { state: "refused" | "blocked"; message: string }
+  | { state: "sending" | "observing"; target: RunReference };
 
 function refusalMessage(error: unknown) {
   if (typeof error !== "object" || error === null) return null;
@@ -107,6 +109,8 @@ export function WorkflowRunCreateForm({
   onPublishWorkflow?: (() => void) | undefined;
   onOpenMissions?: (() => void) | undefined;
 }) {
+  const { remoteSession } = useRuntimeContext();
+  const readOnlySession = remoteSession?.read_only === true;
   const id = useId();
   const summary = useRef<HTMLElement>(null);
   const feedback = useRef<HTMLDivElement>(null);
@@ -118,7 +122,9 @@ export function WorkflowRunCreateForm({
   const [attempt, setAttempt] = useState(0);
 
   const submission = submissions.get(projectId);
-  const canSubmit = submission === undefined || submission.state === "refused";
+  const canSubmit =
+    !readOnlySession &&
+    (submission === undefined || submission.state === "refused" || submission.state === "blocked");
   const target = submission?.state === "observing" ? submission.target : null;
   const request = useMemo<GuiQueryInput | null>(
     () => (target === null ? null : { project_id: projectId, payload: { run_id: target.runId } }),
@@ -152,7 +158,7 @@ export function WorkflowRunCreateForm({
   }
 
   async function prepare(preparation: Preparation) {
-    if (!projectId || !canSubmit || sending.current.has(projectId)) return;
+    if (readOnlySession || !projectId || !canSubmit || sending.current.has(projectId)) return;
     const {
       workflowId,
       version,
@@ -180,7 +186,7 @@ export function WorkflowRunCreateForm({
     sending.current.add(projectId);
     feedback.current?.focus();
     recordSubmission({ state: "sending", target: proposed });
-    let refusal: string | null = null;
+    let outcome: Submission | null = null;
     try {
       const receipt = await transport.submitCommand("CreateRun", {
         command_id: commandId,
@@ -206,26 +212,38 @@ export function WorkflowRunCreateForm({
           ...(inputs ? { inputs } : {}),
         },
       });
-      if (
-        receipt.command_id === commandId &&
-        receipt.aggregate_id === proposed.runId &&
-        receipt.state === "rejected"
-      ) {
-        refusal = "Vérifiez les références saisies.";
+      if (receipt.command_id === commandId && receipt.aggregate_id === proposed.runId) {
+        if (receipt.state === "rejected") {
+          outcome = { state: "refused", message: "Vérifiez les références saisies." };
+        } else if (receipt.state === "blocked") {
+          outcome = {
+            state: "blocked",
+            message:
+              "La commande a été bloquée avant la création de l’exécution. Corrigez la préparation ou vérifiez les autorisations avant de réessayer.",
+          };
+        }
       }
     } catch (error) {
-      refusal = refusalMessage(error);
+      const message = refusalMessage(error);
+      if (message !== null) {
+        outcome = { state: "refused", message };
+      }
     } finally {
       sending.current.delete(projectId);
     }
-    recordSubmission(
-      refusal === null
-        ? { state: "observing", target: proposed }
-        : { state: "refused", message: refusal },
-    );
+    recordSubmission(outcome ?? { state: "observing", target: proposed });
   }
 
   if (!projectId) return null;
+
+  if (readOnlySession) {
+    return (
+      <p className="space-muted workflow-run-readonly-notice" role="status">
+        Préparation d’exécution indisponible en session lecture seule. Les fiches d’exécutions
+        existantes restent consultables.
+      </p>
+    );
+  }
 
   return (
     <details
@@ -245,6 +263,9 @@ export function WorkflowRunCreateForm({
         {submission?.state === "refused" ? (
           <p role="alert">Préparation refusée. {submission.message}</p>
         ) : null}
+        {submission?.state === "blocked" ? (
+          <p role="alert">Préparation bloquée. {submission.message}</p>
+        ) : null}
         {submission?.state === "sending" || (target !== null && read.state === "loading") ? (
           <p>Vérification de la préparation…</p>
         ) : null}
@@ -253,15 +274,28 @@ export function WorkflowRunCreateForm({
             <p role="alert">
               Préparation non confirmée. Relisez cette exécution pour retrouver son état.
             </p>
-            <Button
-              className="control-button"
-              onPress={() => {
-                feedback.current?.focus();
-                setAttempt((value) => value + 1);
-              }}
-            >
-              Relire le run demandé
-            </Button>
+            <div className="workflow-run-create-actions">
+              <Button
+                className="control-button"
+                onPress={() => {
+                  feedback.current?.focus();
+                  setAttempt((value) => value + 1);
+                }}
+              >
+                Relire l’exécution demandée
+              </Button>
+              {read.code === "NotFoundOrHidden" ? (
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    summary.current?.focus();
+                    recordSubmission(null);
+                  }}
+                >
+                  Revenir au formulaire
+                </Button>
+              ) : null}
+            </div>
             <TechnicalDetails
               title="Référence de l’exécution"
               entries={[{ label: "Identifiant", value: target.runId, copyable: true }]}
@@ -270,7 +304,7 @@ export function WorkflowRunCreateForm({
         ) : null}
         {target !== null && read.state === "ready" ? (
           <section className="workflow-run-detail" aria-labelledby={id}>
-            <h3 id={id}>Run créé</h3>
+            <h3 id={id}>Exécution créée</h3>
             {target.published ? <p>{target.published.label} · Prêt à consulter</p> : null}
             {target.automation ? (
               <p>
@@ -284,7 +318,7 @@ export function WorkflowRunCreateForm({
                   onConsult(target.runId);
                 }}
               >
-                Consulter le run créé
+                Consulter l’exécution créée
               </Button>
               <Button
                 className="control-button"

@@ -11,6 +11,8 @@ export type ParsedUnleashRoute = {
   readonly query: URLSearchParams;
   readonly canonicalPath: string;
   readonly wasLegacy: boolean;
+  readonly notFound: boolean;
+  readonly unknownPath: string | null;
 };
 
 export type UnleashRouteInput = {
@@ -160,6 +162,54 @@ function stripBasePath(pathname: string, basePath: string): string {
   return normalizedPath;
 }
 
+const RESERVED_WORKFLOW_SEGMENTS: ReadonlySet<string> = new Set([
+  "runs",
+  "drafts",
+  "new",
+  "timeline",
+  "item",
+]);
+
+const RESERVED_ITEM_MARKER: ReadonlySet<string> = new Set(["item"]);
+
+function buildItemSegments(
+  base: string,
+  itemId: string,
+  reservedSegments: ReadonlySet<string> = RESERVED_ITEM_MARKER,
+): string {
+  // AUI-3051 : isoler les identifiants portant un nom réservé de sous-vue sous /item/.
+  // AUI-3048 : les identifiants contenant des points (ex. wf.palier1.debutant, skill.audit-secu)
+  // conservent le chemin canonique UX-30 grâce au fallback SPA d'assets.rs sur les préfixes applicatifs.
+  if (reservedSegments.has(itemId)) {
+    return `${base}/item/${encodeSegment(itemId)}`;
+  }
+  return `${base}/${encodeSegment(itemId)}`;
+}
+
+function parseOptionalItemTail(tail: readonly string[]): string | null | undefined {
+  if (tail.length === 0) {
+    return null;
+  }
+  const first = tail[0];
+  if (first === undefined) {
+    return null;
+  }
+  if (first === "item") {
+    const idSeg = tail[1];
+    if (!idSeg) {
+      return undefined;
+    }
+    if (tail.length === 2 || (tail.length === 3 && tail[2] === "view")) {
+      return decodeSegment(idSeg);
+    }
+    return undefined;
+  }
+  if (tail.length === 1) {
+    return decodeSegment(first);
+  }
+  return undefined;
+}
+
 function buildRelativeCanonicalPath(route: {
   readonly destination: Destination;
   readonly itemId?: string | null;
@@ -174,38 +224,40 @@ function buildRelativeCanonicalPath(route: {
 
   switch (route.destination) {
     case "chat":
-      return itemId ? `/chat/${encodeSegment(itemId)}` : "/chat";
+      return itemId ? buildItemSegments("/chat", itemId) : "/chat";
     case "overview":
       return "/overview";
     case "workflows":
       if (subView === "runs") {
-        return itemId ? `/workflows/runs/${encodeSegment(itemId)}` : "/workflows/runs";
+        return itemId ? buildItemSegments("/workflows/runs", itemId) : "/workflows/runs";
       }
-      if (subView === "drafts" || subView === "new") {
+      if (subView === "drafts" || subView === "new" || subView === "timeline") {
         return `/workflows/${subView}`;
       }
-      return itemId ? `/workflows/${encodeSegment(itemId)}` : "/workflows";
+      return itemId
+        ? buildItemSegments("/workflows", itemId, RESERVED_WORKFLOW_SEGMENTS)
+        : "/workflows";
     case "automations":
-      return itemId ? `/automations/${encodeSegment(itemId)}` : "/automations";
+      return itemId ? buildItemSegments("/automations", itemId) : "/automations";
     case "conversations":
-      return itemId ? `/conversations/${encodeSegment(itemId)}` : "/conversations";
+      return itemId ? buildItemSegments("/conversations", itemId) : "/conversations";
     case "agents":
-      return itemId ? `/agents/${encodeSegment(itemId)}` : "/agents";
+      return itemId ? buildItemSegments("/agents", itemId) : "/agents";
     case "knowledge":
       return "/knowledge";
     case "activity":
       if (subView === "terminals") {
-        return itemId ? `/activity/terminals/${encodeSegment(itemId)}` : "/activity/terminals";
+        return itemId ? buildItemSegments("/activity/terminals", itemId) : "/activity/terminals";
       }
       return "/activity";
     case "reports":
-      return itemId ? `/reports/${encodeSegment(itemId)}` : "/reports";
+      return itemId ? buildItemSegments("/reports", itemId) : "/reports";
     case "skills":
-      return itemId ? `/skills/${encodeSegment(itemId)}` : "/skills";
+      return itemId ? buildItemSegments("/skills", itemId) : "/skills";
     case "connectors":
-      return itemId ? `/connectors/${encodeSegment(itemId)}` : "/connectors";
+      return itemId ? buildItemSegments("/connectors", itemId) : "/connectors";
     case "workspaces":
-      return itemId ? `/workspaces/${encodeSegment(itemId)}` : "/workspaces";
+      return itemId ? buildItemSegments("/workspaces", itemId) : "/workspaces";
     case "settings": {
       const normalizedSubView = normalizeSettingsSubView(subView);
       return normalizedSubView ? `/settings/${normalizedSubView}` : "/settings";
@@ -234,8 +286,8 @@ function parseSegments(
     return null;
   }
 
-  const second = segments[1] ? decodeSegment(segments[1]) : null;
-  const third = segments[2] ? decodeSegment(segments[2]) : null;
+  const tail = segments.slice(1);
+  const second = tail[0] ? decodeSegment(tail[0]) : null;
 
   switch (head) {
     case "chat":
@@ -245,27 +297,64 @@ function parseSegments(
     case "reports":
     case "skills":
     case "connectors":
-    case "workspaces":
-      return { destination: head, itemId: second, subView: null };
+    case "workspaces": {
+      const itemId = parseOptionalItemTail(tail);
+      if (itemId === undefined) {
+        return null;
+      }
+      return { destination: head, itemId, subView: null };
+    }
     case "overview":
     case "knowledge":
-      return { destination: head, itemId: null, subView: null };
-    case "workflows":
-      if (second === "runs") {
-        return { destination: "workflows", itemId: third, subView: "runs" };
+      if (tail.length > 0) {
+        return null;
       }
-      if (second === "drafts" || second === "new") {
+      return { destination: head, itemId: null, subView: null };
+    case "workflows": {
+      if (tail.length === 0) {
+        return { destination: "workflows", itemId: null, subView: null };
+      }
+      if (second === "runs") {
+        const runId = parseOptionalItemTail(tail.slice(1));
+        if (runId === undefined) {
+          return null;
+        }
+        return { destination: "workflows", itemId: runId, subView: "runs" };
+      }
+      if (second === "drafts" || second === "new" || second === "timeline") {
+        if (tail.length > 1) {
+          return null;
+        }
         return { destination: "workflows", itemId: null, subView: second };
       }
-      return { destination: "workflows", itemId: second, subView: null };
-    case "activity":
-      if (second === "terminals") {
-        return { destination: "activity", itemId: third, subView: "terminals" };
+      const itemId = parseOptionalItemTail(tail);
+      if (itemId === undefined) {
+        return null;
       }
-      return { destination: "activity", itemId: null, subView: null };
+      return { destination: "workflows", itemId, subView: null };
+    }
+    case "activity": {
+      if (tail.length === 0) {
+        return { destination: "activity", itemId: null, subView: null };
+      }
+      if (second === "terminals") {
+        const terminalId = parseOptionalItemTail(tail.slice(1));
+        if (terminalId === undefined) {
+          return null;
+        }
+        return { destination: "activity", itemId: terminalId, subView: "terminals" };
+      }
+      return null;
+    }
     case "settings": {
-      const subParts = segments.slice(1).map((segment) => decodeSegment(segment).toLowerCase());
+      if (tail.length === 0) {
+        return { destination: "settings", itemId: null, subView: null };
+      }
+      const subParts = tail.map((segment) => decodeSegment(segment).toLowerCase());
       const normalizedSubView = normalizeSettingsSubView(subParts.join("/"));
+      if (!normalizedSubView) {
+        return null;
+      }
       return { destination: "settings", itemId: null, subView: normalizedSubView };
     }
   }
@@ -310,7 +399,10 @@ function extractLegacyTarget(
     return null;
   }
 
-  if (trimmedHash.includes("=")) {
+  // AUI-3050 : séparer d'abord chemin et requête de fragment (ex. #skills/sk-1?filter=recent)
+  // avant de tester le format historique clé=valeur (#view=...&q=...).
+  const questionIdx = trimmedHash.indexOf("?");
+  if (questionIdx === -1 && trimmedHash.includes("=")) {
     const hashParams = new URLSearchParams(trimmedHash);
     const hashTarget = hashParams.get("view") ?? hashParams.get("space");
     if (hashTarget !== null && hashTarget.trim().length > 0) {
@@ -335,10 +427,8 @@ function extractLegacyTarget(
     return null;
   }
 
-  const hashPathOnly = trimmedHash.split("?")[0] ?? "";
-  const hashQueryRaw = trimmedHash.includes("?")
-    ? trimmedHash.slice(trimmedHash.indexOf("?") + 1)
-    : "";
+  const hashPathOnly = questionIdx === -1 ? trimmedHash : trimmedHash.slice(0, questionIdx);
+  const hashQueryRaw = questionIdx === -1 ? "" : trimmedHash.slice(questionIdx + 1);
   const cleanedSegments = hashPathOnly
     .replace(/^\/+|\/+$/g, "")
     .split("/")
@@ -353,12 +443,37 @@ function extractLegacyTarget(
   if (hashQueryRaw.length > 0) {
     const hashSearch = new URLSearchParams(hashQueryRaw);
     hashSearch.forEach((value, key) => {
-      if (key !== "view" && key !== "space") {
+      if (key !== "view" && key !== "space" && key !== "unleash_launch") {
         extraQuery.set(key, value);
       }
     });
   }
   return { ...parsed, extraQuery };
+}
+
+function promoteLegacyWorkflowTab(
+  parsed: {
+    readonly destination: Destination;
+    readonly itemId: string | null;
+    readonly subView: string | null;
+  },
+  query: URLSearchParams,
+): {
+  readonly destination: Destination;
+  readonly itemId: string | null;
+  readonly subView: string | null;
+  readonly promoted: boolean;
+} {
+  if (
+    parsed.destination === "workflows" &&
+    parsed.subView === null &&
+    parsed.itemId === null &&
+    query.get("tab") === "timeline"
+  ) {
+    query.delete("tab");
+    return { destination: "workflows", itemId: null, subView: "timeline", promoted: true };
+  }
+  return { ...parsed, promoted: false };
 }
 
 export function parseUnleashRoute(
@@ -374,14 +489,17 @@ export function parseUnleashRoute(
 
   const legacy = extractLegacyTarget(loc.search, loc.hash, defaultDestination);
   if (legacy) {
-    const canonicalPath = buildRelativeCanonicalPath(legacy);
+    const promoted = promoteLegacyWorkflowTab(legacy, legacy.extraQuery);
+    const canonicalPath = buildRelativeCanonicalPath(promoted);
     return {
-      destination: legacy.destination,
-      itemId: legacy.itemId,
-      subView: legacy.subView,
+      destination: promoted.destination,
+      itemId: promoted.itemId,
+      subView: promoted.subView,
       query: legacy.extraQuery,
       canonicalPath,
       wasLegacy: true,
+      notFound: false,
+      unknownPath: null,
     };
   }
 
@@ -391,22 +509,27 @@ export function parseUnleashRoute(
     .split("/")
     .filter(Boolean);
 
-  const parsed = parseSegments(segments, defaultDestination) ?? {
+  const parsedMatch = parseSegments(segments, defaultDestination);
+  const notFound = parsedMatch === null && segments.length > 0;
+  const resolvedBase = parsedMatch ?? {
     destination: defaultDestination,
     itemId: null,
     subView: null,
   };
 
   const query = normalizeQuery(new URLSearchParams(loc.search));
-  const canonicalPath = buildRelativeCanonicalPath(parsed);
+  const promoted = promoteLegacyWorkflowTab(resolvedBase, query);
+  const canonicalPath = buildRelativeCanonicalPath(promoted);
 
   return {
-    destination: parsed.destination,
-    itemId: parsed.itemId,
-    subView: parsed.subView,
+    destination: promoted.destination,
+    itemId: promoted.itemId,
+    subView: promoted.subView,
     query,
     canonicalPath,
-    wasLegacy: false,
+    wasLegacy: promoted.promoted,
+    notFound,
+    unknownPath: notFound ? relativePathname : null,
   };
 }
 

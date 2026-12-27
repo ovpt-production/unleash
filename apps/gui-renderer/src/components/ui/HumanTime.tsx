@@ -13,12 +13,24 @@ const SHORT_DATE_FORMAT = new Intl.DateTimeFormat("fr-FR", {
   year: "numeric",
 });
 
+const SHORT_DATE_TIME_FORMAT = new Intl.DateTimeFormat("fr-FR", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 function toDate(value: string | number | Date): Date | null {
   const date = value instanceof Date ? value : new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-export function formatRelativeTimeFr(value: string | number | Date, nowMs = Date.now()): string {
+export function formatRelativeTimeFr(
+  value: string | number | Date,
+  nowMs = Date.now(),
+  options?: { readonly includeFutureTime?: boolean },
+): string {
   const date = toDate(value);
   if (!date) {
     return typeof value === "string" ? value : "Date inconnue";
@@ -28,7 +40,9 @@ export function formatRelativeTimeFr(value: string | number | Date, nowMs = Date
     const aheadMin = Math.round(Math.abs(diffSeconds) / 60);
     if (aheadMin < 1) return "dans quelques secondes";
     if (aheadMin < 60) return `dans ${String(aheadMin)} min`;
-    return SHORT_DATE_FORMAT.format(date);
+    return options?.includeFutureTime
+      ? SHORT_DATE_TIME_FORMAT.format(date)
+      : SHORT_DATE_FORMAT.format(date);
   }
   if (diffSeconds < 45) return "à l’instant";
   const diffMin = Math.round(diffSeconds / 60);
@@ -64,7 +78,7 @@ export function HumanTime({
   }
   const iso = date.toISOString();
   const exact = EXACT_DATE_FORMAT.format(date);
-  const relative = formatRelativeTimeFr(date);
+  const relative = formatRelativeTimeFr(date, Date.now(), { includeFutureTime: true });
   return (
     <time
       dateTime={iso}

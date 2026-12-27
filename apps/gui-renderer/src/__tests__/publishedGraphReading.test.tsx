@@ -137,10 +137,9 @@ it.each(stages)("expose la fin de lecture de %s en erreur sans lancer d’export
   expect(pending, "lecture de la définition en cours").toBe(true);
   expect(reading()).toBe(false);
   expect(screen.getByRole("button", { name: /Exécution · Exécution · En pause/ })).toBeVisible();
-  if (stage === "GetWorkflowVersion") {
-    expect(screen.queryByRole("button", { name: createLabel })).toBeNull();
-    expect(screen.getByText(/indisponible pour cette version/)).toBeVisible();
-  } else expect(screen.getByRole("button", { name: createLabel })).toBeVisible();
+  expect(screen.queryByRole("button", { name: createLabel })).toBeNull();
+  expect(screen.getByRole("button", { name: "Réessayer" })).toBeVisible();
+  expect(screen.getByText(/Incident temporaire lors de la lecture de la définition/)).toBeVisible();
   expect(bus.commands("ExportBundle")).toHaveLength(0);
 });
 it("une ancienne erreur ne remplace pas l’activité affichée pour v7", async () => {

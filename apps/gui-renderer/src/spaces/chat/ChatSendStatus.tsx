@@ -14,10 +14,12 @@ export function ChatSendStatus({
   sender,
   active,
   showCommitted = true,
+  onIsolateUnknown,
 }: {
   sender: ChatSender;
   active: boolean;
   showCommitted?: boolean;
+  onIsolateUnknown?: () => void;
 }) {
   const { state, checking } = sender;
   if (state.kind === "idle") return null;
@@ -36,13 +38,20 @@ export function ChatSendStatus({
     );
   }
   if (state.kind === "refused") {
+    const isReceiptStateRefusal = state.code === "blocked" || state.code === "rejected";
+    const humanReason = isReceiptStateRefusal
+      ? state.code === "blocked"
+        ? "Cet envoi a été bloqué par la politique de sécurité ou de budget active. Vérifiez le modèle sélectionné ou les paramètres avant de réessayer."
+        : "Cet envoi a été rejeté par le service. Vérifiez l’état de la conversation et votre saisie avant de réessayer."
+      : state.details;
     return (
       <div className="chat-feedback" role="alert">
         <strong>Le message a été refusé.</strong>
-        <p>{state.details}</p>
+        <p>{humanReason}</p>
         <details className="chat-technical">
           <summary>Détails techniques</summary>
           <p>{state.code}</p>
+          {isReceiptStateRefusal ? <code>{state.details}</code> : null}
         </details>
       </div>
     );
@@ -67,17 +76,31 @@ export function ChatSendStatus({
       </div>
     );
   }
+  const isTerminalCheck = state.check === "expired" || state.check === "historical";
   return (
     <div className="chat-feedback" role="alert">
       <strong>Envoi à vérifier.</strong>
-      <Button
-        className="control-button"
-        isDisabled={checking || !active}
-        onPress={() => void sender.verify()}
-      >
-        {checking ? "Vérification en cours…" : "Vérifier l’envoi"}
-      </Button>
+      <div className="chat-inline">
+        <Button
+          className="control-button"
+          isDisabled={checking || !active}
+          onPress={() => void sender.verify()}
+        >
+          {checking ? "Vérification en cours…" : "Vérifier l’envoi"}
+        </Button>
+        {isTerminalCheck && onIsolateUnknown ? (
+          <Button className="control-button" onPress={onIsolateUnknown}>
+            Conserver le suivi et ouvrir un autre fil
+          </Button>
+        ) : null}
+      </div>
       {state.check ? <p>{CHECK_MESSAGES[state.check]}</p> : null}
+      {isTerminalCheck ? (
+        <p className="chat-muted">
+          La confirmation automatique n’est plus possible pour ce reçu. Aucun renvoi automatique ne
+          sera effectué : consultez le fil ou ouvrez une autre conversation.
+        </p>
+      ) : null}
       <details className="chat-technical">
         <summary>Détails techniques</summary>
         <p>{state.details}</p>

@@ -11,16 +11,22 @@ import type { GuiQueryInput, TerminalProjection, TransportAdapter } from "../ipc
 import { useIpcRead } from "../ipc/useIpcRead";
 import {
   CommandFeedbackBox,
+  InlineConfirmDialog,
   ParityOperationDrawer,
   QueryStateView,
+  asOptionalRecord,
+  decodeRecordList,
   formatApprovalReason,
   formatEnumLabel,
   isValidUuid,
+  readOptionalString,
+  readString,
   readUrlSearchParam,
   useProjectDirectory,
   useSpaceCommand,
   useUrlSearchParamSync,
 } from "./shared";
+import { readCurrentCommandReceipt } from "./useOrchestrationCommand";
 import { BackupsPanel } from "./terminals/BackupsPanel";
 import {
   decodeProcesses,
@@ -32,11 +38,129 @@ import {
   isActiveProcessState,
   processSessionOptions,
   type HumanDispositionChoice,
+  type ProcessRow,
   type ReconcileOutcomeChoice,
 } from "./terminals/terminalReads";
 import "../styles/settings-terminals.css";
 
 const EMPTY_TERMINAL_LINES: string[] = [];
+const MAX_PROCESS_AUTO_HOPS = 10;
+const SHA256_REF_RE = /^sha256:[0-9a-f]{64}$/i;
+const DEFAULT_RECONCILE_REASON = "Réconciliation explicite après inspection";
+const DEFAULT_RESOLVE_REASON = "Décision humaine enregistrée sans fabriquer de succès";
+
+type ProcessRowWithAction = ProcessRow & {
+  readonly actionId: string | null;
+};
+
+type ProcessesPage = {
+  readonly items: readonly ProcessRowWithAction[];
+  readonly nextCursor: string | null;
+};
+
+type RecoveryReportView = {
+  readonly items: ReturnType<typeof decodeRecovery>;
+  readonly truncationWarning: string | null;
+};
+
+type EvidenceOption = {
+  readonly ref: string;
+  readonly label: string;
+  readonly description: string;
+};
+
+type EvidenceCheckView = {
+  readonly availability: string;
+  readonly evidenceId: string | null;
+  readonly digest: string | null;
+};
+
+function decodeProcessesPage(value: unknown): ProcessesPage {
+  const baseRows = decodeProcesses(value);
+  const rawRecords = decodeRecordList(value, ["processes", "items"]);
+  const items: ProcessRowWithAction[] = baseRows.map((row, idx) => {
+    const raw = rawRecords[idx];
+    return {
+      ...row,
+      actionId: raw ? readOptionalString(raw, "action_id") : null,
+    };
+  });
+  const container = asOptionalRecord(value);
+  return {
+    items,
+    nextCursor: container ? readOptionalString(container, "next_cursor") : null,
+  };
+}
+
+function decodeRecoveryReport(value: unknown): RecoveryReportView {
+  const container = asOptionalRecord(value);
+  return {
+    items: decodeRecovery(value),
+    truncationWarning: container ? readOptionalString(container, "truncation_warning") : null,
+  };
+}
+
+function decodeEvidenceOptions(value: unknown): EvidenceOption[] {
+  const byRef = new Map<string, EvidenceOption>();
+  for (const rec of decodeRecordList(value, ["items", "events"])) {
+    const payload = asOptionalRecord(rec.payload);
+    const evidenceId =
+      (payload ? readOptionalString(payload, "evidence_id") : null) ??
+      (payload ? readOptionalString(payload, "observation_evidence_id") : null) ??
+      readOptionalString(rec, "evidence_id");
+    const digest =
+      (payload ? readOptionalString(payload, "evidence_ref") : null) ??
+      (payload ? readOptionalString(payload, "digest") : null) ??
+      (payload ? readOptionalString(payload, "content_hash") : null);
+    const ref = evidenceId ?? digest;
+    if (!ref || byRef.has(ref)) continue;
+    const summary =
+      (payload ? readOptionalString(payload, "summary") : null) ??
+      (payload ? readOptionalString(payload, "kind") : null) ??
+      readString(rec, "event_type", "Observation");
+    const occurredAt = readOptionalString(rec, "occurred_at");
+    byRef.set(ref, {
+      ref,
+      label: `${summary} · ${ref.slice(0, 14)}`,
+      description: occurredAt ? `Observée le ${occurredAt}` : "Preuve d’observation enregistrée",
+    });
+  }
+  return Array.from(byRef.values());
+}
+
+function decodeEvidenceCheck(value: unknown): EvidenceCheckView {
+  const rec = asOptionalRecord(value);
+  const meta = rec ? asOptionalRecord(rec.evidence) : null;
+  const source = meta ?? rec;
+  const availability =
+    (source ? readOptionalString(source, "availability") : null) ??
+    (rec ? readOptionalString(rec, "availability") : null) ??
+    (source && (readOptionalString(source, "evidence_id") || readOptionalString(source, "digest"))
+      ? "available"
+      : "unavailable");
+  return {
+    availability,
+    evidenceId: source ? readOptionalString(source, "evidence_id") : null,
+    digest: source ? readOptionalString(source, "digest") : null,
+  };
+}
+
+function isValidEvidenceRef(ref: string): boolean {
+  const trimmed = ref.trim();
+  return isValidUuid(trimmed) || SHA256_REF_RE.test(trimmed);
+}
+
+function parseStrictDimension(raw: string, min: number, max: number): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    return null;
+  }
+  return value;
+}
 
 export function TerminalsSpace({
   transport,
@@ -59,7 +183,10 @@ export function TerminalsSpace({
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const headingId = useId();
-  const [attempt, setAttempt] = useState(0);
+  // Découpler les cycles de lecture : catalogue projets, reprise globale et suivi live terminal.
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
+  const [recoveryAttempt, setRecoveryAttempt] = useState(0);
+  const [liveAttempt, setLiveAttempt] = useState(0);
   const [manualSelection, setManualSelection] = useState<{
     uuid: string;
     forId: string | null;
@@ -86,11 +213,23 @@ export function TerminalsSpace({
   const [backupsOpened, setBackupsOpened] = useState(
     () => readUrlSearchParam("activityTab") === "backups",
   );
-  const [rows, setRows] = useState(24);
-  const [cols, setCols] = useState(100);
+  const [backupsInitialized, setBackupsInitialized] = useState(
+    () => readUrlSearchParam("activityTab") === "backups",
+  );
+  const [rowsInput, setRowsInput] = useState("24");
+  const [colsInput, setColsInput] = useState("100");
   const [recoveryFilter, setRecoveryFilter] = useState(
     () => readUrlSearchParam("recoveryFilter") ?? "",
   );
+  const [processPagination, setProcessPagination] = useState<{
+    project: string;
+    cursor: string;
+    previous: readonly ProcessRowWithAction[];
+    autoHops: number;
+  } | null>(null);
+  const [confirmStopTarget, setConfirmStopTarget] = useState<ProcessRowWithAction | null>(null);
+  const [abandonedCommandId, setAbandonedCommandId] = useState<string | null>(null);
+
   useUrlSearchParamSync({
     terminal: selectedProcessUuid,
     action: selectedActionId,
@@ -98,22 +237,40 @@ export function TerminalsSpace({
     activityTab: backupsOpened ? "backups" : null,
   });
   const ptyInputRef = useRef<HTMLInputElement | null>(null);
-  const [reconcileOutcome, setReconcileOutcome] = useState<ReconcileOutcomeChoice | "">("");
-  const [reconcileReason, setReconcileReason] = useState(
-    "Réconciliation explicite après inspection",
-  );
-  const [humanDisposition, setHumanDisposition] = useState<HumanDispositionChoice>("");
-  const [humanOutcomeReason, setHumanOutcomeReason] = useState(
-    "Décision humaine enregistrée sans fabriquer de succès",
-  );
-  const [confirmResolveOutcome, setConfirmResolveOutcome] = useState(false);
+  const pendingPtyFocusRef = useRef(false);
 
-  const projectsDir = useProjectDirectory(transport, null, attempt, daemonReady);
+  // Brouillons de réconciliation et décision liés strictement à `${actionId}@${revision}`.
+  const [reconcileDraft, setReconcileDraft] = useState<{
+    targetKey: string;
+    outcome: ReconcileOutcomeChoice | "";
+    reason: string;
+    evidenceRef: string;
+  } | null>(null);
+  const [resolveDraft, setResolveDraft] = useState<{
+    targetKey: string;
+    disposition: HumanDispositionChoice;
+    reason: string;
+    confirmed: boolean;
+    evidenceRef: string;
+  } | null>(null);
+
+  const projectsDir = useProjectDirectory(transport, null, catalogAttempt, daemonReady);
   const activeProject = projectsDir.selectedProjectId;
+  const projectNames = useMemo(
+    () => new Map(projectsDir.projects.map(({ id, name }) => [id, name])),
+    [projectsDir.projects],
+  );
+  const activeProcessPage = processPagination?.project === activeProject ? processPagination : null;
 
   const processReq = useMemo<GuiQueryInput | null>(
-    () => (daemonReady && activeProject ? { project_id: activeProject, payload: {} } : null),
-    [activeProject, daemonReady],
+    () =>
+      daemonReady && activeProject
+        ? {
+            project_id: activeProject,
+            payload: activeProcessPage ? { opaque_cursor: activeProcessPage.cursor } : {},
+          }
+        : null,
+    [activeProcessPage, activeProject, daemonReady],
   );
   const recoveryReq = useMemo<GuiQueryInput | null>(
     () => (daemonReady ? { project_id: null, payload: {} } : null),
@@ -123,27 +280,38 @@ export function TerminalsSpace({
     transport,
     "ListProcesses",
     processReq,
-    decodeProcesses,
-    attempt,
+    decodeProcessesPage,
+    liveAttempt,
   );
   const recoveryRead = useIpcRead(
     transport,
     "InspectRecovery",
     recoveryReq,
-    decodeRecovery,
-    attempt,
+    decodeRecoveryReport,
+    recoveryAttempt,
   );
-  const selectedProcess = useMemo(() => {
-    const processes =
-      processesRead.state === "ready" ? processesRead.data : (processesRead.previousData ?? []);
+
+  const processesPageData =
+    processesRead.state === "ready" ? processesRead.data : processesRead.previousData;
+  const processes = useMemo<ProcessRowWithAction[]>(() => {
+    const byUuid = new Map<string, ProcessRowWithAction>();
+    for (const row of activeProcessPage?.previous ?? []) {
+      byUuid.set(row.processRunUuid, row);
+    }
+    for (const row of processesPageData?.items ?? []) {
+      byUuid.set(row.processRunUuid, row);
+    }
+    return Array.from(byUuid.values());
+  }, [activeProcessPage, processesPageData]);
+  const processesNextCursor = processesPageData?.nextCursor ?? null;
+
+  const selectedProcess = useMemo<ProcessRowWithAction | null>(() => {
     if (externalTarget) {
       return processes.find((process) => process.terminalId === externalTarget) ?? null;
     }
     if (selectedProcessUuid) {
-      const match = processes.find((p) => p.processRunUuid === selectedProcessUuid);
-      if (match) {
-        return match;
-      }
+      // Ne jamais substituer silencieusement une session demandée par l’adresse ou la sélection.
+      return processes.find((p) => p.processRunUuid === selectedProcessUuid) ?? null;
     }
     return (
       processes.find((process) => process.terminalId && isActiveProcessState(process.state)) ??
@@ -151,7 +319,47 @@ export function TerminalsSpace({
       processes[0] ??
       null
     );
-  }, [processesRead, selectedProcessUuid, externalTarget]);
+  }, [processes, selectedProcessUuid, externalTarget]);
+
+  // Avancer automatiquement la pagination ListProcesses lorsqu’une cible explicite manque encore.
+  useEffect(() => {
+    if (
+      !activeProject ||
+      processesRead.state !== "ready" ||
+      selectedProcess !== null ||
+      (!externalTarget && !selectedProcessUuid) ||
+      !processesNextCursor ||
+      processesNextCursor === activeProcessPage?.cursor ||
+      (activeProcessPage?.autoHops ?? 0) >= MAX_PROCESS_AUTO_HOPS
+    ) {
+      return;
+    }
+    setProcessPagination({
+      project: activeProject,
+      cursor: processesNextCursor,
+      previous: processes,
+      autoHops: (activeProcessPage?.autoHops ?? 0) + 1,
+    });
+  }, [
+    activeProcessPage,
+    activeProject,
+    externalTarget,
+    processes,
+    processesNextCursor,
+    processesRead.state,
+    selectedProcess,
+    selectedProcessUuid,
+  ]);
+
+  // Fermer le dialogue d’arrêt si la cible disparaît ou n’est plus active.
+  useEffect(() => {
+    if (!confirmStopTarget) return;
+    const latest = processes.find((p) => p.processRunUuid === confirmStopTarget.processRunUuid);
+    if (!latest || !isActiveProcessState(latest.state)) {
+      setConfirmStopTarget(null);
+    }
+  }, [confirmStopTarget, processes]);
+
   const lastObservation = formatProcessObservationTime(selectedProcess?.lastObservedAtMs ?? null);
 
   const terminalKey = selectedProcess
@@ -182,7 +390,7 @@ export function TerminalsSpace({
     }),
     [logOffset, selectedTerminalId],
   );
-  const logRead = useIpcRead(transport, "ReadTerminalLog", logReq, decodeLogPage, attempt);
+  const logRead = useIpcRead(transport, "ReadTerminalLog", logReq, decodeLogPage, liveAttempt);
   const recentLog = logRead.state === "ready" ? logRead.data : logRead.previousData;
   const logLines =
     recentLog?.requestedTerminalId === selectedTerminalId && recentLog.requestedOffset === logOffset
@@ -205,11 +413,17 @@ export function TerminalsSpace({
     }
   }, [browsingHistory, logRead, selectedTerminalId, terminalKey]);
 
-  const refresh = useCallback(() => {
-    setAttempt((n) => n + 1);
+  const refreshLive = useCallback(() => {
+    setLiveAttempt((n) => n + 1);
   }, []);
-  // The event stream does not publish volatile PTY bytes. Read only while this
-  // selected process is live, and wait for each response before scheduling again.
+  const refreshAll = useCallback(() => {
+    setProcessPagination(null);
+    setCatalogAttempt((n) => n + 1);
+    setRecoveryAttempt((n) => n + 1);
+    setLiveAttempt((n) => n + 1);
+  }, []);
+
+  // Le flux d’événements ne publie pas les octets PTY volatils : ne rafraîchir que le suivi live.
   useEffect(() => {
     if (
       !daemonReady ||
@@ -220,42 +434,218 @@ export function TerminalsSpace({
       logRead.state === "loading"
     )
       return;
-    const timer = window.setTimeout(refresh, 1000);
+    const timer = window.setTimeout(refreshLive, 1000);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [daemonReady, selectedTerminalId, selectedProcess, processesRead.state, logRead, refresh]);
+  }, [daemonReady, selectedTerminalId, selectedProcess, processesRead.state, logRead, refreshLive]);
 
   const cmd = useSpaceCommand(transport, (op) => {
+    setAbandonedCommandId(null);
     if (op === "ReconcileAction" || op === "ResolveActionOutcome" || op === "StopProcess") {
       onMutation?.();
     }
-    refresh();
+    if (op === "ReconcileAction" || op === "ResolveActionOutcome" || op === "ReconcileProcess") {
+      setRecoveryAttempt((n) => n + 1);
+    }
+    refreshLive();
   });
 
+  const unknownCmdState = cmd.state.kind === "outcome_unknown" ? cmd.state : null;
+  const reconciledReceipt = unknownCmdState ? readCurrentCommandReceipt(unknownCmdState) : null;
+  const reconciledCommandId = reconciledReceipt?.command_id ?? null;
+  const [reconciledRefreshedId, setReconciledRefreshedId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!reconciledCommandId || reconciledCommandId === reconciledRefreshedId) return;
+    setReconciledRefreshedId(reconciledCommandId);
+    refreshLive();
+    setRecoveryAttempt((n) => n + 1);
+  }, [reconciledCommandId, reconciledRefreshedId, refreshLive]);
+
+  const effectiveCmdState =
+    unknownCmdState && reconciledReceipt
+      ? {
+          kind: "receipt" as const,
+          operation: unknownCmdState.operation,
+          command: unknownCmdState.command,
+          receipt: reconciledReceipt,
+        }
+      : cmd.state;
+
+  const unresolvedCmd =
+    (effectiveCmdState.kind === "outcome_unknown" || effectiveCmdState.kind === "retryable") &&
+    abandonedCommandId !== effectiveCmdState.command.command_id
+      ? effectiveCmdState
+      : null;
+  const unresolvedCommand = unresolvedCmd !== null;
+
+  const recoveryReport =
+    recoveryRead.state === "ready" ? recoveryRead.data : recoveryRead.previousData;
+  const allRecoveryItems = useMemo(() => recoveryReport?.items ?? [], [recoveryReport]);
+  const recoveryTruncationWarning = recoveryReport?.truncationWarning ?? null;
   const recoveryItems = useMemo(() => {
-    const raw =
-      recoveryRead.state === "ready" ? recoveryRead.data : (recoveryRead.previousData ?? []);
     const needle = recoveryFilter.trim().toLowerCase();
     if (!needle) {
-      return raw;
+      return allRecoveryItems;
     }
-    return raw.filter(
+    return allRecoveryItems.filter(
       (item) =>
         item.actionId.toLowerCase().includes(needle) ||
         item.reason.toLowerCase().includes(needle) ||
-        item.classification.toLowerCase().includes(needle),
+        item.classification.toLowerCase().includes(needle) ||
+        (item.projectId
+          ? (projectNames.get(item.projectId) ?? "").toLowerCase().includes(needle)
+          : false),
     );
-  }, [recoveryFilter, recoveryRead]);
+  }, [allRecoveryItems, projectNames, recoveryFilter]);
+
+  // Ne jamais basculer silencieusement vers une autre action si la sélection explicite sort du filtre.
   const selectedRecoveryItem = useMemo(() => {
     if (selectedActionId) {
-      const match = recoveryItems.find((item) => item.actionId === selectedActionId);
-      if (match) {
-        return match;
-      }
+      return recoveryItems.find((item) => item.actionId === selectedActionId) ?? null;
     }
     return recoveryItems[0] ?? null;
   }, [recoveryItems, selectedActionId]);
+
+  const recoveryTargetKey = selectedRecoveryItem
+    ? `${selectedRecoveryItem.actionId}@${String(selectedRecoveryItem.revision)}`
+    : "";
+  const reconcileOutcome: ReconcileOutcomeChoice | "" =
+    reconcileDraft?.targetKey === recoveryTargetKey ? reconcileDraft.outcome : "";
+  const reconcileReason =
+    reconcileDraft?.targetKey === recoveryTargetKey
+      ? reconcileDraft.reason
+      : DEFAULT_RECONCILE_REASON;
+  const reconcileEvidenceRef =
+    reconcileDraft?.targetKey === recoveryTargetKey ? reconcileDraft.evidenceRef : "";
+
+  const humanDisposition: HumanDispositionChoice =
+    resolveDraft?.targetKey === recoveryTargetKey ? resolveDraft.disposition : "";
+  const humanOutcomeReason =
+    resolveDraft?.targetKey === recoveryTargetKey ? resolveDraft.reason : DEFAULT_RESOLVE_REASON;
+  const confirmResolveOutcome =
+    resolveDraft?.targetKey === recoveryTargetKey ? resolveDraft.confirmed : false;
+  const resolveEvidenceRef =
+    resolveDraft?.targetKey === recoveryTargetKey ? resolveDraft.evidenceRef : "";
+
+  const updateReconcileDraft = (
+    patch: Partial<{ outcome: ReconcileOutcomeChoice | ""; reason: string; evidenceRef: string }>,
+  ) => {
+    if (!recoveryTargetKey) return;
+    setReconcileDraft((prev) => ({
+      targetKey: recoveryTargetKey,
+      outcome: prev?.targetKey === recoveryTargetKey ? prev.outcome : "",
+      reason: prev?.targetKey === recoveryTargetKey ? prev.reason : DEFAULT_RECONCILE_REASON,
+      evidenceRef: prev?.targetKey === recoveryTargetKey ? prev.evidenceRef : "",
+      ...patch,
+    }));
+  };
+
+  const updateResolveDraft = (
+    patch: Partial<{
+      disposition: HumanDispositionChoice;
+      reason: string;
+      confirmed: boolean;
+      evidenceRef: string;
+    }>,
+  ) => {
+    if (!recoveryTargetKey) return;
+    setResolveDraft((prev) => ({
+      targetKey: recoveryTargetKey,
+      disposition: prev?.targetKey === recoveryTargetKey ? prev.disposition : "",
+      reason: prev?.targetKey === recoveryTargetKey ? prev.reason : DEFAULT_RESOLVE_REASON,
+      confirmed: prev?.targetKey === recoveryTargetKey ? prev.confirmed : false,
+      evidenceRef: prev?.targetKey === recoveryTargetKey ? prev.evidenceRef : "",
+      ...patch,
+    }));
+  };
+
+  const reconcileNeedsEvidence = reconcileOutcome === "confirmed_success";
+  const resolveNeedsEvidence = humanDisposition === "external_effect_confirmed_by_evidence";
+
+  const evidenceCatalogReq = useMemo<GuiQueryInput | null>(
+    () =>
+      daemonReady && selectedRecoveryItem && (reconcileNeedsEvidence || resolveNeedsEvidence)
+        ? {
+            project_id: selectedRecoveryItem.projectId,
+            payload: {
+              aggregate_id: selectedRecoveryItem.actionId,
+              event_type: "ObservationRecorded",
+              page_size: 20,
+            },
+          }
+        : null,
+    [daemonReady, reconcileNeedsEvidence, resolveNeedsEvidence, selectedRecoveryItem],
+  );
+  const evidenceCatalogRead = useIpcRead(
+    transport,
+    "SearchEvents",
+    evidenceCatalogReq,
+    decodeEvidenceOptions,
+    recoveryAttempt,
+  );
+  const evidenceOptions = useMemo(
+    () => (evidenceCatalogRead.state === "ready" ? evidenceCatalogRead.data : []),
+    [evidenceCatalogRead],
+  );
+
+  const reconcileEvidenceTrimmed = reconcileEvidenceRef.trim();
+  const reconcileEvidenceCheckReq = useMemo<GuiQueryInput | null>(
+    () =>
+      daemonReady &&
+      selectedRecoveryItem &&
+      reconcileNeedsEvidence &&
+      isValidEvidenceRef(reconcileEvidenceTrimmed)
+        ? {
+            project_id: selectedRecoveryItem.projectId,
+            payload: isValidUuid(reconcileEvidenceTrimmed)
+              ? { evidence_id: reconcileEvidenceTrimmed }
+              : { digest: reconcileEvidenceTrimmed },
+          }
+        : null,
+    [daemonReady, reconcileEvidenceTrimmed, reconcileNeedsEvidence, selectedRecoveryItem],
+  );
+  const reconcileEvidenceCheck = useIpcRead(
+    transport,
+    "ReadEvidence",
+    reconcileEvidenceCheckReq,
+    decodeEvidenceCheck,
+    recoveryAttempt,
+  );
+  const reconcileEvidenceReady =
+    !reconcileNeedsEvidence ||
+    (isValidEvidenceRef(reconcileEvidenceTrimmed) &&
+      reconcileEvidenceCheck.state === "ready" &&
+      reconcileEvidenceCheck.data.availability === "available");
+
+  const resolveEvidenceTrimmed = resolveEvidenceRef.trim();
+  const resolveEvidenceCheckReq = useMemo<GuiQueryInput | null>(
+    () =>
+      daemonReady &&
+      selectedRecoveryItem &&
+      resolveNeedsEvidence &&
+      isValidEvidenceRef(resolveEvidenceTrimmed)
+        ? {
+            project_id: selectedRecoveryItem.projectId,
+            payload: isValidUuid(resolveEvidenceTrimmed)
+              ? { evidence_id: resolveEvidenceTrimmed }
+              : { digest: resolveEvidenceTrimmed },
+          }
+        : null,
+    [daemonReady, resolveEvidenceTrimmed, resolveNeedsEvidence, selectedRecoveryItem],
+  );
+  const resolveEvidenceCheck = useIpcRead(
+    transport,
+    "ReadEvidence",
+    resolveEvidenceCheckReq,
+    decodeEvidenceCheck,
+    recoveryAttempt,
+  );
+  const resolveEvidenceReady =
+    !resolveNeedsEvidence ||
+    (isValidEvidenceRef(resolveEvidenceTrimmed) &&
+      resolveEvidenceCheck.state === "ready" &&
+      resolveEvidenceCheck.data.availability === "available");
 
   const effectiveInputSeq = Math.max(
     inputSeqs[terminalKey] ?? 1,
@@ -289,32 +679,104 @@ export function TerminalsSpace({
     selectedProcess?.terminalId &&
     isValidUuid(selectedProcess.processRunUuid),
   );
-  const submitting = cmd.state.kind === "submitting";
+  const submitting = effectiveCmdState.kind === "submitting";
+  const pendingOperation =
+    effectiveCmdState.kind === "submitting" ? effectiveCmdState.operation : null;
+  const commandLocked = submitting || unresolvedCommand;
   const isProcessActive = selectedProcess ? isActiveProcessState(selectedProcess.state) : false;
   const canAcquireControl =
     !readOnlySession &&
-    !submitting &&
+    !commandLocked &&
     hasTerminalTarget &&
     (isProcessActive || selectedProcess?.state === "suspect");
   const actionRevision = selectedProcess?.actionRevision ?? null;
   const hasControlLease = Boolean(selectedProcess?.leaseId);
-  const canUseLease = !readOnlySession && hasTerminalTarget && isProcessActive && hasControlLease;
+  const canUseLease =
+    !readOnlySession && !commandLocked && hasTerminalTarget && isProcessActive && hasControlLease;
+
+  useEffect(() => {
+    if (
+      pendingPtyFocusRef.current &&
+      canUseLease &&
+      ptyInputRef.current &&
+      !ptyInputRef.current.disabled
+    ) {
+      pendingPtyFocusRef.current = false;
+      ptyInputRef.current.focus();
+    }
+  }, [canUseLease, effectiveCmdState.kind]);
+
+  const parsedRows = parseStrictDimension(rowsInput, 1, 500);
+  const parsedCols = parseStrictDimension(colsInput, 1, 1000);
+  const dimensionsValid = parsedRows !== null && parsedCols !== null;
+
+  // Vérifier la correspondance stricte entre le projet, l’action source du terminal et l’action sélectionnée.
+  const processProjectMatchesRecovery = Boolean(
+    activeProject &&
+    selectedRecoveryItem?.projectId &&
+    selectedRecoveryItem.projectId === activeProject,
+  );
+  const processActionMatchesRecovery = Boolean(
+    selectedProcess?.actionId &&
+    selectedRecoveryItem &&
+    selectedProcess.actionId === selectedRecoveryItem.actionId,
+  );
+  const canReconcileAction = Boolean(
+    !readOnlySession &&
+    !commandLocked &&
+    selectedRecoveryItem &&
+    reconcileOutcome !== "" &&
+    reconcileReason.trim().length > 0 &&
+    reconcileEvidenceReady,
+  );
   const canReconcileProcess = Boolean(
     !readOnlySession &&
-    !submitting &&
+    !commandLocked &&
     hasTerminalTarget &&
     selectedRecoveryItem &&
     selectedRecoveryItem.lastDispatchId &&
-    isValidUuid(selectedRecoveryItem.lastDispatchId),
+    isValidUuid(selectedRecoveryItem.lastDispatchId) &&
+    processProjectMatchesRecovery &&
+    processActionMatchesRecovery,
   );
   const canResolveOutcome = Boolean(
     !readOnlySession &&
-    !submitting &&
+    !commandLocked &&
     selectedRecoveryItem &&
     humanDisposition !== "" &&
     humanOutcomeReason.trim().length > 0 &&
-    confirmResolveOutcome,
+    confirmResolveOutcome &&
+    resolveEvidenceReady,
   );
+
+  const renderEvidenceStatusMessage = (
+    trimmedRef: string,
+    checkRead: typeof reconcileEvidenceCheck,
+  ): string | null => {
+    if (!trimmedRef) {
+      return "Sélectionnez ou renseignez une référence de preuve disponible (UUID ou sha256:…).";
+    }
+    if (!isValidEvidenceRef(trimmedRef)) {
+      return "Référence de preuve invalide : utilisez un identifiant UUID ou une empreinte sha256:…";
+    }
+    if (checkRead.state === "loading") {
+      return "Vérification de la disponibilité de la preuve auprès du service…";
+    }
+    if (checkRead.state === "error") {
+      return "Preuve introuvable ou illisible auprès du service.";
+    }
+    if (checkRead.data.availability !== "available") {
+      return `Preuve indisponible (${formatEnumLabel(checkRead.data.availability)}) : impossible de confirmer par cette preuve.`;
+    }
+    return null;
+  };
+
+  const reconcileEvidenceError = reconcileNeedsEvidence
+    ? renderEvidenceStatusMessage(reconcileEvidenceTrimmed, reconcileEvidenceCheck)
+    : null;
+  const resolveEvidenceError = resolveNeedsEvidence
+    ? renderEvidenceStatusMessage(resolveEvidenceTrimmed, resolveEvidenceCheck)
+    : null;
 
   return (
     <section className="space-stack terminals-space" aria-labelledby={headingId}>
@@ -322,41 +784,86 @@ export function TerminalsSpace({
         <h2 id={headingId} className="local-page-heading">
           Terminaux
         </h2>
-        <Button className="control-button" onPress={refresh}>
+        <Button className="control-button" onPress={refreshAll}>
           Actualiser les sessions
         </Button>
       </div>
-      {externalTarget && processesRead.state === "ready" && !selectedProcess && (
-        <p role="status">Le terminal demandé n’est pas présent dans les sessions de ce projet.</p>
-      )}
+      {externalTarget && processesRead.state === "ready" && !selectedProcess ? (
+        <div role="status" className="space-warning-box" data-testid="terminal-target-missing">
+          <span>
+            {processesNextCursor
+              ? "Le terminal demandé n’a pas encore été trouvé dans les pages chargées (d’autres pages existent)."
+              : "Le terminal demandé n’est pas présent dans les sessions de ce projet."}
+          </span>
+        </div>
+      ) : null}
+      {!externalTarget &&
+      selectedProcessUuid &&
+      processesRead.state === "ready" &&
+      !selectedProcess ? (
+        <div role="status" className="space-warning-box" data-testid="terminal-url-target-missing">
+          <span>
+            {processesNextCursor
+              ? "La session demandée dans l’adresse ne figure pas dans les pages chargées."
+              : "La session demandée dans l’adresse est indisponible dans ce projet. Choisissez explicitement une session avant d’agir."}
+          </span>
+          <Button
+            className="control-button"
+            onPress={() => {
+              setManualSelection(null);
+            }}
+          >
+            Afficher les sessions disponibles
+          </Button>
+        </div>
+      ) : null}
       <section className="panel-card space-panel terminals-workbench">
         <div className="terminal-target">
           {daemonReady &&
           activeProject &&
-          (processesRead.state !== "ready" || processesRead.data.length > 0) ? (
+          (processesRead.state !== "ready" || processes.length > 0) ? (
             <QueryStateView
               reading={processesRead}
-              emptyCheck={(items) => items.length === 0}
+              emptyCheck={() => processes.length === 0}
               emptyLabel="Les terminaux des exécutions du projet apparaîtront ici."
               loadingLabel="Lecture des sessions…"
               errorLabel="Impossible de lire les sessions."
-              onRetry={refresh}
+              onRetry={refreshAll}
             >
-              {(items) => (
-                <SmartField
-                  label="Session"
-                  value={selectedProcess?.processRunUuid ?? ""}
-                  options={processSessionOptions(items)}
-                  onValueChange={(id) => {
-                    if (id) {
-                      setManualSelection({
-                        uuid: id,
-                        forId: requestedTerminalId,
-                        forRequest: selectionRequest,
-                      });
-                    }
-                  }}
-                />
+              {() => (
+                <>
+                  <SmartField
+                    label="Session"
+                    value={selectedProcess?.processRunUuid ?? ""}
+                    options={processSessionOptions(processes)}
+                    onValueChange={(id) => {
+                      if (id) {
+                        setConfirmStopTarget(null);
+                        setManualSelection({
+                          uuid: id,
+                          forId: requestedTerminalId,
+                          forRequest: selectionRequest,
+                        });
+                      }
+                    }}
+                  />
+                  {processesNextCursor && processesNextCursor !== activeProcessPage?.cursor ? (
+                    <Button
+                      className="control-button"
+                      isDisabled={processesRead.state === "loading"}
+                      onPress={() => {
+                        setProcessPagination({
+                          project: activeProject,
+                          cursor: processesNextCursor,
+                          previous: processes,
+                          autoHops: activeProcessPage?.autoHops ?? 0,
+                        });
+                      }}
+                    >
+                      Charger les sessions suivantes
+                    </Button>
+                  ) : null}
+                </>
               )}
             </QueryStateView>
           ) : null}
@@ -383,6 +890,22 @@ export function TerminalsSpace({
                   Contrôle terminal : {hasControlLease ? "bail référencé" : "requis"}
                 </span>
               ) : null}
+              {browsingHistory ? (
+                <>
+                  <span className="badge badge-attention" data-testid="terminal-history-mode-badge">
+                    Mode historique
+                  </span>
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setLogs(null);
+                      refreshLive();
+                    }}
+                  >
+                    Revenir au direct
+                  </Button>
+                </>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -397,17 +920,17 @@ export function TerminalsSpace({
               ? "Les sessions apparaîtront ici lorsqu’une exécution ouvre un terminal."
               : "Choisissez un projet pour afficher ses sessions."
           }
-          onInputSent={refresh}
+          onInputSent={refreshLive}
         />
         {selectedProcess ? (
           <div className="terminal-controls">
             <div className="space-actions space-mt-2">
               <Button
                 className="control-button control-button-primary"
-                isPending={submitting}
+                isPending={pendingOperation === "AcquireTerminal"}
                 isDisabled={!canAcquireControl}
                 onPress={() => {
-                  if (!activeProject || !selectedProcess.terminalId) {
+                  if (!canAcquireControl || !activeProject || !selectedProcess.terminalId) {
                     return;
                   }
                   void cmd.submit("AcquireTerminal", {
@@ -427,8 +950,8 @@ export function TerminalsSpace({
               </Button>
               <Button
                 className="control-button"
-                isPending={submitting}
-                isDisabled={!canUseLease || submitting}
+                isPending={pendingOperation === "ReleaseTerminal"}
+                isDisabled={!canUseLease}
                 onPress={() => {
                   if (
                     !canUseLease ||
@@ -455,16 +978,18 @@ export function TerminalsSpace({
               </Button>
               <Button
                 className="control-button"
-                isPending={submitting}
+                isPending={pendingOperation === "StopProcess"}
                 isDisabled={
                   readOnlySession ||
-                  submitting ||
+                  commandLocked ||
                   !hasTerminalTarget ||
                   !isProcessActive ||
                   actionRevision === null
                 }
                 onPress={() => {
                   if (
+                    readOnlySession ||
+                    commandLocked ||
                     !isProcessActive ||
                     !activeProject ||
                     !selectedProcess.terminalId ||
@@ -472,36 +997,70 @@ export function TerminalsSpace({
                   ) {
                     return;
                   }
-                  void cmd.submit("StopProcess", {
-                    projectId: activeProject,
-                    aggregateId: selectedProcess.terminalId,
-                    expectedRevision: actionRevision,
-                    payload: {
-                      terminal_id: selectedProcess.terminalId,
-                      process_run_uuid: selectedProcess.processRunUuid,
-                      reason: "Arrêt explicite depuis Activity",
-                    },
-                  });
+                  setConfirmStopTarget(selectedProcess);
                 }}
               >
                 Arrêter le processus
               </Button>
             </div>
+            <InlineConfirmDialog
+              open={confirmStopTarget !== null && !readOnlySession && !commandLocked}
+              title="Arrêter ce processus ?"
+              description={
+                confirmStopTarget
+                  ? `Session cible : « ${confirmStopTarget.label ?? confirmStopTarget.worktree} » (${confirmStopTarget.processRunUuid}). Conséquence : le processus actif sera interrompu immédiatement et tout bail de contrôle sera perdu.`
+                  : ""
+              }
+              confirmLabel="Confirmer l’arrêt du processus"
+              isPending={pendingOperation === "StopProcess"}
+              testId="stop-process-confirm-dialog"
+              onConfirm={() => {
+                const target = confirmStopTarget;
+                setConfirmStopTarget(null);
+                if (
+                  !target ||
+                  readOnlySession ||
+                  commandLocked ||
+                  !activeProject ||
+                  !target.terminalId ||
+                  target.actionRevision === null ||
+                  !isActiveProcessState(target.state)
+                ) {
+                  return;
+                }
+                void cmd.submit("StopProcess", {
+                  projectId: activeProject,
+                  aggregateId: target.terminalId,
+                  expectedRevision: target.actionRevision,
+                  payload: {
+                    terminal_id: target.terminalId,
+                    process_run_uuid: target.processRunUuid,
+                    reason: "Arrêt explicite depuis Activity",
+                  },
+                });
+              }}
+              onCancel={() => {
+                setConfirmStopTarget(null);
+              }}
+            />
             {readOnlySession ||
+            unresolvedCommand ||
             !hasTerminalTarget ||
             !isProcessActive ||
             actionRevision === null ? (
               <p className="space-muted space-mt-1">
                 {readOnlySession
                   ? "Les actions de contrôle terminal sont désactivées en session lecture seule."
-                  : !hasTerminalTarget
-                    ? "Sélectionnez un terminal actif dans un projet."
-                    : !isProcessActive
-                      ? "Le processus sélectionné n’est plus actif."
-                      : "Révision de contrôle non confirmée."}
+                  : unresolvedCommand
+                    ? "Commandes verrouillées tant que la commande précédente reste incertaine ou réessayable."
+                    : !hasTerminalTarget
+                      ? "Sélectionnez un terminal actif dans un projet."
+                      : !isProcessActive
+                        ? "Le processus sélectionné n’est plus actif."
+                        : "Révision de contrôle non confirmée."}
               </p>
             ) : null}
-            {isProcessActive && !hasControlLease ? (
+            {!readOnlySession && isProcessActive && !hasControlLease ? (
               <p className="space-muted">Prenez le contrôle pour écrire dans ce terminal.</p>
             ) : null}
 
@@ -514,10 +1073,12 @@ export function TerminalsSpace({
                     type="number"
                     min={1}
                     max={500}
+                    step={1}
                     className="control-input mono"
-                    value={rows}
+                    value={rowsInput}
+                    aria-invalid={parsedRows === null}
                     onChange={(e) => {
-                      setRows(Number(e.currentTarget.value) || 24);
+                      setRowsInput(e.currentTarget.value);
                     }}
                   />
                 </label>
@@ -527,21 +1088,24 @@ export function TerminalsSpace({
                     type="number"
                     min={1}
                     max={1000}
+                    step={1}
                     className="control-input mono"
-                    value={cols}
+                    value={colsInput}
+                    aria-invalid={parsedCols === null}
                     onChange={(e) => {
-                      setCols(Number(e.currentTarget.value) || 100);
+                      setColsInput(e.currentTarget.value);
                     }}
                   />
                 </label>
                 <Button
                   className="control-button"
-                  isPending={submitting}
-                  isDisabled={!canUseLease || submitting}
+                  isPending={pendingOperation === "ResizeTerminal"}
+                  isDisabled={!canUseLease || !dimensionsValid}
                   onPress={() => {
                     if (
-                      submitting ||
                       !canUseLease ||
+                      parsedRows === null ||
+                      parsedCols === null ||
                       !activeProject ||
                       !selectedProcess.terminalId ||
                       !selectedProcess.leaseId
@@ -557,15 +1121,26 @@ export function TerminalsSpace({
                         process_run_uuid: selectedProcess.processRunUuid,
                         lease_id: selectedProcess.leaseId,
                         fence: selectedProcess.fence,
-                        rows,
-                        cols,
+                        rows: parsedRows,
+                        cols: parsedCols,
                       },
                     });
                   }}
                 >
-                  Redimensionner ({String(rows)}×{String(cols)})
+                  {dimensionsValid
+                    ? `Redimensionner (${String(parsedRows)}×${String(parsedCols)})`
+                    : "Redimensionner"}
                 </Button>
               </div>
+              {!dimensionsValid ? (
+                <p
+                  role="status"
+                  className="space-subtitle space-mt-1"
+                  data-testid="terminal-dimensions-error"
+                >
+                  Saisissez des entiers valides : lignes entre 1 et 500, colonnes entre 1 et 1 000.
+                </p>
+              ) : null}
             </details>
           </div>
         ) : null}
@@ -607,7 +1182,11 @@ export function TerminalsSpace({
                       );
                       setInputSeqs((previous) => ({ ...previous, [terminalKey]: sentSeq + 1 }));
                     } else {
-                      ptyInputRef.current?.focus();
+                      pendingPtyFocusRef.current = true;
+                      if (ptyInputRef.current && !ptyInputRef.current.disabled) {
+                        pendingPtyFocusRef.current = false;
+                        ptyInputRef.current.focus();
+                      }
                     }
                   });
               }}
@@ -631,7 +1210,7 @@ export function TerminalsSpace({
                 type="submit"
                 className="control-button control-button-primary"
                 isDisabled={!canUseLease || !ptyInput.trim()}
-                isPending={cmd.state.kind === "submitting"}
+                isPending={pendingOperation === "SendTerminalInput"}
               >
                 Envoyer au terminal
               </Button>
@@ -644,7 +1223,7 @@ export function TerminalsSpace({
                 emptyLabel="Aucune sortie sur cette page."
                 loadingLabel="Lecture du journal…"
                 errorLabel="Impossible de lire le journal."
-                onRetry={refresh}
+                onRetry={refreshLive}
               >
                 {(page) => (
                   <>
@@ -671,9 +1250,23 @@ export function TerminalsSpace({
                       >
                         Page suivante
                       </Button>
+                      {browsingHistory ? (
+                        <Button
+                          className="control-button control-button-primary"
+                          onPress={() => {
+                            setLogs(null);
+                            refreshLive();
+                          }}
+                        >
+                          Revenir au direct
+                        </Button>
+                      ) : null}
                     </div>
                     <p className="mono space-muted">
                       Position du journal {String(page.offset)} · entrée {String(effectiveInputSeq)}
+                      {browsingHistory
+                        ? " · consultation d’historique figée"
+                        : " · suivi en direct"}
                     </p>
                   </>
                 )}
@@ -682,8 +1275,33 @@ export function TerminalsSpace({
           </div>
         ) : null}
 
+        {unresolvedCmd ? (
+          <div
+            className="space-warning-box space-mt-2"
+            role="status"
+            data-testid="terminal-command-lock-banner"
+          >
+            <span>
+              Suivi de la commande {unresolvedCmd.operation} en cours (
+              {unresolvedCmd.kind === "outcome_unknown"
+                ? "issue inconnue : vérifiez le reçu"
+                : "nouvelle tentative possible avec identité conservée"}
+              ). Les autres commandes de ce panneau restent verrouillées jusqu’à clarification ou
+              abandon explicite.
+            </span>
+            <Button
+              className="control-button"
+              onPress={() => {
+                setAbandonedCommandId(unresolvedCmd.command.command_id);
+              }}
+            >
+              Abandonner le suivi et déverrouiller
+            </Button>
+          </div>
+        ) : null}
+
         <CommandFeedbackBox
-          state={cmd.state}
+          state={effectiveCmdState}
           testId="terminals-command-feedback"
           onRetryPreserved={() => {
             void cmd.retryPreserved();
@@ -717,53 +1335,100 @@ export function TerminalsSpace({
               />
             </label>
           </div>
+          {recoveryTruncationWarning ? (
+            <div
+              className="space-warning-box space-mb-2"
+              role="status"
+              data-testid="recovery-truncation-warning"
+            >
+              <span>
+                Couverture partielle du rapport de reprise ({recoveryTruncationWarning}). Utilisez
+                le filtre ou inspectez un projet précis : d’autres actions peuvent exister hors de
+                cette tranche.
+              </span>
+            </div>
+          ) : null}
+          {selectedActionId && !selectedRecoveryItem && recoveryRead.state === "ready" ? (
+            <div className="space-warning-box space-mb-2" role="status">
+              <span>
+                L’action précédemment sélectionnée ne figure pas dans la liste filtrée actuelle ; la
+                confirmation a été réinitialisée.
+              </span>
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setSelectedActionId(null);
+                }}
+              >
+                Réinitialiser la sélection
+              </Button>
+            </div>
+          ) : null}
           <QueryStateView
             reading={recoveryRead}
-            emptyCheck={(items) => items.length === 0}
-            emptyLabel="Aucune action en issue inconnue en attente de réconciliation."
-            onRetry={refresh}
+            emptyCheck={(report) => report.items.length === 0}
+            emptyLabel={
+              recoveryTruncationWarning
+                ? "Aucune action en issue inconnue dans cette tranche tronquée (couverture partielle)."
+                : "Aucune action en issue inconnue en attente de réconciliation."
+            }
+            onRetry={() => {
+              setRecoveryAttempt((n) => n + 1);
+            }}
           >
             {() =>
               recoveryItems.length === 0 ? (
                 <p className="space-empty-note">
-                  Aucune action en issue inconnue ne correspond au filtre.
+                  {recoveryTruncationWarning
+                    ? "Aucune action visible ne correspond au filtre dans cette tranche partielle."
+                    : "Aucune action en issue inconnue ne correspond au filtre."}
                 </p>
               ) : (
                 <ul className="space-list">
-                  {recoveryItems.map((item) => (
-                    <li
-                      key={item.actionId}
-                      className="space-list-row"
-                      data-selected={selectedRecoveryItem?.actionId === item.actionId}
-                    >
-                      <div>
-                        <strong>{formatApprovalReason(item.reason)}</strong>
-                        <p className="space-subtitle">{formatEnumLabel(item.classification)}</p>
-                        <details className="ovpt-disclosure local-disclosure">
-                          <summary>Détails techniques</summary>
-                          <p className="mono">
-                            {item.actionId} · {formatEnumLabel(item.reconcileStrategy)} · rév{" "}
-                            {String(item.revision)}
+                  {recoveryItems.map((item) => {
+                    const recoveryProjectLabel = item.projectId
+                      ? (projectNames.get(item.projectId) ?? `Projet ${item.projectId.slice(0, 8)}`)
+                      : "Portée globale";
+                    return (
+                      <li
+                        key={item.actionId}
+                        className="space-list-row"
+                        data-selected={selectedRecoveryItem?.actionId === item.actionId}
+                      >
+                        <div>
+                          <strong>{formatApprovalReason(item.reason)}</strong>
+                          <p className="space-subtitle">
+                            {recoveryProjectLabel} · {formatEnumLabel(item.classification)}
                           </p>
-                          {item.lastDispatchId ? (
-                            <p className="mono">Envoi {item.lastDispatchId}</p>
-                          ) : null}
-                        </details>
-                      </div>
-                      <div className="header-meta">
-                        <span className="badge badge-unknown">{formatEnumLabel(item.state)}</span>
-                        <Button
-                          className="control-button"
-                          aria-pressed={selectedRecoveryItem?.actionId === item.actionId}
-                          onPress={() => {
-                            setSelectedActionId(item.actionId);
-                          }}
-                        >
-                          Sélectionner
-                        </Button>
-                      </div>
-                    </li>
-                  ))}
+                          <details className="ovpt-disclosure local-disclosure">
+                            <summary>Détails techniques</summary>
+                            <p className="mono">
+                              {item.actionId} · {formatEnumLabel(item.reconcileStrategy)} · rév{" "}
+                              {String(item.revision)}
+                            </p>
+                            {item.projectId ? (
+                              <p className="mono">Projet {item.projectId}</p>
+                            ) : null}
+                            {item.lastDispatchId ? (
+                              <p className="mono">Envoi {item.lastDispatchId}</p>
+                            ) : null}
+                          </details>
+                        </div>
+                        <div className="header-meta">
+                          <span className="badge badge-unknown">{formatEnumLabel(item.state)}</span>
+                          <Button
+                            className="control-button"
+                            aria-pressed={selectedRecoveryItem?.actionId === item.actionId}
+                            onPress={() => {
+                              setSelectedActionId(item.actionId);
+                            }}
+                          >
+                            Sélectionner
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               )
             }
@@ -776,7 +1441,9 @@ export function TerminalsSpace({
                 className="control-input"
                 value={reconcileOutcome}
                 onChange={(e) => {
-                  setReconcileOutcome(e.currentTarget.value as ReconcileOutcomeChoice | "");
+                  updateReconcileDraft({
+                    outcome: e.currentTarget.value as ReconcileOutcomeChoice | "",
+                  });
                 }}
               >
                 <option value="">Choisir un constat</option>
@@ -797,27 +1464,57 @@ export function TerminalsSpace({
                 className="control-input"
                 value={reconcileReason}
                 onChange={(e) => {
-                  setReconcileReason(e.currentTarget.value);
+                  updateReconcileDraft({ reason: e.currentTarget.value });
                 }}
               />
             </label>
           </div>
 
+          {reconcileNeedsEvidence ? (
+            <div className="space-mt-2" data-testid="reconcile-evidence-picker">
+              <SmartField
+                label="Preuve d’observation (réconciliation)"
+                allowCustomValue
+                loading={evidenceCatalogRead.state === "loading"}
+                value={reconcileEvidenceRef}
+                placeholder="Choisir une preuve ou saisir son UUID / sha256:…"
+                options={evidenceOptions.map((ev) => ({
+                  value: ev.ref,
+                  label: ev.label,
+                  description: ev.description,
+                  keywords: [ev.ref],
+                }))}
+                emptyMessage="Aucune observation listée : saisissez une référence de preuve disponible."
+                onValueChange={(value) => {
+                  updateReconcileDraft({ evidenceRef: value });
+                }}
+              />
+              {reconcileEvidenceError ? (
+                <p role="alert" className="space-subtitle space-mt-1">
+                  {reconcileEvidenceError}
+                </p>
+              ) : (
+                <p role="status" className="space-subtitle space-mt-1">
+                  Preuve vérifiée disponible ({reconcileEvidenceTrimmed}).
+                </p>
+              )}
+            </div>
+          ) : null}
+
           <div className="space-actions space-mt-2">
             <Button
               className="control-button control-button-primary"
-              isPending={submitting}
-              isDisabled={
-                readOnlySession ||
-                submitting ||
-                !selectedRecoveryItem ||
-                !reconcileOutcome ||
-                !reconcileReason.trim()
-              }
+              isPending={pendingOperation === "ReconcileAction"}
+              isDisabled={!canReconcileAction}
               onPress={() => {
-                if (!selectedRecoveryItem || !reconcileOutcome || !reconcileReason.trim()) {
+                if (!canReconcileAction || !selectedRecoveryItem || !reconcileOutcome) {
                   return;
                 }
+                const evidencePayload = reconcileNeedsEvidence
+                  ? isValidUuid(reconcileEvidenceTrimmed)
+                    ? { observation_evidence_id: reconcileEvidenceTrimmed }
+                    : { evidence_ref: reconcileEvidenceTrimmed }
+                  : {};
                 void cmd.submit("ReconcileAction", {
                   projectId: selectedRecoveryItem.projectId,
                   aggregateId: selectedRecoveryItem.actionId,
@@ -826,6 +1523,7 @@ export function TerminalsSpace({
                     action_id: selectedRecoveryItem.actionId,
                     outcome: reconcileOutcome,
                     reason: reconcileReason.trim(),
+                    ...evidencePayload,
                   },
                 });
               }}
@@ -834,10 +1532,11 @@ export function TerminalsSpace({
             </Button>
             <Button
               className="control-button"
-              isPending={submitting}
+              isPending={pendingOperation === "ReconcileProcess"}
               isDisabled={!canReconcileProcess}
               onPress={() => {
                 if (
+                  !canReconcileProcess ||
                   !activeProject ||
                   !selectedProcess?.terminalId ||
                   !selectedRecoveryItem?.lastDispatchId
@@ -861,19 +1560,30 @@ export function TerminalsSpace({
               Réconcilier processus
             </Button>
           </div>
-          {readOnlySession ||
-          !selectedRecoveryItem ||
-          !reconcileOutcome ||
-          !reconcileReason.trim() ||
-          !canReconcileProcess ? (
+          {!canReconcileAction ? (
             <p className="space-muted space-mt-1">
               {readOnlySession
                 ? "La réconciliation est désactivée en session lecture seule."
-                : !selectedRecoveryItem
-                  ? "Sélectionnez une action en issue inconnue dans la liste."
-                  : !reconcileOutcome || !reconcileReason.trim()
-                    ? "Choisissez une issue constatée et renseignez le motif pour enregistrer le constat."
-                    : "La réconciliation de processus requiert un terminal actif et un identifiant d’envoi."}
+                : submitting
+                  ? "Traitement de la commande en cours…"
+                  : unresolvedCommand
+                    ? "Vérifiez ou abandonnez la commande précédente avant de réconcilier."
+                    : !selectedRecoveryItem
+                      ? "Sélectionnez une action en issue inconnue dans la liste."
+                      : reconcileNeedsEvidence && reconcileEvidenceError
+                        ? reconcileEvidenceError
+                        : "Choisissez une issue constatée et renseignez le motif pour enregistrer le constat."}
+            </p>
+          ) : null}
+          {!readOnlySession && !commandLocked && selectedRecoveryItem && !canReconcileProcess ? (
+            <p className="space-muted space-mt-1" data-testid="reconcile-process-mismatch">
+              {!hasTerminalTarget || !selectedRecoveryItem.lastDispatchId
+                ? "La réconciliation de processus requiert un terminal actif et un identifiant d’envoi."
+                : !processProjectMatchesRecovery
+                  ? "La réconciliation de processus est bloquée : l’action sélectionnée appartient à un autre projet que le terminal ouvert."
+                  : !selectedProcess?.actionId
+                    ? "La réconciliation de processus est bloquée : aucune liaison vérifiée entre ce terminal et l’action sélectionnée."
+                    : "La réconciliation de processus est bloquée : ce terminal correspond à une autre action que celle sélectionnée."}
             </p>
           ) : null}
 
@@ -885,7 +1595,10 @@ export function TerminalsSpace({
                 className="control-input mono"
                 value={humanDisposition}
                 onChange={(e) => {
-                  setHumanDisposition(e.currentTarget.value as HumanDispositionChoice);
+                  updateResolveDraft({
+                    disposition: e.currentTarget.value as HumanDispositionChoice,
+                    confirmed: false,
+                  });
                 }}
               >
                 <option value="">Choisir une décision</option>
@@ -902,11 +1615,42 @@ export function TerminalsSpace({
                 className="control-input"
                 value={humanOutcomeReason}
                 onChange={(e) => {
-                  setHumanOutcomeReason(e.currentTarget.value);
+                  updateResolveDraft({ reason: e.currentTarget.value });
                 }}
               />
             </label>
           </div>
+
+          {resolveNeedsEvidence ? (
+            <div className="space-mt-2" data-testid="resolve-evidence-picker">
+              <SmartField
+                label="Preuve externe (décision humaine)"
+                allowCustomValue
+                loading={evidenceCatalogRead.state === "loading"}
+                value={resolveEvidenceRef}
+                placeholder="Choisir une preuve ou saisir son UUID / sha256:…"
+                options={evidenceOptions.map((ev) => ({
+                  value: ev.ref,
+                  label: ev.label,
+                  description: ev.description,
+                  keywords: [ev.ref],
+                }))}
+                emptyMessage="Aucune observation listée : saisissez une référence de preuve disponible."
+                onValueChange={(value) => {
+                  updateResolveDraft({ evidenceRef: value });
+                }}
+              />
+              {resolveEvidenceError ? (
+                <p role="alert" className="space-subtitle space-mt-1">
+                  {resolveEvidenceError}
+                </p>
+              ) : (
+                <p role="status" className="space-subtitle space-mt-1">
+                  Preuve externe vérifiée disponible ({resolveEvidenceTrimmed}).
+                </p>
+              )}
+            </div>
+          ) : null}
 
           <div className="space-actions space-mt-2">
             <label className="space-checkbox">
@@ -914,19 +1658,24 @@ export function TerminalsSpace({
                 type="checkbox"
                 checked={confirmResolveOutcome}
                 onChange={(e) => {
-                  setConfirmResolveOutcome(e.currentTarget.checked);
+                  updateResolveDraft({ confirmed: e.currentTarget.checked });
                 }}
               />
               <span>Confirmer la décision. L’issue enregistrée reste inconnue.</span>
             </label>
             <Button
               className="control-button"
-              isPending={submitting}
+              isPending={pendingOperation === "ResolveActionOutcome"}
               isDisabled={!canResolveOutcome}
               onPress={() => {
-                if (!selectedRecoveryItem || humanDisposition === "") {
+                if (!canResolveOutcome || !selectedRecoveryItem || humanDisposition === "") {
                   return;
                 }
+                const evidencePayload = resolveNeedsEvidence
+                  ? isValidUuid(resolveEvidenceTrimmed)
+                    ? { evidence_ids: [resolveEvidenceTrimmed] }
+                    : { evidence_ref: resolveEvidenceTrimmed }
+                  : {};
                 void cmd
                   .submit("ResolveActionOutcome", {
                     projectId: selectedRecoveryItem.projectId,
@@ -936,11 +1685,12 @@ export function TerminalsSpace({
                       action_id: selectedRecoveryItem.actionId,
                       disposition: humanDisposition,
                       reason: humanOutcomeReason.trim(),
+                      ...evidencePayload,
                     },
                   })
                   .then((ok) => {
                     if (ok) {
-                      setConfirmResolveOutcome(false);
+                      updateResolveDraft({ confirmed: false });
                     }
                   });
               }}
@@ -949,16 +1699,22 @@ export function TerminalsSpace({
             </Button>
           </div>
           {!canResolveOutcome ? (
-            <p className="space-muted space-mt-1">
+            <p className="space-muted space-mt-1" data-testid="resolve-outcome-helper">
               {readOnlySession
                 ? "Action désactivée en session lecture seule."
-                : !selectedRecoveryItem
-                  ? "Sélectionnez d’abord une action à réconcilier."
-                  : humanDisposition === ""
-                    ? "Choisissez une décision humaine."
-                    : !confirmResolveOutcome
-                      ? "Cochez la confirmation explicite avant d’enregistrer la décision."
-                      : "Renseignez un motif pour enregistrer la décision."}
+                : submitting
+                  ? "Enregistrement de la décision en cours…"
+                  : unresolvedCommand
+                    ? "Vérifiez ou abandonnez la commande précédente avant d’enregistrer une décision."
+                    : !selectedRecoveryItem
+                      ? "Sélectionnez d’abord une action à réconcilier."
+                      : humanDisposition === ""
+                        ? "Choisissez une décision humaine."
+                        : resolveNeedsEvidence && resolveEvidenceError
+                          ? resolveEvidenceError
+                          : !confirmResolveOutcome
+                            ? "Cochez la confirmation explicite avant d’enregistrer la décision."
+                            : "Renseignez un motif pour enregistrer la décision."}
             </p>
           ) : null}
         </section>
@@ -968,14 +1724,19 @@ export function TerminalsSpace({
         className="ovpt-disclosure panel-card space-panel local-disclosure terminal-support"
         open={backupsOpened}
         onToggle={(event) => {
-          setBackupsOpened(event.currentTarget.open);
+          const isOpen = event.currentTarget.open;
+          setBackupsOpened(isOpen);
+          if (isOpen) {
+            setBackupsInitialized(true);
+          }
         }}
       >
         <summary>Sauvegardes et restauration</summary>
-        {backupsOpened ? (
+        {backupsInitialized ? (
           <BackupsPanel
             transport={transport}
             daemonReady={daemonReady}
+            active={backupsOpened}
             showHeading={false}
             onMutation={onMutation}
           />

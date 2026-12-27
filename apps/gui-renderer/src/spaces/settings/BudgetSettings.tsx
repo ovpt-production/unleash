@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { ExternalLink, ShieldCheck } from "lucide-react";
 import { BudgetAllocationChart } from "../../components/charts/BudgetAllocationChart";
@@ -16,8 +16,15 @@ import { profilePage } from "../../ipc/providerProfileViews";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
-import { usdToMicros } from "../../ipc/usdAmount";
-import { CommandFeedbackBox, QueryStateView, isValidUuid, useSpaceCommand } from "../shared";
+import { formatUsdMicros, usdToMicros } from "../../ipc/usdAmount";
+import {
+  CommandFeedbackBox,
+  QueryStateView,
+  asOptionalRecord,
+  isValidUuid,
+  readOptionalNumber,
+  useSpaceCommand,
+} from "../shared";
 import { decodeDaemonMeta, decodeSettings } from "./settingsReads";
 
 const STATUS_REQUEST = { project_id: null, payload: {} };
@@ -26,6 +33,36 @@ const PROFILES_REQUEST = { project_id: null, payload: { limit: 50, after_profile
 
 function decodeProfiles(value: unknown) {
   return profilePage(value).profiles;
+}
+
+function extractPersistedGlobalBudgetMicros(value: unknown): number | null {
+  const rec = asOptionalRecord(value);
+  if (!rec) return null;
+  const direct = readOptionalNumber(rec, "global_budget_limit_micros");
+  if (direct !== null && Number.isSafeInteger(direct) && direct >= 0) {
+    return direct;
+  }
+  const extraTyped = asOptionalRecord(rec.extra_typed);
+  const candidates = [
+    asOptionalRecord(rec.global_budget_account),
+    asOptionalRecord(rec.budget_account),
+    extraTyped ? asOptionalRecord(extraTyped.budget_account) : null,
+  ];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const limit = readOptionalNumber(candidate, "limit_micros");
+    if (limit !== null && Number.isSafeInteger(limit) && limit >= 0) {
+      return limit;
+    }
+  }
+  return null;
+}
+
+function decodeSettingsWithBudget(value: unknown) {
+  return {
+    ...decodeSettings(value),
+    persistedBudgetMicros: extractPersistedGlobalBudgetMicros(value),
+  };
 }
 
 export function BudgetSettings({
@@ -43,8 +80,12 @@ export function BudgetSettings({
     runtime.persistentWorkspace !== null;
   const aiGuardUrl = resolveAiGuardConsoleUrl(runtime.remoteSession);
   const [attempt, setAttempt] = useState(0);
+  const [profilesAttempt, setProfilesAttempt] = useState(0);
   const [poolText, setPoolText] = useState<string | null>(null);
   const [budgetText, setBudgetText] = useState("");
+  const [pendingTarget, setPendingTarget] = useState<"capacity" | "budget" | null>(null);
+  const [sessionSavedBudgetMicros, setSessionSavedBudgetMicros] = useState<number | null>(null);
+  const submittedBudgetMicrosRef = useRef<number | null>(null);
   const refresh = useCallback(() => {
     setAttempt((n) => n + 1);
   }, []);
@@ -59,7 +100,7 @@ export function BudgetSettings({
     transport,
     "ReadSettings",
     isEnterpriseMode ? null : SETTINGS_REQUEST,
-    decodeSettings,
+    decodeSettingsWithBudget,
     attempt,
   );
   const projectSettingsReq = useMemo<GuiQueryInput | null>(
@@ -81,19 +122,60 @@ export function BudgetSettings({
     "ListProviderProfiles",
     isEnterpriseMode ? null : PROFILES_REQUEST,
     decodeProfiles,
-    attempt,
+    attempt + profilesAttempt,
   );
   const settings = settingsRead.state === "ready" ? settingsRead.data : null;
-  const projectPolicyCount =
-    projectSettingsRead.state === "ready" ? projectSettingsRead.data.modelPolicyVersionsCount : 0;
-  const totalModelPolicyCount = (settings?.modelPolicyVersionsCount ?? 0) + projectPolicyCount;
+  const userPolicyVersionsCount = settings ? settings.modelPolicyVersionsCount : null;
+  const projectPolicyVersionsCount =
+    projectSettingsReq === null
+      ? 0
+      : projectSettingsRead.state === "ready"
+        ? projectSettingsRead.data.modelPolicyVersionsCount
+        : null;
+  const policiesReadComplete =
+    userPolicyVersionsCount !== null && projectPolicyVersionsCount !== null;
+  const policiesReadHasError =
+    settingsRead.state === "error" ||
+    (projectSettingsReq !== null && projectSettingsRead.state === "error");
+  const totalModelPolicyCount = policiesReadComplete
+    ? userPolicyVersionsCount + projectPolicyVersionsCount
+    : 0;
   const generation = daemon.state === "ready" ? daemon.data.authorityGeneration : null;
   const authorityReady = generation !== null && isValidUuid(generation);
   const limitText = poolText ?? String(settings?.maxActiveExecutions ?? "");
   const limit = Number(limitText);
   const canSaveLimit = Number.isInteger(limit) && limit >= 1 && limit <= 50;
   const budgetMicros = usdToMicros(budgetText);
-  const command = useSpaceCommand(transport, refresh);
+  const activeBudgetMicros = settings?.persistedBudgetMicros ?? sessionSavedBudgetMicros;
+  const chartLimitMicros = budgetMicros ?? activeBudgetMicros;
+  const command = useSpaceCommand(
+    transport,
+    () => {
+      if (submittedBudgetMicrosRef.current !== null) {
+        setSessionSavedBudgetMicros(submittedBudgetMicrosRef.current);
+        submittedBudgetMicrosRef.current = null;
+      }
+      setPendingTarget(null);
+      refresh();
+    },
+    () => {
+      submittedBudgetMicrosRef.current = null;
+      setPendingTarget(null);
+    },
+    () => {
+      submittedBudgetMicrosRef.current = null;
+      setPendingTarget(null);
+    },
+  );
+  const submitting = command.state.kind === "submitting";
+  const authorityUnavailableMessage =
+    daemon.state === "loading"
+      ? "Lecture de l’état du service en cours : enregistrement temporairement indisponible."
+      : daemon.state === "error"
+        ? "Autorité du service indisponible : impossible de vérifier le service avant enregistrement."
+        : !authorityReady
+          ? "Identifiant d’autorité du service indisponible : enregistrement temporairement indisponible."
+          : null;
 
   if (isEnterpriseMode) {
     return (
@@ -181,21 +263,12 @@ export function BudgetSettings({
                   </label>
                   <Button
                     className="control-button control-button-primary"
-                    isDisabled={
-                      readOnlySession ||
-                      command.state.kind === "submitting" ||
-                      !authorityReady ||
-                      !canSaveLimit
-                    }
-                    isPending={command.state.kind === "submitting"}
+                    isDisabled={readOnlySession || submitting || !authorityReady || !canSaveLimit}
+                    isPending={submitting && pendingTarget === "capacity"}
                     onPress={() => {
-                      if (
-                        readOnlySession ||
-                        command.state.kind === "submitting" ||
-                        !authorityReady ||
-                        !canSaveLimit
-                      )
-                        return;
+                      if (readOnlySession || submitting || !authorityReady || !canSaveLimit) return;
+                      submittedBudgetMicrosRef.current = null;
+                      setPendingTarget("capacity");
                       void command.submit("SetSettings", {
                         aggregateId: generation,
                         expectedRevision: loaded.revision,
@@ -228,16 +301,34 @@ export function BudgetSettings({
                   <p className="space-subtitle">
                     Modification désactivée en session lecture seule.
                   </p>
-                ) : !authorityReady && daemon.state !== "loading" ? (
-                  <p className="space-subtitle">
-                    Service en cours d’initialisation : enregistrement temporairement indisponible.
-                  </p>
+                ) : authorityUnavailableMessage ? (
+                  <div
+                    role={daemon.state === "error" ? "alert" : "status"}
+                    className={
+                      daemon.state === "error" ? "space-error-box space-mt-1" : "space-subtitle"
+                    }
+                    data-testid="capacity-authority-status"
+                  >
+                    <span>{authorityUnavailableMessage}</span>
+                    {daemon.state !== "loading" ? (
+                      <Button className="control-button" onPress={refresh}>
+                        Actualiser l’état du service
+                      </Button>
+                    ) : null}
+                  </div>
                 ) : null}
                 <TechnicalDetails
                   title="Détails techniques"
                   entries={[
                     { label: "Rétention", value: loaded.retentionVersion },
-                    { label: "Politiques de modèles", value: totalModelPolicyCount },
+                    {
+                      label: "Versions de politiques modèles",
+                      value: policiesReadComplete
+                        ? totalModelPolicyCount
+                        : policiesReadHasError
+                          ? "Lecture incomplète (erreur sur une portée)"
+                          : "Lecture en cours…",
+                    },
                     { label: "Révision", value: loaded.revision },
                     { label: "Mode de réserve", value: loaded.controlReserveMode },
                     { label: "Rafale de contrôle", value: loaded.controlBurstLimit },
@@ -263,9 +354,81 @@ export function BudgetSettings({
             </p>
           </div>
         </div>
+        <div className="space-receipt-card space-mb-2" data-testid="active-budget-summary">
+          {settings?.persistedBudgetMicros !== null &&
+          settings?.persistedBudgetMicros !== undefined ? (
+            <p className="space-subtitle">
+              <strong>
+                Plafond global en vigueur (service) :{" "}
+                {formatUsdMicros(settings.persistedBudgetMicros)}
+              </strong>
+              {budgetMicros !== null
+                ? ` · Aperçu du nouveau plafond saisi : ${formatUsdMicros(budgetMicros)}`
+                : ""}
+            </p>
+          ) : sessionSavedBudgetMicros !== null ? (
+            <p className="space-subtitle">
+              <strong>
+                Dernier plafond enregistré dans cette session :{" "}
+                {formatUsdMicros(sessionSavedBudgetMicros)}
+              </strong>{" "}
+              (source : session locale, le service n’expose pas encore ce plafond en relecture).
+              {budgetMicros !== null ? ` · Aperçu saisi : ${formatUsdMicros(budgetMicros)}` : ""}
+            </p>
+          ) : settingsRead.state === "error" ? (
+            <p role="alert" className="space-subtitle">
+              Plafond global enregistré indisponible : la lecture des réglages a échoué.
+            </p>
+          ) : settingsRead.state === "loading" ? (
+            <p role="status" className="space-subtitle">
+              Lecture du plafond global en cours…
+            </p>
+          ) : (
+            <p className="space-subtitle">
+              Plafond global en vigueur non exposé par le service (référence indicative de 10,00 $
+              affichée tant qu’aucun montant n’est saisi).
+            </p>
+          )}
+          <div className="space-mt-1" data-testid="model-policy-versions-status">
+            {policiesReadHasError ? (
+              <div role="alert" className="space-error-box">
+                <span>
+                  Décompte des versions de politiques modèles incomplet : utilisateur{" "}
+                  {userPolicyVersionsCount !== null
+                    ? `${String(userPolicyVersionsCount)} version(s)`
+                    : "indisponible"}
+                  {projectSettingsReq !== null
+                    ? ` · projet ${
+                        projectPolicyVersionsCount !== null
+                          ? `${String(projectPolicyVersionsCount)} version(s)`
+                          : "lecture en échec"
+                      }`
+                    : ""}
+                  .
+                </span>
+                <Button className="control-button" onPress={refresh}>
+                  Réessayer la lecture des politiques
+                </Button>
+              </div>
+            ) : policiesReadComplete ? (
+              <p className="space-muted">
+                Versions de politiques modèles lues : {String(totalModelPolicyCount)} (utilisateur :{" "}
+                {String(userPolicyVersionsCount)}
+                {projectSettingsReq !== null
+                  ? `, projet : ${String(projectPolicyVersionsCount)}`
+                  : ""}
+                ).
+              </p>
+            ) : (
+              <p role="status" className="space-muted">
+                Lecture des versions de politiques modèles en cours…
+              </p>
+            )}
+          </div>
+        </div>
         <div className="ui-budget-layout">
           <BudgetAllocationChart
-            previewLimitMicros={budgetMicros}
+            previewLimitMicros={chartLimitMicros}
             modelPolicyCount={totalModelPolicyCount}
           />
           <div className="ui-budget-controls">
@@ -286,21 +449,23 @@ export function BudgetSettings({
                 className="control-button control-button-primary"
                 isDisabled={
                   readOnlySession ||
-                  command.state.kind === "submitting" ||
+                  submitting ||
                   !authorityReady ||
                   !settings ||
                   budgetMicros === null
                 }
-                isPending={command.state.kind === "submitting"}
+                isPending={submitting && pendingTarget === "budget"}
                 onPress={() => {
                   if (
                     readOnlySession ||
-                    command.state.kind === "submitting" ||
+                    submitting ||
                     !authorityReady ||
                     !settings ||
                     budgetMicros === null
                   )
                     return;
+                  submittedBudgetMicrosRef.current = budgetMicros;
+                  setPendingTarget("budget");
                   void command.submit("SetSettings", {
                     aggregateId: generation,
                     expectedRevision: settings.revision,
@@ -326,13 +491,61 @@ export function BudgetSettings({
               <p role="status" className="space-subtitle">
                 Saisissez un montant positif ou nul, avec six décimales au maximum.
               </p>
+            ) : readOnlySession ? (
+              <p className="space-subtitle">Modification désactivée en session lecture seule.</p>
+            ) : authorityUnavailableMessage ? (
+              <div
+                role={daemon.state === "error" ? "alert" : "status"}
+                className={
+                  daemon.state === "error" ? "space-error-box space-mt-1" : "space-subtitle"
+                }
+                data-testid="budget-authority-status"
+              >
+                <span>{authorityUnavailableMessage}</span>
+                {daemon.state !== "loading" ? (
+                  <Button className="control-button" onPress={refresh}>
+                    Actualiser l’état du service
+                  </Button>
+                ) : null}
+              </div>
+            ) : !settings ? (
+              <div role="status" className="space-subtitle space-mt-1">
+                <span>
+                  {settingsRead.state === "error"
+                    ? "Lecture des réglages requise avant enregistrement du budget."
+                    : "Lecture des réglages en cours…"}
+                </span>
+                {settingsRead.state === "error" ? (
+                  <Button className="control-button" onPress={refresh}>
+                    Réessayer la lecture
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
           </div>
         </div>
         <div className="space-mt-3">
-          <ModelCostComparisonChart
-            profiles={profilesRead.state === "ready" ? profilesRead.data : []}
-          />
+          {profilesRead.state === "ready" ? (
+            <ModelCostComparisonChart profiles={profilesRead.data} />
+          ) : profilesRead.state === "error" ? (
+            <div role="alert" className="space-error-box" data-testid="budget-profiles-error">
+              <span>
+                Impossible de charger les profils fournisseurs pour le comparatif de coûts.
+              </span>
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setProfilesAttempt((n) => n + 1);
+                }}
+              >
+                Réessayer les profils
+              </Button>
+            </div>
+          ) : (
+            <p role="status" className="space-muted" data-testid="budget-profiles-loading">
+              Chargement des profils fournisseurs pour le comparatif de coûts…
+            </p>
+          )}
         </div>
       </section>
 

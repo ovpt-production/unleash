@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  type CSSProperties,
   type PointerEvent,
   type ReactNode,
   useEffect,
@@ -112,11 +113,29 @@ function edgePlacement(from: WorkflowGraphNode, to: WorkflowGraphNode, edge: Wor
   };
 }
 
+const MIN_ZOOM = 0.2;
+const MAX_ZOOM = 2;
+const ZOOM_STEP = 0.2;
+
+function stepZoom(current: number, delta: number): number {
+  const nextPct = Math.round(current * 100) + Math.round(delta * 100);
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextPct / 100));
+}
+
+function formatListItem(item: unknown): string {
+  if (typeof item === "string") {
+    return item === "" ? "« » (texte vide)" : `« ${item} »`;
+  }
+  return JSON.stringify(item);
+}
+
 function valueLabel(value: unknown): string {
-  if (typeof value === "string") return value;
+  if (typeof value === "string") return value === "" ? "« » (texte vide)" : value;
   if (value === undefined || value === null) return "—";
-  if (Array.isArray(value) && value.every((item: unknown) => typeof item === "string")) {
-    return value.join(", ") || "Aucune";
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "Liste vide (0 élément)";
+    const countLabel = `${String(value.length)} élément${value.length > 1 ? "s" : ""}`;
+    return `Liste (${countLabel}) : ${value.map(formatListItem).join(" · ")}`;
   }
   return JSON.stringify(value);
 }
@@ -415,6 +434,29 @@ function resolveEdgeRuntimeState(
   return "idle";
 }
 
+function isActiveWorkflowNode(node: WorkflowGraphNode): boolean {
+  return (
+    node.kind !== "input" &&
+    node.kind !== "output" &&
+    (ACTIVE_NODE_STATES.has(node.state ?? "") ||
+      nodeActivity(node).attempts.some((attempt) => attempt.state === "running"))
+  );
+}
+
+function resolveFitAnchorActiveNode(
+  nodes: readonly WorkflowGraphNode[],
+): WorkflowGraphNode | undefined {
+  return (
+    nodes.find(isActiveWorkflowNode) ??
+    nodes.find(
+      (node) =>
+        node.kind !== "input" &&
+        node.kind !== "output" &&
+        (node.state === "blocked" || node.state === "outcome_unknown"),
+    )
+  );
+}
+
 export function WorkflowGraph({
   graph,
   title,
@@ -453,13 +495,10 @@ export function WorkflowGraph({
   const lastFollowedNodeId = useRef<string | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const byId = new Map(graph.nodes.map((node) => [node.id, node]));
-  const liveActiveNode = graph.nodes.find(
-    (node) =>
-      node.kind !== "input" &&
-      node.kind !== "output" &&
-      (ACTIVE_NODE_STATES.has(node.state ?? "") ||
-        nodeActivity(node).attempts.some((attempt) => attempt.state === "running")),
-  );
+  const liveActiveNode = graph.nodes.find(isActiveWorkflowNode);
+  const zoomPercentText = `${new Intl.NumberFormat("fr", { maximumFractionDigits: 2 }).format(zoom * 100)} %`;
+  const lowZoomHitExpand = NODE_HEIGHT * textScale * zoom < 24;
+  const linkTargetStrokeWidth = Math.max(14, Math.ceil(24 / zoom));
   const hasRuntimeStates = graph.nodes.some(
     (node) => node.kind !== "input" && node.kind !== "output" && Boolean(node.state),
   );
@@ -715,7 +754,14 @@ export function WorkflowGraph({
             >
               <div
                 className="workflow-graph-plane"
-                style={{ width, height, transform: `scale(${String(zoom)})` }}
+                style={
+                  {
+                    width,
+                    height,
+                    transform: `scale(${String(zoom)})`,
+                    "--graph-zoom": String(zoom),
+                  } as CSSProperties
+                }
               >
                 <svg
                   className="workflow-graph-edges"
@@ -782,7 +828,11 @@ export function WorkflowGraph({
                             strokeDasharray={edge.bindings ? "3 3" : edge.loop ? "5 4" : undefined}
                             markerEnd={`url(#${marker})`}
                           />
-                          <path className="workflow-graph-link-target" d={d} />
+                          <path
+                            className="workflow-graph-link-target"
+                            d={d}
+                            strokeWidth={linkTargetStrokeWidth}
+                          />
                           <GraphLinkLabel
                             label={edge.label}
                             readable={labelsReadable}
@@ -818,6 +868,7 @@ export function WorkflowGraph({
                       data-workflow-node={node.id}
                       data-kind={node.kind}
                       data-state={node.state}
+                      data-low-zoom={lowZoomHitExpand || undefined}
                       data-approval={
                         approvalRequired || node.state === "approval_required" || undefined
                       }
@@ -868,21 +919,25 @@ export function WorkflowGraph({
               </div>
             </div>
           </div>
-          <div className="workflow-graph-toolbar" role="group" aria-label="Zoom du graphe">
+          <div
+            className="workflow-graph-toolbar"
+            role="group"
+            aria-label={`Zoom du graphe (${zoomPercentText})`}
+          >
             <Button
               className="control-button"
-              isDisabled={zoom <= 0.2}
+              isDisabled={zoom <= MIN_ZOOM + 1e-6}
               aria-label="Réduire le graphe"
               onPress={() => {
                 setFitLimit(null);
-                setZoom((level) => Math.max(0.2, level - 0.2));
+                setZoom((level) => stepZoom(level, -ZOOM_STEP));
               }}
             >
               −
             </Button>
             <Button
               className="control-button"
-              aria-label="Réinitialiser la vue du graphe"
+              aria-label={`${zoomPercentText} — Réinitialiser la vue du graphe`}
               onPress={() => {
                 setFitLimit(null);
                 setZoom(1);
@@ -892,15 +947,15 @@ export function WorkflowGraph({
                 }
               }}
             >
-              {new Intl.NumberFormat("fr", { maximumFractionDigits: 2 }).format(zoom * 100)} %
+              {zoomPercentText}
             </Button>
             <Button
               className="control-button"
-              isDisabled={zoom >= 2}
+              isDisabled={zoom >= MAX_ZOOM - 1e-6}
               aria-label="Agrandir le graphe"
               onPress={() => {
                 setFitLimit(null);
-                setZoom((level) => Math.min(2, level + 0.2));
+                setZoom((level) => stepZoom(level, ZOOM_STEP));
               }}
             >
               +
@@ -918,25 +973,10 @@ export function WorkflowGraph({
                   (surface.clientWidth - 8) / width,
                   (usableHeight - 8) / height,
                 );
-                const fitted = Math.max(0.2, requested);
-                const active = graph.nodes.find(
-                  (node) =>
-                    node.kind !== "input" &&
-                    node.kind !== "output" &&
-                    [
-                      "running",
-                      "queued",
-                      "ready",
-                      "waiting_evidence",
-                      "awaiting_decision",
-                      "blocked",
-                      "dispatched",
-                      "awaiting_observation",
-                      "outcome_unknown",
-                    ].includes(node.state ?? ""),
-                );
+                const fitted = Math.max(MIN_ZOOM, requested);
+                const active = resolveFitAnchorActiveNode(graph.nodes);
                 const anchor = selectedNode ?? active ?? graph.nodes[0];
-                const limited = requested < 0.2 && anchor !== undefined;
+                const limited = requested < MIN_ZOOM && anchor !== undefined;
                 setFitLimit(limited ? anchor.label : null);
                 setZoom(fitted);
                 const point = anchor ? position(anchor, textScale) : { x: 0, y: 0 };
@@ -1056,6 +1096,30 @@ export function WorkflowGraph({
           </aside>
         ) : null}
       </div>
+      {graph.nodes.length > 0 ? (
+        <details className="ovpt-disclosure workflow-graph-accessible-list">
+          <summary>Liste accessible des étapes ({String(graph.nodes.length)})</summary>
+          <ul>
+            {graph.nodes.map((node) => (
+              <li key={node.id}>
+                <button
+                  type="button"
+                  className="control-button workflow-graph-accessible-item"
+                  aria-pressed={selectedNode?.id === node.id}
+                  onClick={(event) => {
+                    selectNode(node, event.currentTarget);
+                  }}
+                >
+                  <span>{node.label}</span>
+                  <span className="space-muted">
+                    {node.state ? workflowStateLabel(node.state) : workflowNodeKinds[node.kind]}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
     </section>
   );
 }

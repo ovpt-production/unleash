@@ -95,7 +95,7 @@ it.each([1, 7])(
   async (v) => {
     const page = await open(fromEvent(publication(v), 100 + v), [revision(v)]);
     expect(page.queries()).toEqual([id(v)]);
-    expect(screen.getByRole("button", { name: "Masquer le graphe" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: /^Masquer le graphe/ })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -105,7 +105,7 @@ it("une ancienne publication absente n’ouvre pas le graphe du même nom actuel
   const page = await open(fromEvent(publication(1), 15), [revision(7)]);
   expect(page.queries(), "aucune substitution de version").toEqual([]);
   expect(screen.getByText("La version demandée ne figure pas dans le catalogue.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Voir le graphe" })).toHaveAttribute(
+  expect(screen.getByRole("button", { name: /^Voir le graphe/ })).toHaveAttribute(
     "aria-pressed",
     "false",
   );
@@ -115,7 +115,7 @@ it("un événement plus ancien ne laisse pas la dernière version en surbrillanc
   expect(page.queries()).toEqual([id(7)]);
   await page.next(fromEvent(publication(1), 21));
   expect(page.queries()).toEqual([id(7)]);
-  expect(screen.queryByRole("button", { name: "Masquer le graphe" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Masquer le graphe/ })).toBeNull();
   expect(screen.getByRole("textbox", { name: "Que voulez-vous automatiser ?" })).toHaveValue(
     "Relire le chapitre",
   );

@@ -269,7 +269,7 @@ describe("Fluidité visuelle d’avancement des étapes de workflow (Mandat 51)"
     } as unknown as TransportAdapter;
 
     render(<WorkflowRunPanel transport={transport} daemonReady />);
-    const openBtn = await screen.findByRole("button", { name: new RegExp(runId) });
+    const openBtn = await screen.findByRole("button", { name: new RegExp(runId.slice(-8)) });
     fireEvent.click(openBtn);
 
     await waitFor(() => {
@@ -423,7 +423,7 @@ describe("Fluidité visuelle d’avancement des étapes de workflow (Mandat 51)"
     } as unknown as TransportAdapter;
 
     render(<WorkflowRunPanel transport={transport} daemonReady />);
-    fireEvent.click(await screen.findByRole("button", { name: new RegExp(runId) }));
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(runId.slice(-8)) }));
 
     const pauseBtn = await screen.findByRole("button", { name: "Mettre en pause" });
     await waitFor(() => {
