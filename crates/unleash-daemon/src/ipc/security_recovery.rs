@@ -131,6 +131,7 @@ async fn try_dispatch_command(
         "ResolveActionApproval" => Some(handle_resolve_action_approval(state, session, cmd).await),
         "ReconcileAction" => Some(handle_reconcile_action(state, session, cmd).await),
         "ResolveActionOutcome" => Some(handle_resolve_action_outcome(state, session, cmd).await),
+        "DisposeRecoveryScope" => Some(handle_dispose_recovery_scope(state, session, cmd).await),
         "ResumeRecoveredInvocation" => {
             Some(handle_resume_recovered_invocation(state, session, cmd).await)
         }
@@ -4606,6 +4607,122 @@ async fn handle_resolve_action_outcome(
         .await;
     }
     Ok(receipt)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DisposeRecoveryScopePayload {
+    scope_id: String,
+    restore_id: RestoreId,
+    reason: String,
+    policy_scope_kind: String,
+    policy_scope_id: String,
+    policy_revision: i64,
+    #[serde(default)]
+    evidence_digests: Vec<Sha256Digest>,
+    dependency_budget_impact: String,
+}
+
+async fn handle_dispose_recovery_scope(
+    state: &Arc<DaemonRuntimeState>,
+    session: &AuthenticatedSession,
+    cmd: &CommandEnvelope,
+) -> Result<CommandReceipt, IpcError> {
+    let cid = cmd.command_id;
+    if session.allowed_projects.is_some() {
+        return Err(access_denied_cmd(
+            cid,
+            "DisposeRecoveryScope exige une portée administrative globale",
+        ));
+    }
+    if cmd.project_id.is_some() {
+        return Err(invalid_command_arg(
+            cid,
+            "DisposeRecoveryScope est une commande globale (project_id interdit)",
+        ));
+    }
+    let payload: DisposeRecoveryScopePayload =
+        decode_command_payload(cmd, "Payload DisposeRecoveryScope invalide")?;
+    let store = Arc::clone(&state.store);
+    let cmd_auth = cmd.authority_generation;
+    let agg_id = cmd.aggregate_id;
+    let actor_id = session.actor_id.clone();
+    tokio::task::spawn_blocking(move || -> Result<CommandReceipt, IpcError> {
+        let check_scope = payload.scope_id.clone();
+        let check_restore = payload.restore_id.to_string();
+        let check_pol_kind = payload.policy_scope_kind.clone();
+        let check_pol_id = payload.policy_scope_id.clone();
+        store
+            .read_snapshot(|conn, _ctx| {
+                let daemon = read_daemon_row_conn(conn)?;
+                if cmd_auth != daemon.authority_generation {
+                    return Err(StoreError::StaleAuthorityGeneration {
+                        expected: daemon.authority_generation,
+                        actual: cmd_auth,
+                        command_id: Some(cid),
+                    });
+                }
+                let global_freeze: Option<i64> = conn
+                    .query_row(
+                        "SELECT global_freeze FROM recovery_scope_freezes WHERE scope_id = ?1 AND restore_id = ?2",
+                        params![check_scope, check_restore],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(StoreError::from_rusqlite)?;
+                if global_freeze == Some(1)
+                    && (check_pol_kind != "global" || check_pol_id != "global")
+                {
+                    return Err(StoreError::Unauthorized(
+                        "global freeze disposition requires global policy scope".to_owned(),
+                    ));
+                }
+                Ok(())
+            })
+            .map_err(|e| store_error_to_ipc_error(&e, Some(cid)))?;
+        if payload.restore_id.as_uuid().is_nil() || payload.restore_id.as_uuid() != agg_id {
+            return Err(invalid_command_arg(
+                cid,
+                "DisposeRecoveryScope : restore_id doit égaler aggregate_id",
+            ));
+        }
+        if payload.scope_id.trim().is_empty() {
+            return Err(invalid_command_arg(
+                cid,
+                "DisposeRecoveryScope : scope_id obligatoire",
+            ));
+        }
+        let disposition = unleash_store::ScopeFreezeDisposition {
+            scope_id: payload.scope_id,
+            restore_id: payload.restore_id,
+            decision_receipt_id: ReceiptId::from_uuid(cid.as_uuid()),
+            caller: CallerAuthority {
+                actor_id: actor_id.clone(),
+                role: CallerRole::HumanOperator,
+            },
+            reason: payload.reason,
+            policy_scope_kind: payload.policy_scope_kind,
+            policy_scope_id: payload.policy_scope_id,
+            policy_revision: payload.policy_revision,
+            evidence_digests: payload.evidence_digests,
+            dependency_budget_impact: payload.dependency_budget_impact,
+        };
+        let _ = store
+            .dispose_frozen_scope(disposition)
+            .map_err(|e| store_error_to_ipc_error(&e, Some(cid)))?;
+        match store
+            .inspect_command_receipt(&actor_id, cid)
+            .map_err(|e| store_error_to_ipc_error(&e, Some(cid)))?
+        {
+            ReceiptInspectionOutcome::Full(inspection) => Ok(inspection.receipt),
+            ReceiptInspectionOutcome::Tombstone { .. } => Err(internal_ipc_error(
+                "Reçu DisposeRecoveryScope introuvable après engagement",
+                Some(cid),
+            )),
+        }
+    })
+    .await
+    .map_err(|_| internal_ipc_error("Exécution DisposeRecoveryScope interrompue", Some(cid)))?
 }
 
 // ---------------------------------------------------------------------------
