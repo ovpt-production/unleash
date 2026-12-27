@@ -4945,6 +4945,9 @@ fn subject_chain_blocks_wakeup_tx(
     {
         return Ok(true);
     }
+    if agent_has_forbidden_active_run_tx(conn, recipient_agent_id)? {
+        return Ok(true);
+    }
     let (sk, sid, _) =
         resolve_message_chain_subject_conn(conn, mission_id, Some(recipient_agent_id), project_id)?
             .unwrap_or_else(|| {
@@ -5272,7 +5275,7 @@ fn tx_consume_pending_manager_wakeups(
             mission_has_forbidden_active_run_tx(tx, mid)?
         } else {
             false
-        };
+        } || agent_has_forbidden_active_run_tx(tx, key.recipient_agent_id)?;
         if forbidden {
             clear_group_messages_and_mailbox_tx(tx, &group, None)?;
             continue;
@@ -5924,6 +5927,44 @@ fn mission_has_forbidden_active_run_tx(
                AND wr.state NOT IN ('succeeded', 'failed', 'cancelled')
          )",
         [mission_id.to_string()],
+        |r| r.get(0),
+    )?;
+    Ok(forbidden)
+}
+
+fn agent_has_forbidden_active_run_tx(
+    conn: &Connection,
+    agent_id: AgentId,
+) -> Result<bool, StoreError> {
+    let forbidden: bool = conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1
+              FROM automation_runs ar
+              JOIN workflow_runs wr ON wr.run_id = ar.run_id
+             WHERE ar.model_policy = 'forbidden'
+               AND wr.state NOT IN ('succeeded', 'failed', 'cancelled')
+               AND (
+                   EXISTS (
+                       SELECT 1 FROM mission_assignments ma
+                        WHERE ma.mission_id = wr.mission_id
+                          AND ma.agent_id = ?1
+                          AND ma.state = 'active'
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM missions m
+                        WHERE m.mission_id = wr.mission_id
+                          AND (m.leader_agent_id = ?1 OR m.owner_agent_id = ?1)
+                          AND m.state NOT IN ('succeeded', 'failed', 'cancelled')
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM invocations i
+                        WHERE i.run_id = wr.run_id
+                          AND i.agent_id = ?1
+                          AND i.state NOT IN ('completed', 'failed', 'cancelled')
+                   )
+               )
+         )",
+        [agent_id.to_string()],
         |r| r.get(0),
     )?;
     Ok(forbidden)

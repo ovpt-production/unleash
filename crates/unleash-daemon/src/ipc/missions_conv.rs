@@ -4747,10 +4747,7 @@ fn resolve_message_audience(
         None if effective_mission.is_some() => StoreMessageAudience::Mission,
         None => StoreMessageAudience::Project,
     };
-    if !is_legacy_replay
-        && store_audience == StoreMessageAudience::Direct
-        && payload.recipient_agent_id.is_some()
-    {
+    if !is_legacy_replay && payload.recipient_agent_id.is_some() {
         reject_direct_message_under_forbidden_run(
             store,
             effective_mission,
