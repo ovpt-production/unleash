@@ -30,6 +30,8 @@ mod bind_role;
 mod cldb_116_tests;
 #[cfg(test)]
 mod cldb_636_tests;
+#[cfg(test)]
+mod cldb_639_tests;
 mod commands_studio;
 mod integration_publish;
 mod primitives;

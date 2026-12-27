@@ -2202,6 +2202,28 @@ where
 {
     let pre = match prepare_cas_publication_prechecks(repo, target_ref, old_oid, new_oid).await {
         Ok(pre) => pre,
+        Err(GitCasPublishOutcome::FailedOrUnknown {
+            error,
+            observed_old_oid,
+            post,
+            ..
+        }) if matches!(
+            error.code,
+            ErrorCode::InternalFailure | ErrorCode::OutcomeUnknown
+        ) || error.reason_code == Some(ReasonCode::GitOutcomeUnknown) =>
+        {
+            return GitCasPublishOutcome::FailedOrUnknown {
+                error: IpcError::new(
+                    ErrorCode::ResourceBusy,
+                    None,
+                    "Dépôt illisible avant publication ; aucune modification lancée",
+                    RetryClass::AfterRefresh,
+                ),
+                reconciliation_status: "observation_unavailable",
+                observed_old_oid,
+                post,
+            };
+        }
         Err(err_outcome) => return err_outcome,
     };
     before_cas(repo.to_path_buf(), target_ref.to_owned(), pre.format).await;
