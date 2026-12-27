@@ -450,7 +450,7 @@ function DemoTimelinePanel({
   );
 }
 
-type TimelinePage = { cursor: string; beforeSequence: number | undefined };
+type TimelinePage = { cursor: string | null; beforeSequence: number | undefined };
 
 function ConnectedTimelinePanel({
   compact,
@@ -567,7 +567,9 @@ function ConnectedTimelinePanel({
       payload.query = committedFilter.trim();
     }
     if (activeCursor !== null) {
-      payload.opaque_cursor = activeCursor.cursor;
+      if (activeCursor.cursor !== null) {
+        payload.opaque_cursor = activeCursor.cursor;
+      }
       if (activeCursor.beforeSequence !== undefined) {
         payload.before_sequence = activeCursor.beforeSequence;
       }
@@ -1206,6 +1208,16 @@ function ConnectedTimelinePanel({
                 return;
               }
               setCursorHistory((hist) => [...hist, activeCursor]);
+              // A full live window has dropped older arrivals: resume right below it.
+              const oldestLive = activeLiveEvents.at(-1)?.envelope.sequence;
+              if (
+                activeCursor === null &&
+                oldestLive !== undefined &&
+                activeLiveEvents.length >= pageSize
+              ) {
+                setActiveCursor({ cursor: null, beforeSequence: oldestLive - 1 });
+                return;
+              }
               // Anchor the offset to the first server page, excluding newer live arrivals.
               const beforeSequence =
                 activeCursor?.beforeSequence ??
