@@ -1722,7 +1722,7 @@ pub fn apply_backend_update(state: &mut TuiState, update: BackendUpdate) {
     apply_backend_update_with_transport(state, update, None);
 }
 
-fn report_comparison_lines(result: &Value) -> Vec<String> {
+fn report_comparison_lines(result: &Value, ascii: bool) -> Vec<String> {
     use unleash_protocol::dto::CompareReportsResponse;
     let Ok(page) = serde_json::from_value::<CompareReportsResponse>(result.clone()) else {
         return vec![String::from("Comparaison de rapports illisible")];
@@ -1747,7 +1747,7 @@ fn report_comparison_lines(result: &Value) -> Vec<String> {
             Some(" (unavailable)") => "indisponible",
             _ => &entry.summary,
         };
-        lines.push(format!("{} : {label}", entry.key));
+        lines.push(format!("{} : {}", entry.key, ascii_fold_opt(ascii, label)));
     }
     if !page.missing_sections.is_empty() {
         lines.push(format!(
@@ -1760,9 +1760,6 @@ fn report_comparison_lines(result: &Value) -> Vec<String> {
 }
 
 fn format_query_inspector_lines(op: OperationName, result: &Value) -> Vec<String> {
-    if op == OperationName::CompareReports {
-        return report_comparison_lines(result);
-    }
     if op == OperationName::GetAutomationDataRevision {
         let mut lines = vec![
             format!("Opération : {}", op.as_str()),
@@ -2121,7 +2118,11 @@ fn handle_other_backend_update(
                 && state.active_space == Space::Agents)
         {
             state.last_palette_query = None;
-            let lines = format_query_inspector_lines(operation, result);
+            let lines = if operation == OperationName::CompareReports {
+                report_comparison_lines(result, state.capabilities.ascii_only)
+            } else {
+                format_query_inspector_lines(operation, result)
+            };
             state.query_inspector = Some((operation, lines));
             state.status_line = ascii_fold_opt(
                 state.capabilities.ascii_only,
