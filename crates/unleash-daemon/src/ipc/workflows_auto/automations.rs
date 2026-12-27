@@ -2721,23 +2721,54 @@ fn validate_oracles_for_q20(
 }
 
 struct V12DryRunPort<'a> {
-    definition: &'a ast::Definition,
+    operations: HashMap<&'a str, &'a str>,
+    observations: HashSet<String>,
     executed_steps: Vec<(String, bool)>,
+}
+
+impl V12DryRunPort<'_> {
+    fn record_output(&mut self, step_id: &str, key: &str) {
+        if self.operations.get(step_id).copied() == Some("demo.data.observe") {
+            self.observations.insert(key.to_owned());
+        }
+    }
 }
 
 impl ReplayActionPort for V12DryRunPort<'_> {
     fn validate_action_implementation(&self, leaf_id: &str) -> Result<(), AutomationError> {
-        if let Some(node) = self
-            .definition
-            .body()
-            .walk()
-            .find(|node| node.id().as_str() == leaf_id)
-            && let NodeKind::Action(action) = node.kind()
-        {
-            super::replay_driver::validate_builtin_replay_action_implementation(
-                action.operation().id.as_str(),
-            )?;
+        if let Some(operation) = self.operations.get(leaf_id) {
+            super::replay_driver::validate_builtin_replay_action_implementation(operation)?;
         }
+        Ok(())
+    }
+
+    fn observed_outputs(&self, effect_key: &str) -> Option<Value> {
+        self.observations
+            .contains(effect_key)
+            .then(|| json!({"mutation_count": 0}))
+    }
+
+    fn execute_item_with_key(
+        &mut self,
+        step_id: &str,
+        index: usize,
+        item: &Value,
+        scope_key: &str,
+        effect_key: &str,
+    ) -> Result<ActionInvocationOutcomeProxy, AutomationError> {
+        let outcome = self.execute_item(step_id, index, item, scope_key)?;
+        self.record_output(step_id, effect_key);
+        Ok(outcome)
+    }
+
+    fn execute_batch_hook_with_key(
+        &mut self,
+        step_id: &str,
+        batch: &BatchSummary,
+        effect_key: &str,
+    ) -> Result<(), AutomationError> {
+        self.execute_batch_hook(step_id, batch)?;
+        self.record_output(step_id, effect_key);
         Ok(())
     }
 
@@ -2965,7 +2996,15 @@ fn execute_v1_2_replay_dry_run(
     executed_steps: &mut Vec<(String, bool)>,
 ) -> bool {
     let mut port = V12DryRunPort {
-        definition: def,
+        operations: def
+            .body()
+            .walk()
+            .filter_map(|node| match node.kind() {
+                NodeKind::Action(a) => Some((node.id().as_str(), a.operation().id.as_str())),
+                _ => None,
+            })
+            .collect(),
+        observations: HashSet::new(),
         executed_steps: Vec::new(),
     };
     let mut null_port = NullModelPort;
@@ -4606,6 +4645,108 @@ fn t_f019_m16_render_is_not_qualified_without_a_producer() {
         checks.first().unwrap().get("reason_code").unwrap(),
         "CONTRACT_REJECTED"
     );
+}
+
+// T-F019-003. Le compteur d’une observation a le même sens en ligne et en fin de lot.
+#[cfg(test)]
+mod observation_output_tests {
+    use super::super::workflows::m16_definition;
+    use super::*;
+
+    fn choose(after: bool, guard: &Value, expected: &str) {
+        let action = |id: &str| {
+            json!({
+                "id":id,"kind":"action","operation":{"id":"demo.data.observe","version":1},
+                "contract_profile":{"id":"demo.contract.observe","version":1},"scope_key":"selected.exports",
+                "inputs":{},"timeout_seconds":5,"max_attempts":1,"retry_policy":"never"
+            })
+        };
+        let read = json!({"id":"read","kind":"choice",
+            "cases":[{"when":guard,"then":action("yes")}],"otherwise":action("no")});
+        let sequence = json!({"id":"report","kind":"sequence","steps":[action("lookup"),read]});
+        let (body, hook) = if after {
+            (action("row"), sequence)
+        } else {
+            (sequence, action("close"))
+        };
+        let sales = json!({"id":"sales","kind":"for_each","items":{"source":"path","path":"/input/rows"},
+            "max_items":3,"batch_size":2,"body":body,"after_batch":hook});
+        let def = m16_definition(
+            &sales,
+            &json!({"op":"eq","path":"/results/sales/outputs/completed_count","value":3}),
+        );
+        let mut steps = Vec::new();
+        let mut checks = Vec::new();
+        let ok = execute_v1_2_replay_dry_run(
+            &def,
+            &[json!(1), json!(2), json!(3)],
+            true,
+            &mut checks,
+            &mut 0,
+            &mut steps,
+        );
+        let selected: Vec<_> = steps
+            .iter()
+            .filter_map(|(id, success)| {
+                (matches!(id.as_str(), "yes" | "no") && *success).then_some(id.as_str())
+            })
+            .collect();
+        assert_eq!(
+            selected,
+            vec![expected; if after { 2 } else { 3 }],
+            "R8/observation {guard} {checks:?}"
+        );
+        assert!(ok);
+    }
+
+    #[test]
+    fn zero_is_read_for_each_closed_batch() {
+        choose(
+            true,
+            &json!({"op":"eq","path":"/results/lookup/outputs/mutation_count","value":0}),
+            "yes",
+        );
+    }
+
+    #[test]
+    fn a_row_does_not_observe_a_synthetic_target() {
+        choose(
+            false,
+            &json!({"op":"exists","path":"/results/lookup/outputs/target_id"}),
+            "no",
+        );
+    }
+
+    #[test]
+    fn batch_boundaries_are_not_observation_fields() {
+        choose(
+            true,
+            &json!({"op":"exists","path":"/results/lookup/outputs/batch_start"}),
+            "no",
+        );
+    }
+
+    #[test]
+    fn zero_mutations_do_not_equal_one() {
+        for after in [false, true] {
+            choose(
+                after,
+                &json!({"op":"eq","path":"/results/lookup/outputs/mutation_count","value":1}),
+                "no",
+            );
+        }
+    }
+
+    #[test]
+    fn successful_observations_keep_their_status() {
+        for after in [false, true] {
+            choose(
+                after,
+                &json!({"op":"eq","path":"/results/lookup/status","value":"succeeded"}),
+                "yes",
+            );
+        }
+    }
 }
 
 #[test]
