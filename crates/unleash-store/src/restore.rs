@@ -722,6 +722,7 @@ struct SourceSubjectRevocationRow {
 struct SourceObjectDeletionRow {
     delete_operation_id: String,
     object_hash: String,
+    object_generation: i64,
     relative_path: String,
     reason: String,
     state: String,
@@ -1825,7 +1826,7 @@ fn collect_source_delta(
 
         let mut od_stmt = src_conn
             .prepare(
-                "SELECT delete_operation_id, object_hash, relative_path, reason,
+                "SELECT delete_operation_id, object_hash, object_generation, relative_path, reason,
                         state, created_at_ms, completed_at_ms
                  FROM object_deletions",
             )
@@ -1835,11 +1836,12 @@ fn collect_source_delta(
                 Ok(SourceObjectDeletionRow {
                     delete_operation_id: r.get(0)?,
                     object_hash: r.get(1)?,
-                    relative_path: r.get(2)?,
-                    reason: r.get(3)?,
-                    state: r.get(4)?,
-                    created_at_ms: r.get(5)?,
-                    completed_at_ms: r.get(6)?,
+                    object_generation: r.get(2)?,
+                    relative_path: r.get(3)?,
+                    reason: r.get(4)?,
+                    state: r.get(5)?,
+                    created_at_ms: r.get(6)?,
+                    completed_at_ms: r.get(7)?,
                 })
             })
             .map_err(StoreError::from_rusqlite)?;
@@ -2789,14 +2791,17 @@ pub(crate) fn execute_restore_backup(
         .map_err(StoreError::from_rusqlite)?;
     }
     for od in &src_delta.object_deletions {
-        let obj_exists: i64 = tx
+        let restored_gen: Option<i64> = tx
             .query_row(
-                "SELECT COUNT(*) FROM object_records WHERE object_hash = ?1",
+                "SELECT object_generation FROM object_records WHERE object_hash = ?1",
                 [od.object_hash.as_str()],
                 |r| r.get(0),
             )
+            .optional()
             .map_err(StoreError::from_rusqlite)?;
-        if obj_exists > 0 {
+        if let Some(current_gen) = restored_gen
+            && current_gen <= od.object_generation
+        {
             tx.execute(
                 "UPDATE object_references
                  SET state = 'tombstone', tombstone_reason = COALESCE(tombstone_reason, ?1)
@@ -2807,8 +2812,8 @@ pub(crate) fn execute_restore_backup(
             tx.execute(
                 "UPDATE object_records
                  SET state = 'tombstone', delete_operation_id = ?1
-                 WHERE object_hash = ?2",
-                rusqlite::params![od.delete_operation_id, od.object_hash],
+                 WHERE object_hash = ?2 AND object_generation <= ?3",
+                rusqlite::params![od.delete_operation_id, od.object_hash, od.object_generation],
             )
             .map_err(StoreError::from_rusqlite)?;
             if od.state == "completed"
@@ -3087,6 +3092,8 @@ pub(crate) fn execute_restore_backup(
 
 #[cfg(test)]
 mod cldb_393_tests;
+#[cfg(test)]
+mod cldb_400_tests;
 
 #[cfg(test)]
 mod historical_manifest_tests {
