@@ -1507,6 +1507,41 @@ where
     Ok((AdmissionOutcome::Admitted(Box::new(commit)), report))
 }
 
+pub(crate) fn can_attest_manager_wakeup_tx(
+    tx: &Transaction<'_>,
+    daemon: &DaemonStateRow,
+    now: TimestampMs,
+    invocation_id: InvocationId,
+) -> Result<bool, StoreError> {
+    let proj_opt: Option<Option<String>> = tx
+        .query_row(
+            "SELECT a.project_id FROM invocations i JOIN agents a ON a.agent_id = i.agent_id WHERE i.invocation_id = ?1",
+            [invocation_id.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(proj_raw) = proj_opt else {
+        return Ok(false);
+    };
+    let project_id = proj_raw
+        .as_deref()
+        .map(str::parse::<ProjectId>)
+        .transpose()?;
+    let unit = AdmissionUnit::Invocation(invocation_id);
+    let candidate = AdmissionCandidate {
+        unit,
+        revision: Revision::new(1),
+        project_id,
+        class: AdmissionClass::Control,
+        queued_at: Some(now),
+        eligibility_evidence: None,
+        eligibility_valid_until: None,
+        urgency: AdmissionUrgency::UrgentControl,
+    };
+    Ok(validate_candidate(tx, &candidate, daemon, now).is_ok()
+        && validate_scope_and_subjects(tx, unit, project_id).is_ok())
+}
+
 fn validate_candidate(
     tx: &Transaction<'_>,
     candidate: &AdmissionCandidate,

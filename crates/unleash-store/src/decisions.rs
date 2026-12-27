@@ -3696,6 +3696,10 @@ impl UnleashStore {
             if still_queued != Some(rev_raw) {
                 return Ok(None);
             }
+            if !crate::admission::can_attest_manager_wakeup_tx(tx, &daemon, now_ms, invocation_id)?
+            {
+                return Ok(None);
+            }
             let source_revision = read_admission_source_revision_conn(tx)?;
             let evidence_id = config.id_generator.new_uuid();
             record_eligibility(
@@ -5373,6 +5377,9 @@ fn tx_consume_pending_manager_wakeups(
     if !newly_queued_for_obs.is_empty() {
         let source_revision = read_admission_source_revision_conn(tx)?;
         for (inv_id, manifest_hash) in newly_queued_for_obs {
+            if !crate::admission::can_attest_manager_wakeup_tx(tx, &daemon, now_ms, inv_id)? {
+                continue;
+            }
             let evidence_id = config.id_generator.new_uuid();
             record_eligibility(
                 tx,
@@ -5643,6 +5650,9 @@ pub(crate) fn refresh_queued_manager_wakeup_eligibility_tx(
         })?;
         let unit_revision = Revision::new(rev_u64);
         let unit = AdmissionUnit::Invocation(invocation_id);
+        if !crate::admission::can_attest_manager_wakeup_tx(tx, daemon, now_ms, invocation_id)? {
+            continue;
+        }
         let binding =
             crate::admission::eligibility_binding(unit, unit_revision, daemon, source_revision);
         if crate::admission::current_eligibility(tx, &binding, now_ms)?.is_some_and(|obs| {
