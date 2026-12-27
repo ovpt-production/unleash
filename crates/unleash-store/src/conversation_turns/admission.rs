@@ -131,7 +131,14 @@ pub(crate) fn budget_proposal(
     hash: unleash_domain::Sha256Digest,
 ) -> Result<Vec<BudgetReservationRequest>, StoreError> {
     let accounts = applicable_accounts(conn, context)?;
-    if context.profile.payload.locality() == unleash_domain::DataLocality::LocalOnly {
+    let none_local_private = matches!(
+        context.profile.payload.pricing(),
+        unleash_protocol::ProviderPricing::NoneLocal
+    ) && context.profile.payload.effective_placement_class()
+        != unleash_protocol::PlacementClass::ExternalCloud;
+    if context.profile.payload.locality() == unleash_domain::DataLocality::LocalOnly
+        || none_local_private
+    {
         for (account, _) in accounts {
             let exhausted:bool=conn.query_row("SELECT spent_micros>limit_micros-reserved_micros FROM budget_accounts WHERE account_id=?1",[&account],|r|r.get(0))?;
             if exhausted {

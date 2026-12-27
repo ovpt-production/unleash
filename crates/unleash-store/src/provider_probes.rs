@@ -43,6 +43,8 @@ pub(crate) mod generation_fixture;
 #[cfg(test)]
 #[path = "provider_probes/budget_tests.rs"]
 mod budget_tests;
+#[cfg(test)]
+mod cldb_438_tests;
 
 /// Verbe du producteur de probe ; aucune autre source ne peut s'y substituer.
 pub const PROVIDER_PROBE_VERB: &str = "model.provider_probe";
@@ -447,6 +449,26 @@ pub(crate) fn profile(
 ///
 /// Un tarif distant exige la devise `USD` (celle des comptes budgétaires) ainsi que les taux
 /// d'entrée et de sortie explicitement renseignés : `None` reste inconnu, jamais zéro.
+pub(crate) fn is_none_local_private_pricing(
+    conn: &Connection,
+    preparation: &ProviderProbePreparation,
+) -> Result<bool, StoreError> {
+    let identity = preparation
+        .requested_profile_id
+        .parse::<uuid::Uuid>()
+        .map_err(|_| invalid("UUID du profil non canonique"))?;
+    let Some(configured) =
+        crate::provider_profiles::resolve(conn, identity, preparation.requested_profile_version)?
+    else {
+        return Ok(false);
+    };
+    let payload = &configured.configuration.payload;
+    Ok(matches!(
+        payload.pricing(),
+        unleash_protocol::ProviderPricing::NoneLocal
+    ) && payload.effective_placement_class() != unleash_protocol::PlacementClass::ExternalCloud)
+}
+
 pub(crate) fn remote_pricing_status(
     conn: &Connection,
     config: &StoreConfig,
@@ -565,7 +587,9 @@ fn ensure_remote_pricing_valid(
     profile: &ProbeProfileSnapshot,
     deadline: i64,
 ) -> Result<(), StoreError> {
-    if profile.declared_locality != DataLocality::ApprovedRemote {
+    if profile.declared_locality != DataLocality::ApprovedRemote
+        || is_none_local_private_pricing(tx, preparation)?
+    {
         return Ok(());
     }
     match remote_pricing_status(tx, config, preparation, deadline)? {
@@ -870,7 +894,9 @@ fn validate_probe_profile_and_budget_tx(
         .ok_or_else(|| invalid("deadline probe hors plage"))?;
     let deadline = deadline.min(grant_expires_at_ms.as_i64());
     ensure_remote_pricing_valid(tx, config, preparation, &profile, deadline)?;
-    if profile.declared_locality == DataLocality::ApprovedRemote {
+    if profile.declared_locality == DataLocality::ApprovedRemote
+        && !is_none_local_private_pricing(tx, preparation)?
+    {
         let worst_case = remote_probe_worst_case_micros(tx, config, preparation)?;
         if worst_case > preparation.limits.max_cost_usd_micros {
             return Err(StoreError::InvalidArgument {
@@ -1173,7 +1199,10 @@ pub(crate) fn validate_admission_budgets(
         return Ok(());
     };
     let context = &record.context;
-    if context.profile.declared_locality == DataLocality::LocalOnly && budgets.is_empty() {
+    if (context.profile.declared_locality == DataLocality::LocalOnly
+        || is_none_local_private_pricing(tx, &context.preparation)?)
+        && budgets.is_empty()
+    {
         // A local profile needs no invented monetary price/reservation, but a
         // zero new charge still observes overruns of every applicable account.
         let overrun:Option<String>=tx.query_row("SELECT account_id FROM budget_accounts WHERE currency='USD' AND (scope_type='global' OR scope_type='project' AND scope_id=?1 OR scope_type='provider' AND scope_id=?2) AND spent_micros>limit_micros-reserved_micros ORDER BY account_id LIMIT 1",params![context.project_id.map(|id|id.to_string()),context.profile.provider_id],|row|row.get(0)).optional()?;

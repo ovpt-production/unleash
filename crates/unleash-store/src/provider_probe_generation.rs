@@ -446,6 +446,7 @@ pub(crate) fn commit_tx(
     }
     if prepared.enforce_budget_accounts
         && resolved.profile.configuration.payload.locality() == DataLocality::ApprovedRemote
+        && !crate::provider_probes::is_none_local_private_pricing(tx, &prepared.preparation)?
     {
         let snapshot =
             crate::provider_probes::profile(tx, &prepared.preparation.profile_version_ref)?;

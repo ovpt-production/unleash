@@ -925,7 +925,12 @@ impl UnleashStore {
                 return Ok(None);
             };
             let context = &record.context;
-            if context.profile.declared_locality == DataLocality::LocalOnly {
+            if context.profile.declared_locality == DataLocality::LocalOnly
+                || crate::provider_probes::is_none_local_private_pricing(
+                    conn,
+                    &context.preparation,
+                )?
+            {
                 return Ok(None);
             }
             let pricing_status = crate::provider_probes::remote_pricing_status(
