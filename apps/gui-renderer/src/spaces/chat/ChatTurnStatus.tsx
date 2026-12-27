@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "react-aria-components";
+import type { ReasonCode } from "../../generated/ReasonCode";
 import { number, record } from "../../ipc/projections";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import type { TransportAdapter } from "../../ipc/types";
@@ -16,7 +17,14 @@ const TURN_LABELS = new Map([
   ["outcome_unknown", "Résultat de génération inconnu"],
 ]);
 
-const TURN_REASONS = new Map([
+const PROTOCOL_TURN_REASONS: Partial<Record<ReasonCode, string>> = {
+  BUDGET_EXHAUSTED: "Le budget configuré pour ce modèle ou ce projet est atteint ou manquant.",
+  MODEL_CALLS_FORBIDDEN: "La politique interdit les appels au modèle.",
+  PRICING_UNKNOWN: "Ce modèle n’a pas de tarif connu.",
+};
+
+const TURN_REASONS = new Map<string, string>([
+  ...Object.entries(PROTOCOL_TURN_REASONS),
   [
     "inference_locality_unknown",
     "Le serveur n’a pas pu être attesté comme local. La génération a été bloquée.",
@@ -29,9 +37,7 @@ const TURN_REASONS = new Map([
     "conversation_cancelled_before_dispatch",
     "La génération a été arrêtée avant l’envoi au modèle.",
   ],
-  ["model_calls_forbidden", "La politique interdit les appels au modèle."],
   ["conversation_output_truncated", "La réponse a atteint la limite de jetons."],
-  ["budget_exhausted", "Le budget configuré pour ce modèle ou ce projet est atteint ou manquant."],
 ]);
 
 export function ChatProvenance({ turn }: { turn: AssistantTurn }) {
