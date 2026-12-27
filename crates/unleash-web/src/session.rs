@@ -109,6 +109,9 @@ fn verify_signed_session_payload(
     Some(payload)
 }
 
+#[cfg(test)]
+mod cldut_013_tests;
+
 /// Génère un jeton aléatoire cryptographique de 256 bits encodé en base64url sans padding.
 ///
 /// # Errors

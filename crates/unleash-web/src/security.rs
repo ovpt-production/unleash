@@ -421,6 +421,9 @@ pub(crate) fn validate_origin_and_fetch_site_for_mode(
     Ok(())
 }
 
+#[cfg(test)]
+mod cldut_013_tests;
+
 /// Applique les en-têtes de sécurité obligatoires à chaque réponse HTTP d'`unleash-web`.
 pub fn apply_security_headers(headers: &mut HeaderMap, is_secure: bool, clear_site_data: bool) {
     headers.insert(

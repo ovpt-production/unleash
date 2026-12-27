@@ -1252,6 +1252,9 @@ impl WebConfig {
     }
 }
 
+#[cfg(test)]
+mod cldut_013_tests;
+
 #[derive(Default)]
 struct LoadedAuthSecrets {
     password_hash: Option<Zeroizing<String>>,

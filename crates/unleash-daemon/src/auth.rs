@@ -178,6 +178,9 @@ impl AuthVerifierPort for AdministrativeAuthVerifier {
     }
 }
 
+#[cfg(test)]
+mod cldut_013_tests;
+
 impl AuthVerifierPort for PeerUidAuthVerifier {
     fn authenticate_peer(
         &self,
