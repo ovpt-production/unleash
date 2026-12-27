@@ -1193,8 +1193,12 @@ fn validate_loopback_webdriver_url(url: &Url) -> Result<(), BrowserError> {
         });
     }
     let host = url.host_str().unwrap_or("");
-    let is_loopback =
-        host == "127.0.0.1" || host == "::1" || host.eq_ignore_ascii_case("localhost");
+    let is_loopback = match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip == std::net::Ipv4Addr::LOCALHOST,
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        None => false,
+    };
     if !is_loopback {
         return Err(BrowserError::InvalidConfiguration {
             reason: format!("Endpoint WebDriver HTTP non loopback interdit en V1 : '{host}'"),
@@ -1229,6 +1233,10 @@ fn ensure_isolated_user_data_dir(dir: &Path) -> Result<(), BrowserError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "cldb_505_tests.rs"]
+mod cldb_505_tests;
 
 fn build_webdriver_capabilities(
     request: &OpenContextRequest,
