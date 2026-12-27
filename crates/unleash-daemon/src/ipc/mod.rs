@@ -466,6 +466,7 @@ pub(crate) struct StopRequest {
 pub(crate) struct SocketAccess {
     verifier: Arc<dyn AuthVerifierPort>,
     permits: Arc<Semaphore>,
+    stream_permits: Arc<Semaphore>,
     accepting: AtomicBool,
     restore_barrier: AtomicBool,
     non_restore_active: AtomicUsize,
@@ -493,9 +494,13 @@ impl Drop for NonRestoreMutationGuard<'_> {
 
 impl SocketAccess {
     pub(crate) fn new(verifier: Arc<dyn AuthVerifierPort>, max_connections: usize) -> Self {
+        let total = max_connections.max(1);
+        let reserved = (total / 4).max(usize::from(total >= 2));
+        let stream_limit = total.saturating_sub(reserved).max(1);
         Self {
             verifier,
-            permits: Arc::new(Semaphore::new(max_connections.max(1))),
+            permits: Arc::new(Semaphore::new(total)),
+            stream_permits: Arc::new(Semaphore::new(stream_limit)),
             accepting: AtomicBool::new(true),
             restore_barrier: AtomicBool::new(false),
             non_restore_active: AtomicUsize::new(0),
@@ -1417,6 +1422,16 @@ async fn handle_subscribe_frame(
         let _ = write_json_frame_timeout(stream, &ipc, RESPONSE_WRITE_TIMEOUT).await;
         return;
     }
+
+    let Ok(_stream_permit) = Arc::clone(&backend.access().stream_permits).try_acquire_owned()
+    else {
+        let ipc = IpcError::from_reason(
+            ReasonCode::Backpressure,
+            "Nombre maximal de flux SubscribeEvents simultanés atteint",
+        );
+        let _ = write_json_frame_timeout(stream, &ipc, RESPONSE_WRITE_TIMEOUT).await;
+        return;
+    };
 
     if current_trace_context().is_some() {
         tracing::info!(
@@ -3020,3 +3035,6 @@ mod tests {
         assert!(access.begin_non_restore_mutation().is_some());
     }
 }
+
+#[cfg(test)]
+mod cldb_398_tests;
