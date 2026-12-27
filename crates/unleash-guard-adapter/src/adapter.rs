@@ -1193,6 +1193,24 @@ fn map_http_error_status(reply: &BoundedHttpReply, expected_contract: &str) -> G
         };
         return GuardAdapterError::Unauthorized { reason };
     }
+    if reply.status.is_client_error()
+        && !matches!(
+            reply.status,
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+        )
+    {
+        let reason = match code {
+            Some(c) => format!(
+                "requête rejetée par AI-Guard HTTP {} ({c})",
+                reply.status.as_u16()
+            ),
+            None => format!(
+                "requête rejetée par AI-Guard HTTP {}",
+                reply.status.as_u16()
+            ),
+        };
+        return GuardAdapterError::InvalidRequest { reason };
+    }
     let reason = match code {
         Some(c) => format!("statut HTTP inattendu {} ({c})", reply.status.as_u16()),
         None => format!("statut HTTP inattendu {}", reply.status.as_u16()),

@@ -124,10 +124,12 @@ impl GuardAdapterError {
             Self::Unavailable { reason }
             | Self::InvalidEndpoint { reason }
             | Self::InvalidConfig { reason }
-            | Self::InvalidRequest { reason }
             | Self::CanonicalizationFailed { detail: reason } => {
                 GuardPortError::Unavailable { reason }
             }
+            Self::InvalidRequest { reason } => GuardPortError::MalformedResponse {
+                detail: format!("requête AI-Guard invalide ou refusée : {reason}"),
+            },
             Self::Transport { detail } => GuardPortError::Transport { detail },
             Self::Conflict { code, reason } => GuardPortError::Conflict {
                 code,
