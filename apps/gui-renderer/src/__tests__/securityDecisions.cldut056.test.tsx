@@ -716,6 +716,7 @@ describe("CLDUT-056 — IPC, décisions de gouvernance, rédaction et rendu de s
         },
       });
 
+      fireEvent.click(screen.getByRole("button", { name: "Révoquer l’accès de cet agent" }));
       fireEvent.click(screen.getByRole("button", { name: "Confirmer la révocation de cet agent" }));
       expect(submit).toHaveBeenLastCalledWith(
         "RevokeSubject",

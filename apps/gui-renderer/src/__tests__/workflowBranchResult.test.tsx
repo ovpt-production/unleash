@@ -70,6 +70,7 @@ async function edition(read: string, wrapped: boolean) {
   await user.click(screen.getByRole("button", { name: /^Arrêt explicite/ }));
   await user.click(screen.getByRole("button", { name: /^Step 1 · Arrêt déclaré/ }));
   await user.click(screen.getByRole("button", { name: "Supprimer l’étape" }));
+  await user.click(screen.getByRole("button", { name: "Confirmer la suppression" }));
   const next = JSON.parse(text) as {
     body: { steps: [{ branches: [{ id: string; steps: unknown[] }, unknown] }, typeof report] };
     completion: typeof initial.completion;
