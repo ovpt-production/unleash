@@ -9,6 +9,9 @@ use unleash_domain::{
 };
 use unleash_protocol::{EventCursor, canonicalize_to_vec};
 
+#[cfg(test)]
+#[path = "../../cldb_431_tests.rs"]
+mod cldb_431_tests;
 #[path = "neutralization/process_identity.rs"]
 mod process_identity;
 
@@ -578,20 +581,29 @@ fn commit_neutralization_tx(
         return Ok(WorkerNeutralizationOutcome::Skipped);
     }
 
-    let already_recorded: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM execution_checkpoint_observations WHERE reservation_id = ?1)",
-        [row.reservation_id.to_string()],
-        |r| r.get(0),
-    )?;
-    if already_recorded {
+    let existing_obs_json: Option<String> = tx
+        .query_row(
+            "SELECT observation_json FROM execution_checkpoint_observations WHERE reservation_id = ?1",
+            [row.reservation_id.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(obs_json) = existing_obs_json {
         crate::objects::tx_release_pin(tx, now, &staged.pin_id)?;
-        return if same_epoch {
-            Ok(WorkerNeutralizationOutcome::ProofsRecordedSameEpoch {
+        if same_epoch {
+            return Ok(WorkerNeutralizationOutcome::ProofsRecordedSameEpoch {
                 reservation_id: row.reservation_id,
-            })
-        } else {
-            Ok(WorkerNeutralizationOutcome::Skipped)
-        };
+            });
+        }
+        if let Ok(obs) = serde_json::from_str::<ExecutionCheckpointObservation>(&obs_json)
+            && obs.reservation_id == row.reservation_id
+            && obs.unit == AdmissionUnit::Invocation(row.invocation_id)
+        {
+            return complete_prior_epoch_checkpoint_tx(
+                tx, config, &daemon, now, &row, &obs, reason,
+            );
+        }
+        return Ok(WorkerNeutralizationOutcome::Skipped);
     }
 
     ensure_neutralizer_principal_tx(tx, now)?;
@@ -620,7 +632,8 @@ fn complete_prior_epoch_checkpoint_tx(
     let raw = serde_json::to_string(obs)?;
     tx.execute(
         "INSERT INTO execution_checkpoint_observations(reservation_id, observation_json, recorded_at_ms)
-         VALUES(?1, ?2, ?3)",
+         VALUES(?1, ?2, ?3)
+         ON CONFLICT(reservation_id) DO NOTHING",
         params![row.reservation_id.to_string(), raw, now.as_i64()],
     )?;
 
