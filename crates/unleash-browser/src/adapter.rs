@@ -1355,3 +1355,6 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> String {
     }
     s.get(..end).unwrap_or("").to_owned()
 }
+
+#[cfg(test)]
+mod cldut_039_tests;

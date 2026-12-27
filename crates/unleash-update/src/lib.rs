@@ -77,3 +77,6 @@ where
     .await
     .map_err(|e| UpdateError::Transport(format!("tâche d'échange atomique interrompue : {e}")))?
 }
+
+#[cfg(test)]
+mod cldut_039_tests;
