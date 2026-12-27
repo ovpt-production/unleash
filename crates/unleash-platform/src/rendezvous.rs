@@ -752,3 +752,38 @@ mod bind_cleanup_tests {
         }
     }
 }
+
+/// Ouvre un fichier régulier confiné sous `root` (`O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK`).
+/// # Errors
+/// Retourne [`PlatformError`] si lien symbolique, non-fichier régulier ou erreur I/O.
+pub fn open_confined_regular_file(root: &Path, rel: &str) -> Result<Option<File>, PlatformError> {
+    use PlatformError as Pe;
+    let segs: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.is_empty() || segs.iter().any(|s| matches!(*s, "." | "..")) {
+        return Err(Pe::InvalidPath {
+            path: rel.into(),
+            reason: "invalide".into(),
+        });
+    }
+    let f = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    let d = f | OFlags::DIRECTORY;
+    let mut cur = open(root, d, Mode::empty()).map_err(|e| Pe::Io(e.into()))?;
+    for (i, &seg) in segs.iter().enumerate() {
+        let last = i + 1 == segs.len();
+        match openat(&cur, seg, if last { f } else { d }, Mode::empty()) {
+            Ok(fd) if last => {
+                let file = File::from(fd);
+                return if file.metadata()?.is_file() {
+                    Ok(Some(file))
+                } else {
+                    Err(Pe::NotARegularFile { path: seg.into() })
+                };
+            }
+            Ok(fd) => cur = fd,
+            Err(Errno::NOENT) => return Ok(None),
+            Err(Errno::LOOP) => return Err(Pe::SymlinkNotAllowed { path: seg.into() }),
+            Err(e) => return Err(Pe::Io(e.into())),
+        }
+    }
+    Ok(None)
+}

@@ -337,7 +337,8 @@ impl UnleashStore {
         ),
         StoreError,
     > {
-        self.read_snapshot(|conn, _| {
+        let mut deferred = None;
+        let (inputs, mut plan, epoch, prov) = self.read_snapshot(|conn, _| {
             let daemon = read_daemon_state_conn(conn)?;
             let (project, mission_revision) = verify_target(
                 conn,
@@ -360,7 +361,7 @@ impl UnleashStore {
                 project,
                 &inputs.workflow_version_id,
             )?;
-            let (mut plan, sources) = workflow_run_plan::resolve(
+            let (plan, sources) = workflow_run_plan::resolve(
                 conn,
                 self.config(),
                 &PlanSource {
@@ -376,14 +377,17 @@ impl UnleashStore {
             )?;
             if !sources.is_empty() {
                 require_run_access(conn, project, caller)?;
-                let record = source_project(conn, project, &plan, envelope)?;
-                for (id, path) in sources {
-                    plan.reconciliation_sources
-                        .insert(id, read_source(&record, &path)?);
-                }
+                deferred = Some((source_project(conn, project, &plan, envelope)?, sources));
             }
             Ok((inputs, plan, daemon.daemon_epoch, source_provenance))
-        })
+        })?;
+        if let Some((rec, sources)) = deferred {
+            for (id, path) in sources {
+                plan.reconciliation_sources
+                    .insert(id, read_source(&rec, &path)?);
+            }
+        }
+        Ok((inputs, plan, epoch, prov))
     }
 }
 

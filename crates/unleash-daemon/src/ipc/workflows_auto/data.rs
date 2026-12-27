@@ -902,14 +902,7 @@ fn try_read_under_canon_root(
     for segment in rel_path.split('/') {
         cur.push(segment);
         match std::fs::symlink_metadata(&cur) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() {
-                    return Err(invalid_cmd_err(
-                        cmd_id,
-                        "Lien symbolique interdit dans les fichiers projet",
-                    ));
-                }
-            }
+            Ok(_) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => {
                 return Err(invalid_cmd_err(
@@ -934,8 +927,19 @@ fn try_read_under_canon_root(
             "Chemin résolu interdit (.claude/ ou .env*)",
         ));
     }
-    let file = std::fs::File::open(&canon_file)
-        .map_err(|_| invalid_cmd_err(cmd_id, "Fichier projet illisible"))?;
+    let Some(file) = unleash_platform::rendezvous::open_confined_regular_file(canon_root, rel_path)
+        .map_err(|e| match e {
+            unleash_platform::PlatformError::SymlinkNotAllowed { .. } => {
+                invalid_cmd_err(cmd_id, "Lien symbolique interdit dans les fichiers projet")
+            }
+            unleash_platform::PlatformError::NotARegularFile { .. } => {
+                invalid_cmd_err(cmd_id, "La cible n'est pas un fichier")
+            }
+            _ => invalid_cmd_err(cmd_id, "Fichier projet illisible"),
+        })?
+    else {
+        return Ok(None);
+    };
     let meta = file
         .metadata()
         .map_err(|_| invalid_cmd_err(cmd_id, "Métadonnées du fichier projet illisibles"))?;
@@ -1983,3 +1987,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod cldb_387_tests;
