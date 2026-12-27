@@ -5647,7 +5647,12 @@ fn prepare_closure_inputs(
         cid,
     )?;
     let criteria_satisfied = if subject.policy == StoreCompletionPolicy::Mechanical {
-        !has_failed_runs_for_subject(store, subject.subject_kind, &subject.subject_id, cid)?
+        mechanical_criteria_satisfied_for_subject(
+            store,
+            subject.subject_kind,
+            &subject.subject_id,
+            cid,
+        )?
     } else {
         true
     };
@@ -5892,23 +5897,30 @@ fn execute_record_mission_decision(
     Ok((receipt, newly_committed, extra_cursors))
 }
 
-fn has_failed_runs_for_subject(
+fn mechanical_criteria_satisfied_for_subject(
     store: &UnleashStore,
     subject_kind: &str,
     subject_id: &str,
     cid: CommandId,
 ) -> Result<bool, IpcError> {
     let sql = if subject_kind == "goal" {
-        "SELECT EXISTS(
-            SELECT 1 FROM workflow_runs r
-              JOIN missions m ON m.mission_id = r.mission_id
-             WHERE m.goal_id = ?1 AND r.state = 'failed'
-        )"
+        "SELECT EXISTS(SELECT 1 FROM missions WHERE goal_id = ?1 AND state = 'succeeded')
+            AND NOT EXISTS(SELECT 1 FROM missions WHERE goal_id = ?1 AND state = 'failed')"
     } else {
         "SELECT EXISTS(
-            SELECT 1 FROM workflow_runs
-             WHERE mission_id = ?1 AND state = 'failed'
-        )"
+                SELECT 1 FROM workflow_runs
+                 WHERE mission_id = ?1 AND purpose = 'operational' AND state = 'succeeded'
+            ) AND NOT EXISTS(
+                SELECT 1 FROM workflow_runs f
+                 WHERE f.mission_id = ?1 AND f.purpose = 'operational' AND f.state = 'failed'
+                   AND NOT EXISTS(
+                       SELECT 1 FROM workflow_runs s
+                        WHERE s.mission_id = f.mission_id
+                          AND s.purpose = 'operational'
+                          AND s.predecessor_run_id = f.run_id
+                          AND s.state IN ('succeeded', 'failed')
+                   )
+            )"
     };
     store
         .read_snapshot(|conn, _| {
@@ -6928,3 +6940,7 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "cldb_436_tests.rs"]
+mod cldb_436_tests;
