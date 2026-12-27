@@ -258,10 +258,10 @@ describe("Lot 3 — Correctifs architecture & modernisation UI 2026", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     const panel = screen.getByTestId("connection-popover-panel");
 
-    // unleash.ipc.v2 est replié dans Détails techniques, hors vue principale ouverte
+    // Le protocole technique est replié dans Détails techniques, hors vue principale ouverte
     const techDetails = within(panel).getByText("Détails techniques").closest("details");
     expect(techDetails?.open).toBe(false);
-    expect(techDetails).toHaveTextContent("unleash.ipc.v2");
+    expect(techDetails).toHaveTextContent("IPC Unleash v2");
 
     fireEvent(document, new Event("pointerdown", { bubbles: true }));
     expect(trigger).toHaveAttribute("aria-expanded", "false");

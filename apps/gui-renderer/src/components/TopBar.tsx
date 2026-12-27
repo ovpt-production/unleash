@@ -231,7 +231,7 @@ export function TopBar(props: Props) {
   }
   technicalDetailEntries.push({
     label: "Protocole",
-    value: "unleash.ipc.v2",
+    value: "IPC Unleash v2",
   });
 
   const createProjectTitle = readOnly
@@ -452,6 +452,7 @@ export function TopBar(props: Props) {
           {connectionOpen ? (
             <section
               id={connectionPanelId}
+              role="dialog"
               className="connection-detail"
               aria-label="Détails de connexion"
               data-testid="connection-popover-panel"
