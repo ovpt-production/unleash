@@ -1610,7 +1610,7 @@ pub(super) fn spec_secrets_specs(state: &TuiState, op: OperationName) -> Option<
                     "revocation",
                     "Portée",
                     "local_only",
-                    &["local_only", "local_and_remote"],
+                    &["local_only"],
                     "Portée",
                 ),
                 txt(

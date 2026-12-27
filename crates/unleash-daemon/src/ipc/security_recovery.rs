@@ -1757,15 +1757,20 @@ async fn handle_revoke_secret_reference(
     let purge_target =
         lookup_secret_purge_target(state, session, cid, cmd.project_id, &secret_ref_id).await?;
 
-    let remote_revocation_supported =
-        matches!(payload.revocation, Some(RevocationScope::LocalAndRemote));
+    let remote_requested = matches!(payload.revocation, Some(RevocationScope::LocalAndRemote));
+    let remote_revocation_supported = false;
+    let default_result_ref = if remote_requested && !remote_revocation_supported {
+        format!("secret-reference:{secret_ref_id}:remote-revocation-unsupported")
+    } else {
+        format!("secret-reference:{secret_ref_id}")
+    };
     let secret_ref_id_for_purge = secret_ref_id.clone();
     let prepared = simple_prepared_command(
         session,
         cmd.clone(),
         AggregateKind::SecretReference,
         ReceiptState::Completed,
-        Some(format!("secret-reference:{secret_ref_id}")),
+        Some(default_result_ref),
         CommandMutation::RevokeSecretReference {
             secret_ref_id,
             reason,

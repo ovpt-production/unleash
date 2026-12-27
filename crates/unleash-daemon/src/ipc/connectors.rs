@@ -2486,12 +2486,17 @@ async fn cmd_disconnect_account(
                 total_events = total_events.saturating_add(1);
             }
 
-            // 4. Révocation locale du secret lié (Mcp -> remote_revocation_state = 'unsupported')
-            let remote_rev_state = if payload.revocation == Some(RevocationScope::LocalAndRemote) {
-                if current.provider_kind == StoreProviderKind::Mcp {
-                    "unsupported"
-                } else {
+            // 4. Révocation locale du secret lié (support distant déduit des capacités réelles du fournisseur)
+            const fn connector_supports_remote_revocation(_kind: StoreProviderKind) -> bool {
+                false
+            }
+            let remote_requested = payload.revocation == Some(RevocationScope::LocalAndRemote);
+            let remote_supported = connector_supports_remote_revocation(current.provider_kind);
+            let remote_rev_state = if remote_requested {
+                if remote_supported {
                     "pending"
+                } else {
+                    "unsupported"
                 }
             } else {
                 "not_applicable"
@@ -2532,6 +2537,11 @@ async fn cmd_disconnect_account(
             };
 
             let agg_uuid = parse_or_derive_uuid(&account_id);
+            let result_ref = if remote_requested && !remote_supported {
+                format!("connector-account:{account_id}:remote-revocation-unsupported")
+            } else {
+                format!("connector-account:{account_id}")
+            };
             let receipt = insert_direct_receipt_last_tx(
                 tx,
                 &daemon,
@@ -2546,7 +2556,7 @@ async fn cmd_disconnect_account(
                 ReceiptState::Completed,
                 Some(first_seq),
                 Some(last_seq),
-                Some(format!("connector-account:{account_id}")),
+                Some(result_ref),
             )?;
             Ok((receipt, true, total_events, secret_purge_info))
         })
