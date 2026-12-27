@@ -1981,6 +1981,9 @@ fn lookup_approved_target_conn(
 }
 
 #[cfg(test)]
+mod cldut_020_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
