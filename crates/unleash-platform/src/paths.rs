@@ -307,7 +307,9 @@ pub fn assert_not_under_claude(path: &Path) -> Result<(), PlatformError> {
 
 fn has_claude_component(path: &Path) -> bool {
     path.components().any(|comp| match comp {
-        Component::Normal(seg) => seg == CLAUDE_DIR_NAME,
+        Component::Normal(seg) => seg
+            .to_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(CLAUDE_DIR_NAME)),
         _ => false,
     })
 }
