@@ -2336,7 +2336,7 @@ fn check_run_safety_before_accept(
 ) -> Result<(), StoreError> {
     let has_unknown_action: bool = conn.query_row(
         "SELECT EXISTS(
-             SELECT 1 FROM actions WHERE run_id = ?1 AND state = 'outcome_unknown'
+             SELECT 1 FROM actions WHERE run_id = ?1 AND state = 'outcome_unknown' AND COALESCE(disposition, '') != 'external_effect_confirmed_by_evidence'
          )",
         [run_str],
         |r| r.get(0),
@@ -2882,3 +2882,6 @@ fn t_f006_008_parallel_uses_only_the_branches_reached_in_this_run() {
     assert!(out.trace.pointer("/steps/1").is_none());
     assert_eq!(out.trace.get("completion_satisfied"), Some(&json!(true)));
 }
+
+#[cfg(test)]
+mod cldb_402_tests;

@@ -2547,7 +2547,7 @@ fn list_pending_reconciliation_actions(
     let mut stmt = tx.prepare(
         "SELECT action_id FROM actions
          WHERE run_id = ?1
-           AND state IN ('dispatching', 'in_flight', 'outcome_unknown', 'cancel_requested')
+           AND (state IN ('dispatching', 'in_flight', 'cancel_requested') OR (state = 'outcome_unknown' AND disposition IS NULL))
          ORDER BY created_at_ms ASC, action_id ASC",
     )?;
     let rows = stmt.query_map([run_id.to_string()], |r| r.get::<_, String>(0))?;
@@ -2591,7 +2591,7 @@ fn ensure_no_unknown_actions_for_step_tx(
 ) -> Result<(), StoreError> {
     let unknown: Option<String> = tx
         .query_row(
-            "SELECT action_id FROM actions WHERE step_id = ?1 AND state = 'outcome_unknown' LIMIT 1",
+            "SELECT action_id FROM actions WHERE step_id = ?1 AND state = 'outcome_unknown' AND disposition IS NULL LIMIT 1",
             [step_id.to_string()],
             |r| r.get(0),
         )
@@ -2611,7 +2611,7 @@ fn ensure_no_unknown_actions_for_run_tx(
 ) -> Result<(), StoreError> {
     let unknown: Option<String> = tx
         .query_row(
-            "SELECT action_id FROM actions WHERE run_id = ?1 AND state = 'outcome_unknown' LIMIT 1",
+            "SELECT action_id FROM actions WHERE run_id = ?1 AND state = 'outcome_unknown' AND disposition IS NULL LIMIT 1",
             [run_id.to_string()],
             |r| r.get(0),
         )

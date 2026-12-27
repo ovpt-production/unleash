@@ -583,7 +583,8 @@ where
 
     let goal = read_goal_conn(tx, req.goal_id)?;
     let decider_principal_kind = require_active_principal_tx(tx, &req.decided_by_principal_id)?;
-    let unresolved_action_id = find_unresolved_goal_action_tx(tx, req.goal_id)?;
+    let unresolved_action_id =
+        find_unresolved_goal_action_tx(tx, req.goal_id, req.verdict == ClosureVerdict::Accept)?;
     let is_quiescent = goal_is_quiescent_tx(tx, req.goal_id)?;
     let model_policy = if goal_has_forbidden_run_tx(tx, req.goal_id)? {
         ModelPolicy::Forbidden
@@ -787,7 +788,11 @@ where
     let mission = read_mission_conn(tx, req.mission_id)?;
     let expected_epoch = read_mission_owner_epoch_conn(tx, req.mission_id)?;
     let decider_principal_kind = require_active_principal_tx(tx, &req.decided_by_principal_id)?;
-    let unresolved_action_id = find_unresolved_mission_action_tx(tx, req.mission_id)?;
+    let unresolved_action_id = find_unresolved_mission_action_tx(
+        tx,
+        req.mission_id,
+        req.verdict == ClosureVerdict::Accept,
+    )?;
     let is_quiescent = mission_is_quiescent_tx(tx, req.mission_id)?;
     let model_policy = if mission_has_any_forbidden_run_tx(tx, req.mission_id)? {
         ModelPolicy::Forbidden
@@ -1212,18 +1217,15 @@ fn tx_record_declassification_decision(
 fn find_unresolved_goal_action_tx(
     tx: &Transaction<'_>,
     goal_id: GoalId,
+    accept_verdict: bool,
 ) -> Result<Option<ActionId>, StoreError> {
+    let sql = if accept_verdict {
+        "SELECT a.action_id FROM actions a JOIN workflow_runs r ON r.run_id = a.run_id JOIN missions m ON m.mission_id = r.mission_id WHERE m.goal_id = ?1 AND a.state = 'outcome_unknown' AND COALESCE(a.disposition, '') != 'external_effect_confirmed_by_evidence' LIMIT 1"
+    } else {
+        "SELECT a.action_id FROM actions a JOIN workflow_runs r ON r.run_id = a.run_id JOIN missions m ON m.mission_id = r.mission_id WHERE m.goal_id = ?1 AND a.state = 'outcome_unknown' AND a.disposition IS NULL LIMIT 1"
+    };
     let unresolved: Option<String> = tx
-        .query_row(
-            "SELECT a.action_id
-               FROM actions a
-               JOIN workflow_runs r ON r.run_id = a.run_id
-               JOIN missions m ON m.mission_id = r.mission_id
-              WHERE m.goal_id = ?1 AND a.state = 'outcome_unknown'
-              LIMIT 1",
-            [goal_id.to_string()],
-            |r| r.get(0),
-        )
+        .query_row(sql, [goal_id.to_string()], |r| r.get(0))
         .optional()?;
     unresolved
         .map(|s| s.parse().map_err(Into::into))
@@ -1276,17 +1278,15 @@ fn mission_is_quiescent_tx(
 fn find_unresolved_mission_action_tx(
     tx: &Transaction<'_>,
     mission_id: MissionId,
+    accept_verdict: bool,
 ) -> Result<Option<ActionId>, StoreError> {
+    let sql = if accept_verdict {
+        "SELECT a.action_id FROM actions a JOIN workflow_runs r ON r.run_id = a.run_id WHERE r.mission_id = ?1 AND a.state = 'outcome_unknown' AND COALESCE(a.disposition, '') != 'external_effect_confirmed_by_evidence' LIMIT 1"
+    } else {
+        "SELECT a.action_id FROM actions a JOIN workflow_runs r ON r.run_id = a.run_id WHERE r.mission_id = ?1 AND a.state = 'outcome_unknown' AND a.disposition IS NULL LIMIT 1"
+    };
     let unresolved: Option<String> = tx
-        .query_row(
-            "SELECT a.action_id
-               FROM actions a
-               JOIN workflow_runs r ON r.run_id = a.run_id
-              WHERE r.mission_id = ?1 AND a.state = 'outcome_unknown'
-              LIMIT 1",
-            [mission_id.to_string()],
-            |r| r.get(0),
-        )
+        .query_row(sql, [mission_id.to_string()], |r| r.get(0))
         .optional()?;
     unresolved
         .map(|s| s.parse().map_err(Into::into))
