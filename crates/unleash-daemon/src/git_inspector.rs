@@ -79,7 +79,8 @@ const UNTRACKED: [&str; 6] = [
     "--no-empty-directory",
     "-z",
 ];
-const FILTER_KEYS: [&str; 4] = ["config", "--name-only", "--get-regexp", "^filter\\."];
+/// Clés qui désignent un programme : les filtres et, depuis Git 2.54, les hooks déclarés.
+const FILTER_KEYS: [&str; 4] = ["config", "--name-only", "--get-regexp", "^(filter|hook)\\."];
 
 /// Environnement du profil, commun à chaque sous-processus Git.
 const PROFILE_ENV: [(&str, &str); 7] = [
@@ -151,6 +152,9 @@ pub(crate) enum InventoryError {
     /// Une sortie Git ne correspond pas au format documenté.
     #[error("sortie Git inattendue")]
     UnexpectedOutput,
+    /// La configuration du dossier désigne un programme que rien ne permet de couper.
+    #[error("la configuration du dossier désigne un programme impossible à neutraliser")]
+    UnsafeConfiguration,
 }
 
 /// Inventaire collecté d'un dépôt rattaché.
@@ -420,30 +424,31 @@ fn detect_operations(gitdir: &Path) -> OperationState {
     }
 }
 
-/// Surcharge de configuration qui rend un pilote de filtre inerte.
+/// Surcharges de configuration qui rendent inertes les programmes désignés par ces clés.
 fn filter_overrides(config_names: &[u8]) -> Option<Vec<String>> {
     let text = std::str::from_utf8(config_names).ok()?;
-    let mut drivers = BTreeSet::new();
+    let mut programs = BTreeSet::new();
     for key in text.lines().filter(|line| !line.is_empty()) {
-        let rest = key.strip_prefix("filter.")?;
-        let (driver, _) = rest.rsplit_once('.')?;
-        let plain = !driver.is_empty()
-            && driver.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-' || byte == b'_'
-            });
-        if !plain {
+        let (program, _) = key.rsplit_once('.')?;
+        // `-c` coupe au premier `=` : un nom qui en contient ne peut pas être surchargé.
+        if program.contains('=') {
             return None;
         }
-        drivers.insert(driver.to_owned());
+        programs.insert(program);
     }
-    let mut overrides = Vec::with_capacity(drivers.len() * 8);
-    for driver in drivers {
-        for subkey in ["clean", "process", "smudge"] {
+    let mut overrides = Vec::new();
+    for program in programs {
+        let settings: &[&str] = if program.starts_with("filter.") {
+            &["clean=", "process=", "smudge=", "required=false"]
+        } else if program == "hook" || program.starts_with("hook.") {
+            &["enabled=false"]
+        } else {
+            return None;
+        };
+        for setting in settings {
             overrides.push(String::from("-c"));
-            overrides.push(format!("filter.{driver}.{subkey}="));
+            overrides.push(format!("{program}.{setting}"));
         }
-        overrides.push(String::from("-c"));
-        overrides.push(format!("filter.{driver}.required=false"));
     }
     Some(overrides)
 }
@@ -610,6 +615,24 @@ fn spawn_git(arguments: &[String], directory: Option<&Path>) -> Result<Child, In
         .map_err(|error| InventoryError::GitUnavailable {
             kind: launch_kind(&error),
         })
+}
+
+/// Options à placer devant toute commande Git lancée pour un dossier rattaché : fsmonitor,
+/// transports, hooks et filtres restent inertes, quoi que désigne sa configuration. En cas
+/// d'erreur, la commande ne doit pas être lancée. Elle doit aussi recevoir le même `HOME` que ce
+/// recensement : une inclusion `gitdir:~/…` peut en dépendre.
+pub(crate) async fn inert_options(
+    directory: &Path,
+    timeout: Duration,
+) -> Result<Vec<String>, InventoryError> {
+    let git = Inspector::bounded_by(Instant::now() + timeout);
+    let mut options = git.filters_of(directory).await?;
+    // `core.hooksPath` reste hors de `PROFILE_CONFIG`, dont l'empreinte est déjà enregistrée.
+    let hooks = ("core.hooksPath", "/dev/null");
+    for (key, value) in PROFILE_CONFIG.into_iter().chain([hooks]) {
+        options.extend([String::from("-c"), format!("{key}={value}")]);
+    }
+    Ok(options)
 }
 
 /// Lance les commandes d'une collecte sous un même échéancier.
@@ -825,20 +848,16 @@ impl Inspector {
         }
     }
 
-    /// Surcharges rendant inertes les pilotes de filtre du worktree ; `None` quand ils n'ont pas
-    /// pu être tous identifiés.
-    async fn filters_of(&self, worktree: &Path) -> Result<Option<Vec<String>>, InventoryError> {
+    /// Surcharges rendant inertes les filtres et les hooks que désigne la configuration du
+    /// worktree ; une erreur quand ils n'ont pas pu être tous identifiés.
+    async fn filters_of(&self, worktree: &Path) -> Result<Vec<String>, InventoryError> {
         let keys = arguments(&FILTER_KEYS);
-        match self
+        let (capture, _) = self
             .run("filters", &keys, Some(worktree), &[0, 1], |stdout| {
                 read_up_to(stdout, MAX_LISTING_BYTES)
             })
-            .await
-        {
-            Ok((capture, _)) => Ok(filter_overrides(&capture.value)),
-            Err(InventoryError::DeadlineReached) => Err(InventoryError::DeadlineReached),
-            Err(_) => Ok(None),
-        }
+            .await?;
+        filter_overrides(&capture.value).ok_or(InventoryError::UnsafeConfiguration)
     }
 
     /// Établit l'état `dirty` d'un worktree sans lire le contenu des sous-modules.
@@ -847,8 +866,10 @@ impl Inspector {
         worktree: &Path,
         unborn: bool,
     ) -> Result<WorktreeDirty, InventoryError> {
-        let Some(overrides) = self.filters_of(worktree).await? else {
-            return Ok(WorktreeDirty::Unknown);
+        let overrides = match self.filters_of(worktree).await {
+            Ok(overrides) => overrides,
+            Err(InventoryError::DeadlineReached) => return Err(InventoryError::DeadlineReached),
+            Err(_) => return Ok(WorktreeDirty::Unknown),
         };
         let changed = if unborn {
             // Sans objet `HEAD`, tout ce que l'index retient est un ajout non engagé.

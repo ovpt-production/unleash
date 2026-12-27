@@ -60,6 +60,7 @@ use uuid::Uuid;
 
 use crate::auth::{AuthenticatedSession, Capability};
 use crate::error::store_error_to_ipc_error;
+use crate::git_inspector::{InventoryError, inert_options};
 
 use super::{
     DaemonRuntimeState, DispatchRequest, DispatchResponse, PreparedCommand,
@@ -4666,15 +4667,14 @@ async fn collect_readonly_git_diff_with_timeout(
     let mut args = vec![
         String::from("--no-replace-objects"),
         String::from("-c"),
-        String::from("core.fsmonitor=false"),
-        String::from("-c"),
         String::from("core.quotepath=false"),
-        String::from("-c"),
-        String::from("protocol.allow=never"),
         String::from("diff"),
         String::from("--no-color"),
         String::from("--no-ext-diff"),
         String::from("--no-textconv"),
+        // Un sous-module a sa propre configuration : seul son commit est comparé.
+        String::from("--ignore-submodules=dirty"),
+        String::from("--submodule=short"),
         String::from("--unified=3"),
     ];
     match (base_ref, target_ref) {
@@ -4759,8 +4759,16 @@ async fn run_readonly_git_stdout_with_timeout(
     max_bytes: usize,
     timeout: Duration,
 ) -> Result<(Vec<u8>, bool), GitDiffFailure> {
+    let inert = inert_options(root, timeout)
+        .await
+        .map_err(|error| match error {
+            InventoryError::DeadlineReached => GitDiffFailure::Timeout,
+            InventoryError::GitUnavailable { .. } => GitDiffFailure::Unavailable(error.to_string()),
+            _ => GitDiffFailure::Failed(error.to_string()),
+        })?;
     let mut cmd = tokio::process::Command::new("git");
     cmd.current_dir(root)
+        .args(inert)
         .args(args)
         .env_clear()
         .env("GIT_ATTR_NOSYSTEM", "1")
@@ -4774,7 +4782,7 @@ async fn run_readonly_git_stdout_with_timeout(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    for key in ["PATH", "TMPDIR", "TEMP", "TMP"] {
+    for key in ["HOME", "PATH", "TMPDIR", "TEMP", "TMP"] {
         if let Some(val) = std::env::var_os(key) {
             cmd.env(key, val);
         }
@@ -6903,11 +6911,25 @@ async fn preflight_retire_worktree(
 }
 
 async fn run_worktree_git_cmd(cwd: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    run_worktree_git_cmd_reading(cwd, cwd, args).await
+}
+
+/// Lance dans `cwd` une commande qui relit les fichiers de `read` : c'est la configuration de ce
+/// dossier, `config.worktree` compris, qui désigne les programmes à neutraliser.
+async fn run_worktree_git_cmd_reading(
+    cwd: &Path,
+    read: &Path,
+    args: &[&str],
+) -> Result<std::process::Output, String> {
     let path = std::env::var_os("PATH").ok_or_else(|| String::from("PATH Git absent"))?;
+    let inert = inert_options(read, Duration::from_secs(15))
+        .await
+        .map_err(|error| error.to_string())?;
     let mut cmd = tokio::process::Command::new("git");
     cmd.current_dir(cwd)
         .env_clear()
         .env("PATH", path)
+        .envs(std::env::var_os("HOME").map(|home| ("HOME", home)))
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_NO_LAZY_FETCH", "1")
@@ -6917,13 +6939,8 @@ async fn run_worktree_git_cmd(cwd: &Path, args: &[&str]) -> Result<std::process:
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .args([
-            "--no-replace-objects",
-            "-c",
-            "protocol.allow=never",
-            "-c",
-            "core.hooksPath=/dev/null",
-        ])
+        .arg("--no-replace-objects")
+        .args(inert)
         .args(args);
     match tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
         Ok(Ok(out)) => Ok(out),
@@ -7091,7 +7108,8 @@ async fn execute_physical_worktree_retirement(
         }
     }
 
-    let remove_out = match run_worktree_git_cmd(repo_root, &["worktree", "remove", &wt_str]).await {
+    let remove = ["worktree", "remove", &wt_str];
+    let remove_out = match run_worktree_git_cmd_reading(repo_root, &wt_canon, &remove).await {
         Ok(out) => out,
         Err(err) => {
             return RetireWorktreePhysicalOutcome::FailedOrUncertain {

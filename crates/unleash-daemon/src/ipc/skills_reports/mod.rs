@@ -26,6 +26,8 @@ use unleash_store::UnleashStore;
 use unleash_store::registry_studio::StudioEntryKind;
 
 mod bind_role;
+#[cfg(test)]
+mod cldb_116_tests;
 mod commands_studio;
 mod integration_publish;
 mod primitives;

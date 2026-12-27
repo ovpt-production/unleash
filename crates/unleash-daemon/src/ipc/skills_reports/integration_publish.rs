@@ -2285,10 +2285,14 @@ pub(super) async fn run_git_cas_command(
 ) -> Result<std::process::Output, IpcError> {
     let path =
         std::env::var_os("PATH").ok_or_else(|| internal_ipc_error("PATH de Git absent", None))?;
+    let inert = git_inspector::inert_options(repo, Duration::from_secs(15))
+        .await
+        .map_err(|error| crate::worktree_inventory::to_ipc_error(&error))?;
     let mut cmd = Command::new("git");
     cmd.current_dir(repo)
         .env_clear()
         .env("PATH", path)
+        .envs(std::env::var_os("HOME").map(|home| ("HOME", home)))
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_NO_LAZY_FETCH", "1")
@@ -2299,13 +2303,8 @@ pub(super) async fn run_git_cas_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .args([
-            "--no-replace-objects",
-            "-c",
-            "protocol.allow=never",
-            "-c",
-            "core.hooksPath=/dev/null",
-        ])
+        .arg("--no-replace-objects")
+        .args(inert)
         .args(args);
     let Ok(Ok(output)) = timeout(Duration::from_secs(15), cmd.output()).await else {
         return Err(IpcError::from_reason(

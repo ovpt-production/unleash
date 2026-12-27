@@ -277,11 +277,15 @@ pub(crate) async fn allocate(
     let worktree_path = worktree
         .to_str()
         .ok_or_else(|| AllocationError::Refused(invalid("Chemin du worktree non UTF-8")))?;
+    let mut args = git
+        .filters_of(repository)
+        .await
+        .map_err(|error| AllocationError::Refused(to_ipc_error(&error)))?;
     ensure_managed_parent(worktree)
         .await
         .map_err(|_| AllocationError::Unknown)?;
 
-    let mut args = arguments(&WRITE_CONFIG);
+    args.extend(arguments(&WRITE_CONFIG));
     args.extend(arguments(&[
         "worktree",
         "add",
