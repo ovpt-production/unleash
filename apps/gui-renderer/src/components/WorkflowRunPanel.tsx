@@ -1166,8 +1166,8 @@ function WorkflowRunList({
         <div>
           <p role="alert">
             {expired
-              ? "La liste des runs doit être relue depuis le début."
-              : "Impossible de lire les runs de ce projet."}
+              ? "La liste des exécutions doit être relue depuis le début."
+              : "Impossible de lire les exécutions de ce projet."}
           </p>
           {expired ? null : (
             <Button className="control-button" onPress={refresh}>

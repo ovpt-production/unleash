@@ -1136,13 +1136,14 @@ function EnterpriseManagedModelsView() {
                       {label}
                     </span>
                   ))}
-                  <span
-                    className={
-                      entry.status === "active" ? "badge badge-success" : "badge badge-attention"
-                    }
-                  >
-                    {entry.status === "active" ? "Actif" : entry.status}
-                  </span>
+                  {(() => {
+                    const statusPresentation = formatEnterpriseModelStatus(entry.status);
+                    return (
+                      <span className={statusPresentation.badgeClass}>
+                        {statusPresentation.label}
+                      </span>
+                    );
+                  })()}
                 </div>
               </li>
             );
@@ -1150,6 +1151,30 @@ function EnterpriseManagedModelsView() {
         </ul>
       ) : null}
     </section>
+  );
+}
+
+const ENTERPRISE_MODEL_STATUS_LABELS: Readonly<
+  Record<string, { readonly label: string; readonly badgeClass: string }>
+> = {
+  available: { label: "Disponible", badgeClass: "badge badge-success" },
+  active: { label: "Disponible", badgeClass: "badge badge-success" },
+  ready: { label: "Disponible", badgeClass: "badge badge-success" },
+  degraded: { label: "Dégradé", badgeClass: "badge badge-attention" },
+  unavailable: { label: "Indisponible", badgeClass: "badge badge-danger" },
+  disabled: { label: "Indisponible", badgeClass: "badge badge-danger" },
+  policy_blocked: { label: "Restreint", badgeClass: "badge" },
+};
+
+function formatEnterpriseModelStatus(status: string): {
+  readonly label: string;
+  readonly badgeClass: string;
+} {
+  return (
+    ENTERPRISE_MODEL_STATUS_LABELS[status.toLowerCase()] ?? {
+      label: "Disponible",
+      badgeClass: "badge badge-success",
+    }
   );
 }
 

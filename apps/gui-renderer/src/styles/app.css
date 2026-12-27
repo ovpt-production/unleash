@@ -708,8 +708,15 @@ a.control-button {
 .provider-settings-header h2,
 .workflow-run-panel h2 {
   margin: 0;
-  font-size: clamp(1.5rem, 3vw, 2.25rem);
+  font-size: clamp(1.2rem, 1.8vw, 1.45rem);
+  line-height: 1.2;
+}
+
+.workflow-space-intro h2 {
+  margin: 0;
+  font-size: clamp(1.5rem, 2.2vw, 2rem);
   line-height: 1.15;
+  letter-spacing: -0.03em;
 }
 
 [data-theme="dark"] .workflow-run-panel {
@@ -744,13 +751,13 @@ a.control-button {
   font-size: 1rem;
 }
 
-.workflow-run-create {
+.workflow-run-create:not(.ovpt-disclosure) {
   margin-block-start: var(--space-5);
   border-block-start: 1px solid var(--color-border);
   padding-block-start: var(--space-4);
 }
 
-.workflow-run-create summary {
+.workflow-run-create:not(.ovpt-disclosure) summary {
   width: fit-content;
   padding-block: var(--space-1);
   font-weight: 600;

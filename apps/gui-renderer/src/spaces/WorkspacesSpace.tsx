@@ -535,7 +535,8 @@ export function WorkspacesSpace({
                         </div>
                         {context?.setWorkspace &&
                         item.id !== workspaceId &&
-                        item.status !== "retired" ? (
+                        item.status !== "retired" &&
+                        !(k8sManaged && item.path === persistentInfo?.workspaceDir) ? (
                           <Button
                             className="control-button"
                             onPress={() => {

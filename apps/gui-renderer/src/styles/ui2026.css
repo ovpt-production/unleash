@@ -472,7 +472,7 @@
   height: 44px;
 }
 
-.app-shell[data-compact-nav="true"] .connection-popover summary {
+.app-shell[data-compact-nav="true"] .connection-popover > summary {
   display: inline-grid;
   place-items: center;
   min-width: 44px;
@@ -540,6 +540,10 @@
     gap: 6px;
   }
 
+  .app-shell[data-compact-nav="true"] .remote-proxy-session-note {
+    display: none;
+  }
+
   .app-shell[data-compact-nav="true"] .shell-tools [data-testid="data-workspace-scope-badge"] {
     flex: 0 1 auto;
     max-inline-size: 100%;
@@ -585,8 +589,13 @@
 }
 
 @media (max-width: 420px) {
-  .app-shell[data-compact-nav="true"] .shell-identity .brand-title span {
+  .app-shell[data-compact-nav="true"] .shell-identity .ovpt-brand-logo__label {
     display: none;
+  }
+
+  .app-shell[data-compact-nav="true"] .ovpt-brand-logo--sm .ovpt-brand-logo__img {
+    block-size: 20px;
+    inline-size: auto;
   }
 }
 
@@ -1053,12 +1062,16 @@
 
 .ui-tech-details-summary {
   display: flex;
+  flex-direction: row;
   align-items: center;
+  justify-content: flex-start;
   gap: 8px;
   width: 100%;
+  min-height: 36px;
   padding: 8px 12px;
   cursor: pointer;
   list-style: none;
+  white-space: nowrap;
   font-size: 0.8125rem;
   font-weight: 600;
   color: var(--color-text-secondary);
@@ -1662,7 +1675,7 @@
     details.workflow-timeline-details,
     details.visual-workflow-settings,
     details.space-muted
-  )
+  ):not(.ovpt-disclosure)
   > summary::before {
   content: "";
   width: 0.42rem;
@@ -1686,9 +1699,22 @@
     details.workflow-timeline-details,
     details.visual-workflow-settings,
     details.space-muted
-  )[open]
+  ):not(.ovpt-disclosure)[open]
   > summary::before {
   transform: rotate(45deg);
+}
+
+details.ovpt-disclosure.workflow-run-identity > summary {
+  justify-content: flex-start;
+  gap: var(--space-2);
+}
+
+details.ovpt-disclosure.workflow-run-identity > summary::after {
+  display: none;
+}
+
+details.ovpt-disclosure:not([open]) > :not(summary) {
+  display: none;
 }
 
 :is(details.orchestration-disclosure, details.space-parity-drawer, details.home-diagnostics) {
@@ -2842,6 +2868,18 @@ details.local-disclosure:not(.panel-card):not([open]) {
   background: var(--color-surface-subtle);
 }
 
+.ui-wizard-info-box:has(> svg) {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ui-wizard-info-box > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--ovpt-accent);
+}
+
 .ui-wizard-probe-head,
 .ui-wizard-summary-head {
   display: flex;
@@ -3014,6 +3052,12 @@ details.local-disclosure:not(.panel-card):not([open]) {
    ========================================================================== */
 
 /* ── Official Brand Logo (ovpt.official-logos.v3, zero layout shift) ──────── */
+.brand-title {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
 .ovpt-brand-logo {
   display: inline-flex;
   align-items: center;
@@ -3026,6 +3070,7 @@ details.local-disclosure:not(.panel-card):not([open]) {
 .ovpt-brand-logo__picture {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   line-height: 0;
 }
 
@@ -3037,8 +3082,9 @@ details.local-disclosure:not(.panel-card):not([open]) {
 }
 
 .ovpt-brand-logo--sm .ovpt-brand-logo__img {
-  block-size: 24px;
+  block-size: 22px;
   inline-size: auto;
+  max-inline-size: none;
 }
 
 .ovpt-brand-logo--md .ovpt-brand-logo__img {
@@ -3477,7 +3523,8 @@ details.ovpt-disclosure::details-content {
 /* ── AIFM Skills Library Grid (UX-27) ─────────────────────────────────────── */
 .aifm-skills-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  align-items: start;
   gap: var(--ovpt-space-4);
   margin: 0;
   padding: 0;
@@ -3498,6 +3545,18 @@ details.ovpt-disclosure::details-content {
   min-inline-size: 0;
   content-visibility: auto;
   contain-intrinsic-size: auto 180px;
+}
+
+.aifm-skills-grid .catalog-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ovpt-space-2);
+}
+
+.aifm-skills-grid .catalog-row > .badge {
+  flex-shrink: 0;
 }
 
 /* ── Enterprise Dynamic Models List (c14-gateway / Astra 6.3, UX-26) ──────── */
@@ -3537,6 +3596,13 @@ details.ovpt-disclosure::details-content {
   color: var(--ovpt-text-primary);
   box-shadow: var(--ovpt-shadow-sm);
   min-inline-size: 0;
+}
+
+.persistent-workspace-card progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  accent-color: var(--ovpt-accent);
 }
 
 @keyframes ovpt-auth-spin {

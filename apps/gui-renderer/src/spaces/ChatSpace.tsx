@@ -935,24 +935,26 @@ function ScopedChat({
                   />
                 </div>
               ) : null}
-              <Button
-                className="chat-text-button"
-                aria-label="Ajouter une référence"
-                isDisabled={!enabled || sender.locked}
-                onPress={() => {
-                  setReferencesOpen(true);
-                }}
-              >
-                Référence <span aria-hidden="true">@</span>
-              </Button>
-              <Button
-                type="submit"
-                className="control-button control-button-primary"
-                {...(active ? { "data-testid": "chat-composer-send" } : {})}
-                isDisabled={!canSend}
-              >
-                Envoyer <Icon name="arrow-up" />
-              </Button>
+              <div className="chat-compose-submit-group">
+                <Button
+                  className="chat-text-button"
+                  aria-label="Ajouter une référence"
+                  isDisabled={!enabled || sender.locked}
+                  onPress={() => {
+                    setReferencesOpen(true);
+                  }}
+                >
+                  Référence <span aria-hidden="true">@</span>
+                </Button>
+                <Button
+                  type="submit"
+                  className="control-button control-button-primary"
+                  {...(active ? { "data-testid": "chat-composer-send" } : {})}
+                  isDisabled={!canSend}
+                >
+                  Envoyer <Icon name="arrow-up" />
+                </Button>
+              </div>
             </div>
           </form>
         </div>

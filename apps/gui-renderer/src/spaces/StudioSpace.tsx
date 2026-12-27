@@ -406,7 +406,7 @@ export function StudioSpace({
             <input
               type="search"
               className="control-input"
-              placeholder="Filtrer par nom, description ou déclencheur…"
+              placeholder="Filtrer par nom ou déclencheur…"
               value={search}
               onChange={(event) => {
                 setSearch(event.currentTarget.value);

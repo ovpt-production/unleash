@@ -289,7 +289,7 @@
     flex-wrap: wrap;
     min-width: 0;
   }
-  .connection-popover summary {
+  .connection-popover > summary {
     display: grid;
     place-items: center;
     min-width: 44px;
@@ -387,12 +387,12 @@
 .app-shell:not([data-compact-nav="true"]):has(.redesigned-grid[data-collapsed="true"]) {
   --rail-width: 64px;
 }
-.app-shell:not([data-compact-nav="true"]) > .project-topbar:has(.shell-context-v2) {
+.app-shell:not([data-compact-nav="true"]) > .project-topbar {
   grid-template-columns: var(--rail-width) minmax(0, 1fr) max-content;
   min-height: var(--ovpt-header-height, 56px);
   max-height: var(--ovpt-header-max-height, 64px);
-  padding: 0 clamp(16px, 2.4vw, 36px) 0 0;
-  gap: clamp(14px, 2.2vw, 32px);
+  padding: 0 clamp(12px, 2vw, 32px) 0 0;
+  gap: clamp(10px, 1.8vw, 24px);
 }
 .app-shell:not([data-compact-nav="true"]) .shell-identity {
   align-self: stretch;
@@ -548,6 +548,9 @@
     grid-template-columns: minmax(0, 1fr);
     row-gap: 6px;
   }
+  .app-shell[data-compact-nav="true"] .project-topbar .shell-context:empty {
+    display: none;
+  }
   .app-shell[data-compact-nav="true"] .project-topbar .shell-tools {
     grid-column: 1 / -1;
     flex-wrap: wrap;
@@ -569,7 +572,11 @@ html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] > .project-topbar 
 
 /* At large text sizes the project choices and application tools need separate space. */
 @media (max-width: 390px) {
-  html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] .shell-identity .brand-title span {
+  html[data-ui-scale="200"]
+    .app-shell[data-compact-nav="true"]
+    .shell-identity
+    .brand-title
+    .ovpt-brand-logo__label {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
