@@ -2622,3 +2622,6 @@ pub(crate) fn list_alerts_conn(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod cldut_026_tests;
