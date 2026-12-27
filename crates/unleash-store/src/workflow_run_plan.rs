@@ -715,8 +715,13 @@ pub(crate) fn resolve_automation_version(
     require_live_object_record(conn, driver_manifest_hash)?;
     require_live_object_record(conn, contract_manifest_hash)?;
     let wf_content_hash = workflow_hash(conn, &workflow_version_id, false)?;
-    let (data_content_hash, row_count) =
-        resolve_automation_data_revision(conn, project, data_revision_ref)?;
+    let (data_content_hash, row_count) = resolve_automation_data_revision(
+        conn,
+        project,
+        data_revision_ref,
+        &automation_version_id,
+        mode_str,
+    )?;
     let workflow: Value = read_document(conn, config, wf_content_hash)?;
     verify_automation_workflow_bounds(&workflow, mode_str, row_count)?;
 
@@ -736,6 +741,8 @@ fn resolve_automation_data_revision(
     conn: &Connection,
     project: ProjectId,
     data_revision_ref: &str,
+    automation_version_id: &str,
+    automation_mode: &str,
 ) -> Result<(Sha256Digest, u64), StoreError> {
     let dr_row: Option<(String, String, i64, Option<String>)> = conn
         .query_row(
@@ -762,22 +769,26 @@ fn resolve_automation_data_revision(
     let row_count = u64::try_from(row_count_i64).map_err(|_| {
         StoreError::InvariantViolation("negative data_revision row_count".to_owned())
     })?;
-    if let Some(ref rep_id) = rep_id_opt {
-        let rep_result: Option<String> = conn
-            .query_row(
-                "SELECT result FROM evaluation_reports WHERE evaluation_report_id = ?1",
-                [rep_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if rep_result.as_deref() == Some("failed") {
-            return Err(StoreError::ContractViolation {
-                reason: Some(ReasonCode::ContractRejected),
-                message: format!(
-                    "data revision '{data_revision_ref}' failed validation report '{rep_id}'"
-                ),
+    let rep: Option<(String, String)> = match rep_id_opt.as_deref() {
+        Some(id) => conn.query_row("SELECT result,required_checks FROM evaluation_reports WHERE evaluation_report_id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?,
+        None => conn.query_row("SELECT result,required_checks FROM evaluation_reports WHERE subject_kind='automation_data_revision' AND subject_id=?1 ORDER BY created_at_ms DESC,rowid DESC LIMIT 1", [data_revision_ref], |r| Ok((r.get(0)?, r.get(1)?))).optional()?,
+    };
+    let rejected = match rep {
+        Some((res, chk)) => {
+            let bad = |c: &Value, k, e| c.get(k).and_then(Value::as_str).is_some_and(|v| v != e);
+            let scope_bad = serde_json::from_str::<Value>(&chk).ok().is_some_and(|c| {
+                bad(&c, "automation_version_id", automation_version_id)
+                    || bad(&c, "automation_mode", automation_mode)
             });
+            !matches!(res.as_str(), "passed" | "valid") || scope_bad
         }
+        None => rep_id_opt.is_some(),
+    };
+    if rejected {
+        return Err(StoreError::ContractViolation {
+            reason: Some(ReasonCode::ContractRejected),
+            message: format!("data revision '{data_revision_ref}' rejected by validation report"),
+        });
     }
     Ok((data_content_hash, row_count))
 }

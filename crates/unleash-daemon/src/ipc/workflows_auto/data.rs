@@ -1167,22 +1167,38 @@ async fn commit_validate_automation_data(
                 "Profil de parsing de la révision inconnu ou non déterministe",
             )
         })?;
-    let csv_schema = apply_validate_parameters(
+    let csv_schema_res = apply_validate_parameters(
         &mut parse_profile,
         ctx.av_doc.as_ref(),
         payload.parameters.as_ref(),
         cid,
-    )?;
+    );
 
     // Validation déterministe pure (model_policy = forbidden) sans aucun appel modèle.
-    let csv_rev = import_csv_revision(&ctx.csv_bytes, &parse_profile, csv_schema.as_ref(), 1, None)
-        .map_err(|_| {
-            reason_cmd_err(
-                cid,
-                ReasonCode::AutomationInputInvalid,
-                "Données CSV incompatibles avec le profil, le schéma ou les paramètres",
-            )
-        })?;
+    let (csv_schema, csv_rev) = match csv_schema_res.and_then(|s| {
+        import_csv_revision(&ctx.csv_bytes, &parse_profile, s.as_ref(), 1, None)
+            .map(|r| (s, r))
+            .map_err(|_| {
+                reason_cmd_err(
+                    cid,
+                    ReasonCode::AutomationInputInvalid,
+                    "Données CSV incompatibles avec le profil, le schéma ou les paramètres",
+                )
+            })
+    }) {
+        Ok(ok) => ok,
+        Err(ipc_err) => {
+            let checks = json!({"automation_version_id": payload.automation_version_id, "automation_mode": store_mode.as_str(), "error": ipc_err.message});
+            if let Ok(hash) = canonical_sha256(&checks) {
+                let (st, cs) = (Arc::clone(&state.store), checks.to_string());
+                let _ = tokio::task::spawn_blocking(move || st.execute_in_writer_tx(unleash_store::WriteCriticality::Normal, move |tx, now| {
+                    tx.execute("INSERT OR IGNORE INTO evaluation_reports(evaluation_report_id,subject_kind,subject_id,required_checks,judge_policy,result,content_hash,created_at_ms) VALUES(?1,'automation_data_revision',?2,?3,'deterministic.csv.v1','invalid',?4,?5)", rusqlite::params![evaluation_report_id, payload.data_revision_id, cs, hash.as_prefixed_str(), now.as_i64()])?;
+                    Ok(())
+                })).await;
+            }
+            return Err(ipc_err);
+        }
+    };
 
     let required_checks = json!({
         "schema_version": 1,
