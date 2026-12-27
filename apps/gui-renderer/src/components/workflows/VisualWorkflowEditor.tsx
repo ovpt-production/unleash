@@ -13,6 +13,7 @@ import {
 } from "../../spaces/shared";
 import { SmartField } from "../SmartField";
 import { WorkflowGraph } from "./WorkflowGraph";
+import { flattenWorkflowSteps } from "./workflowTierPresets";
 import { buildWorkflowGraph, parseWorkflowSource, workflowLabel } from "./workflowGraphModel";
 import {
   appendWorkflowNode,
@@ -636,8 +637,12 @@ export function VisualWorkflowEditor({
                   onValueChange={(value) => {
                     const selected = visibleRoles.find((entry) => entry.choiceKey === value);
                     if (!selected) return;
-                    const shared = graph.nodes.some(
-                      (entry) => entry.id !== selectedPath && entry.technical?.binding === binding,
+                    // Un arrêt masque la suite du graphe, pas les liaisons du brouillon.
+                    const shared = flattenWorkflowSteps(definition).some(
+                      ({ path, kind }) =>
+                        path !== selectedPath &&
+                        kind === "task" &&
+                        workflowNodeAt(definition, path)?.binding === binding,
                     );
                     let key = binding;
                     if (!key || shared) {
