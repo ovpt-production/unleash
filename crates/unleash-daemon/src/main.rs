@@ -27,7 +27,11 @@ use unleash_store::persist_sync::{
 use crate::persist_sync_loop::{PersistSyncRetryState, SyncLogAction};
 
 #[derive(Debug, Parser)]
-#[command(name = "unleashd", version, about = "OVPT Unleash user daemon")]
+#[command(
+    name = "unleashd",
+    version = option_env!("UNLEASH_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+    about = "OVPT Unleash user daemon"
+)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "Flags CLI indépendants exposés par `unleashd` (--hydrate-only, --foreground, --attach, --ready-json)"

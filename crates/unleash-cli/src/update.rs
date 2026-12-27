@@ -246,7 +246,13 @@ fn validate_manifest_url_arg(
 }
 
 fn parse_current_version(raw: Option<&str>) -> Result<semver::Version, CliError> {
-    let source = raw.unwrap_or(env!("CARGO_PKG_VERSION"));
+    let source = raw
+        .or(option_env!("UNLEASH_RELEASE_VERSION"))
+        .ok_or_else(|| {
+            CliError::InvalidArgument(String::from(
+                "version courante absente en compilation locale : fournissez --current-version ou compilez avec UNLEASH_RELEASE_VERSION",
+            ))
+        })?;
     unleash_update::parse_release_version(source).map_err(|err| {
         CliError::InvalidArgument(format!(
             "--current-version '{source}' n'est pas une version CalVer/SemVer valide : {err}"

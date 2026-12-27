@@ -276,7 +276,11 @@ pub enum CliError {
 
 /// Options et sous-commandes de la CLI `unleash`.
 #[derive(Debug, Parser)]
-#[command(name = "unleash", version, about = "OVPT Unleash CLI")]
+#[command(
+    name = "unleash",
+    version = option_env!("UNLEASH_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+    about = "OVPT Unleash CLI"
+)]
 pub struct Cli {
     /// Chemin du socket Unix du daemon (défaut : `$UNLEASH_SOCKET_PATH` ou rendez-vous canonique UID).
     #[arg(long, global = true)]
