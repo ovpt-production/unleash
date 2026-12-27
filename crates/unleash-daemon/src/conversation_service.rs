@@ -429,6 +429,10 @@ async fn prepare_request(
     if payload.locality() == DataLocality::LocalOnly {
         return prepare_local_request(state, admitted, profile, &history, limits).await;
     }
+    let store = Arc::clone(&state.store);
+    let conv_id = context.conversation_id;
+    let target_locality = payload.locality();
+    blocking(move || store.ensure_conversation_locality_allowed(conv_id, target_locality)).await?;
     prepare_remote_request_with_pinned_token(
         payload,
         profile,
@@ -972,3 +976,6 @@ impl ConversationObservationPort for Sink {
         })
     }
 }
+
+#[cfg(test)]
+mod cldb_390_tests;
