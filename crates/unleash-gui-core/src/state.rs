@@ -460,30 +460,21 @@ impl PresentationCore {
                 command_type: verified.as_str().to_owned(),
                 payload: effective_payload,
             };
-            let mut queue_guard = self.correlation_queue.lock().await;
-            if let Err(err) = queue_guard.enqueue(envelope, now_ms) {
-                drop(queue_guard);
+            let q = &self.correlation_queue;
+            if let Err(err) = q.lock().await.enqueue(envelope, now_ms) {
                 self.store_operator_client(op_actor.to_owned(), client)
                     .await;
                 return Err(PresentationError::from(err));
             }
             let res = if let Some(upload_bytes) = inline_upload_bytes {
                 client
-                    .upload_and_submit(
-                        &mut queue_guard,
-                        command_id,
-                        fresh_request_id,
-                        &upload_bytes,
-                        now_ms,
-                    )
+                    .submit_unlocked(q, command_id, fresh_request_id, Some(&upload_bytes), now_ms)
                     .await
-                    .map(|(_summary, receipt)| receipt)
             } else {
                 client
-                    .submit_correlated(&mut queue_guard, command_id, fresh_request_id, now_ms)
+                    .submit_unlocked(q, command_id, fresh_request_id, None, now_ms)
                     .await
             };
-            drop(queue_guard);
 
             let mut slot = None;
             let receipt_res =
@@ -511,28 +502,20 @@ impl PresentationCore {
             payload: effective_payload,
         };
 
-        let mut queue_guard = self.correlation_queue.lock().await;
-        if let Err(err) = queue_guard.enqueue(envelope, now_ms) {
+        let q = &self.correlation_queue;
+        if let Err(err) = q.lock().await.enqueue(envelope, now_ms) {
             *client_guard = Some(client);
             return Err(PresentationError::from(err));
         }
         let res = if let Some(upload_bytes) = inline_upload_bytes {
             client
-                .upload_and_submit(
-                    &mut queue_guard,
-                    command_id,
-                    fresh_request_id,
-                    &upload_bytes,
-                    now_ms,
-                )
+                .submit_unlocked(q, command_id, fresh_request_id, Some(&upload_bytes), now_ms)
                 .await
-                .map(|(_summary, receipt)| receipt)
         } else {
             client
-                .submit_correlated(&mut queue_guard, command_id, fresh_request_id, now_ms)
+                .submit_unlocked(q, command_id, fresh_request_id, None, now_ms)
                 .await
         };
-        drop(queue_guard);
 
         let receipt =
             map_command_submit_result(verified, command_id, &mut client_guard, client, res)?;

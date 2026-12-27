@@ -75,3 +75,6 @@ pub use skills_sync::{
     SyncedSkillEntry, SyncedSkillsCatalog,
 };
 pub use sse::DEFAULT_SSE_HEARTBEAT_INTERVAL;
+
+#[cfg(test)]
+mod cldb_405_tests;
