@@ -1620,6 +1620,17 @@ impl SimExplorer {
             self.unexplored_branches.push(node_id.to_owned());
             return false;
         };
+        let mut scope = scope;
+        if scope.get("index").is_some()
+            && let Some(reference) = items
+                .get(node_id)
+                .and_then(|row| row.get("data_revision_ref"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            && let Some(fields) = scope.as_object_mut()
+        {
+            fields.insert("data_revision_ref".into(), json!(reference));
+        }
         let previous = items.insert(node_id.to_owned(), scope);
         let baseline = self.loop_results.clone();
         self.visit_child(node, depth);
@@ -1744,6 +1755,16 @@ fn evaluate_projected_guard(
         } else {
             resolve_pointer_value(fixtures, raw)
         };
+        // Une ligne a une origine mais la simulation peut ignorer son identité.
+        if value.is_none()
+            && let Some(row) = raw.strip_suffix("/data_revision_ref")
+            && row
+                .strip_prefix("/items/")
+                .is_some_and(|id| !id.contains('/'))
+            && resolve_pointer_value(fixtures, row).is_some_and(|v| v.get("index").is_some())
+        {
+            return ProjectionRead::Unknown;
+        }
         value.map_or(ProjectionRead::Absent, ProjectionRead::Present)
     });
     match truth {
@@ -2817,6 +2838,91 @@ fn t_f006_008_inner_counts_expire_between_rows() {
     let out = simulate_ast_paths(&def, &fixtures, 0, 16);
     assert_eq!(out.status, StoreSimStatus::BoundedPartial);
     assert!(out.trace.get("failure_code").is_none());
+}
+
+// T-F006-008. L’origine d’une ligne relève de la fixture, jamais d’une branche inventée.
+#[cfg(test)]
+mod row_origin_simulation {
+    use super::*;
+
+    fn run(guard: &Value, supplied: Option<&str>) -> AstSimulationOutcome {
+        let action = |id: &str| {
+            json!({
+                "id":id,"kind":"action","operation":{"id":"demo.data.observe","version":1},
+                "contract_profile":{"id":"demo.contract.observe","version":1},"scope_key":"selected.exports",
+                "inputs":{},"timeout_seconds":5,"max_attempts":1,"retry_policy":"never"
+            })
+        };
+        let choice = json!({"id":"pick","kind":"choice","cases":[{"when":guard,"then":action("record")}],
+                          "otherwise":action("incomplete")});
+        let sales = json!({"id":"sales","kind":"for_each","items":{"source":"path","path":"/input/rows"},
+                         "max_items":1,"batch_size":1,"body":choice});
+        let def = m16_definition(
+            &sales,
+            &json!({"op":"eq","path":"/results/sales/outputs/completed_count","value":1}),
+        );
+        let mut fixtures = Map::from_iter([("input".into(), json!({"rows":[{"id":"A12"}]}))]);
+        if let Some(reference) = supplied {
+            fixtures.insert(
+                "items".into(),
+                json!({"sales":{"data_revision_ref":reference,"index":4,"value":{"id":"B37"}}}),
+            );
+        }
+        simulate_ast_paths(&def, &fixtures, 0, 8)
+    }
+
+    #[test]
+    fn supplied_origin_reaches_the_case() {
+        let path = "/items/sales/data_revision_ref";
+        for (guard, expected) in [
+            (json!({"op":"exists","path":path}), "record"),
+            (json!({"op":"eq","path":path,"value":"export-15"}), "record"),
+            (
+                json!({"op":"eq","path":path,"value":"export-14"}),
+                "incomplete",
+            ),
+        ] {
+            let out = run(&guard, Some("export-15"));
+            assert_eq!(
+                out.trace.pointer("/steps/0/node_id"),
+                Some(&json!(expected)),
+                "R8/provenance {guard}"
+            );
+            assert_eq!(out.status, StoreSimStatus::Completed);
+            assert_eq!(out.trace.get("completion_satisfied"), Some(&json!(true)));
+        }
+    }
+
+    #[test]
+    fn missing_origin_leaves_the_choice_open() {
+        let guard = json!({"op":"exists","path":"/items/sales/data_revision_ref"});
+        for missing in [None, Some("")] {
+            let out = run(&guard, missing);
+            assert_eq!(
+                out.status,
+                StoreSimStatus::BoundedPartial,
+                "R8/provenance inconnue"
+            );
+            assert_eq!(out.trace.get("steps"), Some(&json!([])));
+            assert_eq!(out.unexplored_branches, ["pick:case_0:guard_unknown"]);
+        }
+    }
+
+    #[test]
+    fn supplied_metadata_does_not_override_the_row() {
+        let guard = json!({"op":"all","terms":[
+            {"op":"eq","path":"/items/sales/index","value":0},
+            {"op":"eq","path":"/items/sales/value/id","value":"A12"},
+            {"op":"exists","path":"/items/sales/item_digest"},
+            {"op":"not","term":{"op":"exists","path":"/items/sales/value/data_revision_ref"}}
+        ]});
+        let out = run(&guard, Some("export-15"));
+        assert_eq!(
+            out.trace.pointer("/steps/0/node_id"),
+            Some(&json!("record"))
+        );
+        assert_eq!(out.status, StoreSimStatus::Completed);
+    }
 }
 
 #[test]
