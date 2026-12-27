@@ -2930,6 +2930,19 @@ pub(crate) fn execute_restore_backup(
         }
     }
 
+    tx.execute(
+        "UPDATE budget_accounts
+         SET reserved_micros = COALESCE(
+             (SELECT SUM(r.reserved_micros)
+              FROM budget_reservations r
+              WHERE r.account_id = budget_accounts.account_id
+                AND r.state IN ('held', 'unknown')),
+             0
+         )",
+        [],
+    )
+    .map_err(StoreError::from_rusqlite)?;
+
     let frozen_json = serde_json::to_string(&frozen_scopes_vec)?;
     let imported_manifest_json = if capsule_manifest_entries.is_empty() {
         None
@@ -3231,3 +3244,7 @@ fn t_f002_m16_restore_rechecks_contents_before_publication() {
     crate::backup::copy_verified_object(&src, &dst, &entry).unwrap();
     assert_eq!(fs::read(&dst).unwrap(), bytes);
 }
+
+#[cfg(test)]
+#[path = "cldb_430_tests.rs"]
+mod cldb_430_tests;
