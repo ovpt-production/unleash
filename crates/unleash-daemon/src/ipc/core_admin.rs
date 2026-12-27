@@ -7108,8 +7108,18 @@ async fn execute_physical_worktree_retirement(
         }
     }
 
-    let remove = ["worktree", "remove", &wt_str];
-    let remove_out = match run_worktree_git_cmd_reading(repo_root, &wt_canon, &remove).await {
+    let wt_chk = wt_canon.clone();
+    let unmaterialized = tokio::task::spawn_blocking(move || {
+        crate::git_inspector::is_unmaterialized_no_checkout_worktree(&wt_chk, None)
+    })
+    .await
+    .unwrap_or(false);
+    let remove_args: &[&str] = if unmaterialized {
+        &["worktree", "remove", "--force", &wt_str]
+    } else {
+        &["worktree", "remove", &wt_str]
+    };
+    let remove_out = match run_worktree_git_cmd_reading(repo_root, &wt_canon, remove_args).await {
         Ok(out) => out,
         Err(err) => {
             return RetireWorktreePhysicalOutcome::FailedOrUncertain {

@@ -944,13 +944,29 @@ impl Inspector {
             Ok(oid) => Some(oid),
             Err(_) => return Err(InventoryError::UnexpectedOutput),
         };
-        let operations = match self.private_gitdir(worktree).await? {
+        let private_gitdir = self.private_gitdir(worktree).await?;
+        let operations = match private_gitdir.clone() {
             Some(gitdir) => tokio::task::spawn_blocking(move || detect_operations(&gitdir))
                 .await
                 .map_err(|_| InventoryError::InspectionInterrupted)?,
             None => OperationState::unreadable(),
         };
-        let dirty = self.read_dirty(worktree, head_oid.is_none()).await?;
+        let unmaterialized = match (head_oid.is_some(), private_gitdir) {
+            (true, Some(gitdir)) => {
+                let wt = worktree.to_path_buf();
+                tokio::task::spawn_blocking(move || {
+                    is_unmaterialized_no_checkout_worktree(&wt, Some(&gitdir))
+                })
+                .await
+                .map_err(|_| InventoryError::InspectionInterrupted)?
+            }
+            _ => false,
+        };
+        let dirty = if unmaterialized {
+            WorktreeDirty::Clean
+        } else {
+            self.read_dirty(worktree, head_oid.is_none()).await?
+        };
         Ok(WorktreeItem {
             path: raw.path.clone(),
             head_oid,
@@ -963,6 +979,50 @@ impl Inspector {
             ownership: classify_ownership(&raw.path, managed),
         })
     }
+}
+
+/// Vérifie qu'une copie liée `--no-checkout` ne contient qu'un fichier `.git`, sans `index` privé.
+pub(crate) fn is_unmaterialized_no_checkout_worktree(
+    worktree: &Path,
+    private_gitdir: Option<&Path>,
+) -> bool {
+    let resolved;
+    let gd = match private_gitdir {
+        Some(p) => p,
+        None => {
+            let Ok(raw) = std::fs::read_to_string(worktree.join(".git")) else {
+                return false;
+            };
+            let Some(rel) = raw.lines().next().and_then(|l| l.strip_prefix("gitdir:")) else {
+                return false;
+            };
+            let p = Path::new(rel.trim());
+            resolved = if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                worktree.join(p)
+            };
+            &resolved
+        }
+    };
+    if !gd.is_dir() || gd.join("index").exists() {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(worktree) else {
+        return false;
+    };
+    let mut saw_git = false;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        if entry.file_name() == ".git" && entry.file_type().is_ok_and(|ft| ft.is_file()) {
+            saw_git = true;
+        } else {
+            return false;
+        }
+    }
+    saw_git
 }
 
 /// Collecte l'inventaire d'un dépôt rattaché. `managed` vaut `None` quand le registre des
