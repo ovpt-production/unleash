@@ -1220,9 +1220,59 @@ fn find_unresolved_goal_action_tx(
     accept_verdict: bool,
 ) -> Result<Option<ActionId>, StoreError> {
     let sql = if accept_verdict {
-        "SELECT a.action_id FROM actions a JOIN workflow_runs r ON r.run_id = a.run_id JOIN missions m ON m.mission_id = r.mission_id WHERE m.goal_id = ?1 AND a.state = 'outcome_unknown' AND COALESCE(a.disposition, '') != 'external_effect_confirmed_by_evidence' LIMIT 1"
+        "SELECT a.action_id
+           FROM actions a
+          WHERE a.state = 'outcome_unknown'
+            AND COALESCE(a.disposition, '') != 'external_effect_confirmed_by_evidence'
+            AND (
+                EXISTS (
+                    SELECT 1
+                      FROM workflow_runs r
+                      JOIN missions m ON m.mission_id = r.mission_id
+                     WHERE r.run_id = a.run_id AND m.goal_id = ?1
+                )
+                OR EXISTS (
+                    SELECT 1
+                      FROM integration_preparations p
+                      JOIN missions m
+                        ON m.mission_id = json_extract(p.reservation_json, '$.payload.mission_id')
+                     WHERE m.goal_id = ?1
+                       AND (
+                           p.action_id = a.action_id
+                           OR (a.subject_kind = 'integration_candidate'
+                               AND a.subject_id = json_extract(p.reservation_json, '$.candidate'))
+                           OR (a.subject_kind = 'worktree' AND a.subject_id = p.worktree_id)
+                       )
+                )
+            )
+          LIMIT 1"
     } else {
-        "SELECT a.action_id FROM actions a JOIN workflow_runs r ON r.run_id = a.run_id JOIN missions m ON m.mission_id = r.mission_id WHERE m.goal_id = ?1 AND a.state = 'outcome_unknown' AND a.disposition IS NULL LIMIT 1"
+        "SELECT a.action_id
+           FROM actions a
+          WHERE a.state = 'outcome_unknown'
+            AND a.disposition IS NULL
+            AND (
+                EXISTS (
+                    SELECT 1
+                      FROM workflow_runs r
+                      JOIN missions m ON m.mission_id = r.mission_id
+                     WHERE r.run_id = a.run_id AND m.goal_id = ?1
+                )
+                OR EXISTS (
+                    SELECT 1
+                      FROM integration_preparations p
+                      JOIN missions m
+                        ON m.mission_id = json_extract(p.reservation_json, '$.payload.mission_id')
+                     WHERE m.goal_id = ?1
+                       AND (
+                           p.action_id = a.action_id
+                           OR (a.subject_kind = 'integration_candidate'
+                               AND a.subject_id = json_extract(p.reservation_json, '$.candidate'))
+                           OR (a.subject_kind = 'worktree' AND a.subject_id = p.worktree_id)
+                       )
+                )
+            )
+          LIMIT 1"
     };
     let unresolved: Option<String> = tx
         .query_row(sql, [goal_id.to_string()], |r| r.get(0))
@@ -1281,9 +1331,53 @@ fn find_unresolved_mission_action_tx(
     accept_verdict: bool,
 ) -> Result<Option<ActionId>, StoreError> {
     let sql = if accept_verdict {
-        "SELECT a.action_id FROM actions a JOIN workflow_runs r ON r.run_id = a.run_id WHERE r.mission_id = ?1 AND a.state = 'outcome_unknown' AND COALESCE(a.disposition, '') != 'external_effect_confirmed_by_evidence' LIMIT 1"
+        "SELECT a.action_id
+           FROM actions a
+          WHERE a.state = 'outcome_unknown'
+            AND COALESCE(a.disposition, '') != 'external_effect_confirmed_by_evidence'
+            AND (
+                EXISTS (
+                    SELECT 1
+                      FROM workflow_runs r
+                     WHERE r.run_id = a.run_id AND r.mission_id = ?1
+                )
+                OR EXISTS (
+                    SELECT 1
+                      FROM integration_preparations p
+                     WHERE json_extract(p.reservation_json, '$.payload.mission_id') = ?1
+                       AND (
+                           p.action_id = a.action_id
+                           OR (a.subject_kind = 'integration_candidate'
+                               AND a.subject_id = json_extract(p.reservation_json, '$.candidate'))
+                           OR (a.subject_kind = 'worktree' AND a.subject_id = p.worktree_id)
+                       )
+                )
+            )
+          LIMIT 1"
     } else {
-        "SELECT a.action_id FROM actions a JOIN workflow_runs r ON r.run_id = a.run_id WHERE r.mission_id = ?1 AND a.state = 'outcome_unknown' AND a.disposition IS NULL LIMIT 1"
+        "SELECT a.action_id
+           FROM actions a
+          WHERE a.state = 'outcome_unknown'
+            AND a.disposition IS NULL
+            AND (
+                EXISTS (
+                    SELECT 1
+                      FROM workflow_runs r
+                     WHERE r.run_id = a.run_id AND r.mission_id = ?1
+                )
+                OR EXISTS (
+                    SELECT 1
+                      FROM integration_preparations p
+                     WHERE json_extract(p.reservation_json, '$.payload.mission_id') = ?1
+                       AND (
+                           p.action_id = a.action_id
+                           OR (a.subject_kind = 'integration_candidate'
+                               AND a.subject_id = json_extract(p.reservation_json, '$.candidate'))
+                           OR (a.subject_kind = 'worktree' AND a.subject_id = p.worktree_id)
+                       )
+                )
+            )
+          LIMIT 1"
     };
     let unresolved: Option<String> = tx
         .query_row(sql, [mission_id.to_string()], |r| r.get(0))
@@ -7535,3 +7629,7 @@ mod tests {
 #[cfg(test)]
 #[path = "decisions/agent_role_binding_tests.rs"]
 mod agent_role_binding_tests;
+
+#[cfg(test)]
+#[path = "cldb_433_tests.rs"]
+mod cldb_433_tests;
