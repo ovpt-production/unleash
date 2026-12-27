@@ -5299,6 +5299,31 @@ fn validate_assignment_policy_and_snapshot_tx(
             });
         }
     }
+    let has_deleting: bool = if let Some(snap_id) = pinned_snapshot_id {
+        tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM connector_resource_snapshots s JOIN object_records o ON o.object_hash = s.content_hash WHERE s.snapshot_id = ?1 AND o.state = 'deleting')",
+            [snap_id],
+            |r| r.get(0),
+        )?
+    } else if let Some(res_id) = expected_resource_id {
+        tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM connector_resource_snapshots s JOIN object_records o ON o.object_hash = s.content_hash WHERE s.connector_account_id = ?1 AND s.resource_id = ?2 AND o.state = 'deleting')",
+            params![account_id, res_id],
+            |r| r.get(0),
+        )?
+    } else {
+        tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM connector_resource_snapshots s JOIN object_records o ON o.object_hash = s.content_hash WHERE s.connector_account_id = ?1 AND o.state = 'deleting')",
+            [account_id],
+            |r| r.get(0),
+        )?
+    };
+    if has_deleting {
+        return Err(StoreError::ContractViolation {
+            reason: Some(ReasonCode::ContractRejected),
+            message: "document référencé en cours de suppression (deleting)".to_owned(),
+        });
+    }
     Ok(())
 }
 

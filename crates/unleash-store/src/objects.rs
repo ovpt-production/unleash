@@ -904,9 +904,26 @@ pub(crate) fn execute_unlink_and_finalize_deletion(
     cutpoints: &dyn CutpointObserver,
     fire_c10c: bool,
 ) -> Result<(), StoreError> {
+    execute_unlink_and_finalize_deletion_inner(config, writer, intent, cutpoints, fire_c10c, false)
+        .map(|_| ())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Séquence exacte C10c -> re-vérification -> unlink/quarantaine -> C10d -> finalisation tombstone"
+)]
+fn execute_unlink_and_finalize_deletion_inner(
+    config: &StoreConfig,
+    writer: &StoreWriterHandle,
+    intent: &DeletionIntent,
+    cutpoints: &dyn CutpointObserver,
+    fire_c10c: bool,
+    abandon_if_reassigned: bool,
+) -> Result<bool, StoreError> {
     if fire_c10c {
         cutpoints.hit(StoreCutpoint::C10cAfterDeletingIntent)?;
     }
+    let artifacts_dir = config.artifacts_dir.clone();
 
     let op_id = intent.delete_operation_id.clone();
     let hash = intent.object_hash;
@@ -952,6 +969,23 @@ pub(crate) fn execute_unlink_and_finalize_deletion(
         }
         // ASTRA-140 : revalider absence de nouvelle affectation documentaire active avant tout unlink physique.
         if crate::events::is_connector_object_actively_assigned_tx(tx, &hash_str)? {
+            if abandon_if_reassigned
+                && d_state == "prepared"
+                && safe_artifact_path(&artifacts_dir, &r_rel).is_ok_and(|p| p.exists())
+            {
+                tx.execute(
+                    "UPDATE object_records SET state = 'live', delete_operation_id = NULL
+                     WHERE object_hash = ?1 AND object_generation = ?2",
+                    rusqlite::params![hash_str, exp_gen],
+                )
+                .map_err(StoreError::from_rusqlite)?;
+                tx.execute(
+                    "DELETE FROM object_deletions WHERE delete_operation_id = ?1",
+                    [&op_id],
+                )
+                .map_err(StoreError::from_rusqlite)?;
+                return Ok((r_rel, "abandoned".to_owned()));
+            }
             return Err(StoreError::InvariantViolation(format!(
                 "objet '{hash_str}' réaffecté à un connecteur actif avant retrait physique"
             )));
@@ -960,6 +994,9 @@ pub(crate) fn execute_unlink_and_finalize_deletion(
     })?;
 
     let (rel_path, del_state) = verified_target;
+    if del_state == "abandoned" {
+        return Ok(false);
+    }
     let abs_path = safe_artifact_path(&config.artifacts_dir, &rel_path)?;
 
     if del_state == "prepared" && abs_path.exists() {
@@ -1046,7 +1083,7 @@ pub(crate) fn execute_unlink_and_finalize_deletion(
         Ok(())
     })?;
 
-    Ok(())
+    Ok(true)
 }
 
 /// Réconcilie au redémarrage pins actifs, objets préparés et suppressions interrompues.
@@ -1136,8 +1173,11 @@ pub(crate) fn reconcile_objects_workflow(
     let mut deletions_finalized = 0_usize;
     let mut newly_quarantined = 0_usize;
     for intent in pending_deletions {
-        match execute_unlink_and_finalize_deletion(config, writer, &intent, cutpoints, false) {
-            Ok(()) => deletions_finalized += 1,
+        match execute_unlink_and_finalize_deletion_inner(
+            config, writer, &intent, cutpoints, false, true,
+        ) {
+            Ok(true) => deletions_finalized += 1,
+            Ok(false) => {}
             Err(StoreError::StorageCorrupt(_)) => newly_quarantined += 1,
             Err(e) => return Err(e),
         }
@@ -1361,3 +1401,7 @@ fn read_evidence_file_bounded(_path: &Path, _uid: u32, _bound: u64) -> Result<Ve
         "qualified private evidence reader is unavailable on this platform".into(),
     ))
 }
+
+#[cfg(test)]
+#[path = "cldb_437_tests.rs"]
+mod cldb_437_tests;
