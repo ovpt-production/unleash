@@ -319,3 +319,6 @@ fn prepare_discover_resources(
         Vec::new(),
     ))
 }
+
+#[cfg(test)]
+mod cldb_384_tests;

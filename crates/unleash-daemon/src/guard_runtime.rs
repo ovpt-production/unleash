@@ -13,18 +13,22 @@ use rusqlite::OptionalExtension as _;
 use serde::Deserialize;
 use unleash_action_broker::guard_port::DEFAULT_EVALUATE_TIMEOUT_MS;
 use unleash_action_broker::{
-    ActionBroker, ActionBrokerError, ActionIntent, ApprovalDecision, AuthorizationDecision,
-    AuthorizationEvaluation, BrokerConfig, BrokerJournalPort, CallerIdentity, EffectiveAuthority,
-    ExecutorKind, GUARD_PORT_PROTOCOL_VERSION, GuardCapabilities, GuardDecisionRef,
+    ActionBroker, ActionBrokerError, ActionIntent, ActionProvenance, ActionSubject,
+    ApprovalDecision, AuthorityLayer, AuthorizationDecision, AuthorizationEvaluation,
+    AuthorizationOutcome, BoxFuture, BrokerConfig, BrokerJournalEntry, BrokerJournalError,
+    BrokerJournalPort, CallerIdentity, EffectiveAuthority, EffectsClass, ExecutorKind,
+    GUARD_PORT_PROTOCOL_VERSION, GuardCapabilities, GuardDecisionRef,
     GuardHealthStatus as BrokerGuardHealthStatus, GuardMappingProfile, GuardMode, GuardPort,
-    GuardPortError, InitialEffectivePolicy, IsolationMode, IsolationProbePort,
-    LocalAuthorityFallbackPolicy, NONE_ACCEPTED_PROFILE_ID, NegotiateCapabilitiesRequest,
-    RehydratedPendingApproval, ResolveActionApprovalCommand, StrictNoneAcceptedObligationChecker,
-    SystemClockAndTimer,
+    GuardPortError, HostIsolationProbe, InitialEffectivePolicy, IsolationMode, IsolationProbePort,
+    IsolationRequirements, LocalAuthorityFallbackPolicy, NONE_ACCEPTED_PROFILE_ID,
+    NegotiateCapabilitiesRequest, NormalizedResourceRef, RehydratedPendingApproval,
+    ResolveActionApprovalCommand, ScopeKind, SharedGovernanceSnapshot,
+    StrictNoneAcceptedObligationChecker, SystemClockAndTimer, compute_effective_authority,
 };
 use unleash_domain::{
-    ActionId, ActorId, ApprovalScopeId, AuthorizationEvaluationId, DaemonInstanceId, LineageFence,
-    ProjectId, ReceiptId, Revision, SecretRef, Sha256Digest, TerminalId, TimestampMs,
+    ActionId, ActorId, ApprovalScopeId, AuthorizationEvaluationId, CommandId, DaemonInstanceId,
+    DataLocality, Fence, LineageFence, ModelPolicy, ProjectId, ReceiptId, ReconcileStrategy,
+    Revision, SecretRef, Sha256Digest, TerminalId, TimestampMs,
 };
 use unleash_guard_adapter::{GuardAdapterConfig, HttpGuardAdapter};
 use unleash_platform::KeyringPort;
@@ -1026,6 +1030,164 @@ pub(crate) struct ExecutorBrokerSpec<'a> {
     pub(crate) journal: Arc<dyn BrokerJournalPort>,
     pub(crate) canaries_to_redact: Vec<SecretString>,
     pub(crate) allow_async_approval: bool,
+}
+
+struct GitAuthJournal(crate::broker_journal::SqliteBrokerJournal);
+
+impl BrokerJournalPort for GitAuthJournal {
+    fn revocation_epoch(&self) -> BoxFuture<'_, Result<u64, BrokerJournalError>> {
+        self.0.revocation_epoch()
+    }
+
+    fn read_governance_state<'a>(
+        &'a self,
+        subject_keys: &'a [String],
+        project_id: Option<ProjectId>,
+    ) -> BoxFuture<'a, Result<SharedGovernanceSnapshot, BrokerJournalError>> {
+        self.0.read_governance_state(subject_keys, project_id)
+    }
+
+    fn append<'a>(
+        &'a self,
+        _entry: &'a BrokerJournalEntry,
+    ) -> BoxFuture<'a, Result<(), BrokerJournalError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Authorizes a local Git mutation (`PublishIntegration`, `RetireWorktree`) through the real
+/// policy-bound [`ActionBroker`] (`GitLocalWrite`, live AI-Guard / `guard_optional` fallback,
+/// startup pin, and shared `subject_suspensions` governance).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Explicit broker intent inputs for GitLocalWrite commands"
+)]
+pub(crate) async fn authorize_git_local_write(
+    state: &Arc<DaemonRuntimeState>,
+    actor_id: &ActorId,
+    project_id: ProjectId,
+    cmd_id: CommandId,
+    verb: &str,
+    resource: NormalizedResourceRef,
+    allowed_root: PathBuf,
+    payload_digest: Sha256Digest,
+) -> Result<(String, u64), unleash_protocol::IpcError> {
+    let st = Arc::clone(&state.store);
+    let (pol, ds) = tokio::task::spawn_blocking(move || {
+        Ok::<_, unleash_store::StoreError>((
+            st.read_policy_summary_snapshot(Some(project_id))?.value,
+            st.daemon_state()?,
+        ))
+    })
+    .await
+    .map_err(|_| {
+        unleash_protocol::IpcError::from_reason(
+            unleash_protocol::ReasonCode::GuardUnavailable,
+            "autorisation Git interrompue",
+        )
+        .with_command_id(cmd_id)
+    })?
+    .map_err(|e| crate::error::store_error_to_ipc_error(&e, Some(cmd_id)))?;
+
+    let policy_revision = pol
+        .project_policy
+        .as_ref()
+        .or(pol.global_policy.as_ref())
+        .map_or(Revision::INITIAL, |p| p.revision);
+    let policy_digest = unleash_protocol::canonical_sha256(&serde_json::json!({
+        "schema_version": 1,
+        "global_policy": pol.global_policy,
+        "project_policy": pol.project_policy,
+        "guard_config": pol.guard_config,
+    }))
+    .map_err(|_| {
+        unleash_protocol::IpcError::from_reason(
+            unleash_protocol::ReasonCode::GuardUnavailable,
+            "empreinte de politique indisponible",
+        )
+        .with_command_id(cmd_id)
+    })?;
+    let fence = LineageFence::new(ds.authority_generation, ds.daemon_epoch, Fence::ZERO);
+    let authority = compute_effective_authority(
+        Some(project_id),
+        policy_revision,
+        Revision::INITIAL,
+        &[AuthorityLayer {
+            layer_name: String::from("git_local_write"),
+            allowed_effects: Some(BTreeSet::from([EffectsClass::GitLocalWrite])),
+            denied_effects: BTreeSet::new(),
+            allowed_verbs: Some(BTreeSet::from([verb.to_owned()])),
+            denied_verbs: BTreeSet::new(),
+            allowed_roots: Some(vec![allowed_root]),
+            allowed_network_hosts: Some(BTreeSet::new()),
+            allowed_secret_refs: Some(BTreeSet::new()),
+            model_policy: ModelPolicy::Forbidden,
+            data_locality: DataLocality::LocalOnly,
+            isolation_mode: IsolationMode::Standard,
+            require_action_isolation: false,
+            max_scope_kind: ScopeKind::Repository,
+            allow_delegation: false,
+            allow_cross_repository: false,
+        }],
+    );
+    let subject = ActionSubject::new_control_plane(actor_id.clone(), format!("command:{cmd_id}"))
+        .map_err(|e| e.to_ipc_error(Some(cmd_id)))?;
+    let deadline_ms = state
+        .store
+        .config()
+        .clock
+        .now_ms()
+        .as_i64()
+        .saturating_add(60_000);
+    let intent = ActionIntent {
+        action_id: ActionId::from_uuid(state.store.config().id_generator.new_uuid()),
+        subject,
+        project_id: Some(project_id),
+        verb: verb.to_owned(),
+        resource_refs: vec![resource],
+        payload_digest,
+        reconcile_strategy: ReconcileStrategy::LocalCompareAndSet,
+        effects_class: EffectsClass::GitLocalWrite,
+        scope_revision: Revision::INITIAL,
+        policy_revision,
+        lineage_fence: fence,
+        action_deadline: TimestampMs::new(deadline_ms),
+        isolation_requirements: IsolationRequirements::from_authority(&authority),
+        secret_refs: Vec::new(),
+        provenance: ActionProvenance::EngineInternal,
+    };
+    let broker = build_action_broker_for_executor(ExecutorBrokerSpec {
+        state,
+        project_id: Some(project_id),
+        policy_revision,
+        scope_revision: Revision::INITIAL,
+        policy_digest,
+        isolation_mode: IsolationMode::Standard,
+        fence,
+        guard_config: pol.guard_config.as_ref(),
+        isolation_probe: Arc::new(HostIsolationProbe),
+        journal: Arc::new(GitAuthJournal(
+            crate::broker_journal::SqliteBrokerJournal::new(state),
+        )),
+        canaries_to_redact: Vec::new(),
+        allow_async_approval: false,
+    })
+    .await
+    .map_err(|e| e.to_ipc_error(Some(cmd_id)))?;
+    let AuthorizationOutcome::Authorized(decision) = broker
+        .authorize_action(intent, &authority)
+        .await
+        .map_err(|e| e.to_ipc_error(Some(cmd_id)))?
+    else {
+        return Err(ActionBrokerError::GuardApprovalUnsupported {
+            reason: format!("{verb} ne prend pas en charge l'approbation asynchrone"),
+        }
+        .to_ipc_error(Some(cmd_id)));
+    };
+    Ok((
+        decision.decision_ref.as_str().to_owned(),
+        decision.policy_revision.as_u64(),
+    ))
 }
 
 /// Builds a policy-bound [`ActionBroker`] wired with [`HttpGuardAdapter`] whenever AI-Guard is configured.

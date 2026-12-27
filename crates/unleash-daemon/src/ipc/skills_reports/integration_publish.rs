@@ -14,7 +14,7 @@ use rusqlite::params;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -456,6 +456,68 @@ pub(super) async fn cmd_publish_integration(
     let allowed = session.allowed_projects.clone();
     let cmd_clone = cmd.clone();
 
+    let pre_cand = tokio::task::spawn_blocking({
+        let s = Arc::clone(&store);
+        let c = cmd_clone.clone();
+        let a_id = actor_id.clone();
+        let p = payload.clone();
+        let al = allowed.clone();
+        move || -> Result<Option<(ProjectId, PathBuf, String)>, StoreError> {
+            s.read_snapshot(move |conn, _| {
+                let replayed: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM command_receipts WHERE actor_id=?1 AND command_id=?2)",
+                    params![a_id.as_str(), c.command_id.to_string()],
+                    |r| r.get(0),
+                )?;
+                if replayed {
+                    return Ok(None);
+                }
+                let cand = validate_integration_candidate_conn(
+                    conn,
+                    &c,
+                    &a_id,
+                    &p,
+                    candidate_id,
+                    al.as_ref(),
+                )?;
+                Ok(Some((
+                    cand.project_id,
+                    PathBuf::from(cand.repository_root_path),
+                    cand.target.ref_name,
+                )))
+            })
+        }
+    })
+    .await
+    .map_err(|_| {
+        internal_ipc_error(
+            "Préparation PublishIntegration interrompue",
+            Some(cmd.command_id),
+        )
+    })?
+    .map_err(|e| store_error_to_ipc_error(&e, Some(cmd.command_id)))?;
+
+    let bauth = if let Some((cand_proj, repo_path, target_ref)) = pre_cand {
+        Some(
+            crate::guard_runtime::authorize_git_local_write(
+                state,
+                &actor_id,
+                cand_proj,
+                cmd.command_id,
+                "git.update_ref",
+                unleash_action_broker::NormalizedResourceRef::GitRef {
+                    repo: repo_path.clone(),
+                    ref_name: target_ref,
+                },
+                repo_path,
+                wire_digest,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+
     // 1. Phase 1 atomique : contrôle replay + validation candidat/portée/bail + action dispatching + publication in_flight
     let phase1 = tokio::task::spawn_blocking({
         let s = Arc::clone(&store);
@@ -464,7 +526,7 @@ pub(super) async fn cmd_publish_integration(
         let a_id = actor_id.clone();
         let a_ref = actor_ref.clone();
         move || -> Result<Phase1Result, StoreError> {
-            let outcome = prepare_and_record_integration_intent_tx(
+            let outcome = prepare_and_record_integration_intent_with_auth_tx(
                 &s,
                 &c,
                 &a_id,
@@ -473,6 +535,8 @@ pub(super) async fn cmd_publish_integration(
                 &p,
                 candidate_id,
                 allowed.as_ref(),
+                bauth.as_ref(),
+                true,
             )?;
             match outcome {
                 None => {
@@ -579,13 +643,10 @@ pub(super) struct PreparedIntegrationPublish {
     intent_event_cursor: Option<(StreamId, u64)>,
 }
 
+#[cfg(test)]
 #[expect(
     clippy::too_many_arguments,
-    reason = "Phase 1 atomique PublishIntegration : garde daemon, replay, candidat, bail, action et publication in_flight en 1 tx"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Transaction Phase 1 complète garantissant intention durable et bail avant tout effet Git"
+    reason = "Point d'entrée de test unitaire sans courtier externe"
 )]
 pub(super) fn prepare_and_record_integration_intent_tx(
     store: &UnleashStore,
@@ -597,6 +658,40 @@ pub(super) fn prepare_and_record_integration_intent_tx(
     candidate_id: IntegrationCandidateId,
     allowed: Option<&HashSet<ProjectId>>,
 ) -> Result<Option<PreparedIntegrationPublish>, StoreError> {
+    prepare_and_record_integration_intent_with_auth_tx(
+        store,
+        cmd,
+        actor_id,
+        actor_ref,
+        wire_digest,
+        payload,
+        candidate_id,
+        allowed,
+        None,
+        false,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Phase 1 atomique PublishIntegration : garde daemon, replay, candidat, bail, action autorisée et publication in_flight en 1 tx"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Transaction Phase 1 complète garantissant intention durable et bail avant tout effet Git"
+)]
+pub(super) fn prepare_and_record_integration_intent_with_auth_tx(
+    store: &UnleashStore,
+    cmd: &CommandEnvelope,
+    actor_id: &ActorId,
+    actor_ref: &str,
+    wire_digest: Sha256Digest,
+    payload: &PublishIntegrationPayload,
+    candidate_id: IntegrationCandidateId,
+    allowed: Option<&HashSet<ProjectId>>,
+    broker_auth: Option<&(String, u64)>,
+    require_auth: bool,
+) -> Result<Option<PreparedIntegrationPublish>, StoreError> {
     let id_gen = Arc::clone(&store.config().id_generator);
     let consumer_ver = store.config().consumer_version.clone();
     let retention_days = store.config().default_receipt_retention_days;
@@ -605,6 +700,7 @@ pub(super) fn prepare_and_record_integration_intent_tx(
     let actor_id_owned = actor_id.clone();
     let actor_ref_owned = actor_ref.to_owned();
     let allowed_owned = allowed.cloned();
+    let broker_auth_owned = broker_auth.cloned();
 
     store.execute_in_writer_tx(WriteCriticality::Normal, move |tx, now| {
         let daemon = check_daemon_guard_conn(tx, &cmd_owned, &[])?;
@@ -640,6 +736,7 @@ pub(super) fn prepare_and_record_integration_intent_tx(
         let cand = validate_integration_candidate_conn(
             tx,
             &cmd_owned,
+            &actor_id_owned,
             &payload_owned,
             candidate_id,
             allowed_owned.as_ref(),
@@ -751,6 +848,16 @@ pub(super) fn prepare_and_record_integration_intent_tx(
             .scope_id
             .clone()
             .unwrap_or_else(|| format!("repo:{}", cand.repo_id));
+        if require_auth && broker_auth_owned.is_none() {
+            return Err(StoreError::ContractViolation {
+                reason: Some(ReasonCode::GuardUnavailable),
+                message: String::from("autorisation courtier absente pour PublishIntegration"),
+            });
+        }
+        let auth_ref = broker_auth_owned.as_ref().map(|a| a.0.as_str());
+        let policy_rev = broker_auth_owned
+            .as_ref()
+            .map_or(0, |a| i64::try_from(a.1).unwrap_or(0));
         tx.execute(
             "INSERT INTO actions(
                 action_id, origin_kind, control_principal_id, run_id, step_id,
@@ -762,7 +869,7 @@ pub(super) fn prepare_and_record_integration_intent_tx(
              ) VALUES(
                 ?1, 'control_plane', ?2, NULL, NULL,
                 NULL, NULL, NULL, 'PublishIntegration', ?3,
-                NULL, 0, ?4, ?5,
+                ?12, ?13, ?4, ?5,
                 ?6, ?7, 'dispatching', 'local_compare_and_set', NULL,
                 1, ?8, ?9, ?10, 'integration_candidate', ?11,
                 ?8
@@ -779,6 +886,8 @@ pub(super) fn prepare_and_record_integration_intent_tx(
                 proj_str,
                 scope_id,
                 cand_str,
+                auth_ref,
+                policy_rev,
             ],
         )?;
 
@@ -901,6 +1010,7 @@ pub(super) fn prepare_and_record_integration_intent_tx(
 fn validate_integration_candidate_conn(
     conn: &Connection,
     cmd: &CommandEnvelope,
+    actor_id: &ActorId,
     payload: &PublishIntegrationPayload,
     candidate_id: IntegrationCandidateId,
     allowed: Option<&HashSet<ProjectId>>,
@@ -955,6 +1065,44 @@ fn validate_integration_candidate_conn(
                 });
             }
         }
+    }
+    let pid = rec.project_id.to_string();
+    if let Some(st) = conn
+        .query_row(
+            "SELECT status FROM subject_suspensions
+              WHERE subject_kind='actor' AND subject_id=?1 AND status IN ('suspended','revoked')
+                AND (scope_kind='global' OR (scope_kind='project' AND scope_id=?2))
+              ORDER BY CASE status WHEN 'revoked' THEN 0 ELSE 1 END LIMIT 1",
+            params![actor_id.as_str(), pid],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Err(StoreError::CapabilityDenied {
+            reason: if st == "revoked" {
+                ReasonCode::SubjectRevoked
+            } else {
+                ReasonCode::SubjectSuspended
+            },
+            message: String::from("opérateur bloqué"),
+        });
+    }
+    if !conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects, json_each(repositories_json) WHERE project_id=?1 AND state='active' AND json_extract(value,'$.repo_id')=?2)",
+        params![pid, rec.repo_id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(StoreError::NotFound(String::from("dépôt détaché")));
+    }
+    if conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.state IN ('cancelling','cancelled','failed') AND (r.run_id IN (SELECT json_extract(p.reservation_json,'$.payload.workflow_run_id') FROM integration_preparations p WHERE json_extract(p.reservation_json,'$.candidate')=?1) OR r.run_id IN (SELECT json_extract(e.payload_json,'$.workflow_run_id') FROM events e WHERE e.event_type='IntegrationPrepared' AND json_extract(e.payload_json,'$.candidate_id')=?1)))",
+        [rec.candidate_id.to_string()],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(StoreError::ContractViolation {
+            reason: Some(ReasonCode::ContractRejected),
+            message: String::from("run annulé"),
+        });
     }
     Ok(rec)
 }

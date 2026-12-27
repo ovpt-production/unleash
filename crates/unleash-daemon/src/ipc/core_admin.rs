@@ -7443,6 +7443,18 @@ async fn handle_retire_worktree_command(
         }
     }
 
+    let rauth = crate::guard_runtime::authorize_git_local_write(
+        state,
+        &session.actor_id,
+        cmd_project,
+        cid,
+        "git.worktree.retire",
+        unleash_action_broker::NormalizedResourceRef::Path(wt_path.clone()),
+        wt_path.clone(),
+        wire_digest,
+    )
+    .await?;
+
     let store_intent = Arc::clone(&state.store);
     let actor_ref = session.actor_ref.clone();
     let actor_id_p = session.actor_id.clone();
@@ -7462,7 +7474,12 @@ async fn handle_retire_worktree_command(
                 )
             },
         )?;
-        store_intent.prepare_retire_intent_mode(req_intent, actor_ref, reconciling)
+        store_intent.prepare_retire_intent_mode_authorized(
+            req_intent,
+            actor_ref,
+            reconciling,
+            Some(rauth),
+        )
     })
     .await
     .map_err(|_| internal_ipc_error("Intention RetireWorktree interrompue", Some(cid)))?
