@@ -405,11 +405,8 @@ fn auth_secret_ref(auth: &ProviderAuthentication) -> Option<&unleash_domain::Sec
 fn verify_secret_destination_binding(
     tx: &Transaction<'_>,
     doc: &ProviderProfileConfiguration,
-    expected: Revision,
+    _expected: Revision,
 ) -> Result<(), StoreError> {
-    if expected.as_u64() == 0 {
-        return Ok(());
-    }
     let Some(new_ref) = auth_secret_ref(doc.payload.auth()) else {
         return Ok(());
     };
@@ -418,11 +415,9 @@ fn verify_secret_destination_binding(
         .endpoint_destination()
         .map_err(|_| invalid("destination courante invalide"))?;
     let mut stmt = tx.prepare(
-        "SELECT config_json FROM provider_profiles WHERE profile_id=?1 ORDER BY profile_version ASC",
+        "SELECT config_json FROM provider_profiles WHERE config_json IS NOT NULL ORDER BY profile_version ASC",
     )?;
-    let rows = stmt.query_map(params![doc.profile_id.to_string()], |row| {
-        row.get::<_, String>(0)
-    })?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
     for row in rows {
         let prev_json = row?;
         let prev: ProviderProfileConfiguration = serde_json::from_str(&prev_json)?;

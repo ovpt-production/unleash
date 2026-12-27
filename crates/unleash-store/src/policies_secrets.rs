@@ -1828,6 +1828,7 @@ fn validate_opaque_secret_ref(secret_ref: &SecretRef) -> Result<(), StoreError> 
 struct ExistingSecretRefRow {
     revision: i64,
     created_at_ms: i64,
+    opaque_secret_ref: String,
     namespace: String,
     purpose: String,
     target_kind: String,
@@ -1842,21 +1843,22 @@ fn load_existing_secret_ref(
     secret_ref_id: &str,
 ) -> Result<Option<ExistingSecretRefRow>, StoreError> {
     tx.query_row(
-        "SELECT revision, created_at_ms, namespace, purpose, target_kind, target_id,
-                scope_kind, scope_id, status
+        "SELECT revision, created_at_ms, opaque_secret_ref, namespace, purpose, target_kind,
+                target_id, scope_kind, scope_id, status
          FROM secret_references WHERE secret_ref_id = ?1",
         [secret_ref_id],
         |r| {
             Ok(ExistingSecretRefRow {
                 revision: r.get(0)?,
                 created_at_ms: r.get(1)?,
-                namespace: r.get(2)?,
-                purpose: r.get(3)?,
-                target_kind: r.get(4)?,
-                target_id: r.get(5)?,
-                scope_kind: r.get(6)?,
-                scope_id: r.get(7)?,
-                status: r.get(8)?,
+                opaque_secret_ref: r.get(2)?,
+                namespace: r.get(3)?,
+                purpose: r.get(4)?,
+                target_kind: r.get(5)?,
+                target_id: r.get(6)?,
+                scope_kind: r.get(7)?,
+                scope_id: r.get(8)?,
+                status: r.get(9)?,
             })
         },
     )
@@ -1866,6 +1868,7 @@ fn load_existing_secret_ref(
 
 fn verify_secret_reference_immutability(
     existing: &ExistingSecretRefRow,
+    new_opaque_secret_ref: &str,
     new_binding: (&str, &str, &str, &str, &str, &str),
 ) -> Result<(), StoreError> {
     if existing.status != "active" {
@@ -1889,6 +1892,13 @@ fn verify_secret_reference_immutability(
         return Err(StoreError::InvalidArgument {
             reason: None,
             message: "le ciblage et la portée d'une référence secrète existante (namespace/purpose/target/scope) sont immuables"
+                .to_owned(),
+        });
+    }
+    if existing.opaque_secret_ref != new_opaque_secret_ref {
+        return Err(StoreError::InvalidArgument {
+            reason: None,
+            message: "la référence opaque (opaque_secret_ref) d'une référence secrète existante est immuable ; créez une nouvelle référence pour effectuer une rotation"
                 .to_owned(),
         });
     }
@@ -1930,6 +1940,7 @@ pub(crate) fn tx_set_secret_reference(
     if let Some(ref prev) = existing {
         verify_secret_reference_immutability(
             prev,
+            input.secret_ref.as_opaque_str(),
             (
                 &namespace,
                 &purpose,
