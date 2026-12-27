@@ -863,14 +863,14 @@ fn resolve_linked_blocked_run(
     reconciled_event_id: &str,
     run_id: RunId,
 ) -> Result<(), StoreError> {
-    let run_row: Option<(String, i64)> = tx
+    let run_row: Option<(String, i64, String)> = tx
         .query_row(
-            "SELECT state, revision FROM workflow_runs WHERE run_id = ?1",
+            "SELECT r.state, r.revision, m.state FROM workflow_runs r JOIN missions m ON m.mission_id = r.mission_id WHERE r.run_id = ?1",
             [run_id.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((run_state, run_rev)) = run_row else {
+    let Some((run_state, run_rev, mission_state)) = run_row else {
         return Ok(());
     };
     if run_state != "blocked" {
@@ -888,7 +888,11 @@ fn resolve_linked_blocked_run(
         .checked_add(1)
         .ok_or_else(|| contract("workflow run revision exhausted"))?;
     let next_run_state = if remaining_blocking == 0 {
-        "running"
+        if mission_state == "paused" {
+            "paused"
+        } else {
+            "running"
+        }
     } else {
         "blocked"
     };
@@ -1133,3 +1137,7 @@ fn map_contract_err<T>(result: Result<T, StoreError>) -> Result<T, StoreError> {
         other => other,
     })
 }
+
+#[cfg(test)]
+#[path = "../../cldb_434_disp_tests.rs"]
+mod cldb_434_disp_tests;

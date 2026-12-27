@@ -439,16 +439,16 @@ fn resolve_blocked_run_tx(
     resolution_kind: &str,
     generated_events: &mut Vec<EventAppendSpec>,
 ) -> Result<(), StoreError> {
-    let run_row: Option<(String, i64)> = tx
+    let run_row: Option<(String, i64, String)> = tx
         .query_row(
-            "SELECT state, revision FROM workflow_runs WHERE run_id = ?1",
+            "SELECT r.state, r.revision, m.state FROM workflow_runs r JOIN missions m ON m.mission_id = r.mission_id WHERE r.run_id = ?1",
             [run_id.to_string()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .map_err(StoreError::from_rusqlite)?;
 
-    if let Some((run_state, run_rev)) = run_row {
+    if let Some((run_state, run_rev, mission_state)) = run_row {
         let remaining_blocking: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM actions
@@ -469,22 +469,23 @@ fn resolve_blocked_run_tx(
                 [action_id.to_string()],
             )?;
         }
-        let pause_requested: bool = tx
-            .query_row(
-                "SELECT event_type = 'RunBlocked'
-                        AND json_type(payload_json, '$.has_active_activities') IS NOT NULL
-                 FROM events
-                 WHERE aggregate_type = 'workflow_run'
-                   AND aggregate_id = ?1
-                   AND event_type IN ('RunBlocked', 'RunPaused', 'RunResumed')
-                 ORDER BY sequence DESC
-                 LIMIT 1",
-                [run_id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(StoreError::from_rusqlite)?
-            .unwrap_or(false);
+        let pause_requested: bool = mission_state == "paused"
+            || tx
+                .query_row(
+                    "SELECT event_type = 'RunBlocked'
+                            AND json_type(payload_json, '$.has_active_activities') IS NOT NULL
+                     FROM events
+                     WHERE aggregate_type = 'workflow_run'
+                       AND aggregate_id = ?1
+                       AND event_type IN ('RunBlocked', 'RunPaused', 'RunResumed')
+                     ORDER BY sequence DESC
+                     LIMIT 1",
+                    [run_id.to_string()],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(StoreError::from_rusqlite)?
+                .unwrap_or(false);
         let next_run_state_owned = if run_state == "blocked" && !expired {
             unleash_domain::states::run::transition_run(
                 unleash_domain::RunState::Blocked,
@@ -2329,3 +2330,6 @@ mod tests {
 
 #[cfg(test)]
 mod cldb_403_tests;
+#[cfg(test)]
+#[path = "cldb_434_tests.rs"]
+mod cldb_434_tests;
