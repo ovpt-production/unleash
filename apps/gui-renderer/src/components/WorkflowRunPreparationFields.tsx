@@ -3,6 +3,7 @@
 import { type SubmitEvent, useCallback, useMemo, useState } from "react";
 import { Button } from "react-aria-components";
 import { list, number, record, text } from "../ipc/projections";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, OperationName, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { UUID_PATTERN } from "../ipc/uuid";
@@ -83,7 +84,7 @@ const referenceFields = [
   { name: "scope", label: "Empreinte du manifeste de portée", pattern: DIGEST_PATTERN },
   {
     name: "predecessor",
-    label: "Run prédécesseur (facultatif)",
+    label: "Exécution précédente (facultatif)",
     pattern: UUID_PATTERN,
     optional: true,
   },
@@ -302,36 +303,37 @@ function useMissionScope(transport: TransportAdapter, projectId: string, mission
 }
 
 function ExpertFields({
-  defaults,
+  values,
+  onFieldChange,
   reason,
   onReasonChange,
   inputsDraft,
   onInputsChange,
+  readOnly,
   submit,
 }: {
-  defaults: Readonly<Record<string, string>>;
+  values: Readonly<Record<string, string>>;
+  onFieldChange: (name: string, value: string) => void;
   reason: string;
   onReasonChange: (value: string) => void;
   inputsDraft: string;
   onInputsChange: (text: string) => void;
+  readOnly: boolean;
   submit: (preparation: Preparation) => void;
 }) {
   function prepare(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (readOnly) return;
     const inputs = parseRunInputs(inputsDraft);
     if ("error" in inputs) return;
-    const values = new FormData(event.currentTarget);
-    const field = (name: string) => {
-      const value = values.get(name);
-      return typeof value === "string" ? value.trim() : "";
-    };
+    const field = (name: string) => (values[name] ?? "").trim();
     submit({
       workflowId: field("workflow"),
       version: Number(field("version")),
       digest: field("definition"),
       missionId: field("mission").toLowerCase(),
       scope: field("scope"),
-      reason: field("reason"),
+      reason: reason.trim(),
       predecessor: field("predecessor").toLowerCase(),
       ...(inputs.value ? { inputs: inputs.value } : {}),
     });
@@ -340,15 +342,18 @@ function ExpertFields({
   const parsed = parseRunInputs(inputsDraft);
   return (
     <form onSubmit={prepare}>
-      <fieldset className="workflow-run-form workflow-run-create-fields">
-        <legend>Références du run</legend>
+      <fieldset className="workflow-run-form workflow-run-create-fields" disabled={readOnly}>
+        <legend>Références de l’exécution</legend>
         {referenceFields.map(({ name, label, pattern, optional }) => (
           <label className="workflow-run-field" key={name}>
             {label}
             <input
               className="control-input"
               name={name}
-              defaultValue={defaults[name] ?? ""}
+              value={values[name] ?? ""}
+              onChange={(event) => {
+                onFieldChange(name, event.currentTarget.value);
+              }}
               {...(name === "version"
                 ? { type: "number", min: 1, max: MAX_VERSION, step: 1 }
                 : { pattern, autoComplete: "off", autoCapitalize: "none", spellCheck: false })}
@@ -383,9 +388,9 @@ function ExpertFields({
         <Button
           className="control-button control-button-primary"
           type="submit"
-          isDisabled={"error" in parsed}
+          isDisabled={readOnly || "error" in parsed}
         >
-          Préparer le run
+          Préparer l’exécution
         </Button>
       </fieldset>
     </form>
@@ -409,6 +414,8 @@ export function WorkflowRunPreparationFields({
   onPublishWorkflow?: (() => void) | undefined;
   onOpenMissions?: (() => void) | undefined;
 }) {
+  const { remoteSession } = useRuntimeContext();
+  const readOnlySession = remoteSession?.read_only === true;
   const [expert, setExpert] = useState(false);
   const [selectedWorkflow, setSelectedWorkflow] = useState<Workflow | null>(null);
   const [selectedMission, setSelectedMission] = useState<Mission | null>(null);
@@ -418,7 +425,10 @@ export function WorkflowRunPreparationFields({
   const [showInputs, setShowInputs] = useState(false);
   const [inputsDraft, setInputsDraft] = useState("");
   const [showGraph, setShowGraph] = useState(false);
-  const [expertDefaults, setExpertDefaults] = useState<Record<string, string>>({});
+  const [expertValues, setExpertValues] = useState<Record<string, string>>({});
+  const [expertEditedFields, setExpertEditedFields] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const active = enabled && !expert;
   const readMission = useCallback(
     (item: Record<string, unknown>) => missionRow(item, projectId),
@@ -460,16 +470,31 @@ export function WorkflowRunPreparationFields({
     active ? mission : null,
   );
   const scope = scopeRead.state === "ready" ? scopeRead.data : null;
+  const workflowLabelsByVersion = useMemo(
+    () => new Map(workflows.options.map((entry) => [entry.value, entry.label])),
+    [workflows.options],
+  );
   const readRun = useCallback(
-    (item: Record<string, unknown>, index: number): Choice | null => {
+    (item: Record<string, unknown>): Choice | null => {
       if (item.mission_id !== mission?.value || !TERMINAL_STATES.includes(text(item.state)))
         return null;
+      const runId = text(item.run_id);
+      const versionId =
+        typeof item.workflow_version_id === "string" ? item.workflow_version_id : "";
+      const stateLabel = workflowStateLabel(text(item.state));
+      const shortRef = runId.slice(-8);
+      const wfName = versionId
+        ? (workflowLabelsByVersion.get(versionId) ??
+          (UUID.test(versionId) ? "Exécution" : workflowLabel(versionId)))
+        : "Exécution";
       return {
-        value: text(item.run_id),
-        label: `Exécution ${String(index + 1)} · ${workflowStateLabel(text(item.state))}`,
+        value: runId,
+        label: `${wfName} · ${stateLabel} · #${shortRef}`,
+        description: `Référence ${runId}`,
+        keywords: [runId, shortRef, ...(versionId ? [versionId] : []), wfName, stateLabel],
       };
     },
-    [mission?.value],
+    [mission?.value, workflowLabelsByVersion],
   );
   const runs = useCatalog({
     operation: "ListRuns",
@@ -492,7 +517,15 @@ export function WorkflowRunPreparationFields({
 
   function prepare(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!active || !ready || !catalogsReady || !reason.trim() || "error" in parsedInputs) return;
+    if (
+      readOnlySession ||
+      !active ||
+      !ready ||
+      !catalogsReady ||
+      !reason.trim() ||
+      "error" in parsedInputs
+    )
+      return;
     submit({
       workflowId: workflow.workflowId,
       version: workflow.version,
@@ -506,20 +539,37 @@ export function WorkflowRunPreparationFields({
     });
   }
 
+  const hasPreservedExpertDraft = !expert && expertEditedFields.size > 0;
+
   return (
     <div className="workflow-run-preparation" hidden={!enabled}>
       {expert ? (
         <ExpertFields
           key={projectId}
-          defaults={expertDefaults}
-          reason={reasonDraft ?? expertDefaults.reason ?? ""}
+          values={expertValues}
+          onFieldChange={(name, nextValue) => {
+            setExpertValues((prev) => ({ ...prev, [name]: nextValue }));
+            setExpertEditedFields((prev) => {
+              const next = new Set(prev);
+              next.add(name);
+              return next;
+            });
+          }}
+          reason={reasonDraft ?? expertValues.reason ?? ""}
           onReasonChange={setReasonDraft}
           inputsDraft={inputsDraft}
           onInputsChange={setInputsDraft}
+          readOnly={readOnlySession}
           submit={submit}
         />
       ) : (
         <form className="space-form-stack" onSubmit={prepare}>
+          {hasPreservedExpertDraft ? (
+            <p className="space-muted" role="status">
+              Des références saisies en mode avancé restent conservées pour ce projet et ne sont pas
+              appliquées au formulaire guidé.
+            </p>
+          ) : null}
           <div className="space-form-grid">
             <div className="space-form-stack">
               {automationSource ? (
@@ -730,7 +780,13 @@ export function WorkflowRunPreparationFields({
             <Button
               className="control-button control-button-primary"
               type="submit"
-              isDisabled={!ready || !catalogsReady || !reason.trim() || inputsError !== null}
+              isDisabled={
+                readOnlySession ||
+                !ready ||
+                !catalogsReady ||
+                !reason.trim() ||
+                inputsError !== null
+              }
             >
               Préparer l’exécution
             </Button>
@@ -742,7 +798,7 @@ export function WorkflowRunPreparationFields({
           className="control-button"
           onPress={() => {
             if (!expert) {
-              setExpertDefaults({
+              const guidedSnapshot: Record<string, string> = {
                 workflow: workflow?.workflowId ?? "",
                 version: workflow ? String(workflow.version) : "",
                 definition: workflow?.digest ?? "",
@@ -750,6 +806,15 @@ export function WorkflowRunPreparationFields({
                 scope: scope ?? "",
                 predecessor: linkedRun?.value ?? "",
                 reason,
+              };
+              setExpertValues((prev) => {
+                const merged: Record<string, string> = { ...guidedSnapshot };
+                for (const key of expertEditedFields) {
+                  if (Object.hasOwn(prev, key)) {
+                    merged[key] = prev[key] ?? "";
+                  }
+                }
+                return merged;
               });
             }
             setExpert((value) => !value);

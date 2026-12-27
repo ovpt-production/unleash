@@ -134,14 +134,22 @@ it("garde le prix nul du même identifiant en local et restaure les graduations 
   expect(screen.getByText("1 / 2")).toBeVisible();
   view.rerender(<ModelCostComparisonChart profiles={[low, fixture("grand")]} />);
   expect(axis()).toEqual(["court", "grand"]);
-  expect(screen.queryByRole("table")).toBeNull();
+  expect(matrix()).toEqual([
+    header,
+    ["court", "court", "Local", "0", "0"],
+    ["grand", "grand", "Cloud", "2", "8"],
+  ]);
 });
 
 it("laisse les libellés lisibles et les séries correctement ordonnées quand les noms diffèrent", () => {
   render(<ModelCostComparisonChart profiles={[fixture("grand"), fixture("mini")]} />);
   checkBars([2, 0.3], [8, 1.2]);
   expect(axis()).toEqual(["grand", "mini"]);
-  expect(screen.queryByRole("table")).toBeNull();
+  expect(matrix()).toEqual([
+    header,
+    ["grand", "grand", "Cloud", "2", "8"],
+    ["mini", "mini", "Cloud", "0,3", "1,2"],
+  ]);
 });
 
 it("numérote aussi les références de comparaison sans les confondre avec les entrées à zéro", () => {

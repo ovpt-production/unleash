@@ -114,7 +114,7 @@ it("utilise la version publiée et le périmètre exact de la mission sans saisi
   await user.clear(rationale);
   await user.type(rationale, "Préparer une revue avant livraison");
   await user.click(screen.getByRole("button", { name: "Préparer l’exécution" }));
-  await screen.findByRole("region", { name: "Run créé" });
+  await screen.findByRole("region", { name: "Exécution créée" });
 
   expect(transport.queries("SearchEvents")).toHaveLength(1);
   expect(transport.queries("SearchEvents")[0]?.request).toMatchObject({
@@ -136,7 +136,7 @@ it("utilise la version publiée et le périmètre exact de la mission sans saisi
   await waitFor(() => {
     expect(onConfirmed).toHaveBeenCalledOnce();
   });
-  await user.click(screen.getByRole("button", { name: "Consulter le run créé" }));
+  await user.click(screen.getByRole("button", { name: "Consulter l’exécution créée" }));
   expect(onConsult).toHaveBeenCalledWith(created?.aggregate_id);
   expect(transport.commands("StartRun")).toHaveLength(0);
 });
@@ -272,7 +272,7 @@ it("laisse choisir une publication suivante et ne propose que les prédécesseur
   await user.click(predecessor);
   await user.keyboard("{ArrowDown}");
   expect(await screen.findAllByRole("option")).toHaveLength(1);
-  await user.click(screen.getByRole("option", { name: "Exécution 1 · En erreur" }));
+  await user.click(screen.getByRole("option", { name: /En erreur · #/ }));
   await user.click(screen.getByRole("button", { name: "Préparer l’exécution" }));
   await screen.findByRole("alert");
   expect(transport.commands("CreateRun")[0]?.request.payload).toMatchObject({
@@ -378,14 +378,14 @@ it.each(["dr-repaired", "dr-other"])(
     await screen.findByText("Périmètre de la mission repris");
     await user.click(screen.getByRole("button", { name: "Préparer l’exécution" }));
     if (observedData === "dr-repaired") {
-      await screen.findByRole("heading", { name: "Run créé" });
+      await screen.findByRole("heading", { name: "Exécution créée" });
       await waitFor(() => {
         expect(confirmed).toHaveBeenCalledOnce();
       });
     } else {
       await screen.findByText(/Préparation non confirmée/);
       expect(confirmed).not.toHaveBeenCalled();
-      expect(screen.queryByRole("heading", { name: "Run créé" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Exécution créée" })).toBeNull();
     }
     expect(transport.commands("CreateRun")).toHaveLength(1);
   },

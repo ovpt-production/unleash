@@ -36,16 +36,20 @@ export type DiagnosticsProps = {
     ComponentProps<typeof TimelinePanel>,
     "onSelectEvent" | "selectedEventId" | "totalEvents"
   >;
+  active?: boolean;
 };
 
 export function HomeDiagnostics(props: DiagnosticsProps) {
   const [opened, setOpened] = useState(false);
+  const [isOpen, setIsOpen] = useState(false);
 
   return (
     <details
       className="shell-inspection home-diagnostics"
       onToggle={(event) => {
-        if (event.currentTarget.open) setOpened(true);
+        const nextOpen = event.currentTarget.open;
+        setIsOpen(nextOpen);
+        if (nextOpen) setOpened(true);
       }}
     >
       <summary>État du système et activité détaillée</summary>
@@ -58,6 +62,7 @@ export function HomeDiagnostics(props: DiagnosticsProps) {
             <HomeDiagnosticsContents
               key={`${props.projectId ?? "all"}/${props.workspace?.id ?? "project"}`}
               {...props}
+              active={isOpen}
             />
           </Suspense>
         </SpaceErrorBoundary>

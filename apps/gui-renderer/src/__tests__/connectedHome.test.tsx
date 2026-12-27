@@ -312,8 +312,9 @@ describe("FUN-003 — Accueil et Timeline alimentés par le daemon réel (m0Fixt
     expect(
       await screen.findByRole("heading", { name: "Mission Atlas Réelle" }),
     ).toBeInTheDocument();
+    // AUI-1011 : libellé de coût développé avec unité explicite (USD)
     expect(screen.getByTestId("connected-home-summary")).toHaveTextContent(
-      /Coût : est\. 2\.35 \/ eng\. 1\.10 \/ conf\. 0\.95/i,
+      /Coût \(USD\) : estimé 2\.35 \/ engagé 1\.10 \/ confirmé 0\.95/i,
     );
     expect(screen.getByText(/Arbre hiérarchique des agents \(3 logiques\)/)).toBeInTheDocument();
     expect(
@@ -390,7 +391,8 @@ describe("FUN-003 — Accueil et Timeline alimentés par le daemon réel (m0Fixt
     expect(entry).not.toHaveTextContent("RunCreated");
     await user.click(entry);
     await user.click(screen.getByRole("button", { name: "Inspecter la sélection" }));
-    expect(await screen.findByText("Type : Exécution préparée")).toBeVisible();
+    // AUI-2879 : InspectorPanel partage le dictionnaire eventLabel de hierarchyData.ts
+    expect(await screen.findByText("Type : Exécution du workflow créée")).toBeVisible();
     expect(screen.getByText("Sensibilité : Projet")).toBeVisible();
     expect(screen.getByText("Séquence : 11")).toBeVisible();
   });
@@ -468,7 +470,7 @@ describe("FUN-003 — Accueil et Timeline alimentés par le daemon réel (m0Fixt
       /Mode démo — données synthétiques/i,
     );
     await openHomeDiagnostics();
-    expect(await screen.findByText(/Qualification M0/)).toBeVisible();
+    expect(await screen.findByRole("heading", { name: /Qualification M0/ })).toBeVisible();
     expect(screen.getByText(/Arbre hiérarchique des agents \(12 logiques\)/)).toBeInTheDocument();
     unmount();
 
@@ -478,6 +480,6 @@ describe("FUN-003 — Accueil et Timeline alimentés par le daemon réel (m0Fixt
       /Mode démo — données synthétiques/i,
     );
     await openHomeDiagnostics();
-    expect(await screen.findByText(/Qualification M0/)).toBeVisible();
+    expect(await screen.findByRole("heading", { name: /Qualification M0/ })).toBeVisible();
   });
 });

@@ -381,7 +381,7 @@ describe("ADR-28 — badges de placement, TLS et sondes dans ProviderProfilesPan
     });
 
     render(<ProviderProfilesPanel transport={transport} />);
-    expect(await screen.findByText("Auto-hébergé")).toBeVisible();
+    expect((await screen.findAllByText("Auto-hébergé"))[0]).toBeVisible();
     expect(screen.getByText("CA privée + mTLS")).toBeVisible();
     expect(await screen.findByText(/certificat CA privé/)).toBeVisible();
 

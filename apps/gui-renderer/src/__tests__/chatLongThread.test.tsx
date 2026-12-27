@@ -88,6 +88,9 @@ describe("Historique long de Poser une question", () => {
       queries: {
         GetConversation: ({ payload }) => {
           expect(payload.conversation_id).toBe(threadId);
+          if (payload.opaque_cursor === "tail") {
+            throw new Error("Curseur tail non pris en charge par cette fixture");
+          }
           if (payload.opaque_cursor === undefined) {
             return response({
               conversation: conversation(),
@@ -190,7 +193,7 @@ describe("Historique long de Poser une question", () => {
         onConfigureModel={vi.fn()}
       />,
     );
-    const retry = await screen.findByRole("button", { name: "Réessayer" });
+    const retry = await screen.findByRole("button", { name: "Reprendre cette question" });
     const composer = screen.getByRole("textbox", { name: "Votre question" });
     await user.type(composer, "Un autre brouillon @");
     const picker = await screen.findByRole("dialog", { name: "Ajouter une référence" });
@@ -201,6 +204,10 @@ describe("Historique long de Poser une question", () => {
     const chips = screen.getByRole("list", { name: "Références jointes" });
     expect(within(chips).getByText("Autre projet")).toBeVisible();
     await user.click(retry);
+    const confirmDialog = await screen.findByTestId("chat-retry-replace-confirm");
+    await user.click(
+      within(confirmDialog).getByRole("button", { name: "Reprendre cette question" }),
+    );
     expect(composer).toHaveValue("Note de la conversation 43");
     expect(composer).toHaveFocus();
     expect(within(chips).queryByText("Autre projet")).toBeNull();

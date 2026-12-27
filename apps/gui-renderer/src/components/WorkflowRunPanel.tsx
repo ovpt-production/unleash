@@ -276,6 +276,7 @@ function runDetails(value: unknown, target: RunTarget | null) {
     typeof fields.preview_digest === "string" && fields.preview_digest.length > 0
       ? fields.preview_digest
       : null;
+  const stepsCoverageTruncated = asOptionalRecord(fields.steps_coverage)?.status === "truncated";
   return {
     runId: target.runId,
     rawState: state,
@@ -290,6 +291,7 @@ function runDetails(value: unknown, target: RunTarget | null) {
     previewDigest,
     forEachCursors,
     liveSteps: extractLiveSteps(fields, forEachCursors),
+    stepsCoverageTruncated,
     replayWorkersCount,
     snapshot: fields,
     offersStart:
@@ -551,12 +553,32 @@ function RunDetail({
   }, [daemonReady, rawState, refresh, target.projectId, target.runId, transport]);
 
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [cancelDialogNotice, setCancelDialogNotice] = useState<string | null>(null);
+  const isCancellable =
+    detail !== null && (detail.rawState === "running" || detail.rawState === "paused");
+  const outcomeUnknownLocked = controlStatus?.kind === "outcome_unknown";
+
+  useEffect(() => {
+    if (confirmCancelOpen && !isCancellable) {
+      setConfirmCancelOpen(false);
+      setCancelDialogNotice(
+        "La confirmation d’arrêt a été fermée car l’exécution n’est plus annulable.",
+      );
+    }
+  }, [confirmCancelOpen, isCancellable]);
 
   async function sendRunControl(op: "PauseRun" | "ResumeRun" | "CancelRun") {
     // AUD-P5-UNLEASH-015 : verrou useRef synchrone contre le double-clic same-tick.
-    if (readOnlySession || !controllable || controlLockRef.current) {
+    if (readOnlySession || !controllable || controlLockRef.current || outcomeUnknownLocked) {
       return;
     }
+    if (op === "PauseRun" && detail?.rawState !== "running") return;
+    if (op === "ResumeRun" && detail?.rawState !== "paused") return;
+    if (op === "CancelRun" && detail?.rawState !== "running" && detail?.rawState !== "paused") {
+      setCancelDialogNotice("Cette exécution est déjà terminée et ne peut plus être annulée.");
+      return;
+    }
+    setCancelDialogNotice(null);
     controlLockRef.current = true;
     setControlling(true);
     try {
@@ -567,10 +589,10 @@ function RunDetail({
         initialRevision: controllable.revision,
         reason:
           op === "CancelRun"
-            ? "Annulation demandée depuis la fiche du run"
+            ? "Annulation demandée depuis la fiche de l’exécution"
             : op === "PauseRun"
-              ? "Pause demandée depuis la fiche du run"
-              : "Reprise demandée depuis la fiche du run",
+              ? "Pause demandée depuis la fiche de l’exécution"
+              : "Reprise demandée depuis la fiche de l’exécution",
         setFeedback: setControlStatus,
         onSuccess: () => {
           refresh();
@@ -681,14 +703,17 @@ function RunDetail({
     ? "Relire le résultat du démarrage"
     : startingAction
       ? retry === null
-        ? "Démarrer le run"
+        ? "Démarrer l’exécution"
         : "Reprendre le démarrage"
-      : "Actualiser le run";
+      : "Actualiser l’exécution";
+  const cancelTargetLabel = detail
+    ? `${isValidUuid(detail.workflowVersion) ? "Exécution" : workflowLabel(detail.workflowVersion)} (#${detail.runId.slice(-8)})`
+    : `Exécution #${target.runId.slice(-8)}`;
 
   return (
     <section className="workflow-run-detail" aria-labelledby={headingId}>
       <div className="workflow-run-detail-head">
-        <h3 id={headingId}>Détail du run</h3>
+        <h3 id={headingId}>Détail de l’exécution</h3>
         {detail ? (
           <span className="badge" data-testid="workflow-run-state">
             {detail.state}
@@ -720,6 +745,7 @@ function RunDetail({
         <WorkflowRunFlowChart
           runId={detail.runId}
           state={detail.rawState}
+          stateLabel={detail.state}
           stepCount={Math.max(
             plannedSteps !== null && plannedSteps.versionId === detail.workflowVersion
               ? plannedSteps.count
@@ -728,9 +754,11 @@ function RunDetail({
             detail.forEachCursors.length,
           )}
           liveSteps={detail.liveSteps}
+          stepsCoverageTruncated={detail.stepsCoverageTruncated}
           {...(batch
             ? {
-                batchCompleted: batch.nextIndex,
+                batchProcessed: batch.nextIndex,
+                batchPhase: batch.phase,
                 batchTotal: batch.itemCount,
               }
             : {})}
@@ -738,7 +766,7 @@ function RunDetail({
       ) : null}
       {detail === null ? null : (
         <details className="ovpt-disclosure workflow-run-expert">
-          <summary>Informations techniques du run</summary>
+          <summary>Informations techniques de l’exécution</summary>
           <dl>
             <dt>Identifiant</dt>
             <dd>
@@ -748,7 +776,7 @@ function RunDetail({
             <dd>
               <code>{detail.workflowVersion}</code>
             </dd>
-            <dt>Révision du run</dt>
+            <dt>Révision de l’exécution</dt>
             <dd>{detail.revision}</dd>
             <dt>Usage</dt>
             <dd>{detail.purpose}</dd>
@@ -802,8 +830,8 @@ function RunDetail({
             const versionOpaque = OPAQUE_SEAL_ID_PATTERN.test(versionId);
             const revisionOpaque = OPAQUE_SEAL_ID_PATTERN.test(revisionId);
             return (
-              <section aria-label="Données engagées du run">
-                <h4>Données engagées du run</h4>
+              <section aria-label="Données engagées de l’exécution">
+                <h4>Données engagées de l’exécution</h4>
                 <dl>
                   <dt>Version de la procédure</dt>
                   <dd>
@@ -864,7 +892,7 @@ function RunDetail({
         {canStart || feedback !== null ? (
           <Button
             className={startingAction ? "control-button control-button-primary" : "control-button"}
-            isDisabled={readOnlySession && canStart}
+            isDisabled={(readOnlySession || outcomeUnknownLocked) && canStart}
             isPending={submitting || read.state === "loading"}
             onPress={() => {
               if (canStart) {
@@ -894,7 +922,7 @@ function RunDetail({
             {detail.rawState === "running" ? (
               <Button
                 className="control-button"
-                isDisabled={readOnlySession || controlling || !controllable}
+                isDisabled={readOnlySession || controlling || !controllable || outcomeUnknownLocked}
                 onPress={() => {
                   void sendRunControl("PauseRun");
                 }}
@@ -904,7 +932,7 @@ function RunDetail({
             ) : (
               <Button
                 className="control-button"
-                isDisabled={readOnlySession || controlling || !controllable}
+                isDisabled={readOnlySession || controlling || !controllable || outcomeUnknownLocked}
                 onPress={() => {
                   void sendRunControl("ResumeRun");
                 }}
@@ -914,8 +942,9 @@ function RunDetail({
             )}
             <Button
               className="control-button control-button-danger"
-              isDisabled={readOnlySession || controlling || !controllable}
+              isDisabled={readOnlySession || controlling || !controllable || outcomeUnknownLocked}
               onPress={() => {
+                setCancelDialogNotice(null);
                 setConfirmCancelOpen(true);
               }}
             >
@@ -925,22 +954,36 @@ function RunDetail({
         ) : null}
         {detail &&
         (detail.rawState === "running" || detail.rawState === "paused") &&
-        (readOnlySession || !controllable) ? (
-          <p className="space-muted space-mt-1">
+        (readOnlySession || !controllable || outcomeUnknownLocked) ? (
+          <p className="space-muted space-mt-1" role={outcomeUnknownLocked ? "status" : undefined}>
             {readOnlySession
               ? "Contrôles d’exécution indisponibles en session lecture seule."
-              : "Contrôles indisponibles tant que la révision courante n’est pas confirmée."}
+              : outcomeUnknownLocked
+                ? "Commandes verrouillées tant que le reçu de l’action incertaine n’est pas vérifié et réconcilié."
+                : "Contrôles indisponibles tant que la révision courante n’est pas confirmée."}
+          </p>
+        ) : null}
+        {cancelDialogNotice ? (
+          <p className="space-muted space-mt-1" role="status">
+            {cancelDialogNotice}
           </p>
         ) : null}
         <InlineConfirmDialog
-          open={confirmCancelOpen}
-          title="Confirmer l’annulation de l’exécution ?"
-          description="Cette action demande l’arrêt définitif de l’exécution en cours. Les étapes terminées resteront consignées."
-          confirmLabel="Confirmer l’annulation"
+          open={confirmCancelOpen && isCancellable}
+          title={`Arrêter l’exécution « ${cancelTargetLabel} » ?`}
+          description={`Cette action demande l’arrêt définitif de « ${cancelTargetLabel} » (état actuel : ${detail?.state ?? "en cours"}). Les étapes terminées resteront consignées.`}
+          confirmLabel="Arrêter cette exécution"
+          cancelLabel={detail?.rawState === "paused" ? "Garder en pause" : "Continuer l’exécution"}
           isPending={controlling}
           testId="workflow-run-cancel-confirm"
           onConfirm={() => {
             setConfirmCancelOpen(false);
+            if (!isCancellable) {
+              setCancelDialogNotice(
+                "La confirmation d’arrêt a été fermée car l’exécution n’est plus annulable.",
+              );
+              return;
+            }
             void sendRunControl("CancelRun");
           }}
           onCancel={() => {
@@ -952,21 +995,37 @@ function RunDetail({
         feedback={controlStatus}
         onInspectReceipt={() => {
           if (controlStatus?.kind === "outcome_unknown") {
-            void inspectRunControlReceipt(transport, controlStatus, setControlStatus);
+            void inspectRunControlReceipt(transport, controlStatus, setControlStatus).then(() => {
+              refresh();
+            });
           }
         }}
       />
+      {controlStatus?.kind === "outcome_unknown" && controlStatus.inspectionStatus === "loaded" ? (
+        <div className="space-actions space-mt-1">
+          <Button
+            className="control-button"
+            onPress={() => {
+              setControlStatus(null);
+              refresh();
+            }}
+          >
+            Réactualiser et déverrouiller les commandes
+          </Button>
+        </div>
+      ) : null}
       {submitting ? <p role="status">Demande de démarrage en cours…</p> : null}
       {waiting && read.state !== "loading" ? <p role="alert">Démarrage non confirmé.</p> : null}
       {feedback?.kind === "stale" ? (
         <p role="alert">
-          L’aperçu préparé du run a changé. Vérifiez la version relue puis relancez le démarrage.
+          L’aperçu préparé de l’exécution a changé. Vérifiez la version relue puis relancez le
+          démarrage.
         </p>
       ) : null}
       {feedback?.kind === "conflict" ? (
         <p role="alert">
-          Les données du run ont changé. Une dépendance de portée ou la révision a pu évoluer :
-          vérifiez la version relue.
+          Les données de l’exécution ont changé. Une dépendance de portée ou la révision a pu
+          évoluer : vérifiez la version relue.
         </p>
       ) : null}
       {feedback?.kind === "refused" ? (
@@ -1147,21 +1206,28 @@ function WorkflowRunList({
     .replace(/[\u0300-\u036f]/g, "")
     .trim()
     .toLocaleLowerCase("fr");
-  const rows =
-    page?.items.filter((run) => {
-      if (showActive && ["succeeded", "failed", "cancelled"].includes(run.rawState)) return false;
-      if (!normalizedNameFilter) return true;
-      const displayName = names?.get(run.version) ?? workflowLabel(run.version);
-      return `${displayName} ${run.state} ${run.id}`
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .toLocaleLowerCase("fr")
-        .includes(normalizedNameFilter);
-    }) ?? [];
+  const labeledItems = (page?.items ?? []).map((run, pageIndex) => {
+    const rowNumber = pageIndex + 1;
+    const displayName =
+      names?.get(run.version) ??
+      (isValidUuid(run.version) ? `Exécution ${String(rowNumber)}` : workflowLabel(run.version));
+    return { ...run, rowNumber, displayName };
+  });
+  const rows = labeledItems.filter((run) => {
+    if (showActive && ["succeeded", "failed", "cancelled"].includes(run.rawState)) return false;
+    if (!normalizedNameFilter) return true;
+    return `${run.displayName} Exécution ${String(run.rowNumber)} ${run.state} ${run.id}`
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLocaleLowerCase("fr")
+      .includes(normalizedNameFilter);
+  });
+  const totalOnPage = page?.items.length ?? 0;
+  const hasTextFilter = normalizedNameFilter.length > 0;
 
   return (
-    <section className="workflow-run-list" id={id} aria-label="Runs du projet">
-      {read.state === "loading" ? <p role="status">Lecture des runs…</p> : null}
+    <section className="workflow-run-list" id={id} aria-label="Exécutions du projet">
+      {read.state === "loading" ? <p role="status">Lecture des exécutions…</p> : null}
       {read.state === "error" ? (
         <div>
           <p role="alert">
@@ -1202,45 +1268,81 @@ function WorkflowRunList({
       </div>
       {showActive ? <p className="space-muted">Exécutions non terminées de cette page.</p> : null}
       {page && rows.length === 0 ? (
-        <EmptyState
-          compact
-          icon={<GitBranch size={18} strokeWidth={1.75} />}
-          title={
-            showActive
-              ? "Aucune exécution active sur cette page."
-              : "Aucune exécution sur cette page."
-          }
-          description="Décrivez un workflow à automatiser ou lancez une procédure préparée pour suivre ses étapes ici."
-          {...(onCreateWorkflow
-            ? {
-                action: (
-                  <Button className="control-button" onPress={onCreateWorkflow}>
-                    Créer un workflow guidé
-                  </Button>
-                ),
-              }
-            : {})}
-        />
+        totalOnPage > 0 && hasTextFilter ? (
+          <EmptyState
+            compact
+            icon={<GitBranch size={18} strokeWidth={1.75} />}
+            title="Aucune exécution ne correspond à ce filtre."
+            description={
+              showActive
+                ? "Aucun résultat pour ce texte parmi les exécutions actives de cette page."
+                : "Aucun résultat pour ce texte sur cette page."
+            }
+            action={
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setNameFilter("");
+                  if (showActive) setShowActive(false);
+                }}
+              >
+                Effacer les filtres
+              </Button>
+            }
+          />
+        ) : totalOnPage > 0 && showActive ? (
+          <EmptyState
+            compact
+            icon={<GitBranch size={18} strokeWidth={1.75} />}
+            title="Aucune exécution active sur cette page."
+            description="Toutes les exécutions de cette page sont déjà terminées."
+            action={
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setShowActive(false);
+                }}
+              >
+                Afficher toutes les exécutions
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            compact
+            icon={<GitBranch size={18} strokeWidth={1.75} />}
+            title={
+              showActive
+                ? "Aucune exécution active sur cette page."
+                : "Aucune exécution sur cette page."
+            }
+            description="Décrivez un workflow à automatiser ou lancez une procédure préparée pour suivre ses étapes ici."
+            {...(onCreateWorkflow
+              ? {
+                  action: (
+                    <Button className="control-button" onPress={onCreateWorkflow}>
+                      Créer un workflow guidé
+                    </Button>
+                  ),
+                }
+              : {})}
+          />
+        )
       ) : null}
       {page && rows.length > 0 ? (
         // eslint-disable-next-line jsx-a11y/no-redundant-roles -- WebKit omet les listes sans puces de l’arbre d’accessibilité.
         <ul className="workflow-run-rows" role="list">
-          {rows.map((run, index) => (
+          {rows.map((run) => (
             <li key={run.id}>
               <div className="workflow-run-row">
                 <div className="workflow-run-row-text">
                   <details className="ovpt-disclosure workflow-run-identity">
                     <summary>
                       <span className="workflow-run-identity-marker" aria-hidden="true" />
-                      <strong>
-                        {names?.get(run.version) ??
-                          (isValidUuid(run.version)
-                            ? `Exécution ${String(index + 1)}`
-                            : workflowLabel(run.version))}
-                      </strong>
+                      <strong>{run.displayName}</strong>
                     </summary>
                     <dl>
-                      <dt>Identifiant du run</dt>
+                      <dt>Identifiant de l’exécution</dt>
                       <dd>
                         <code>{run.id}</code>
                       </dd>
@@ -1251,12 +1353,12 @@ function WorkflowRunList({
                     </dl>
                   </details>
                   <span className="space-muted">
-                    Exécution {String(index + 1)} · <span>{run.state}</span>
+                    Exécution {String(run.rowNumber)} · <span>{run.state}</span>
                   </span>
                 </div>
                 <Button
                   className="control-button"
-                  aria-label={`Ouvrir le run ${run.id}`}
+                  aria-label={`Ouvrir ${run.displayName} · ${run.state} · ${run.id.slice(-8)}`}
                   onPress={() => {
                     onOpen(run.id);
                   }}
@@ -1269,7 +1371,7 @@ function WorkflowRunList({
         </ul>
       ) : null}
       {cursor !== null || nextCursor !== null ? (
-        <div className="workflow-run-actions" role="group" aria-label="Pages de runs">
+        <div className="workflow-run-actions" role="group" aria-label="Pages d’exécutions">
           <Button
             className="control-button"
             isDisabled={cursor === null}
@@ -1317,7 +1419,14 @@ export function WorkflowRunPanel({
   const listId = `${formId}-runs`;
   const navigation = useContext(NavigationTargetContext);
   const [targetValue, setTarget] = useState<RunTarget | null>(null);
-  const [urlRunId] = useState<string | null>(() => readUrlSearchParam("run"));
+  const [pendingUrlRun, setPendingUrlRun] = useState<{
+    readonly runId: string;
+    readonly projectId: string | null;
+  } | null>(() => {
+    const runId = readUrlSearchParam("run");
+    if (!runId) return null;
+    return { runId, projectId: readUrlSearchParam("runProject") };
+  });
   const [projectsAttempt, setProjectsAttempt] = useState(0);
   const [runsAttempt, setRunsAttempt] = useState(0);
   const [detailAttempt, setDetailAttempt] = useState(0);
@@ -1329,6 +1438,60 @@ export function WorkflowRunPanel({
     useLocalContext,
   );
   const projectId = selectedProjectId ?? "";
+  const previousProjectIdRef = useRef<string>("");
+
+  useEffect(() => {
+    if (!projectId) return;
+    if (previousProjectIdRef.current !== "" && previousProjectIdRef.current !== projectId) {
+      setTarget(null);
+      setPendingUrlRun(null);
+      syncUrlSearchParams({
+        run: null,
+        runProject: null,
+        runCursor: null,
+        runCursorProject: null,
+      });
+    }
+    previousProjectIdRef.current = projectId;
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!projectId || pendingUrlRun === null) return;
+    if (pendingUrlRun.projectId !== null && pendingUrlRun.projectId !== projectId) {
+      setPendingUrlRun(null);
+      return;
+    }
+    setTarget((prev) =>
+      prev?.projectId === projectId
+        ? prev
+        : { projectId, runId: pendingUrlRun.runId, navigationNonce: navigation?.nonce },
+    );
+    setPendingUrlRun(null);
+  }, [navigation?.nonce, pendingUrlRun, projectId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handlePopState = () => {
+      const nextRunId = readUrlSearchParam("run");
+      const nextRunProject = readUrlSearchParam("runProject");
+      if (!nextRunId) {
+        setTarget(null);
+        setPendingUrlRun(null);
+        return;
+      }
+      if (projectId && (nextRunProject === null || nextRunProject === projectId)) {
+        setTarget({ projectId, runId: nextRunId, navigationNonce: navigation?.nonce });
+        setPendingUrlRun(null);
+      } else {
+        setPendingUrlRun({ runId: nextRunId, projectId: nextRunProject });
+      }
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [navigation?.nonce, projectId]);
+
   const requestedTarget = useMemo<RunTarget | null>(
     () =>
       navigation?.kind === "run" &&
@@ -1341,14 +1504,21 @@ export function WorkflowRunPanel({
   );
   const urlTarget = useMemo<RunTarget | null>(
     () =>
-      targetValue === null && !requestedTarget && urlRunId && projectId
-        ? { projectId, runId: urlRunId, navigationNonce: navigation?.nonce }
+      targetValue === null &&
+      !requestedTarget &&
+      pendingUrlRun !== null &&
+      projectId &&
+      (pendingUrlRun.projectId === null || pendingUrlRun.projectId === projectId)
+        ? { projectId, runId: pendingUrlRun.runId, navigationNonce: navigation?.nonce }
         : null,
-    [navigation?.nonce, projectId, requestedTarget, targetValue, urlRunId],
+    [navigation?.nonce, pendingUrlRun, projectId, requestedTarget, targetValue],
   );
   const target =
     requestedTarget ?? (targetValue?.projectId === projectId ? targetValue : null) ?? urlTarget;
-  useUrlSearchParamSync({ run: target?.runId ?? null });
+  useUrlSearchParamSync({
+    run: target?.runId ?? null,
+    runProject: target ? target.projectId : null,
+  });
   const refreshRuns = useCallback(() => {
     setRunsAttempt((attempt) => attempt + 1);
   }, []);
@@ -1368,6 +1538,8 @@ export function WorkflowRunPanel({
   }, [target]);
 
   const readingRun = target !== null && read.state === "loading";
+  const initialRunLoading =
+    target !== null && read.state === "loading" && read.previousData?.runId !== target.runId;
   const hasProject = projectId !== "";
 
   const refreshDetail = useCallback(() => {
@@ -1409,7 +1581,13 @@ export function WorkflowRunPanel({
           options={projects.map((p) => ({ value: p.id, label: p.name, keywords: [p.id] }))}
           value={projectId}
           onValueChange={(id) => {
-            syncUrlSearchParams({ run: null, runCursor: null, runCursorProject: null });
+            syncUrlSearchParams({
+              run: null,
+              runProject: null,
+              runCursor: null,
+              runCursorProject: null,
+            });
+            setPendingUrlRun(null);
             setSelectedProjectId(id);
             setTarget(null);
           }}
@@ -1432,7 +1610,7 @@ export function WorkflowRunPanel({
               <summary>Ouvrir par identifiant</summary>
               <form className="workflow-run-form" onSubmit={submit}>
                 <label className="workflow-run-field" htmlFor={`${formId}-run`}>
-                  Identifiant du run
+                  Identifiant de l’exécution
                   <input
                     id={`${formId}-run`}
                     name="runId"
@@ -1445,7 +1623,7 @@ export function WorkflowRunPanel({
                   />
                 </label>
                 <Button className="control-button" type="submit" isPending={readingRun}>
-                  Consulter le run
+                  Consulter l’exécution
                 </Button>
               </form>
             </details>
@@ -1456,14 +1634,13 @@ export function WorkflowRunPanel({
       )}
       <div
         className="workflow-run-selection"
-        aria-live="polite"
         role="group"
         aria-label="Exécution sélectionnée"
         hidden={target === null}
         ref={selectionView}
         tabIndex={-1}
       >
-        {readingRun ? <p>Lecture du run…</p> : null}
+        {initialRunLoading ? <p role="status">Lecture de l’exécution…</p> : null}
         {target !== null ? (
           <RunDetail
             key={`${target.projectId}/${target.runId}`}
@@ -1478,11 +1655,16 @@ export function WorkflowRunPanel({
           />
         ) : null}
         {target !== null && read.state === "error" ? (
-          <p role="alert">
-            {read.code === "NotFoundOrHidden" || read.code === "ScopeDenied"
-              ? "Run introuvable ou inaccessible dans ce projet."
-              : "Impossible de lire ce run."}
-          </p>
+          <div className="space-error-box space-actions" role="alert">
+            <span>
+              {read.code === "NotFoundOrHidden" || read.code === "ScopeDenied"
+                ? "Exécution introuvable ou inaccessible dans ce projet."
+                : "Impossible de lire cette exécution."}
+            </span>
+            <Button className="control-button" onPress={refreshDetail}>
+              Relire l’exécution
+            </Button>
+          </div>
         ) : null}
       </div>
       {hasProject ? (
@@ -1537,7 +1719,9 @@ export function WorkflowRunViewer({
   }, [onMutation]);
   return (
     <>
-      {read.state === "loading" && !read.previousData ? <p role="status">Lecture du run…</p> : null}
+      {read.state === "loading" && !read.previousData ? (
+        <p role="status">Lecture de l’exécution…</p>
+      ) : null}
       <RunDetail
         headingId={heading}
         read={read}
@@ -1549,9 +1733,9 @@ export function WorkflowRunViewer({
       />
       {read.state === "error" ? (
         <div>
-          <p role="alert">{read.message ?? "Impossible de lire ce run."}</p>
+          <p role="alert">{read.message ?? "Impossible de lire cette exécution."}</p>
           <Button className="control-button" onPress={refresh}>
-            Relire le run
+            Relire l’exécution
           </Button>
         </div>
       ) : null}

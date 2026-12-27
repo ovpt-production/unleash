@@ -281,7 +281,8 @@ describe("REQ-UI-002/009 — exploration V2", () => {
           weight: 2,
           primary_root_path: "/repos/atlas",
           repositories,
-          settings_json: settings,
+          // AUI-2878 : `prepare_revise_project` exige un objet `settings_json` vide (le serveur préserve `workspace_slug`).
+          settings_json: {},
           sources: [
             ...sources,
             {

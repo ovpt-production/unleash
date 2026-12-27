@@ -94,7 +94,13 @@ export function useProfileCreation(transport: TransportAdapter, onSaved: () => v
         retryClass === "never" &&
         (code === "InvalidArgument" || code === "ScopeDenied" || code === "CapabilityDenied")
       ) {
-        setSubmission({ state: "editing", error: "Enregistrement refusé." });
+        const errorMessage =
+          code === "InvalidArgument"
+            ? "Paramètres refusés : vérifiez l’adresse, le modèle, les tarifs ou les options saisies."
+            : code === "ScopeDenied"
+              ? "Accès refusé pour cette portée : changez de portée ou demandez l’autorisation à un administrateur."
+              : "Action non autorisée pour votre rôle actuel : contactez un administrateur.";
+        setSubmission({ state: "editing", error: errorMessage });
       } else {
         await readVersion(request, null);
       }
@@ -104,7 +110,13 @@ export function useProfileCreation(transport: TransportAdapter, onSaved: () => v
     const matches =
       receipt.command_id === request.command_id && receipt.aggregate_id === request.aggregate_id;
     if (matches && (receipt.state === "blocked" || receipt.state === "rejected")) {
-      setSubmission({ state: "editing", error: "Enregistrement refusé." });
+      setSubmission({
+        state: "editing",
+        error:
+          receipt.state === "blocked"
+            ? "Enregistrement bloqué par la politique active (sécurité ou localité). Vérifiez les paramètres ou contactez un administrateur."
+            : "Enregistrement rejeté par le service : vérifiez la validité des champs saisis.",
+      });
       return;
     }
     const accepted =
@@ -175,9 +187,20 @@ export function ProfileCreationFeedback({
         </div>
       ) : null}
       {submission.state === "stale" ? (
-        <p ref={feedback} role="alert" tabIndex={-1}>
-          Le service local a redémarré. Vérifiez la portée et les profils avant de reprendre.
-        </p>
+        <div className="provider-create-actions">
+          <p ref={feedback} role="alert" tabIndex={-1}>
+            Le service local a redémarré. Vérifiez la portée et les profils existants avant de
+            reprendre la saisie.
+          </p>
+          <Button
+            className="control-button"
+            onPress={() => {
+              creation.setSubmission({ state: "editing" });
+            }}
+          >
+            Reprendre la saisie
+          </Button>
+        </div>
       ) : null}
       {submission.state === "unconfirmed" ? (
         <div className="provider-create-actions">

@@ -608,6 +608,45 @@ async fn t_d009_01_02_search_knowledge_coverage_limitations_and_individual_proof
     assert!(snap_prov.observed_at_ms.is_some());
     assert!(snap_prov.method.is_some());
 
+    // AUI-3061 : le curseur opaque `p_*` renvoyé par SearchKnowledge doit être accepté en page 2.
+    let page1: SearchKnowledgeResponse = serde_json::from_value(
+        scoped_a
+            .query(&query_env(
+                9,
+                Some(proj_a),
+                "SearchKnowledge",
+                json!({"freshness": "fresh", "page_size": 1}),
+            ))
+            .await
+            .unwrap()
+            .result,
+    )
+    .unwrap();
+    assert_eq!(page1.items.len(), 1);
+    let next_cursor = page1
+        .next_cursor
+        .clone()
+        .expect("AUI-3061: un curseur p_* doit être émis lorsque plusieurs entrées existent");
+    assert!(
+        next_cursor.starts_with("p_"),
+        "curseur inattendu: {next_cursor}"
+    );
+    let page2: SearchKnowledgeResponse = serde_json::from_value(
+        scoped_a
+            .query(&query_env(
+                10,
+                Some(proj_a),
+                "SearchKnowledge",
+                json!({"freshness": "fresh", "page_size": 1, "opaque_cursor": next_cursor}),
+            ))
+            .await
+            .unwrap()
+            .result,
+    )
+    .unwrap();
+    assert_eq!(page2.items.len(), 1);
+    assert_ne!(page2.items[0].entry_id, page1.items[0].entry_id);
+
     drop(scoped_a);
     drop(cli);
     handle.shutdown_graceful("fin d009").await.unwrap();

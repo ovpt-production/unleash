@@ -38,6 +38,7 @@ import { newUuid } from "../../ipc/uuid";
 import {
   asOptionalRecord,
   asRecord,
+  decodeRecordList,
   extractErrorDetails,
   readOptionalNumber,
   readOptionalString,
@@ -52,11 +53,66 @@ import {
   PROVIDER_WIZARD_PRESETS,
   findPresetByIdOrKind,
   inferModelCapabilities,
+  type ModelCapability,
   type ProviderFamily,
   type ProviderWizardPreset,
 } from "../ui/modelCatalog";
 
 type AuthChoice = "none" | "secret_ref";
+
+type PresetDraft = {
+  readonly profileName: string;
+  readonly endpoint: string;
+  readonly placement: ProviderPlacementClass;
+  readonly authChoice: AuthChoice;
+  readonly maxInflightInput: string;
+  readonly caCertFile: string;
+  readonly clientCertFile: string;
+  readonly clientKeyFile: string;
+  readonly extraHeadersText: string;
+  readonly selectedModel: string;
+  readonly inputPrice: string;
+  readonly outputPrice: string;
+  readonly validUntil: string;
+};
+
+function parseDeclaredCapabilitiesOnly(declared: readonly string[]): readonly ModelCapability[] {
+  const found = new Set<ModelCapability>();
+  for (const raw of declared) {
+    const c = raw.toLowerCase();
+    if (c.includes("tool") || c.includes("function")) found.add("tools");
+    if (c.includes("vision") || c.includes("image") || c.includes("multimodal"))
+      found.add("vision");
+    if (c.includes("reason") || c.includes("think")) found.add("reasoning");
+  }
+  return [...found];
+}
+
+async function isSecretReferenceLinked(
+  transport: TransportAdapter,
+  scope: string | null,
+  profileId: string,
+): Promise<boolean> {
+  try {
+    const { result } = await transport.executeQuery("GetSecretReferenceStatus", {
+      project_id: scope,
+      payload: { secret_ref_id: profileId },
+    });
+    return decodeRecordList(result, ["items", "references"]).some(
+      (row) =>
+        row.secret_ref_id === profileId &&
+        row.target_id === profileId &&
+        row.target_kind === "provider_profile" &&
+        row.namespace === "provider" &&
+        row.purpose === "api_key" &&
+        row.scope_kind === (scope ? "project" : "user") &&
+        row.scope_id === (scope ?? "default") &&
+        row.status === "active",
+    );
+  } catch {
+    return false;
+  }
+}
 
 type ProbeFeedback =
   | { readonly kind: "idle" }
@@ -135,7 +191,27 @@ function waitMs(ms: number): Promise<void> {
   });
 }
 
-export function ProviderSetupWizard({
+export function ProviderSetupWizard(props: {
+  readonly isOpen: boolean;
+  readonly onClose: () => void;
+  readonly transport: TransportAdapter;
+  readonly scope: string | null;
+  readonly onSaved: () => void;
+  readonly existingProfiles?: readonly ProviderProfileRow[];
+  readonly initialDraft?: ProviderWizardInitialDraft | null;
+}) {
+  const openCountRef = useRef(0);
+  const wasOpenRef = useRef(false);
+  if (props.isOpen && !wasOpenRef.current) {
+    openCountRef.current += 1;
+  }
+  wasOpenRef.current = props.isOpen;
+
+  if (!props.isOpen) return null;
+  return <ProviderSetupWizardSession key={openCountRef.current} {...props} />;
+}
+
+function ProviderSetupWizardSession({
   isOpen,
   onClose,
   transport,
@@ -160,10 +236,15 @@ export function ProviderSetupWizard({
   const aiGuardProvidersUrl = resolveAiGuardProvidersUrl(runtime.remoteSession);
   const hideLocalHostPresets =
     runtime.remoteSession?.remote_mode === true || isK8sManagedWorkspace(runtime.remoteSession);
+  const hasNativeSecretChannel = transport.completeNativeSecretImport !== undefined;
+  const isWebWithoutNativeChannel =
+    (runtime.runtimeMode === "web" || runtime.remoteSession?.remote_mode === true) &&
+    !hasNativeSecretChannel;
+  const hideCloudPresets = runtime.localOnlyEnforced || isWebWithoutNativeChannel;
   const defaultPreset =
     PROVIDER_WIZARD_PRESETS.find((item) => {
       if (item.enterpriseOnly && !runtime.hasAifmConfigured) return false;
-      if (runtime.localOnlyEnforced && item.family === "cloud") return false;
+      if (hideCloudPresets && item.family === "cloud") return false;
       if (hideLocalHostPresets && item.family === "local") return false;
       return true;
     }) ?? PROVIDER_WIZARD_PRESETS[0];
@@ -189,7 +270,11 @@ export function ProviderSetupWizard({
     initialDraft?.placementClass ?? initialPreset.defaultPlacement,
   );
   const [authChoice, setAuthChoice] = useState<AuthChoice>(
-    initialPreset.defaultPlacement === "external_cloud" ? "secret_ref" : initialPreset.defaultAuth,
+    initialPreset.defaultPlacement === "external_cloud"
+      ? "secret_ref"
+      : !hasNativeSecretChannel && initialPreset.defaultAuth === "secret_ref"
+        ? "none"
+        : initialPreset.defaultAuth,
   );
   const [maxInflightInput, setMaxInflightInput] = useState<string>(
     String(initialDraft?.maxInflight ?? initialPreset.defaultMaxInflight),
@@ -202,27 +287,63 @@ export function ProviderSetupWizard({
     initialDraft?.model ?? initialPreset.models[0]?.id ?? "",
   );
   const [inputPrice, setInputPrice] = useState<string>(
-    String(initialPreset.models[0]?.inputUsdPerMillion ?? 0.5),
+    initialPreset.models[0]?.inputUsdPerMillion !== undefined
+      ? String(initialPreset.models[0].inputUsdPerMillion)
+      : "",
   );
   const [outputPrice, setOutputPrice] = useState<string>(
-    String(initialPreset.models[0]?.outputUsdPerMillion ?? 2.0),
+    initialPreset.models[0]?.outputUsdPerMillion !== undefined
+      ? String(initialPreset.models[0].outputUsdPerMillion)
+      : "",
   );
   const [validUntil, setValidUntil] = useState<string>(defaultValidUntilDate);
+  const [pricingDisclosureOpen, setPricingDisclosureOpen] = useState(false);
+  const [unknownModelPricingNotice, setUnknownModelPricingNotice] = useState(false);
 
-  const [detectedModels, setDetectedModels] = useState<readonly InventoryModel[]>([]);
+  const [detectedResult, setDetectedResult] = useState<{
+    readonly serverSignature: string;
+    readonly models: readonly InventoryModel[];
+  }>({ serverSignature: "", models: [] });
   const [probeFeedback, setProbeFeedback] = useState<ProbeFeedback>({ kind: "idle" });
+  const [step2Error, setStep2Error] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [cleaningUp, setCleaningUp] = useState(false);
+  const [cleanupError, setCleanupError] = useState<{
+    readonly message: string;
+    readonly tempProfileId: string;
+  } | null>(null);
 
+  const endpointInputRef = useRef<HTMLInputElement>(null);
+  const maxInflightInputRef = useRef<HTMLInputElement>(null);
+  const draftsByPresetRef = useRef<Record<string, PresetDraft>>({});
   const profileIdRef = useRef<string>(newUuid());
   const presetRadioRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const probingLockRef = useRef(false);
+  const activeProbeTokenRef = useRef(0);
+  const mountedRef = useRef(true);
   const savingLockRef = useRef(false);
   const savedFinalRef = useRef(false);
+  const secretCapturedRef = useRef(false);
+  const stableObservedAtRef = useRef<number>(Date.now());
   const committedStateRef = useRef<{
     version: number;
     signature: string;
   }>({ version: 0, signature: "" });
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      activeProbeTokenRef.current += 1;
+    };
+  }, []);
+
+  const currentServerSignature = `${preset.providerKind}|${endpoint.trim()}|${placement}|${authChoice}`;
+  const detectedModels = useMemo(
+    () => (detectedResult.serverSignature === currentServerSignature ? detectedResult.models : []),
+    [currentServerSignature, detectedResult],
+  );
 
   useEffect(() => {
     if (!isOpen || isEnterpriseLocked) {
@@ -234,16 +355,25 @@ export function ProviderSetupWizard({
     };
   }, [isEnterpriseLocked, isOpen, step]);
 
+  const computeVisiblePresets = (filter: "all" | ProviderFamily) =>
+    PROVIDER_WIZARD_PRESETS.filter((item) => {
+      if (item.enterpriseOnly && !runtime.hasAifmConfigured) return false;
+      if (hideCloudPresets && item.family === "cloud") return false;
+      if (hideLocalHostPresets && item.family === "local") return false;
+      if (filter !== "all" && item.family !== filter) return false;
+      return true;
+    });
+
   const visiblePresets = useMemo(
     () =>
       PROVIDER_WIZARD_PRESETS.filter((item) => {
         if (item.enterpriseOnly && !runtime.hasAifmConfigured) return false;
-        if (runtime.localOnlyEnforced && item.family === "cloud") return false;
+        if (hideCloudPresets && item.family === "cloud") return false;
         if (hideLocalHostPresets && item.family === "local") return false;
         if (familyFilter !== "all" && item.family !== familyFilter) return false;
         return true;
       }),
-    [familyFilter, hideLocalHostPresets, runtime.hasAifmConfigured, runtime.localOnlyEnforced],
+    [familyFilter, hideCloudPresets, hideLocalHostPresets, runtime.hasAifmConfigured],
   );
 
   const sovereigntyTier =
@@ -264,12 +394,17 @@ export function ProviderSetupWizard({
     const options: ModelComboboxOption[] = [];
     for (const live of detectedModels) {
       if (openrouterFreeEnforced && !isFreeOpenRouterId(live.name)) continue;
+      const curatedMatch = preset.models.find(
+        (m) => m.id.toLowerCase() === live.name.toLowerCase(),
+      );
       options.push({
         id: live.name,
         label: live.name,
         providerLabel: preset.name,
         tier: sovereigntyTier,
-        capabilities: inferModelCapabilities(live.name),
+        ...(curatedMatch
+          ? { capabilities: curatedMatch.capabilities, capabilitiesSource: "declared" as const }
+          : {}),
         detectedLive: true,
         format: live.format,
         quantization: live.quantization,
@@ -284,21 +419,26 @@ export function ProviderSetupWizard({
           providerLabel: preset.name,
           tier: sovereigntyTier,
           capabilities: curated.capabilities,
+          capabilitiesSource: "declared",
         });
       }
     }
     for (const existing of existingProfiles) {
+      if (openrouterFreeEnforced && !isFreeOpenRouterId(existing.model)) continue;
       if (
         existing.provider === preset.providerKind &&
         existing.subjectStatus !== "revoked" &&
         !options.some((opt) => opt.id === existing.model)
       ) {
+        const declaredCaps = parseDeclaredCapabilitiesOnly(existing.declaredCapabilities);
         options.push({
           id: existing.model,
           label: existing.model,
           providerLabel: `${preset.name} · déjà utilisé`,
           tier: sovereigntyTier,
-          capabilities: inferModelCapabilities(existing.model, existing.declaredCapabilities),
+          ...(declaredCaps.length > 0
+            ? { capabilities: declaredCaps, capabilitiesSource: "declared" as const }
+            : {}),
         });
       }
     }
@@ -375,60 +515,136 @@ export function ProviderSetupWizard({
   }
 
   function choosePreset(next: ProviderWizardPreset) {
+    if (next.presetId === preset.presetId) return;
+    draftsByPresetRef.current[preset.presetId] = {
+      profileName,
+      endpoint,
+      placement,
+      authChoice,
+      maxInflightInput,
+      caCertFile,
+      clientCertFile,
+      clientKeyFile,
+      extraHeadersText,
+      selectedModel,
+      inputPrice,
+      outputPrice,
+      validUntil,
+    };
+    const restored = draftsByPresetRef.current[next.presetId];
+    activeProbeTokenRef.current += 1;
     setPreset(next);
-    setProfileName(next.name);
-    setEndpoint(next.defaultEndpoint);
-    setPlacement(next.defaultPlacement);
-    setAuthChoice(next.defaultAuth);
-    setMaxInflightInput(String(next.defaultMaxInflight));
-    const firstModel = next.models[0];
-    setSelectedModel(firstModel?.id ?? "");
-    if (firstModel?.inputUsdPerMillion !== undefined) {
-      setInputPrice(String(firstModel.inputUsdPerMillion));
+    if (restored) {
+      setProfileName(restored.profileName);
+      setEndpoint(restored.endpoint);
+      setPlacement(restored.placement);
+      setAuthChoice(restored.authChoice);
+      setMaxInflightInput(restored.maxInflightInput);
+      setCaCertFile(restored.caCertFile);
+      setClientCertFile(restored.clientCertFile);
+      setClientKeyFile(restored.clientKeyFile);
+      setExtraHeadersText(restored.extraHeadersText);
+      setSelectedModel(restored.selectedModel);
+      setInputPrice(restored.inputPrice);
+      setOutputPrice(restored.outputPrice);
+      setValidUntil(restored.validUntil);
+    } else {
+      setProfileName(next.name);
+      setEndpoint(next.defaultEndpoint);
+      setPlacement(next.defaultPlacement);
+      setAuthChoice(
+        !hasNativeSecretChannel && next.defaultAuth === "secret_ref" ? "none" : next.defaultAuth,
+      );
+      setMaxInflightInput(String(next.defaultMaxInflight));
+      setCaCertFile("");
+      setClientCertFile("");
+      setClientKeyFile("");
+      setExtraHeadersText("");
+      const firstModel = next.models[0];
+      setSelectedModel(firstModel?.id ?? "");
+      setInputPrice(
+        firstModel?.inputUsdPerMillion !== undefined ? String(firstModel.inputUsdPerMillion) : "",
+      );
+      setOutputPrice(
+        firstModel?.outputUsdPerMillion !== undefined ? String(firstModel.outputUsdPerMillion) : "",
+      );
+      setValidUntil(defaultValidUntilDate());
     }
-    if (firstModel?.outputUsdPerMillion !== undefined) {
-      setOutputPrice(String(firstModel.outputUsdPerMillion));
-    }
-    setDetectedModels([]);
+    setUnknownModelPricingNotice(false);
+    setPricingDisclosureOpen(false);
     setProbeFeedback({ kind: "idle" });
+    setStep2Error(null);
     setSaveError(null);
   }
 
-  function buildProfilePayload(modelId: string): {
-    payload?: Record<string, unknown>;
-    error?: string;
-  } {
+  function validateConnectionStep(): { error?: string; focusTarget?: "endpoint" | "maxInflight" } {
     const trimmedEndpoint = endpoint.trim();
-    const trimmedModel = modelId.trim();
     const isLocal = placement === "local_loopback";
     const isCloud = placement === "external_cloud";
-
     if (!isEndpointWithoutCredentials(trimmedEndpoint)) {
       return {
         error: "Renseignez une adresse HTTP ou HTTPS valide sans identifiants ni paramètres.",
+        focusTarget: "endpoint",
       };
     }
     if (!isLocal && !trimmedEndpoint.startsWith("https://")) {
       return {
         error: "Les serveurs distants et cloud exigent une adresse chiffrée en HTTPS.",
+        focusTarget: "endpoint",
       };
     }
     const maxInflight = Number(maxInflightInput);
     if (!Number.isSafeInteger(maxInflight) || maxInflight < 1 || maxInflight > 50) {
       return {
         error: "Le nombre d’exécutions simultanées doit être un entier entre 1 et 50.",
+        focusTarget: "maxInflight",
       };
     }
-    const ca = caCertFile.trim();
-    const cert = clientCertFile.trim();
-    const key = clientKeyFile.trim();
-    if (cert.length > 0 !== key.length > 0) {
+    if (!isLocal) {
+      if (!hideLocalHostPresets) {
+        const cert = clientCertFile.trim();
+        const key = clientKeyFile.trim();
+        if (cert.length > 0 !== key.length > 0) {
+          return {
+            error:
+              "L’authentification mutuelle TLS nécessite à la fois le certificat client et sa clé privée.",
+          };
+        }
+      }
+      const parsedHeaders = parseHeadersSafe(extraHeadersText);
+      if (parsedHeaders.error) {
+        return { error: parsedHeaders.error };
+      }
+    }
+    const requiresSecret = authChoice === "secret_ref" || isCloud;
+    if (requiresSecret && !hasNativeSecretChannel) {
       return {
         error:
-          "L’authentification mutuelle TLS nécessite à la fois le certificat client et sa clé privée.",
+          "En mode Web sécurisé, les clés API cloud ne sont pas saisies dans le navigateur ; choisissez un fournisseur auto-hébergé sans clé ou provisionnez dans AI-Guard.",
       };
     }
-    const parsedHeaders = parseHeadersSafe(extraHeadersText);
+    return {};
+  }
+
+  function buildProfilePayload(modelId: string): {
+    payload?: Record<string, unknown>;
+    businessSignature?: string;
+    error?: string;
+    pricingError?: boolean;
+  } {
+    const connCheck = validateConnectionStep();
+    if (connCheck.error) {
+      return { error: connCheck.error };
+    }
+    const trimmedEndpoint = endpoint.trim();
+    const trimmedModel = modelId.trim();
+    const isLocal = placement === "local_loopback";
+    const isCloud = placement === "external_cloud";
+    const maxInflight = Number(maxInflightInput);
+    const ca = !isLocal && !hideLocalHostPresets ? caCertFile.trim() : "";
+    const cert = !isLocal && !hideLocalHostPresets ? clientCertFile.trim() : "";
+    const key = !isLocal && !hideLocalHostPresets ? clientKeyFile.trim() : "";
+    const parsedHeaders = isLocal ? { headers: {} } : parseHeadersSafe(extraHeadersText);
     if (parsedHeaders.error) {
       return { error: parsedHeaders.error };
     }
@@ -444,32 +660,57 @@ export function ProviderSetupWizard({
       };
     }
 
-    const pricingPayload = !isCloud
-      ? { kind: "none_local" }
-      : (() => {
-          const inputMicros = usdToMicros(inputPrice) ?? 500_000;
-          const outputMicros = usdToMicros(outputPrice) ?? 2_000_000;
-          const noticedAt = Date.now();
-          const endOfDay = Date.parse(`${validUntil}T23:59:59.999Z`);
-          const safeValidUntil =
-            Number.isSafeInteger(endOfDay) && endOfDay > noticedAt
-              ? endOfDay
-              : noticedAt + 365 * 86_400_000;
-          return {
-            kind: "user_declared",
-            stale_policy: "warn",
-            entry: {
-              currency: "USD",
-              input_micros_per_million: inputMicros,
-              output_micros_per_million: outputMicros,
-              cached_input_micros_per_million: null,
-              cache_write_micros_per_million: null,
-              observed_at_ms: noticedAt,
-              valid_until_ms: safeValidUntil,
-              source_url: null,
-            },
-          };
-        })();
+    let pricingPayload: Record<string, unknown>;
+    let stablePricingKey: Record<string, unknown>;
+    if (!isCloud) {
+      pricingPayload = { kind: "none_local" };
+      stablePricingKey = pricingPayload;
+    } else {
+      const inputMicros = usdToMicros(inputPrice);
+      if (inputMicros === null) {
+        return {
+          error:
+            "Tarif d’entrée invalide : saisissez un montant USD positif ou nul (ex. 0 ou 1,50, jusqu’à 6 décimales).",
+          pricingError: true,
+        };
+      }
+      const outputMicros = usdToMicros(outputPrice);
+      if (outputMicros === null) {
+        return {
+          error:
+            "Tarif de sortie invalide : saisissez un montant USD positif ou nul (ex. 0 ou 5,00, jusqu’à 6 décimales).",
+          pricingError: true,
+        };
+      }
+      const nowMs = Date.now();
+      const endOfDay = Date.parse(`${validUntil}T23:59:59.999Z`);
+      if (!validUntil.trim() || !Number.isSafeInteger(endOfDay) || endOfDay <= nowMs) {
+        return {
+          error: "Date de validité des tarifs invalide : choisissez une date future.",
+          pricingError: true,
+        };
+      }
+      pricingPayload = {
+        kind: "user_declared",
+        stale_policy: "warn",
+        entry: {
+          currency: "USD",
+          input_micros_per_million: inputMicros,
+          output_micros_per_million: outputMicros,
+          cached_input_micros_per_million: null,
+          cache_write_micros_per_million: null,
+          observed_at_ms: stableObservedAtRef.current,
+          valid_until_ms: endOfDay,
+          source_url: null,
+        },
+      };
+      stablePricingKey = {
+        kind: "user_declared",
+        input_micros_per_million: inputMicros,
+        output_micros_per_million: outputMicros,
+        valid_until_ms: endOfDay,
+      };
+    }
 
     const payload: Record<string, unknown> = {
       provider_kind: preset.providerKind,
@@ -506,12 +747,14 @@ export function ProviderSetupWizard({
       payload.extra_headers = mergedHeaders;
     }
 
-    return { payload };
+    const businessSignature = JSON.stringify({ ...payload, pricing: stablePricingKey });
+    return { payload, businessSignature };
   }
 
   async function ensureSecretCapturedIfNeeded(): Promise<string | null> {
     const requiresSecret = authChoice === "secret_ref" || placement === "external_cloud";
     if (!requiresSecret) return null;
+    if (secretCapturedRef.current) return null;
     if (!transport.completeNativeSecretImport) {
       return "Les clés API cloud ne sont pas saisies dans le navigateur ; elles doivent être provisionnées côté hôte ou dans AI-Guard.";
     }
@@ -543,30 +786,48 @@ export function ProviderSetupWizard({
     if (outcome.state !== "completed") {
       return "Import de clé annulé ou non confirmé.";
     }
-    await transport.submitCommand("SetSecretReference", {
-      project_id: scope,
-      aggregate_id: profileId,
-      command_id: newUuid(),
-      expected_revision: 0,
-      payload: {
-        secret_ref_id: profileId,
-        opaque_secret_ref: outcome.secret_ref_id,
-        target_kind: "provider_profile",
-        target_id: profileId,
-        reason: "Clé fournisseur associée depuis l’assistant",
-      },
-    });
-    return null;
+    try {
+      const bindReceipt = await transport.submitCommand("SetSecretReference", {
+        project_id: scope,
+        aggregate_id: profileId,
+        command_id: newUuid(),
+        expected_revision: 0,
+        payload: {
+          secret_ref_id: profileId,
+          opaque_secret_ref: outcome.secret_ref_id,
+          target_kind: "provider_profile",
+          target_id: profileId,
+          reason: "Clé fournisseur associée depuis l’assistant",
+        },
+      });
+      if (bindReceipt.state === "blocked" || bindReceipt.state === "rejected") {
+        return "L’association de la clé API dans le coffre a été refusée par la politique active.";
+      }
+      if (bindReceipt.state === "completed") {
+        secretCapturedRef.current = true;
+        return null;
+      }
+    } catch {
+      // Vérifie la liaison effective avant de conclure.
+    }
+    if (await isSecretReferenceLinked(transport, scope, profileId)) {
+      secretCapturedRef.current = true;
+      return null;
+    }
+    return "L’association de la clé API au profil reste à confirmer avant d’enregistrer.";
   }
 
   async function persistProfileRevision(
     modelId: string,
-  ): Promise<{ version: number } | { error: string }> {
+  ): Promise<{ version: number } | { error: string; pricingError?: boolean }> {
     const built = buildProfilePayload(modelId);
-    if (built.error || !built.payload) {
-      return { error: built.error ?? "Configuration incomplète." };
+    if (built.error || !built.payload || !built.businessSignature) {
+      return {
+        error: built.error ?? "Configuration incomplète.",
+        ...(built.pricingError ? { pricingError: true } : {}),
+      };
     }
-    const signature = JSON.stringify(built.payload);
+    const signature = built.businessSignature;
     if (
       committedStateRef.current.version > 0 &&
       committedStateRef.current.signature === signature
@@ -597,14 +858,44 @@ export function ProviderSetupWizard({
     return { version: nextVersion };
   }
 
+  function applyModelSelection(nextModel: string) {
+    setSelectedModel(nextModel);
+    const presetMatch = preset.models.find((m) => m.id === nextModel);
+    if (
+      presetMatch &&
+      presetMatch.inputUsdPerMillion !== undefined &&
+      presetMatch.outputUsdPerMillion !== undefined
+    ) {
+      setInputPrice(String(presetMatch.inputUsdPerMillion));
+      setOutputPrice(String(presetMatch.outputUsdPerMillion));
+      setUnknownModelPricingNotice(false);
+    } else if (placement === "external_cloud") {
+      setInputPrice("");
+      setOutputPrice("");
+      setUnknownModelPricingNotice(true);
+      setPricingDisclosureOpen(true);
+    }
+  }
+
   async function handleTestAndDetect() {
-    if (probingLockRef.current || probeFeedback.kind === "probing") return;
+    if (
+      probingLockRef.current ||
+      probeFeedback.kind === "probing" ||
+      !preset.supportsInventoryProbe
+    )
+      return;
     probingLockRef.current = true;
+    const probeToken = activeProbeTokenRef.current + 1;
+    activeProbeTokenRef.current = probeToken;
+    const probeServerSignature = currentServerSignature;
+    const isCurrentProbe = () => mountedRef.current && activeProbeTokenRef.current === probeToken;
+    setStep2Error(null);
     setSaveError(null);
     setProbeFeedback({ kind: "probing", stage: "Préparation de la sonde fournisseur…" });
     try {
       const seedModel = selectedModel.trim() || preset.models[0]?.id || "default";
       const persisted = await persistProfileRevision(seedModel);
+      if (!isCurrentProbe()) return;
       if ("error" in persisted) {
         setProbeFeedback({ kind: "error", message: persisted.error });
         return;
@@ -619,6 +910,7 @@ export function ProviderSetupWizard({
           payload: { profile_id: profileIdRef.current, profile_version: persisted.version },
         }),
       ]);
+      if (!isCurrentProbe()) return;
 
       const detail = profileDetail(profileRes.result);
       const statusRec = asRecord(statusRes.result);
@@ -686,6 +978,7 @@ export function ProviderSetupWizard({
             },
           },
         });
+        if (!isCurrentProbe()) return;
         if (grantReceipt.state === "blocked" || grantReceipt.state === "rejected") {
           setProbeFeedback({
             kind: "error",
@@ -718,6 +1011,7 @@ export function ProviderSetupWizard({
           mandate_ref: mandateRef,
         },
       });
+      if (!isCurrentProbe()) return;
       if (probeReceipt.state === "blocked" || probeReceipt.state === "rejected") {
         setProbeFeedback({
           kind: "error",
@@ -726,36 +1020,47 @@ export function ProviderSetupWizard({
         return;
       }
 
-      // Attente active bornée de l’observation réelle côté service
+      // Attente active bornée de l’observation réelle côté service, strictement liée à probeId.
       for (let i = 0; i < 18; i += 1) {
         await waitMs(220);
+        if (!isCurrentProbe()) return;
         const pollRes = await transport.executeQuery("GetProviderProfile", {
           project_id: scope,
           payload: { profile_id: detail.id, profile_version: detail.version },
         });
+        if (!isCurrentProbe()) return;
         const polled = profileDetail(pollRes.result);
+        const latest = polled.latestProbeOutcome;
+        if (!latest || latest.probeId !== probeId) {
+          continue;
+        }
         const liveModels = currentProviderInventory(polled);
         if (liveModels !== null) {
-          setDetectedModels(liveModels);
-          const first = liveModels[0];
+          const allowedLive = openrouterFreeEnforced
+            ? liveModels.filter((m) => isFreeOpenRouterId(m.name))
+            : liveModels;
+          setDetectedResult({ serverSignature: probeServerSignature, models: allowedLive });
+          const first = allowedLive[0];
           if (first) {
-            setSelectedModel(first.name);
+            applyModelSelection(first.name);
           }
+          const filteredOutCount = liveModels.length - allowedLive.length;
           setProbeFeedback({
             kind: "success",
-            count: liveModels.length,
+            count: allowedLive.length,
             message:
-              liveModels.length > 0
-                ? `Connexion réussie · ${String(liveModels.length)} ${liveModels.length > 1 ? "modèles détectés en direct" : "modèle détecté en direct"}.`
-                : "Connexion établie, mais aucun modèle n’est actuellement exposé par ce serveur.",
+              allowedLive.length > 0
+                ? `Connexion réussie · ${String(allowedLive.length)} ${allowedLive.length > 1 ? "modèles détectés en direct" : "modèle détecté en direct"}${filteredOutCount > 0 ? ` (${String(filteredOutCount)} exclus par la politique gratuite)` : ""}.`
+                : filteredOutCount > 0
+                  ? "Connexion établie, mais aucun modèle détecté n’est autorisé par la politique gratuite active."
+                  : "Connexion établie, mais aucun modèle n’est actuellement exposé par ce serveur.",
           });
-          if (liveModels.length > 0) {
+          if (allowedLive.length > 0) {
             setStep(3);
           }
           return;
         }
-        const latest = polled.latestProbeOutcome;
-        if (latest && latest.probeId === probeId && latest.outcome !== "pending") {
+        if (latest.outcome !== "pending") {
           const reason =
             probeReasonLabel(latest.reason) ??
             "Le serveur n’a pas renvoyé la liste des modèles. Vérifiez l’adresse et que le serveur est démarré.";
@@ -764,13 +1069,17 @@ export function ProviderSetupWizard({
         }
       }
 
-      setProbeFeedback({
-        kind: "error",
-        message:
-          "Le serveur met trop de temps à répondre. Vous pouvez tout de même choisir un modèle suggéré.",
-      });
+      if (isCurrentProbe()) {
+        setProbeFeedback({
+          kind: "error",
+          message:
+            "Le serveur met trop de temps à répondre. Vous pouvez tout de même choisir un modèle suggéré.",
+        });
+      }
     } catch (error) {
-      setProbeFeedback({ kind: "error", message: extractErrorDetails(error).message });
+      if (isCurrentProbe()) {
+        setProbeFeedback({ kind: "error", message: extractErrorDetails(error).message });
+      }
     } finally {
       probingLockRef.current = false;
     }
@@ -785,6 +1094,9 @@ export function ProviderSetupWizard({
       const persisted = await persistProfileRevision(selectedModel);
       if ("error" in persisted) {
         setSaveError(persisted.error);
+        if (persisted.pricingError) {
+          setPricingDisclosureOpen(true);
+        }
         return;
       }
       savedFinalRef.current = true;
@@ -798,15 +1110,16 @@ export function ProviderSetupWizard({
     }
   }
 
-  function handleDismiss() {
-    // AUD-P5-UNLEASH-017 : si un profil provisoire a été créé pendant « Tester & détecter »
-    // mais que l'utilisateur annule avant « Enregistrer », révoquer le profil temporaire
-    // pour éviter tout profil fantôme orphelin en SQLite.
+  async function handleDismiss() {
+    if (cleaningUp) return;
+    activeProbeTokenRef.current += 1;
+    // AUD-P5-UNLEASH-017 / AUI-1131 : nettoyer le profil temporaire avec retour vérifiable.
     if (committedStateRef.current.version > 0 && !savedFinalRef.current) {
       const tempId = profileIdRef.current;
-      committedStateRef.current = { version: 0, signature: "" };
-      void transport
-        .submitCommand("RevokeSubject", {
+      setCleaningUp(true);
+      setCleanupError(null);
+      try {
+        const receipt = await transport.submitCommand("RevokeSubject", {
           project_id: scope,
           aggregate_id: tempId,
           command_id: newUuid(),
@@ -818,8 +1131,31 @@ export function ProviderSetupWizard({
             scope_id: scope ?? "global",
             reason: "Nettoyage automatique après annulation de l’assistant fournisseur",
           },
-        })
-        .catch(() => {});
+        });
+        if (!mountedRef.current) return;
+        if (receipt.state === "blocked" || receipt.state === "rejected") {
+          setCleanupError({
+            message:
+              "Le nettoyage automatique du profil temporaire a été refusé. Réessayez ou retirez-le depuis la liste des profils.",
+            tempProfileId: tempId,
+          });
+          return;
+        }
+        committedStateRef.current = { version: 0, signature: "" };
+        onClose();
+      } catch {
+        if (!mountedRef.current) return;
+        setCleanupError({
+          message:
+            "Le nettoyage du profil temporaire n’a pas pu être confirmé. Réessayez ou vérifiez la liste des profils.",
+          tempProfileId: tempId,
+        });
+      } finally {
+        if (mountedRef.current) {
+          setCleaningUp(false);
+        }
+      }
+      return;
     }
     onClose();
   }
@@ -828,9 +1164,9 @@ export function ProviderSetupWizard({
     <ModalOverlay
       className="ui-modal-backdrop"
       isOpen={isOpen}
-      isDismissable
+      isDismissable={!cleaningUp}
       onOpenChange={(open) => {
-        if (!open) handleDismiss();
+        if (!open) void handleDismiss();
       }}
     >
       <Modal className="ui-modal-shell ui-modal-lg">
@@ -852,7 +1188,10 @@ export function ProviderSetupWizard({
             <Button
               className="shell-icon-button ui-modal-close"
               aria-label="Fermer l’assistant fournisseur"
-              onPress={handleDismiss}
+              isDisabled={cleaningUp}
+              onPress={() => {
+                void handleDismiss();
+              }}
             >
               <X size={16} strokeWidth={1.85} aria-hidden="true" />
             </Button>
@@ -871,8 +1210,61 @@ export function ProviderSetupWizard({
           </nav>
 
           <div className="ui-modal-body space-stack">
+            {cleaningUp ? (
+              <p role="status" className="space-muted">
+                Nettoyage du profil temporaire en cours…
+              </p>
+            ) : null}
+            {cleanupError ? (
+              <div
+                className="space-error-box space-stack"
+                role="alert"
+                data-testid="provider-wizard-cleanup-error"
+              >
+                <span>{cleanupError.message}</span>
+                <small className="mono">Profil temporaire : {cleanupError.tempProfileId}</small>
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      void handleDismiss();
+                    }}
+                  >
+                    Réessayer le nettoyage
+                  </Button>
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setCleanupError(null);
+                      onClose();
+                    }}
+                  >
+                    Fermer sans confirmer le nettoyage
+                  </Button>
+                </div>
+              </div>
+            ) : null}
             {step === 1 ? (
               <div className="space-stack" data-testid="provider-wizard-step-1">
+                {isWebWithoutNativeChannel ? (
+                  <div className="ui-wizard-info-box" role="note">
+                    <Lock size={15} strokeWidth={2} aria-hidden="true" />
+                    <span>
+                      Mode Web sans canal de clé natif : les fournisseurs cloud nécessitant une clé
+                      API sont masqués ici et doivent être provisionnés côté hôte ou dans AI-Guard.
+                    </span>
+                    {aiGuardProvidersUrl ? (
+                      <a
+                        href={aiGuardProvidersUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="control-button"
+                      >
+                        Ouvrir AI-Guard
+                      </a>
+                    ) : null}
+                  </div>
+                ) : null}
                 <div
                   className="ui-wizard-family-tabs"
                   role="group"
@@ -885,7 +1277,7 @@ export function ProviderSetupWizard({
                         ? []
                         : ([["local", "Local (sur ce poste)"]] as const)),
                       ["self_hosted", "Auto-hébergé privé"],
-                      ...(runtime.localOnlyEnforced ? [] : ([["cloud", "Cloud chiffré"]] as const)),
+                      ...(hideCloudPresets ? [] : ([["cloud", "Cloud chiffré"]] as const)),
                     ] as const
                   ).map(([id, label]) => (
                     <button
@@ -897,12 +1289,24 @@ export function ProviderSetupWizard({
                       aria-pressed={familyFilter === id}
                       onClick={() => {
                         setFamilyFilter(id);
+                        const nextVisible = computeVisiblePresets(id);
+                        if (
+                          !nextVisible.some(
+                            (candidate) => candidate.presetId === preset.presetId,
+                          ) &&
+                          nextVisible[0]
+                        ) {
+                          choosePreset(nextVisible[0]);
+                        }
                       }}
                     >
                       {label}
                     </button>
                   ))}
                 </div>
+                <p className="space-muted" data-testid="provider-wizard-selected-summary">
+                  Fournisseur sélectionné : <strong>{preset.name}</strong>
+                </p>
 
                 <div
                   className="ui-wizard-preset-grid"
@@ -1016,6 +1420,7 @@ export function ProviderSetupWizard({
                       {placement === "local_loopback" ? "(poste local)" : "(HTTPS)"}
                     </span>
                     <input
+                      ref={endpointInputRef}
                       type="url"
                       className="control-input mono"
                       data-testid="provider-wizard-endpoint"
@@ -1026,7 +1431,9 @@ export function ProviderSetupWizard({
                       value={endpoint}
                       onChange={(event) => {
                         setEndpoint(event.currentTarget.value);
+                        setDetectedResult({ serverSignature: "", models: [] });
                         setProbeFeedback({ kind: "idle" });
+                        setStep2Error(null);
                       }}
                     />
                   </label>
@@ -1043,6 +1450,8 @@ export function ProviderSetupWizard({
                         next === "external_cloud"
                       ) {
                         setPlacement(next);
+                        setDetectedResult({ serverSignature: "", models: [] });
+                        setStep2Error(null);
                         if (next === "external_cloud") setAuthChoice("secret_ref");
                         if (next === "local_loopback") setAuthChoice("none");
                       }
@@ -1064,7 +1473,7 @@ export function ProviderSetupWizard({
                         badgeTone: "self_hosted",
                         disabled: preset.family === "local" || !preset.supportsSelfHosted,
                       },
-                      ...(runtime.localOnlyEnforced
+                      ...(hideCloudPresets
                         ? []
                         : [
                             {
@@ -1084,6 +1493,7 @@ export function ProviderSetupWizard({
                     onChange={(next) => {
                       if (next === "none" || next === "secret_ref") {
                         setAuthChoice(next);
+                        setStep2Error(null);
                       }
                     }}
                     options={[
@@ -1096,12 +1506,24 @@ export function ProviderSetupWizard({
                       {
                         value: "secret_ref",
                         label: "Clé API (coffre sécurisé)",
-                        description: "Jamais stockée dans le navigateur",
-                        disabled: placement === "local_loopback",
+                        description: hasNativeSecretChannel
+                          ? "Jamais stockée dans le navigateur"
+                          : "Indisponible en mode Web sans canal natif",
+                        disabled: placement === "local_loopback" || !hasNativeSecretChannel,
                       },
                     ]}
                   />
                 </div>
+
+                {step2Error ? (
+                  <div
+                    className="space-error-box"
+                    role="alert"
+                    data-testid="provider-wizard-step2-error"
+                  >
+                    <span>{step2Error}</span>
+                  </div>
+                ) : null}
 
                 {authChoice === "secret_ref" && !transport.completeNativeSecretImport ? (
                   <div className="ui-wizard-info-box" role="note">
@@ -1129,31 +1551,34 @@ export function ProviderSetupWizard({
                     <div>
                       <strong>Tester et détecter les modèles avant d’enregistrer</strong>
                       <p className="space-subtitle">
-                        Crée un brouillon de sonde temporaire (nettoyé automatiquement si vous
-                        annulez) pour interroger la liste des modèles exposés par ce serveur.
+                        {preset.supportsInventoryProbe
+                          ? "Crée un brouillon de sonde temporaire (nettoyé avec confirmation si vous annulez) pour interroger la liste des modèles exposés par ce serveur."
+                          : "Ce fournisseur ne publie pas d’inventaire automatique de modèles : poursuivez vers l’étape 3 pour sélectionner un modèle recommandé ou personnalisé."}
                       </p>
                     </div>
-                    <Button
-                      className="control-button control-button-primary"
-                      data-testid="provider-wizard-test-detect"
-                      isPending={probeFeedback.kind === "probing"}
-                      isDisabled={
-                        probeFeedback.kind === "probing" ||
-                        !endpoint.trim() ||
-                        ((authChoice === "secret_ref" || placement === "external_cloud") &&
-                          !transport.completeNativeSecretImport)
-                      }
-                      onPress={() => {
-                        void handleTestAndDetect();
-                      }}
-                    >
-                      <Radar size={15} strokeWidth={1.85} aria-hidden="true" />
-                      <span>
-                        {probeFeedback.kind === "probing"
-                          ? "Détection en cours…"
-                          : "Tester la connexion & détecter les modèles"}
-                      </span>
-                    </Button>
+                    {preset.supportsInventoryProbe ? (
+                      <Button
+                        className="control-button control-button-primary"
+                        data-testid="provider-wizard-test-detect"
+                        isPending={probeFeedback.kind === "probing"}
+                        isDisabled={
+                          probeFeedback.kind === "probing" ||
+                          !endpoint.trim() ||
+                          ((authChoice === "secret_ref" || placement === "external_cloud") &&
+                            !transport.completeNativeSecretImport)
+                        }
+                        onPress={() => {
+                          void handleTestAndDetect();
+                        }}
+                      >
+                        <Radar size={15} strokeWidth={1.85} aria-hidden="true" />
+                        <span>
+                          {probeFeedback.kind === "probing"
+                            ? "Détection en cours…"
+                            : "Tester la connexion & détecter les modèles"}
+                        </span>
+                      </Button>
+                    ) : null}
                   </div>
 
                   {probeFeedback.kind === "probing" ? (
@@ -1194,6 +1619,7 @@ export function ProviderSetupWizard({
                     <label className="space-field">
                       <span>Exécutions simultanées (1 à 50)</span>
                       <input
+                        ref={maxInflightInputRef}
                         type="number"
                         min={1}
                         max={50}
@@ -1202,6 +1628,7 @@ export function ProviderSetupWizard({
                         value={maxInflightInput}
                         onChange={(event) => {
                           setMaxInflightInput(event.currentTarget.value);
+                          setStep2Error(null);
                         }}
                       />
                     </label>
@@ -1277,16 +1704,7 @@ export function ProviderSetupWizard({
                 <ModelCombobox
                   label={`Modèle ${preset.name}`}
                   value={selectedModel}
-                  onChange={(nextModel) => {
-                    setSelectedModel(nextModel);
-                    const presetMatch = preset.models.find((m) => m.id === nextModel);
-                    if (presetMatch?.inputUsdPerMillion !== undefined) {
-                      setInputPrice(String(presetMatch.inputUsdPerMillion));
-                    }
-                    if (presetMatch?.outputUsdPerMillion !== undefined) {
-                      setOutputPrice(String(presetMatch.outputUsdPerMillion));
-                    }
-                  }}
+                  onChange={applyModelSelection}
                   options={comboboxOptions}
                   description={
                     detectedModels.length > 0
@@ -1297,44 +1715,66 @@ export function ProviderSetupWizard({
                 />
 
                 {placement === "external_cloud" ? (
-                  <details className="local-disclosure">
-                    <summary>Tarifs indicatifs (pré-remplis, modifiables)</summary>
-                    <div className="space-form-grid space-mt-2">
-                      <label className="space-field">
-                        <span>Tarif d’entrée (USD / 1M jetons)</span>
-                        <input
-                          className="control-input"
-                          inputMode="decimal"
-                          value={inputPrice}
-                          onChange={(event) => {
-                            setInputPrice(event.currentTarget.value);
-                          }}
-                        />
-                      </label>
-                      <label className="space-field">
-                        <span>Tarif de sortie (USD / 1M jetons)</span>
-                        <input
-                          className="control-input"
-                          inputMode="decimal"
-                          value={outputPrice}
-                          onChange={(event) => {
-                            setOutputPrice(event.currentTarget.value);
-                          }}
-                        />
-                      </label>
-                      <label className="space-field">
-                        <span>Valables jusqu’au</span>
-                        <input
-                          type="date"
-                          className="control-input"
-                          value={validUntil}
-                          onChange={(event) => {
-                            setValidUntil(event.currentTarget.value);
-                          }}
-                        />
-                      </label>
-                    </div>
-                  </details>
+                  <>
+                    <p className="space-muted" data-testid="provider-wizard-pricing-summary">
+                      Tarifs déclarés : entrée{" "}
+                      <strong>{inputPrice.trim() || "non renseigné"}</strong> USD / 1M · sortie{" "}
+                      <strong>{outputPrice.trim() || "non renseigné"}</strong> USD / 1M · valables
+                      jusqu’au <strong>{validUntil || "non renseigné"}</strong>.
+                    </p>
+                    {unknownModelPricingNotice ? (
+                      <p className="space-muted" role="status">
+                        Tarifs inconnus pour ce modèle personnalisé : saisissez-les ci-dessous (0
+                        autorisé pour un modèle gratuit) avant d’enregistrer.
+                      </p>
+                    ) : null}
+                    <details
+                      className="local-disclosure"
+                      open={pricingDisclosureOpen}
+                      onToggle={(event) => {
+                        setPricingDisclosureOpen(event.currentTarget.open);
+                      }}
+                    >
+                      <summary>Tarifs déclarés (obligatoires pour un profil cloud)</summary>
+                      <div className="space-form-grid space-mt-2">
+                        <label className="space-field">
+                          <span>Tarif d’entrée (USD / 1M jetons)</span>
+                          <input
+                            className="control-input"
+                            inputMode="decimal"
+                            placeholder="Ex. 0 ou 1,50"
+                            value={inputPrice}
+                            onChange={(event) => {
+                              setInputPrice(event.currentTarget.value);
+                            }}
+                          />
+                        </label>
+                        <label className="space-field">
+                          <span>Tarif de sortie (USD / 1M jetons)</span>
+                          <input
+                            className="control-input"
+                            inputMode="decimal"
+                            placeholder="Ex. 0 ou 5,00"
+                            value={outputPrice}
+                            onChange={(event) => {
+                              setOutputPrice(event.currentTarget.value);
+                            }}
+                          />
+                        </label>
+                        <label className="space-field">
+                          <span>Valables jusqu’au</span>
+                          <input
+                            type="date"
+                            className="control-input"
+                            value={validUntil}
+                            onChange={(event) => {
+                              setValidUntil(event.currentTarget.value);
+                            }}
+                          />
+                        </label>
+                      </div>
+                    </details>
+                  </>
                 ) : null}
 
                 {saveError ? (
@@ -1359,7 +1799,9 @@ export function ProviderSetupWizard({
               <Button
                 className="control-button"
                 data-testid="provider-wizard-back"
+                isDisabled={cleaningUp}
                 onPress={() => {
+                  activeProbeTokenRef.current += 1;
                   setStep((prev) => (prev === 3 ? 2 : 1));
                 }}
               >
@@ -1367,7 +1809,13 @@ export function ProviderSetupWizard({
                 <span>Retour</span>
               </Button>
             ) : (
-              <Button className="control-button" onPress={handleDismiss}>
+              <Button
+                className="control-button"
+                isDisabled={cleaningUp}
+                onPress={() => {
+                  void handleDismiss();
+                }}
+              >
                 Annuler
               </Button>
             )}
@@ -1376,9 +1824,32 @@ export function ProviderSetupWizard({
               <Button
                 className="control-button control-button-primary"
                 data-testid="provider-wizard-next"
-                isDisabled={probeFeedback.kind === "probing"}
+                isDisabled={
+                  probeFeedback.kind === "probing" ||
+                  cleaningUp ||
+                  (step === 1 &&
+                    !visiblePresets.some((candidate) => candidate.presetId === preset.presetId)) ||
+                  (step === 2 &&
+                    (authChoice === "secret_ref" || placement === "external_cloud") &&
+                    !hasNativeSecretChannel)
+                }
                 onPress={() => {
-                  setStep((prev) => (prev === 1 ? 2 : 3));
+                  if (step === 1) {
+                    setStep(2);
+                    return;
+                  }
+                  const check = validateConnectionStep();
+                  if (check.error) {
+                    setStep2Error(check.error);
+                    if (check.focusTarget === "endpoint") {
+                      endpointInputRef.current?.focus();
+                    } else if (check.focusTarget === "maxInflight") {
+                      maxInflightInputRef.current?.focus();
+                    }
+                    return;
+                  }
+                  setStep2Error(null);
+                  setStep(3);
                 }}
               >
                 <span>Continuer</span>
@@ -1389,7 +1860,7 @@ export function ProviderSetupWizard({
                 className="control-button control-button-primary"
                 data-testid="provider-wizard-save"
                 isPending={saving}
-                isDisabled={saving || !selectedModel.trim()}
+                isDisabled={saving || cleaningUp || !selectedModel.trim()}
                 onPress={() => {
                   void handleSaveFinal();
                 }}

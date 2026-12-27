@@ -236,7 +236,8 @@ describe("T-F012-013 / T-F012-018 — test de connexion depuis Settings", () => 
     );
 
     expect(await screen.findByText("Connexion enregistrée.")).toBeVisible();
-    expect(screen.getAllByText("Qualification requise")).toHaveLength(2);
+    // AUI-0718 : badge liste + badge sélection + ligne « Qualification déclarée » dans TechnicalDetails
+    expect(screen.getAllByText("Qualification requise")).toHaveLength(3);
     expect(
       invoke.mock.calls.filter(([operation]) => operation === "op_test_provider_profile"),
     ).toEqual([
@@ -554,7 +555,8 @@ describe("T-F012-018 — vérification explicite de la configuration", () => {
     expect(check).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(await screen.findByText("Configuration validée")).toBeVisible();
-    expect(screen.getAllByText("Qualification requise")).toHaveLength(2);
+    // AUI-0718 : badge liste + badge sélection + ligne « Qualification déclarée » dans TechnicalDetails
+    expect(screen.getAllByText("Qualification requise")).toHaveLength(3);
     expect(check).toHaveFocus();
 
     const requests = invoke.mock.calls.filter(
@@ -593,11 +595,15 @@ describe("T-F012-018 — vérification explicite de la configuration", () => {
         profile_version: initialProfile.profile_version,
       },
     };
-    expect(withoutBackgroundStatusPolls(invoke.mock.calls).slice(-3)).toEqual([
-      ["op_get_provider_profile", { input: detail }],
+    // AUI-0720 : GetProviderProfile est partagé entre ProfileRow et SelectedProfile avant la sonde
+    const nonPollCalls = withoutBackgroundStatusPolls(invoke.mock.calls);
+    expect(nonPollCalls.slice(-2)).toEqual([
       ["op_test_provider_profile", { input: issued }],
       ["op_get_provider_profile", { input: detail }],
     ]);
+    expect(
+      nonPollCalls.filter(([command]) => command === "op_get_provider_profile").at(-2),
+    ).toEqual(["op_get_provider_profile", { input: detail }]);
   });
 
   it("conserve les identifiants du contrôle pour une reprise autorisée", async () => {
@@ -678,11 +684,10 @@ describe("T-F012-018 — vérification explicite de la configuration", () => {
     await user.click(screen.getByRole("button", { name: "Vérifier la configuration" }));
     expect(await screen.findByText("Vérification enregistrée.")).toBeVisible();
     expect(screen.getByText("Configuration validée")).toBeVisible();
-    expect(
-      withoutBackgroundStatusPolls(invoke.mock.calls)
-        .slice(-3)
-        .map(([command]) => command),
-    ).toEqual(["op_get_provider_profile", "op_test_provider_profile", "op_get_provider_profile"]);
+    // AUI-0720 : la lecture GetProviderProfile est partagée entre la ligne et SelectedProfile (pas de doublon avant la sonde)
+    const calls = withoutBackgroundStatusPolls(invoke.mock.calls).map(([command]) => command);
+    expect(calls.filter((command) => command === "op_get_provider_profile")).toHaveLength(2);
+    expect(calls.slice(-2)).toEqual(["op_test_provider_profile", "op_get_provider_profile"]);
   });
 
   it("relit un résultat absent sans envoyer de nouveau contrôle", async () => {
@@ -779,13 +784,13 @@ describe("T-F012-018 — lecture des profils dans Settings", () => {
         payload: { limit: 50, after_profile_id: listResponse.result.next_after_profile_id },
       },
     });
+    // AUI-0720 : GetProviderProfile partagé sans seconde lecture redondante à la sélection
     expect(withoutBackgroundStatusPolls(invoke.mock.calls).map(([command]) => command)).toEqual([
       "op_get_daemon_status",
       "op_list_provider_profiles",
       "op_list_projects",
       "op_get_provider_profile",
       "op_read_settings",
-      "op_get_provider_profile",
       "op_list_provider_profiles",
     ]);
   });
@@ -944,8 +949,14 @@ describe("T-F012-018 — lecture de l’inventaire observé", () => {
     expect(await screen.findByText("Inventaire observé")).toBeVisible();
     expect(screen.getByText(first)).toBeVisible();
     expect(screen.queryByText(last)).not.toBeInTheDocument();
-    expect(screen.getAllByText("Qualification requise")).toHaveLength(2);
-    expect(withoutBackgroundStatusPolls(invoke.mock.calls).at(-1)).toEqual([
+    // AUI-0718 : badge liste + badge sélection + ligne « Qualification déclarée » dans TechnicalDetails
+    expect(screen.getAllByText("Qualification requise")).toHaveLength(3);
+    // AUI-0720 : GetProviderProfile est partagé sans relecture redondante après op_read_settings
+    expect(
+      withoutBackgroundStatusPolls(invoke.mock.calls)
+        .filter(([operation]) => operation === "op_get_provider_profile")
+        .at(-1),
+    ).toEqual([
       "op_get_provider_profile",
       {
         input: {
@@ -988,7 +999,9 @@ describe("T-F012-018 — lecture de l’inventaire observé", () => {
     expect(withDetails).toHaveTextContent("Format gguf");
     expect(withDetails).toHaveTextContent("Quantification Q4_K_M");
     expect(withoutDetails).toHaveTextContent(/^modèle-sans-métadonnées$/u);
-    expect(screen.getAllByText("Qualification requise")).toHaveLength(2);
+    // AUI-0718 : badge liste + badge sélection + ligne « Qualification déclarée » dans TechnicalDetails
+    expect(screen.getAllByText("Qualification requise")).toHaveLength(3);
+    // AUI-0720 : GetProviderProfile partagé sans seconde lecture redondante à la sélection
     expect(withoutBackgroundStatusPolls(invoke.mock.calls).map(([operation]) => operation)).toEqual(
       [
         "op_get_daemon_status",
@@ -996,7 +1009,6 @@ describe("T-F012-018 — lecture de l’inventaire observé", () => {
         "op_list_projects",
         "op_get_provider_profile",
         "op_read_settings",
-        "op_get_provider_profile",
       ],
     );
   });
@@ -1128,7 +1140,8 @@ describe("T-F012-018 — lecture de l’inventaire observé", () => {
 
     expect(await screen.findByText("modèle-du-probe:8b")).toBeVisible();
     expect(screen.getByText("Inventaire enregistré.")).toBeVisible();
-    expect(screen.getAllByText("Qualification requise")).toHaveLength(2);
+    // AUI-0718 : badge liste + badge sélection + ligne « Qualification déclarée » dans TechnicalDetails
+    expect(screen.getAllByText("Qualification requise")).toHaveLength(3);
     const commands = invoke.mock.calls.filter(([operation]) => operation.startsWith("op_test"));
     expect(commands).toHaveLength(1);
     expect(commands[0]).toEqual([

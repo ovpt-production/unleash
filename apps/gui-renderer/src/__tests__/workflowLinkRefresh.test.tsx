@@ -91,7 +91,7 @@ async function open(target: NavigationTarget, items: ReturnType<typeof revision>
   };
 }
 
-const press = () => fireEvent.click(screen.getByRole("button", { name: "Voir le graphe" }));
+const press = () => fireEvent.click(screen.getByRole("button", { name: /^Voir le graphe/ }));
 const reload = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Actualiser workflows" }));
   await act(async () => {
@@ -153,7 +153,7 @@ it("la fermeture manuelle est conservée au retour du document demandé précéd
   await act(async () => {
     await Promise.resolve();
   });
-  fireEvent.click(screen.getByRole("button", { name: "Masquer le graphe" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Masquer le graphe/ }));
   expect(active()).toEqual([]);
   rows.push(revision(1));
   await reload();

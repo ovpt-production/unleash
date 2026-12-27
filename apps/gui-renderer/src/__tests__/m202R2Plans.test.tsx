@@ -91,6 +91,14 @@ function createDraftFixture(opts?: {
           normalized_digest: DIGEST,
           diagnostics: [],
         }),
+      // AUI-0770 & AUI-0774 : Simuler enchaîne SimulateWorkflow + GetWorkflowSimulation après validation.
+      GetWorkflowSimulation: () =>
+        okQuery({
+          simulation_id: REPORT_ID,
+          result_status: "completed",
+          explored_paths_count: 1,
+          limitations: ["aucun effet externe simulé"],
+        }),
     },
     commands: {
       CreateWorkflowDraft: (input) => {
@@ -111,6 +119,8 @@ function createDraftFixture(opts?: {
       },
       ValidateWorkflowDraft: (input) =>
         okReceipt(input, state.revision, `workflow-validation:${REPORT_ID}`),
+      SimulateWorkflow: (input) =>
+        okReceipt(input, state.revision, `workflow-simulation:${REPORT_ID}`),
       PublishWorkflowVersion: (input) => okReceipt(input, state.revision, undefined, "completed"),
     },
   });
@@ -134,6 +144,11 @@ function getSourceEditor(): HTMLTextAreaElement {
 async function publishDraftAndInspect(transport: FixtureTransport, state: DraftState) {
   if (screen.getByTestId("workflow-scale-validation-status").textContent !== "Validé") {
     fireEvent.click(screen.getByTestId("workflow-dry-run-button"));
+    // AUI-0770 : si le brouillon a des modifications locales non enregistrées, confirmer explicitement l'enregistrement avant simulation
+    const consentBtn = screen.queryByTestId("workflow-simulation-consent-save");
+    if (consentBtn) {
+      fireEvent.click(consentBtn);
+    }
     await waitFor(() => {
       expect(screen.getByTestId("workflow-scale-validation-status")).toHaveTextContent("Validé");
     });
@@ -470,12 +485,17 @@ describe("M202 185-R2 qualiteweb & unleashui plans", () => {
       );
     expect(crossProjectValidations).toHaveLength(0);
 
-    // Returning to Atlas must not resurrect the already-consumed draft
+    // Returning to Atlas restores Atlas's own per-project snapshot (AUI-0941) without re-creating or cross-validating
     rerender(renderSpace(PROJECT_A));
     await waitFor(() => {
       expect(transport.queries("ListWorkflows").at(-1)?.request.project_id).toBe(PROJECT_A);
     });
-    expect(screen.queryByTestId(`workflow-draft-duplicate-${atlasDraftId}`)).toBeNull();
+    expect(transport.commands("CreateWorkflowDraft")).toHaveLength(1);
+    expect(
+      transport
+        .commands("ValidateWorkflowDraft")
+        .filter((cmd) => cmd.request.project_id === PROJECT_B),
+    ).toHaveLength(0);
   });
 
   it("FIAB-610: ignores stale file.text() resolutions when a newer file is selected, edited manually, closed, or applied", async () => {

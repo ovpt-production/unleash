@@ -305,6 +305,7 @@ describe("Paramètres et terminaux — T-F014-009, T-F014-010, T-F014-012", () =
       const revoke = screen.getByRole("button", { name: "Révoquer la référence" });
       if (hasScope) {
         expect(await screen.findByText("Projet · Atelier B")).toBeVisible();
+        await user.click(screen.getByRole("button", { name: "Sélectionner" }));
         await user.click(revoke);
         const confirmDialog = await screen.findByTestId("secret-revoke-confirm-dialog");
         await user.click(
@@ -361,7 +362,8 @@ describe("Paramètres et terminaux — T-F014-009, T-F014-010, T-F014-012", () =
     expect(await within(lastProbe).findByText("Sonde refusée")).toBeVisible();
     expect(within(lastProbe).getByText(/attesté comme local/)).toBeVisible();
     expect(screen.getAllByText(/LM Studio · Local uniquement/)).toHaveLength(2);
-    expect(screen.getAllByText("Qualification requise")).toHaveLength(2);
+    // AUI-0718 : badge liste + badge sélection + ligne « Qualification déclarée » dans TechnicalDetails
+    expect(screen.getAllByText("Qualification requise")).toHaveLength(3);
     expect(screen.queryByText("Prêt")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Plus d’actions profils" }));
@@ -565,6 +567,10 @@ describe("Paramètres et terminaux — T-F014-009, T-F014-010, T-F014-012", () =
     });
 
     await user.click(screen.getByRole("button", { name: "Arrêter le processus" }));
+    const stopDialog = await screen.findByTestId("stop-process-confirm-dialog");
+    await user.click(
+      within(stopDialog).getByRole("button", { name: "Confirmer l’arrêt du processus" }),
+    );
     expect(transport.commands("StopProcess")).toHaveLength(1);
     expect(transport.commands("StopProcess")[0]?.request).toMatchObject({
       project_id: GENERATION,

@@ -127,14 +127,13 @@ describe("FUN-002 — Cycle complet du démarrage guidé Q-20 (ApplyGuidedSetup)
     const initial = render(<AutomationsSpace transport={transport} projectId={PROJECT_ID} />);
     expect(await screen.findByText(/^Rapprocher deux fichiers CSV$/)).toBeInTheDocument();
 
-    // Lancer affiche l’aperçu sans action d’application avant la validation.
-    await user.click(screen.getByRole("button", { name: /Étape 4 · Lancer/i }));
+    // AUI-1156 / AUI-1157 : avant création du brouillon, les étapes 3, 4 et 5 sont bloquées.
+    expect(screen.getByRole("button", { name: /Étape 4 · Aperçu/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Étape 3/i })).toBeDisabled();
     expect(
       screen.queryByRole("button", { name: /Appliquer la préparation/i }),
     ).not.toBeInTheDocument();
     expect(transport.commands("ApplyGuidedSetup")).toHaveLength(0);
-    await user.click(screen.getByRole("button", { name: /Étape 3/i }));
-    expect(screen.getByRole("button", { name: /^Valider$/i })).toBeDisabled();
 
     // 1. Étape 1 -> CreateGuidedSetupDraft
     await user.click(screen.getByRole("button", { name: /Étape 1/i }));
@@ -335,7 +334,7 @@ describe("FUN-002 — Cycle complet du démarrage guidé Q-20 (ApplyGuidedSetup)
     await user.click(screen.getByRole("button", { name: /Étape 1/i }));
     await user.click(screen.getByText(/Autres gabarits disponibles/i));
     const rowsBtn = screen.getByRole("button", {
-      name: /Sélectionner \(Rejouer une procédure publiée/i,
+      name: /(?:Sélectionner|Choisir).*Rejouer une procédure publiée/i,
     });
     await user.click(rowsBtn);
     expect(statusStrip).toHaveTextContent(/rev 0 \(uncreated\)/i);
@@ -369,14 +368,14 @@ describe("FUN-002 — Cycle complet du démarrage guidé Q-20 (ApplyGuidedSetup)
     await screen.findByText("Rapprocher deux fichiers CSV");
     await user.click(screen.getByRole("button", { name: /Enregistrer et continuer/i }));
     transport.hold("GetSetupPreview");
-    await user.click(screen.getByRole("button", { name: "Étape 4 · Lancer" }));
+    await user.click(screen.getByRole("button", { name: "Étape 4 · Aperçu" }));
     await user.click(screen.getByRole("button", { name: "Prévisualiser" }));
     expect(transport.queries("GetSetupPreview")[0]?.request).toMatchObject({
       project_id: PROJECT_ID,
       payload: { draft_id: draftId, draft_revision: 1, template_id: "template.reconcile-csv" },
     });
 
-    await user.click(screen.getByRole("button", { name: "Étape 1 · Objectif et données" }));
+    await user.click(screen.getByRole("button", { name: "Étape 1 · Modèle et objectif" }));
     const goal = screen.getByRole("textbox", { name: /Objectif/i });
     await user.clear(goal);
     await user.type(goal, "Un nouvel objectif");
@@ -614,7 +613,9 @@ describe("FUN-002 — Cycle complet du démarrage guidé Q-20 (ApplyGuidedSetup)
     const blockedAlert = await screen.findByTestId("guided-receipt-rejected-alert");
     expect(blockedAlert).toHaveTextContent(/blocked/i);
     expect(screen.queryByTestId("guided-applied-banner")).not.toBeInTheDocument();
-    expect(screen.getByTestId("guided-draft-status-strip")).toHaveTextContent(/rev 1 \(draft\)/i);
+    expect(screen.getByTestId("guided-draft-status-strip")).toHaveTextContent(
+      /rev 1 \((?:draft|Brouillon)\)/i,
+    );
     expect(onApplied).not.toHaveBeenCalled();
 
     // Reçu "rejected"
@@ -624,7 +625,9 @@ describe("FUN-002 — Cycle complet du démarrage guidé Q-20 (ApplyGuidedSetup)
       expect(screen.getByTestId("guided-receipt-rejected-alert")).toHaveTextContent(/rejected/i);
     });
     expect(screen.queryByTestId("guided-applied-banner")).not.toBeInTheDocument();
-    expect(screen.getByTestId("guided-draft-status-strip")).toHaveTextContent(/rev 1 \(draft\)/i);
+    expect(screen.getByTestId("guided-draft-status-strip")).toHaveTextContent(
+      /rev 1 \((?:draft|Brouillon)\)/i,
+    );
     expect(onApplied).not.toHaveBeenCalled();
   });
 

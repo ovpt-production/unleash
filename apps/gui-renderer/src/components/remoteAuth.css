@@ -12,7 +12,7 @@
 }
 
 .remote-auth-shell {
-  width: min(100%, 27.5rem);
+  width: min(100%, 28rem);
   max-width: 100%;
   display: grid;
   gap: var(--space-4);

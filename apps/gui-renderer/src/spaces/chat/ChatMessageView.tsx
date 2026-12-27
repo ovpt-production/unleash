@@ -78,6 +78,10 @@ export function ChatMessageView({
             <li key={referenceKey(attachment) + "-" + String(index)}>
               <span>{attachmentLabel(attachment.kind)}</span>
               <code>{attachment.id}</code>
+              {attachment.version ? <span>version {attachment.version}</span> : null}
+              {attachment.digest ? (
+                <code title={attachment.digest}>{attachment.digest.slice(0, 14)}</code>
+              ) : null}
             </li>
           ))}
         </ul>

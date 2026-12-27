@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { ExternalLink, ShieldCheck } from "lucide-react";
 import { HumanTime } from "../../components/ui/HumanTime";
@@ -15,10 +15,11 @@ import {
 } from "../../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import { formatReadableWorkspaceLabel, formatWorkspaceScopeTooltip } from "../../ipc/webBridge";
-import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
+import type { GuiQueryInput, OperationName, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
 import {
   CommandFeedbackBox,
+  InlineConfirmDialog,
   QueryStateView,
   asOptionalRecord,
   asRecord,
@@ -40,6 +41,31 @@ import {
 import { decodeDaemonMeta } from "./settingsReads";
 
 const LOCAL_FALLBACK_POLICY = "policy.local.fallback.v1";
+const DEFAULT_EVALUATE_TIMEOUT_MS = 2000;
+const DEFAULT_HEALTH_CHECK_INTERVAL_S = 30;
+const DEFAULT_DECISION_CACHE_MAX_AGE_S = 300;
+const MAX_GUARD_ENDPOINT_LEN = 1024;
+
+type SubjectKindChoice =
+  | "agent"
+  | "actor"
+  | "provider_account"
+  | "connector_account"
+  | "skill"
+  | "automation"
+  | "client"
+  | "workflow";
+
+const SUBJECT_KIND_LABELS: Readonly<Record<SubjectKindChoice, string>> = {
+  agent: "Agent",
+  actor: "Acteur",
+  provider_account: "Compte fournisseur IA",
+  connector_account: "Compte connecteur",
+  skill: "Compétence",
+  automation: "Automatisation",
+  client: "Client",
+  workflow: "Workflow",
+};
 
 type GuardHealthSummary = {
   readonly guardMode: string;
@@ -57,6 +83,9 @@ type GuardConfigView = {
   readonly secretRefId: string;
   readonly fallbackPolicyRef: string;
   readonly guardMappingProfile: GuardMappingProfileChoice;
+  readonly evaluateTimeoutMs: number;
+  readonly healthCheckIntervalS: number;
+  readonly decisionCacheMaxAgeS: number;
   readonly revision: number;
 };
 
@@ -72,6 +101,8 @@ type PolicySummaryView = {
 type PendingApprovalItem = {
   readonly actionId: string;
   readonly projectId: string | null;
+  readonly runId: string | null;
+  readonly invocationId: string | null;
   readonly scopeKey: string;
   readonly state: string;
   readonly classification: string;
@@ -82,7 +113,31 @@ type PendingApprovalItem = {
   readonly requestedAtMs: number | null;
   readonly expiresAtMs: number | null;
   readonly commandSummary: string | null;
+  readonly workspaceLabel: string | null;
+  readonly workspaceSlug: string | null;
 };
+
+type ApprovalEventContext = {
+  readonly operationSummary: string | null;
+  readonly initiator: string | null;
+  readonly requestedAtMs: number | null;
+  readonly expiresAtMs: number | null;
+};
+
+type SubjectDirectoryEntry = {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+};
+
+function parseTimestampMs(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
 
 function decodePendingApprovals(value: unknown): PendingApprovalItem[] {
   return decodeRecordList(value, ["items", "pending_unknown_actions"]).flatMap((rec) => {
@@ -91,10 +146,16 @@ function decodePendingApprovals(value: unknown): PendingApprovalItem[] {
     if (!actionId || state !== "approval_required") {
       return [];
     }
+    const workspaceSlug =
+      readOptionalString(rec, "data_workspace_slug") ?? readOptionalString(rec, "workspace_slug");
+    const workspaceLabel =
+      readOptionalString(rec, "data_workspace_label") ?? readOptionalString(rec, "workspace_label");
     return [
       {
         actionId,
         projectId: readOptionalString(rec, "project_id"),
+        runId: readOptionalString(rec, "run_id"),
+        invocationId: readOptionalString(rec, "invocation_id"),
         scopeKey: readString(rec, "scope_key", "external_effect"),
         state,
         classification: readString(rec, "classification", "external_effect"),
@@ -106,10 +167,68 @@ function decodePendingApprovals(value: unknown): PendingApprovalItem[] {
           readOptionalNumber(rec, "requested_at_ms") ?? readOptionalNumber(rec, "created_at_ms"),
         expiresAtMs: readOptionalNumber(rec, "expires_at_ms"),
         commandSummary:
-          readOptionalString(rec, "command_summary") ?? readOptionalString(rec, "target_summary"),
+          readOptionalString(rec, "command_summary") ??
+          readOptionalString(rec, "target_summary") ??
+          readOptionalString(rec, "operation_summary"),
+        workspaceLabel,
+        workspaceSlug,
       },
     ];
   });
+}
+
+function decodeApprovalEventContext(value: unknown): ApprovalEventContext {
+  let operationSummary: string | null = null;
+  let initiator: string | null = null;
+  let requestedAtMs: number | null = null;
+  let expiresAtMs: number | null = null;
+  for (const rec of decodeRecordList(value, ["items", "events"])) {
+    const payload = asOptionalRecord(rec.payload);
+    if (!operationSummary && payload) {
+      const candidate =
+        readOptionalString(payload, "command_summary") ??
+        readOptionalString(payload, "target_summary") ??
+        readOptionalString(payload, "operation_summary") ??
+        readOptionalString(payload, "command") ??
+        readOptionalString(payload, "tool_name") ??
+        readOptionalString(payload, "target") ??
+        readOptionalString(payload, "url") ??
+        readOptionalString(payload, "path") ??
+        readOptionalString(payload, "description");
+      if (candidate) {
+        operationSummary = candidate;
+      }
+    }
+    if (!initiator) {
+      initiator =
+        (payload ? readOptionalString(payload, "requested_by") : null) ??
+        (payload ? readOptionalString(payload, "actor_id") : null) ??
+        (payload ? readOptionalString(payload, "agent_id") : null) ??
+        readOptionalString(rec, "actor_id");
+    }
+    if (requestedAtMs === null) {
+      requestedAtMs =
+        (payload ? parseTimestampMs(payload.requested_at_ms ?? payload.requested_at) : null) ??
+        parseTimestampMs(rec.occurred_at);
+    }
+    if (expiresAtMs === null && payload) {
+      expiresAtMs = parseTimestampMs(
+        payload.expires_at_ms ?? payload.expires_at ?? payload.deadline_at_ms,
+      );
+    }
+  }
+  return { operationSummary, initiator, requestedAtMs, expiresAtMs };
+}
+
+function synthesizeApprovalOperationSummary(item: PendingApprovalItem): string {
+  const scopePart = item.approvalScope ?? item.scopeKey;
+  const parts = [
+    formatEnumLabel(item.classification),
+    scopePart ? `périmètre ${scopePart}` : null,
+    item.runId ? `exécution #${item.runId.slice(-8)}` : null,
+    `action #${item.actionId.slice(-8)}`,
+  ].filter(Boolean);
+  return parts.join(" · ");
 }
 
 function decodeGuardHealth(value: unknown): GuardHealthSummary {
@@ -171,6 +290,17 @@ function decodePolicySummary(value: unknown): PolicySummaryView {
         guardMappingProfile: normalizeGuardMappingProfile(
           readOptionalString(rawGuard, "guard_mapping_profile"),
         ),
+        evaluateTimeoutMs: readNumber(rawGuard, "evaluate_timeout_ms", DEFAULT_EVALUATE_TIMEOUT_MS),
+        healthCheckIntervalS: readNumber(
+          rawGuard,
+          "health_check_interval_s",
+          DEFAULT_HEALTH_CHECK_INTERVAL_S,
+        ),
+        decisionCacheMaxAgeS: readNumber(
+          rawGuard,
+          "decision_cache_max_age_s",
+          DEFAULT_DECISION_CACHE_MAX_AGE_S,
+        ),
         revision: readNumber(rawGuard, "revision", 0),
       }
     : null;
@@ -182,6 +312,99 @@ function decodePolicySummary(value: unknown): PolicySummaryView {
     activeRevocationsCount: readNumber(rec, "active_revocations_count", 0),
     guardConfig,
   };
+}
+
+function subjectDirectoryQueryOp(kind: SubjectKindChoice): OperationName {
+  switch (kind) {
+    case "agent":
+      return "ListAgents";
+    case "provider_account":
+      return "ListProviderProfiles";
+    case "connector_account":
+      return "ListConnectorAccounts";
+    case "skill":
+      return "SearchSkills";
+    case "automation":
+      return "SearchAutomations";
+    case "workflow":
+      return "ListWorkflows";
+    case "actor":
+    case "client":
+      return "SearchEvents";
+  }
+}
+
+function decodeSubjectDirectory(kind: SubjectKindChoice, value: unknown): SubjectDirectoryEntry[] {
+  const byId = new Map<string, SubjectDirectoryEntry>();
+  const rows = decodeRecordList(value, [
+    "items",
+    "agents",
+    "profiles",
+    "accounts",
+    "connectors",
+    "skills",
+    "automations",
+    "workflows",
+    "events",
+  ]);
+  for (const rec of rows) {
+    let id: string | null = null;
+    let label: string | null = null;
+    let detail: string | null = null;
+    if (kind === "agent") {
+      id = readOptionalString(rec, "agent_id") ?? readOptionalString(rec, "id");
+      label = readOptionalString(rec, "name") ?? readOptionalString(rec, "display_name");
+      detail = readOptionalString(rec, "role") ?? readOptionalString(rec, "status");
+    } else if (kind === "provider_account") {
+      id = readOptionalString(rec, "profile_id") ?? readOptionalString(rec, "account_id");
+      label =
+        readOptionalString(rec, "display_name") ??
+        readOptionalString(rec, "model") ??
+        readOptionalString(rec, "name");
+      detail = readOptionalString(rec, "provider_kind") ?? readOptionalString(rec, "status");
+    } else if (kind === "connector_account") {
+      id = readOptionalString(rec, "account_id") ?? readOptionalString(rec, "id");
+      label = readOptionalString(rec, "display_name") ?? readOptionalString(rec, "name");
+      detail = readOptionalString(rec, "provider") ?? readOptionalString(rec, "status");
+    } else if (kind === "skill") {
+      id = readOptionalString(rec, "skill_id") ?? readOptionalString(rec, "id");
+      label = readOptionalString(rec, "name") ?? readOptionalString(rec, "title");
+      detail = readOptionalString(rec, "status");
+    } else if (kind === "automation") {
+      id = readOptionalString(rec, "automation_id") ?? readOptionalString(rec, "id");
+      label = readOptionalString(rec, "name") ?? readOptionalString(rec, "title");
+      detail = readOptionalString(rec, "status");
+    } else if (kind === "workflow") {
+      id = readOptionalString(rec, "workflow_id") ?? readOptionalString(rec, "id");
+      label = readOptionalString(rec, "name") ?? readOptionalString(rec, "title");
+      detail = readOptionalString(rec, "status");
+    } else {
+      const payload = asOptionalRecord(rec.payload);
+      const idKey = kind === "actor" ? "actor_id" : "client_id";
+      const nameKey = kind === "actor" ? "actor_name" : "client_name";
+      id = (payload ? readOptionalString(payload, idKey) : null) ?? readOptionalString(rec, idKey);
+      label =
+        (payload ? readOptionalString(payload, nameKey) : null) ??
+        readOptionalString(rec, nameKey) ??
+        (id ? `${SUBJECT_KIND_LABELS[kind]} #${id.slice(-8)}` : null);
+      detail = readOptionalString(rec, "event_type");
+    }
+    if (!id || !isValidUuid(id) || byId.has(id)) continue;
+    byId.set(id, {
+      id,
+      label:
+        label && label.trim().length > 0 ? label : `${SUBJECT_KIND_LABELS[kind]} #${id.slice(-8)}`,
+      description: detail ? formatEnumLabel(detail) : SUBJECT_KIND_LABELS[kind],
+    });
+  }
+  return Array.from(byId.values());
+}
+
+function parseBoundedInt(raw: string, min: number, max: number): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const num = Number(trimmed);
+  return Number.isSafeInteger(num) && num >= min && num <= max ? num : null;
 }
 
 export function GuardSettings({ transport }: { transport: TransportAdapter }) {
@@ -198,7 +421,17 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
   const activeWorkspaceTooltip = dataWorkspaceScope
     ? formatWorkspaceScopeTooltip(dataWorkspaceScope)
     : null;
+  const workspaceContextKey = dataWorkspaceScope
+    ? `${dataWorkspaceScope.slug}:${dataWorkspaceScope.label}`
+    : "";
+  const examinePanelId = useId();
+  const examinePanelRef = useRef<HTMLDivElement | null>(null);
+  const examineButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const prevExaminedIdRef = useRef<string | null>(null);
+  const prevWorkspaceKeyRef = useRef(workspaceContextKey);
+
   const [attempt, setAttempt] = useState(0);
+  const [secretsAttempt, setSecretsAttempt] = useState(0);
   const [policyScopeKind, setPolicyScopeKind] = useState<"project" | "global">(() =>
     readUrlSearchParam("guardScope") === "global" ? "global" : "project",
   );
@@ -207,17 +440,10 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
     mode: "strict" | "standard";
   } | null>(null);
   const [subjectId, setSubjectId] = useState("");
-  const [subjectKind, setSubjectKind] = useState<
-    | "agent"
-    | "actor"
-    | "provider_account"
-    | "connector_account"
-    | "skill"
-    | "automation"
-    | "client"
-    | "workflow"
-  >("agent");
+  const [subjectKind, setSubjectKind] = useState<SubjectKindChoice>("agent");
   const [suspendReason, setSuspendReason] = useState("Suspension préventive");
+  const [suspendOpen, setSuspendOpen] = useState(false);
+  const [confirmSuspendOpen, setConfirmSuspendOpen] = useState(false);
   const [examinedApprovalId, setExaminedApprovalId] = useState<string | null>(() =>
     readUrlSearchParam("approval"),
   );
@@ -233,6 +459,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
   const [guardSecretRefEdit, setGuardSecretRefEdit] = useState<string | null>(null);
   const [guardFallbackEdit, setGuardFallbackEdit] = useState<string | null>(null);
   const [guardMappingEdit, setGuardMappingEdit] = useState<GuardMappingProfileChoice | null>(null);
+  const [guardEvaluateTimeoutEdit, setGuardEvaluateTimeoutEdit] = useState<string | null>(null);
+  const [guardHealthIntervalEdit, setGuardHealthIntervalEdit] = useState<string | null>(null);
+  const [guardCacheMaxAgeEdit, setGuardCacheMaxAgeEdit] = useState<string | null>(null);
   const [guardConfigReason, setGuardConfigReason] = useState(
     "Configuration AI-Guard depuis Settings",
   );
@@ -271,7 +500,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
     "GetSecretReferenceStatus",
     isEnterpriseMode ? null : guardSecretsReq,
     decodeSecretRefs,
-    attempt,
+    attempt + secretsAttempt,
   );
 
   useUrlSearchParamSync({
@@ -282,6 +511,21 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
   const refresh = useCallback(() => {
     setAttempt((n) => n + 1);
   }, []);
+
+  // Réinitialiser les vues contextuelles et recharger lors d’un changement d’espace de données (A → B).
+  useEffect(() => {
+    if (prevWorkspaceKeyRef.current === workspaceContextKey) {
+      return;
+    }
+    prevWorkspaceKeyRef.current = workspaceContextKey;
+    setExaminedApprovalId(null);
+    setApprovalReason("");
+    setApprovalResolutionNotice(null);
+    setTargetIsolation(null);
+    setConfirmSuspendOpen(false);
+    refresh();
+  }, [refresh, workspaceContextKey]);
+
   const cmd = useSpaceCommand(
     transport,
     (op) => {
@@ -289,6 +533,11 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
         setExaminedApprovalId(null);
         setApprovalReason("");
         setApprovalResolutionNotice(null);
+      }
+      if (op === "ConfigureGuard") {
+        setGuardEvaluateTimeoutEdit(null);
+        setGuardHealthIntervalEdit(null);
+        setGuardCacheMaxAgeEdit(null);
       }
       refresh();
     },
@@ -312,23 +561,30 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 "pending_unknown_actions",
               ]).find((rec) => readOptionalString(rec, "action_id") === conflictedId);
               if (found) {
-                const stateLabel = formatEnumLabel(readString(found, "state", "résolue"));
-                const disp = readOptionalString(found, "disposition");
-                const dispReason = readOptionalString(found, "disposition_reason");
-                setApprovalResolutionNotice(
-                  `Cette demande a déjà été tranchée par un autre opérateur : état = ${stateLabel}${
-                    disp ? ` (${formatEnumLabel(disp)})` : ""
-                  }${dispReason ? ` · motif : ${dispReason}` : ""}.`,
-                );
+                const rawState = readString(found, "state", "");
+                if (rawState === "approval_required") {
+                  setApprovalResolutionNotice(
+                    "Conflit de révision détecté : la demande apparaît toujours en attente avec une révision plus récente. Relisez la file avant de décider.",
+                  );
+                } else {
+                  const stateLabel = formatEnumLabel(rawState || "résolue");
+                  const disp = readOptionalString(found, "disposition");
+                  const dispReason = readOptionalString(found, "disposition_reason");
+                  setApprovalResolutionNotice(
+                    `Cette demande a déjà été tranchée par un autre opérateur : état = ${stateLabel}${
+                      disp ? ` (${formatEnumLabel(disp)})` : ""
+                    }${dispReason ? ` · motif : ${dispReason}` : ""}.`,
+                  );
+                }
               } else {
                 setApprovalResolutionNotice(
-                  "Cette demande a déjà été tranchée par un autre opérateur et retirée de la file.",
+                  "Conflit de révision détecté : la demande ne figure plus dans la file en attente (elle peut avoir été traitée ou expirée). Relisez la file pour confirmer son état.",
                 );
               }
             })
             .catch(() => {
               setApprovalResolutionNotice(
-                "Cette demande a déjà été tranchée par un autre opérateur ; la file a été rechargée.",
+                "Conflit de révision détecté, mais la relecture de vérification a échoué : l’état final de la demande reste incertain. Utilisez « Relire la file » avant toute nouvelle action.",
               );
             });
         }
@@ -351,6 +607,43 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
   const effectiveGuardFallback = guardFallbackEdit ?? loadedGuardCfg?.fallbackPolicyRef ?? "";
   const effectiveGuardMappingProfile: GuardMappingProfileChoice =
     guardMappingEdit ?? loadedGuardCfg?.guardMappingProfile ?? "none_accepted";
+  const effectiveEvaluateTimeoutText =
+    guardEvaluateTimeoutEdit ??
+    String(loadedGuardCfg?.evaluateTimeoutMs ?? DEFAULT_EVALUATE_TIMEOUT_MS);
+  const effectiveHealthIntervalText =
+    guardHealthIntervalEdit ??
+    String(loadedGuardCfg?.healthCheckIntervalS ?? DEFAULT_HEALTH_CHECK_INTERVAL_S);
+  const effectiveCacheMaxAgeText =
+    guardCacheMaxAgeEdit ??
+    String(loadedGuardCfg?.decisionCacheMaxAgeS ?? DEFAULT_DECISION_CACHE_MAX_AGE_S);
+
+  const parsedEvaluateTimeoutMs = parseBoundedInt(effectiveEvaluateTimeoutText, 100, 60_000);
+  const parsedHealthCheckIntervalS = parseBoundedInt(effectiveHealthIntervalText, 5, 3600);
+  const parsedDecisionCacheMaxAgeS = parseBoundedInt(effectiveCacheMaxAgeText, 0, 3600);
+  const guardTimeoutsValid =
+    parsedEvaluateTimeoutMs !== null &&
+    parsedHealthCheckIntervalS !== null &&
+    parsedDecisionCacheMaxAgeS !== null;
+
+  const requiresExternalGuard = effectiveGuardMode !== "broker_only";
+  const guardEndpointTrimmed = effectiveGuardEndpoint.trim();
+  const guardTransportError =
+    requiresExternalGuard && effectiveGuardTransport === "none"
+      ? "Choisissez un transport réseau (HTTPS TLS/mTLS ou HTTP local) pour ce mode."
+      : null;
+  const guardEndpointError = !requiresExternalGuard
+    ? null
+    : guardEndpointTrimmed.length === 0
+      ? "L’adresse AI-Guard est obligatoire pour les modes externes."
+      : guardEndpointTrimmed.length > MAX_GUARD_ENDPOINT_LEN
+        ? "L’adresse AI-Guard ne doit pas dépasser 1 024 caractères."
+        : (effectiveGuardTransport === "https_tls" || effectiveGuardTransport === "https_mtls") &&
+            !guardEndpointTrimmed.startsWith("https://")
+          ? "Les transports HTTPS exigent une adresse commençant par https://."
+          : effectiveGuardTransport === "http" && !guardEndpointTrimmed.startsWith("http://")
+            ? "Le transport HTTP local exige une adresse commençant par http://."
+            : null;
+
   const secretRefs = useMemo(
     () => (secretRefsRead.state === "ready" ? secretRefsRead.data : []),
     [secretRefsRead],
@@ -363,7 +656,98 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
     () => approvals.find((a) => a.actionId === examinedApprovalId) ?? null,
     [approvals, examinedApprovalId],
   );
+
+  // Consulter les événements de l’action examinée pour enrichir résumé d’opération, initiateur et échéance.
+  const approvalEventsReq = useMemo<GuiQueryInput | null>(
+    () =>
+      examinedApproval
+        ? {
+            project_id: examinedApproval.projectId,
+            payload: { aggregate_id: examinedApproval.actionId, page_size: 20 },
+          }
+        : null,
+    [examinedApproval],
+  );
+  const approvalEventsRead = useIpcRead(
+    transport,
+    "SearchEvents",
+    approvalEventsReq,
+    decodeApprovalEventContext,
+    attempt,
+  );
+  const examinedEventCtx = approvalEventsRead.state === "ready" ? approvalEventsRead.data : null;
+
+  // Déplacer le focus vers le panneau d’examen à l’ouverture et le rendre au bouton déclencheur à la fermeture.
+  useEffect(() => {
+    const prevId = prevExaminedIdRef.current;
+    const currentId = examinedApproval?.actionId ?? null;
+    prevExaminedIdRef.current = currentId;
+    if (currentId && currentId !== prevId) {
+      examinePanelRef.current?.focus();
+    } else if (!currentId && prevId) {
+      examineButtonRefs.current.get(prevId)?.focus();
+    }
+  }, [examinedApproval]);
+
+  useEffect(() => {
+    if (!examinedApproval) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const panel = examinePanelRef.current;
+      if (panel && panel.contains(document.activeElement)) {
+        event.stopPropagation();
+        setExaminedApprovalId(null);
+        setApprovalReason("");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [examinedApproval]);
+
+  // Catalogue de sujets pour la suspension par nom adapté au type choisi.
+  const subjectDirectoryOp = subjectDirectoryQueryOp(subjectKind);
+  const subjectDirectoryReq = useMemo<GuiQueryInput | null>(() => {
+    if (isEnterpriseMode || !suspendOpen) {
+      return null;
+    }
+    if (subjectKind === "provider_account") {
+      return { project_id: null, payload: { limit: 50, after_profile_id: null } };
+    }
+    if (subjectKind === "connector_account") {
+      return { project_id: null, payload: {} };
+    }
+    if (subjectKind === "actor" || subjectKind === "client") {
+      return { project_id: null, payload: { page_size: 50 } };
+    }
+    if (!activeProject) {
+      return null;
+    }
+    return { project_id: activeProject, payload: {} };
+  }, [activeProject, isEnterpriseMode, subjectKind, suspendOpen]);
+  const decodeSubjectsForKind = useCallback(
+    (value: unknown) => decodeSubjectDirectory(subjectKind, value),
+    [subjectKind],
+  );
+  const subjectDirectoryRead = useIpcRead(
+    transport,
+    subjectDirectoryOp,
+    subjectDirectoryReq,
+    decodeSubjectsForKind,
+    attempt,
+  );
+  const subjectOptions = useMemo(
+    () => (subjectDirectoryRead.state === "ready" ? subjectDirectoryRead.data : []),
+    [subjectDirectoryRead],
+  );
+  const resolvedSubject = useMemo(
+    () => subjectOptions.find((entry) => entry.id === subjectId.trim()) ?? null,
+    [subjectId, subjectOptions],
+  );
+
   const submittingCmd = cmd.state.kind === "submitting";
+  const pendingOperation = cmd.state.kind === "submitting" ? cmd.state.operation : null;
   const canSubmitPolicy =
     !readOnlySession &&
     !submittingCmd &&
@@ -378,8 +762,51 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
     authorityGeneration &&
     isValidUuid(authorityGeneration) &&
     guardConfigReason.trim().length > 0 &&
+    guardTransportError === null &&
+    guardEndpointError === null &&
+    guardTimeoutsValid &&
     (effectiveGuardMode !== "guard_optional" || effectiveGuardFallback === LOCAL_FALLBACK_POLICY),
   );
+
+  const resolveProjectTargetLabel = (projectId: string | null): string => {
+    if (!projectId) return "Portée globale";
+    const match = projectsDir.projects.find((p) => p.id === projectId);
+    if (match) return match.name;
+    return projectsDir.projectsRead.state === "loading"
+      ? "Résolution du projet…"
+      : "Nom du projet indisponible";
+  };
+
+  const resolveItemWorkspaceBadge = (
+    item: PendingApprovalItem,
+  ): { readonly label: string; readonly tooltip: string } | null => {
+    if (item.workspaceLabel || item.workspaceSlug) {
+      const label = formatReadableWorkspaceLabel(item.workspaceLabel, item.workspaceSlug);
+      return {
+        label,
+        tooltip: item.workspaceSlug
+          ? `Provenance de la demande : ${label} (${item.workspaceSlug})`
+          : `Provenance de la demande : ${label}`,
+      };
+    }
+    if (activeWorkspaceLabel && activeWorkspaceTooltip) {
+      return { label: activeWorkspaceLabel, tooltip: activeWorkspaceTooltip };
+    }
+    return null;
+  };
+
+  const examinedOperationSummary = examinedApproval
+    ? (examinedApproval.commandSummary ??
+      examinedEventCtx?.operationSummary ??
+      synthesizeApprovalOperationSummary(examinedApproval))
+    : null;
+  const examinedRequestedAtMs =
+    examinedApproval?.requestedAtMs ?? examinedEventCtx?.requestedAtMs ?? null;
+  const examinedExpiresAtMs =
+    examinedApproval?.expiresAtMs ?? examinedEventCtx?.expiresAtMs ?? null;
+  const examinedWorkspaceBadge = examinedApproval
+    ? resolveItemWorkspaceBadge(examinedApproval)
+    : null;
 
   return (
     <section className="panel-card space-panel" aria-label="Politiques, AI-Guard et Isolation">
@@ -401,6 +828,19 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             data-testid="approval-concurrent-notice"
           >
             <span>{approvalResolutionNotice}</span>
+            <Button className="control-button" onPress={refresh}>
+              Relire la file
+            </Button>
+          </div>
+        ) : null}
+        {projectsDir.projectsRead.state === "error" ? (
+          <div className="space-warning-box space-mb-2" role="status">
+            <span>
+              Catalogue des projets indisponible : les noms de projets ne peuvent pas être résolus.
+            </span>
+            <Button className="control-button" onPress={refresh}>
+              Réessayer la résolution des projets
+            </Button>
           </div>
         ) : null}
         <QueryStateView
@@ -412,11 +852,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
           {(items) => (
             <ul className="space-list">
               {items.map((item) => {
-                const projMatch = item.projectId
-                  ? projectsDir.projects.find((p) => p.id === item.projectId)
-                  : undefined;
-                const targetLabel =
-                  projMatch?.name ?? (item.projectId ? "Projet vérifié" : "Portée globale");
+                const targetLabel = resolveProjectTargetLabel(item.projectId);
                 const requestedAtLabel = item.requestedAtMs
                   ? new Date(item.requestedAtMs).toLocaleString("fr-FR")
                   : null;
@@ -424,6 +860,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   ? new Date(item.expiresAtMs).toLocaleString("fr-FR")
                   : null;
                 const humanReason = formatApprovalReason(item.reason, item.commandSummary);
+                const distinctSummary =
+                  item.commandSummary ?? synthesizeApprovalOperationSummary(item);
+                const workspaceBadge = resolveItemWorkspaceBadge(item);
                 const isExamined = examinedApproval?.actionId === item.actionId;
                 return (
                   <li key={item.actionId} className="space-list-row" data-selected={isExamined}>
@@ -432,13 +871,16 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                       <p className="space-subtitle">
                         {targetLabel} · {formatEnumLabel(item.classification)}
                       </p>
-                      {activeWorkspaceLabel && activeWorkspaceTooltip ? (
+                      <p className="space-subtitle" data-testid="guard-approval-operation-summary">
+                        {distinctSummary}
+                      </p>
+                      {workspaceBadge ? (
                         <p
                           className="space-subtitle"
                           data-testid="guard-approval-workspace-badge"
-                          title={activeWorkspaceTooltip}
+                          title={workspaceBadge.tooltip}
                         >
-                          <span className="badge">Espace de travail : {activeWorkspaceLabel}</span>
+                          <span className="badge">Espace de travail : {workspaceBadge.label}</span>
                         </p>
                       ) : null}
                       {expiresAtLabel ? (
@@ -472,8 +914,17 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                       ) : null}
                     </div>
                     <Button
+                      ref={(el) => {
+                        if (el) {
+                          examineButtonRefs.current.set(item.actionId, el);
+                        } else {
+                          examineButtonRefs.current.delete(item.actionId);
+                        }
+                      }}
                       className="control-button"
                       aria-expanded={isExamined}
+                      {...(isExamined ? { "aria-controls": examinePanelId } : {})}
+                      aria-label={`${isExamined ? "Masquer" : "Examiner"} — ${humanReason} (${targetLabel}, #${item.actionId.slice(-8)})`}
                       onPress={() => {
                         setExaminedApprovalId((prev) =>
                           prev === item.actionId ? null : item.actionId,
@@ -491,7 +942,27 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
         </QueryStateView>
 
         {examinedApproval ? (
-          <div className="space-receipt-card space-mt-2" data-testid="approval-examine-panel">
+          <div
+            id={examinePanelId}
+            ref={examinePanelRef}
+            tabIndex={-1}
+            role="region"
+            aria-label="Examen de la demande d’approbation sélectionnée"
+            className="space-receipt-card space-mt-2"
+            data-testid="approval-examine-panel"
+          >
+            <div className="panel-header">
+              <strong>Examen détaillé de l’action</strong>
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setExaminedApprovalId(null);
+                  setApprovalReason("");
+                }}
+              >
+                Fermer l’examen
+              </Button>
+            </div>
             <dl className="space-kv-list">
               <div>
                 <dt>Demande</dt>
@@ -499,12 +970,12 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   {formatApprovalReason(examinedApproval.reason, examinedApproval.commandSummary)}
                 </dd>
               </div>
-              {examinedApproval.commandSummary ? (
-                <div>
-                  <dt>Opération demandée</dt>
-                  <dd className="mono">{examinedApproval.commandSummary}</dd>
-                </div>
-              ) : null}
+              <div>
+                <dt>Opération demandée</dt>
+                <dd className="mono" data-testid="approval-examine-operation">
+                  {examinedOperationSummary}
+                </dd>
+              </div>
               <div>
                 <dt>Périmètre</dt>
                 <dd>
@@ -516,11 +987,40 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   )}
                 </dd>
               </div>
-              {activeWorkspaceLabel && activeWorkspaceTooltip ? (
-                <div data-testid="approval-examine-workspace" title={activeWorkspaceTooltip}>
+              {examinedEventCtx?.initiator ? (
+                <div>
+                  <dt>Initiateur</dt>
+                  <dd className="mono">{examinedEventCtx.initiator}</dd>
+                </div>
+              ) : null}
+              {examinedRequestedAtMs !== null ? (
+                <div>
+                  <dt>Demandée le</dt>
+                  <dd>
+                    <HumanTime value={examinedRequestedAtMs} />
+                  </dd>
+                </div>
+              ) : null}
+              <div>
+                <dt>Échéance</dt>
+                <dd>
+                  {examinedExpiresAtMs !== null ? (
+                    <HumanTime value={examinedExpiresAtMs} />
+                  ) : approvalEventsRead.state === "loading" ? (
+                    "Lecture de l’échéance…"
+                  ) : (
+                    "Échéance non renseignée"
+                  )}
+                </dd>
+              </div>
+              {examinedWorkspaceBadge ? (
+                <div
+                  data-testid="approval-examine-workspace"
+                  title={examinedWorkspaceBadge.tooltip}
+                >
                   <dt>Espace de travail</dt>
                   <dd>
-                    <span className="badge">{activeWorkspaceLabel}</span>
+                    <span className="badge">{examinedWorkspaceBadge.label}</span>
                   </dd>
                 </div>
               ) : null}
@@ -530,6 +1030,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               className="space-mt-2"
               entries={[
                 { label: "Action", value: examinedApproval.actionId, copyable: true },
+                { label: "Exécution", value: examinedApproval.runId, copyable: true },
                 {
                   label: "Périmètre technique",
                   value: examinedApproval.approvalScope ?? examinedApproval.scopeKey,
@@ -870,6 +1371,8 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   className="control-input"
                   value={effectiveGuardMode === "broker_only" ? "none" : effectiveGuardTransport}
                   disabled={effectiveGuardMode === "broker_only"}
+                  required={requiresExternalGuard}
+                  aria-invalid={guardTransportError !== null}
                   onChange={(e) => {
                     setGuardTransportEdit(normalizeGuardTransport(e.currentTarget.value));
                   }}
@@ -879,6 +1382,11 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   <option value="https_mtls">HTTPS authentifié mutuellement (mTLS)</option>
                   <option value="http">HTTP local uniquement</option>
                 </select>
+                {guardTransportError ? (
+                  <span role="alert" className="space-subtitle">
+                    {guardTransportError}
+                  </span>
+                ) : null}
               </label>
               <label className="space-field">
                 <span>Traitement des approbations AI-Guard</span>
@@ -900,33 +1408,86 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 </select>
               </label>
               <label className="space-field">
-                <span>Adresse AI-Guard</span>
+                <span>Adresse AI-Guard{requiresExternalGuard ? " (obligatoire)" : ""}</span>
                 <input
                   aria-label="Adresse AI-Guard"
                   className="control-input mono"
                   value={effectiveGuardEndpoint}
                   placeholder="https://guard.local:8443 ou http://127.0.0.1:8080"
                   disabled={effectiveGuardMode === "broker_only"}
+                  required={requiresExternalGuard}
+                  aria-invalid={guardEndpointError !== null}
                   onChange={(e) => {
                     setGuardEndpointEdit(e.currentTarget.value);
                   }}
                 />
+                {guardEndpointError ? (
+                  <span role="alert" className="space-subtitle" data-testid="guard-endpoint-error">
+                    {guardEndpointError}
+                  </span>
+                ) : null}
               </label>
-              <SmartField
-                label="Référence secret AI-Guard"
-                value={effectiveGuardSecretRef}
-                options={[
-                  { value: "", label: "Aucune référence" },
-                  ...secretRefs.map((ref) => ({
-                    value: ref.refId,
-                    label: ref.purpose || ref.namespace,
-                    description: formatEnumLabel(ref.status),
-                    keywords: [ref.refId],
-                  })),
-                ]}
-                disabled={effectiveGuardMode === "broker_only"}
-                onValueChange={setGuardSecretRefEdit}
-              />
+              <div className="space-field">
+                <SmartField
+                  label="Référence secret AI-Guard"
+                  loading={secretRefsRead.state === "loading"}
+                  value={effectiveGuardSecretRef}
+                  options={
+                    secretRefsRead.state === "ready"
+                      ? [
+                          { value: "", label: "Aucune référence" },
+                          ...secretRefs.map((ref) => ({
+                            value: ref.refId,
+                            label: ref.purpose || ref.namespace,
+                            description:
+                              ref.status === "active"
+                                ? "Actif · utilisable"
+                                : `${formatEnumLabel(ref.status)} · indisponible`,
+                            keywords: [ref.refId, ref.namespace],
+                          })),
+                        ]
+                      : []
+                  }
+                  emptyMessage={
+                    secretRefsRead.state === "error"
+                      ? "Catalogue des références indisponible."
+                      : "Aucune référence de secret disponible."
+                  }
+                  disabled={
+                    effectiveGuardMode === "broker_only" || secretRefsRead.state !== "ready"
+                  }
+                  onValueChange={setGuardSecretRefEdit}
+                />
+                {secretRefsRead.state === "loading" ? (
+                  <span
+                    role="status"
+                    className="space-muted"
+                    data-testid="guard-secret-refs-loading"
+                  >
+                    Chargement des références de secrets…
+                  </span>
+                ) : secretRefsRead.state === "error" ? (
+                  <div
+                    role="alert"
+                    className="space-error-box space-mt-1"
+                    data-testid="guard-secret-refs-error"
+                  >
+                    <span>Impossible de charger les références de secrets.</span>
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        setSecretsAttempt((n) => n + 1);
+                      }}
+                    >
+                      Réessayer les références
+                    </Button>
+                  </div>
+                ) : secretRefs.length === 0 ? (
+                  <span className="space-muted" data-testid="guard-secret-refs-empty">
+                    Aucune référence de secret enregistrée pour cet utilisateur.
+                  </span>
+                ) : null}
+              </div>
               {effectiveGuardMode === "guard_optional" ? (
                 <SmartField
                   label="Politique de repli AI-Guard"
@@ -954,6 +1515,59 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 />
               </label>
             </div>
+            <details className="local-disclosure space-mt-2">
+              <summary>Délais et cache AI-Guard</summary>
+              <div className="space-form-grid space-mt-1">
+                <label className="space-field">
+                  <span>Délai d’évaluation (ms, 100 à 60 000)</span>
+                  <input
+                    type="number"
+                    min={100}
+                    max={60000}
+                    className="control-input mono"
+                    value={effectiveEvaluateTimeoutText}
+                    aria-invalid={parsedEvaluateTimeoutMs === null}
+                    onChange={(e) => {
+                      setGuardEvaluateTimeoutEdit(e.currentTarget.value);
+                    }}
+                  />
+                </label>
+                <label className="space-field">
+                  <span>Intervalle de santé (s, 5 à 3 600)</span>
+                  <input
+                    type="number"
+                    min={5}
+                    max={3600}
+                    className="control-input mono"
+                    value={effectiveHealthIntervalText}
+                    aria-invalid={parsedHealthCheckIntervalS === null}
+                    onChange={(e) => {
+                      setGuardHealthIntervalEdit(e.currentTarget.value);
+                    }}
+                  />
+                </label>
+                <label className="space-field">
+                  <span>Durée du cache de décision (s, 0 à 3 600)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={3600}
+                    className="control-input mono"
+                    value={effectiveCacheMaxAgeText}
+                    aria-invalid={parsedDecisionCacheMaxAgeS === null}
+                    onChange={(e) => {
+                      setGuardCacheMaxAgeEdit(e.currentTarget.value);
+                    }}
+                  />
+                </label>
+              </div>
+              {!guardTimeoutsValid ? (
+                <p role="alert" className="space-subtitle space-mt-1">
+                  Vérifiez les bornes des délais (évaluation : 100–60 000 ms, santé : 5–3 600 s,
+                  cache : 0–3 600 s).
+                </p>
+              ) : null}
+            </details>
             <div className="space-actions space-mt-2">
               <Button
                 className="control-button"
@@ -962,7 +1576,10 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   if (
                     !canSubmitGuardConfig ||
                     !authorityGeneration ||
-                    !isValidUuid(authorityGeneration)
+                    !isValidUuid(authorityGeneration) ||
+                    parsedEvaluateTimeoutMs === null ||
+                    parsedHealthCheckIntervalS === null ||
+                    parsedDecisionCacheMaxAgeS === null
                   ) {
                     return;
                   }
@@ -976,17 +1593,17 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                         config_id: "default",
                         guard_mode: effectiveGuardMode,
                         endpoint:
-                          isBrokerOnly || effectiveGuardEndpoint.trim().length === 0
+                          isBrokerOnly || guardEndpointTrimmed.length === 0
                             ? null
-                            : effectiveGuardEndpoint.trim(),
+                            : guardEndpointTrimmed,
                         transport: isBrokerOnly ? "none" : effectiveGuardTransport,
                         secret_ref_id:
                           isBrokerOnly || effectiveGuardSecretRef.trim().length === 0
                             ? null
                             : effectiveGuardSecretRef.trim(),
-                        evaluate_timeout_ms: 2000,
-                        health_check_interval_s: 30,
-                        decision_cache_max_age_s: 300,
+                        evaluate_timeout_ms: parsedEvaluateTimeoutMs,
+                        health_check_interval_s: parsedHealthCheckIntervalS,
+                        decision_cache_max_age_s: parsedDecisionCacheMaxAgeS,
                         fallback_policy_ref:
                           effectiveGuardMode === "guard_optional" &&
                           effectiveGuardFallback.trim().length > 0
@@ -1022,12 +1639,18 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               <p className="space-muted">
                 {readOnlySession
                   ? "Configuration verrouillée en session lecture seule."
-                  : !guardConfigReason.trim()
-                    ? "Renseignez un motif pour enregistrer la configuration."
-                    : effectiveGuardMode === "guard_optional" &&
-                        effectiveGuardFallback !== LOCAL_FALLBACK_POLICY
-                      ? "Choisissez la politique de repli local préautorisée pour ce mode."
-                      : "Attendez la lecture complète de la politique active."}
+                  : guardTransportError
+                    ? guardTransportError
+                    : guardEndpointError
+                      ? guardEndpointError
+                      : !guardTimeoutsValid
+                        ? "Corrigez les délais hors bornes avant d’enregistrer."
+                        : !guardConfigReason.trim()
+                          ? "Renseignez un motif pour enregistrer la configuration."
+                          : effectiveGuardMode === "guard_optional" &&
+                              effectiveGuardFallback !== LOCAL_FALLBACK_POLICY
+                            ? "Choisissez la politique de repli local préautorisée pour ce mode."
+                            : "Attendez la lecture complète de la politique active."}
               </p>
             ) : null}
           </details>
@@ -1046,57 +1669,112 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             label:
               guardRead.state === "ready"
                 ? formatEnumLabel(guardRead.data.guardMode)
-                : "Lecture en cours",
-            tone: "info",
+                : guardRead.state === "error"
+                  ? "Garde indisponible"
+                  : "Lecture en cours",
+            tone:
+              guardRead.state === "ready"
+                ? "info"
+                : guardRead.state === "error"
+                  ? "danger"
+                  : "default",
           },
           {
             label:
-              approvals.length > 0
-                ? `${String(approvals.length)} validations en attente`
-                : "Aucune validation en attente",
-            tone: approvals.length > 0 ? "attention" : "success",
+              recoveryApprovalsRead.state === "ready"
+                ? approvals.length > 0
+                  ? `${String(approvals.length)} validations en attente`
+                  : "Aucune validation en attente"
+                : recoveryApprovalsRead.state === "error"
+                  ? "File d’approbations indisponible"
+                  : "Lecture des validations…",
+            tone:
+              recoveryApprovalsRead.state === "ready"
+                ? approvals.length > 0
+                  ? "attention"
+                  : "success"
+                : recoveryApprovalsRead.state === "error"
+                  ? "danger"
+                  : "default",
           },
         ]}
         fields={[
           {
             label: "Mode de garde",
             value:
-              guardRead.state === "ready" ? formatEnumLabel(guardRead.data.guardMode) : "Inconnu",
+              guardRead.state === "ready"
+                ? formatEnumLabel(guardRead.data.guardMode)
+                : guardRead.state === "error"
+                  ? "Lecture en échec"
+                  : "Lecture en cours…",
           },
           {
             label: "Santé",
             value:
               guardRead.state === "ready"
                 ? formatEnumLabel(guardRead.data.healthStatus)
-                : "Inconnue",
+                : guardRead.state === "error"
+                  ? "Lecture en échec"
+                  : "Lecture en cours…",
           },
           {
             label: "Isolation active",
             value:
-              policySummary?.effectiveIsolationMode === "strict"
-                ? "Strict · confinement système"
-                : "Standard",
+              policyRead.state === "ready"
+                ? policySummary?.effectiveIsolationMode === "strict"
+                  ? "Strict · confinement système"
+                  : policySummary?.effectiveIsolationMode === "standard"
+                    ? "Standard"
+                    : "Non renseigné"
+                : policyRead.state === "error"
+                  ? "Lecture en échec"
+                  : "Lecture en cours…",
           },
           {
             label: "Suspensions actives",
-            value: policySummary?.activeSuspensionsCount ?? 0,
+            value:
+              policyRead.state === "ready" && policySummary
+                ? policySummary.activeSuspensionsCount
+                : policyRead.state === "error"
+                  ? "Lecture en échec"
+                  : "Lecture en cours…",
           },
           {
             label: "Révocations actives",
-            value: policySummary?.activeRevocationsCount ?? 0,
+            value:
+              policyRead.state === "ready" && policySummary
+                ? policySummary.activeRevocationsCount
+                : policyRead.state === "error"
+                  ? "Lecture en échec"
+                  : "Lecture en cours…",
           },
         ]}
         rawData={{
-          guard: guardRead.state === "ready" ? guardRead.data : null,
-          policy: policySummary,
-          pendingApprovalsCount: approvals.length,
+          guard: guardRead.state === "ready" ? guardRead.data : { read_state: guardRead.state },
+          policy: policyRead.state === "ready" ? policySummary : { read_state: policyRead.state },
+          pendingApprovalsCount: recoveryApprovalsRead.state === "ready" ? approvals.length : null,
+          pendingApprovalsReadState: recoveryApprovalsRead.state,
         }}
       />
 
       {!isEnterpriseMode ? (
-        <details className="space-subcard local-disclosure space-mt-3">
+        <details
+          className="space-subcard local-disclosure space-mt-3"
+          open={suspendOpen}
+          onToggle={(event) => {
+            const isOpen = event.currentTarget.open;
+            setSuspendOpen(isOpen);
+            if (!isOpen) {
+              setConfirmSuspendOpen(false);
+            }
+          }}
+        >
           <summary>Suspension d’un sujet</summary>
-          <div className="space-form-grid">
+          <p className="space-muted space-mt-1" data-testid="suspend-global-scope-notice">
+            <strong>Portée globale (tous les projets) :</strong> la suspension bloque le sujet dans
+            l’ensemble des projets de cette instance, indépendamment du projet sélectionné.
+          </p>
+          <div className="space-form-grid space-mt-2">
             <label className="space-field">
               <span>Type de sujet</span>
               <select
@@ -1117,6 +1795,8 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     v === "workflow"
                   ) {
                     setSubjectKind(v);
+                    setSubjectId("");
+                    setConfirmSuspendOpen(false);
                   }
                 }}
               >
@@ -1130,6 +1810,30 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 <option value="workflow">Workflow</option>
               </select>
             </label>
+            <SmartField
+              label="Rechercher un sujet par nom"
+              loading={subjectDirectoryRead.state === "loading"}
+              value={resolvedSubject ? resolvedSubject.id : ""}
+              options={subjectOptions.map((entry) => ({
+                value: entry.id,
+                label: entry.label,
+                description: entry.description,
+                keywords: [entry.id, entry.label],
+              }))}
+              emptyMessage={
+                subjectDirectoryRead.state === "error"
+                  ? "Catalogue de sujets indisponible : saisissez l’UUID ci-dessous."
+                  : `Aucun sujet « ${SUBJECT_KIND_LABELS[subjectKind]} » trouvé.`
+              }
+              placeholder={`Rechercher (${SUBJECT_KIND_LABELS[subjectKind]})…`}
+              disabled={readOnlySession || submittingCmd}
+              onValueChange={(nextId) => {
+                if (nextId) {
+                  setSubjectId(nextId);
+                  setConfirmSuspendOpen(false);
+                }
+              }}
+            />
             <label className="space-field">
               <span>Identifiant UUID du sujet</span>
               <input
@@ -1140,6 +1844,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 placeholder="00000000-0000-4000-8000-000000000000"
                 onChange={(event) => {
                   setSubjectId(event.currentTarget.value);
+                  setConfirmSuspendOpen(false);
                 }}
               />
             </label>
@@ -1156,14 +1861,53 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               />
             </label>
           </div>
+          {resolvedSubject ? (
+            <p className="space-subtitle space-mt-1" data-testid="suspend-resolved-target">
+              Cible identifiée : <strong>{resolvedSubject.label}</strong> (
+              {SUBJECT_KIND_LABELS[subjectKind]})
+            </p>
+          ) : null}
           <Button
             className="control-button space-mt-2"
-            isPending={submittingCmd}
+            isPending={pendingOperation === "SuspendSubject"}
             isDisabled={
               readOnlySession || submittingCmd || !isValidUuid(subjectId) || !suspendReason.trim()
             }
             onPress={() => {
-              if (readOnlySession || submittingCmd || !isValidUuid(subjectId)) return;
+              if (
+                readOnlySession ||
+                submittingCmd ||
+                !isValidUuid(subjectId) ||
+                !suspendReason.trim()
+              ) {
+                return;
+              }
+              setConfirmSuspendOpen(true);
+            }}
+          >
+            Suspendre le sujet (portée globale)
+          </Button>
+          <InlineConfirmDialog
+            open={confirmSuspendOpen && !readOnlySession && isValidUuid(subjectId)}
+            title="Confirmer la suspension globale ?"
+            description={`Type : ${SUBJECT_KIND_LABELS[subjectKind]} · Cible : ${
+              resolvedSubject
+                ? `« ${resolvedSubject.label} » (${subjectId.trim()})`
+                : subjectId.trim()
+            } · Portée : globale (tous les projets de l’instance) · Motif : ${suspendReason.trim()}.`}
+            confirmLabel="Confirmer la suspension globale"
+            isPending={pendingOperation === "SuspendSubject"}
+            testId="guard-suspend-confirm-dialog"
+            onConfirm={() => {
+              setConfirmSuspendOpen(false);
+              if (
+                readOnlySession ||
+                submittingCmd ||
+                !isValidUuid(subjectId) ||
+                !suspendReason.trim()
+              ) {
+                return;
+              }
               // AUD-P5-UNLEASH-009 : transmettre `subject_kind` obligatoire + `expectedRevision: 0`
               // pour une nouvelle suspension (au lieu de 1 codé en dur sans subject_kind).
               void cmd.submit("SuspendSubject", {
@@ -1179,13 +1923,14 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 },
               });
             }}
-          >
-            Suspendre le sujet
-          </Button>
+            onCancel={() => {
+              setConfirmSuspendOpen(false);
+            }}
+          />
           {!readOnlySession && (!isValidUuid(subjectId) || !suspendReason.trim()) ? (
             <p className="space-muted">
               {!isValidUuid(subjectId)
-                ? "Saisissez un identifiant UUID valide pour activer la suspension."
+                ? "Saisissez ou sélectionnez un identifiant UUID valide pour activer la suspension."
                 : "Renseignez un motif de suspension."}
             </p>
           ) : null}

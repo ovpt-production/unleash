@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TransportAdapter } from "../../ipc/types";
 import type { Reading } from "../../ipc/useIpcRead";
 import { conversationDetail, type AssistantTurn, type ChatMessage } from "./chatViews";
 
 export const CHAT_PAGE_SIZE = 40;
 const POLL_DELAY_MS = 900;
+const TAIL_CURSOR = "tail";
+const TAIL_BEFORE_PREFIX = "tail_before_";
 
 type ThreadRequest = { transport: TransportAdapter; projectId: string | null; threadId: string };
 type ThreadDetail = Pick<
@@ -14,14 +16,36 @@ type ThreadDetail = Pick<
   "conversation" | "messages" | "turns"
 >;
 type ThreadPage = { cursor: string | null; projection: ReturnType<typeof conversationDetail> };
-type ThreadSnapshot = { pages: ThreadPage[]; detail: ThreadDetail };
+type ThreadSnapshot = {
+  mode: "tail" | "forward";
+  pages: ThreadPage[];
+  olderCursor: string | null;
+  revision: number;
+  detail: ThreadDetail;
+};
 type Checkpoint = { prefix: ThreadPage[]; anchor: ThreadPage };
+
+export type ChatThreadState = {
+  reading: Reading<ThreadDetail>;
+  hasOlderPages: boolean;
+  loadingOlderPages: boolean;
+  loadOlderPages: () => void;
+};
 
 export function isGenerating(turn: AssistantTurn) {
   return turn.state === "queued" || turn.state === "running";
 }
 
-function combine(pages: ThreadPage[], conversation: ThreadDetail["conversation"]): ThreadSnapshot {
+function isTailCursor(cursor: string | null): boolean {
+  return cursor === null || cursor.startsWith(TAIL_BEFORE_PREFIX);
+}
+
+function combine(
+  pages: ThreadPage[],
+  conversation: ThreadDetail["conversation"],
+  mode: "tail" | "forward",
+  olderCursor: string | null,
+): ThreadSnapshot {
   const messages = new Map<string, ChatMessage>();
   const turns = new Map<string, AssistantTurn>();
   for (const { projection } of pages) {
@@ -29,36 +53,58 @@ function combine(pages: ThreadPage[], conversation: ThreadDetail["conversation"]
     for (const turn of projection.turns) turns.set(turn.id, turn);
   }
   return {
+    mode,
     pages,
+    olderCursor,
+    revision: conversation.revision,
     detail: { conversation, messages: [...messages.values()], turns: [...turns.values()] },
   };
+}
+
+async function fetchConversationPage(
+  request: ThreadRequest,
+  cursor: string | null,
+): Promise<ReturnType<typeof conversationDetail>> {
+  const { result } = await request.transport.executeQuery("GetConversation", {
+    project_id: request.projectId,
+    payload: {
+      conversation_id: request.threadId,
+      page_size: CHAT_PAGE_SIZE,
+      ...(cursor === null ? {} : { opaque_cursor: cursor }),
+    },
+  });
+  const projection = conversationDetail(result);
+  const { conversation } = projection;
+  if (conversation.id !== request.threadId || conversation.projectId !== request.projectId) {
+    throw new Error("La projection ne correspond pas à la conversation ouverte.");
+  }
+  return projection;
 }
 
 async function scanThread(
   request: ThreadRequest,
   isCurrent: () => boolean,
   checkpoint?: Checkpoint,
+  initialPage?: ThreadPage,
 ): Promise<ThreadSnapshot | null | undefined> {
   const pages = [...(checkpoint?.prefix ?? [])];
   const seenCursors = new Set(pages.map(({ cursor }) => cursor));
   let cursor = checkpoint?.anchor.cursor ?? null;
   let revision: number | undefined;
+  if (initialPage) {
+    pages.push(initialPage);
+    seenCursors.add(initialPage.cursor);
+    revision = initialPage.projection.conversation.revision;
+    cursor = initialPage.projection.next;
+    if (cursor === null) {
+      return combine(pages, initialPage.projection.conversation, "forward", null);
+    }
+  }
   while (isCurrent()) {
     if (seenCursors.has(cursor)) throw new Error("Le curseur de la conversation se répète.");
     seenCursors.add(cursor);
-    const { result } = await request.transport.executeQuery("GetConversation", {
-      project_id: request.projectId,
-      payload: {
-        conversation_id: request.threadId,
-        page_size: CHAT_PAGE_SIZE,
-        ...(cursor === null ? {} : { opaque_cursor: cursor }),
-      },
-    });
-    const projection = conversationDetail(result);
+    const projection = await fetchConversationPage(request, cursor);
     const { conversation } = projection;
-    if (conversation.id !== request.threadId || conversation.projectId !== request.projectId) {
-      throw new Error("La projection ne correspond pas à la conversation ouverte.");
-    }
     if (revision === undefined) {
       const anchor = checkpoint?.anchor.projection;
       // These cursors page a chronological list. Appends before the cached
@@ -76,7 +122,7 @@ async function scanThread(
     }
     pages.push({ cursor, projection });
     cursor = projection.next;
-    if (cursor === null) return combine(pages, conversation);
+    if (cursor === null) return combine(pages, conversation, "forward", null);
   }
 }
 
@@ -84,7 +130,45 @@ async function readThread(
   request: ThreadRequest,
   isCurrent: () => boolean,
   previous?: ThreadSnapshot,
-) {
+): Promise<ThreadSnapshot | undefined> {
+  // AUI-1054 : lecture directe de la fin du fil (1 requête) pour éviter de balayer toutes les pages.
+  if (!previous || previous.mode === "tail") {
+    try {
+      const tailProjection = await fetchConversationPage(request, TAIL_CURSOR);
+      if (!isCurrent()) return undefined;
+      if (isTailCursor(tailProjection.next)) {
+        if (
+          previous &&
+          previous.mode === "tail" &&
+          previous.pages.length > 1 &&
+          tailProjection.conversation.revision >= previous.revision
+        ) {
+          const olderPages = previous.pages.slice(0, -1);
+          const mergedPages: ThreadPage[] = [
+            ...olderPages,
+            { cursor: TAIL_CURSOR, projection: tailProjection },
+          ];
+          return combine(mergedPages, tailProjection.conversation, "tail", previous.olderCursor);
+        }
+        return combine(
+          [{ cursor: TAIL_CURSOR, projection: tailProjection }],
+          tailProjection.conversation,
+          "tail",
+          tailProjection.next,
+        );
+      }
+      // Le serveur/fixture a ignoré `tail` et renvoyé un curseur avant classique :
+      // on réutilise directement cette première page sans relancer l'appel initial.
+      const continued = await scanThread(request, isCurrent, undefined, {
+        cursor: null,
+        projection: tailProjection,
+      });
+      if (continued !== null) return continued;
+    } catch {
+      // Serveur ou fixture ne prenant pas en charge le curseur `tail` : repli avant classique.
+    }
+  }
+
   const activeIndex = previous?.pages.findIndex((page) => page.projection.turns.some(isGenerating));
   if (previous && activeIndex !== undefined && activeIndex > 0) {
     const anchor = previous.pages[activeIndex];
@@ -113,7 +197,7 @@ export function useChatThread(
   projectId: string | null,
   threadId: string | null,
   attempt: number,
-): Reading<ThreadDetail> {
+): ChatThreadState {
   const request = useMemo(
     () => (threadId === null ? null : { transport, projectId, threadId }),
     [transport, projectId, threadId],
@@ -122,9 +206,18 @@ export function useChatThread(
     request: ThreadRequest;
     attempt: number;
     result: Reading<ThreadDetail>;
+    snapshot?: ThreadSnapshot;
   } | null>(null);
+  const [loadingOlderPages, setLoadingOlderPages] = useState(false);
+  const snapshotRef = useRef<ThreadSnapshot | null>(null);
+  const requestRef = useRef<ThreadRequest | null>(request);
+  const attemptRef = useRef(attempt);
+  requestRef.current = request;
+  attemptRef.current = attempt;
 
   useEffect(() => {
+    snapshotRef.current = null;
+    setLoadingOlderPages(false);
     if (request === null) return;
     let current = true;
     let timer: number | undefined;
@@ -134,8 +227,9 @@ export function useChatThread(
       try {
         const snapshot = await readThread(request, () => current, previous);
         if (!current || snapshot === undefined) return;
+        snapshotRef.current = snapshot;
         const data = snapshot.detail;
-        setSettled({ request, attempt, result: { state: "ready", data } });
+        setSettled({ request, attempt, result: { state: "ready", data }, snapshot });
         if (data.turns.some(isGenerating)) {
           timer = window.setTimeout(() => void read(snapshot), POLL_DELAY_MS);
         }
@@ -153,6 +247,9 @@ export function useChatThread(
             code,
             previousData: previous?.request === request ? latestThread(previous.result) : undefined,
           },
+          ...(previous?.request === request && previous.snapshot
+            ? { snapshot: previous.snapshot }
+            : {}),
         }));
       }
     }
@@ -164,13 +261,78 @@ export function useChatThread(
     };
   }, [attempt, request]);
 
-  if (settled?.request !== request || settled.attempt !== attempt) {
-    return {
-      state: "loading",
-      previousData: settled?.request === request ? latestThread(settled.result) : undefined,
-    };
-  }
-  return settled.result;
+  const loadOlderPages = useCallback(() => {
+    const activeRequest = requestRef.current;
+    const currentSnapshot = snapshotRef.current;
+    if (
+      !activeRequest ||
+      !currentSnapshot ||
+      currentSnapshot.mode !== "tail" ||
+      currentSnapshot.olderCursor === null ||
+      loadingOlderPages
+    ) {
+      return;
+    }
+    const targetAttempt = attemptRef.current;
+    const cursorToLoad = currentSnapshot.olderCursor;
+    setLoadingOlderPages(true);
+    void (async () => {
+      try {
+        const olderProjection = await fetchConversationPage(activeRequest, cursorToLoad);
+        if (requestRef.current !== activeRequest || attemptRef.current !== targetAttempt) {
+          return;
+        }
+        // Préserver la cohérence de révision : si le fil a changé, re-ancrer proprement la fin.
+        if (olderProjection.conversation.revision !== currentSnapshot.revision) {
+          const refreshed = await readThread(
+            activeRequest,
+            () => requestRef.current === activeRequest && attemptRef.current === targetAttempt,
+          );
+          if (refreshed) {
+            snapshotRef.current = refreshed;
+            setSettled({
+              request: activeRequest,
+              attempt: targetAttempt,
+              result: { state: "ready", data: refreshed.detail },
+              snapshot: refreshed,
+            });
+          }
+          return;
+        }
+        const merged = combine(
+          [{ cursor: cursorToLoad, projection: olderProjection }, ...currentSnapshot.pages],
+          currentSnapshot.detail.conversation,
+          "tail",
+          isTailCursor(olderProjection.next) ? olderProjection.next : null,
+        );
+        snapshotRef.current = merged;
+        setSettled({
+          request: activeRequest,
+          attempt: targetAttempt,
+          result: { state: "ready", data: merged.detail },
+          snapshot: merged,
+        });
+      } catch {
+        // Laisser l'utilisateur relancer via le même bouton sans perdre la tranche déjà affichée.
+      } finally {
+        if (requestRef.current === activeRequest && attemptRef.current === targetAttempt) {
+          setLoadingOlderPages(false);
+        }
+      }
+    })();
+  }, [loadingOlderPages]);
+
+  const isCurrentSettled = settled?.request === request && settled.attempt === attempt;
+  const reading: Reading<ThreadDetail> = isCurrentSettled
+    ? settled.result
+    : {
+        state: "loading",
+        previousData: settled?.request === request ? latestThread(settled.result) : undefined,
+      };
+  const hasOlderPages =
+    isCurrentSettled && settled.snapshot?.mode === "tail" && settled.snapshot.olderCursor !== null;
+
+  return { reading, hasOlderPages, loadingOlderPages, loadOlderPages };
 }
 
 export function latestThread(reading: Reading<ThreadDetail>) {

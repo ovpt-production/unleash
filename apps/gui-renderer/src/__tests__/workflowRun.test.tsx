@@ -100,20 +100,20 @@ async function chooseProject(user: ReturnType<typeof userEvent.setup>, name: str
 async function browseRuns(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
   await chooseProject(user, "Atlas");
-  return within(await screen.findByRole("region", { name: "Runs du projet" }));
+  return within(await screen.findByRole("region", { name: "Exécutions du projet" }));
 }
 
 async function consultRun(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
   await chooseProject(user, "Atlas");
   await user.click(await screen.findByText("Ouvrir par identifiant", { exact: true }));
-  await user.type(screen.getByRole("textbox", { name: "Identifiant du run" }), runId);
+  await user.type(screen.getByRole("textbox", { name: "Identifiant de l’exécution" }), runId);
   await user.keyboard("{Enter}");
 }
 
 async function openTechnicalRunDetails(user: ReturnType<typeof userEvent.setup>) {
-  const detail = within(await screen.findByRole("region", { name: "Détail du run" }));
-  await user.click(detail.getByText("Informations techniques du run", { exact: true }));
+  const detail = within(await screen.findByRole("region", { name: "Détail de l’exécution" }));
+  await user.click(detail.getByText("Informations techniques de l’exécution", { exact: true }));
   return detail;
 }
 
@@ -177,7 +177,7 @@ it("T-F014-012 (renderer) — annule un run en pause avec le contrat IPC v2", as
 
   await consultRun(user);
   await user.click(await screen.findByRole("button", { name: "Annuler l’exécution" }));
-  await user.click(await screen.findByRole("button", { name: "Confirmer l’annulation" }));
+  await user.click(await screen.findByRole("button", { name: "Arrêter cette exécution" }));
 
   await waitFor(() => {
     expect(cancel).toHaveBeenCalledTimes(1);
@@ -189,7 +189,7 @@ it("T-F014-012 (renderer) — annule un run en pause avec le contrat IPC v2", as
     project_id: projectId,
     aggregate_id: runId,
     expected_revision: 3,
-    payload: { reason: "Annulation demandée depuis la fiche du run" },
+    payload: { reason: "Annulation demandée depuis la fiche de l’exécution" },
   });
   expect(await screen.findByTestId("workflow-run-state")).toHaveTextContent("Annulé");
   const feedback = screen.getByTestId("run-control-feedback");
@@ -202,7 +202,7 @@ it("T-F014-012 (renderer) — annule un run en pause avec le contrat IPC v2", as
   expect(feedback).toHaveTextContent("CancelRun");
   expect(feedback).toHaveTextContent(runId);
   const detail = await openTechnicalRunDetails(user);
-  expect(detail.getByText("Révision du run").nextElementSibling).toHaveTextContent("7");
+  expect(detail.getByText("Révision de l’exécution").nextElementSibling).toHaveTextContent("7");
 });
 
 it("T-F005-001 (renderer) — prépare une version publiée et relit le run créé", async () => {
@@ -270,12 +270,12 @@ it("T-F005-001 (renderer) — prépare une version publiée et relit le run cré
   await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
   await chooseProject(user, "Atlas");
   await fillRunPreparation(user);
-  await user.click(screen.getByRole("button", { name: "Préparer le run" }));
+  await user.click(screen.getByRole("button", { name: "Préparer l’exécution" }));
 
-  const observed = within(await screen.findByRole("region", { name: "Run créé" }));
+  const observed = within(await screen.findByRole("region", { name: "Exécution créée" }));
   expect(screen.getByRole("group", { name: "Suivi de la préparation" })).toHaveFocus();
   await user.tab();
-  expect(screen.getByRole("button", { name: "Consulter le run créé" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Consulter l’exécution créée" })).toHaveFocus();
   await user.click(observed.getByText("Informations techniques de la préparation"));
   expect(observed.getByText(submittedRun ?? "Identifiant absent")).toBeVisible();
   expect(observed.getByText("workflow.feature@1")).toBeVisible();
@@ -335,15 +335,15 @@ it("T-F005-009 (renderer) — isole une préparation incertaine et relit le mêm
   await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
   await chooseProject(user, "Atlas");
   await fillRunPreparation(user);
-  await user.click(screen.getByRole("button", { name: "Préparer le run" }));
+  await user.click(screen.getByRole("button", { name: "Préparer l’exécution" }));
 
   const preparation = within(screen.getByRole("group", { name: "Suivi de la préparation" }));
   const unknown = await preparation.findByRole("alert");
   expect(unknown).toHaveTextContent("Préparation non confirmée.");
   await user.click(screen.getByText("Référence de l’exécution"));
   expect(screen.getByText(requestedId ?? "Identifiant absent")).toBeVisible();
-  expect(screen.queryByRole("region", { name: "Run créé" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Préparer le run" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Exécution créée" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Préparer l’exécution" })).not.toBeInTheDocument();
 
   await chooseProject(user, "Nova");
   expect(
@@ -352,11 +352,11 @@ it("T-F005-009 (renderer) — isole une préparation incertaine et relit le mêm
   await user.click(await screen.findByRole("button", { name: "Mode avancé" }));
   expect(screen.getByRole("textbox", { name: "Identifiant du workflow" })).toHaveValue("");
   await chooseProject(user, "Atlas");
-  const reread = await screen.findByRole("button", { name: "Relire le run demandé" });
+  const reread = await screen.findByRole("button", { name: "Relire l’exécution demandée" });
   committed = true;
   await user.click(reread);
 
-  const observed = within(await screen.findByRole("region", { name: "Run créé" }));
+  const observed = within(await screen.findByRole("region", { name: "Exécution créée" }));
   await user.click(observed.getByText("Informations techniques de la préparation"));
   expect(observed.getByText(requestedId ?? "Identifiant absent")).toBeVisible();
   expect(invokedWorkflowCommands(invoke.mock.calls)).toEqual([
@@ -397,16 +397,16 @@ it("T-F005-008 (renderer) — transmet le prédécesseur et rend le refus explic
   await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
   await chooseProject(user, "Atlas");
   await fillRunPreparation(user);
-  const predecessor = screen.getByRole("textbox", { name: "Run prédécesseur (facultatif)" });
+  const predecessor = screen.getByRole("textbox", { name: "Exécution précédente (facultatif)" });
   await user.type(predecessor, runId);
-  await user.click(screen.getByRole("button", { name: "Préparer le run" }));
+  await user.click(screen.getByRole("button", { name: "Préparer l’exécution" }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "L’exécution précédente doit être terminée.",
   );
   expect(predecessor).toHaveValue(runId);
-  expect(screen.getByRole("button", { name: "Préparer le run" })).toBeEnabled();
-  expect(screen.queryByRole("region", { name: "Run créé" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Préparer l’exécution" })).toBeEnabled();
+  expect(screen.queryByRole("region", { name: "Exécution créée" })).not.toBeInTheDocument();
   expect(invokedWorkflowCommands(invoke.mock.calls)).toEqual([
     "op_get_daemon_status",
     "op_list_projects",
@@ -436,7 +436,7 @@ it("T-F005-001 (renderer) — lit la version engagée et l’état du run demand
   expect(invoke.mock.calls.some(([command]) => command === "op_get_run")).toBe(false);
   await chooseProject(user, "Atlas");
   await user.click(await screen.findByText("Ouvrir par identifiant", { exact: true }));
-  await user.type(screen.getByRole("textbox", { name: "Identifiant du run" }), runId);
+  await user.type(screen.getByRole("textbox", { name: "Identifiant de l’exécution" }), runId);
   await user.keyboard("{Enter}");
 
   const detail = await openTechnicalRunDetails(user);
@@ -445,7 +445,7 @@ it("T-F005-001 (renderer) — lit la version engagée et l’état du run demand
   expect(detail.getAllByText("workflow.feature@1")[0]).toBeVisible();
   expect(detail.getByText(definition)).toBeVisible();
   expect(detail.getByText(bundle)).toBeVisible();
-  expect(detail.queryByRole("button", { name: "Démarrer le run" })).not.toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: "Démarrer l’exécution" })).not.toBeInTheDocument();
   expect(invokedWorkflowCommands(invoke.mock.calls)).toEqual([
     "op_get_daemon_status",
     "op_list_projects",
@@ -495,13 +495,13 @@ it("T-F005-001 (renderer) — ignore la réponse tardive après le changement de
   await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
   await chooseProject(user, "Atlas");
   await user.click(await screen.findByText("Ouvrir par identifiant", { exact: true }));
-  await user.type(screen.getByRole("textbox", { name: "Identifiant du run" }), runId);
+  await user.type(screen.getByRole("textbox", { name: "Identifiant de l’exécution" }), runId);
   await user.keyboard("{Enter}");
-  expect(await screen.findByText("Lecture du run…")).toBeVisible();
+  expect(await screen.findByText("Lecture de l’exécution…")).toBeVisible();
 
   await chooseProject(user, "Nova");
   await user.click(await screen.findByText("Ouvrir par identifiant", { exact: true }));
-  const runInput = screen.getByRole("textbox", { name: "Identifiant du run" });
+  const runInput = screen.getByRole("textbox", { name: "Identifiant de l’exécution" });
   expect(runInput).toHaveValue("");
   await user.type(runInput, otherRun);
   await user.keyboard("{Enter}");
@@ -565,7 +565,9 @@ it("T-F005-001 (renderer) — ouvre un run depuis la liste paginée de son proje
   expect(await listing.findByText("Workflow feature@2")).toBeVisible();
   expect(listing.queryByText("Workflow feature@1")).not.toBeInTheDocument();
   expect(listing.getByRole("button", { name: "Page suivante" })).toBeDisabled();
-  await user.click(listing.getByRole("button", { name: `Ouvrir le run ${selected.run_id}` }));
+  await user.click(
+    listing.getByRole("button", { name: new RegExp(`^Ouvrir .*${selected.run_id.slice(-8)}$`) }),
+  );
 
   const detail = await openTechnicalRunDetails(user);
   expect(detail.getByText(selected.run_id)).toBeVisible();
@@ -653,9 +655,9 @@ it("T-F005-001 (renderer) — repart sans curseur lors du changement de projet",
   const atlas = await browseRuns(user);
   expect(await atlas.findByText("Workflow feature@1")).toBeVisible();
   await user.click(atlas.getByRole("button", { name: "Page suivante" }));
-  expect(await atlas.findByRole("status")).toHaveTextContent("Lecture des runs");
+  expect(await atlas.findByRole("status")).toHaveTextContent("Lecture des exécutions");
   await chooseProject(user, "Nova");
-  const nova = within(await screen.findByRole("region", { name: "Runs du projet" }));
+  const nova = within(await screen.findByRole("region", { name: "Exécutions du projet" }));
   expect(await nova.findByText("Aucune exécution sur cette page.")).toBeVisible();
 
   await act(async () => {
@@ -735,7 +737,8 @@ it("T-F005-004 (renderer) — démarre le run exact et relit son état engagé",
   await user.tab();
   await user.tab();
   await user.tab();
-  expect(screen.getByRole("button", { name: "Démarrer le run" })).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Démarrer l’exécution" })).toHaveFocus();
   await user.keyboard("{Enter}");
 
   const detail = await openTechnicalRunDetails(user);
@@ -743,7 +746,7 @@ it("T-F005-004 (renderer) — démarre le run exact et relit son état engagé",
     expect(detail.getByTestId("workflow-run-state")).toHaveTextContent("En cours");
   });
   expect(detail.getAllByText("workflow.feature@1")[0]).toBeVisible();
-  expect(detail.queryByRole("button", { name: "Démarrer le run" })).not.toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: "Démarrer l’exécution" })).not.toBeInTheDocument();
   expect(invokedWorkflowCommands(invoke.mock.calls)).toEqual([
     "op_get_daemon_status",
     "op_list_projects",
@@ -783,11 +786,11 @@ it("T-F005-009 (renderer) — relit un démarrage incertain sans renvoyer de com
   render(<App agentCount={4} eventTotalCount={12} diffLineCount={20} />);
 
   await consultRun(user);
-  await user.click(await screen.findByRole("button", { name: "Démarrer le run" }));
+  await user.click(await screen.findByRole("button", { name: "Démarrer l’exécution" }));
 
   expect(await screen.findByText("Démarrage non confirmé.")).toBeVisible();
   expect(screen.queryByText("En cours")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Démarrer le run" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Démarrer l’exécution" })).not.toBeInTheDocument();
   committed = true;
   await user.click(screen.getByRole("button", { name: "Relire le résultat du démarrage" }));
 
@@ -834,12 +837,12 @@ it("T-F005-001 (renderer) — relit la révision après un conflit de démarrage
   render(<App agentCount={4} eventTotalCount={12} diffLineCount={20} />);
 
   await consultRun(user);
-  await user.click(await screen.findByRole("button", { name: "Démarrer le run" }));
+  await user.click(await screen.findByRole("button", { name: "Démarrer l’exécution" }));
 
   const detail = await openTechnicalRunDetails(user);
   expect(await detail.findByText("2")).toBeVisible();
   expect(detail.getByText("Préparé")).toBeVisible();
-  expect(detail.getByRole("alert")).toHaveTextContent("Les données du run ont changé.");
+  expect(detail.getByRole("alert")).toHaveTextContent("Les données de l’exécution ont changé.");
   expect(invokedWorkflowCommands(invoke.mock.calls)).toEqual([
     "op_get_daemon_status",
     "op_list_projects",
@@ -880,7 +883,7 @@ it("T-F005-009 (renderer) — conserve l’identité d’une reprise autorisée 
   render(<App agentCount={4} eventTotalCount={12} diffLineCount={20} />);
 
   await consultRun(user);
-  await user.click(await screen.findByRole("button", { name: "Démarrer le run" }));
+  await user.click(await screen.findByRole("button", { name: "Démarrer l’exécution" }));
   const retry = await screen.findByRole("button", { name: "Reprendre le démarrage" });
   expect(starts).toHaveLength(1);
   await user.click(retry);
@@ -925,13 +928,13 @@ it("T-F005-004 (renderer) — affiche le budget épuisé comme un refus de déma
   render(<App agentCount={4} eventTotalCount={12} diffLineCount={20} />);
 
   await consultRun(user);
-  await user.click(await screen.findByRole("button", { name: "Démarrer le run" }));
+  await user.click(await screen.findByRole("button", { name: "Démarrer l’exécution" }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Budget d’activation épuisé.");
   expect(screen.getByText("Préparé")).toBeVisible();
   expect(screen.queryByText("Démarrage non confirmé.")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Démarrer le run" })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Actualiser le run" }));
+  expect(screen.queryByRole("button", { name: "Démarrer l’exécution" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Actualiser l’exécution" }));
   expect(await screen.findByText("Préparé")).toBeVisible();
   expect(invokedWorkflowCommands(invoke.mock.calls)).toEqual([
     "op_get_daemon_status",
@@ -1069,7 +1072,7 @@ it("T-F005-001 (renderer) — actualise la liste ouverte après confirmation de 
   const listing = await browseRuns(user);
   expect(await listing.findByText("Aucune exécution sur cette page.")).toBeVisible();
   await fillRunPreparation(user);
-  await user.click(screen.getByRole("button", { name: "Préparer le run" }));
+  await user.click(screen.getByRole("button", { name: "Préparer l’exécution" }));
   await waitFor(() => {
     expect(getReads).toBe(1);
   });
@@ -1084,21 +1087,21 @@ it("T-F005-001 (renderer) — actualise la liste ouverte après confirmation de 
     resolveCreation(atSequence(response({ ...prepared, run_id: createdRun }), 13));
     await creationRead;
   });
-  const created = within(await screen.findByRole("region", { name: "Run créé" }));
+  const created = within(await screen.findByRole("region", { name: "Exécution créée" }));
   await user.click(created.getByText("Informations techniques de la préparation"));
   expect(created.getByText(createdRun)).toBeVisible();
-  const currentList = () => within(screen.getByRole("region", { name: "Runs du projet" }));
+  const currentList = () => within(screen.getByRole("region", { name: "Exécutions du projet" }));
   await waitFor(() => {
     expect(
-      currentList().getByRole("button", { name: `Ouvrir le run ${createdRun}` }),
+      currentList().getByRole("button", { name: new RegExp(`^Ouvrir .*${createdRun.slice(-8)}$`) }),
     ).toBeVisible();
   });
   expect(currentList().getByText("Préparé")).toBeVisible();
   expect(listPhases).toContain("prepared");
 
-  await user.click(created.getByRole("button", { name: "Consulter le run créé" }));
-  const detail = within(await screen.findByRole("region", { name: "Détail du run" }));
-  const startButton = await detail.findByRole("button", { name: "Démarrer le run" });
+  await user.click(created.getByRole("button", { name: "Consulter l’exécution créée" }));
+  const detail = within(await screen.findByRole("region", { name: "Détail de l’exécution" }));
+  const startButton = await detail.findByRole("button", { name: "Démarrer l’exécution" });
   const beforeStartReadCount = listPhases.length;
   await user.click(startButton);
   await waitFor(() => {
@@ -1122,7 +1125,9 @@ it("T-F005-001 (renderer) — actualise la liste ouverte après confirmation de 
   await waitFor(() => {
     expect(currentList().getByText("En cours")).toBeVisible();
   });
-  expect(currentList().getByRole("button", { name: `Ouvrir le run ${createdRun}` })).toBeVisible();
+  expect(
+    currentList().getByRole("button", { name: new RegExp(`^Ouvrir .*${createdRun.slice(-8)}$`) }),
+  ).toBeVisible();
   expect(listPhases.slice(beforeStartReadCount)).toContain("running");
   expect(invoke.mock.calls.filter(([command]) => command === "op_create_run")).toHaveLength(1);
   expect(invoke.mock.calls.filter(([command]) => command === "op_start_run")).toHaveLength(1);
@@ -1173,10 +1178,10 @@ it("filtre les runs non terminés de la page après le clic KPI", async () => {
       </NavigationTargetContext.Provider>
     </ProjectContext.Provider>,
   );
-  expect(await screen.findByRole("button", { name: "Ouvrir le run " + runId })).toBeVisible();
   expect(
-    screen.queryByRole("button", { name: "Ouvrir le run 00000000-0000-4000-8000-000000000011" }),
-  ).not.toBeInTheDocument();
+    await screen.findByRole("button", { name: new RegExp(`^Ouvrir .*${runId.slice(-8)}$`) }),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Ouvrir .*00000011/ })).not.toBeInTheDocument();
   expect(screen.getByText("Exécutions non terminées de cette page.")).toBeVisible();
 });
 
@@ -1246,7 +1251,7 @@ it("relit les références automation et le plan engagé du run CSV", async () =
     queries: { GetRun: response({ ...prepared, automation }), GetWorkflowVersion: response({}) },
   });
   render(<WorkflowRunViewer transport={transport} projectId={projectId} runId={runId} />);
-  expect(await screen.findByText("Données engagées du run")).toBeVisible();
+  expect(await screen.findByText("Données engagées de l’exécution")).toBeVisible();
   expect(screen.getByText(automation.data_revision_id)).toBeVisible();
   expect(screen.getByText(automation.automation_version_id)).toBeVisible();
   expect(screen.getByText("Revue contrôlée")).toBeVisible();
@@ -1271,7 +1276,7 @@ it("M58 — masque les empreintes SHA-256 av-/dr- derrière un tiroir technique 
     },
   });
   render(<WorkflowRunViewer transport={transport} projectId={projectId} runId={runId} />);
-  const section = await screen.findByRole("region", { name: "Données engagées du run" });
+  const section = await screen.findByRole("region", { name: "Données engagées de l’exécution" });
   expect(within(section).getByText("Rejeu déterministe")).toBeVisible();
   expect(within(section).getByText("Procédure scellée (vérifiée)")).toBeVisible();
   expect(within(section).getByText("Révision validée (scellée)")).toBeVisible();
@@ -1446,15 +1451,15 @@ it("T-F005-001 M16 — relit un aperçu périmé avant confirmation explicite", 
   render(<App agentCount={4} eventTotalCount={12} diffLineCount={20} />);
 
   await consultRun(user);
-  await user.click(await screen.findByRole("button", { name: "Démarrer le run" }));
+  await user.click(await screen.findByRole("button", { name: "Démarrer l’exécution" }));
 
   const detail = await openTechnicalRunDetails(user);
   expect(await detail.findByText("2")).toBeVisible();
   expect(detail.getByText("Préparé")).toBeVisible();
-  expect(detail.getByRole("alert")).toHaveTextContent("L’aperçu préparé du run a changé.");
+  expect(detail.getByRole("alert")).toHaveTextContent("L’aperçu préparé de l’exécution a changé.");
   expect(attempts).toHaveLength(1);
   expect(attempts[0]?.payload).toEqual({ expected_preview_digest: "sha256:" + "1".repeat(64) });
-  await user.click(await screen.findByRole("button", { name: "Démarrer le run" }));
+  await user.click(await screen.findByRole("button", { name: "Démarrer l’exécution" }));
   expect(attempts[1]?.payload).toEqual({ expected_preview_digest: digest() });
   expect(attempts[1]?.command_id).not.toEqual(attempts[0]?.command_id);
 });
@@ -1466,7 +1471,7 @@ it("T-F005-001 M16 — un worker terminé ne figure pas comme actif", async () =
     },
   });
   render(<WorkflowRunViewer transport={transport} projectId={projectId} runId={runId} />);
-  await userEvent.setup().click(await screen.findByText("Informations techniques du run"));
+  await userEvent.setup().click(await screen.findByText("Informations techniques de l’exécution"));
   expect(screen.queryByText("Workers de replay actifs")).not.toBeInTheDocument();
   expect(screen.getByText("Workers de replay observés")).toBeVisible();
 });

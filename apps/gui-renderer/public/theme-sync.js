@@ -156,6 +156,41 @@
     return "light";
   }
 
+  var THEME_COLOR_LIGHT = "#F8FAFC";
+  var THEME_COLOR_DARK = "#0B0F14";
+
+  function updateThemeColorMeta(preference, resolvedTheme) {
+    if (typeof document === "undefined") {
+      return;
+    }
+    var resolvedColor = resolvedTheme === "dark" ? THEME_COLOR_DARK : THEME_COLOR_LIGHT;
+    var metas = document.querySelectorAll('meta[name="theme-color"]');
+    if (metas.length === 0) {
+      if (document.head) {
+        var created = document.createElement("meta");
+        created.setAttribute("name", "theme-color");
+        created.setAttribute("content", resolvedColor);
+        document.head.appendChild(created);
+      }
+      return;
+    }
+    for (var i = 0; i < metas.length; i += 1) {
+      var tag = metas[i];
+      var media = (tag.getAttribute("media") || "").trim();
+      var targetColor = resolvedColor;
+      if (preference === "system") {
+        if (media.indexOf("prefers-color-scheme: dark") !== -1) {
+          targetColor = THEME_COLOR_DARK;
+        } else if (media.indexOf("prefers-color-scheme: light") !== -1) {
+          targetColor = THEME_COLOR_LIGHT;
+        }
+      }
+      if (tag.getAttribute("content") !== targetColor) {
+        tag.setAttribute("content", targetColor);
+      }
+    }
+  }
+
   function updateColorSchemeMeta(preference, resolvedTheme) {
     if (typeof document === "undefined") {
       return;
@@ -170,6 +205,7 @@
     if (meta && meta.getAttribute("content") !== content) {
       meta.setAttribute("content", content);
     }
+    updateThemeColorMeta(preference, resolvedTheme);
   }
 
   function notifySubscribers() {

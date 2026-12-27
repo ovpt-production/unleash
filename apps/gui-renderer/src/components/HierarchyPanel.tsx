@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { AgentNode, GuiQueryInput, TimelineEventItem, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import {
@@ -26,13 +27,62 @@ import {
   eventRelatesToAgent,
   toHierarchyAgents,
   withVisibleAncestors,
+  type HierarchyAgent,
 } from "./hierarchyData";
 import { useHierarchyActivity } from "./useHierarchyActivity";
-import { createRolePolicyReader } from "./useRoleModelPolicy";
+import { createRolePolicyReader, type RolePolicyReader } from "./useRoleModelPolicy";
 import "./HierarchyPanel.css";
 
 const PAGE_SIZE = 100;
 const GRAPH_AGENTS_PER_LEVEL = 3;
+const MAX_ROLE_POLICY_CONCURRENCY = 4;
+const MAX_EXTRA_PAGES = 10;
+
+function createBoundedRolePolicyReader(
+  transport: TransportAdapter,
+  maxConcurrency = MAX_ROLE_POLICY_CONCURRENCY,
+): RolePolicyReader {
+  const baseReader = createRolePolicyReader(transport);
+  const cache = new Map<string, ReturnType<RolePolicyReader>>();
+  let active = 0;
+  const queue: Array<() => void> = [];
+  const pump = () => {
+    while (active < maxConcurrency && queue.length > 0) {
+      const next = queue.shift();
+      next?.();
+    }
+  };
+  return (projectId, roleVersionId) => {
+    const key = JSON.stringify([projectId, roleVersionId]);
+    const existing = cache.get(key);
+    if (existing) return existing;
+    const promise = new Promise<Awaited<ReturnType<RolePolicyReader>>>((resolve, reject) => {
+      const start = () => {
+        active += 1;
+        baseReader(projectId, roleVersionId)
+          .then(resolve, reject)
+          .finally(() => {
+            active -= 1;
+            pump();
+          });
+      };
+      if (active < maxConcurrency) {
+        start();
+      } else {
+        queue.push(start);
+      }
+    });
+    cache.set(key, promise);
+    return promise;
+  };
+}
+
+function parseLinkParam(raw: string | null): { parentId: string; id: string } | null {
+  if (!raw) return null;
+  const sep = raw.indexOf(":");
+  if (sep <= 0 || sep >= raw.length - 1) return null;
+  return { parentId: raw.slice(0, sep), id: raw.slice(sep + 1) };
+}
 
 type Selection = HierarchyTarget | { kind: "event"; item: TimelineEventItem; resetCount: number };
 
@@ -84,12 +134,20 @@ function ScopedHierarchyPanel({
   onOpenTerminal,
   onOpenRun,
 }: Props) {
+  const runtime = useRuntimeContext();
+  const readOnlySession = runtime.remoteSession?.read_only === true;
+  const effectiveOnCreateAgent = readOnlySession ? undefined : onCreateAgent;
   const organizationDetails = useRef<HTMLDetailsElement>(null);
   const [organizationOpen, setOrganizationOpen] = useState(false);
   const [showAllAgents, setShowAllAgents] = useState(false);
   const titleId = useId();
   const timelineTitleId = useId();
+  const [pendingEventUrlId, setPendingEventUrlId] = useState<string | null>(() =>
+    readUrlSearchParam("hierarchyEvent"),
+  );
   const [selection, setSelection] = useState<Selection | null>(() => {
+    const linkParam = parseLinkParam(readUrlSearchParam("hierarchyLink"));
+    if (linkParam) return { kind: "link", id: linkParam.id, parentId: linkParam.parentId };
     const initialId = selectedAgentId ?? readUrlSearchParam("agent");
     return initialId ? { kind: "agent", id: initialId } : null;
   });
@@ -101,14 +159,55 @@ function ScopedHierarchyPanel({
 
   useUrlSearchParamSync({
     agent: selection?.kind === "agent" ? selection.id : null,
+    hierarchyLink: selection?.kind === "link" ? `${selection.parentId}:${selection.id}` : null,
+    hierarchyEvent:
+      selection?.kind === "event" ? selection.item.envelope.event_id : pendingEventUrlId,
     agentFocus: focusedAgentId || null,
   });
+
   const graphTrigger = useRef<HTMLElement | SVGElement | null>(null);
   const inspectorArea = useRef<HTMLDivElement>(null);
   const demo = demoAgents !== undefined;
   const activity = useHierarchyActivity(transport, projectId, enabled, demo, attempt);
   const effectiveAttempt = attempt + activity.agentChanges;
   const command = useOrchestrationCommand(transport, onRefresh);
+
+  // Restore event selection from URL once recent activity arrives
+  const resolvedSelection = useMemo<Selection | null>(() => {
+    if (selection !== null) return selection;
+    if (!pendingEventUrlId) return null;
+    const found = activity.events.find((item) => item.envelope.event_id === pendingEventUrlId);
+    return found ? { kind: "event", item: found, resetCount: activity.resetCount } : null;
+  }, [activity.events, activity.resetCount, pendingEventUrlId, selection]);
+
+  // Synchronize with Browser Back / Forward navigation (popstate)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => {
+      const linkParam = parseLinkParam(readUrlSearchParam("hierarchyLink"));
+      const agentParam = readUrlSearchParam("agent");
+      const eventParam = readUrlSearchParam("hierarchyEvent");
+      const focusParam = readUrlSearchParam("agentFocus") ?? "";
+      setFocusedAgentId(focusParam);
+      if (linkParam) {
+        setPendingEventUrlId(null);
+        setSelection({ kind: "link", id: linkParam.id, parentId: linkParam.parentId });
+      } else if (agentParam) {
+        setPendingEventUrlId(null);
+        setSelection({ kind: "agent", id: agentParam });
+      } else if (eventParam) {
+        setPendingEventUrlId(eventParam);
+        setSelection(null);
+      } else {
+        setPendingEventUrlId(null);
+        setSelection(null);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, []);
 
   const request = useMemo<GuiQueryInput | null>(
     () =>
@@ -129,7 +228,7 @@ function ScopedHierarchyPanel({
   );
   const agentsRead = useIpcRead(transport, "ListAgents", request, decodePage, effectiveAttempt);
   const rolePolicyReader = useMemo(
-    () => (agentsRead.state === "ready" ? createRolePolicyReader(transport) : null),
+    () => (agentsRead.state === "ready" ? createBoundedRolePolicyReader(transport) : null),
     [transport, agentsRead],
   );
   const invocationsRequest = useMemo<GuiQueryInput | null>(
@@ -146,11 +245,20 @@ function ScopedHierarchyPanel({
   );
   const snapshot = agentsRead.state === "ready" ? agentsRead.data : agentsRead.previousData;
   const page = request && snapshot?.requestedCursor === cursor ? snapshot : null;
-  const hasMissingParents = useMemo(() => {
-    if (!page || projectId === null) return false;
+
+  const missingParentIds = useMemo(() => {
+    if (!page || projectId === null) return [] as string[];
     const ids = new Set(page.items.map(({ node }) => node.id));
-    return page.items.some(({ node }) => node.parentId && !ids.has(node.parentId));
+    const missing = new Set<string>();
+    for (const { node } of page.items) {
+      if (node.parentId && !ids.has(node.parentId)) {
+        missing.add(node.parentId);
+      }
+    }
+    return [...missing];
   }, [page, projectId]);
+  const hasMissingParents = missingParentIds.length > 0;
+
   // The graph uses the authorized unscoped projection solely to resolve explicitly linked ancestors.
   const globalRequest = useMemo<GuiQueryInput | null>(
     () => (hasMissingParents ? { project_id: null, payload: { page_size: PAGE_SIZE } } : null),
@@ -164,58 +272,242 @@ function ScopedHierarchyPanel({
     effectiveAttempt,
   );
 
+  // Follow subsequent global pages if missing ancestors were not on the first global page (AUI-1026)
+  const ancestorScopeKey = `${projectId ?? "global"}:${cursor ?? "first"}:${String(effectiveAttempt)}`;
+  const [extraAncestors, setExtraAncestors] = useState<{
+    key: string;
+    items: HierarchyAgent[];
+    exhausted: boolean;
+    error: boolean;
+  }>({ key: "", items: [], exhausted: false, error: false });
+
+  useEffect(() => {
+    if (!hasMissingParents || ancestorsRead.state !== "ready") return;
+    const initialItems = ancestorsRead.data.items;
+    const initialCursor = ancestorsRead.data.nextCursor;
+    const needed = new Set(missingParentIds);
+    const known = new Map<string, HierarchyAgent>();
+    for (const item of page?.items ?? []) known.set(item.node.id, item);
+    for (const item of initialItems) known.set(item.node.id, item);
+
+    const hasStillUnresolved = () => {
+      for (const id of needed) {
+        let cur = id;
+        for (let hop = 0; hop < 16; hop += 1) {
+          const found = known.get(cur);
+          if (!found) return true;
+          if (!found.node.parentId) break;
+          cur = found.node.parentId;
+        }
+      }
+      return false;
+    };
+
+    if (!initialCursor || !hasStillUnresolved()) {
+      return;
+    }
+
+    const state = { cancelled: false };
+    void (async () => {
+      const collected: HierarchyAgent[] = [];
+      let nextCursor: string | null = initialCursor;
+      let pagesFetched = 0;
+      let failed = false;
+      while (nextCursor && pagesFetched < MAX_EXTRA_PAGES && hasStillUnresolved()) {
+        try {
+          const { result } = await transport.executeQuery("ListAgents", {
+            project_id: null,
+            payload: { page_size: PAGE_SIZE, opaque_cursor: nextCursor },
+          });
+          if (state.cancelled) return;
+          const decoded = decodeHierarchyAgentPage(result);
+          for (const item of decoded.items) {
+            if (!known.has(item.node.id)) {
+              known.set(item.node.id, item);
+              collected.push(item);
+            }
+          }
+          nextCursor = decoded.nextCursor;
+          pagesFetched += 1;
+        } catch {
+          failed = true;
+          break;
+        }
+      }
+      if (!state.cancelled) {
+        setExtraAncestors({
+          key: ancestorScopeKey,
+          items: collected,
+          exhausted: !nextCursor || pagesFetched >= MAX_EXTRA_PAGES,
+          error: failed,
+        });
+      }
+    })();
+
+    return () => {
+      state.cancelled = true;
+    };
+  }, [
+    ancestorScopeKey,
+    ancestorsRead,
+    hasMissingParents,
+    missingParentIds,
+    page?.items,
+    transport,
+  ]);
+
+  const activeExtraAncestors = extraAncestors.key === ancestorScopeKey ? extraAncestors : null;
+
+  // Cross-page project search index (AUI-1025)
+  const searchScopeKey = `${projectId ?? "global"}:${String(effectiveAttempt)}`;
+  const [projectSearchCache, setProjectSearchCache] = useState<{
+    key: string;
+    items: HierarchyAgent[];
+    loading: boolean;
+    complete: boolean;
+    error: string | null;
+  }>({ key: "", items: [], loading: false, complete: false, error: null });
+  const activeSearchCache = projectSearchCache.key === searchScopeKey ? projectSearchCache : null;
+
+  const loadAllProjectAgentsForSearch = useCallback(() => {
+    if (
+      !enabled ||
+      demo ||
+      !page?.nextCursor ||
+      activeSearchCache?.loading ||
+      activeSearchCache?.complete
+    ) {
+      return;
+    }
+    const startCursor = page.nextCursor;
+    setProjectSearchCache({
+      key: searchScopeKey,
+      items: [],
+      loading: true,
+      complete: false,
+      error: null,
+    });
+    void (async () => {
+      const collected: HierarchyAgent[] = [];
+      const seen = new Set(page.items.map(({ node }) => node.id));
+      let nextCursor: string | null = startCursor;
+      let pagesFetched = 0;
+      try {
+        while (nextCursor && pagesFetched < MAX_EXTRA_PAGES) {
+          const { result } = await transport.executeQuery("ListAgents", {
+            project_id: projectId,
+            payload: { page_size: PAGE_SIZE, opaque_cursor: nextCursor },
+          });
+          const decoded = decodeHierarchyAgentPage(result);
+          for (const item of decoded.items) {
+            if (!seen.has(item.node.id)) {
+              seen.add(item.node.id);
+              collected.push(item);
+            }
+          }
+          nextCursor = decoded.nextCursor;
+          pagesFetched += 1;
+        }
+        setProjectSearchCache({
+          key: searchScopeKey,
+          items: collected,
+          loading: false,
+          complete: true,
+          error: null,
+        });
+      } catch {
+        setProjectSearchCache({
+          key: searchScopeKey,
+          items: collected,
+          loading: false,
+          complete: false,
+          error: "Impossible de charger les pages suivantes pour la recherche.",
+        });
+      }
+    })();
+  }, [
+    activeSearchCache?.complete,
+    activeSearchCache?.loading,
+    demo,
+    enabled,
+    page,
+    projectId,
+    searchScopeKey,
+    transport,
+  ]);
+
   const allAgents = useMemo(() => {
     if (demoAgents) return toHierarchyAgents(demoAgents);
     if (!page) return [];
     const ancestors =
       ancestorsRead.state === "ready" ? ancestorsRead.data : ancestorsRead.previousData;
-    return globalRequest && ancestors
-      ? withVisibleAncestors(page.items, ancestors.items)
+    const ancestorPool = [...(ancestors?.items ?? []), ...(activeExtraAncestors?.items ?? [])];
+    return globalRequest && ancestorPool.length > 0
+      ? withVisibleAncestors(page.items, ancestorPool)
       : page.items;
-  }, [ancestorsRead, demoAgents, globalRequest, page]);
+  }, [activeExtraAncestors?.items, ancestorsRead, demoAgents, globalRequest, page]);
+
+  const searchableAgents = useMemo(() => {
+    if (!activeSearchCache || activeSearchCache.items.length === 0) return allAgents;
+    const seen = new Set(allAgents.map(({ node }) => node.id));
+    const merged = [...allAgents];
+    for (const item of activeSearchCache.items) {
+      if (!seen.has(item.node.id)) {
+        seen.add(item.node.id);
+        merged.push(item);
+      }
+    }
+    return merged;
+  }, [activeSearchCache, allAgents]);
+
+  const unresolvedParentsCount = useMemo(() => {
+    if (!hasMissingParents || ancestorsRead.state === "loading") return 0;
+    const loadedIds = new Set(allAgents.map(({ node }) => node.id));
+    return missingParentIds.filter((id) => !loadedIds.has(id)).length;
+  }, [allAgents, ancestorsRead.state, hasMissingParents, missingParentIds]);
 
   const event =
-    selection?.kind === "event" &&
-    selection.resetCount === activity.resetCount &&
-    (!activity.streamId || selection.item.envelope.stream_id === activity.streamId)
-      ? selection.item
+    resolvedSelection?.kind === "event" &&
+    resolvedSelection.resetCount === activity.resetCount &&
+    (!activity.streamId || resolvedSelection.item.envelope.stream_id === activity.streamId)
+      ? resolvedSelection.item
       : null;
   const eventAgents = event
-    ? allAgents.filter(({ node }) => eventRelatesToAgent(event, node.id))
+    ? searchableAgents.filter(({ node }) => eventRelatesToAgent(event, node.id))
     : [];
-  const focusedAgent = allAgents.find(({ node }) => node.id === focusedAgentId);
+  const focusedAgent = searchableAgents.find(({ node }) => node.id === focusedAgentId);
   const graphAgents = showAllAgents
     ? allAgents
     : focusedAgent
       ? [
           focusedAgent,
-          ...allAgents
+          ...searchableAgents
             .filter(({ node }) => node.parentId === focusedAgent.node.id)
             .slice(0, GRAPH_AGENTS_PER_LEVEL),
         ]
       : HIERARCHY_LEVELS.flatMap((level) =>
           allAgents.filter(({ node }) => node.level === level).slice(0, GRAPH_AGENTS_PER_LEVEL),
         );
-  const visibleAgents = withVisibleAncestors([...graphAgents, ...eventAgents], allAgents);
+  const visibleAgents = withVisibleAncestors([...graphAgents, ...eventAgents], searchableAgents);
   const agent =
-    selection?.kind === "event"
+    resolvedSelection?.kind === "event"
       ? event &&
-        (allAgents.find(({ node }) => node.id === event.envelope.aggregate_id) ??
-          allAgents.find(({ node }) => node.id === event.envelope.payload.agent_id) ??
-          allAgents.find(({ node }) => eventRelatesToAgent(event, node.id)) ??
+        (searchableAgents.find(({ node }) => node.id === event.envelope.aggregate_id) ??
+          searchableAgents.find(({ node }) => node.id === event.envelope.payload.agent_id) ??
+          searchableAgents.find(({ node }) => eventRelatesToAgent(event, node.id)) ??
           null)
-      : (allAgents.find(({ node }) => node.id === selection?.id) ?? null);
-  const inspecting = selection !== null && (agent !== null || event !== null);
+      : (searchableAgents.find(({ node }) => node.id === resolvedSelection?.id) ?? null);
+  const inspecting = resolvedSelection !== null && (agent !== null || event !== null);
   const parent =
-    selection?.kind === "link"
-      ? (allAgents.find(({ node }) => node.id === selection.parentId) ?? null)
+    resolvedSelection?.kind === "link"
+      ? (searchableAgents.find(({ node }) => node.id === resolvedSelection.parentId) ?? null)
       : null;
 
   function activate(target: Selection) {
     if (
       compactOrganization &&
       target.kind === "event" &&
-      allAgents.some(({ node }) => eventRelatesToAgent(target.item, node.id))
+      searchableAgents.some(({ node }) => eventRelatesToAgent(target.item, node.id))
     ) {
       setOrganizationOpen(true);
     }
@@ -226,10 +518,34 @@ function ScopedHierarchyPanel({
     ) {
       graphTrigger.current = current;
     }
+    if (typeof window !== "undefined") {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        params.delete("agent");
+        params.delete("hierarchyLink");
+        params.delete("hierarchyEvent");
+        if (target.kind === "agent") {
+          params.set("agent", target.id);
+        } else if (target.kind === "link") {
+          params.set("hierarchyLink", `${target.parentId}:${target.id}`);
+        } else {
+          params.set("hierarchyEvent", target.item.envelope.event_id);
+        }
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`;
+        if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
+          window.history.pushState(window.history.state, "", nextUrl);
+        }
+      } catch {
+        // Ignore sandboxed history environments
+      }
+    }
+    setPendingEventUrlId(target.kind === "event" ? target.item.envelope.event_id : null);
     setSelection(target);
   }
 
   function closeInspector() {
+    setPendingEventUrlId(null);
     setSelection(null);
     const trigger = graphTrigger.current;
     if (trigger?.isConnected) {
@@ -244,47 +560,97 @@ function ScopedHierarchyPanel({
 
   function setPage(next: (previous: (string | null)[]) => (string | null)[]) {
     setCursorHistory(next);
-    setFocusedAgentId("");
     setSelection(null);
+    setPendingEventUrlId(null);
   }
+
+  const hasMorePages = Boolean(page?.nextCursor);
+  const isPaginatedProject = hasMorePages || cursorHistory.length > 0;
 
   const graph =
     allAgents.length > 0 ? (
       <>
-        {allAgents.length > GRAPH_AGENTS_PER_LEVEL ? (
-          <SmartField
-            label="Rechercher un agent"
-            placeholder="Nom, rôle ou état"
-            value={focusedAgentId}
-            onValueChange={(id) => {
-              setFocusedAgentId(id);
-              if (id) activate({ kind: "agent", id });
-            }}
-            options={allAgents.map(({ node, name }) => ({
-              value: node.id,
-              label: name,
-              description: `${node.level} · ${LEVEL_ROLE[node.level]}`,
-              keywords: [node.id, formatEnumLabel(node.logicalState)],
-            }))}
-          />
+        {allAgents.length > GRAPH_AGENTS_PER_LEVEL || isPaginatedProject ? (
+          <div className="space-stack">
+            <SmartField
+              label="Rechercher un agent"
+              placeholder="Nom, rôle ou état"
+              value={focusedAgentId}
+              loading={activeSearchCache?.loading === true}
+              {...(isPaginatedProject && !activeSearchCache?.complete
+                ? {
+                    description: `Recherche sur ${String(searchableAgents.length)} agents chargés (page courante).`,
+                  }
+                : {})}
+              onInputChange={(text) => {
+                if (text.trim().length > 0 && hasMorePages && !activeSearchCache?.complete) {
+                  loadAllProjectAgentsForSearch();
+                }
+              }}
+              onValueChange={(id) => {
+                setFocusedAgentId(id);
+                if (id) activate({ kind: "agent", id });
+              }}
+              options={searchableAgents.map(({ node, name }) => ({
+                value: node.id,
+                label: name,
+                description: `${node.level} · ${LEVEL_ROLE[node.level]}`,
+                keywords: [node.id, formatEnumLabel(node.logicalState)],
+              }))}
+            />
+            {hasMorePages && !activeSearchCache?.complete ? (
+              <div className="space-actions">
+                <Button
+                  className="control-button"
+                  isDisabled={activeSearchCache?.loading === true}
+                  onPress={loadAllProjectAgentsForSearch}
+                >
+                  {activeSearchCache?.loading === true
+                    ? "Chargement des autres pages…"
+                    : "Rechercher sur tout le projet"}
+                </Button>
+              </div>
+            ) : null}
+            {activeSearchCache?.error ? (
+              <p className="space-muted" role="alert">
+                {activeSearchCache.error}
+              </p>
+            ) : null}
+          </div>
         ) : null}
         <HierarchyDiagram
           agents={visibleAgents}
           rolePolicyReader={!compactOrganization || organizationOpen ? rolePolicyReader : null}
-          selected={selection?.kind === "event" ? null : selection}
+          selected={resolvedSelection?.kind === "event" ? null : resolvedSelection}
           highlightedIds={eventAgents.map(({ node }) => node.id)}
           events={activity.state === "ready" ? activity.events : null}
           invocations={invocationsRead.state === "ready" ? invocationsRead.data : null}
           mission={mission}
           onSelect={activate}
-          onCreateAgent={onCreateAgent}
+          onCreateAgent={effectiveOnCreateAgent}
         />
+        {ancestorsRead.state === "error" || activeExtraAncestors?.error ? (
+          <div className="space-error-box" role="alert">
+            <span>Certains agents parents externes à cette page n’ont pas pu être résolus.</span>
+            <Button className="control-button" onPress={onRefresh}>
+              Réessayer
+            </Button>
+          </div>
+        ) : unresolvedParentsCount > 0 ? (
+          <p className="space-muted" role="status">
+            {unresolvedParentsCount === 1
+              ? "1 rattachement parent externe n’a pas pu être résolu (données incomplètes)."
+              : `${String(unresolvedParentsCount)} rattachements parents externes n’ont pas pu être résolus (données incomplètes).`}
+          </p>
+        ) : null}
         {visibleAgents.length < allAgents.length || showAllAgents ? (
           <div className="hierarchy-graph-footer">
             <span>
               {visibleAgents.length}{" "}
               {visibleAgents.length === 1 ? "agent affiché" : "agents affichés"} sur{" "}
               {allAgents.length}
+              {isPaginatedProject ? " de cette page" : ""}
+              {hasMorePages ? " (d’autres pages disponibles)" : ""}
             </span>
             {visibleAgents.length < allAgents.length ? (
               <Button
@@ -293,7 +659,7 @@ function ScopedHierarchyPanel({
                   setShowAllAgents(true);
                 }}
               >
-                Voir tous les agents
+                {isPaginatedProject ? "Développer cette page" : "Voir tous les agents"}
               </Button>
             ) : (
               <Button
@@ -311,6 +677,7 @@ function ScopedHierarchyPanel({
                 onPress={() => {
                   setFocusedAgentId("");
                   setSelection(null);
+                  setPendingEventUrlId(null);
                 }}
               >
                 Revoir l’organisation
@@ -394,11 +761,11 @@ function ScopedHierarchyPanel({
           allAgents.length === 0 &&
           compactEmpty ? (
             <div className="space-actions">
-              {onCreateAgent ? (
+              {effectiveOnCreateAgent ? (
                 <Button
                   className="control-button"
                   onPress={() => {
-                    onCreateAgent("N+2");
+                    effectiveOnCreateAgent("N+2");
                   }}
                 >
                   Ajouter un agent
@@ -423,11 +790,11 @@ function ScopedHierarchyPanel({
                         ? "Coordonner la mission et ses ressources."
                         : "Réaliser une tâche bornée."}
                   </p>
-                  {onCreateAgent ? (
+                  {effectiveOnCreateAgent ? (
                     <Button
                       className="control-button"
                       onPress={() => {
-                        onCreateAgent(level);
+                        effectiveOnCreateAgent(level);
                       }}
                     >
                       Ajouter un agent · {level}
@@ -437,7 +804,7 @@ function ScopedHierarchyPanel({
               ))}
             </div>
           ) : null}
-          {agentsRead.state === "ready" && (page?.nextCursor || cursorHistory.length > 0) ? (
+          {!demo && (page?.nextCursor || cursorHistory.length > 0) ? (
             <div className="space-actions">
               <Button
                 className="control-button"
@@ -450,7 +817,7 @@ function ScopedHierarchyPanel({
               </Button>
               <Button
                 className="control-button"
-                isDisabled={!page?.nextCursor}
+                isDisabled={agentsRead.state !== "ready" || !page?.nextCursor}
                 onPress={() => {
                   if (page?.nextCursor) setPage((history) => [...history, page.nextCursor]);
                 }}
@@ -461,7 +828,7 @@ function ScopedHierarchyPanel({
           ) : null}
         </div>
         <div ref={inspectorArea} className="hierarchy-inspector-slot" hidden={!inspecting}>
-          {selection && (agent || event) ? (
+          {resolvedSelection && (agent || event) ? (
             <HierarchyInspector
               key={event?.envelope.event_id ?? agent?.node.id}
               transport={transport}
@@ -475,6 +842,7 @@ function ScopedHierarchyPanel({
               rolePolicyReader={rolePolicyReader}
               command={command}
               freshAgents={agentsRead.state === "ready"}
+              readOnly={readOnlySession}
               feedback={feedback}
               onRefresh={onRefresh}
               onClose={closeInspector}

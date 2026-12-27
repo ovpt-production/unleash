@@ -279,3 +279,55 @@ fn t_m58_chat_auto_title_truncates_on_word_boundary_with_ellipsis() {
     );
     store.shutdown().unwrap();
 }
+
+#[test]
+fn t_aui_1054_get_conversation_tail_paginates_backwards_without_full_scan() {
+    let (store, _dir) = fixture();
+    for idx in 1_u128..=7 {
+        let mut req = request(&store, 200 + idx);
+        req.body_text = format!("Message chrono {idx}");
+        store.send_human_message(req).unwrap();
+    }
+
+    let (tail, prev_1) = store
+        .get_conversation_tail(CONV, Some(3), None)
+        .unwrap()
+        .value;
+    assert_eq!(tail.total_messages, 7);
+    assert_eq!(
+        tail.messages
+            .iter()
+            .map(|m| m.body_text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Message chrono 5", "Message chrono 6", "Message chrono 7"]
+    );
+    assert_eq!(prev_1, Some(4));
+
+    let (mid, prev_2) = store
+        .get_conversation_tail(CONV, Some(3), prev_1)
+        .unwrap()
+        .value;
+    assert_eq!(
+        mid.messages
+            .iter()
+            .map(|m| m.body_text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Message chrono 2", "Message chrono 3", "Message chrono 4"]
+    );
+    assert_eq!(prev_2, Some(1));
+
+    let (head, prev_3) = store
+        .get_conversation_tail(CONV, Some(3), prev_2)
+        .unwrap()
+        .value;
+    assert_eq!(
+        head.messages
+            .iter()
+            .map(|m| m.body_text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Message chrono 1"]
+    );
+    assert_eq!(prev_3, None);
+
+    store.shutdown().unwrap();
+}

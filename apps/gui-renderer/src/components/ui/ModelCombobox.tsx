@@ -30,7 +30,6 @@ import type { SovereigntyTier } from "./PlacementBadge";
 import {
   CAPABILITY_LABELS,
   SOVEREIGNTY_LABELS,
-  inferModelCapabilities,
   modelOptionSlug,
   type ModelCapability,
 } from "./modelCatalog";
@@ -41,6 +40,7 @@ export type ModelComboboxOption = {
   readonly providerLabel?: string | undefined;
   readonly tier: SovereigntyTier;
   readonly capabilities?: readonly ModelCapability[] | undefined;
+  readonly capabilitiesSource?: "verified" | "declared" | "estimated" | undefined;
   readonly detectedLive?: boolean | undefined;
   readonly quantization?: string | null | undefined;
   readonly format?: string | null | undefined;
@@ -76,9 +76,21 @@ function SovereigntyChip({ tier }: { readonly tier: SovereigntyTier }) {
   );
 }
 
-function CapabilityChip({ capability }: { readonly capability: ModelCapability }) {
+function CapabilityChip({
+  capability,
+  source,
+}: {
+  readonly capability: ModelCapability;
+  readonly source?: "verified" | "declared" | "estimated" | undefined;
+}) {
+  const isEstimated = source === "estimated";
   return (
-    <span className="ui-mc-cap" data-cap={capability}>
+    <span
+      className="ui-mc-cap"
+      data-cap={capability}
+      {...(source ? { "data-source": source } : {})}
+      title={isEstimated ? "Capacité estimée d’après le nom du modèle" : undefined}
+    >
       {capability === "tools" ? (
         <Wrench size={10} strokeWidth={2} aria-hidden="true" />
       ) : capability === "vision" ? (
@@ -86,7 +98,10 @@ function CapabilityChip({ capability }: { readonly capability: ModelCapability }
       ) : (
         <Brain size={10} strokeWidth={2} aria-hidden="true" />
       )}
-      <span>{CAPABILITY_LABELS[capability]}</span>
+      <span>
+        {CAPABILITY_LABELS[capability]}
+        {isEstimated ? " (estimé)" : ""}
+      </span>
     </span>
   );
 }
@@ -133,7 +148,7 @@ export function ModelCombobox({
   const filtered = useMemo(() => {
     if (query === "") return normalizedOptions;
     return normalizedOptions.filter((opt) => {
-      const caps = opt.capabilities ?? inferModelCapabilities(opt.id);
+      const caps = opt.capabilities ?? [];
       const tokens = [
         opt.id,
         opt.label ?? "",
@@ -225,7 +240,7 @@ export function ModelCombobox({
             )}
           >
             {(option: ModelComboboxOption) => {
-              const caps = option.capabilities ?? inferModelCapabilities(option.id);
+              const caps = option.capabilities ?? [];
               const metaParts = [
                 option.providerLabel,
                 option.format ? `Format ${option.format}` : null,
@@ -258,7 +273,11 @@ export function ModelCombobox({
                         <div className="ui-mc-badges">
                           <SovereigntyChip tier={option.tier} />
                           {caps.map((cap) => (
-                            <CapabilityChip key={cap} capability={cap} />
+                            <CapabilityChip
+                              key={cap}
+                              capability={cap}
+                              source={option.capabilitiesSource}
+                            />
                           ))}
                         </div>
                       </div>

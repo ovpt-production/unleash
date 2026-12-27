@@ -106,6 +106,9 @@ it.each(["SearchAutomations", "GetAutomationVersion"] as const)(
   "attend la fin de %s avant de proposer une source",
   async (delay) => {
     const { bus } = await mount("ready", delay);
+    if (delay === "GetAutomationVersion") {
+      await choose("nord");
+    }
     const disabled = submit().disabled;
     await invoke();
     const calls = bus.commands("RepairAutomation").map((c) => c.request.payload);
@@ -114,6 +117,9 @@ it.each(["SearchAutomations", "GetAutomationVersion"] as const)(
       disabled: true,
       calls: [],
     });
+    if (delay === "SearchAutomations") {
+      await choose("nord");
+    }
     expect(submit()).toBeEnabled();
     await invoke();
     expect(bus.commands("RepairAutomation")).toHaveLength(1);
@@ -134,6 +140,7 @@ it.each(["empty", "error"] as const)(
       "aucune demande sans la version source",
     ).toEqual({ disabled: true, calls: 0 });
     await refresh("ready");
+    await choose("nord");
     expect(submit()).toBeEnabled();
   },
 );
@@ -170,6 +177,7 @@ it.each(["absent", "unavailable"] as const)(
   "une relecture de version %s reste explicite jusqu’au retour des données",
   async (stage) => {
     const { bus, refresh } = await mount(stage);
+    await choose("nord");
     expect(submit()).toBeDisabled();
     expect(
       screen.queryByText(/Version source indisponible/) !== null,

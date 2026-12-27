@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
+import { useRuntimeContext } from "../../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
 import { CatalogMeta } from "../../spaces/catalogPresentation";
@@ -9,6 +10,7 @@ import {
   asRecord,
   CommandFeedbackBox,
   decodeRecordList,
+  extractErrorDetails,
   readNumber,
   readString,
   useSpaceCommand,
@@ -75,26 +77,32 @@ function RegistryContractExcerpt({
   projectId,
   target,
   label,
+  exportHint,
   children,
 }: {
   transport: TransportAdapter;
   projectId: string;
   target: RegistryTarget;
   label: string;
+  exportHint: string;
   children: (value: Record<string, unknown>) => ReactNode;
 }) {
+  const { remoteSession } = useRuntimeContext();
+  const readOnlySession = remoteSession?.read_only === true;
   const command = useSpaceCommand(transport);
   const reference = readWorkflowExportRef(command.state);
+  const [readAttempt, setReadAttempt] = useState(0);
   const [read, setRead] = useState<
-    | { reference: string; document: Record<string, unknown> }
-    | { reference: string; unavailable: true }
+    | { reference: string; attempt: number; document: Record<string, unknown> }
+    | { reference: string; attempt: number; error: string; invalidContent: boolean }
     | null
   >(null);
-  const current = read?.reference === reference ? read : null;
+  const current =
+    read && read.reference === reference && read.attempt === readAttempt ? read : null;
   const { kind, id, digest, scope, key } = target;
-  const blocked = ["submitting", "retryable", "outcome_unknown", "stale_lineage"].includes(
-    command.state.kind,
-  );
+  const blocked =
+    readOnlySession ||
+    ["submitting", "retryable", "outcome_unknown", "stale_lineage"].includes(command.state.kind);
   useEffect(() => {
     if (!reference) return;
     const cancel = new AbortController();
@@ -110,39 +118,76 @@ function RegistryContractExcerpt({
       key,
     ).then(
       (document) => {
-        if (!cancel.signal.aborted) setRead({ reference, document });
+        if (!cancel.signal.aborted) setRead({ reference, attempt: readAttempt, document });
       },
-      () => {
-        if (!cancel.signal.aborted) setRead({ reference, unavailable: true });
+      (error: unknown) => {
+        if (!cancel.signal.aborted) {
+          const details = extractErrorDetails(error);
+          const invalidContent =
+            details.code === null &&
+            /ne correspond pas|incohérente|invalide|incomplet|dépasse la taille/iu.test(
+              details.message,
+            );
+          setRead({
+            reference,
+            attempt: readAttempt,
+            error: invalidContent
+              ? `Contenu d’export non conforme : ${details.message}`
+              : `Lecture temporairement impossible (${details.message}).`,
+            invalidContent,
+          });
+        }
       },
     );
     return () => {
       cancel.abort();
     };
-  }, [reference, transport, projectId, kind, id, digest, scope, key]);
+  }, [reference, readAttempt, transport, projectId, kind, id, digest, scope, key]);
 
   if (current && "document" in current) return children(current.document);
   return (
-    <div>
+    <div className="space-stack">
       {!reference ? (
-        <Button
-          className="control-button"
-          isDisabled={blocked}
-          onPress={() => {
-            void command.submit("ExportBundle", {
-              projectId,
-              payload: {
-                target_ref: { kind: `${kind}_version`, id, digest },
-                format: "json",
-                include_dependencies: false,
-              },
-            });
-          }}
-        >
-          {label}
-        </Button>
+        readOnlySession ? (
+          <p className="space-muted" role="status">
+            La consultation détaillée nécessite un export local, indisponible en session lecture
+            seule.
+          </p>
+        ) : (
+          <>
+            <p className="space-muted">{exportHint}</p>
+            <div>
+              <Button
+                className="control-button"
+                isDisabled={blocked}
+                onPress={() => {
+                  void command.submit("ExportBundle", {
+                    projectId,
+                    payload: {
+                      target_ref: { kind: `${kind}_version`, id, digest },
+                      format: "json",
+                      include_dependencies: false,
+                    },
+                  });
+                }}
+              >
+                {label}
+              </Button>
+            </div>
+          </>
+        )
       ) : current ? (
-        <p role="alert">La version exacte est indisponible.</p>
+        <div className="space-error-box space-actions" role="alert">
+          <span>{current.error}</span>
+          <Button
+            className="control-button"
+            onPress={() => {
+              setReadAttempt((value) => value + 1);
+            }}
+          >
+            Relire l’export
+          </Button>
+        </div>
       ) : (
         <p role="status">Lecture du document…</p>
       )}
@@ -208,7 +253,17 @@ export function WorkflowContractSchemas({ input, output }: { input: unknown; out
   );
 }
 
-const readSkills = (result: unknown) => decodeRecordList(result, ["items"]);
+const MAX_AUTO_SKILL_PAGES = 10;
+
+function readSkillsPage(result: unknown): {
+  readonly items: readonly Record<string, unknown>[];
+  readonly nextCursor: string | null;
+} {
+  const page = asOptionalRecord(result);
+  const nextCursor =
+    typeof page?.next_cursor === "string" && page.next_cursor.length > 0 ? page.next_cursor : null;
+  return { items: decodeRecordList(result, ["items"]), nextCursor };
+}
 
 function WorkflowSkillContract({
   transport,
@@ -225,39 +280,69 @@ function WorkflowSkillContract({
   scopeKind: string;
   owner: string;
 }) {
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [pagesLoaded, setPagesLoaded] = useState(1);
+  const [retryAttempt, setRetryAttempt] = useState(0);
   const search = useMemo<GuiQueryInput>(
     () => ({
       project_id: projectId,
-      payload: { query: id, scope_kind: scopeKind, page_size: 100 },
+      payload: {
+        query: id,
+        scope_kind: scopeKind,
+        page_size: 100,
+        ...(cursor ? { opaque_cursor: cursor } : {}),
+      },
     }),
-    [projectId, id, scopeKind],
+    [projectId, id, scopeKind, cursor],
   );
-  const candidates = useIpcRead(transport, "SearchSkills", search, readSkills);
-  const versionId =
+  const candidates = useIpcRead(transport, "SearchSkills", search, readSkillsPage, retryAttempt);
+  const matchedVersionId =
     candidates.state === "ready"
       ? readString(
-          candidates.data.find(
+          candidates.data.items.find(
             (item) => item.id === id && item.version === version && item.namespace === owner,
           ) ?? {},
           "version_id",
         )
       : "";
+  const nextCursor = candidates.state === "ready" ? candidates.data.nextCursor : null;
+  const shouldAutoAdvance =
+    candidates.state === "ready" &&
+    !matchedVersionId &&
+    nextCursor !== null &&
+    pagesLoaded < MAX_AUTO_SKILL_PAGES;
+
+  useEffect(() => {
+    if (!shouldAutoAdvance || !nextCursor) return;
+    setCursor(nextCursor);
+    setPagesLoaded((count) => count + 1);
+  }, [nextCursor, shouldAutoAdvance]);
+
   const query = useMemo<GuiQueryInput | null>(
     () =>
-      versionId
+      matchedVersionId
         ? {
             project_id: projectId,
-            payload: { registry_version_id: versionId },
+            payload: { registry_version_id: matchedVersionId },
           }
         : null,
-    [projectId, versionId],
+    [projectId, matchedVersionId],
   );
-  const reading = useIpcRead(transport, "GetSkillVersion", query, asRecord);
+  const reading = useIpcRead(transport, "GetSkillVersion", query, asRecord, retryAttempt);
   const row = reading.state === "ready" ? reading.data : null;
   const exact =
-    row && row.version_id === versionId && row.namespace === owner && row.scope_kind === scopeKind
+    row &&
+    row.version_id === matchedVersionId &&
+    row.namespace === owner &&
+    row.scope_kind === scopeKind
       ? registryTarget(row, "skill", { id, version })
       : null;
+  const readError =
+    candidates.state === "error"
+      ? candidates
+      : matchedVersionId && reading.state === "error"
+        ? reading
+        : null;
   return (
     <div>
       <CatalogMeta rows={[["Compétence d’entrée", `${id} · version ${String(version)}`]]} />
@@ -267,7 +352,8 @@ function WorkflowSkillContract({
           transport={transport}
           projectId={projectId}
           target={exact}
-          label="Voir les entrées et sorties"
+          label="Exporter et afficher les entrées et sorties"
+          exportHint="Crée un export local expurgé pour consulter les schémas d’entrée et de sortie."
         >
           {(document) => {
             const skill = registryDefinition(document, ["unleash.skill.v1", "unleash.skill.v2"]);
@@ -278,8 +364,37 @@ function WorkflowSkillContract({
             );
           }}
         </RegistryContractExcerpt>
-      ) : candidates.state === "loading" || (versionId && reading.state === "loading") ? (
+      ) : readError ? (
+        <div className="space-error-box space-actions" role="alert">
+          <span>Erreur lors de la lecture de la compétence ({readError.message}).</span>
+          <Button
+            className="control-button"
+            onPress={() => {
+              setRetryAttempt((n) => n + 1);
+            }}
+          >
+            Réessayer
+          </Button>
+        </div>
+      ) : candidates.state === "loading" ||
+        shouldAutoAdvance ||
+        (matchedVersionId && reading.state === "loading") ? (
         <p role="status">Recherche de la compétence…</p>
+      ) : !matchedVersionId && nextCursor !== null ? (
+        <div className="space-actions">
+          <p className="space-muted" role="status">
+            Liste partielle : la compétence exacte n’a pas encore été trouvée sur les pages lues.
+          </p>
+          <Button
+            className="control-button"
+            onPress={() => {
+              setCursor(nextCursor);
+              setPagesLoaded((count) => count + 1);
+            }}
+          >
+            Poursuivre la recherche
+          </Button>
+        </div>
       ) : (
         <p className="space-muted">La compétence exacte est indisponible dans ce registre.</p>
       )}
@@ -332,7 +447,8 @@ export function WorkflowRoleContract({
         transport={transport}
         projectId={projectId}
         target={target}
-        label="Voir la compétence du rôle"
+        label="Exporter et afficher la compétence du rôle"
+        exportHint="Crée un export local expurgé pour lire la compétence d’entrée de ce rôle."
       >
         {(document) => {
           const role = registryDefinition(document, ["unleash.role.v1"]);

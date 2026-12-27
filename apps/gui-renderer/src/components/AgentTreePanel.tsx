@@ -75,8 +75,13 @@ export function AgentTreePanel({
     return { searchIndex, activeCount, blockedCount, dormantCount };
   }, [agents, displayNames]);
 
-  const visibleAgents = useMemo(() => {
+  const { visibleAgents, filteredParentIds, isFiltered } = useMemo(() => {
     const query = committedFilter.trim().toLowerCase();
+    const byId = new Map<string, AgentNode>();
+    for (const agent of agents) {
+      byId.set(agent.id, agent);
+    }
+
     if (query.length > 0) {
       const matched: AgentNode[] = [];
       for (const entry of searchIndex) {
@@ -84,12 +89,33 @@ export function AgentTreePanel({
           matched.push(entry.agent);
         }
       }
-      return matched;
-    }
-
-    const byId = new Map<string, AgentNode>();
-    for (const agent of agents) {
-      byId.set(agent.id, agent);
+      const matchedIds = new Set(matched.map((item) => item.id));
+      const parentIds = new Set<string>();
+      for (const item of matched) {
+        let ancestor = item.parentId;
+        while (ancestor !== null) {
+          if (matchedIds.has(ancestor)) {
+            parentIds.add(ancestor);
+            break;
+          }
+          ancestor = byId.get(ancestor)?.parentId ?? null;
+        }
+      }
+      const isVisibleAncestorCollapsed = (node: AgentNode): boolean => {
+        let currentParent = node.parentId;
+        while (currentParent !== null) {
+          if (matchedIds.has(currentParent) && collapsedIds.has(currentParent)) {
+            return true;
+          }
+          currentParent = byId.get(currentParent)?.parentId ?? null;
+        }
+        return false;
+      };
+      return {
+        visibleAgents: matched.filter((agent) => !isVisibleAncestorCollapsed(agent)),
+        filteredParentIds: parentIds,
+        isFiltered: true,
+      };
     }
 
     const isAncestorCollapsed = (node: AgentNode): boolean => {
@@ -103,7 +129,11 @@ export function AgentTreePanel({
       return false;
     };
 
-    return agents.filter((agent) => !isAncestorCollapsed(agent));
+    return {
+      visibleAgents: agents.filter((agent) => !isAncestorCollapsed(agent)),
+      filteredParentIds: null as ReadonlySet<string> | null,
+      isFiltered: false,
+    };
   }, [agents, collapsedIds, committedFilter, searchIndex]);
 
   const virtualizer = useVirtualizer({
@@ -138,6 +168,14 @@ export function AgentTreePanel({
     },
   });
   const virtualRows = virtualizer.getVirtualItems();
+  const preferredRovingIndex = useMemo(() => {
+    if (!selectedAgentId) return 0;
+    const found = visibleAgents.findIndex((item) => item.id === selectedAgentId);
+    return found >= 0 ? found : 0;
+  }, [selectedAgentId, visibleAgents]);
+  const activeRovingIndex = virtualRows.some((row) => row.index === preferredRovingIndex)
+    ? preferredRovingIndex
+    : (virtualRows[0]?.index ?? 0);
   useLayoutEffect(() => {
     if (!pendingFocus) return;
     const row = Array.from(
@@ -300,11 +338,10 @@ export function AgentTreePanel({
                 return null;
               }
               const isSelected = agent.id === selectedAgentId;
-              const activeRovingIndex = Math.max(
-                0,
-                visibleAgents.findIndex((item) => item.id === selectedAgentId),
-              );
               const isCollapsed = collapsedIds.has(agent.id);
+              const hasVisibleChildren = isFiltered
+                ? Boolean(filteredParentIds?.has(agent.id))
+                : agent.hasChildren;
               const name = displayNames.get(agent.id) ?? agent.name;
               const indentPx = agent.depth * 18 + 12;
 
@@ -317,7 +354,7 @@ export function AgentTreePanel({
                   role="treeitem"
                   aria-level={agent.depth + 1}
                   aria-selected={isSelected}
-                  aria-expanded={agent.hasChildren ? !isCollapsed : undefined}
+                  aria-expanded={hasVisibleChildren ? !isCollapsed : undefined}
                   tabIndex={virtualRow.index === activeRovingIndex ? 0 : -1}
                   data-selected={isSelected}
                   data-testid={`agent-row-${agent.id}`}
@@ -334,10 +371,10 @@ export function AgentTreePanel({
                       if (event.target !== event.currentTarget) return;
                       event.preventDefault();
                       onSelectAgent(agent);
-                    } else if (event.key === "ArrowRight" && agent.hasChildren && isCollapsed) {
+                    } else if (event.key === "ArrowRight" && hasVisibleChildren && isCollapsed) {
                       event.preventDefault();
                       toggleCollapse(agent.id);
-                    } else if (event.key === "ArrowLeft" && agent.hasChildren && !isCollapsed) {
+                    } else if (event.key === "ArrowLeft" && hasVisibleChildren && !isCollapsed) {
                       event.preventDefault();
                       toggleCollapse(agent.id);
                     } else if (event.key === "ArrowDown") {
@@ -353,9 +390,10 @@ export function AgentTreePanel({
                   }}
                 >
                   <span className="agent-tree-identity">
-                    {agent.hasChildren ? (
+                    {hasVisibleChildren ? (
                       <button
                         type="button"
+                        tabIndex={-1}
                         className="control-button tree-toggle-button"
                         aria-label={isCollapsed ? `Déplier ${name}` : `Replier ${name}`}
                         onClick={(event) => {

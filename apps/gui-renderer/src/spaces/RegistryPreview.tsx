@@ -242,12 +242,13 @@ function RegistryPublishedPreview({
 }) {
   const command = useSpaceCommand(transport);
   const reference = readWorkflowExportRef(command.state);
+  const [readAttempt, setReadAttempt] = useState(0);
   const [read, setRead] = useState<
-    | { reference: string; document: Record<string, unknown> }
-    | { reference: string; error: string }
+    | { reference: string; attempt: number; document: Record<string, unknown> }
+    | { reference: string; attempt: number; error: string }
     | null
   >(null);
-  const current = read?.reference === reference ? read : null;
+  const current = read?.reference === reference && read.attempt === readAttempt ? read : null;
   useEffect(() => {
     if (!reference) return;
     const cancel = new AbortController();
@@ -263,12 +264,13 @@ function RegistryPublishedPreview({
       registryVersionKey,
     ).then(
       (document) => {
-        if (!cancel.signal.aborted) setRead({ reference, document });
+        if (!cancel.signal.aborted) setRead({ reference, attempt: readAttempt, document });
       },
       (error: unknown) => {
         if (!cancel.signal.aborted)
           setRead({
             reference,
+            attempt: readAttempt,
             error: error instanceof Error ? error.message : "Aperçu indisponible.",
           });
       },
@@ -276,7 +278,17 @@ function RegistryPublishedPreview({
     return () => {
       cancel.abort();
     };
-  }, [reference, transport, projectId, scope, kind, versionId, digest, registryVersionKey]);
+  }, [
+    reference,
+    readAttempt,
+    transport,
+    projectId,
+    scope,
+    kind,
+    versionId,
+    digest,
+    registryVersionKey,
+  ]);
   if (current && "document" in current)
     return <RegistryDocumentPreview document={current.document} />;
   const blocked =
@@ -310,7 +322,19 @@ function RegistryPublishedPreview({
         </Button>
       ) : null}
       {reference && !current ? <p role="status">Lecture du document…</p> : null}
-      {current && "error" in current ? <p role="alert">{current.error}</p> : null}
+      {current && "error" in current ? (
+        <div className="space-error-box" role="alert">
+          <p>{current.error}</p>
+          <Button
+            className="control-button"
+            onPress={() => {
+              setReadAttempt((value) => value + 1);
+            }}
+          >
+            Relire cet export
+          </Button>
+        </div>
+      ) : null}
       <CommandFeedbackBox
         state={command.state}
         testId="registry-preview-feedback"

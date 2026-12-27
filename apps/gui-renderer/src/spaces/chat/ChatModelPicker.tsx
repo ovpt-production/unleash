@@ -87,6 +87,22 @@ function normalizeSearchText(value: string): string {
     .toLowerCase();
 }
 
+const consumedOpenModelRequests = new WeakMap<TransportAdapter, number>();
+
+function consumeModelOpenRequest(
+  transport: TransportAdapter,
+  openRequest: number | undefined,
+): boolean {
+  if (openRequest === undefined || openRequest <= 0) return false;
+  const previous = consumedOpenModelRequests.get(transport) ?? 0;
+  if (openRequest <= previous) return false;
+  consumedOpenModelRequests.set(transport, openRequest);
+  return true;
+}
+
+const MAX_PROBE_POLLS = 20;
+const PROBE_POLL_INTERVAL_MS = 1000;
+
 function EnterpriseChatModelPicker({
   transport,
   projectId,
@@ -108,15 +124,13 @@ function EnterpriseChatModelPicker({
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [chosenId, setChosenId] = useState<string | null>(null);
-  const handledOpenReq = useRef<number | undefined>(undefined);
   const requestSeqRef = useRef(0);
 
   useEffect(() => {
-    if (openRequest !== undefined && openRequest > 0 && openRequest !== handledOpenReq.current) {
-      handledOpenReq.current = openRequest;
+    if (consumeModelOpenRequest(transport, openRequest)) {
       setOpen(true);
     }
-  }, [openRequest]);
+  }, [openRequest, transport]);
 
   const userProfilesReq = useMemo<GuiQueryInput>(
     () => ({ project_id: null, payload: { limit: 50, after_profile_id: null } }),
@@ -317,6 +331,22 @@ function EnterpriseChatModelPicker({
                     setFilter(event.currentTarget.value);
                   }}
                 />
+                {filter.trim().length > 0 ? (
+                  <div className="chat-inline" role="status">
+                    <span className="chat-muted">
+                      {String(filteredModels.length)} résultat
+                      {filteredModels.length > 1 ? "s" : ""} sur {String(activeModels.length)}
+                    </span>
+                    <Button
+                      className="chat-text-button"
+                      onPress={() => {
+                        setFilter("");
+                      }}
+                    >
+                      Effacer la recherche
+                    </Button>
+                  </div>
+                ) : null}
                 {filteredModels.length === 0 ? (
                   <p className="chat-muted">Aucun modèle ne correspond à votre recherche.</p>
                 ) : (
@@ -399,6 +429,8 @@ export function ChatModelPicker(props: {
   onReference: (reference: ChatReference) => void;
   writeLocked: boolean;
   onSelection: (request: AssistantRequest | null) => void;
+  onValidationError?: (reason: string | null) => void;
+  openOptionsRequest?: number;
   conversationProfile?: AssistantTurn;
   newConversation: boolean;
   openRequest?: number;
@@ -409,6 +441,12 @@ export function ChatModelPicker(props: {
     isK8sManagedWorkspace(runtime.remoteSession) ||
     runtime.persistentWorkspace !== null ||
     (runtime.runtimeMode === "web" && !runtime.allowLocalApiKeys);
+
+  useEffect(() => {
+    if (useEnterprisePicker) {
+      props.onValidationError?.(null);
+    }
+  }, [props, useEnterprisePicker]);
 
   if (useEnterprisePicker) {
     return (
@@ -432,6 +470,8 @@ function LocalChatModelPicker({
   onReference,
   writeLocked,
   onSelection,
+  onValidationError,
+  openOptionsRequest,
   conversationProfile,
   newConversation,
   openRequest,
@@ -442,40 +482,72 @@ function LocalChatModelPicker({
   onReference: (reference: ChatReference) => void;
   writeLocked: boolean;
   onSelection: (request: AssistantRequest | null) => void;
+  onValidationError?: (reason: string | null) => void;
+  openOptionsRequest?: number;
   conversationProfile?: AssistantTurn;
   newConversation: boolean;
   openRequest?: number;
 }) {
+  const runtime = useRuntimeContext();
+  const canCreateLocalProfile =
+    runtime.allowLocalApiKeys &&
+    runtime.remoteSession?.read_only !== true &&
+    runtime.remoteSession?.remote_mode !== true &&
+    !isK8sManagedWorkspace(runtime.remoteSession);
   const [cursor, setCursor] = useState({
     personal: null as string | null,
     project: null as string | null,
   });
   const [chosen, setChosen] = useState<ScopedProfile | null>(null);
-  const handledOpenReq = useRef<number | undefined>(undefined);
   const preference = useChatProfilePreference(
     transport,
     projectId,
     newConversation && chosen === null,
   );
   const [attempt, setAttempt] = useState(0);
+  const [detailPollAttempt, setDetailPollAttempt] = useState(0);
+  const [mandateAttempt, setMandateAttempt] = useState(0);
   const [open, setOpen] = useState(false);
+  const [optionsExpanded, setOptionsExpanded] = useState(false);
+  const outputLimitInputRef = useRef<HTMLInputElement>(null);
+  const handledOptionsReqRef = useRef<number>(0);
 
   useEffect(() => {
-    if (openRequest !== undefined && openRequest > 0 && openRequest !== handledOpenReq.current) {
-      handledOpenReq.current = openRequest;
+    if (consumeModelOpenRequest(transport, openRequest)) {
       setOpen(true);
     }
-  }, [openRequest]);
+  }, [openRequest, transport]);
+
+  useEffect(() => {
+    if (
+      openOptionsRequest !== undefined &&
+      openOptionsRequest > 0 &&
+      openOptionsRequest !== handledOptionsReqRef.current
+    ) {
+      handledOptionsReqRef.current = openOptionsRequest;
+      setOpen(true);
+      setOptionsExpanded(true);
+      window.setTimeout(() => {
+        outputLimitInputRef.current?.focus();
+      }, 30);
+    }
+  }, [openOptionsRequest]);
+
   const [configuring, setConfiguring] = useState(false);
   const [probeStatus, setProbeStatus] = useState<string | null>(null);
   const [probeId, setProbeId] = useState<string | null>(null);
+  const [probeTimedOut, setProbeTimedOut] = useState(false);
+  const probePollCountRef = useRef(0);
   const [checking, setChecking] = useState(false);
   const qualifying = useRef(false);
   const [mandateReference, setMandateReference] = useState("");
   const [outputLimit, setOutputLimit] = useState("512");
   const maxOutputTokens = Number(outputLimit);
   const validOutputLimit =
-    Number.isSafeInteger(maxOutputTokens) && maxOutputTokens >= 1 && maxOutputTokens <= 4096;
+    outputLimit.trim() !== "" &&
+    Number.isSafeInteger(maxOutputTokens) &&
+    maxOutputTokens >= 1 &&
+    maxOutputTokens <= 4096;
   const userRequest = useMemo(() => profilesRequest(null, cursor.personal), [cursor.personal]);
   const projectRequest = useMemo(
     () => (projectId === null ? null : profilesRequest(projectId, cursor.project)),
@@ -501,15 +573,109 @@ function LocalChatModelPicker({
           .filter((profile) => profile.subjectStatus !== "revoked")
           .map((profile) => ({ ...profile, projectId: null }))
       : [];
-  const profiles = [...projectProfiles, ...personalProfiles];
-  const preferred =
+  const seenReferences = new Set<string>();
+  const profiles = [...projectProfiles, ...personalProfiles].filter((profile) => {
+    if (seenReferences.has(profile.reference)) return false;
+    seenReferences.add(profile.reference);
+    return true;
+  });
+  const preferredInPage =
     preference.preference === null
       ? null
-      : profiles.find(
+      : (profiles.find(
           (profile) =>
             profile.id === preference.preference?.id &&
             profile.version === preference.preference.version,
-        );
+        ) ?? null);
+  const sources = projectId === null ? [personal] : [personal, forProject];
+  const loading = sources.some((source) => source.state === "loading");
+  const unavailable = sources.some((source) => source.state === "error");
+
+  const needsDirectPreferredLookup =
+    chosen === null &&
+    !conversationProfile &&
+    !preference.loading &&
+    preference.preference !== null &&
+    preferredInPage === null &&
+    !loading;
+  const directPreferredProjectReq = useMemo<GuiQueryInput | null>(
+    () =>
+      needsDirectPreferredLookup && preference.preference !== null
+        ? {
+            project_id: projectId,
+            payload: {
+              profile_id: preference.preference.id,
+              profile_version: preference.preference.version,
+            },
+          }
+        : null,
+    [needsDirectPreferredLookup, preference.preference, projectId],
+  );
+  const directPreferredScoped = useIpcRead(
+    transport,
+    "GetProviderProfile",
+    directPreferredProjectReq,
+    profileDetail,
+    attempt,
+  );
+  const needsDirectPreferredPersonal =
+    needsDirectPreferredLookup &&
+    projectId !== null &&
+    directPreferredScoped.state === "error" &&
+    directPreferredScoped.code === "NotFoundOrHidden";
+  const directPreferredPersonalReq = useMemo<GuiQueryInput | null>(
+    () =>
+      needsDirectPreferredPersonal && preference.preference !== null
+        ? {
+            project_id: null,
+            payload: {
+              profile_id: preference.preference.id,
+              profile_version: preference.preference.version,
+            },
+          }
+        : null,
+    [needsDirectPreferredPersonal, preference.preference],
+  );
+  const directPreferredPersonal = useIpcRead(
+    transport,
+    "GetProviderProfile",
+    directPreferredPersonalReq,
+    profileDetail,
+    attempt,
+  );
+  const directPreferredRead = needsDirectPreferredPersonal
+    ? directPreferredPersonal
+    : directPreferredScoped;
+  const directPreferredLoading =
+    needsDirectPreferredLookup &&
+    (directPreferredScoped.state === "loading" ||
+      (needsDirectPreferredPersonal && directPreferredPersonal.state === "loading"));
+  const directPreferredProfile: ScopedProfile | null =
+    needsDirectPreferredLookup &&
+    preference.preference !== null &&
+    directPreferredRead.state === "ready" &&
+    directPreferredRead.data.id === preference.preference.id &&
+    directPreferredRead.data.version === preference.preference.version &&
+    directPreferredRead.data.configurationDigest === preference.preference.configurationDigest &&
+    directPreferredRead.data.subjectStatus !== "revoked"
+      ? {
+          id: directPreferredRead.data.id,
+          version: directPreferredRead.data.version,
+          reference: directPreferredRead.data.reference,
+          model: directPreferredRead.data.reference,
+          provider: directPreferredRead.data.provider ?? "Profil par défaut",
+          qualification: directPreferredRead.data.qualification,
+          dataLocality: directPreferredRead.data.dataLocality,
+          placementClass: directPreferredRead.data.placementClass,
+          tls: directPreferredRead.data.tls,
+          maxInflight: directPreferredRead.data.maxInflight,
+          extraHeaders: directPreferredRead.data.extraHeaders,
+          declaredCapabilities: directPreferredRead.data.declaredCapabilities,
+          subjectStatus: directPreferredRead.data.subjectStatus,
+          projectId: needsDirectPreferredPersonal ? null : projectId,
+        }
+      : null;
+  const preferred = preferredInPage ?? directPreferredProfile;
   const currentPinnedRow = conversationProfile
     ? profiles.find((profile) => profile.id === conversationProfile.profileId)
     : undefined;
@@ -561,9 +727,6 @@ function LocalChatModelPicker({
   const selectedId = selected?.id;
   const selectedVersion = selected?.version;
   const profileScope = selected?.projectId ?? null;
-  const sources = projectId === null ? [personal] : [personal, forProject];
-  const loading = sources.some((source) => source.state === "loading");
-  const unavailable = sources.some((source) => source.state === "error");
   const pinnedWaitingScope =
     chosen === null &&
     selected !== null &&
@@ -585,7 +748,7 @@ function LocalChatModelPicker({
     "GetProviderProfile",
     selectionRequest,
     profileDetail,
-    attempt,
+    attempt + detailPollAttempt,
   );
   const readPinnedPersonal =
     selected !== null &&
@@ -604,7 +767,7 @@ function LocalChatModelPicker({
     "GetProviderProfile",
     pinnedPersonalRequest,
     profileDetail,
-    attempt,
+    attempt + detailPollAttempt,
   );
   const detail = readPinnedPersonal ? pinnedPersonalDetail : scopedDetail;
   const selectedScope = readPinnedPersonal ? null : profileScope;
@@ -624,6 +787,13 @@ function LocalChatModelPicker({
   const exactId = exact?.id;
   const exactVersion = exact?.version;
   useEffect(() => {
+    if (!validOutputLimit) {
+      onValidationError?.(
+        "Longueur maximale de réponse invalide : choisissez un entier entre 1 et 4 096 jetons dans Options de réponse.",
+      );
+    } else {
+      onValidationError?.(null);
+    }
     onSelection(
       exactId === undefined || exactVersion === undefined || !validOutputLimit
         ? null
@@ -634,7 +804,7 @@ function LocalChatModelPicker({
             ...(maxOutputTokens === 512 ? {} : { max_output_tokens: maxOutputTokens }),
           },
     );
-  }, [exactId, exactVersion, maxOutputTokens, onSelection, validOutputLimit]);
+  }, [exactId, exactVersion, maxOutputTokens, onSelection, onValidationError, validOutputLimit]);
   const policyRequest = useMemo<GuiQueryInput | null>(
     () => (open ? { project_id: selectedScope, payload: {} } : null),
     [open, selectedScope],
@@ -644,7 +814,7 @@ function LocalChatModelPicker({
     "ReadPolicySummary",
     policyRequest,
     inventoryMandates,
-    attempt,
+    attempt + mandateAttempt,
   );
   const available =
     mandates.state === "ready" && exact
@@ -662,7 +832,7 @@ function LocalChatModelPicker({
       ? available[0]
       : available.find((item) => item.reference === mandateReference);
   const command = useSpaceCommand(transport, () => {
-    setAttempt((next) => next + 1);
+    setDetailPollAttempt((next) => next + 1);
   });
   const locked =
     writeLocked ||
@@ -679,25 +849,33 @@ function LocalChatModelPicker({
     exact.latestProbeOutcome.outcome !== "pending";
 
   useEffect(() => {
-    if (!probeId || observed || !open) return;
-    const timer = window.setInterval(() => {
-      setAttempt((next) => next + 1);
-    }, 1000);
+    if (!probeId || observed || !open || probeTimedOut) return;
+    if (detail.state === "loading") return;
+    if (probePollCountRef.current >= MAX_PROBE_POLLS) {
+      setProbeTimedOut(true);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      probePollCountRef.current += 1;
+      setDetailPollAttempt((next) => next + 1);
+    }, PROBE_POLL_INTERVAL_MS);
     return () => {
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
     };
-  }, [probeId, observed, open]);
+  }, [detail.state, open, observed, probeId, probeTimedOut]);
 
   function refresh() {
     setCursor({ personal: null, project: null });
     setAttempt((next) => next + 1);
   }
 
-  async function qualify() {
+  async function refreshInventory() {
     if (locked || qualifying.current || !exact || !mandate) return;
     qualifying.current = true;
     setChecking(true);
     setProbeStatus(null);
+    setProbeTimedOut(false);
+    probePollCountRef.current = 0;
     const id = newUuid();
     try {
       const { result } = await transport.executeQuery("ReadPolicySummary", {
@@ -713,7 +891,7 @@ function LocalChatModelPicker({
       );
       if (!current) {
         setProbeStatus(
-          "L’autorisation de test a changé. Relisez le profil avant de qualifier le modèle.",
+          "L’autorisation d’inventaire a changé. Relisez le profil avant d’actualiser les modèles.",
         );
         refresh();
         return;
@@ -748,7 +926,15 @@ function LocalChatModelPicker({
 
   return (
     <div className="chat-models">
-      <DialogTrigger isOpen={open} onOpenChange={setOpen}>
+      <DialogTrigger
+        isOpen={open}
+        onOpenChange={(nextOpen) => {
+          setOpen(nextOpen);
+          if (!nextOpen) {
+            setOptionsExpanded(false);
+          }
+        }}
+      >
         <Button
           className="chat-model-pill"
           data-testid="chat-quick-model-trigger"
@@ -759,7 +945,11 @@ function LocalChatModelPicker({
           <span className="chat-model-pill-name">
             {selected?.model ?? (loading ? "Lecture des modèles…" : "Modèle")}
           </span>
-          {selected ? (
+          {!validOutputLimit ? (
+            <span className="chat-model-readiness" data-invalid="true">
+              Limite invalide
+            </span>
+          ) : selected ? (
             <span className="chat-model-readiness">
               {isProfileDetailQualified(exact)
                 ? "Prêt"
@@ -782,12 +972,22 @@ function LocalChatModelPicker({
                 Préférence de modèle indisponible. Choisissez un profil explicitement.
               </p>
             ) : null}
+            {directPreferredLoading ? (
+              <p className="chat-muted" role="status">
+                Vérification du modèle par défaut…
+              </p>
+            ) : null}
             {!preference.loading &&
+            !loading &&
+            !directPreferredLoading &&
             preference.preference !== null &&
             preferred == null &&
             chosen === null ? (
               <p className="chat-muted" role="status">
-                La version du modèle par défaut n’est plus disponible. Choisissez un profil.
+                {directPreferredRead.state === "error" &&
+                directPreferredRead.code !== "NotFoundOrHidden"
+                  ? "Impossible de vérifier le modèle par défaut pour le moment. Choisissez un profil ou actualisez."
+                  : "La version du modèle par défaut n’est plus disponible. Choisissez un profil."}
               </p>
             ) : null}
             {choices.length > 0 ? (
@@ -865,42 +1065,6 @@ function LocalChatModelPicker({
                     ) : null}
                   </p>
                 ) : null}
-                {available.length > 1 ? (
-                  <label className="chat-probe-mandate">
-                    Autorisation de test
-                    <select
-                      className="control-input"
-                      value={mandateReference}
-                      onChange={(event) => {
-                        setMandateReference(event.currentTarget.value);
-                      }}
-                    >
-                      <option value="">Choisir une autorisation</option>
-                      {available.map((item) => (
-                        <option key={item.reference} value={item.reference}>
-                          {item.principal}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : null}
-                <Button
-                  className="control-button control-button-primary"
-                  isDisabled={locked || !mandate}
-                  onPress={() => void qualify()}
-                >
-                  {checking ? "Qualification en cours…" : "Qualifier ce modèle"}
-                </Button>
-                {mandates.state === "ready" && available.length === 0 ? (
-                  <p className="chat-muted">
-                    Autorisez le test de cette version dans les paramètres de sécurité.
-                  </p>
-                ) : null}
-                {probeId && !observed ? (
-                  <p role="status" className="chat-muted">
-                    Test demandé. En attente du résultat du service local.
-                  </p>
-                ) : null}
                 <ProviderProbeOutcome outcome={exact.latestProbeOutcome} />
                 {detectedModels?.length ? (
                   <details className="chat-technical">
@@ -938,8 +1102,87 @@ function LocalChatModelPicker({
                     Citer ce profil
                   </Button>
                 )}
-                <details className="chat-technical">
-                  <summary>Détails du profil</summary>
+                <details className="chat-technical" data-testid="chat-profile-admin">
+                  <summary>Administration du profil &amp; inventaire</summary>
+                  {available.length > 1 ? (
+                    <label className="chat-probe-mandate">
+                      Autorisation de test
+                      <select
+                        className="control-input"
+                        value={mandateReference}
+                        onChange={(event) => {
+                          setMandateReference(event.currentTarget.value);
+                        }}
+                      >
+                        <option value="">Choisir une autorisation</option>
+                        {available.map((item) => (
+                          <option key={item.reference} value={item.reference}>
+                            {item.principal}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : null}
+                  <Button
+                    className="control-button control-button-primary"
+                    isDisabled={locked || !mandate}
+                    onPress={() => void refreshInventory()}
+                  >
+                    {checking ? "Actualisation en cours…" : "Actualiser les modèles disponibles"}
+                  </Button>
+                  <p className="chat-muted">
+                    Interroge l’inventaire du serveur (sans appel de génération). Pour qualifier la
+                    génération, ouvrez Paramètres → Modèles.
+                  </p>
+                  {mandates.state === "loading" ? (
+                    <p className="chat-muted" role="status">
+                      Lecture des autorisations de test…
+                    </p>
+                  ) : null}
+                  {mandates.state === "error" ? (
+                    <div className="chat-inline" role="alert">
+                      <p className="chat-muted">
+                        Impossible de lire les autorisations de test pour cette version.
+                      </p>
+                      <Button
+                        className="chat-text-button"
+                        onPress={() => {
+                          setMandateAttempt((n) => n + 1);
+                        }}
+                      >
+                        Relire les autorisations
+                      </Button>
+                    </div>
+                  ) : null}
+                  {mandates.state === "ready" && available.length === 0 ? (
+                    <p className="chat-muted">
+                      Aucune autorisation d’inventaire active pour cette version. Accordez un mandat
+                      dans « Paramètres → Modèles » (onglet Détails du profil) ou demandez à un
+                      administrateur habilité.
+                    </p>
+                  ) : null}
+                  {probeId && !observed && !probeTimedOut ? (
+                    <p role="status" className="chat-muted">
+                      Inventaire demandé. En attente du résultat du service…
+                    </p>
+                  ) : null}
+                  {probeId && !observed && probeTimedOut ? (
+                    <div className="chat-inline" role="status">
+                      <p className="chat-muted">
+                        Le résultat tarde à apparaître. Relisez manuellement le profil.
+                      </p>
+                      <Button
+                        className="chat-text-button"
+                        onPress={() => {
+                          setProbeTimedOut(false);
+                          probePollCountRef.current = 0;
+                          setDetailPollAttempt((n) => n + 1);
+                        }}
+                      >
+                        Relire le résultat
+                      </Button>
+                    </div>
+                  ) : null}
                   <dl>
                     <dt>Version</dt>
                     <dd>{exact.version}</dd>
@@ -975,11 +1218,18 @@ function LocalChatModelPicker({
               onInspectReceipt={() => void command.inspectReceipt()}
               onRetryPreserved={() => void command.retryPreserved()}
             />
-            <details className="chat-technical">
+            <details
+              className="chat-technical"
+              open={optionsExpanded}
+              onToggle={(event) => {
+                setOptionsExpanded(event.currentTarget.open);
+              }}
+            >
               <summary>Options de réponse</summary>
               <label className="chat-probe-mandate">
                 Longueur maximale de réponse (jetons)
                 <input
+                  ref={outputLimitInputRef}
                   type="number"
                   className="control-input"
                   min={1}
@@ -987,6 +1237,7 @@ function LocalChatModelPicker({
                   step={1}
                   value={outputLimit}
                   disabled={writeLocked}
+                  aria-invalid={!validOutputLimit || undefined}
                   onChange={(event) => {
                     setOutputLimit(event.currentTarget.value);
                   }}
@@ -998,16 +1249,18 @@ function LocalChatModelPicker({
               ) : null}
             </details>
             <div className="chat-inline">
-              <Button
-                className="chat-text-button"
-                isDisabled={writeLocked}
-                onPress={() => {
-                  setOpen(false);
-                  setConfiguring(true);
-                }}
-              >
-                Configurer un modèle
-              </Button>
+              {canCreateLocalProfile ? (
+                <Button
+                  className="chat-text-button"
+                  isDisabled={writeLocked}
+                  onPress={() => {
+                    setOpen(false);
+                    setConfiguring(true);
+                  }}
+                >
+                  Configurer un modèle
+                </Button>
+              ) : null}
               <Button
                 className="chat-text-button"
                 onPress={() => {
@@ -1046,7 +1299,7 @@ function LocalChatModelPicker({
           </Dialog>
         </Popover>
       </DialogTrigger>
-      {choices.length === 0 && !loading ? (
+      {choices.length === 0 && !loading && canCreateLocalProfile ? (
         <Button
           className="chat-text-button"
           isDisabled={writeLocked}
@@ -1057,7 +1310,7 @@ function LocalChatModelPicker({
           Configurer un modèle
         </Button>
       ) : null}
-      {configuring ? (
+      {configuring && canCreateLocalProfile ? (
         <ModalOverlay className="chat-overlay" isOpen isDismissable onOpenChange={setConfiguring}>
           <Modal className="chat-dialog-shell">
             <Dialog className="chat-dialog">

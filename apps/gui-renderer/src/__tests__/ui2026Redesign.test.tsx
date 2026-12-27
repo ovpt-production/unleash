@@ -222,7 +222,8 @@ describe("Certification UI/UX 2026 — Human-first, Dataviz & Console Zéro Erre
     // P3-UI-02: single crisp chevron icon (no duplicate "> >_" icons)
     expect(summary?.querySelectorAll("svg")).toHaveLength(1);
     if (summary) await user.click(summary);
-    await user.click(screen.getByRole("button", { name: "Copier Identifiant" }));
+    // AUI-0745 (WCAG 2.5.3 Label in Name) : le nom accessible place le texte visible en tête
+    await user.click(screen.getByRole("button", { name: "Copier l’ID — Identifiant" }));
     expect(writeText).toHaveBeenCalledWith("abc-123-tech-id");
   });
 

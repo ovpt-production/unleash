@@ -88,7 +88,7 @@ describe("WorkflowRunPanel Mandat Actif 11 Lot 3.3", () => {
 
     render(<WorkflowRunViewer transport={transport} projectId={PROJECT_ID} runId={RUN_ID} />);
 
-    const startBtn = await screen.findByRole("button", { name: "Démarrer le run" });
+    const startBtn = await screen.findByRole("button", { name: "Démarrer l’exécution" });
     fireEvent.click(startBtn);
 
     await waitFor(() => {
@@ -96,8 +96,8 @@ describe("WorkflowRunPanel Mandat Actif 11 Lot 3.3", () => {
       expect(submitted[0]?.payload).toEqual({ expected_preview_digest: "sha256:stale-digest" });
     });
 
-    await screen.findByText(/aperçu préparé du run a changé/i);
-    const retryBtn = await screen.findByRole("button", { name: "Démarrer le run" });
+    await screen.findByText(/aperçu préparé de l’exécution a changé/i);
+    const retryBtn = await screen.findByRole("button", { name: "Démarrer l’exécution" });
     fireEvent.click(retryBtn);
 
     await waitFor(() => {

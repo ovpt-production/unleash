@@ -11,7 +11,11 @@ import { newUuid } from "../ipc/uuid";
 import { NavigationTargetContext } from "../ipc/navigationTarget";
 import {
   CommandFeedbackBox,
+  asOptionalRecord,
   formatEnumLabel,
+  readNumber,
+  readOptionalString,
+  readString,
   readUrlSearchParam,
   type useProjectDirectory,
   useSpaceCommand,
@@ -19,6 +23,67 @@ import {
 } from "./shared";
 
 export type OverviewFocusRequest = { readonly target: "create_project"; readonly nonce: number };
+
+type GoalPolicy = "mechanical" | "human" | "owner_agent";
+
+type GoalDirtyFlags = {
+  readonly definitionRef: false | symbol;
+  readonly completionPolicy: false | symbol;
+};
+
+type GoalDraftEntry = {
+  readonly definitionRef: string;
+  readonly completionPolicy: GoalPolicy;
+  readonly dirty: GoalDirtyFlags;
+};
+
+type GoalsPage = {
+  readonly items: readonly ConnectedGoalSummary[];
+  readonly nextCursor: string | null;
+};
+
+function normalizeGoalPolicy(raw: string): GoalPolicy {
+  return raw === "mechanical" || raw === "owner_agent" ? raw : "human";
+}
+
+// AUI-0798 : conserve next_cursor pour la pagination des objectifs.
+function decodeGoalsPage(value: unknown): GoalsPage {
+  const rec = asOptionalRecord(value);
+  return {
+    items: decodeConnectedGoals(value),
+    nextCursor: rec ? readOptionalString(rec, "next_cursor") : null,
+  };
+}
+
+function decodeSingleGoal(value: unknown): ConnectedGoalSummary | null {
+  const rec = asOptionalRecord(value);
+  if (!rec) {
+    return null;
+  }
+  const goalId = readOptionalString(rec, "goal_id");
+  if (!goalId) {
+    return null;
+  }
+  return {
+    goalId,
+    projectId: readString(rec, "project_id", ""),
+    title: readString(rec, "title", goalId),
+    completionPolicy: readString(rec, "completion_policy", "human"),
+    state: readString(rec, "state", "active"),
+    definitionRef: readString(rec, "definition_ref", ""),
+    revision: readNumber(rec, "revision", 1),
+  };
+}
+
+// AUI-0802 : valide strictement un entier compris entre 1 et 10 (compatible i64 côté service).
+function parseProjectWeight(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 10 ? parsed : null;
+}
 
 export function OverviewProjectControls({
   transport,
@@ -46,6 +111,18 @@ export function OverviewProjectControls({
   const requestedKind = scopeMatches ? target.kind : null;
   const catalogRef = useRef<HTMLElement>(null);
   const [activeGoalsOnly, setActiveGoalsOnly] = useState(false);
+  const [allProjectsGoalsOverride, setAllProjectsGoalsOverride] = useState<{
+    readonly all: boolean;
+    readonly nonce: number | null;
+  } | null>(null);
+  const [extraGoals, setExtraGoals] = useState<{
+    readonly scopeKey: string;
+    readonly items: readonly ConnectedGoalSummary[];
+    readonly nextCursor: string | null;
+    readonly loading: boolean;
+    readonly error: boolean;
+  } | null>(null);
+
   const [createOpened, setCreateOpened] = useState(false);
   const [goalOpened, setGoalOpened] = useState(false);
   const showProjectForm = createOpened || !projectsDir.isGlobal || !selectedProject;
@@ -64,22 +141,24 @@ export function OverviewProjectControls({
     revise: showInlineRevise ? "1" : null,
     goal: selectedGoalId,
   });
+
   const [editProjectName, setEditProjectName] = useState("");
   const [editProjectDesc, setEditProjectDesc] = useState("");
-  const [editProjectWeight, setEditProjectWeight] = useState(1);
+  // AUI-0802 : conserve la saisie textuelle exacte du poids avant validation entière 1..10.
+  const [editProjectWeightText, setEditProjectWeightText] = useState("1");
   const [dirtyProjectFields, setDirtyProjectFields] = useState<{
     name: false | symbol;
     description: false | symbol;
     weight: false | symbol;
   }>({ name: false, description: false, weight: false });
   const [editGoalDefRef, setEditGoalDefRef] = useState("");
-  const [editGoalPolicy, setEditGoalPolicy] = useState<"mechanical" | "human" | "owner_agent">(
-    "human",
-  );
-  const [dirtyGoalFields, setDirtyGoalFields] = useState<{
-    definitionRef: false | symbol;
-    completionPolicy: false | symbol;
-  }>({ definitionRef: false, completionPolicy: false });
+  const [editGoalPolicy, setEditGoalPolicy] = useState<GoalPolicy>("human");
+  const [dirtyGoalFields, setDirtyGoalFields] = useState<GoalDirtyFlags>({
+    definitionRef: false,
+    completionPolicy: false,
+  });
+  // AUI-0804 : conserve les brouillons locaux par objectif lors d’un changement de sélection.
+  const goalDraftsRef = useRef<Map<string, GoalDraftEntry>>(new Map());
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [conflictTarget, setConflictTarget] = useState<"project" | "goal" | null>(null);
   const [remoteProjectNotice, setRemoteProjectNotice] = useState<string | null>(null);
@@ -103,10 +182,11 @@ export function OverviewProjectControls({
     description: false | symbol;
     weight: false | symbol;
   }>({ name: false, description: false, weight: false });
-  const submittedGoalDirtyRef = useRef<{
-    definitionRef: false | symbol;
-    completionPolicy: false | symbol;
-  }>({ definitionRef: false, completionPolicy: false });
+  const submittedGoalDirtyRef = useRef<GoalDirtyFlags>({
+    definitionRef: false,
+    completionPolicy: false,
+  });
+  const submittedGoalIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (focusRequest?.target === "create_project") setCreateOpened(true);
@@ -117,34 +197,112 @@ export function OverviewProjectControls({
     createProjectInputRef.current?.focus();
     createProjectInputRef.current?.scrollIntoView({ block: "center" });
   }, [focusRequest, showProjectForm]);
+
+  // AUI-1067 : si ouvert depuis le compteur global Objectifs actifs avec plusieurs projets,
+  // interroge tous les projets afin de ne pas afficher une vue vide pour un autre projet.
+  const canBrowseAllProjectsGoals = requestedKind === "goal" && projectsDir.projects.length > 1;
+  const allProjectsGoals =
+    canBrowseAllProjectsGoals &&
+    (allProjectsGoalsOverride?.nonce === (target?.nonce ?? null)
+      ? allProjectsGoalsOverride.all
+      : target?.projectId === null);
+
+  const goalsScopeKey = `${allProjectsGoals ? "all" : (projectsDir.selectedProjectId ?? "")}|${String(activeGoalsOnly)}|${String(effectiveAttempt)}`;
+
+  // AUI-0798 : applique le filtre d’état côté service et conserve la pagination.
   const goalsReq = useMemo<GuiQueryInput | null>(
     () =>
-      isLoaded && projectsDir.selectedProjectId
-        ? { project_id: projectsDir.selectedProjectId, payload: {} }
+      isLoaded && (allProjectsGoals || projectsDir.selectedProjectId)
+        ? {
+            project_id: allProjectsGoals ? null : projectsDir.selectedProjectId,
+            payload: activeGoalsOnly ? { state: "active" } : {},
+          }
         : null,
-    [isLoaded, projectsDir.selectedProjectId],
+    [activeGoalsOnly, allProjectsGoals, isLoaded, projectsDir.selectedProjectId],
   );
-  const goalsRead = useIpcRead(
+  const goalsRead = useIpcRead(transport, "ListGoals", goalsReq, decodeGoalsPage, effectiveAttempt);
+  const pageOneGoals = useMemo<readonly ConnectedGoalSummary[]>(
+    () =>
+      goalsRead.state === "ready" ? goalsRead.data.items : (goalsRead.previousData?.items ?? []),
+    [goalsRead],
+  );
+  const scopedExtraGoals = extraGoals?.scopeKey === goalsScopeKey ? extraGoals : null;
+  const goalsNextCursor =
+    scopedExtraGoals !== null
+      ? scopedExtraGoals.nextCursor
+      : goalsRead.state === "ready"
+        ? goalsRead.data.nextCursor
+        : null;
+
+  const baseGoals = useMemo<readonly ConnectedGoalSummary[]>(() => {
+    const merged = new Map<string, ConnectedGoalSummary>();
+    for (const goal of pageOneGoals) {
+      merged.set(goal.goalId, goal);
+    }
+    for (const goal of scopedExtraGoals?.items ?? []) {
+      merged.set(goal.goalId, goal);
+    }
+    const all = [...merged.values()];
+    if (allProjectsGoals || !projectsDir.selectedProjectId) {
+      return all;
+    }
+    return all.filter((g) => !g.projectId || g.projectId === projectsDir.selectedProjectId);
+  }, [allProjectsGoals, pageOneGoals, projectsDir.selectedProjectId, scopedExtraGoals]);
+
+  // AUI-0799 : distingue absence de choix et cible explicite ; tente GetGoal avant de conclure introuvable.
+  const hasExplicitGoalTarget = selectedGoalId !== null && selectedGoalId.length > 0;
+  const needsDirectGoalLookup = Boolean(
+    isLoaded &&
+    (allProjectsGoals || projectsDir.selectedProjectId) &&
+    hasExplicitGoalTarget &&
+    goalsRead.state === "ready" &&
+    !baseGoals.some((g) => g.goalId === selectedGoalId),
+  );
+  const directGoalReq = useMemo<GuiQueryInput | null>(
+    () =>
+      needsDirectGoalLookup && selectedGoalId
+        ? {
+            project_id: allProjectsGoals ? null : projectsDir.selectedProjectId,
+            payload: { goal_id: selectedGoalId },
+          }
+        : null,
+    [allProjectsGoals, needsDirectGoalLookup, projectsDir.selectedProjectId, selectedGoalId],
+  );
+  const directGoalRead = useIpcRead(
     transport,
-    "ListGoals",
-    goalsReq,
-    decodeConnectedGoals,
+    "GetGoal",
+    directGoalReq,
+    decodeSingleGoal,
     effectiveAttempt,
   );
+  const directMatchedGoal =
+    needsDirectGoalLookup &&
+    directGoalRead.state === "ready" &&
+    directGoalRead.data &&
+    (allProjectsGoals ||
+      !projectsDir.selectedProjectId ||
+      !directGoalRead.data.projectId ||
+      directGoalRead.data.projectId === projectsDir.selectedProjectId)
+      ? directGoalRead.data
+      : null;
+
   const goals = useMemo<readonly ConnectedGoalSummary[]>(() => {
-    const raw = goalsRead.state === "ready" ? goalsRead.data : (goalsRead.previousData ?? []);
-    if (!projectsDir.selectedProjectId) {
-      return raw;
+    if (directMatchedGoal && !baseGoals.some((g) => g.goalId === directMatchedGoal.goalId)) {
+      return [directMatchedGoal, ...baseGoals];
     }
-    return raw.filter((g) => !g.projectId || g.projectId === projectsDir.selectedProjectId);
-  }, [goalsRead, projectsDir.selectedProjectId]);
+    return baseGoals;
+  }, [baseGoals, directMatchedGoal]);
+
   const selectedGoal = useMemo(
     () =>
-      (selectedGoalId ? goals.find((g) => g.goalId === selectedGoalId) : undefined) ??
-      goals[0] ??
-      null,
-    [goals, selectedGoalId],
+      hasExplicitGoalTarget
+        ? (goals.find((g) => g.goalId === selectedGoalId) ?? null)
+        : (goals[0] ?? null),
+    [goals, hasExplicitGoalTarget, selectedGoalId],
   );
+  const missingRequestedGoal =
+    needsDirectGoalLookup && directGoalRead.state !== "loading" && selectedGoal === null;
+
   useEffect(() => {
     if (requestedKind !== "goal" && requestedKind !== "project") return;
     setActiveGoalsOnly(target?.filter === "active");
@@ -172,6 +330,10 @@ export function OverviewProjectControls({
       } else if (operation === "ReviseGoal") {
         setConflictTarget(null);
         const submitted = submittedGoalDirtyRef.current;
+        const submittedId = submittedGoalIdRef.current;
+        if (submittedId) {
+          goalDraftsRef.current.delete(submittedId);
+        }
         setDirtyGoalFields((current) => ({
           definitionRef:
             current.definitionRef === submitted.definitionRef ? false : current.definitionRef,
@@ -197,40 +359,68 @@ export function OverviewProjectControls({
   );
 
   const syncProjectFormFields = useCallback((proj: typeof selectedProject) => {
+    const normalizedWeight = proj ? proj.weight || 1 : 1;
     syncedProjectRef.current = proj
       ? {
           id: proj.id,
           revision: proj.revision,
           name: proj.name,
           description: proj.description,
-          weight: proj.weight || 1,
+          weight: normalizedWeight,
         }
       : null;
     setEditProjectName(proj?.name ?? "");
     setEditProjectDesc(proj?.description ?? "");
-    setEditProjectWeight(proj ? proj.weight || 1 : 1);
+    setEditProjectWeightText(String(normalizedWeight));
     setDirtyProjectFields({ name: false, description: false, weight: false });
     setRemoteProjectNotice(null);
   }, []);
 
-  const syncGoalFormFields = useCallback((goal: ConnectedGoalSummary | null) => {
-    const policy =
-      goal && (goal.completionPolicy === "mechanical" || goal.completionPolicy === "owner_agent")
-        ? goal.completionPolicy
-        : "human";
-    syncedGoalRef.current = goal
-      ? {
-          goalId: goal.goalId,
-          revision: goal.revision,
-          definitionRef: goal.definitionRef,
-          completionPolicy: policy,
-        }
-      : null;
-    setEditGoalDefRef(goal?.definitionRef ?? "");
-    setEditGoalPolicy(policy);
-    setDirtyGoalFields({ definitionRef: false, completionPolicy: false });
-    setRemoteGoalNotice(null);
-  }, []);
+  const syncGoalFormFields = useCallback(
+    (goal: ConnectedGoalSummary | null, options?: { discardDraft?: boolean }) => {
+      if (goal && options?.discardDraft) {
+        goalDraftsRef.current.delete(goal.goalId);
+      }
+      const policy = goal ? normalizeGoalPolicy(goal.completionPolicy) : "human";
+      syncedGoalRef.current = goal
+        ? {
+            goalId: goal.goalId,
+            revision: goal.revision,
+            definitionRef: goal.definitionRef,
+            completionPolicy: policy,
+          }
+        : null;
+      const savedDraft =
+        goal && !options?.discardDraft ? goalDraftsRef.current.get(goal.goalId) : undefined;
+      if (savedDraft) {
+        setEditGoalDefRef(savedDraft.definitionRef);
+        setEditGoalPolicy(savedDraft.completionPolicy);
+        setDirtyGoalFields(savedDraft.dirty);
+      } else {
+        setEditGoalDefRef(goal?.definitionRef ?? "");
+        setEditGoalPolicy(policy);
+        setDirtyGoalFields({ definitionRef: false, completionPolicy: false });
+      }
+      setRemoteGoalNotice(null);
+    },
+    [],
+  );
+
+  const saveCurrentGoalDraftIfDirty = useCallback(() => {
+    const currentId = syncedGoalRef.current?.goalId;
+    if (!currentId) {
+      return;
+    }
+    if (dirtyGoalFields.definitionRef || dirtyGoalFields.completionPolicy) {
+      goalDraftsRef.current.set(currentId, {
+        definitionRef: editGoalDefRef,
+        completionPolicy: editGoalPolicy,
+        dirty: { ...dirtyGoalFields },
+      });
+    } else {
+      goalDraftsRef.current.delete(currentId);
+    }
+  }, [dirtyGoalFields, editGoalDefRef, editGoalPolicy]);
 
   const openInlineRevise = useCallback(() => {
     syncProjectFormFields(selectedProject);
@@ -238,6 +428,59 @@ export function OverviewProjectControls({
     setConflictTarget(null);
     setShowInlineRevise(true);
   }, [selectedGoal, selectedProject, syncGoalFormFields, syncProjectFormFields]);
+
+  const loadMoreGoals = useCallback(async () => {
+    if (!goalsNextCursor || !isLoaded || (!allProjectsGoals && !projectsDir.selectedProjectId)) {
+      return;
+    }
+    const existing = extraGoals?.scopeKey === goalsScopeKey ? extraGoals.items : [];
+    setExtraGoals({
+      scopeKey: goalsScopeKey,
+      items: existing,
+      nextCursor: goalsNextCursor,
+      loading: true,
+      error: false,
+    });
+    try {
+      const response = await transport.executeQuery("ListGoals", {
+        project_id: allProjectsGoals ? null : projectsDir.selectedProjectId,
+        payload: {
+          ...(activeGoalsOnly ? { state: "active" } : {}),
+          opaque_cursor: goalsNextCursor,
+        },
+      });
+      const page = decodeGoalsPage(response.result);
+      setExtraGoals((prev) => {
+        if (prev && prev.scopeKey !== goalsScopeKey) {
+          return prev;
+        }
+        return {
+          scopeKey: goalsScopeKey,
+          items: [...existing, ...page.items],
+          nextCursor: page.nextCursor,
+          loading: false,
+          error: false,
+        };
+      });
+    } catch {
+      setExtraGoals({
+        scopeKey: goalsScopeKey,
+        items: existing,
+        nextCursor: goalsNextCursor,
+        loading: false,
+        error: true,
+      });
+    }
+  }, [
+    activeGoalsOnly,
+    allProjectsGoals,
+    extraGoals,
+    goalsNextCursor,
+    goalsScopeKey,
+    isLoaded,
+    projectsDir.selectedProjectId,
+    transport,
+  ]);
 
   const activeProjectId = selectedProject?.id ?? null;
   useEffect(() => {
@@ -288,8 +531,6 @@ export function OverviewProjectControls({
         selectedProject.description !== prevProj.description ||
         (selectedProject.weight || 1) !== prevProj.weight)
     ) {
-      // Fusion champ par champ (`GUI-001` / `A04-016`) : ne jamais écraser les champs modifiés par
-      // l'utilisateur, tout en adoptant immédiatement les champs modifiés par un client concurrent.
       if (!dirtyProjectFields.name) {
         setEditProjectName(selectedProject.name);
       }
@@ -297,7 +538,7 @@ export function OverviewProjectControls({
         setEditProjectDesc(selectedProject.description);
       }
       if (!dirtyProjectFields.weight) {
-        setEditProjectWeight(selectedProject.weight || 1);
+        setEditProjectWeightText(String(selectedProject.weight || 1));
       }
       syncedProjectRef.current = {
         id: selectedProject.id,
@@ -329,12 +570,7 @@ export function OverviewProjectControls({
         setEditGoalDefRef(selectedGoal.definitionRef);
       }
       if (!dirtyGoalFields.completionPolicy) {
-        const nextPolicy =
-          selectedGoal.completionPolicy === "mechanical" ||
-          selectedGoal.completionPolicy === "owner_agent"
-            ? selectedGoal.completionPolicy
-            : "human";
-        setEditGoalPolicy(nextPolicy);
+        setEditGoalPolicy(normalizeGoalPolicy(selectedGoal.completionPolicy));
       }
       syncedGoalRef.current = {
         goalId: selectedGoal.goalId,
@@ -360,6 +596,21 @@ export function OverviewProjectControls({
     syncGoalFormFields,
     syncProjectFormFields,
   ]);
+
+  const parsedProjectWeight = parseProjectWeight(editProjectWeightText);
+  const projectWeightInvalid = parsedProjectWeight === null;
+
+  // AUI-3064 : interdit d’effacer une référence de mandat existante (refusée ou ignorée par le service).
+  const goalDefRefClearedError = Boolean(
+    selectedGoal &&
+    selectedGoal.definitionRef.trim().length > 0 &&
+    editGoalDefRef.trim().length === 0,
+  );
+
+  const projectNamesById = useMemo(
+    () => new Map(projectsDir.projects.map((p) => [p.id, p.name])),
+    [projectsDir.projects],
+  );
 
   const handleCreateProject = async (): Promise<void> => {
     const trimmed = projectName.trim();
@@ -401,6 +652,10 @@ export function OverviewProjectControls({
     }
   };
 
+  const displayedDirectoryGoals = goals.filter(
+    (goal) => !activeGoalsOnly || goal.state === "active",
+  );
+
   return (
     <section
       ref={catalogRef}
@@ -433,46 +688,99 @@ export function OverviewProjectControls({
       ) : null}
       {requestedKind === "goal" ? (
         <section className="overview-directory" aria-label="Objectifs du projet">
-          <h3>Objectifs · {selectedProject?.name ?? "Choisir un projet"}</h3>
-          <label className="space-checkbox-row">
-            <input
-              type="checkbox"
-              checked={activeGoalsOnly}
-              onChange={(event) => {
-                setActiveGoalsOnly(event.currentTarget.checked);
-              }}
-            />
-            Objectifs actifs uniquement
-          </label>
+          <h3>
+            Objectifs ·{" "}
+            {allProjectsGoals ? "Tous les projets" : (selectedProject?.name ?? "Choisir un projet")}
+          </h3>
+          <div className="space-actions">
+            <label className="space-checkbox-row">
+              <input
+                type="checkbox"
+                checked={activeGoalsOnly}
+                onChange={(event) => {
+                  setActiveGoalsOnly(event.currentTarget.checked);
+                }}
+              />
+              Objectifs actifs uniquement
+            </label>
+            {canBrowseAllProjectsGoals ? (
+              <label className="space-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={allProjectsGoals}
+                  onChange={(event) => {
+                    setAllProjectsGoalsOverride({
+                      all: event.currentTarget.checked,
+                      nonce: target?.nonce ?? null,
+                    });
+                  }}
+                />
+                Tous les projets
+              </label>
+            ) : null}
+          </div>
           {goalsRead.state === "loading" ? (
             <p role="status">Chargement des objectifs…</p>
           ) : goalsRead.state === "error" ? (
-            <p role="alert">Impossible de charger les objectifs.</p>
-          ) : goals.filter((goal) => !activeGoalsOnly || goal.state === "active").length === 0 ? (
+            <div className="space-error-box" role="alert">
+              <span>Impossible de charger les objectifs.</span>
+              <Button className="control-button" onPress={refresh}>
+                Réessayer
+              </Button>
+            </div>
+          ) : displayedDirectoryGoals.length === 0 ? (
             <p className="space-empty-note">
-              Aucun objectif {activeGoalsOnly ? "actif " : ""}dans ce projet.
+              Aucun objectif {activeGoalsOnly ? "actif " : ""}
+              {allProjectsGoals ? "dans vos projets." : "dans ce projet."}
             </p>
           ) : (
             <ul className="catalog-list">
-              {goals
-                .filter((goal) => !activeGoalsOnly || goal.state === "active")
-                .map((goal) => (
+              {displayedDirectoryGoals.map((goal) => {
+                const projLabel = allProjectsGoals
+                  ? projectNamesById.get(goal.projectId)
+                  : undefined;
+                return (
                   <li key={goal.goalId}>
                     <Button
                       className="catalog-row"
                       aria-pressed={selectedGoal?.goalId === goal.goalId}
                       onPress={() => {
+                        if (goal.projectId && goal.projectId !== projectsDir.selectedProjectId) {
+                          projectsDir.setSelectedProjectId(goal.projectId);
+                        }
+                        saveCurrentGoalDraftIfDirty();
                         setSelectedGoalId(goal.goalId);
                         setShowInlineRevise(true);
                       }}
                     >
                       <strong>{goal.title}</strong>
+                      {projLabel ? <span className="catalog-caption">{projLabel}</span> : null}
                       <span className="badge">{formatEnumLabel(goal.state)}</span>
                     </Button>
                   </li>
-                ))}
+                );
+              })}
             </ul>
           )}
+          {goalsNextCursor ? (
+            <div className="space-actions space-mt-2">
+              <Button
+                className="control-button"
+                isPending={scopedExtraGoals?.loading === true}
+                isDisabled={scopedExtraGoals?.loading === true}
+                onPress={() => {
+                  void loadMoreGoals();
+                }}
+              >
+                Charger plus d’objectifs
+              </Button>
+              {scopedExtraGoals?.error ? (
+                <span role="alert" className="space-muted">
+                  Impossible de charger les objectifs suivants.
+                </span>
+              ) : null}
+            </div>
+          ) : null}
         </section>
       ) : null}
       {projectsDir.isGlobal && selectedProject && !readOnlySession ? (
@@ -590,13 +898,31 @@ export function OverviewProjectControls({
           <div className="panel-header">
             <div>
               <strong>{selectedProject.name}</strong>
+              {/* AUI-0801 : distingue chargement, erreur, cible introuvable et absence réelle d’objectif. */}
               <div className="space-muted">
-                {selectedGoal ? selectedGoal.title : "Aucun objectif sur ce projet"}
+                {goalsRead.state === "loading" && goals.length === 0 ? (
+                  <span role="status">Chargement des objectifs…</span>
+                ) : goalsRead.state === "error" && goals.length === 0 ? (
+                  <span role="alert">
+                    Impossible de charger les objectifs.{" "}
+                    <Button className="control-button" onPress={refresh}>
+                      Réessayer
+                    </Button>
+                  </span>
+                ) : needsDirectGoalLookup && directGoalRead.state === "loading" ? (
+                  <span role="status">Recherche de l’objectif demandé…</span>
+                ) : missingRequestedGoal ? (
+                  <span>Objectif demandé introuvable</span>
+                ) : selectedGoal ? (
+                  selectedGoal.title
+                ) : (
+                  "Aucun objectif sur ce projet"
+                )}
               </div>
             </div>
+            {/* AUI-0800 : permet toujours la fermeture en lecture seule ; libellé d’aperçu pour le lecteur. */}
             <Button
               className="control-button"
-              isDisabled={readOnlySession}
               aria-expanded={showInlineRevise}
               onPress={() => {
                 if (showInlineRevise) {
@@ -606,11 +932,74 @@ export function OverviewProjectControls({
                 }
               }}
             >
-              {showInlineRevise ? "Fermer la modification" : "Modifier le nom ou le mandat"}
+              {readOnlySession
+                ? showInlineRevise
+                  ? "Fermer l’aperçu"
+                  : "Consulter le mandat"
+                : showInlineRevise
+                  ? "Fermer la modification"
+                  : "Modifier le nom ou le mandat"}
             </Button>
           </div>
 
-          {showInlineRevise ? (
+          {missingRequestedGoal ? (
+            <div className="space-error-box space-mt-2" role="alert">
+              <span>
+                L’objectif demandé (<code className="mono">{selectedGoalId}</code>) est introuvable
+                dans ce projet.
+              </span>
+              {goals.length > 0 ? (
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    setSelectedGoalId(null);
+                  }}
+                >
+                  Sélectionner un objectif disponible
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {showInlineRevise && readOnlySession ? (
+            <div className="space-mt-2 space-stack" data-testid="inline-revise-readonly-preview">
+              <p className="space-muted">
+                Consultation seule : les modifications sont désactivées pour cette session.
+              </p>
+              <dl className="space-kv-list">
+                <div>
+                  <dt>Projet</dt>
+                  <dd>{selectedProject.name}</dd>
+                </div>
+                <div>
+                  <dt>Description</dt>
+                  <dd>{selectedProject.description || "—"}</dd>
+                </div>
+                <div>
+                  <dt>Poids</dt>
+                  <dd className="mono">{String(selectedProject.weight || 1)}</dd>
+                </div>
+                {selectedGoal ? (
+                  <>
+                    <div>
+                      <dt>Objectif</dt>
+                      <dd>{selectedGoal.title}</dd>
+                    </div>
+                    <div>
+                      <dt>Politique de clôture</dt>
+                      <dd>{formatEnumLabel(selectedGoal.completionPolicy)}</dd>
+                    </div>
+                    <div>
+                      <dt>Référence du mandat</dt>
+                      <dd className="mono">{selectedGoal.definitionRef || "—"}</dd>
+                    </div>
+                  </>
+                ) : null}
+              </dl>
+            </div>
+          ) : null}
+
+          {showInlineRevise && !readOnlySession ? (
             <div className="space-mt-2" data-testid="inline-revise-panel">
               {remoteProjectNotice ? (
                 <p className="badge badge-attention space-mb-2" role="status">
@@ -646,26 +1035,33 @@ export function OverviewProjectControls({
                     type="number"
                     min={1}
                     max={10}
+                    step={1}
                     className="control-input mono"
-                    value={editProjectWeight}
+                    value={editProjectWeightText}
+                    aria-invalid={projectWeightInvalid || undefined}
                     onChange={(e) => {
                       setDirtyProjectFields((prev) => ({ ...prev, weight: Symbol() }));
-                      setEditProjectWeight(
-                        Math.max(1, Math.min(10, Number(e.currentTarget.value) || 1)),
-                      );
+                      setEditProjectWeightText(e.currentTarget.value);
                     }}
                   />
                 </label>
               </div>
+              {projectWeightInvalid ? (
+                <p className="space-error-box space-mt-1" role="alert">
+                  Le poids doit être un entier compris entre 1 et 10.
+                </p>
+              ) : null}
               <div className="space-actions space-mt-2">
                 <Button
                   className="control-button control-button-primary"
                   isPending={cmd.state.kind === "submitting"}
                   isDisabled={
-                    readOnlySession || cmd.state.kind === "submitting" || !editProjectName.trim()
+                    cmd.state.kind === "submitting" ||
+                    !editProjectName.trim() ||
+                    projectWeightInvalid
                   }
                   onPress={() => {
-                    if (readOnlySession || cmd.state.kind === "submitting") return;
+                    if (cmd.state.kind === "submitting" || parsedProjectWeight === null) return;
                     submittedProjectDirtyRef.current = { ...dirtyProjectFields };
                     void cmd.submit("ReviseProject", {
                       projectId: selectedProject.id,
@@ -674,7 +1070,7 @@ export function OverviewProjectControls({
                       payload: {
                         name: editProjectName.trim(),
                         description: editProjectDesc.trim(),
-                        weight: editProjectWeight,
+                        weight: parsedProjectWeight,
                         primary_root_path: selectedProject.primaryRootPath,
                         sources: selectedProject.sources.map((s) => ({
                           kind: s.kind,
@@ -717,6 +1113,7 @@ export function OverviewProjectControls({
                 ) : null}
               </div>
 
+              {/* AUI-0803 : le comparatif de conflit projet inclut aussi le poids local et serveur. */}
               {conflictTarget === "project" ? (
                 <div
                   className="space-warning-box space-mt-2"
@@ -725,9 +1122,10 @@ export function OverviewProjectControls({
                 >
                   <span>
                     Votre saisie projet : « {editProjectName} » (description : «{" "}
-                    {editProjectDesc || "—"} ») · Valeur serveur actuelle (rév{" "}
-                    {String(selectedProject.revision)}) : « {selectedProject.name} » (description :
-                    « {selectedProject.description || "—"} »)
+                    {editProjectDesc || "—"} », poids : {editProjectWeightText || "—"}) · Valeur
+                    serveur actuelle (rév {String(selectedProject.revision)}) : «{" "}
+                    {selectedProject.name} » (description : « {selectedProject.description || "—"}{" "}
+                    », poids : {String(selectedProject.weight || 1)})
                   </span>
                 </div>
               ) : null}
@@ -745,6 +1143,7 @@ export function OverviewProjectControls({
                     options={goals.map((goal) => ({ value: goal.goalId, label: goal.title }))}
                     value={selectedGoal.goalId}
                     onValueChange={(id) => {
+                      saveCurrentGoalDraftIfDirty();
                       setSelectedGoalId(id);
                       syncGoalFormFields(goals.find((goal) => goal.goalId === id) ?? null);
                       setConflictTarget((previous) => (previous === "goal" ? null : previous));
@@ -757,6 +1156,7 @@ export function OverviewProjectControls({
                       <input
                         className="control-input mono"
                         value={editGoalDefRef}
+                        aria-invalid={goalDefRefClearedError || undefined}
                         onChange={(e) => {
                           setDirtyGoalFields((prev) => ({ ...prev, definitionRef: Symbol() }));
                           setEditGoalDefRef(e.currentTarget.value);
@@ -796,19 +1196,26 @@ export function OverviewProjectControls({
                 </div>
               ) : null}
 
+              {goalDefRefClearedError ? (
+                <p className="space-error-box space-mt-2" role="alert">
+                  La référence du mandat ne peut pas être vide : conservez ou remplacez sa valeur.
+                </p>
+              ) : null}
+
               {selectedGoal ? (
                 <div className="space-actions space-mt-2">
                   <Button
                     className="control-button"
                     isPending={cmd.state.kind === "submitting"}
                     isDisabled={
-                      readOnlySession ||
                       cmd.state.kind === "submitting" ||
+                      goalDefRefClearedError ||
                       (!editGoalReason.trim() && !editGoalDefRef.trim())
                     }
                     onPress={() => {
-                      if (readOnlySession || cmd.state.kind === "submitting") return;
+                      if (cmd.state.kind === "submitting" || goalDefRefClearedError) return;
                       submittedGoalDirtyRef.current = { ...dirtyGoalFields };
+                      submittedGoalIdRef.current = selectedGoal.goalId;
                       const defTrim = editGoalDefRef.trim();
                       const reasonTrim = editGoalReason.trim() || "Révision de l’objectif";
                       void cmd.submit("ReviseGoal", {
@@ -825,11 +1232,9 @@ export function OverviewProjectControls({
                   >
                     Enregistrer l’objectif
                   </Button>
-                  {readOnlySession || (!editGoalReason.trim() && !editGoalDefRef.trim()) ? (
+                  {!editGoalReason.trim() && !editGoalDefRef.trim() && !goalDefRefClearedError ? (
                     <span className="space-muted">
-                      {readOnlySession
-                        ? "Modification désactivée en session lecture seule."
-                        : "Renseignez un motif de révision pour enregistrer l’objectif."}
+                      Renseignez un motif de révision pour enregistrer l’objectif.
                     </span>
                   ) : null}
                   {conflictTarget === "goal" ? (
@@ -845,7 +1250,7 @@ export function OverviewProjectControls({
                       <Button
                         className="control-button"
                         onPress={() => {
-                          syncGoalFormFields(selectedGoal);
+                          syncGoalFormFields(selectedGoal, { discardDraft: true });
                           setConflictTarget(null);
                         }}
                       >

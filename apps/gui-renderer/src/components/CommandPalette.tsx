@@ -9,6 +9,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Terminal,
 } from "lucide-react";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { ThemeMode } from "../ipc/types";
@@ -37,6 +38,8 @@ export function CommandPalette({
   onOpenEnterpriseModels,
   onCreateWorkflow,
   onOpenSecurityGuard,
+  onOpenDiff,
+  onOpenTerminals,
   onOpenDiffTerminal,
 }: {
   theme: ThemeMode;
@@ -50,6 +53,8 @@ export function CommandPalette({
   onOpenEnterpriseModels?: () => void;
   onCreateWorkflow?: () => void;
   onOpenSecurityGuard?: () => void;
+  onOpenDiff?: () => void;
+  onOpenTerminals?: () => void;
   onOpenDiffTerminal?: () => void;
 }) {
   const runtime = useRuntimeContext();
@@ -59,6 +64,7 @@ export function CommandPalette({
   }, []);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [showAllGroups, setShowAllGroups] = useState(false);
 
   const isEnterpriseLocked =
     runtime.remoteSession?.enterprise_policy_locked === true ||
@@ -67,7 +73,7 @@ export function CommandPalette({
   const canAddProvider =
     (allowAddProvider ?? !isEnterpriseLocked) && !readOnly && Boolean(onAddProvider);
 
-  const filteredPaletteGroups = useMemo(() => {
+  const matchingPaletteGroups = useMemo(() => {
     const needle = normalizeSearchText(paletteQuery);
     if (!needle) {
       return [];
@@ -78,12 +84,16 @@ export function CommandPalette({
         normalizeSearchText(group.id).includes(needle) ||
         normalizedTitle.includes(needle) ||
         normalizeSearchText(group.spaceId).includes(needle) ||
-        group.operations.some((op) => normalizeSearchText(op.operation).includes(needle)) ||
-        (group.id === "PAR-OVERVIEW-01" &&
-          (needle.includes("creer projet") || needle.includes("nouveau projet")))
+        group.operations.some((op) => normalizeSearchText(op.operation).includes(needle))
       );
-    }).slice(0, 12);
+    });
   }, [paletteQuery]);
+
+  const filteredPaletteGroups = useMemo(
+    () => (showAllGroups ? matchingPaletteGroups : matchingPaletteGroups.slice(0, 12)),
+    [matchingPaletteGroups, showAllGroups],
+  );
+  const hiddenGroupsCount = matchingPaletteGroups.length - filteredPaletteGroups.length;
 
   const visibleDestinations = useMemo(() => {
     const query = normalizeSearchText(paletteQuery);
@@ -105,8 +115,9 @@ export function CommandPalette({
     const items: Array<{
       id: string;
       label: string;
+      keywords?: readonly string[];
       testId?: string;
-      icon: "cpu" | "plus" | "sparkles" | "diff" | "shield";
+      icon: "cpu" | "plus" | "sparkles" | "diff" | "terminal" | "shield";
       run: () => void;
     }> = [];
     if (!readOnly) {
@@ -121,6 +132,18 @@ export function CommandPalette({
           } else {
             selectSpace("chat");
           }
+          closePalette();
+        },
+      });
+      items.push({
+        id: "create-project",
+        label: "Créer un projet",
+        keywords: ["creer projet", "nouveau projet", "createproject"],
+        testId: "command-palette-create-project",
+        icon: "plus",
+        run: () => {
+          selectSpace("overview");
+          onCreate();
           closePalette();
         },
       });
@@ -166,7 +189,33 @@ export function CommandPalette({
         },
       });
     }
-    if (onOpenDiffTerminal) {
+    if (onOpenDiff) {
+      items.push({
+        id: "open-diff",
+        label: "Voir les différences",
+        keywords: ["diff", "git", "modifications"],
+        testId: "command-palette-open-diff",
+        icon: "diff",
+        run: () => {
+          onOpenDiff();
+          closePalette();
+        },
+      });
+    }
+    if (onOpenTerminals) {
+      items.push({
+        id: "open-terminals",
+        label: "Ouvrir les terminaux",
+        keywords: ["terminal", "console", "activite", "processus"],
+        testId: "command-palette-open-terminals",
+        icon: "terminal",
+        run: () => {
+          onOpenTerminals();
+          closePalette();
+        },
+      });
+    }
+    if (!onOpenDiff && !onOpenTerminals && onOpenDiffTerminal) {
       items.push({
         id: "open-diff-terminal",
         label: "Ouvrir Diff & Terminal",
@@ -194,10 +243,13 @@ export function CommandPalette({
     closePalette,
     isEnterpriseLocked,
     onAddProvider,
+    onCreate,
     onCreateWorkflow,
+    onOpenDiff,
     onOpenDiffTerminal,
     onOpenEnterpriseModels,
     onOpenSecurityGuard,
+    onOpenTerminals,
     onSwitchModel,
     readOnly,
     runtime,
@@ -207,7 +259,11 @@ export function CommandPalette({
   const visibleQuickActions = useMemo(() => {
     const query = normalizeSearchText(paletteQuery);
     if (!query) return quickActions;
-    return quickActions.filter((action) => normalizeSearchText(action.label).includes(query));
+    return quickActions.filter(
+      (action) =>
+        normalizeSearchText(action.label).includes(query) ||
+        (action.keywords?.some((kw) => normalizeSearchText(kw).includes(query)) ?? false),
+    );
   }, [paletteQuery, quickActions]);
 
   const destStart = visibleQuickActions.length;
@@ -235,7 +291,6 @@ export function CommandPalette({
 
   function openGroup(group: (typeof filteredPaletteGroups)[number]) {
     selectSpace(group.spaceId);
-    if (!readOnly && group.id === "PAR-OVERVIEW-01") onCreate();
     closePalette();
   }
 
@@ -306,6 +361,7 @@ export function CommandPalette({
                 onChange={(e) => {
                   setPaletteQuery(e.currentTarget.value);
                   setSelectedIndex(0);
+                  setShowAllGroups(false);
                 }}
               />
               <Button className="ui-palette-esc" onPress={closePalette}>
@@ -353,6 +409,8 @@ export function CommandPalette({
                               <Sparkles size={15} strokeWidth={1.85} aria-hidden="true" />
                             ) : action.icon === "diff" ? (
                               <GitCompare size={15} strokeWidth={1.85} aria-hidden="true" />
+                            ) : action.icon === "terminal" ? (
+                              <Terminal size={15} strokeWidth={1.85} aria-hidden="true" />
                             ) : (
                               <ShieldCheck size={15} strokeWidth={1.85} aria-hidden="true" />
                             )}
@@ -404,7 +462,11 @@ export function CommandPalette({
 
               <div className="palette-section">
                 {filteredPaletteGroups.length > 0 && (
-                  <h3 className="ui-palette-section-title">Actions et commandes disponibles</h3>
+                  <h3 className="ui-palette-section-title">
+                    {hiddenGroupsCount > 0
+                      ? `Actions et commandes disponibles (${String(filteredPaletteGroups.length)} sur ${String(matchingPaletteGroups.length)})`
+                      : `Actions et commandes disponibles (${String(matchingPaletteGroups.length)})`}
+                  </h3>
                 )}
                 {resultCount === 0 && (
                   <p role="status" className="ui-palette-empty">
@@ -412,47 +474,72 @@ export function CommandPalette({
                   </p>
                 )}
                 {filteredPaletteGroups.length > 0 ? (
-                  <ul className="space-list">
-                    {filteredPaletteGroups.map((group, index) => {
-                      const optId = `${listboxId}-group-${group.id}`;
-                      const isActive = index + groupStart === clampedIndex;
-                      return (
-                        <li
-                          key={group.id}
-                          id={optId}
-                          role="option"
-                          aria-selected={isActive}
-                          aria-label={group.title}
-                          className="space-list-row ui-palette-command-row"
-                        >
-                          <div className="ui-palette-command-info">
-                            <strong>{group.title}</strong>
-                            <TechnicalDetails
-                              title="Détails techniques"
-                              entries={[
-                                { label: "Groupe", value: group.id, copyable: true },
-                                {
-                                  label: "Opérations",
-                                  value: group.operations.map((op) => op.operation).join(", "),
-                                },
-                              ]}
-                            />
-                          </div>
-                          <Button
-                            className={
-                              isActive ? "control-button ui-palette-dest-active" : "control-button"
-                            }
-                            onPress={() => {
-                              openGroup(group);
-                            }}
+                  <>
+                    <ul className="space-list">
+                      {filteredPaletteGroups.map((group, index) => {
+                        const optId = `${listboxId}-group-${group.id}`;
+                        const isActive = index + groupStart === clampedIndex;
+                        return (
+                          <li
+                            key={group.id}
+                            id={optId}
+                            role="option"
+                            aria-selected={isActive}
+                            aria-label={group.title}
+                            className="space-list-row ui-palette-command-row"
                           >
-                            <span>Aller à {getSpaceDefinition(group.spaceId).label}</span>
-                            <ArrowRight size={14} strokeWidth={1.85} aria-hidden="true" />
-                          </Button>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                            <div className="ui-palette-command-info">
+                              <strong>{group.title}</strong>
+                              <TechnicalDetails
+                                title="Détails techniques"
+                                entries={[
+                                  { label: "Groupe", value: group.id, copyable: true },
+                                  {
+                                    label: "Opérations",
+                                    value: group.operations.map((op) => op.operation).join(", "),
+                                  },
+                                ]}
+                              />
+                            </div>
+                            <Button
+                              className={
+                                isActive
+                                  ? "control-button ui-palette-dest-active"
+                                  : "control-button"
+                              }
+                              onPress={() => {
+                                openGroup(group);
+                              }}
+                            >
+                              <span>Aller à {getSpaceDefinition(group.spaceId).label}</span>
+                              <ArrowRight size={14} strokeWidth={1.85} aria-hidden="true" />
+                            </Button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {hiddenGroupsCount > 0 ? (
+                      <div
+                        className="space-actions space-mt-2"
+                        role="status"
+                        data-testid="command-palette-truncated-notice"
+                      >
+                        <span className="space-muted">
+                          {String(hiddenGroupsCount)} autres groupes correspondent à cette recherche
+                          — affinez le filtre ou développez la liste.
+                        </span>
+                        <Button
+                          className="control-button"
+                          data-testid="command-palette-show-all-groups"
+                          onPress={() => {
+                            setShowAllGroups(true);
+                          }}
+                        >
+                          Afficher les {String(hiddenGroupsCount)} autres résultats
+                        </Button>
+                      </div>
+                    ) : null}
+                  </>
                 ) : null}
               </div>
             </div>

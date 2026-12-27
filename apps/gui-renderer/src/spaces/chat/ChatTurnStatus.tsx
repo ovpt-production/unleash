@@ -72,21 +72,31 @@ export function ChatTurnStatus({
   projectId,
   onRefresh,
   onRetry,
+  canStop,
+  canRetry = true,
+  retryDisabledReason,
 }: {
   turn: AssistantTurn;
   transport: TransportAdapter;
   projectId: string | null;
   onRefresh: () => void;
   onRetry: () => void;
+  canStop?: boolean;
+  canRetry?: boolean;
+  retryDisabledReason?: string | undefined;
 }) {
   const runtime = useRuntimeContext();
   const isRemote = isRemoteRuntimeSession(runtime);
+  const readOnlySession = runtime.remoteSession?.read_only === true;
+  const allowStop = (canStop ?? true) && !readOnlySession;
+  const allowRetry = canRetry && !readOnlySession;
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [requested, setRequested] = useState(false);
   const command = useSpaceCommand(transport, onRefresh);
   const active = turn.state === "queued" || turn.state === "running";
   const locked =
+    !allowStop ||
     reading ||
     requested ||
     command.state.kind === "submitting" ||
@@ -159,14 +169,14 @@ export function ChatTurnStatus({
         <p>Vérifiez le résultat avant tout nouvel envoi.</p>
       ) : null}
       <div className="chat-inline">
-        {active ? (
+        {active && allowStop ? (
           <Button className="control-button" isDisabled={locked} onPress={() => void stop()}>
             {reading ? "Lecture de la génération…" : requested ? "Arrêt demandé" : "Arrêter"}
           </Button>
         ) : null}
-        {turn.state === "failed" || turn.state === "cancelled" ? (
+        {(turn.state === "failed" || turn.state === "cancelled") && allowRetry ? (
           <Button className="control-button" onPress={onRetry}>
-            Réessayer
+            Reprendre cette question
           </Button>
         ) : null}
         {!active || error ? (
@@ -175,12 +185,24 @@ export function ChatTurnStatus({
           </Button>
         ) : null}
       </div>
+      {(turn.state === "failed" || turn.state === "cancelled") && !allowRetry ? (
+        <p className="chat-muted">
+          {retryDisabledReason ??
+            (readOnlySession
+              ? "Reprise indisponible en session de lecture seule."
+              : "Reprise indisponible dans l’état actuel du fil.")}
+        </p>
+      ) : null}
       {error ? <p role="alert">{error}</p> : null}
       <CommandFeedbackBox
         state={command.state}
         testId="chat-stop-feedback"
         onInspectReceipt={() => void command.inspectReceipt()}
-        onRetryPreserved={() => void command.retryPreserved()}
+        onRetryPreserved={() => {
+          void command.retryPreserved().then((accepted) => {
+            if (accepted) setRequested(true);
+          });
+        }}
       />
     </section>
   );

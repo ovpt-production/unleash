@@ -131,6 +131,6 @@ describe("Liens de l’inspecteur Agents", () => {
 
     await user.click(unrelated);
     expect(await screen.findByText("Aucune exécution enregistrée pour cet agent.")).toBeVisible();
-    expect(screen.queryByRole("region", { name: "Terminaux liés" })).not.toBeInTheDocument();
+    expect(await screen.findByText("Aucun terminal lié à cet agent.")).toBeVisible();
   });
 });

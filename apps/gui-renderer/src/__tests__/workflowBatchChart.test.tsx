@@ -72,7 +72,7 @@ async function present(first: Loop[]) {
     );
     await Promise.resolve();
   });
-  fireEvent.click(screen.getByText("Informations techniques du run"));
+  fireEvent.click(screen.getByText("Informations techniques de l’exécution"));
   return (next: Loop[]) => {
     rows = next;
   };
@@ -97,21 +97,21 @@ function bars(count: number, total: number) {
   const ticks = Array.from(chart.querySelectorAll("svg text"), (e) => e.textContent);
   const numeric = ticks.filter((label) => /^\d+$/.test(label)).map(Number);
   expect(Math.max(...numeric), "les barres décrivent le lot identifié").toBe(total);
-  expect(ticks.filter((label) => !/^\d+$/.test(label))).toEqual(["Réussis", "Échoués", "Restants"]);
-  const width = (color: string) =>
+  expect(ticks.filter((label) => !/^\d+$/.test(label))).toEqual(["Parcourus", "Restants"]);
+  const width = (fillVar: string) =>
     Number(
       chart
-        .querySelector(".recharts-bar-rectangle path[fill='var(--color-" + color + ")']")
+        .querySelector(".recharts-bar-rectangle path[fill='var(--" + fillVar + ")']")
         ?.getAttribute("width") ?? 0,
     );
-  const done = width("success"),
-    rest = width("text-secondary");
+  const done = width("chart-series-primary"),
+    rest = width("color-text-secondary");
   expect(done + rest).toBeGreaterThan(0);
   expect(done / (done + rest), "les barres décrivent le lot identifié").toBeCloseTo(
     count / total,
     6,
   );
-  expect(width("danger")).toBe(0);
+  expect(width("color-danger")).toBe(0);
 }
 
 it.each([false, true])(

@@ -111,9 +111,20 @@
   box-shadow: var(--shadow-overlay);
 }
 
+.smart-field-popover:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+
 /* React Aria tracks ListBox as its scrollRef; keep scrolling in this element. */
 .smart-field-options {
-  max-block-size: min(18rem, 50vh);
+  flex: 1 1 auto;
+  min-block-size: 0;
+  /* Deduct parent border-box padding (top+bottom) and borders (2px) so last option is never clipped. */
+  max-block-size: min(
+    calc(18rem - (var(--space-1) * 2) - 2px),
+    calc(50vh - (var(--space-1) * 2) - 2px)
+  );
   overflow: auto;
   overscroll-behavior: contain;
 }

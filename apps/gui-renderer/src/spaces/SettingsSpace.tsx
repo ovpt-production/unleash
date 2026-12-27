@@ -186,8 +186,7 @@ export function SettingsSpace({
     const handlePopState = (): void => {
       const parsed = parseUnleashRoute();
       if (parsed.destination !== "settings") return;
-      const fromUrl = resolveSettingsFromUrlSubView(parsed.subView);
-      if (!fromUrl) return;
+      const fromUrl = resolveSettingsFromUrlSubView(parsed.subView) ?? { category: "models" };
       if (fromUrl.security) setSecurity(fromUrl.security);
       if (fromUrl.system) setSystem(fromUrl.system);
       setCategory({ id: fromUrl.category, nonce: targetNonceRef.current });
@@ -219,7 +218,19 @@ export function SettingsSpace({
         onSelectionChange={(key) => {
           if (typeof key === "string") {
             setCategory({ id: key, nonce: target?.nonce ?? null });
-            syncSettingsRoute(key);
+            if (key === "security") {
+              syncSettingsRoute(
+                isEnterpriseMode || security === "guard_isolation"
+                  ? "security"
+                  : `security/${security}`,
+              );
+            } else if (key === "system") {
+              syncSettingsRoute(
+                isEnterpriseMode || system === "backups" ? "system" : `system/${system}`,
+              );
+            } else {
+              syncSettingsRoute(key);
+            }
           }
         }}
         className="settings-tabs"

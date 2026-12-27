@@ -16,6 +16,7 @@ import { Button } from "react-aria-components";
 import {
   PROFILE_LABEL_HEADER,
   currentProviderInventory,
+  isProfileDetailQualified,
   profileDetail,
   profileDisplayName,
   profilePage,
@@ -59,7 +60,10 @@ import { HumanTime } from "./ui/HumanTime";
 import { PlacementBadge, TlsSecurityBadge } from "./ui/PlacementBadge";
 import { StructuredDetailModal } from "./ui/StructuredDetailModal";
 import { TechnicalDetails } from "./ui/TechnicalDetails";
-import { ProviderSetupWizard } from "./wizards/ProviderSetupWizard";
+import {
+  ProviderSetupWizard,
+  type ProviderWizardInitialDraft,
+} from "./wizards/ProviderSetupWizard";
 import { DEFAULT_PROVIDER_LIMITS } from "./profileCreation";
 import { findPresetByIdOrKind } from "./ui/modelCatalog";
 import {
@@ -193,6 +197,19 @@ type ProbeState =
   | { state: "retryable"; command: GuiCommandInput }
   | { state: "observing"; probeId: string; resultRef: string | null };
 
+const consumedWizardRequests = new WeakMap<TransportAdapter, number>();
+
+function consumeWizardOpenRequest(
+  transport: TransportAdapter,
+  openWizardRequest: number | undefined,
+): boolean {
+  if (openWizardRequest === undefined || openWizardRequest <= 0) return false;
+  const previous = consumedWizardRequests.get(transport) ?? 0;
+  if (openWizardRequest <= previous) return false;
+  consumedWizardRequests.set(transport, openWizardRequest);
+  return true;
+}
+
 function useProfileProbe(
   transport: TransportAdapter,
   phase: ProbePhase,
@@ -211,7 +228,26 @@ function useProfileProbe(
         item.status === OBSERVED_STATUS[phase] &&
         (probe.resultRef === null || item.resultRef === probe.resultRef),
     );
-  const needsRead = probe?.state === "observing" && !observed;
+  const terminalFailureOutcome =
+    probe?.state === "observing" &&
+    !observed &&
+    read.state === "ready" &&
+    read.data.latestProbeOutcome?.probeId === probe.probeId &&
+    read.data.latestProbeOutcome.phase === phase &&
+    (read.data.latestProbeOutcome.outcome === "failed" ||
+      read.data.latestProbeOutcome.outcome === "refused")
+      ? read.data.latestProbeOutcome
+      : null;
+  const terminalUnknownOutcome =
+    probe?.state === "observing" &&
+    !observed &&
+    read.state === "ready" &&
+    read.data.latestProbeOutcome?.probeId === probe.probeId &&
+    read.data.latestProbeOutcome.phase === phase &&
+    read.data.latestProbeOutcome.outcome === "unknown"
+      ? read.data.latestProbeOutcome
+      : null;
+  const needsRead = probe?.state === "observing" && !observed && terminalFailureOutcome === null;
   const checking = probe?.state === "submitting" || (needsRead && read.state === "loading");
 
   function observe(probeId: string, resultRef: string | null) {
@@ -261,7 +297,15 @@ function useProfileProbe(
       submitting.current = false;
     }
   }
-  return { state: probe?.state, needsRead, checking, observed, run };
+  return {
+    state: probe?.state,
+    needsRead,
+    checking,
+    observed,
+    terminalFailureOutcome,
+    terminalUnknownOutcome,
+    run,
+  };
 }
 
 function profileProbeCommand(
@@ -359,15 +403,21 @@ function TransportProbeControls({
   transport,
   read,
   refresh,
+  readOnly = false,
+  suspended = false,
 }: {
   phase: TransportProbePhase;
   scope: string | null;
   transport: TransportAdapter;
   read: Reading<ProfileDetail>;
   refresh: () => void;
+  readOnly?: boolean;
+  suspended?: boolean;
 }) {
   const [attempt, setAttempt] = useState(0);
   const [reference, setReference] = useState("");
+  const [granting, setGranting] = useState(false);
+  const [grantFeedback, setGrantFeedback] = useState<string | null>(null);
   const labels = TRANSPORT_PROBE_LABELS[phase];
   const opened = attempt > 0;
   const request = useMemo<GuiQueryInput>(() => ({ project_id: scope, payload: {} }), [scope]);
@@ -397,17 +447,100 @@ function TransportProbeControls({
       : [];
   const selected = available.find((mandate) => mandate.reference === reference);
   const canRetry = probe.state === "retryable";
+  const actionBlocked = readOnly || suspended;
+
+  async function issueShortMandate() {
+    if (actionBlocked || granting || !profile) return;
+    setGranting(true);
+    setGrantFeedback(null);
+    try {
+      const [statusRes, policyRes] = await Promise.all([
+        transport.executeQuery("GetDaemonStatus", { project_id: null, payload: {} }),
+        transport.executeQuery("ReadPolicySummary", { project_id: scope, payload: {} }),
+      ]);
+      const statusRec = asRecord(statusRes.result);
+      const ownerUid = readOptionalNumber(statusRec, "owner_uid");
+      const actorId = readOptionalString(statusRec, "actor_id");
+      const principal = actorId ?? (ownerUid !== null ? `uid:${String(ownerUid)}` : null);
+      const authorityGeneration = readOptionalString(statusRec, "authority_generation");
+      if (!principal || !authorityGeneration) {
+        setGrantFeedback("Impossible d’identifier la session opérateur pour émettre ce mandat.");
+        return;
+      }
+      const policyRec = asRecord(policyRes.result);
+      const globalPolicy = asOptionalRecord(policyRec.global_policy);
+      const projectPolicy = asOptionalRecord(policyRec.project_policy);
+      const effectiveIsolation =
+        readOptionalString(policyRec, "effective_isolation_mode") === "strict"
+          ? "strict"
+          : "standard";
+      const locality: "local_only" | "approved_remote" =
+        profile.dataLocality === "approved_remote" ? "approved_remote" : "local_only";
+      const receipt = await transport.submitCommand("SetPolicy", {
+        project_id: scope,
+        aggregate_id: scope ?? authorityGeneration,
+        command_id: newUuid(),
+        expected_revision:
+          scope === null
+            ? (readOptionalNumber(globalPolicy ?? {}, "revision") ?? 0)
+            : (readOptionalNumber(projectPolicy ?? {}, "revision") ?? 0),
+        payload: {
+          scope_kind: scope === null ? "global" : "project",
+          scope_id: scope ?? "global",
+          isolation_mode: effectiveIsolation,
+          policy_version: `probe-${phase}-${String(Date.now())}`,
+          reason: `Autorisation temporaire de test ${labels.mandate} pour cette version`,
+          provider_probe_mandate: {
+            kind: "issue",
+            principal_id: principal,
+            profile_id: profile.id,
+            profile_version: profile.version,
+            phase,
+            locality,
+            capability_set: [],
+            limits: {
+              timeout_ms: phase === "generation_probe" ? 15_000 : 5_000,
+              max_calls: phase === "generation_probe" ? 1 : 0,
+              max_output_tokens: phase === "generation_probe" ? 64 : 0,
+              max_cost_usd_micros: 0,
+            },
+            expires_at_ms: Date.now() + 300_000,
+          },
+        },
+      });
+      if (receipt.state === "blocked" || receipt.state === "rejected") {
+        setGrantFeedback(
+          "L’émission du mandat a été refusée par la politique active. Demandez à un administrateur sécurité.",
+        );
+        return;
+      }
+      setReference(receipt.receipt_id);
+      setGrantFeedback("Mandat temporaire accordé. Vous pouvez lancer le test.");
+      setAttempt((value) => value + 1);
+    } catch {
+      setGrantFeedback(
+        "Impossible d’accorder ce mandat automatiquement. Demandez à un administrateur habilité.",
+      );
+    } finally {
+      setGranting(false);
+    }
+  }
 
   return (
     <div className="provider-validation">
       <Button
         className="control-button"
         isDisabled={
-          profile?.configurationDigest == null || probe.checking || probe.needsRead || canRetry
+          actionBlocked ||
+          profile?.configurationDigest == null ||
+          probe.checking ||
+          probe.needsRead ||
+          canRetry
         }
         isPending={opened && mandates.state === "loading"}
         onPress={() => {
           setReference("");
+          setGrantFeedback(null);
           setAttempt((value) => value + 1);
         }}
       >
@@ -418,11 +551,27 @@ function TransportProbeControls({
         <p role="alert">Impossible de lire les mandats {labels.mandate}.</p>
       ) : null}
       {mandates.state === "ready" && profile && available.length === 0 ? (
-        <p className="space-muted">
-          Aucun mandat {labels.mandate} disponible pour cette version. Accordez un mandat pour cette
-          version dans « Sécurité &amp; Garde » avant de lancer le test.
-        </p>
+        <div className="space-stack">
+          <p className="space-muted">
+            {actionBlocked
+              ? `Aucun mandat ${labels.mandate} disponible pour cette version. Seul un administrateur ou opérateur en écriture peut accorder une autorisation de test.`
+              : `Aucun mandat ${labels.mandate} actif pour cette version. Accordez une autorisation temporaire ci-dessous (ou demandez à un administrateur sécurité).`}
+          </p>
+          {!actionBlocked ? (
+            <Button
+              className="control-button"
+              isPending={granting}
+              isDisabled={granting}
+              onPress={() => {
+                void issueShortMandate();
+              }}
+            >
+              {granting ? "Autorisation en cours…" : `Accorder un mandat ${labels.mandate}`}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
+      {grantFeedback ? <p role="status">{grantFeedback}</p> : null}
       {opened && mandates.state === "ready" ? (
         <SmartField
           className="provider-mandate-choice"
@@ -437,14 +586,19 @@ function TransportProbeControls({
                 : "Connexion distante autorisée",
             keywords: [mandate.reference],
           }))}
-          disabled={available.length === 0 || probe.checking || probe.needsRead || canRetry}
+          disabled={
+            actionBlocked || available.length === 0 || probe.checking || probe.needsRead || canRetry
+          }
           onValueChange={setReference}
         />
       ) : null}
       {opened ? (
         <Button
           className="control-button"
-          isDisabled={!probe.needsRead && !canRetry && selected === undefined && !probe.checking}
+          isDisabled={
+            actionBlocked ||
+            (!probe.needsRead && !canRetry && selected === undefined && !probe.checking)
+          }
           isPending={probe.checking}
           onPress={() => {
             void probe.run((detail) =>
@@ -467,8 +621,18 @@ function TransportProbeControls({
       ) : null}
       {probe.state === "submitting" ? <p role="status">{labels.pending}</p> : null}
       {canRetry ? <p role="alert">{labels.unconfirmed}</p> : null}
-      {probe.state === "refused" ? <p role="alert">{labels.refused}</p> : null}
-      {probe.needsRead && !probe.checking ? <p role="alert">{labels.missing}</p> : null}
+      {probe.state === "refused" || probe.terminalFailureOutcome?.outcome === "refused" ? (
+        <p role="alert">{labels.refused}</p>
+      ) : null}
+      {probe.terminalFailureOutcome?.outcome === "failed" ? (
+        <p role="alert">Sonde terminée en échec. Consultez le résultat ci-dessous.</p>
+      ) : null}
+      {probe.terminalUnknownOutcome ? (
+        <p role="alert">Résultat de cette sonde inconnu. Relisez avant de relancer.</p>
+      ) : null}
+      {probe.needsRead && !probe.checking && !probe.terminalUnknownOutcome ? (
+        <p role="alert">{labels.missing}</p>
+      ) : null}
       {probe.observed ? <p role="status">{labels.observed}</p> : null}
     </div>
   );
@@ -478,32 +642,29 @@ function SelectedProfile({
   profile,
   scope,
   transport,
+  read,
+  refresh,
+  readOnly = false,
 }: {
   profile: ProviderProfileRow;
   scope: string | null;
   transport: TransportAdapter;
+  read: Reading<ProfileDetail>;
+  refresh: () => void;
+  readOnly?: boolean;
 }) {
-  const [attempt, setAttempt] = useState(0);
-  const request = useMemo<GuiQueryInput>(
-    () => ({
-      project_id: scope,
-      payload: { profile_id: profile.id, profile_version: profile.version },
-    }),
-    [profile.id, profile.version, scope],
-  );
-  const detail = useIpcRead(transport, "GetProviderProfile", request, profileDetail, attempt);
-  const read: Reading<ProfileDetail> =
-    detail.state === "ready" &&
-    (detail.data.id !== profile.id ||
-      detail.data.version !== profile.version ||
-      detail.data.reference !== profile.reference)
-      ? { state: "error" }
-      : detail;
-  const refresh = () => {
-    setAttempt((value) => value + 1);
-  };
+  const isSuspended =
+    profile.subjectStatus === "suspended" ||
+    (read.state === "ready" && read.data.subjectStatus === "suspended");
   const verification = useProfileProbe(transport, "validate_config", read, refresh);
   const { needsRead, checking, observed } = verification;
+  const effectiveQualified = read.state === "ready" && isProfileDetailQualified(read.data);
+  const effectiveQualification =
+    read.state === "ready"
+      ? effectiveQualified && read.data.qualification === "required"
+        ? "qualified"
+        : read.data.qualification
+      : profile.qualification;
 
   const actionLabel = needsRead
     ? "Relire le résultat"
@@ -514,6 +675,17 @@ function SelectedProfile({
   return (
     <section className="provider-detail" aria-labelledby="provider-detail-title">
       <h3 id="provider-detail-title">{profile.model}</h3>
+      {isSuspended ? (
+        <p className="space-warning-box" role="status">
+          Ce profil est suspendu : les tests de configuration et de connexion sont désactivés.
+        </p>
+      ) : null}
+      {readOnly ? (
+        <p className="space-muted" role="status">
+          Session en lecture seule : consultation des observations autorisée, lancement de tests
+          réservé aux opérateurs en écriture.
+        </p>
+      ) : null}
       {read.state === "loading" ? <p role="status">Lecture du détail…</p> : null}
       {read.state === "error" && !needsRead ? (
         <p role="alert">Impossible de lire cette version.</p>
@@ -528,18 +700,14 @@ function SelectedProfile({
             )}
           </span>
           <span className="provider-badges">
+            {isSuspended ? <span className="badge badge-attention">Suspendu</span> : null}
             <PlacementBadge
               placementClass={read.data.placementClass ?? profile.placementClass}
               dataLocality={read.data.dataLocality}
             />
             <TlsSecurityBadge tls={read.data.tls ?? profile.tls} />
-            <span
-              className="provider-qualification"
-              data-qualified={
-                read.data.qualification === "qualified" || read.data.qualification === "ready"
-              }
-            >
-              {qualificationLabel(read.data.qualification)}
+            <span className="provider-qualification" data-qualified={effectiveQualified}>
+              {qualificationLabel(effectiveQualification)}
             </span>
           </span>
         </div>
@@ -547,7 +715,7 @@ function SelectedProfile({
       <div className="provider-validation">
         <Button
           className="control-button"
-          isDisabled={!needsRead && read.state !== "ready"}
+          isDisabled={readOnly || isSuspended || (!needsRead && read.state !== "ready")}
           isPending={checking}
           onPress={() => {
             void verification.run((detail) =>
@@ -566,7 +734,13 @@ function SelectedProfile({
         {verification.state === "retryable" ? (
           <p role="alert">Vérification non confirmée.</p>
         ) : null}
-        {verification.state === "refused" ? <p role="alert">Vérification refusée.</p> : null}
+        {verification.state === "refused" ||
+        verification.terminalFailureOutcome?.outcome === "refused" ? (
+          <p role="alert">Vérification refusée.</p>
+        ) : null}
+        {verification.terminalFailureOutcome?.outcome === "failed" ? (
+          <p role="alert">Vérification terminée en échec.</p>
+        ) : null}
         {needsRead && !checking ? (
           <p role="alert">Résultat de cette vérification indisponible.</p>
         ) : null}
@@ -578,6 +752,8 @@ function SelectedProfile({
         transport={transport}
         read={read}
         refresh={refresh}
+        readOnly={readOnly}
+        suspended={isSuspended}
       />
       <TransportProbeControls
         phase="inventory"
@@ -585,6 +761,8 @@ function SelectedProfile({
         transport={transport}
         read={read}
         refresh={refresh}
+        readOnly={readOnly}
+        suspended={isSuspended}
       />
       <TransportProbeControls
         phase="generation_probe"
@@ -592,6 +770,8 @@ function SelectedProfile({
         transport={transport}
         read={read}
         refresh={refresh}
+        readOnly={readOnly}
+        suspended={isSuspended}
       />
       {read.state === "ready" ? <ProfileObservations profile={read.data} /> : null}
     </section>
@@ -638,6 +818,21 @@ function ProfileObservations({ profile }: { profile: ProfileDetail }) {
         entries={[
           { label: "Version configurée", value: profile.version, mono: false },
           { label: "Référence de version", value: profile.reference, copyable: true },
+          {
+            label: "Qualification déclarée",
+            value: qualificationLabel(profile.qualification),
+            mono: false,
+          },
+          {
+            label: "Génération observée",
+            value:
+              isProfileDetailQualified(profile) && profile.qualification === "required"
+                ? "Oui (observation réussie)"
+                : isProfileDetailQualified(profile)
+                  ? "Qualifiée"
+                  : "Non",
+            mono: false,
+          },
           { label: "Classe de placement", value: profile.placementClass },
           { label: "Sécurité TLS / mTLS", value: tlsBadgeLabel(profile.tls), mono: false },
           { label: "Exécutions simultanées", value: profile.maxInflight },
@@ -675,64 +870,110 @@ function ProfileRow({
   scope,
   transport,
   selected,
+  sharedRead,
+  onRefreshShared,
   onSelect,
   isDefault,
   canSetDefault,
   canMutate = true,
+  readOnly = false,
   onSetDefault,
   onDuplicate,
   onDelete,
   mutating,
   eagerDetail = true,
   onObservedQualification,
+  onEagerDetailLoaded,
 }: {
   profile: ProviderProfileRow;
   scope: string | null;
   transport: TransportAdapter;
   selected: boolean;
+  sharedRead?: Reading<ProfileDetail> | undefined;
+  onRefreshShared?: (() => void) | undefined;
   onSelect: () => void;
   isDefault: boolean;
   canSetDefault: boolean;
   canMutate?: boolean;
+  readOnly?: boolean;
   onSetDefault: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
   mutating: boolean;
   eagerDetail?: boolean;
   onObservedQualification?: (reference: string, qualified: boolean) => void;
+  onEagerDetailLoaded?: (reference: string, detail: ProfileDetail) => void;
 }) {
   const [attempt, setAttempt] = useState(0);
   const [loadingMandate, setLoadingMandate] = useState(false);
   const [inspectOpen, setInspectOpen] = useState(false);
   const [detailRequested, setDetailRequested] = useState(false);
+  const [pendingTestAfterLoad, setPendingTestAfterLoad] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const pending = useRef(false);
-  // AUD-P5-UNLEASH-023 : évite la tempête N+1 de GetProviderProfile sur les listes fournies (> 3 profils).
-  // Le détail n'est chargé que pour le profil sélectionné, inspecté ou explicitement sondé.
+  const isSuspended = profile.subjectStatus === "suspended";
+  // AUD-P5-UNLEASH-023 + AUI-0720 : partage la lecture GetProviderProfile avec SelectedProfile
+  // quand cette ligne est sélectionnée, afin d'éviter toute double requête.
+  const useSharedDetail = selected && sharedRead !== undefined;
   const shouldFetchDetail = eagerDetail || selected || inspectOpen || detailRequested;
   const request = useMemo(
     () =>
-      shouldFetchDetail
+      shouldFetchDetail && !useSharedDetail
         ? {
             project_id: scope,
             payload: { profile_id: profile.id, profile_version: profile.version },
           }
         : null,
-    [shouldFetchDetail, scope, profile.id, profile.version],
+    [shouldFetchDetail, useSharedDetail, scope, profile.id, profile.version],
   );
-  const detail = useIpcRead(transport, "GetProviderProfile", request, profileDetail, attempt);
-  const read: Reading<ProfileDetail> =
-    detail.state === "ready" &&
-    (detail.data.id !== profile.id ||
-      detail.data.version !== profile.version ||
-      detail.data.reference !== profile.reference)
-      ? { state: "error" }
-      : detail;
+  const localDetail = useIpcRead(transport, "GetProviderProfile", request, profileDetail, attempt);
+  useEffect(() => {
+    if (
+      !useSharedDetail &&
+      localDetail.state === "ready" &&
+      localDetail.data.id === profile.id &&
+      localDetail.data.version === profile.version &&
+      localDetail.data.reference === profile.reference
+    ) {
+      onEagerDetailLoaded?.(profile.reference, localDetail.data);
+    }
+  }, [
+    localDetail,
+    onEagerDetailLoaded,
+    profile.id,
+    profile.reference,
+    profile.version,
+    useSharedDetail,
+  ]);
+  const detail = useSharedDetail ? sharedRead : localDetail;
+  const read = useMemo<Reading<ProfileDetail>>(
+    () =>
+      detail.state === "ready" &&
+      (detail.data.id !== profile.id ||
+        detail.data.version !== profile.version ||
+        detail.data.reference !== profile.reference)
+        ? { state: "error" }
+        : detail,
+    [detail, profile.id, profile.reference, profile.version],
+  );
+  const refreshDetail = useCallback(() => {
+    if (useSharedDetail && onRefreshShared) {
+      onRefreshShared();
+    } else {
+      setAttempt((value) => value + 1);
+    }
+  }, [onRefreshShared, useSharedDetail]);
   const phase = profile.provider === "ollama" ? "inventory" : "connect";
-  const probe = useProfileProbe(transport, phase, read, () => {
-    setAttempt((value) => value + 1);
-  });
-  async function test() {
+  const probe = useProfileProbe(transport, phase, read, refreshDetail);
+  const runTest = useCallback(async () => {
+    if (readOnly || isSuspended) {
+      setNotice(
+        isSuspended
+          ? "Ce profil est suspendu et ne peut pas être testé."
+          : "Session en lecture seule : les tests sont réservés aux opérateurs en écriture.",
+      );
+      return;
+    }
     if (pending.current || read.state !== "ready") return;
     if (probe.needsRead || probe.state === "retryable") {
       await probe.run(() => null);
@@ -758,7 +999,7 @@ function ProfileRow({
       if (!mandate) {
         setNotice(
           available.length === 0
-            ? "Accordez une autorisation de test dans Sécurité & Garde pour cette version."
+            ? "Accordez une autorisation de test dans Détails (ou demandez à un administrateur habilité) pour cette version."
             : "Plusieurs autorisations sont disponibles. Choisissez-en une dans Détails.",
         );
         onSelect();
@@ -778,23 +1019,36 @@ function ProfileRow({
       pending.current = false;
       setLoadingMandate(false);
     }
-  }
+  }, [
+    isSuspended,
+    onSelect,
+    phase,
+    probe,
+    profile.id,
+    profile.version,
+    read,
+    readOnly,
+    scope,
+    transport,
+  ]);
+
+  useEffect(() => {
+    if (!pendingTestAfterLoad) return;
+    if (read.state === "ready") {
+      setPendingTestAfterLoad(false);
+      void runTest();
+    } else if (read.state === "error") {
+      setPendingTestAfterLoad(false);
+      setNotice("Impossible de lire cette version pour lancer le test.");
+    }
+  }, [pendingTestAfterLoad, read.state, runTest]);
+
   const effectivePlacement =
     (read.state === "ready" ? read.data.placementClass : null) ?? profile.placementClass;
   const effectiveLocality =
     (read.state === "ready" ? read.data.dataLocality : null) ?? profile.dataLocality;
   const effectiveTls = (read.state === "ready" ? read.data.tls : null) ?? profile.tls;
-  const hasGenerationObserved =
-    read.state === "ready" &&
-    (read.data.observations.some(
-      (obs) =>
-        obs.status === "generation_observed" &&
-        obs.generationOutcome !== "refusal" &&
-        obs.generationOutcome !== "invalid_contract",
-    ) ||
-      (read.data.latestProbeOutcome?.phase === "generation_probe" &&
-        read.data.latestProbeOutcome.state === "ended" &&
-        read.data.latestProbeOutcome.outcome === "succeeded"));
+  const hasGenerationObserved = read.state === "ready" && isProfileDetailQualified(read.data);
   useEffect(() => {
     onObservedQualification?.(profile.reference, hasGenerationObserved);
   }, [onObservedQualification, profile.reference, hasGenerationObserved]);
@@ -805,6 +1059,8 @@ function ProfileRow({
   const effectiveQualification =
     isQualified && profile.qualification === "required" ? "qualified" : profile.qualification;
   const displayName = profileDisplayName(profile);
+  const resolvedMaxInflight =
+    (read.state === "ready" ? read.data.maxInflight : null) ?? profile.maxInflight;
   return (
     <li className="provider-profile-item">
       <Button className="provider-row" aria-pressed={selected} onPress={onSelect}>
@@ -816,6 +1072,7 @@ function ProfileRow({
           </span>
         </span>
         <span className="provider-badges">
+          {isSuspended ? <span className="badge badge-attention">Suspendu</span> : null}
           <PlacementBadge placementClass={effectivePlacement} dataLocality={effectiveLocality} />
           <TlsSecurityBadge tls={effectiveTls} />
           <span className="provider-qualification" data-qualified={isQualified}>
@@ -824,6 +1081,11 @@ function ProfileRow({
         </span>
       </Button>
       {isDefault ? <span className="badge">Par défaut pour cette portée</span> : null}
+      {isSuspended ? (
+        <p className="space-muted">
+          Ce profil est suspendu et ne peut pas être testé ni défini par défaut.
+        </p>
+      ) : null}
       {read.state === "ready" ? (
         <ProviderProbeOutcome outcome={read.data.latestProbeOutcome} />
       ) : !shouldFetchDetail ? (
@@ -840,30 +1102,38 @@ function ProfileRow({
           className="control-button"
           aria-label={`${probe.needsRead ? "Relire le résultat du test de" : probe.state === "retryable" ? "Reprendre le test de" : "Tester"} ${displayName}`}
           isDisabled={
-            (shouldFetchDetail && read.state !== "ready") || probe.checking || loadingMandate
+            readOnly ||
+            isSuspended ||
+            (shouldFetchDetail && read.state !== "ready") ||
+            probe.checking ||
+            loadingMandate ||
+            pendingTestAfterLoad
           }
           onPress={() => {
             if (!shouldFetchDetail) {
               setDetailRequested(true);
+              setPendingTestAfterLoad(true);
               onSelect();
               return;
             }
-            void test();
+            void runTest();
           }}
         >
-          {loadingMandate || probe.checking
-            ? "Test en cours…"
-            : probe.needsRead
-              ? "Relire le résultat"
-              : probe.state === "retryable"
-                ? "Reprendre le test"
-                : "Tester"}
+          {pendingTestAfterLoad
+            ? "Préparation du test…"
+            : loadingMandate || probe.checking
+              ? "Test en cours…"
+              : probe.needsRead
+                ? "Relire le résultat"
+                : probe.state === "retryable"
+                  ? "Reprendre le test"
+                  : "Tester"}
         </Button>
         {!isDefault ? (
           <Button
             className="control-button"
             aria-label={`Définir ${displayName} par défaut`}
-            isDisabled={!canSetDefault}
+            isDisabled={!canSetDefault || isSuspended}
             onPress={onSetDefault}
           >
             Définir par défaut
@@ -914,8 +1184,11 @@ function ProfileRow({
         />
       </div>
       {notice ? <p role="status">{notice}</p> : null}
-      {probe.state === "refused" ? (
+      {probe.state === "refused" || probe.terminalFailureOutcome?.outcome === "refused" ? (
         <p role="alert">Test refusé. Consultez le résultat de la sonde.</p>
+      ) : null}
+      {probe.terminalFailureOutcome?.outcome === "failed" ? (
+        <p role="alert">Test terminé en échec. Consultez le résultat de la sonde.</p>
       ) : null}
       {probe.observed ? <p role="status">Test observé et enregistré.</p> : null}
       {probe.needsRead && !probe.checking ? (
@@ -927,25 +1200,38 @@ function ProfileRow({
           setInspectOpen(false);
         }}
         title={displayName}
-        subtitle={`${providerCaption(profile.provider, effectiveLocality, effectivePlacement)} · Modèle ${profile.model}`}
+        subtitle={
+          read.state === "error"
+            ? `${providerCaption(profile.provider, effectiveLocality, effectivePlacement)} · Détail indisponible (erreur de lecture)`
+            : `${providerCaption(profile.provider, effectiveLocality, effectivePlacement)} · Modèle ${profile.model}`
+        }
         badges={[
+          ...(isSuspended ? [{ label: "Suspendu", tone: "attention" as const }] : []),
           {
             label: qualificationLabel(effectiveQualification),
             tone: isQualified ? "success" : "attention",
           },
+          ...(read.state === "error"
+            ? [{ label: "Lecture en échec", tone: "danger" as const }]
+            : []),
           ...(tlsBadgeLabel(effectiveTls) ? [{ label: tlsBadgeLabel(effectiveTls) ?? "" }] : []),
         ]}
         fields={[
           { label: "Modèle", value: profile.model },
           { label: "Fournisseur", value: providerLabel(profile.provider) },
           { label: "Version", value: profile.version },
-          { label: "Exécutions simultanées", value: profile.maxInflight ?? 1 },
+          {
+            label: "Exécutions simultanées",
+            value: resolvedMaxInflight !== null ? resolvedMaxInflight : "Non renseignée",
+          },
           {
             label: "Liaison serveur",
             value:
               read.state === "ready"
                 ? (read.data.endpoint ?? "Protégée (gérée côté daemon)")
-                : "Chargement…",
+                : read.state === "error"
+                  ? "Indisponible (échec de lecture — relancez l’actualisation)"
+                  : "Chargement…",
             mono: read.state === "ready" && read.data.endpoint !== null,
           },
           ...(read.state === "ready" && read.data.configurationDigest
@@ -1263,6 +1549,11 @@ export function ProviderProfilesPanel({
         key={scope ?? USER_SCOPE}
         transport={transport}
         scope={scope}
+        scopeLabel={
+          scope === null
+            ? "portée personnelle"
+            : `projet « ${projects.selectedProject?.name ?? scope} »`
+        }
         {...(openWizardRequest !== undefined ? { openWizardRequest } : {})}
         refreshProjects={() => {
           setProjectAttempt((value) => value + 1);
@@ -1291,18 +1582,21 @@ function defaultProfileSettings(value: unknown) {
 function ScopedProfiles({
   transport,
   scope,
+  scopeLabel,
   openWizardRequest,
   refreshProjects,
 }: {
   transport: TransportAdapter;
   scope: string | null;
+  scopeLabel: string;
   openWizardRequest?: number;
   refreshProjects: () => void;
 }) {
   const target = useContext(NavigationTargetContext);
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
-  const managedModelsOnly = !runtime.allowLocalApiKeys || readOnlySession;
+  const aifmManagedOnly = !runtime.allowLocalApiKeys;
+  const managedModelsOnly = aifmManagedOnly || readOnlySession;
   const [targetNonce, setTargetNonce] = useState<number | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<ProviderProfileRow | null>(null);
@@ -1311,12 +1605,30 @@ function ScopedProfiles({
   );
   const [pendingDeleteProfile, setPendingDeleteProfile] = useState<ProviderProfileRow | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [selectedDetailAttempt, setSelectedDetailAttempt] = useState(0);
   const [creating, setCreating] = useState<ProfileKind | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardDraft, setWizardDraft] = useState<ProviderWizardInitialDraft | null>(null);
   const [mutatingRow, setMutatingRow] = useState(false);
   const [rowActionMessage, setRowActionMessage] = useState<string | null>(null);
+  const [rowActionNeedsReconcile, setRowActionNeedsReconcile] = useState(false);
   const [optimisticRevokedIds, setOptimisticRevokedIds] = useState<Set<string>>(() => new Set());
   const [observedQualifiedRefs, setObservedQualifiedRefs] = useState<Set<string>>(() => new Set());
+  const [cachedEagerDetails, setCachedEagerDetails] = useState<
+    ReadonlyMap<string, { readonly attempt: number; readonly detail: ProfileDetail }>
+  >(() => new Map());
+  const handleEagerDetailLoaded = useCallback(
+    (reference: string, detail: ProfileDetail) => {
+      setCachedEagerDetails((current) => {
+        const prev = current.get(reference);
+        if (prev && prev.attempt === attempt && prev.detail === detail) return current;
+        const next = new Map(current);
+        next.set(reference, { attempt, detail });
+        return next;
+      });
+    },
+    [attempt],
+  );
   const handleObservedQualification = useCallback((reference: string, qualified: boolean) => {
     setObservedQualifiedRefs((current) => {
       const has = current.has(reference);
@@ -1327,24 +1639,23 @@ function ScopedProfiles({
       return next;
     });
   }, []);
-  const handledWizardReqRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    if (
-      !managedModelsOnly &&
-      openWizardRequest !== undefined &&
-      openWizardRequest > 0 &&
-      openWizardRequest !== handledWizardReqRef.current
-    ) {
-      handledWizardReqRef.current = openWizardRequest;
+    if (!managedModelsOnly && consumeWizardOpenRequest(transport, openWizardRequest)) {
+      setWizardDraft(null);
       setWizardOpen(true);
     }
-  }, [managedModelsOnly, openWizardRequest]);
+  }, [managedModelsOnly, openWizardRequest, transport]);
   const listRequest = useMemo(
     () => ({ project_id: scope, payload: { limit: 50, after_profile_id: cursor } }),
     [scope, cursor],
   );
   const profiles = useIpcRead(transport, "ListProviderProfiles", listRequest, profilePage, attempt);
+  useEffect(() => {
+    if (profiles.state === "ready" && optimisticRevokedIds.size > 0) {
+      setOptimisticRevokedIds(new Set());
+    }
+  }, [optimisticRevokedIds.size, profiles.state]);
   const knownProfiles =
     profiles.state === "ready" ? profiles.data.profiles : profiles.previousData?.profiles;
   const defaultRequest = useMemo(
@@ -1381,7 +1692,7 @@ function ScopedProfiles({
     !isOrchestrationCommandLocked(defaultCommand.state),
   );
   function setDefault(profile: ProviderProfileRow) {
-    if (!settings || !aggregate || !canSetDefault) return;
+    if (!settings || !aggregate || !canSetDefault || profile.subjectStatus === "suspended") return;
     void defaultCommand.submit("SetSettings", {
       projectId: scope,
       aggregateId: aggregate,
@@ -1399,18 +1710,64 @@ function ScopedProfiles({
       },
     });
   }
-  const selectedProfile =
-    target?.kind === "model" && target.projectId === scope && target.nonce !== targetNonce
-      ? (knownProfiles?.find((profile) => profile.id === target.id) ?? selected)
-      : (selected ??
-        (urlProfileId
-          ? (knownProfiles?.find((profile) => profile.id === urlProfileId) ?? null)
-          : null));
+  const hasPendingModelTarget =
+    target?.kind === "model" && target.projectId === scope && target.nonce !== targetNonce;
+  const targetMatch = hasPendingModelTarget
+    ? (knownProfiles?.find((profile) => profile.id === target.id) ?? null)
+    : null;
+  const missingTargetId =
+    hasPendingModelTarget && profiles.state === "ready" && targetMatch === null ? target.id : null;
+  const selectedProfile = hasPendingModelTarget
+    ? targetMatch
+    : (selected ??
+      (urlProfileId
+        ? (knownProfiles?.find((profile) => profile.id === urlProfileId) ?? null)
+        : null));
   function selectProfile(profile: ProviderProfileRow) {
     setSelected(profile);
+    setSelectedDetailAttempt(0);
     setUrlProfileId(profile.id);
     setTargetNonce(target?.nonce ?? null);
   }
+
+  const cachedSelectedDetail =
+    selectedProfile && selectedDetailAttempt === 0
+      ? cachedEagerDetails.get(selectedProfile.reference)
+      : undefined;
+  const reusableSelectedDetail =
+    cachedSelectedDetail && cachedSelectedDetail.attempt === attempt
+      ? cachedSelectedDetail.detail
+      : null;
+  const selectedDetailRequest = useMemo<GuiQueryInput | null>(
+    () =>
+      selectedProfile && reusableSelectedDetail === null
+        ? {
+            project_id: scope,
+            payload: { profile_id: selectedProfile.id, profile_version: selectedProfile.version },
+          }
+        : null,
+    [reusableSelectedDetail, scope, selectedProfile],
+  );
+  const selectedRawDetail = useIpcRead(
+    transport,
+    "GetProviderProfile",
+    selectedDetailRequest,
+    profileDetail,
+    attempt + selectedDetailAttempt,
+  );
+  const selectedDetailRead: Reading<ProfileDetail> =
+    reusableSelectedDetail !== null
+      ? { state: "ready", data: reusableSelectedDetail }
+      : selectedProfile &&
+          selectedRawDetail.state === "ready" &&
+          (selectedRawDetail.data.id !== selectedProfile.id ||
+            selectedRawDetail.data.version !== selectedProfile.version ||
+            selectedRawDetail.data.reference !== selectedProfile.reference)
+        ? { state: "error" }
+        : selectedRawDetail;
+  const refreshSelectedDetail = useCallback(() => {
+    setSelectedDetailAttempt((value) => value + 1);
+  }, []);
 
   useUrlSearchParamSync({ modelProfile: selectedProfile?.id ?? null });
 
@@ -1443,11 +1800,26 @@ function ScopedProfiles({
       ),
     [allProfiles, optimisticRevokedIds],
   );
+  const isPaginatedView =
+    cursor !== null || (profiles.state === "ready" && profiles.data.next !== null);
+  const checkedReferences = useMemo(() => {
+    const refs = new Set<string>(cachedEagerDetails.keys());
+    if (selectedProfile && selectedDetailRead.state === "ready") {
+      refs.add(selectedProfile.reference);
+    }
+    return refs;
+  }, [cachedEagerDetails, selectedDetailRead.state, selectedProfile]);
 
   async function duplicateProfile(profile: ProviderProfileRow) {
-    if (mutatingRow || readOnlySession) return;
+    if (mutatingRow || readOnlySession || managedModelsOnly) {
+      if (readOnlySession) {
+        setRowActionMessage("Session en lecture seule : la duplication est désactivée.");
+      }
+      return;
+    }
     setMutatingRow(true);
     setRowActionMessage(null);
+    setRowActionNeedsReconcile(false);
     try {
       const detailRes = await transport.executeQuery("GetProviderProfile", {
         project_id: scope,
@@ -1473,23 +1845,29 @@ function ScopedProfiles({
       const requiresSecretAuth =
         effectivePlacement === "external_cloud" || (rawAuth !== null && rawAuth.kind !== "none");
       if (requiresSecretAuth) {
-        // AUD-P5-UNLEASH-010 : ne jamais dépouiller silencieusement `auth` (secret_ref) ni `pricing`
-        // d'un profil Cloud/authentifié : guider l'opérateur vers l'assistant pour lier sa clé dédiée.
         setRowActionMessage(
           "Les profils authentifiés par clé API exigent leur propre secret : ouvrez « Ajouter un fournisseur IA » pour créer un doublon sécurisé.",
         );
         return;
       }
       const preset = findPresetByIdOrKind(profile.provider);
-      const fallbackEndpoint =
-        effectivePlacement === "local_loopback"
-          ? "http://127.0.0.1:11434"
-          : runtime.localOnlyEnforced
-            ? null
-            : (preset?.defaultEndpoint ?? null);
-      const endpoint = detail.endpoint ?? fallbackEndpoint;
-      if (!endpoint) {
-        setRowActionMessage("Adresse du fournisseur manquante : duplication annulée.");
+      const resolvedInflight = detail.maxInflight ?? profile.maxInflight;
+      // AUI-0729 : ProviderProfileView omet endpoint et limits (données privées de liaison).
+      // Ne jamais substituer silencieusement le port 11434 d'Ollama ni des limites inventées :
+      // ouvrir l'assistant pré-rempli pour confirmation explicite par l'opérateur.
+      if (!detail.endpoint || resolvedInflight === null) {
+        setWizardDraft({
+          providerKind: profile.provider,
+          endpoint: detail.endpoint ?? preset?.defaultEndpoint ?? null,
+          model: profile.model,
+          placementClass: effectivePlacement,
+          maxInflight: resolvedInflight ?? preset?.defaultMaxInflight ?? 2,
+          nameHint: `${profileDisplayName(profile)} (copie)`,
+        });
+        setWizardOpen(true);
+        setRowActionMessage(
+          "Vérifiez l’adresse et les limites du doublon dans l’assistant avant d’enregistrer.",
+        );
         return;
       }
       const baseName = profileDisplayName(profile);
@@ -1509,7 +1887,7 @@ function ScopedProfiles({
             (profile.provider === "ollama" ? "ollama_chat" : "openai_chat_completions"),
           version: 1,
         },
-        endpoint,
+        endpoint: detail.endpoint,
         model: profile.model,
         locality: isLocal ? "local_only" : "approved_remote",
         placement_class: effectivePlacement,
@@ -1517,12 +1895,11 @@ function ScopedProfiles({
         auth: { kind: "none" },
         limits: {
           ...DEFAULT_PROVIDER_LIMITS,
-          max_inflight: detail.maxInflight ?? profile.maxInflight ?? 2,
+          max_inflight: resolvedInflight,
         },
         declared_capabilities: [...detail.declaredCapabilities],
         pricing: rawPricing ?? { kind: "none_local" },
       };
-      // AUD-P5-UNLEASH-010 : préserver intégralement la configuration TLS / mTLS (CA privée, cert/clé client).
       if (rawTls && Object.keys(rawTls).length > 0) {
         payload.tls = rawTls;
       } else if (detail.tls && Object.keys(detail.tls).length > 0) {
@@ -1531,35 +1908,56 @@ function ScopedProfiles({
       if (Object.keys(nextHeaders).length > 0) {
         payload.extra_headers = nextHeaders;
       }
-      const receipt = await transport.submitCommand("SetProviderProfile", {
-        project_id: scope,
-        aggregate_id: newUuid(),
-        command_id: newUuid(),
-        expected_revision: 0,
-        payload,
-      });
-      if (receipt.state === "blocked" || receipt.state === "rejected") {
-        setRowActionMessage("Impossible de dupliquer automatiquement ce profil.");
-        return;
+      const commandId = newUuid();
+      try {
+        const receipt = await transport.submitCommand("SetProviderProfile", {
+          project_id: scope,
+          aggregate_id: newUuid(),
+          command_id: commandId,
+          expected_revision: 0,
+          payload,
+        });
+        if (receipt.state === "blocked" || receipt.state === "rejected") {
+          setRowActionMessage("Impossible de dupliquer automatiquement ce profil.");
+          return;
+        }
+        if (receipt.state === "completed") {
+          setRowActionMessage(`Profil « ${copyLabel || profile.model} » dupliqué et confirmé.`);
+        } else {
+          setRowActionMessage(
+            `Demande de duplication enregistrée (${receipt.receipt_id}) — relecture des profils en cours pour confirmation.`,
+          );
+        }
+        reload();
+      } catch {
+        setRowActionNeedsReconcile(true);
+        setRowActionMessage(
+          `Résultat de la duplication incertain (référence ${commandId}). Relisez la liste des profils avant de relancer.`,
+        );
       }
-      setRowActionMessage(`Profil « ${copyLabel || profile.model} » dupliqué.`);
-      reload();
     } catch {
-      setRowActionMessage("Échec de la duplication du profil.");
+      setRowActionMessage("Impossible de lire le profil à dupliquer.");
     } finally {
       setMutatingRow(false);
     }
   }
 
   async function deleteProfile(profile: ProviderProfileRow) {
-    if (mutatingRow || readOnlySession || managedModelsOnly) return;
+    if (mutatingRow || readOnlySession || managedModelsOnly) {
+      if (readOnlySession) {
+        setRowActionMessage("Session en lecture seule : le retrait de profil est désactivé.");
+      }
+      return;
+    }
     setMutatingRow(true);
     setRowActionMessage(null);
+    setRowActionNeedsReconcile(false);
+    const commandId = newUuid();
     try {
       const receipt = await transport.submitCommand("RevokeSubject", {
         project_id: scope,
         aggregate_id: profile.id,
-        command_id: newUuid(),
+        command_id: commandId,
         expected_revision: 0,
         payload: {
           subject_kind: "provider_profile",
@@ -1573,15 +1971,24 @@ function ScopedProfiles({
         setRowActionMessage("Le retrait du profil a été refusé par la politique active.");
         return;
       }
-      setOptimisticRevokedIds((prev) => new Set(prev).add(profile.id));
       if (selected?.id === profile.id) {
         setSelected(null);
         setUrlProfileId(null);
       }
-      setRowActionMessage(`Profil « ${profileDisplayName(profile)} » retiré.`);
+      if (receipt.state === "completed") {
+        setOptimisticRevokedIds((prev) => new Set(prev).add(profile.id));
+        setRowActionMessage(`Profil « ${profileDisplayName(profile)} » retiré et confirmé.`);
+      } else {
+        setRowActionMessage(
+          `Demande de retrait enregistrée (${receipt.receipt_id}) — relecture des profils en cours pour confirmation.`,
+        );
+      }
       reload();
     } catch {
-      setRowActionMessage("Impossible de retirer ce profil pour le moment.");
+      setRowActionNeedsReconcile(true);
+      setRowActionMessage(
+        `Résultat du retrait incertain (référence ${commandId}). Relisez la liste des profils avant de réessayer.`,
+      );
     } finally {
       setMutatingRow(false);
     }
@@ -1589,7 +1996,7 @@ function ScopedProfiles({
 
   return (
     <>
-      {managedModelsOnly ? (
+      {aifmManagedOnly ? (
         <div
           className="ui-wizard-info-box space-mb-2"
           role="note"
@@ -1598,8 +2005,21 @@ function ScopedProfiles({
           <Cpu size={16} strokeWidth={1.85} aria-hidden="true" />
           <span>
             <strong>Modèles gérés par votre organisation via AIFM</strong> — les clés API locales
-            sont désactivées dans cet espace de travail persistant confiné ; sélectionnez
-            directement un modèle autorisé par votre organisation.
+            sont désactivées dans cet espace géré ; sélectionnez directement un modèle autorisé par
+            votre organisation.
+            {readOnlySession ? " (Session en lecture seule.)" : ""}
+          </span>
+        </div>
+      ) : readOnlySession ? (
+        <div
+          className="ui-wizard-info-box space-mb-2"
+          role="note"
+          data-testid="readonly-models-notice"
+        >
+          <ShieldCheck size={16} strokeWidth={1.85} aria-hidden="true" />
+          <span>
+            <strong>Session en lecture seule</strong> — la création, la duplication, le test et le
+            retrait de profils sont réservés aux opérateurs disposant des droits d’écriture.
           </span>
         </div>
       ) : null}
@@ -1610,6 +2030,7 @@ function ScopedProfiles({
               className="control-button control-button-primary"
               data-testid="provider-wizard-open"
               onPress={() => {
+                setWizardDraft(null);
                 setWizardOpen(true);
               }}
             >
@@ -1671,9 +2092,20 @@ function ScopedProfiles({
         )}
       </div>
       {rowActionMessage ? (
-        <p className="space-muted" role="status">
-          {rowActionMessage}
-        </p>
+        <div className="space-actions" role="status">
+          <p className="space-muted">{rowActionMessage}</p>
+          {rowActionNeedsReconcile ? (
+            <Button
+              className="control-button"
+              onPress={() => {
+                setRowActionNeedsReconcile(false);
+                reload();
+              }}
+            >
+              Relire les profils
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {!managedModelsOnly ? (
         <>
@@ -1681,11 +2113,16 @@ function ScopedProfiles({
             isOpen={wizardOpen}
             onClose={() => {
               setWizardOpen(false);
+              setWizardDraft(null);
             }}
             transport={transport}
             scope={scope}
-            onSaved={reload}
+            onSaved={() => {
+              setWizardDraft(null);
+              reload();
+            }}
             existingProfiles={activeProfiles}
+            initialDraft={wizardDraft}
           />
           {creating === "local" ? (
             <LocalProviderProfileForm
@@ -1706,15 +2143,31 @@ function ScopedProfiles({
         </>
       ) : null}
 
+      {isPaginatedView && activeProfiles.length > 0 ? (
+        <p className="space-muted" role="status" data-testid="provider-fleet-page-scope">
+          Statistiques calculées sur cette page ({String(activeProfiles.length)} profils affichés ;
+          d’autres pages existent).
+        </p>
+      ) : null}
       <div className="ui-analytics-grid">
         {activeProfiles.length > 0 ? (
           <ProviderFleetChart
             profiles={activeProfiles}
             qualifiedReferences={observedQualifiedRefs}
+            checkedReferences={checkedReferences}
           />
         ) : null}
         <ModelCostComparisonChart profiles={activeProfiles} />
       </div>
+
+      {missingTargetId ? (
+        <div className="space-warning-box" role="alert" data-testid="provider-missing-target">
+          <span>
+            Le modèle ciblé (<code>{missingTargetId}</code>) est introuvable sur cette page ou
+            indisponible dans cette portée.
+          </span>
+        </div>
+      ) : null}
 
       <div className="provider-layout">
         <div className="provider-list-region">
@@ -1727,45 +2180,56 @@ function ScopedProfiles({
                   icon={<Cpu size={20} strokeWidth={1.75} />}
                   title="Aucun profil dans cette portée."
                   description={
-                    runtime.localOnlyEnforced
-                      ? "Ajoutez un modèle local (Ollama, LM Studio, llama.cpp, MLX) ou auto-hébergé privé (vLLM, LiteLLM, Nemotron)."
-                      : "Ajoutez un modèle local (Ollama, LM Studio, llama.cpp, MLX), auto-hébergé privé (vLLM, LiteLLM) ou cloud chiffré (Google Gemini, OpenAI, Anthropic, Mistral)."
+                    aifmManagedOnly
+                      ? "Aucun modèle provisionné dans cette portée. Demandez à votre administrateur d’activer un modèle pour votre organisation."
+                      : readOnlySession
+                        ? "Aucun profil configuré dans cette portée. Contactez un opérateur habilité pour ajouter un modèle."
+                        : runtime.localOnlyEnforced
+                          ? "Ajoutez un modèle local (Ollama, LM Studio, llama.cpp, MLX) ou auto-hébergé privé (vLLM, LiteLLM, Nemotron)."
+                          : "Ajoutez un modèle local (Ollama, LM Studio, llama.cpp, MLX), auto-hébergé privé (vLLM, LiteLLM) ou cloud chiffré (Google Gemini, OpenAI, Anthropic, Mistral)."
                   }
                 />
               </div>
             ) : (
               <ul className="provider-list" aria-label="Profils configurés">
-                {activeProfiles.map((profile) => (
-                  <ProfileRow
-                    key={profile.reference}
-                    profile={profile}
-                    scope={scope}
-                    transport={transport}
-                    eagerDetail={activeProfiles.length <= 3}
-                    selected={selectedProfile?.reference === profile.reference}
-                    isDefault={
-                      settings?.profileId === profile.id &&
-                      settings.profileVersion === profile.version
-                    }
-                    canSetDefault={canSetDefault}
-                    canMutate={!readOnlySession}
-                    mutating={mutatingRow}
-                    onSetDefault={() => {
-                      setDefault(profile);
-                    }}
-                    onSelect={() => {
-                      selectProfile(profile);
-                    }}
-                    onDuplicate={() => {
-                      void duplicateProfile(profile);
-                    }}
-                    onDelete={() => {
-                      if (readOnlySession) return;
-                      setPendingDeleteProfile(profile);
-                    }}
-                    onObservedQualification={handleObservedQualification}
-                  />
-                ))}
+                {activeProfiles.map((profile) => {
+                  const rowSelected = selectedProfile?.reference === profile.reference;
+                  return (
+                    <ProfileRow
+                      key={profile.reference}
+                      profile={profile}
+                      scope={scope}
+                      transport={transport}
+                      eagerDetail={activeProfiles.length <= 3}
+                      selected={rowSelected}
+                      sharedRead={rowSelected ? selectedDetailRead : undefined}
+                      onRefreshShared={rowSelected ? refreshSelectedDetail : undefined}
+                      isDefault={
+                        settings?.profileId === profile.id &&
+                        settings.profileVersion === profile.version
+                      }
+                      canSetDefault={canSetDefault}
+                      canMutate={!readOnlySession && !managedModelsOnly}
+                      readOnly={readOnlySession}
+                      mutating={mutatingRow}
+                      onSetDefault={() => {
+                        setDefault(profile);
+                      }}
+                      onSelect={() => {
+                        selectProfile(profile);
+                      }}
+                      onDuplicate={() => {
+                        void duplicateProfile(profile);
+                      }}
+                      onDelete={() => {
+                        if (readOnlySession || managedModelsOnly) return;
+                        setPendingDeleteProfile(profile);
+                      }}
+                      onObservedQualification={handleObservedQualification}
+                      onEagerDetailLoaded={handleEagerDetailLoaded}
+                    />
+                  );
+                })}
               </ul>
             )
           ) : null}
@@ -1813,6 +2277,9 @@ function ScopedProfiles({
             profile={selectedProfile}
             scope={scope}
             transport={transport}
+            read={selectedDetailRead}
+            refresh={refreshSelectedDetail}
+            readOnly={readOnlySession}
           />
         ) : null}
       </div>
@@ -1826,7 +2293,12 @@ function ScopedProfiles({
         title="Retirer ce profil de modèle ?"
         description={
           pendingDeleteProfile
-            ? `Le profil « ${profileDisplayName(pendingDeleteProfile)} » (${pendingDeleteProfile.model}) sera révoqué et ne pourra plus être utilisé dans vos conversations.`
+            ? `Le profil « ${profileDisplayName(pendingDeleteProfile)} » (modèle ${pendingDeleteProfile.model}, version ${String(pendingDeleteProfile.version)}, ${scopeLabel})${
+                settings?.profileId === pendingDeleteProfile.id &&
+                settings.profileVersion === pendingDeleteProfile.version
+                  ? " — actuellement défini par défaut —"
+                  : ""
+              } sera révoqué et ne pourra plus être utilisé dans vos conversations.`
             : ""
         }
         confirmLabel="Confirmer le retrait"

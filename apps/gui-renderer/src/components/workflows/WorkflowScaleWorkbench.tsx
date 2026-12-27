@@ -14,7 +14,7 @@ import {
   Upload,
 } from "lucide-react";
 import { downloadJsonFile, sanitizeFilenameSegment } from "../../utils/markdownExport";
-import { readString } from "../../spaces/shared";
+import { formatEnumLabel, readString } from "../../spaces/shared";
 import { TechnicalDetails } from "../ui/TechnicalDetails";
 import { workflowNodeAt, type WorkflowDocument } from "./visualWorkflowEditorModel";
 import {
@@ -42,6 +42,21 @@ export type DryRunValidationView = {
   readonly diagnostics: readonly DryRunDiagnosticView[];
 };
 
+export type WorkbenchSimulationView = {
+  readonly simulationId: string;
+  readonly resultStatus: string;
+  readonly completionSatisfied: boolean | null;
+  readonly failureCode: string | null;
+  readonly exploredPathsCount: number;
+  readonly maxPaths: number | null;
+  readonly fixtureKeys: readonly string[];
+  readonly visited: readonly string[];
+  readonly unexploredBranches: readonly string[];
+  readonly limitations: readonly string[];
+};
+
+const STEP_PAGE_SIZE = 25;
+
 const KIND_LABELS: Readonly<Record<string, string>> = {
   action: "Action",
   task: "Étape agent",
@@ -60,6 +75,34 @@ const FILTER_OPTIONS: readonly { readonly id: WorkflowFilterKind; readonly label
   { id: "parallel", label: "Parallèle" },
   { id: "loop", label: "Boucle" },
 ];
+
+function pluralizeFr(count: number, singular: string, plural = `${singular}s`): string {
+  return `${String(count)} ${count > 1 ? plural : singular}`;
+}
+
+// AUI-2882 : rend les noms de champs entre accents graves dans des éléments <code> sans afficher de backticks bruts.
+function renderInlineCodeMessage(message: string) {
+  const parts = message.split(/`([^`]+)`/g);
+  return parts.map((segment, idx) =>
+    idx % 2 === 1 ? (
+      <code key={`code-${String(idx)}-${segment}`}>{segment}</code>
+    ) : (
+      <span key={`txt-${String(idx)}`}>{segment}</span>
+    ),
+  );
+}
+
+type ImportSourceOrigin =
+  | { readonly kind: "file"; readonly fileName: string }
+  | { readonly kind: "manual"; readonly baseFileName: string | null };
+
+function describeImportOrigin(origin: ImportSourceOrigin | null): string {
+  if (!origin) return "saisie manuelle";
+  if (origin.kind === "file") return `fichier « ${origin.fileName} »`;
+  return origin.baseFileName
+    ? `saisie manuelle (modifiée depuis « ${origin.baseFileName} »)`
+    : "saisie manuelle";
+}
 
 const StepWorkbenchRow = memo(function StepWorkbenchRow({
   step,
@@ -95,7 +138,7 @@ const StepWorkbenchRow = memo(function StepWorkbenchRow({
           className="wf-workbench-step-toggle"
           data-testid={`step-toggle-${step.id}`}
           aria-expanded={expanded}
-          aria-controls={bodyId}
+          aria-controls={expanded ? bodyId : undefined}
           onClick={() => {
             onToggle(step.path);
           }}
@@ -156,42 +199,45 @@ const StepWorkbenchRow = memo(function StepWorkbenchRow({
           </Button>
         </div>
       </div>
-      <div id={bodyId} className="wf-workbench-step-body" hidden={!expanded}>
-        <dl className="wf-workbench-step-meta">
-          <div>
-            <dt>Identifiant</dt>
-            <dd className="mono">{step.id}</dd>
-          </div>
-          <div>
-            <dt>Emplacement</dt>
-            <dd className="mono">{step.path}</dd>
-          </div>
-          {step.operationId ? (
+      {/* AUI-0776 : monter le bloc de détails uniquement lorsque la ligne est dépliée */}
+      {expanded ? (
+        <div id={bodyId} className="wf-workbench-step-body">
+          <dl className="wf-workbench-step-meta">
             <div>
-              <dt>Opération</dt>
-              <dd className="mono">{step.operationId}</dd>
+              <dt>Identifiant</dt>
+              <dd className="mono">{step.id}</dd>
             </div>
-          ) : null}
-          {step.timeoutSeconds !== null ? (
             <div>
-              <dt>Délai / tentatives</dt>
-              <dd>
-                {String(step.timeoutSeconds)} s · {String(step.maxAttempts ?? 1)} essai(s)
-              </dd>
+              <dt>Emplacement</dt>
+              <dd className="mono">{step.path}</dd>
             </div>
+            {step.operationId ? (
+              <div>
+                <dt>Opération</dt>
+                <dd className="mono">{step.operationId}</dd>
+              </div>
+            ) : null}
+            {step.timeoutSeconds !== null ? (
+              <div>
+                <dt>Délai / tentatives</dt>
+                <dd>
+                  {String(step.timeoutSeconds)} s · {pluralizeFr(step.maxAttempts ?? 1, "essai")}
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+          {onSelectOnGraph ? (
+            <Button
+              className="control-button"
+              onPress={() => {
+                onSelectOnGraph(step.path);
+              }}
+            >
+              Sélectionner sur le graphe
+            </Button>
           ) : null}
-        </dl>
-        {onSelectOnGraph ? (
-          <Button
-            className="control-button"
-            onPress={() => {
-              onSelectOnGraph(step.path);
-            }}
-          >
-            Sélectionner sur le graphe
-          </Button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </li>
   );
 });
@@ -203,8 +249,14 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
   onCloneWorkflow,
   onImportWorkflowJson,
   onDryRun,
+  onValidateSyntax,
   onSelectStepOnGraph,
   dryRunReport,
+  simulationReport = null,
+  observedGuardStatus = null,
+  saveConsentRequired = false,
+  onConsentSaveAndSimulate,
+  onDismissSaveConsent,
   dryRunPending = false,
   dryRunVisible = false,
   validationStatusLabel,
@@ -218,8 +270,14 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
   readonly onCloneWorkflow: () => void;
   readonly onImportWorkflowJson: (formattedJson: string) => void;
   readonly onDryRun: () => void;
+  readonly onValidateSyntax?: (() => void) | undefined;
   readonly onSelectStepOnGraph?: (path: string) => void;
   readonly dryRunReport: DryRunValidationView | null;
+  readonly simulationReport?: WorkbenchSimulationView | null | undefined;
+  readonly observedGuardStatus?: string | null | undefined;
+  readonly saveConsentRequired?: boolean;
+  readonly onConsentSaveAndSimulate?: (() => void) | undefined;
+  readonly onDismissSaveConsent?: (() => void) | undefined;
   readonly dryRunPending?: boolean;
   readonly dryRunVisible?: boolean;
   readonly validationStatusLabel: string;
@@ -229,6 +287,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
 }) {
   const [searchTerm, setSearchTerm] = useState("");
   const [filterKind, setFilterKind] = useState<WorkflowFilterKind>("all");
+  const [visibleLimit, setVisibleLimit] = useState(STEP_PAGE_SIZE);
   const [defaultExpanded, setDefaultExpanded] = useState(false);
   const [manualExpanded, setManualExpanded] = useState<ReadonlyMap<string, boolean>>(new Map());
   const importEpoch = useRef(0);
@@ -240,6 +299,9 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
   const [fileRead, setFileRead] = useState<"ready" | "loading" | "failed">("ready");
+  const [importOrigin, setImportOrigin] = useState<ImportSourceOrigin | null>(null);
+  const [pendingFileName, setPendingFileName] = useState<string | null>(null);
+  const [failedFileName, setFailedFileName] = useState<string | null>(null);
   const filePending = fileRead !== "ready";
   const [importError, setImportError] = useState<string | null>(null);
   const [stepNotice, setStepNotice] = useState<string | null>(null);
@@ -292,13 +354,19 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
     });
   }, [allSteps, filterKind, searchTerm]);
 
+  const visibleSteps = useMemo(
+    () => filteredSteps.slice(0, visibleLimit),
+    [filteredSteps, visibleLimit],
+  );
+  const hiddenStepsCount = Math.max(0, filteredSteps.length - visibleSteps.length);
+
   const allVisibleExpanded = useMemo(
     () =>
-      filteredSteps.length > 0 &&
-      filteredSteps.every(
+      visibleSteps.length > 0 &&
+      visibleSteps.every(
         (step) => manualExpanded.get(keyByPath.get(step.path) ?? step.path) ?? defaultExpanded,
       ),
-    [defaultExpanded, filteredSteps, manualExpanded, keyByPath],
+    [defaultExpanded, visibleSteps, manualExpanded, keyByPath],
   );
 
   const handleToggleStep = useCallback(
@@ -315,7 +383,9 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
       const result = duplicateWorkflowStepAtPath(definition, path);
       if (!result) return;
       onUpdateDocument(result.document, "Étape dupliquée dans le brouillon.");
-      setStepNotice("Étape dupliquée. Enregistrez ou lancez un Dry-Run pour revalider.");
+      setStepNotice(
+        "Étape dupliquée. Enregistrez puis validez ou simulez le brouillon pour le vérifier.",
+      );
       const copy = workflowNodeAt(result.document, result.insertedPath);
       const id = readString(copy ?? {}, "id", result.insertedPath);
       setManualExpanded((prev) => new Map(prev).set(id, true));
@@ -357,9 +427,14 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
     setImportError(null);
     setImportOpen(false);
     setImportText("");
+    setImportOrigin(null);
+    setPendingFileName(null);
+    setFailedFileName(null);
     onImportWorkflowJson(parsed.formattedJson);
     setStepNotice("JSON chargé dans l’éditeur. Consultez le résultat de la commande.");
   }
+
+  const showResultCard = dryRunVisible && (dryRunReport !== null || simulationReport !== null);
 
   return (
     <section
@@ -371,14 +446,13 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
         <div className="wf-scale-metric">
           <span className="wf-scale-metric-label">Étapes</span>
           <strong>
-            {String(summary.actionSteps)} actions ({String(summary.totalSteps)} nœuds)
+            {pluralizeFr(summary.actionSteps, "action")} ({pluralizeFr(summary.totalSteps, "nœud")})
           </strong>
         </div>
         <div className="wf-scale-metric">
           <span className="wf-scale-metric-label">Branches parallèles</span>
           <strong>
-            {String(summary.parallelBranches)} ({String(summary.parallelGroups)} bloc
-            {summary.parallelGroups > 1 ? "s" : ""})
+            {String(summary.parallelBranches)} ({pluralizeFr(summary.parallelGroups, "bloc")})
           </strong>
         </div>
         <div className="wf-scale-metric">
@@ -390,7 +464,8 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
         <div className="wf-scale-metric">
           <span className="wf-scale-metric-label">Budget &amp; Politique</span>
           <strong>
-            {summary.modelPolicyLabel} · {String(summary.maxLlmCalls)} appels / {summary.maxCostUsd}
+            {summary.modelPolicyLabel} · {pluralizeFr(summary.maxLlmCalls, "appel")} /{" "}
+            {summary.maxCostUsd}
           </strong>
         </div>
         <div className="wf-scale-metric">
@@ -408,8 +483,19 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           onPress={onDryRun}
         >
           <PlayCircle size={15} strokeWidth={1.85} aria-hidden="true" />
-          <span>Simulation à blanc</span>
+          <span>Simuler le workflow</span>
         </Button>
+        {onValidateSyntax ? (
+          <Button
+            className="control-button"
+            data-testid="workflow-validate-syntax-button"
+            isDisabled={disabled || !canEditProject}
+            isPending={dryRunPending}
+            onPress={onValidateSyntax}
+          >
+            Valider la syntaxe
+          </Button>
+        ) : null}
         <Button
           className="control-button"
           data-testid="workflow-clone-button"
@@ -435,6 +521,8 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           onPress={() => {
             importEpoch.current += 1;
             setFileRead("ready");
+            setPendingFileName(null);
+            setFailedFileName(null);
             setImportOpen((open) => !open);
             setImportError(null);
           }}
@@ -443,6 +531,40 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           <span>Importer JSON</span>
         </Button>
       </div>
+
+      {/* AUI-0770 : demande de consentement explicite au lieu d’une sauvegarde silencieuse au clic Simuler */}
+      {saveConsentRequired ? (
+        <div
+          className="space-warning-box space-stack"
+          role="alertdialog"
+          aria-label="Enregistrement requis avant simulation"
+          data-testid="workflow-simulation-save-required"
+        >
+          <strong>Enregistrement requis avant validation ou simulation</strong>
+          <p className="space-muted">
+            Ce brouillon n’est pas encore enregistré ou contient des modifications locales. Aucune
+            sauvegarde automatique n’a été envoyée. Confirmez pour enregistrer la révision puis
+            lancer la validation et la simulation.
+          </p>
+          <div className="space-actions">
+            {onConsentSaveAndSimulate ? (
+              <Button
+                className="control-button control-button-primary"
+                data-testid="workflow-simulation-consent-save"
+                isDisabled={disabled || !canEditProject || dryRunPending}
+                onPress={onConsentSaveAndSimulate}
+              >
+                Enregistrer puis simuler
+              </Button>
+            ) : null}
+            {onDismissSaveConsent ? (
+              <Button className="control-button" onPress={onDismissSaveConsent}>
+                Annuler
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       {importOpen ? (
         <div className="wf-import-panel" data-testid="workflow-import-panel">
@@ -457,6 +579,13 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               onChange={(event) => {
                 importEpoch.current += 1;
                 setFileRead("ready");
+                setPendingFileName(null);
+                setFailedFileName(null);
+                setImportOrigin((prev) => ({
+                  kind: "manual",
+                  baseFileName:
+                    prev?.kind === "file" ? prev.fileName : (prev?.baseFileName ?? null),
+                }));
                 setImportText(event.currentTarget.value);
                 setImportError(null);
               }}
@@ -472,21 +601,39 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0];
                   if (!file) return;
+                  const chosenName =
+                    typeof file.name === "string" && file.name.trim().length > 0
+                      ? file.name.trim()
+                      : null;
                   const epoch = ++importEpoch.current;
                   event.currentTarget.value = "";
                   setFileRead("loading");
+                  setPendingFileName(chosenName);
+                  setFailedFileName(null);
                   setImportError(null);
                   void file.text().then(
                     (content) => {
                       if (epoch !== importEpoch.current) return;
                       setFileRead("ready");
+                      setPendingFileName(null);
+                      setFailedFileName(null);
+                      setImportOrigin({
+                        kind: "file",
+                        fileName: chosenName ?? "fichier sélectionné",
+                      });
                       setImportText(content);
                       setImportError(null);
                     },
                     () => {
                       if (epoch === importEpoch.current) {
                         setFileRead("failed");
-                        setImportError("Lecture du fichier impossible.");
+                        setPendingFileName(null);
+                        setFailedFileName(chosenName);
+                        setImportError(
+                          chosenName
+                            ? `Lecture du fichier impossible (« ${chosenName} »).`
+                            : "Lecture du fichier impossible.",
+                        );
                       }
                     },
                   );
@@ -506,6 +653,8 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               onPress={() => {
                 importEpoch.current += 1;
                 setFileRead("ready");
+                setPendingFileName(null);
+                setFailedFileName(null);
                 setImportOpen(false);
                 setImportError(null);
               }}
@@ -514,11 +663,24 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
             </Button>
           </div>
           {fileRead === "loading" ? <p role="status">Lecture du fichier…</p> : null}
+          {/* AUI-2942 : tracer clairement la provenance du fichier lu, en cours ou conservé après erreur */}
+          {pendingFileName || failedFileName || importOrigin ? (
+            <p className="space-muted" data-testid="workflow-import-origin">
+              {fileRead === "loading" && pendingFileName
+                ? `Fichier en cours de lecture : « ${pendingFileName} ».`
+                : fileRead === "failed" && importText.trim()
+                  ? `Texte conservé à l’écran : ${describeImportOrigin(importOrigin)}${failedFileName ? ` (le fichier « ${failedFileName} » n’a pas pu être lu)` : ""}.`
+                  : importOrigin
+                    ? `Source active : ${describeImportOrigin(importOrigin)}.`
+                    : null}
+            </p>
+          ) : null}
           {fileRead === "failed" && importText.trim() ? (
             <Button
               className="control-button"
               onPress={() => {
                 setFileRead("ready");
+                setFailedFileName(null);
                 setImportError(null);
               }}
             >
@@ -527,53 +689,113 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           ) : null}
           {importError ? (
             <p className="space-error-box" role="alert" data-testid="workflow-import-error">
-              {importError}
+              {renderInlineCodeMessage(importError)}
             </p>
           ) : null}
         </div>
       ) : null}
 
-      {dryRunVisible && dryRunReport ? (
+      {/* AUI-0773 & AUI-0774 : séparer validation structurelle, simulation déterministe et garde observée */}
+      {showResultCard ? (
         <section
           className={
-            dryRunReport.status === "valid"
-              ? "wf-dry-run-card wf-dry-run-valid"
-              : "wf-dry-run-card wf-dry-run-invalid"
+            dryRunReport?.status === "invalid" || simulationReport?.resultStatus === "failed"
+              ? "wf-dry-run-card wf-dry-run-invalid"
+              : "wf-dry-run-card wf-dry-run-valid"
           }
-          aria-label="Résultat de simulation pré-exécution"
+          aria-label="Résultat de validation et simulation"
           data-testid="workflow-dry-run-card"
         >
-          <div className="wf-dry-run-header">
-            <strong>
-              Simulation à blanc :{" "}
-              {dryRunReport.status === "valid"
-                ? "Prêt pour exécution (aucune exécution réelle consommée)"
-                : "Correctifs requis avant exécution"}
-            </strong>
-            <span className="badge">{dryRunReport.status === "valid" ? "Valide" : "Invalide"}</span>
-          </div>
+          {dryRunReport ? (
+            <>
+              <div className="wf-dry-run-header">
+                <strong>
+                  Validation structurelle :{" "}
+                  {dryRunReport.status === "valid"
+                    ? "Schéma et contrat valides"
+                    : "Correctifs requis avant validation"}
+                </strong>
+                <span className="badge">
+                  {dryRunReport.status === "valid" ? "Valide" : "Invalide"}
+                </span>
+              </div>
+              {!simulationReport ? (
+                <p className="space-muted">
+                  Validation structurelle seule — aucune simulation de parcours exécutée pour cette
+                  révision. La publication et le démarrage d’une exécution restent des étapes
+                  distinctes.
+                </p>
+              ) : null}
+            </>
+          ) : null}
+
+          {simulationReport ? (
+            <div
+              className="space-receipt-card space-mt-1"
+              data-testid="workflow-workbench-simulation-result"
+            >
+              <strong>
+                Simulation déterministe :{" "}
+                {simulationReport.resultStatus === "bounded_partial"
+                  ? "Partielle (branches omises)"
+                  : formatEnumLabel(simulationReport.resultStatus)}
+              </strong>
+              <div>
+                Condition de succès ·{" "}
+                {simulationReport.completionSatisfied === true
+                  ? "Satisfaite"
+                  : simulationReport.completionSatisfied === false
+                    ? "Non satisfaite"
+                    : "Non renseignée"}
+              </div>
+              <div>
+                Scénario exploré · {pluralizeFr(simulationReport.exploredPathsCount, "chemin")} ·{" "}
+                {pluralizeFr(simulationReport.visited.length, "étape simulée", "étapes simulées")}
+                {simulationReport.maxPaths !== null
+                  ? ` · Plafond d’étapes · ${String(simulationReport.maxPaths)}`
+                  : ""}
+              </div>
+              {simulationReport.unexploredBranches.length > 0 ? (
+                <div>
+                  Branches non explorées · {simulationReport.unexploredBranches.join(" · ")}
+                </div>
+              ) : null}
+              <p className="space-muted">
+                Aucune exécution réelle consommée ; la préparation et le lancement se font depuis
+                l’onglet Exécutions après publication.
+              </p>
+            </div>
+          ) : null}
+
           <dl className="wf-dry-run-grid">
             <div>
-              <dt>Étapes évaluées</dt>
+              <dt>Étapes déclarées (définition)</dt>
               <dd>
-                {String(summary.actionSteps)} actions · {String(summary.parallelBranches)} branches
-                parallèles · {String(summary.loopCount)} boucle(s)
+                {pluralizeFr(summary.actionSteps, "action")} ·{" "}
+                {pluralizeFr(summary.parallelBranches, "branche parallèle", "branches parallèles")}{" "}
+                · {pluralizeFr(summary.loopCount, "boucle")}
               </dd>
             </div>
             <div>
-              <dt>Politique &amp; Plafonds</dt>
+              <dt>Politique &amp; Plafonds déclarés</dt>
               <dd>
-                {summary.modelPolicyLabel} · {String(summary.maxLlmCalls)} appels ·{" "}
-                {String(summary.maxOutputTokens)} jetons · {summary.maxCostUsd} ·{" "}
+                {summary.modelPolicyLabel} · {pluralizeFr(summary.maxLlmCalls, "appel")} ·{" "}
+                {pluralizeFr(summary.maxOutputTokens, "jeton")} · {summary.maxCostUsd} ·{" "}
                 {String(summary.maxDurationSeconds)} s
               </dd>
             </div>
             <div>
-              <dt>Garde-fous actifs</dt>
+              <dt>Contraintes déclarées</dt>
               <dd>
                 {summary.modelPolicy === "forbidden"
-                  ? "Replay sans appel modèle · Budget strict · Garde de sécurité active"
-                  : "Appels modèles bornés · Budget strict · Approbation sécurisée"}
+                  ? "Replay sans appel modèle · Plafonds de budget déclarés"
+                  : "Appels modèles bornés · Plafonds de budget déclarés"}
+              </dd>
+            </div>
+            <div>
+              <dt>Garde de sécurité (état observé)</dt>
+              <dd>
+                {observedGuardStatus ?? "Non observé dans ce rapport (consulter Sécurité & Garde)"}
               </dd>
             </div>
             <div>
@@ -586,7 +808,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               </dd>
             </div>
           </dl>
-          {dryRunReport.diagnostics.length > 0 ? (
+          {dryRunReport && dryRunReport.diagnostics.length > 0 ? (
             <ul className="space-list space-mt-1">
               {dryRunReport.diagnostics.map((diag, idx) => (
                 <li key={`${diag.code}-${String(idx)}`}>
@@ -621,6 +843,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               placeholder="Filtrer par nom, ID ou opération…"
               onChange={(event) => {
                 setSearchTerm(event.currentTarget.value);
+                setVisibleLimit(STEP_PAGE_SIZE);
               }}
             />
           </label>
@@ -636,6 +859,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                 data-testid={`workflow-filter-${opt.id}`}
                 onClick={() => {
                   setFilterKind(opt.id);
+                  setVisibleLimit(STEP_PAGE_SIZE);
                 }}
               >
                 {opt.label} ({String(categoryCounts[opt.id])})
@@ -646,7 +870,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
             <Button
               className="control-button"
               data-testid="workflow-collapse-all"
-              isDisabled={filteredSteps.length === 0}
+              isDisabled={visibleSteps.length === 0}
               onPress={() => {
                 setDefaultExpanded(false);
                 setManualExpanded(new Map());
@@ -658,7 +882,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               className="control-button"
               data-testid="workflow-expand-all"
               aria-expanded={allVisibleExpanded}
-              isDisabled={filteredSteps.length === 0}
+              isDisabled={visibleSteps.length === 0}
               onPress={() => {
                 setDefaultExpanded(true);
                 setManualExpanded(new Map());
@@ -678,23 +902,49 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
         {filteredSteps.length === 0 ? (
           <p className="space-muted">Aucune étape ne correspond à ce filtre.</p>
         ) : (
-          <ul className="wf-workbench-step-list" data-testid="workflow-step-list">
-            {filteredSteps.map((step, idx) => (
-              <StepWorkbenchRow
-                key={keyByPath.get(step.path) ?? step.path}
-                step={step}
-                index={idx}
-                expanded={
-                  manualExpanded.get(keyByPath.get(step.path) ?? step.path) ?? defaultExpanded
-                }
-                disabled={disabled}
-                onToggle={handleToggleStep}
-                onDuplicate={handleDuplicateStep}
-                onMove={handleMoveStep}
-                onSelectOnGraph={onSelectStepOnGraph}
-              />
-            ))}
-          </ul>
+          <>
+            <ul className="wf-workbench-step-list" data-testid="workflow-step-list">
+              {visibleSteps.map((step, idx) => (
+                <StepWorkbenchRow
+                  key={keyByPath.get(step.path) ?? step.path}
+                  step={step}
+                  index={idx}
+                  expanded={
+                    manualExpanded.get(keyByPath.get(step.path) ?? step.path) ?? defaultExpanded
+                  }
+                  disabled={disabled}
+                  onToggle={handleToggleStep}
+                  onDuplicate={handleDuplicateStep}
+                  onMove={handleMoveStep}
+                  onSelectOnGraph={onSelectStepOnGraph}
+                />
+              ))}
+            </ul>
+            {hiddenStepsCount > 0 ? (
+              <div className="space-actions space-mt-2" data-testid="workflow-step-pagination">
+                <span className="space-muted">
+                  Affichage de {String(visibleSteps.length)} sur {String(filteredSteps.length)}{" "}
+                  étapes
+                </span>
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    setVisibleLimit((n) => n + STEP_PAGE_SIZE);
+                  }}
+                >
+                  Afficher {String(Math.min(STEP_PAGE_SIZE, hiddenStepsCount))} étapes suivantes
+                </Button>
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    setVisibleLimit(filteredSteps.length);
+                  }}
+                >
+                  Afficher toutes les étapes ({String(filteredSteps.length)})
+                </Button>
+              </div>
+            ) : null}
+          </>
         )}
       </div>
     </section>

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TimelineEventItem, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import {
+  InlineConfirmDialog,
   QueryStateView,
   asRecord,
   decodeRecordList,
@@ -27,6 +29,7 @@ import {
   eventLabel,
   eventRelatesToAgent,
   type HierarchyAgent,
+  type InvocationRow,
 } from "./hierarchyData";
 import { rolePolicyLabel, useRoleModelPolicy, type RolePolicyReader } from "./useRoleModelPolicy";
 import { TechnicalDetails } from "./ui/TechnicalDetails";
@@ -41,8 +44,49 @@ export type HierarchyMission = {
   ownerAgentId: string | null;
 };
 
-function decodeTerminals(value: unknown) {
-  return decodeRecordList(value, ["items"]).flatMap((row) => {
+type TerminalSummary = {
+  id: string;
+  ownerAgentId: string | null;
+  missionId: string;
+  name: string;
+  state: string;
+};
+
+type TerminalPage = {
+  items: TerminalSummary[];
+  nextCursor: string | null;
+};
+
+type InvocationPage = {
+  items: InvocationRow[];
+  nextCursor: string | null;
+};
+
+const TERMINAL_MISSION_STATES = new Set(["succeeded", "failed", "cancelled"]);
+
+function missionAvailableOperations(
+  state: string | undefined,
+): readonly ("PauseMission" | "ResumeMission")[] {
+  if (state === "active") return ["PauseMission"];
+  if (state === "paused" || state === "blocked" || state === "ready") return ["ResumeMission"];
+  return [];
+}
+
+function missionTransitionNotice(state: string | undefined): string | null {
+  if (!state || state === "unknown") {
+    return "État de la mission non confirmé : actualisez pour connaître les commandes disponibles.";
+  }
+  if (TERMINAL_MISSION_STATES.has(state)) {
+    return `Mission terminée (${formatEnumLabel(state)}) : aucune pause ni reprise disponible.`;
+  }
+  if (state === "proposed") {
+    return "Mission à l’état « Proposée » : pause et reprise indisponibles.";
+  }
+  return null;
+}
+
+function decodeTerminalsPage(value: unknown): TerminalPage {
+  const items = decodeRecordList(value, ["items"]).flatMap((row) => {
     const id = readOptionalString(row, "terminal_id");
     const missionId = readOptionalString(row, "mission_id");
     return id && missionId
@@ -57,6 +101,17 @@ function decodeTerminals(value: unknown) {
         ]
       : [];
   });
+  return {
+    items,
+    nextCursor: Array.isArray(value) ? null : readOptionalString(asRecord(value), "next_cursor"),
+  };
+}
+
+function decodeInvocationsPage(value: unknown): InvocationPage {
+  return {
+    items: decodeInvocations(value),
+    nextCursor: Array.isArray(value) ? null : readOptionalString(asRecord(value), "next_cursor"),
+  };
 }
 
 function decodeAgentDetail(value: unknown) {
@@ -84,6 +139,7 @@ export function HierarchyInspector({
   rolePolicyReader,
   command,
   freshAgents,
+  readOnly = false,
   feedback,
   onClose,
   onRefresh,
@@ -104,6 +160,7 @@ export function HierarchyInspector({
   rolePolicyReader: RolePolicyReader | null;
   command: ReturnType<typeof useSpaceCommand>;
   freshAgents: boolean;
+  readOnly?: boolean;
   feedback: ReactNode;
   onClose: () => void;
   onRefresh: () => void;
@@ -113,8 +170,11 @@ export function HierarchyInspector({
   onOpenDecision: (() => void) | undefined;
   onSelectEvent: (item: TimelineEventItem) => void;
 }) {
+  const runtime = useRuntimeContext();
+  const isReadOnly = readOnly || runtime.remoteSession?.read_only === true;
   const closeRef = useRef<HTMLButtonElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
+  const [pendingInterrupt, setPendingInterrupt] = useState<InvocationRow | null>(null);
   useEffect(() => {
     closeRef.current?.focus();
   }, [agent?.node.id, event?.envelope.event_id, parent?.node.id]);
@@ -135,6 +195,22 @@ export function HierarchyInspector({
 
   const agentId = agent?.node.id ?? null;
   const projectId = agent?.projectId ?? null;
+  const scopeKey = `${agentId ?? "none"}:${projectId ?? "global"}:${String(attempt)}`;
+  const [extraInvocations, setExtraInvocations] = useState<{
+    key: string;
+    items: InvocationRow[];
+    nextCursor: string | null | undefined;
+    loading: boolean;
+    error: string | null;
+  }>({ key: "", items: [], nextCursor: undefined, loading: false, error: null });
+  const [extraTerminals, setExtraTerminals] = useState<{
+    key: string;
+    items: TerminalSummary[];
+    nextCursor: string | null | undefined;
+    loading: boolean;
+    error: string | null;
+  }>({ key: "", items: [], nextCursor: undefined, loading: false, error: null });
+
   const agentReq = useMemo<GuiQueryInput | null>(
     () =>
       !demo && agentId && isValidUuid(agentId)
@@ -159,16 +235,109 @@ export function HierarchyInspector({
     transport,
     "ListInvocations",
     invokeReq,
-    decodeInvocations,
+    decodeInvocationsPage,
     attempt,
   );
   const terminalsRead = useIpcRead(
     transport,
     "DiscoverTerminals",
     terminalsReq,
-    decodeTerminals,
+    decodeTerminalsPage,
     attempt,
   );
+
+  const activeExtraInv = extraInvocations.key === scopeKey ? extraInvocations : null;
+  const activeExtraTerm = extraTerminals.key === scopeKey ? extraTerminals : null;
+
+  const invocationsNextCursor =
+    activeExtraInv && activeExtraInv.nextCursor !== undefined
+      ? activeExtraInv.nextCursor
+      : invocationsRead.state === "ready"
+        ? invocationsRead.data.nextCursor
+        : null;
+  const terminalsNextCursor =
+    activeExtraTerm && activeExtraTerm.nextCursor !== undefined
+      ? activeExtraTerm.nextCursor
+      : terminalsRead.state === "ready"
+        ? terminalsRead.data.nextCursor
+        : null;
+
+  const loadMoreInvocations = useCallback(() => {
+    if (!agentId || !invocationsNextCursor || activeExtraInv?.loading) return;
+    const cursorToFetch = invocationsNextCursor;
+    setExtraInvocations((prev) => ({
+      key: scopeKey,
+      items: prev.key === scopeKey ? prev.items : [],
+      nextCursor: prev.key === scopeKey ? prev.nextCursor : cursorToFetch,
+      loading: true,
+      error: null,
+    }));
+    void transport
+      .executeQuery("ListInvocations", {
+        project_id: projectId,
+        payload: { agent_id: agentId, page_size: 6, opaque_cursor: cursorToFetch },
+      })
+      .then(
+        ({ result }) => {
+          const decoded = decodeInvocationsPage(result);
+          setExtraInvocations((prev) => ({
+            key: scopeKey,
+            items: [...(prev.key === scopeKey ? prev.items : []), ...decoded.items],
+            nextCursor: decoded.nextCursor,
+            loading: false,
+            error: null,
+          }));
+        },
+        () => {
+          setExtraInvocations((prev) => ({
+            key: scopeKey,
+            items: prev.key === scopeKey ? prev.items : [],
+            nextCursor: cursorToFetch,
+            loading: false,
+            error: "Impossible de charger les exécutions suivantes.",
+          }));
+        },
+      );
+  }, [activeExtraInv?.loading, agentId, invocationsNextCursor, projectId, scopeKey, transport]);
+
+  const loadMoreTerminals = useCallback(() => {
+    if (!agentId || !projectId || !terminalsNextCursor || activeExtraTerm?.loading) return;
+    const cursorToFetch = terminalsNextCursor;
+    setExtraTerminals((prev) => ({
+      key: scopeKey,
+      items: prev.key === scopeKey ? prev.items : [],
+      nextCursor: prev.key === scopeKey ? prev.nextCursor : cursorToFetch,
+      loading: true,
+      error: null,
+    }));
+    void transport
+      .executeQuery("DiscoverTerminals", {
+        project_id: projectId,
+        payload: { agent_id: agentId, page_size: 50, opaque_cursor: cursorToFetch },
+      })
+      .then(
+        ({ result }) => {
+          const decoded = decodeTerminalsPage(result);
+          setExtraTerminals((prev) => ({
+            key: scopeKey,
+            items: [...(prev.key === scopeKey ? prev.items : []), ...decoded.items],
+            nextCursor: decoded.nextCursor,
+            loading: false,
+            error: null,
+          }));
+        },
+        () => {
+          setExtraTerminals((prev) => ({
+            key: scopeKey,
+            items: prev.key === scopeKey ? prev.items : [],
+            nextCursor: cursorToFetch,
+            loading: false,
+            error: "Impossible de charger les terminaux suivants.",
+          }));
+        },
+      );
+  }, [activeExtraTerm?.loading, agentId, projectId, scopeKey, terminalsNextCursor, transport]);
+
   const detail =
     agentRead.state === "ready" &&
     agentRead.data.agentId === agentId &&
@@ -188,7 +357,34 @@ export function HierarchyInspector({
       ? rolePolicyLabel({ kind: agentRead.state === "loading" ? "loading" : "unavailable" })
       : rolePolicyLabel(policy);
   const mutationBlocked = isOrchestrationCommandLocked(command.state);
-  const terminals = terminalsRead.state === "ready" ? terminalsRead.data : [];
+  const controlsLocked = isReadOnly || mutationBlocked || !freshAgents;
+
+  const allInvocations = useMemo(() => {
+    const first = invocationsRead.state === "ready" ? invocationsRead.data.items : [];
+    const extra = activeExtraInv?.items ?? [];
+    const seen = new Set<string>();
+    const out: InvocationRow[] = [];
+    for (const item of [...first, ...extra]) {
+      if (item.agentId !== agentId || seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push(item);
+    }
+    return out;
+  }, [activeExtraInv?.items, agentId, invocationsRead]);
+
+  const terminals = useMemo(() => {
+    const first = terminalsRead.state === "ready" ? terminalsRead.data.items : [];
+    const extra = activeExtraTerm?.items ?? [];
+    const seen = new Set<string>();
+    const out: TerminalSummary[] = [];
+    for (const item of [...first, ...extra]) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push(item);
+    }
+    return out;
+  }, [activeExtraTerm?.items, terminalsRead]);
+
   const relatedEvents = agentId
     ? recentEvents.filter((item) => eventRelatesToAgent(item, agentId))
     : [];
@@ -209,6 +405,8 @@ export function HierarchyInspector({
       ? mission
       : null;
   const actionMission = linkedMission ?? eventMission;
+  const availableMissionOps = actionMission ? missionAvailableOperations(actionMission.state) : [];
+  const missionNotice = actionMission ? missionTransitionNotice(actionMission.state) : null;
   const detailTitle = event
     ? eventLabel(event)
     : parent && agent
@@ -313,17 +511,16 @@ export function HierarchyInspector({
           <h5>Exécutions</h5>
           <QueryStateView
             reading={invocationsRead}
-            emptyCheck={(items) => items.every((item) => item.agentId !== agentId)}
+            emptyCheck={() => allInvocations.length === 0}
             emptyLabel="Aucune exécution enregistrée pour cet agent."
             loadingLabel="Chargement des exécutions…"
             errorLabel="Exécutions indisponibles."
             onRetry={onRefresh}
           >
-            {(items) => (
-              <ul className="space-list">
-                {items
-                  .filter((item) => item.agentId === agentId)
-                  .map((item) => (
+            {() => (
+              <>
+                <ul className="space-list">
+                  {allInvocations.map((item) => (
                     <li key={item.id} className="space-list-row">
                       <div>
                         <strong>{formatEnumLabel(item.state)}</strong>
@@ -344,18 +541,10 @@ export function HierarchyInspector({
                       {item.revision !== null && projectId ? (
                         <Button
                           className="control-button"
-                          isDisabled={mutationBlocked || !freshAgents}
+                          isDisabled={controlsLocked}
                           onPress={() => {
-                            if (mutationBlocked || !freshAgents || item.revision === null) return;
-                            void command.submit("RequestInterruption", {
-                              projectId,
-                              aggregateId: item.id,
-                              expectedRevision: item.revision,
-                              payload: {
-                                target_kind: "invocation",
-                                reason: "Arrêt explicite opérateur",
-                              },
-                            });
+                            if (controlsLocked || item.revision === null) return;
+                            setPendingInterrupt(item);
                           }}
                         >
                           Interrompre
@@ -363,46 +552,137 @@ export function HierarchyInspector({
                       ) : null}
                     </li>
                   ))}
-              </ul>
+                </ul>
+                {invocationsNextCursor ? (
+                  <div className="space-actions space-mt-2">
+                    <Button
+                      className="control-button"
+                      isDisabled={activeExtraInv?.loading === true}
+                      onPress={loadMoreInvocations}
+                    >
+                      {activeExtraInv?.loading === true
+                        ? "Chargement des exécutions…"
+                        : "Charger plus d’exécutions"}
+                    </Button>
+                    <span className="space-muted">
+                      {allInvocations.length} affichées · d’autres exécutions existent.
+                    </span>
+                    {onOpenActivity ? (
+                      <Button className="control-button" onPress={onOpenActivity}>
+                        Voir l’historique complet
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {activeExtraInv?.error ? (
+                  <p className="space-muted" role="alert">
+                    {activeExtraInv.error}
+                  </p>
+                ) : null}
+              </>
             )}
           </QueryStateView>
+          <InlineConfirmDialog
+            open={pendingInterrupt !== null && !isReadOnly}
+            title="Confirmer l’interruption de l’exécution ?"
+            description={
+              pendingInterrupt
+                ? `Une demande d’interruption va être envoyée pour l’exécution ${pendingInterrupt.id.slice(0, 8)} (${formatEnumLabel(pendingInterrupt.state)}) de ${agent.name}.`
+                : ""
+            }
+            confirmLabel="Confirmer l’interruption"
+            tone="warning"
+            isPending={mutationBlocked}
+            testId="hierarchy-interrupt-confirm"
+            onConfirm={() => {
+              const target = pendingInterrupt;
+              setPendingInterrupt(null);
+              if (!target || controlsLocked || target.revision === null || !projectId) return;
+              void command.submit("RequestInterruption", {
+                projectId,
+                aggregateId: target.id,
+                expectedRevision: target.revision,
+                payload: {
+                  target_kind: "invocation",
+                  reason: "Arrêt explicite opérateur",
+                },
+              });
+            }}
+            onCancel={() => {
+              setPendingInterrupt(null);
+            }}
+          />
         </section>
       ) : null}
 
-      {terminals.length > 0 ? (
+      {agent && terminalsReq ? (
         <section aria-label="Terminaux liés">
           <h5>Terminaux liés</h5>
-          <ul className="space-list">
-            {terminals.map((terminal) => (
-              <li key={terminal.id} className="space-list-row">
-                <div>
-                  <strong>{terminal.name}</strong>
-                  {terminal.ownerAgentId !== agentId ? (
-                    <div className="space-muted">
-                      Terminal de la mission
-                      {mission?.id === terminal.missionId ? ` ${mission.title}` : ""}
-                    </div>
-                  ) : null}
-                </div>
-                <span>{formatEnumLabel(terminal.state)}</span>
-                {onOpenTerminal ? (
-                  <Button
-                    className="control-button"
-                    onPress={() => {
-                      onOpenTerminal(terminal.id);
-                    }}
-                  >
-                    Ouvrir ce terminal
+          <QueryStateView
+            reading={terminalsRead}
+            emptyCheck={() => terminals.length === 0}
+            emptyLabel="Aucun terminal lié à cet agent."
+            loadingLabel="Chargement des terminaux liés…"
+            errorLabel="Terminaux liés indisponibles."
+            onRetry={onRefresh}
+          >
+            {() => (
+              <>
+                <ul className="space-list">
+                  {terminals.map((terminal) => (
+                    <li key={terminal.id} className="space-list-row">
+                      <div>
+                        <strong>{terminal.name}</strong>
+                        {terminal.ownerAgentId !== agentId ? (
+                          <div className="space-muted">
+                            Terminal de la mission
+                            {mission?.id === terminal.missionId ? ` ${mission.title}` : ""}
+                          </div>
+                        ) : null}
+                      </div>
+                      <span>{formatEnumLabel(terminal.state)}</span>
+                      {onOpenTerminal ? (
+                        <Button
+                          className="control-button"
+                          onPress={() => {
+                            onOpenTerminal(terminal.id);
+                          }}
+                        >
+                          Ouvrir ce terminal
+                        </Button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+                {terminalsNextCursor ? (
+                  <div className="space-actions space-mt-2">
+                    <Button
+                      className="control-button"
+                      isDisabled={activeExtraTerm?.loading === true}
+                      onPress={loadMoreTerminals}
+                    >
+                      {activeExtraTerm?.loading === true
+                        ? "Chargement des terminaux…"
+                        : "Charger plus de terminaux"}
+                    </Button>
+                    <span className="space-muted">
+                      {terminals.length} affichés · d’autres terminaux existent.
+                    </span>
+                  </div>
+                ) : null}
+                {activeExtraTerm?.error ? (
+                  <p className="space-muted" role="alert">
+                    {activeExtraTerm.error}
+                  </p>
+                ) : null}
+                {onOpenActivity && !onOpenTerminal ? (
+                  <Button className="control-button" onPress={onOpenActivity}>
+                    Ouvrir les terminaux
                   </Button>
                 ) : null}
-              </li>
-            ))}
-          </ul>
-          {onOpenActivity && !onOpenTerminal ? (
-            <Button className="control-button" onPress={onOpenActivity}>
-              Ouvrir les terminaux
-            </Button>
-          ) : null}
+              </>
+            )}
+          </QueryStateView>
         </section>
       ) : null}
 
@@ -447,18 +727,13 @@ export function HierarchyInspector({
       <div className="space-actions">
         {actionMission ? (
           <>
-            {(actionMission.state === "paused"
-              ? (["ResumeMission"] as const)
-              : actionMission.state && actionMission.state !== "unknown"
-                ? (["PauseMission"] as const)
-                : (["PauseMission", "ResumeMission"] as const)
-            ).map((operation) => (
+            {availableMissionOps.map((operation) => (
               <Button
                 className="control-button"
                 key={operation}
-                isDisabled={mutationBlocked || !freshAgents}
+                isDisabled={controlsLocked}
                 onPress={() => {
-                  if (mutationBlocked || !freshAgents) return;
+                  if (controlsLocked) return;
                   void command.submit(operation, {
                     projectId: actionMission.projectId,
                     aggregateId: actionMission.id,
@@ -485,11 +760,14 @@ export function HierarchyInspector({
           </>
         ) : null}
       </div>
-      {mutationBlocked || !freshAgents ? (
+      {missionNotice ? <p className="space-muted">{missionNotice}</p> : null}
+      {controlsLocked ? (
         <p className="space-muted">
-          {mutationBlocked
-            ? "Commandes de pilotage temporairement verrouillées (session lecture seule ou action en cours)."
-            : "Actualisation de la hiérarchie en cours avant d’autoriser une commande."}
+          {isReadOnly
+            ? "Session en lecture seule : les commandes de supervision et de modification sont désactivées."
+            : mutationBlocked
+              ? "Commandes de pilotage temporairement verrouillées pendant une action en cours."
+              : "Actualisation de la hiérarchie en cours avant d’autoriser une commande."}
         </p>
       ) : null}
       {agentId && projectId ? (
@@ -499,7 +777,8 @@ export function HierarchyInspector({
           agentId={agentId}
           revision={revision}
           attempt={attempt}
-          disabled={mutationBlocked || !freshAgents}
+          disabled={controlsLocked}
+          readOnly={isReadOnly}
           command={command}
           refresh={onRefresh}
         />
@@ -508,10 +787,12 @@ export function HierarchyInspector({
         <AgentGovernanceActions
           key={agentId}
           agentId={agentId}
+          agentName={agent?.name ?? null}
           governance={detail?.governance ?? null}
           globalGovernance={detail?.globalGovernance ?? null}
           command={command}
           fresh={freshAgents && agentRead.state === "ready"}
+          readOnly={isReadOnly}
         />
       ) : null}
       {feedback}

@@ -57,7 +57,8 @@ export class SpaceErrorBoundary extends Component<
             : "Impossible d’afficher cet espace"}
         </h2>
         <p className="space-error-boundary-detail">
-          Une erreur inattendue est survenue dans cette vue. Les données du daemon restent intactes.
+          L’affichage de cette vue a échoué de manière inattendue. Si une opération était en cours,
+          vérifiez son état réel avant toute nouvelle tentative.
         </p>
         <div className="space-error-boundary-actions">
           <Button className="control-button control-button-primary" onPress={this.handleRetry}>

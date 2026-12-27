@@ -4,8 +4,27 @@ import { render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { WorkflowRunFlowChart } from "../components/charts/WorkflowRunFlowChart";
 
+// AUI-0711 : WorkflowRunFlowChart traduit l'état en français dans aria-label.
+const EXPECTED_FLOW_STATE_LABELS: Readonly<Record<string, string>> = {
+  prepared: "Préparé",
+  running: "En cours",
+  active: "Active",
+  cancelling: "Annulation en cours",
+  paused: "En pause",
+  waiting_approval: "En attente d’approbation",
+  blocked: "Bloqué",
+  failed: "Échec",
+  cancelled: "Annulé",
+  aborted: "Aborted",
+  completed: "Terminé",
+  succeeded: "Réussi",
+};
+
 function stage(state: string, steps: string[], percent: number, signal: string) {
-  const heading = screen.getByRole("figure", { name: "Progression du workflow : état " + state });
+  const expectedLabel = EXPECTED_FLOW_STATE_LABELS[state.toLowerCase()] ?? state;
+  const heading = screen.getByRole("figure", {
+    name: "Progression du workflow : état " + expectedLabel,
+  });
   const timeline = Array.from(heading.querySelectorAll(".ui-flow-step"));
   expect(timeline.map((el) => el.textContent)).toEqual(["Préparation", "Exécution", "Terminé"]);
   expect(

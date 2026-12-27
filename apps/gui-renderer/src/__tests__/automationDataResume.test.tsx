@@ -76,7 +76,7 @@ async function open(transport: FixtureTransport) {
   await user.click(
     await screen.findByRole("button", { name: /Afficher les choix Version à examiner/ }),
   );
-  await user.click(await screen.findByRole("option", { name: "Auto csv" }));
+  await user.click(await screen.findByRole("option", { name: /Auto csv · v1/ }));
   await user.click(screen.getByText("Reprendre une révision CSV enregistrée"));
   await user.type(
     screen.getByRole("textbox", { name: "Référence de révision CSV enregistrée" }),
@@ -92,14 +92,14 @@ it("T-F019-CSV — affiche la version CSV sélectionnée et actualise la relectu
   const user = await open(t);
   const version = screen.getByRole("combobox", { name: "Version à examiner" });
   const restore = screen.getByRole("button", { name: "Relire et vérifier la révision" });
-  expect(version).toHaveValue("Auto csv");
+  expect(version).toHaveValue("Auto csv · v1");
   expect(screen.getByText("Auto csv · Version 1")).toBeVisible();
   await user.click(restore);
   expect(await screen.findByTestId("csv-restored-revision")).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: /Afficher les choix Version à examiner/ }));
-  await user.click(await screen.findByRole("option", { name: "Auto reprise csv ventes" }));
-  expect(version).toHaveValue("Auto reprise csv ventes");
+  await user.click(await screen.findByRole("option", { name: /Auto reprise csv ventes · v12/ }));
+  expect(version).toHaveValue("Auto reprise csv ventes · v12");
   expect(screen.getByText("Auto reprise csv ventes · Version 12")).toBeVisible();
   expect(screen.queryByText("Auto csv · Version 1")).not.toBeInTheDocument();
   expect(screen.queryByTestId("csv-restored-revision")).not.toBeInTheDocument();
@@ -213,7 +213,7 @@ it.each([
 });
 it.each([
   ["Profil d’analyse CSV", "csv_semicolon"],
-  ["Limite de lignes CSV (max_rows)", "50"],
+  ["Nombre maximal de lignes", "50"],
   ["Schéma JSON des colonnes (schema_ref)", "{}"],
 ])("T-F019-CSV — protège le brouillon de configuration %s", async (label, value) => {
   const t = fixture();

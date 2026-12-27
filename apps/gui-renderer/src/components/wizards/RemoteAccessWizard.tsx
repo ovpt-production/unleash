@@ -8,7 +8,7 @@ import { useToast } from "../ui/ToastProvider";
 import { resolveHumanActor } from "../ui/humanIdentity";
 import type { WebAuthMode } from "../../ipc/webBridge";
 
-function authModeHumanLabel(mode: WebAuthMode): string {
+function authModeHumanLabel(mode: WebAuthMode, remoteMode: boolean): string {
   switch (mode) {
     case "oidc":
       return "Connexion unique d’entreprise (SSO)";
@@ -21,7 +21,9 @@ function authModeHumanLabel(mode: WebAuthMode): string {
     case "persistent_confined_ui":
       return "Espace persistant confiné par AI-Guard";
     case "none":
-      return "Accès local sans authentification";
+      return remoteMode
+        ? "Sans authentification applicative (accès distant opt-in)"
+        : "Sans authentification applicative (accès local)";
   }
 }
 
@@ -38,11 +40,14 @@ export function RemoteAccessWizard() {
     runtime.persistentWorkspace !== null;
   const actor = session ? resolveHumanActor(session) : null;
   const isWeb = runtime.runtimeMode === "web";
+  const isRemote = session?.remote_mode === true;
+  const protocol = typeof window === "undefined" ? "https:" : window.location.protocol;
+  const isHttps = protocol === "https:";
   const isSecure = typeof window === "undefined" ? true : window.isSecureContext;
 
   const recommendedCli = isWeb
-    ? "unleash worker pair --help"
-    : "unleash web serve --bind 127.0.0.1:8443 --auth-mode one_time_code";
+    ? "unleash worker pair --hector-intent-stdin --endpoint https://<hote-hector> --state-dir <repertoire-etat>"
+    : "unleash web serve --listen 127.0.0.1:8443 --auth-mode one_time_code";
   const activeStep: 1 | 2 = isConfinedK8s ? 1 : step;
 
   function copyCommand() {
@@ -82,7 +87,9 @@ export function RemoteAccessWizard() {
           <h3 className="panel-title">Accès distant &amp; Appairage</h3>
           <p className="space-subtitle">
             {isWeb
-              ? "Vous utilisez actuellement Unleash via son interface Web sécurisée."
+              ? isHttps
+                ? "Vous utilisez actuellement Unleash via son interface Web chiffrée (HTTPS)."
+                : "Vous utilisez actuellement Unleash via son interface Web (connexion HTTP non chiffrée)."
               : "Configurez un accès Web chiffré ou appairez un poste distant en deux étapes."}
           </p>
         </div>
@@ -144,7 +151,9 @@ export function RemoteAccessWizard() {
               <div className="ui-struct-kv-item">
                 <dt>Authentification</dt>
                 <dd>
-                  {session ? authModeHumanLabel(session.auth_mode) : "Session locale du poste"}
+                  {session
+                    ? authModeHumanLabel(session.auth_mode, isRemote)
+                    : "Session locale du poste"}
                 </dd>
               </div>
               {actor ? (
@@ -154,8 +163,24 @@ export function RemoteAccessWizard() {
                 </div>
               ) : null}
               <div className="ui-struct-kv-item">
-                <dt>Transport sécurisé</dt>
-                <dd>{isSecure ? "HTTPS / contexte sécurisé actif" : "HTTP local non chiffré"}</dd>
+                <dt>Protocole de transport</dt>
+                <dd>
+                  {isWeb
+                    ? isHttps
+                      ? "HTTPS chiffré"
+                      : isRemote
+                        ? "HTTP non chiffré (accès distant)"
+                        : "HTTP non chiffré (boucle locale)"
+                    : "Canal local bureau"}
+                </dd>
+              </div>
+              <div className="ui-struct-kv-item">
+                <dt>Contexte navigateur</dt>
+                <dd>
+                  {isSecure
+                    ? "Contexte sécurisé actif (presse-papiers disponible)"
+                    : "Contexte non sécurisé (presse-papiers restreint)"}
+                </dd>
               </div>
               <div className="ui-struct-kv-item">
                 <dt>Flux temps réel</dt>
@@ -196,7 +221,7 @@ export function RemoteAccessWizard() {
           </strong>
           <p className="space-subtitle">
             {isWeb
-              ? "Depuis un terminal sur la machine hôte, exécutez la commande ci-dessous pour générer un lien d’appairage chiffré à durée limitée."
+              ? "L’intention d’appairage est d’abord émise depuis Hector. Sur la machine hôte, fournissez cette intention via l’entrée standard (--hector-intent-stdin) ou un fichier protégé (--hector-intent-file), jamais en argument direct :"
               : "Lancez le serveur Web opt-in derrière un proxy HTTPS ou sur votre poste local :"}
           </p>
           <div className="ui-remote-cmd-box">
@@ -215,6 +240,12 @@ export function RemoteAccessWizard() {
               <span>{copiedCmd ? "Copié" : "Copier"}</span>
             </button>
           </div>
+          {isWeb ? (
+            <p className="space-muted">
+              Aide détaillée des options sur l’hôte :{" "}
+              <code className="mono">unleash worker pair --help</code>.
+            </p>
+          ) : null}
           <p className="space-muted">
             Aucun mot de passe ni jeton n’est affiché dans cette interface. Les réglages réseau et
             certificats restent gérés côté hôte.

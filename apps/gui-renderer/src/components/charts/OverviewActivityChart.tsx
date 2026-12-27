@@ -22,14 +22,18 @@ const TONE_FILL: Record<OverviewChartDatum["tone"], string> = {
   amber: "var(--chart-series-amber)",
 };
 
+export type OverviewModelsStatus = "ready" | "loading" | "error" | "unknown";
+
 export function OverviewActivityChart({
   data,
   qualifiedModels,
   totalModels,
+  modelsStatus,
 }: {
   readonly data: readonly OverviewChartDatum[];
-  readonly qualifiedModels: number;
-  readonly totalModels: number;
+  readonly qualifiedModels: number | null;
+  readonly totalModels: number | null;
+  readonly modelsStatus?: OverviewModelsStatus | undefined;
 }) {
   const animate = !prefersReducedMotion();
   const totalEntities = data.reduce((sum, item) => sum + item.count, 0);
@@ -38,6 +42,16 @@ export function OverviewActivityChart({
     count: entry.count,
     fill: TONE_FILL[entry.tone],
   }));
+  const effectiveModelsStatus: OverviewModelsStatus =
+    modelsStatus ?? (qualifiedModels === null || totalModels === null ? "unknown" : "ready");
+  const modelsPillLabel =
+    effectiveModelsStatus === "loading"
+      ? "Inventaire des modèles en cours…"
+      : effectiveModelsStatus === "error"
+        ? "Inventaire des modèles indisponible"
+        : effectiveModelsStatus === "unknown" || qualifiedModels === null || totalModels === null
+          ? "Inventaire des modèles inconnu"
+          : `${String(qualifiedModels)}/${String(totalModels)} modèles prêts`;
 
   return (
     <figure
@@ -53,8 +67,8 @@ export function OverviewActivityChart({
             <span className="ui-chart-metric-unit">éléments suivis</span>
           </div>
         </div>
-        <span className="ui-chart-pill">
-          {qualifiedModels}/{totalModels} modèles prêts
+        <span className="ui-chart-pill" data-models-status={effectiveModelsStatus}>
+          {modelsPillLabel}
         </span>
       </div>
 

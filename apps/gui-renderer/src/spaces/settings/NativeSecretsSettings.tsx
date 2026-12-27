@@ -25,6 +25,12 @@ import {
   useSpaceCommand,
 } from "../shared";
 
+type SecretRefItem = ReturnType<typeof decodeSecretRefs>[number];
+
+function isRevokedStatus(status: string): boolean {
+  return status === "revoked_local" || status === "revoked_remote";
+}
+
 function decodeConnectorTargets(value: unknown) {
   return decodeRecordList(value, ["accounts", "connectors", "items"]).flatMap((record) => {
     const id = readOptionalString(record, "account_id");
@@ -51,7 +57,8 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
   const isRemoteWebWithoutNativeVault =
     managedModelsOnly || (runtime.runtimeMode === "web" && !transport.completeNativeSecretImport);
   const [attempt, setAttempt] = useState(0);
-  const [confirmRevokeOpen, setConfirmRevokeOpen] = useState(false);
+  const [connectorsAttempt, setConnectorsAttempt] = useState(0);
+  const [confirmRevokeTarget, setConfirmRevokeTarget] = useState<SecretRefItem | null>(null);
   const [targetPreset, setTargetPreset] = useState<"native_os_prompt" | "connector">(
     "native_os_prompt",
   );
@@ -68,13 +75,16 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
   } | null>(null);
   const emptyReq = useMemo<GuiQueryInput>(() => ({ project_id: null, payload: {} }), []);
   const { projects } = useProjectDirectory(transport, null, attempt);
-  const projectNames = new Map(projects.map(({ id, name }) => [id, name]));
+  const projectNames = useMemo(
+    () => new Map(projects.map(({ id, name }) => [id, name])),
+    [projects],
+  );
   const connectors = useIpcRead(
     transport,
     "ListConnectorAccounts",
     targetPreset === "connector" ? emptyReq : null,
     decodeConnectorTargets,
-    attempt,
+    attempt + connectorsAttempt,
   );
   const connectorOptions = connectors.state === "ready" ? connectors.data : [];
   const secretRefsRead = useIpcRead(
@@ -95,19 +105,36 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
     () => (secretRefsRead.state === "ready" ? secretRefsRead.data : []),
     [secretRefsRead],
   );
+  // Exiger un choix explicite avant toute révocation (aucune présélection silencieuse).
   const selectedRef = selectedRefId
     ? (refs.find((reference) => reference.refId === selectedRefId) ?? null)
-    : (refs[0] ?? null);
+    : null;
+  const pinnedRevokeRef =
+    confirmRevokeTarget &&
+    selectedRef &&
+    confirmRevokeTarget.refId === selectedRef.refId &&
+    !isRevokedStatus(selectedRef.status)
+      ? selectedRef
+      : null;
+  const selectedAlreadyRevoked = selectedRef ? isRevokedStatus(selectedRef.status) : false;
   const revocableUuid = selectedRef?.aggregateId ?? null;
   const revocationProjectId = selectedRef?.scopeKind === "project" ? selectedRef.scopeId : null;
   const knownRevocationScope =
     selectedRef?.scopeKind === "user"
       ? Boolean(selectedRef.scopeId)
       : isValidUuid(revocationProjectId ?? "");
+  const describeScope = (item: SecretRefItem): string =>
+    item.scopeKind === "user"
+      ? "Utilisateur"
+      : item.scopeKind === "project" && item.scopeId
+        ? `Projet · ${projectNames.get(item.scopeId) ?? "Nom indisponible"}`
+        : "Portée indisponible";
 
   const submitting = cmd.state.kind === "submitting";
+  const pendingOperation = cmd.state.kind === "submitting" ? cmd.state.operation : null;
   const connectorTargetValid =
     targetPreset !== "connector" || isValidUuid(connectorTargetId.trim());
+  const importControlsLocked = readOnlySession || nativeImportInFlight;
 
   return (
     <section className="panel-card space-panel" aria-label="Import natif de secrets OS">
@@ -146,13 +173,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                   {item.purpose ? (
                     <p className="space-subtitle">{formatEnumLabel(item.purpose)}</p>
                   ) : null}
-                  <p className="space-subtitle">
-                    {item.scopeKind === "user"
-                      ? "Utilisateur"
-                      : item.scopeKind === "project" && item.scopeId
-                        ? "Projet · " + (projectNames.get(item.scopeId) ?? "Nom indisponible")
-                        : "Portée indisponible"}
-                  </p>
+                  <p className="space-subtitle">{describeScope(item)}</p>
                   <details className="local-disclosure">
                     <summary>Détails techniques</summary>
                     <p className="mono">{item.refId}</p>
@@ -172,6 +193,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                     aria-pressed={selectedRef?.refId === item.refId}
                     onPress={() => {
                       setSelectedRefId(item.refId);
+                      setConfirmRevokeTarget(null);
                     }}
                   >
                     Sélectionner
@@ -195,7 +217,9 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
           <span>
             {managedModelsOnly
               ? "Modèles gérés par votre organisation via AIFM — l’ajout et la révocation de clés API locales sont désactivés dans cet espace de travail persistant confiné."
-              : "L’import interactif de nouveaux secrets est désactivé dans le navigateur pour protéger vos clés. Vous pouvez consulter l’état des références ci-dessus ou en révoquer une après confirmation."}
+              : readOnlySession
+                ? "Mode consultation (lecture seule) : l’import et la révocation de secrets sont désactivés pour cette session. Vous pouvez uniquement consulter l’état des références ci-dessus."
+                : "L’import interactif de nouveaux secrets est désactivé dans le navigateur pour protéger vos clés. Vous pouvez consulter l’état des références ci-dessus ou en révoquer une après sélection et confirmation."}
           </span>
           {managedModelsOnly && aiGuardProvidersUrl ? (
             <a
@@ -216,11 +240,13 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
             <FilterableSelect
               label="Type de secret"
               value={targetPreset}
+              disabled={importControlsLocked}
               options={[
                 { value: "native_os_prompt", label: "Clé API générale" },
                 { value: "connector", label: "Jeton de connecteur Notion" },
               ]}
               onChange={(next) => {
+                if (importControlsLocked) return;
                 if (next === "connector") {
                   setTargetPreset("connector");
                   setNamespace("connectors");
@@ -235,23 +261,63 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
             {targetPreset === "connector" ? (
               <SmartField
                 label="Compte Notion"
-                value={connectorTargetId}
-                options={[
-                  { value: newConnectorId, label: "Nouveau compte Notion" },
-                  ...connectorOptions.map(({ id, label, status }) => ({
-                    value: id,
-                    label,
-                    description: formatEnumLabel(status),
-                    keywords: [id],
-                  })),
-                ]}
-                disabled={nativeImportInFlight}
+                value={connectors.state === "ready" ? connectorTargetId : ""}
+                loading={connectors.state === "loading"}
+                options={
+                  connectors.state === "ready"
+                    ? [
+                        ...connectorOptions.map(({ id, label, status }) => ({
+                          value: id,
+                          label,
+                          description: formatEnumLabel(status),
+                          keywords: [id],
+                        })),
+                        { value: newConnectorId, label: "Nouveau compte Notion" },
+                      ]
+                    : []
+                }
+                emptyMessage={
+                  connectors.state === "error"
+                    ? "Catalogue des comptes Notion indisponible."
+                    : "Aucun compte Notion trouvé."
+                }
+                disabled={importControlsLocked || connectors.state !== "ready"}
                 onValueChange={(id) => {
+                  if (importControlsLocked) return;
                   setConnectorTargetId(id || null);
                 }}
               />
             ) : null}
           </div>
+          {targetPreset === "connector" && connectors.state === "loading" ? (
+            <p
+              role="status"
+              className="space-muted space-mt-1"
+              data-testid="notion-connectors-loading"
+            >
+              Chargement des comptes Notion existants…
+            </p>
+          ) : targetPreset === "connector" && connectors.state === "error" ? (
+            <div
+              role="alert"
+              className="space-error-box space-mt-1"
+              data-testid="notion-connectors-error"
+            >
+              <span>
+                Impossible de charger la liste des comptes Notion existants. Réessayez avant de
+                préparer un nouveau compte.
+              </span>
+              <Button
+                className="control-button"
+                isDisabled={importControlsLocked}
+                onPress={() => {
+                  setConnectorsAttempt((n) => n + 1);
+                }}
+              >
+                Réessayer le catalogue Notion
+              </Button>
+            </div>
+          ) : null}
           <details className="local-disclosure">
             <summary>Paramètres avancés de l’import</summary>
             <div className="space-form-grid">
@@ -261,6 +327,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                   aria-label="Espace de noms"
                   className="control-input mono"
                   value={namespace}
+                  disabled={importControlsLocked}
                   onChange={(e) => {
                     setNamespace(e.currentTarget.value);
                   }}
@@ -272,6 +339,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                   aria-label="Usage"
                   className="control-input mono"
                   value={purpose}
+                  disabled={importControlsLocked}
                   onChange={(e) => {
                     setPurpose(e.currentTarget.value);
                   }}
@@ -284,6 +352,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                     aria-label="Identifiant du compte"
                     className="control-input mono"
                     value={connectorTargetId}
+                    disabled={importControlsLocked}
                     onChange={(e) => {
                       setConnectorTargetId(e.currentTarget.value);
                     }}
@@ -294,7 +363,9 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
             {targetPreset === "connector" ? (
               <Button
                 className="control-button space-mt-2"
+                isDisabled={importControlsLocked || connectors.state !== "ready"}
                 onPress={() => {
+                  if (importControlsLocked) return;
                   setNewConnectorId(newUuid());
                   setConnectorTargetId(null);
                 }}
@@ -310,12 +381,25 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
         {!isRemoteWebWithoutNativeVault ? (
           <Button
             className="control-button control-button-primary"
-            isPending={nativeImportInFlight || submitting}
+            isPending={
+              nativeImportInFlight ||
+              (pendingOperation !== null && pendingOperation !== "RevokeSecretReference")
+            }
             isDisabled={
-              readOnlySession || submitting || !connectorTargetValid || nativeImportInFlight
+              readOnlySession ||
+              submitting ||
+              !connectorTargetValid ||
+              nativeImportInFlight ||
+              (targetPreset === "connector" && connectors.state !== "ready")
             }
             onPress={() => {
-              if (readOnlySession || submitting || !connectorTargetValid || nativeImportInFlight) {
+              if (
+                readOnlySession ||
+                submitting ||
+                !connectorTargetValid ||
+                nativeImportInFlight ||
+                (targetPreset === "connector" && connectors.state !== "ready")
+              ) {
                 return;
               }
               const cleanTargetId = connectorTargetId.trim();
@@ -327,11 +411,17 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               const resolvedTargetKind = isConnector ? "connector" : "native_os_prompt";
               const resolvedTargetId = isConnector ? cleanTargetId : importSessionId;
               const boundSecretRefId = resolvedTargetId;
+              const matchedConnector = isConnector
+                ? connectorOptions.find((account) => account.id === cleanTargetId)
+                : undefined;
+              const targetSummary = isConnector
+                ? `${matchedConnector?.label ?? "Nouveau compte Notion"} (${cleanNamespace} · ${cleanPurpose})`
+                : `Clé API ${cleanNamespace} (${cleanPurpose})`;
 
               setNativeImportInFlight(true);
               setNativeSecretStatus({
                 kind: "pending",
-                message: "Ouverture de la fenêtre sécurisée…",
+                message: `Ouverture de la fenêtre sécurisée pour « ${targetSummary} »…`,
               });
 
               void (async () => {
@@ -357,8 +447,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                   if (!beginReceipt) {
                     setNativeSecretStatus({
                       kind: "error",
-                      message:
-                        "La session d'import de secret n'a pas pu être initialisée auprès du service local.",
+                      message: `La session d’import pour « ${targetSummary} » n’a pas pu être initialisée auprès du service local.`,
                     });
                     return;
                   }
@@ -366,15 +455,14 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                   if (!transport.completeNativeSecretImport) {
                     setNativeSecretStatus({
                       kind: "pending",
-                      message:
-                        "Session d'import ouverte en attente de capture sécurisée côté système.",
+                      message: `Session d’import ouverte pour « ${targetSummary} » en attente de capture sécurisée côté système.`,
                     });
                     return;
                   }
 
                   setNativeSecretStatus({
                     kind: "pending",
-                    message: "Session ouverte — attente de saisie masquée dans la fenêtre système…",
+                    message: `Session ouverte pour « ${targetSummary} » — attente de saisie masquée dans la fenêtre système…`,
                   });
 
                   const outcome = await transport.completeNativeSecretImport({
@@ -388,12 +476,12 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                   if (outcome.state !== "completed") {
                     const stateMessage =
                       outcome.state === "cancelled"
-                        ? "Import annulé par l'opérateur : aucun secret enregistré."
+                        ? `Import annulé par l’opérateur pour « ${targetSummary} » : aucun secret enregistré.`
                         : outcome.state === "no_interactive_channel"
-                          ? "Aucun canal interactif système disponible dans cet environnement. Ouvrez l’application bureau Unleash ou gérez vos fournisseurs dans AI-Guard."
+                          ? `Aucun canal interactif système disponible pour « ${targetSummary} ». Ouvrez l’application bureau Unleash ou gérez vos fournisseurs dans AI-Guard.`
                           : outcome.state === "empty_rejected"
-                            ? "Entrée vide rejetée : aucun secret enregistré."
-                            : "Secret trop volumineux (> 64 Kio) : rejeté et effacé.";
+                            ? `Entrée vide rejetée pour « ${targetSummary} » : aucun secret enregistré.`
+                            : `Secret trop volumineux (> 64 Kio) pour « ${targetSummary} » : rejeté et effacé.`;
                     setNativeSecretStatus({
                       kind: "error",
                       message: stateMessage,
@@ -419,19 +507,18 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                   if (bindReceipt) {
                     setNativeSecretStatus({
                       kind: "completed",
-                      message: "Référence enregistrée dans le coffre.",
+                      message: `Référence enregistrée dans le coffre pour « ${targetSummary} ».`,
                     });
                   } else {
                     setNativeSecretStatus({
                       kind: "error",
-                      message:
-                        "Secret capturé côté système mais échec d'enregistrement de la référence côté service local.",
+                      message: `Secret capturé côté système pour « ${targetSummary} », mais échec d’enregistrement de la référence côté service local.`,
                     });
                   }
                 } catch (err) {
                   setNativeSecretStatus({
                     kind: "error",
-                    message: `Import sécurisé interrompu : ${extractErrorDetails(err).message}`,
+                    message: `Import sécurisé interrompu pour « ${targetSummary} » : ${extractErrorDetails(err).message}`,
                   });
                 } finally {
                   setNativeImportInFlight(false);
@@ -445,12 +532,13 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
         {!managedModelsOnly ? (
           <Button
             className="control-button"
-            isPending={submitting}
+            isPending={pendingOperation === "RevokeSecretReference"}
             isDisabled={
               readOnlySession ||
               submitting ||
               !revocableUuid ||
               !selectedRef ||
+              selectedAlreadyRevoked ||
               !knownRevocationScope
             }
             onPress={() => {
@@ -459,11 +547,12 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                 submitting ||
                 !revocableUuid ||
                 !selectedRef ||
+                selectedAlreadyRevoked ||
                 !knownRevocationScope
               ) {
                 return;
               }
-              setConfirmRevokeOpen(true);
+              setConfirmRevokeTarget(selectedRef);
             }}
           >
             Révoquer la référence
@@ -471,38 +560,66 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
         ) : null}
       </div>
 
+      {!managedModelsOnly && !readOnlySession ? (
+        !selectedRef && refs.length > 0 ? (
+          <p className="space-muted space-mt-1">
+            Sélectionnez explicitement une référence dans la liste ci-dessus pour la révoquer.
+          </p>
+        ) : selectedRef && selectedAlreadyRevoked ? (
+          <p className="space-muted space-mt-1" data-testid="secret-already-revoked-note">
+            La référence « {selectedRef.namespace} » est déjà révoquée (
+            {formatEnumLabel(selectedRef.status)}).
+          </p>
+        ) : selectedRef && !knownRevocationScope ? (
+          <p className="space-muted space-mt-1">
+            La portée de cette référence est indisponible : la révocation est bloquée.
+          </p>
+        ) : null
+      ) : null}
+
       <InlineConfirmDialog
-        open={confirmRevokeOpen && !managedModelsOnly && selectedRef !== null}
+        open={pinnedRevokeRef !== null && !managedModelsOnly}
         title="Révoquer cette référence de secret ?"
         description={
-          selectedRef
-            ? `La référence « ${selectedRef.namespace} » sera révoquée localement et ne pourra plus être utilisée par les profils ou connecteurs associés.`
+          pinnedRevokeRef
+            ? `Cible : « ${pinnedRevokeRef.namespace} »${
+                pinnedRevokeRef.purpose ? ` (${formatEnumLabel(pinnedRevokeRef.purpose)})` : ""
+              } · Portée : ${describeScope(pinnedRevokeRef)} · Réf. ${pinnedRevokeRef.refId}. Effet local uniquement : la référence ne pourra plus être utilisée par les profils ou connecteurs locaux, sans révoquer la clé chez le fournisseur distant.`
             : ""
         }
         confirmLabel="Confirmer la révocation"
-        isPending={submitting}
+        isPending={pendingOperation === "RevokeSecretReference"}
         testId="secret-revoke-confirm-dialog"
         onConfirm={() => {
-          setConfirmRevokeOpen(false);
+          const target = pinnedRevokeRef;
+          setConfirmRevokeTarget(null);
           if (
             readOnlySession ||
             managedModelsOnly ||
             submitting ||
-            !revocableUuid ||
-            !selectedRef ||
-            !knownRevocationScope
+            !target ||
+            !target.aggregateId ||
+            isRevokedStatus(target.status)
           ) {
             return;
           }
+          const targetProjectId = target.scopeKind === "project" ? target.scopeId : null;
+          const targetScopeKnown =
+            target.scopeKind === "user"
+              ? Boolean(target.scopeId)
+              : isValidUuid(targetProjectId ?? "");
+          if (!targetScopeKnown) {
+            return;
+          }
           void cmd.submit("RevokeSecretReference", {
-            projectId: revocationProjectId,
-            aggregateId: revocableUuid,
-            expectedRevision: selectedRef.revision,
-            payload: { secret_ref_id: selectedRef.refId, revocation: "local_only" },
+            projectId: targetProjectId,
+            aggregateId: target.aggregateId,
+            expectedRevision: target.revision,
+            payload: { secret_ref_id: target.refId, revocation: "local_only" },
           });
         }}
         onCancel={() => {
-          setConfirmRevokeOpen(false);
+          setConfirmRevokeTarget(null);
         }}
       />
 

@@ -15,10 +15,15 @@ import { Button } from "react-aria-components";
 import { ChatSpace } from "./spaces/ChatSpace";
 import { operatorUidFromDaemonStatus } from "./spaces/chat/chatViews";
 import { NavigationTargetContext, type NavigationTarget } from "./ipc/navigationTarget";
+import { BrandLogo } from "./components/BrandLogo";
 import { CommandPalette } from "./components/CommandPalette";
 import { Icon } from "./components/Icons";
 import { PersistentWorkspaceBanner } from "./components/PersistentWorkspaceBanner";
-import { RemoteAuthGate, SSO_SILENT_TRIED_STORAGE_KEY } from "./components/RemoteAuthGate";
+import {
+  RemoteAuthGate,
+  SSO_SILENT_TRIED_STORAGE_KEY,
+  type AuthRetryOutcome,
+} from "./components/RemoteAuthGate";
 import { Skeleton } from "./components/Skeleton";
 import { SpaceErrorBoundary } from "./components/SpaceErrorBoundary";
 import { TopBar } from "./components/TopBar";
@@ -76,7 +81,7 @@ import type {
   TimelineEventItem,
   TransportAdapter,
 } from "./ipc/types";
-import { useIpcRead } from "./ipc/useIpcRead";
+import { type Reading, useIpcRead } from "./ipc/useIpcRead";
 import {
   DEFAULT_THEME_PREFERENCE,
   UI_PREFERENCES_CHANGED_EVENT,
@@ -106,6 +111,7 @@ import {
 } from "./spaces/lazySpaces";
 import { SPACE_DEFINITIONS } from "./spaces/registry";
 import {
+  ProjectDirectoryProvider,
   asOptionalRecord,
   decodeRecordList,
   extractErrorDetails,
@@ -118,9 +124,76 @@ function decodeAppDaemonStatus(value: unknown) {
   return { ...decodeDaemonStatusSummary(value), operatorUid: operatorUidFromDaemonStatus(value) };
 }
 
+type AppDaemonStatus = ReturnType<typeof decodeAppDaemonStatus>;
+
+function decodePersistentGuardHealth(
+  value: unknown,
+): "healthy" | "degraded" | "unavailable" | "unknown" {
+  const rec =
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  const hs = typeof rec?.health_status === "string" ? rec.health_status : "unknown";
+  if (hs === "healthy" || hs === "degraded" || hs === "unavailable") {
+    return hs;
+  }
+  return "unknown";
+}
+
+function sameDaemonStatusData(a: AppDaemonStatus | undefined, b: AppDaemonStatus): boolean {
+  if (!a) {
+    return false;
+  }
+  return (
+    a.mode === b.mode &&
+    a.operatorUid === b.operatorUid &&
+    a.activeSlots === b.activeSlots &&
+    a.configuredLimit === b.configuredLimit &&
+    a.hardMaxLimit === b.hardMaxLimit &&
+    a.controlReserve === b.controlReserve
+  );
+}
+
+function sameDaemonReading(a: Reading<AppDaemonStatus>, b: Reading<AppDaemonStatus>): boolean {
+  if (a.state !== b.state) {
+    return false;
+  }
+  if (a.state === "ready" && b.state === "ready") {
+    return sameDaemonStatusData(a.data, b.data);
+  }
+  if (a.state === "error" && b.state === "error") {
+    return (
+      a.code === b.code &&
+      a.message === b.message &&
+      ((a.previousData === undefined && b.previousData === undefined) ||
+        (a.previousData !== undefined &&
+          b.previousData !== undefined &&
+          sameDaemonStatusData(a.previousData, b.previousData)))
+    );
+  }
+  if (a.state === "loading" && b.state === "loading") {
+    return (
+      (a.previousData === undefined && b.previousData === undefined) ||
+      (a.previousData !== undefined &&
+        b.previousData !== undefined &&
+        sameDaemonStatusData(a.previousData, b.previousData))
+    );
+  }
+  return false;
+}
+
 const DAEMON_STATUS_REQUEST: GuiQueryInput = { project_id: null, payload: {} };
 const DAEMON_HEALTH_POLL_MS = 3000;
 const RECONNECT_BACKOFF_MS = [1500, 3000, 5000, 10_000] as const;
+
+type WorkflowRouteView = "runs" | "drafts" | "timeline";
+
+function routeSubViewToWorkflowView(subView: string | null): WorkflowRouteView | undefined {
+  if (subView === "runs" || subView === "drafts" || subView === "timeline") {
+    return subView;
+  }
+  return undefined;
+}
 
 function decodeTopBarWorktrees(value: unknown) {
   return decodeRecordList(value, ["items", "worktrees"]).flatMap((record) => {
@@ -447,6 +520,7 @@ export function App({
   const [webAuthProbeState, setWebAuthProbeState] = useState<WebAuthProbeState>(() =>
     isAutoWebMode ? "pending" : "ready",
   );
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [authProbeNonce, setAuthProbeNonce] = useState(0);
   const [loggingOut, setLoggingOut] = useState(false);
   const [postLogoutEndSessionUrl, setPostLogoutEndSessionUrl] = useState<string | null>(null);
@@ -462,6 +536,8 @@ export function App({
   const isWebAuthBlockedRef = useRef(isWebAuthBlocked);
   isWebAuthBlockedRef.current = isWebAuthBlocked;
   const isWebAuthPending = isAutoWebMode && webAuthProbeState === "pending";
+  const isWebAuthUnreachable =
+    isAutoWebMode && webAuthStatus === null && webAuthProbeState === "unreachable";
   const blockAutoDaemonReads = isWebAuthPending || isWebAuthBlocked || loggingOut;
   const [themePreference, setThemePreference] = useState<ThemePreference>(
     () => initialTheme ?? readThemePreference() ?? DEFAULT_THEME_PREFERENCE,
@@ -477,6 +553,11 @@ export function App({
   const [providerWizardRequest, setProviderWizardRequest] = useState(0);
   const [workflowWizardRequest, setWorkflowWizardRequest] = useState(0);
   const [workspaceCreateRequest, setWorkspaceCreateRequest] = useState(0);
+  const nextProviderWizardIdRef = useRef(0);
+  const nextWorkflowWizardIdRef = useRef(0);
+  const nextWorkspaceCreateIdRef = useRef(0);
+  const nextAgentCreationSeqRef = useRef(0);
+  const nextWorkflowIntentNonceRef = useRef(0);
   const [workflowIntent, setWorkflowIntent] = useState<{
     intent: string;
     sourceRef: string;
@@ -491,6 +572,7 @@ export function App({
     projectId: string | null;
     nonce: number;
   }>();
+  const [recoveryBackupsNonce, setRecoveryBackupsNonce] = useState(0);
   const [navigationTarget, setNavigationTarget] = useState<NavigationTarget | null>(null);
   const initialRoute = useMemo(
     () =>
@@ -505,13 +587,22 @@ export function App({
   );
   const userNavigatedRef = useRef(false);
   const [activeSpace, setActiveSpace] = useState<Destination>(() => initialRoute.destination);
+  const [unknownRoutePath, setUnknownRoutePath] = useState<string | null>(() =>
+    initialRoute.notFound ? initialRoute.unknownPath : null,
+  );
+  const [workflowRouteView, setWorkflowRouteView] = useState<WorkflowRouteView | undefined>(() =>
+    initialRoute.destination === "workflows"
+      ? routeSubViewToWorkflowView(initialRoute.subView)
+      : undefined,
+  );
   const [connectedAttempt, setConnectedAttempt] = useState(0);
-  const [healthProbeAttempt, setHealthProbeAttempt] = useState(0);
+  const [recoveryPollAttempt, setRecoveryPollAttempt] = useState(0);
   const [transportDisconnectDetected, setTransportDisconnectDetected] = useState(false);
   const [transportDisconnectMessage, setTransportDisconnectMessage] = useState<string | null>(null);
   const transportFailureSeqRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectBackoffIndexRef = useRef(0);
+  const pollNowRef = useRef<() => void>(() => {});
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [isNarrowNav, setIsNarrowNav] = useState<boolean>(() => readNarrowNavMatches(uiScale));
   const [settingsSubView, setSettingsSubView] = useState<SettingsSubView>(() =>
@@ -554,7 +645,7 @@ export function App({
     }
     reconnectTimerRef.current = window.setTimeout(() => {
       reconnectTimerRef.current = null;
-      setHealthProbeAttempt((n) => n + 1);
+      pollNowRef.current();
     }, delayMs);
   }, []);
 
@@ -808,6 +899,10 @@ export function App({
         triggerUnreachableAuthRecovery();
         return;
       }
+      const wasAuthenticated = webAuthStatusRef.current.authenticated;
+      if (wasAuthenticated && !loggingOutRef.current) {
+        setSessionExpired(true);
+      }
       isWebAuthBlockedRef.current = isAutoWebMode;
       setWebAuthStatus((prev) => {
         const next = prev ? { ...prev, authenticated: false, csrf_token: null } : prev;
@@ -817,6 +912,58 @@ export function App({
       setAuthProbeNonce((n) => n + 1);
     };
   }, [isAutoWebMode, triggerUnreachableAuthRecovery, webTransport]);
+
+  const applyFetchedWebAuthStatus = useCallback(
+    (status: WebAuthStatus | null): AuthRetryOutcome => {
+      if (!webTransport) {
+        return "unreachable";
+      }
+      if (status === null) {
+        webAuthProbeStateRef.current = "unreachable";
+        setWebAuthProbeState("unreachable");
+        if (retryDaemonAfterUnreachableProbeRef.current) {
+          retryDaemonAfterUnreachableProbeRef.current = false;
+          setConnectedAttempt((n) => n + 1);
+        }
+        return "unreachable";
+      }
+      retryDaemonAfterUnreachableProbeRef.current = false;
+      unreachableAutoRecoveryDoneRef.current = false;
+      webTransport.setCsrfToken(status.csrf_token);
+      webAuthStatusRef.current = status;
+      isWebAuthBlockedRef.current = !status.authenticated;
+      webAuthProbeStateRef.current = "ready";
+      setWebAuthStatus(status);
+      setWebAuthProbeState("ready");
+      if (
+        (status.auth_mode === "persistent_confined_ui" ||
+          status.enterprise_policy_locked === true) &&
+        !userNavigatedRef.current &&
+        initialWasBareRootRef.current &&
+        typeof window !== "undefined"
+      ) {
+        initialWasBareRootRef.current = false;
+        const currentQuery = new URLSearchParams(window.location.search);
+        currentQuery.delete("view");
+        currentQuery.delete("space");
+        setActiveSpace("chat");
+        replaceUnleashRoute({ destination: "chat", query: currentQuery }, readWebBasePath());
+      }
+      if (status.authenticated) {
+        clearSilentSsoFlag();
+        setSessionExpired(false);
+        setPostLogoutEndSessionUrl(null);
+        setPostLogoutPropagation(null);
+        setTransportDisconnectDetected(false);
+        setTransportDisconnectMessage(null);
+        setConnectedAttempt((n) => n + 1);
+        pollNowRef.current();
+        return "authenticated";
+      }
+      return "unauthenticated";
+    },
+    [webTransport],
+  );
 
   useEffect(() => {
     if (!isAutoWebMode || !webTransport) {
@@ -832,46 +979,7 @@ export function App({
         if (cancelled) {
           return;
         }
-        if (status === null) {
-          webAuthProbeStateRef.current = "unreachable";
-          setWebAuthProbeState("unreachable");
-          if (retryDaemonAfterUnreachableProbeRef.current) {
-            retryDaemonAfterUnreachableProbeRef.current = false;
-            setConnectedAttempt((n) => n + 1);
-          }
-          return;
-        }
-        retryDaemonAfterUnreachableProbeRef.current = false;
-        unreachableAutoRecoveryDoneRef.current = false;
-        webTransport.setCsrfToken(status.csrf_token);
-        webAuthStatusRef.current = status;
-        isWebAuthBlockedRef.current = !status.authenticated;
-        webAuthProbeStateRef.current = "ready";
-        setWebAuthStatus(status);
-        setWebAuthProbeState("ready");
-        if (
-          (status.auth_mode === "persistent_confined_ui" ||
-            status.enterprise_policy_locked === true) &&
-          !userNavigatedRef.current &&
-          initialWasBareRootRef.current &&
-          typeof window !== "undefined"
-        ) {
-          initialWasBareRootRef.current = false;
-          const currentQuery = new URLSearchParams(window.location.search);
-          currentQuery.delete("view");
-          currentQuery.delete("space");
-          setActiveSpace("chat");
-          replaceUnleashRoute({ destination: "chat", query: currentQuery }, readWebBasePath());
-        }
-        if (status.authenticated) {
-          clearSilentSsoFlag();
-          setPostLogoutEndSessionUrl(null);
-          setPostLogoutPropagation(null);
-          setTransportDisconnectDetected(false);
-          setTransportDisconnectMessage(null);
-          setConnectedAttempt((n) => n + 1);
-          setHealthProbeAttempt((n) => n + 1);
-        }
+        applyFetchedWebAuthStatus(status);
       })
       .finally(() => {
         if (!cancelled) {
@@ -881,15 +989,160 @@ export function App({
     return () => {
       cancelled = true;
     };
-  }, [authProbeNonce, isAutoWebMode, webTransport]);
+  }, [applyFetchedWebAuthStatus, authProbeNonce, isAutoWebMode, webTransport]);
 
-  const daemonStatus = useIpcRead(
-    transport,
-    "GetDaemonStatus",
-    blockAutoDaemonReads ? null : DAEMON_STATUS_REQUEST,
-    decodeAppDaemonStatus,
-    connectedAttempt + healthProbeAttempt,
-  );
+  const handleRetryAuthStatus = useCallback(async (): Promise<AuthRetryOutcome> => {
+    if (!webTransport) {
+      return "unreachable";
+    }
+    authProbeInFlightRef.current = true;
+    try {
+      const status = await webTransport.fetchAuthStatus();
+      return applyFetchedWebAuthStatus(status);
+    } finally {
+      authProbeInFlightRef.current = false;
+    }
+  }, [applyFetchedWebAuthStatus, webTransport]);
+
+  // AUI-0844 : isoler la sonde périodique GetDaemonStatus afin de ne réévaluer App
+  // que lorsque l'état ou les valeurs décodées changent réellement.
+  const [daemonStatus, setDaemonStatus] = useState<Reading<AppDaemonStatus>>({
+    state: "loading",
+  });
+  const daemonStatusRef = useRef<Reading<AppDaemonStatus>>(daemonStatus);
+  daemonStatusRef.current = daemonStatus;
+  const lastDaemonValidRef = useRef<{
+    readonly transport: TransportAdapter;
+    readonly data: AppDaemonStatus;
+  } | null>(null);
+  const daemonPollActiveRef = useRef(false);
+
+  useEffect(() => {
+    if (blockAutoDaemonReads) {
+      return;
+    }
+    const cancelState = { cancelled: false };
+    const isCancelled = (): boolean => cancelState.cancelled;
+    let pollTimer: number | null = null;
+
+    const commitReading = (next: Reading<AppDaemonStatus>): void => {
+      if (isCancelled()) {
+        return;
+      }
+      if (!sameDaemonReading(daemonStatusRef.current, next)) {
+        daemonStatusRef.current = next;
+        setDaemonStatus(next);
+      }
+    };
+
+    const scheduleNext = (healthy: boolean): void => {
+      if (isCancelled() || effectiveDemoMode) {
+        return;
+      }
+      if (pollTimer !== null) {
+        window.clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      if (healthy) {
+        reconnectBackoffIndexRef.current = 0;
+      }
+      const delayMs = healthy
+        ? DAEMON_HEALTH_POLL_MS
+        : (RECONNECT_BACKOFF_MS[
+            Math.min(reconnectBackoffIndexRef.current, RECONNECT_BACKOFF_MS.length - 1)
+          ] ?? 5000);
+      pollTimer = window.setTimeout(() => {
+        pollTimer = null;
+        if (!healthy) {
+          reconnectBackoffIndexRef.current = Math.min(
+            reconnectBackoffIndexRef.current + 1,
+            RECONNECT_BACKOFF_MS.length - 1,
+          );
+        }
+        void runProbe(false);
+      }, delayMs);
+    };
+
+    const runProbe = async (isInitialOrExplicit: boolean): Promise<void> => {
+      if (isCancelled() || daemonPollActiveRef.current) {
+        return;
+      }
+      daemonPollActiveRef.current = true;
+      if (isInitialOrExplicit) {
+        const prev =
+          lastDaemonValidRef.current?.transport === transport
+            ? lastDaemonValidRef.current.data
+            : undefined;
+        commitReading(
+          prev !== undefined ? { state: "loading", previousData: prev } : { state: "loading" },
+        );
+      }
+      try {
+        const { result } = await transport.executeQuery("GetDaemonStatus", DAEMON_STATUS_REQUEST);
+        if (isCancelled()) {
+          return;
+        }
+        try {
+          const decoded = decodeAppDaemonStatus(result);
+          lastDaemonValidRef.current = { transport, data: decoded };
+          commitReading({ state: "ready", data: decoded });
+          if (decoded.mode === "read_only_recovery" && !isInitialOrExplicit) {
+            setRecoveryPollAttempt((n) => n + 1);
+          }
+          scheduleNext(decoded.mode === "ready");
+        } catch (err) {
+          const prev =
+            lastDaemonValidRef.current?.transport === transport
+              ? lastDaemonValidRef.current.data
+              : undefined;
+          commitReading({
+            state: "error",
+            message: err instanceof Error ? err.message : "Projection IPC illisible",
+            ...(prev !== undefined ? { previousData: prev } : {}),
+          });
+          scheduleNext(false);
+        }
+      } catch (error: unknown) {
+        if (isCancelled()) {
+          return;
+        }
+        const details = extractErrorDetails(error);
+        const prev =
+          lastDaemonValidRef.current?.transport === transport
+            ? lastDaemonValidRef.current.data
+            : undefined;
+        commitReading({
+          state: "error",
+          ...(details.code ? { code: details.code } : {}),
+          ...(details.message ? { message: details.message } : {}),
+          ...(prev !== undefined ? { previousData: prev } : {}),
+        });
+        scheduleNext(false);
+      } finally {
+        daemonPollActiveRef.current = false;
+      }
+    };
+
+    pollNowRef.current = () => {
+      if (pollTimer !== null) {
+        window.clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      void runProbe(false);
+    };
+
+    void runProbe(true);
+
+    return () => {
+      cancelState.cancelled = true;
+      if (pollTimer !== null) {
+        window.clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      pollNowRef.current = () => {};
+    };
+  }, [blockAutoDaemonReads, connectedAttempt, effectiveDemoMode, transport]);
+
   // Préserve le dernier statut prêt/mode lors des sondages de fond (loading + previousData)
   // afin de ne pas faire clignoter l'en-tête ni démonter/rouvrir TimelinePanel toutes les 3 s.
   const effectiveDaemonStatusData =
@@ -910,6 +1163,9 @@ export function App({
     ? "disconnected"
     : baseConnectionState;
   const daemonReady = connectionState === "connected" && !blockAutoDaemonReads;
+  const isReadOnlyRecovery =
+    connectionState === "daemon non prêt" &&
+    effectiveDaemonStatusData?.mode === "read_only_recovery";
 
   const [demoReportAstOverride, setDemoReportAstOverride] = useState<MarkdownDocumentAst | null>(
     null,
@@ -946,10 +1202,14 @@ export function App({
   // Projections réelles du daemon en mode connecté (désactivées si demoMode=true, sonde/auth bloquée ou avant mode ready)
   const shouldFetchConnectedHome = !effectiveDemoMode && !blockAutoDaemonReads && daemonReady;
   const contextCatalogueEnabled = effectiveDemoMode || (!blockAutoDaemonReads && daemonReady);
+  const [sharedProjectsAttempt, setSharedProjectsAttempt] = useState(0);
+  const refreshSharedProjects = useCallback(() => {
+    setSharedProjectsAttempt((n) => n + 1);
+  }, []);
   const connectedProjectsDir = useProjectDirectory(
     transport,
     null,
-    connectedAttempt,
+    connectedAttempt + sharedProjectsAttempt,
     contextCatalogueEnabled,
   );
   const selectedProjectId = connectedProjectsDir.selectedProjectId;
@@ -971,13 +1231,36 @@ export function App({
     () => (choice && !listedWorkspace ? [...catalog.items, choice] : catalog.items),
     [catalog.items, choice, listedWorkspace],
   );
+  const clearTransientCreationIntents = useCallback((keepSpace?: Destination) => {
+    if (keepSpace !== "workflows") {
+      setWorkflowWizardRequest(0);
+      setWorkflowIntent(undefined);
+    }
+    if (keepSpace !== "agents") {
+      setAgentCreationRequest(undefined);
+    }
+    if (keepSpace !== "settings") {
+      setProviderWizardRequest(0);
+    }
+    if (keepSpace !== "workspaces") {
+      setWorkspaceCreateRequest(0);
+    }
+    if (keepSpace !== "overview") {
+      setOverviewFocusReq(null);
+    }
+    if (keepSpace !== "activity") {
+      setTerminalSelection(undefined);
+    }
+  }, []);
+
   const selectProject = connectedProjectsDir.setSelectedProjectId;
   const setGlobalProject = useCallback(
     (id: string | null) => {
+      clearTransientCreationIntents();
       setWorkspaceSelection(null);
       selectProject(id);
     },
-    [selectProject],
+    [clearTransientCreationIntents, selectProject],
   );
   const setGlobalWorkspace = useCallback(
     (next: WorkspaceChoice | null) => {
@@ -1115,59 +1398,50 @@ export function App({
     }
   }, [connectionState, effectiveDemoMode, refreshConnectedHome]);
 
-  useEffect(() => {
-    if (effectiveDemoMode || blockAutoDaemonReads || daemonStatus.state === "loading") {
-      return;
-    }
-    const isHealthy = connectionState === "connected";
-    if (isHealthy) {
-      reconnectBackoffIndexRef.current = 0;
-    }
-    const delayMs = isHealthy
-      ? DAEMON_HEALTH_POLL_MS
-      : (RECONNECT_BACKOFF_MS[
-          Math.min(reconnectBackoffIndexRef.current, RECONNECT_BACKOFF_MS.length - 1)
-        ] ?? 5000);
-    const timer = window.setTimeout(() => {
-      if (!isHealthy) {
-        reconnectBackoffIndexRef.current = Math.min(
-          reconnectBackoffIndexRef.current + 1,
-          RECONNECT_BACKOFF_MS.length - 1,
+  const sharedProjectDirectory = useMemo(
+    () => ({
+      transport,
+      enabled: contextCatalogueEnabled,
+      projectsRead: connectedProjectsDir.projectsRead,
+      projects: connectedProjectsDir.projects,
+      onRefresh: refreshSharedProjects,
+    }),
+    [
+      connectedProjectsDir.projects,
+      connectedProjectsDir.projectsRead,
+      contextCatalogueEnabled,
+      refreshSharedProjects,
+      transport,
+    ],
+  );
+
+  const selectSpace = useCallback(
+    (spaceId: Destination) => {
+      userNavigatedRef.current = true;
+      clearTransientCreationIntents(spaceId);
+      setUnknownRoutePath(null);
+      if (spaceId !== "workflows") {
+        setWorkflowRouteView(undefined);
+      }
+      setNavigationTarget(null);
+      setActiveSpace(spaceId);
+      setLiveStatus(`Espace actif : ${destinationLabel(spaceId)}`);
+      if (typeof window !== "undefined") {
+        const demoQuery = readDemoPreserveQuery();
+        pushUnleashRoute(
+          {
+            destination: spaceId,
+            ...(spaceId === "settings"
+              ? { subView: settingsSubViewToRouteSubView(settingsSubViewRef.current) }
+              : {}),
+            ...(demoQuery ? { query: demoQuery } : {}),
+          },
+          readWebBasePath(),
         );
       }
-      setHealthProbeAttempt((n) => n + 1);
-    }, delayMs);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [
-    blockAutoDaemonReads,
-    connectionState,
-    daemonStatus.state,
-    effectiveDemoMode,
-    healthProbeAttempt,
-    connectedAttempt,
-  ]);
-
-  const selectSpace = useCallback((spaceId: Destination) => {
-    userNavigatedRef.current = true;
-    setNavigationTarget(null);
-    setActiveSpace(spaceId);
-    setLiveStatus(`Espace actif : ${destinationLabel(spaceId)}`);
-    if (typeof window !== "undefined") {
-      const demoQuery = readDemoPreserveQuery();
-      pushUnleashRoute(
-        {
-          destination: spaceId,
-          ...(spaceId === "settings"
-            ? { subView: settingsSubViewToRouteSubView(settingsSubViewRef.current) }
-            : {}),
-          ...(demoQuery ? { query: demoQuery } : {}),
-        },
-        readWebBasePath(),
-      );
-    }
-  }, []);
+    },
+    [clearTransientCreationIntents],
+  );
   const openTarget = useCallback(
     (target: NavigationTarget) => {
       if (target.projectId && target.projectId !== selectedProjectId)
@@ -1232,22 +1506,23 @@ export function App({
 
   useEffect(() => {
     const onGlobalKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (isWebAuthBlocked) {
+      if (isWebAuthBlocked || event.defaultPrevented) {
         return;
       }
       const keyLower = event.key.toLowerCase();
-      if ((event.ctrlKey || event.metaKey) && (keyLower === "k" || keyLower === "p")) {
+      if (event.key === "Escape" && paletteOpen) {
+        event.preventDefault();
+        closePalette();
+        return;
+      }
+      // AUI-0845 : respecter les champs éditables et ne jamais détourner Ctrl/Cmd+P (impression).
+      if ((event.ctrlKey || event.metaKey) && keyLower === "k" && !isEditableTarget(event.target)) {
         event.preventDefault();
         if (paletteOpen) {
           closePalette();
         } else {
           openPalette();
         }
-        return;
-      }
-      if (event.key === "Escape" && paletteOpen) {
-        event.preventDefault();
-        closePalette();
         return;
       }
       if (shortcutMode !== "disabled" && !paletteOpen && !isEditableTarget(event.target)) {
@@ -1293,6 +1568,7 @@ export function App({
         webTransport.setCsrfToken(null);
         const safeEndSession =
           result.end_session_url !== null ? sanitizeHttpsUrl(result.end_session_url) : null;
+        setSessionExpired(false);
         setPostLogoutEndSessionUrl(safeEndSession);
         setPostLogoutPropagation(result.revocation_propagation);
         isWebAuthBlockedRef.current = isAutoWebMode;
@@ -1353,13 +1629,15 @@ export function App({
     }
     navigateSettingsSubView("profiles");
     selectSpace("settings");
-    setProviderWizardRequest((n) => n + 1);
+    nextProviderWizardIdRef.current += 1;
+    setProviderWizardRequest(nextProviderWizardIdRef.current);
   }, [navigateSettingsSubView, openProviderSettings, selectSpace]);
 
   const openWorkflowWizard = useCallback(() => {
     if (webAuthStatusRef.current?.read_only === true) return;
     selectSpace("workflows");
-    setWorkflowWizardRequest((n) => n + 1);
+    nextWorkflowWizardIdRef.current += 1;
+    setWorkflowWizardRequest(nextWorkflowWizardIdRef.current);
   }, [selectSpace]);
 
   const openQuickModelSwitch = useCallback(() => {
@@ -1416,13 +1694,18 @@ export function App({
   useEffect(() => {
     const handlePopState = (): void => {
       userNavigatedRef.current = true;
+      clearTransientCreationIntents();
       const parsed = parseUnleashRoute(window.location, {
         basePath: readWebBasePath(),
         defaultToChat: isEnterpriseModeRef.current,
       });
+      setUnknownRoutePath(parsed.notFound ? parsed.unknownPath : null);
+      setWorkflowRouteView(
+        parsed.destination === "workflows" ? routeSubViewToWorkflowView(parsed.subView) : undefined,
+      );
       setNavigationTarget(null);
       setActiveSpace(parsed.destination);
-      if (parsed.destination === "settings" && parsed.subView) {
+      if (parsed.destination === "settings") {
         const mapped = routeSubViewToSettingsSubView(parsed.subView);
         settingsSubViewRef.current = mapped;
         setSettingsSubView(mapped);
@@ -1434,7 +1717,7 @@ export function App({
     return () => {
       window.removeEventListener("popstate", handlePopState);
     };
-  }, []);
+  }, [clearTransientCreationIntents]);
 
   const handleToggleTheme = useCallback(() => {
     const next: ThemeMode = theme === "light" ? "dark" : "light";
@@ -1442,23 +1725,13 @@ export function App({
     writeThemePreference(next);
   }, [theme]);
 
-  // AUD-P5-UNLEASH-012 : sonde réelle ReadGuardHealth pour PersistentWorkspaceBanner
-  // (jamais de badge vert GuardPort v1.1 actif fondé uniquement sur unleashd).
+  // AUD-P5-UNLEASH-012 + AUI-0847 : sonde réelle ReadGuardHealth avec décodeur stable
+  // au niveau module (jamais de boucle de requêtes en espace persistant).
   const persistentGuardRead = useIpcRead(
     transport,
     "ReadGuardHealth",
     persistentWorkspace && daemonReady ? DAEMON_STATUS_REQUEST : null,
-    (value): "healthy" | "degraded" | "unavailable" | "unknown" => {
-      const rec =
-        typeof value === "object" && value !== null && !Array.isArray(value)
-          ? (value as Record<string, unknown>)
-          : null;
-      const hs = typeof rec?.health_status === "string" ? rec.health_status : "unknown";
-      if (hs === "healthy" || hs === "degraded" || hs === "unavailable") {
-        return hs;
-      }
-      return "unknown";
-    },
+    decodePersistentGuardHealth,
     connectedAttempt,
   );
   const persistentGuardHealth: "healthy" | "degraded" | "unavailable" | "unknown" =
@@ -1468,12 +1741,34 @@ export function App({
         ? "unavailable"
         : "unknown";
 
+  const [selectedDataWorkspace, setSelectedDataWorkspace] = useState<string | null>(null);
+  const activeDataWorkspace =
+    selectedDataWorkspace &&
+    webAuthStatus?.data_workspace_scope?.authorized_workspaces.includes(selectedDataWorkspace)
+      ? selectedDataWorkspace
+      : (webAuthStatus?.data_workspace_scope?.slug ?? null);
+
+  useEffect(() => {
+    webTransport?.setActiveWorkspace?.(activeDataWorkspace);
+  }, [activeDataWorkspace, webTransport]);
+
+  // AUI-0963 : synchronise le slug actif dans RuntimeContext lors d'un basculement d'espace A -> B.
+  const effectiveDataWorkspaceScope = useMemo(() => {
+    if (!dataWorkspaceScope) {
+      return null;
+    }
+    if (!activeDataWorkspace || dataWorkspaceScope.slug === activeDataWorkspace) {
+      return dataWorkspaceScope;
+    }
+    return { ...dataWorkspaceScope, slug: activeDataWorkspace };
+  }, [activeDataWorkspace, dataWorkspaceScope]);
+
   const runtimeContextValue = useMemo<RuntimeContextValue>(
     () => ({
       runtimeMode: effectiveDemoMode ? "demo" : isAutoWebMode ? "web" : "tauri",
       remoteSession: webAuthStatus,
       persistentWorkspace,
-      dataWorkspaceScope,
+      dataWorkspaceScope: effectiveDataWorkspaceScope,
       scribePublicUrl,
       allowLocalApiKeys,
       hasNativeSecretChannel: Boolean(transport.completeNativeSecretImport),
@@ -1494,7 +1789,7 @@ export function App({
     [
       allowLocalApiKeys,
       connectionState,
-      dataWorkspaceScope,
+      effectiveDataWorkspaceScope,
       effectiveDemoMode,
       isAutoWebMode,
       openDiffWorkspace,
@@ -1513,26 +1808,155 @@ export function App({
     ],
   );
 
-  const [selectedDataWorkspace, setSelectedDataWorkspace] = useState<string | null>(null);
-  const activeDataWorkspace =
-    selectedDataWorkspace &&
-    webAuthStatus?.data_workspace_scope?.authorized_workspaces.includes(selectedDataWorkspace)
-      ? selectedDataWorkspace
-      : (webAuthStatus?.data_workspace_scope?.slug ?? null);
+  const recoveryRuntimeContextValue = useMemo<RuntimeContextValue>(() => {
+    if (!isReadOnlyRecovery) {
+      return runtimeContextValue;
+    }
+    const baseSession: WebAuthStatus = runtimeContextValue.remoteSession ?? {
+      auth_mode: "none",
+      authenticated: true,
+      actor_label: null,
+      csrf_token: null,
+      unauthenticated_remote_warning: false,
+      remote_mode: false,
+      secure_context_required_for_clipboard: false,
+      capabilities: { secret_write_only: false, remote_oauth: true },
+    };
+    return {
+      ...runtimeContextValue,
+      remoteSession: { ...baseSession, read_only: true },
+    };
+  }, [isReadOnlyRecovery, runtimeContextValue]);
 
-  useEffect(() => {
-    webTransport?.setActiveWorkspace?.(activeDataWorkspace);
-  }, [activeDataWorkspace, webTransport]);
+  const handleTopBarSelect = useCallback(
+    (id: string, selectedChoice: WorkspaceChoice | null) => {
+      clearTransientCreationIntents();
+      selectProject(id);
+      setWorkspaceSelection(selectedChoice ? { choice: selectedChoice, source: transport } : null);
+    },
+    [clearTransientCreationIntents, selectProject, transport],
+  );
+
+  const handleTopBarCreate = useCallback(() => {
+    selectSpace("overview");
+    setOverviewFocusReq({ target: "create_project", nonce: Date.now() });
+  }, [selectSpace]);
+
+  const handleTopBarCreateWorkspace = useCallback(() => {
+    selectSpace("workspaces");
+    nextWorkspaceCreateIdRef.current += 1;
+    setWorkspaceCreateRequest(nextWorkspaceCreateIdRef.current);
+  }, [selectSpace]);
+
+  const handleTopBarMenu = useCallback(() => {
+    if (isNarrowNav) setMobileExpanded((value) => !value);
+    else setDesktopExpanded((value) => !value);
+  }, [isNarrowNav]);
+
+  const handleCloseMobileNav = useCallback(() => {
+    setMobileExpanded(false);
+  }, []);
+
+  const handleSelectDataWorkspace = useCallback(
+    (slug: string) => {
+      setSelectedDataWorkspace(slug);
+      webTransport?.setActiveWorkspace?.(slug);
+      setConnectedAttempt((n) => n + 1);
+      setLiveStatus(`Espace actif basculé sur ${slug}`);
+    },
+    [webTransport],
+  );
+
+  const handleOpenRecoveryBackups = useCallback(() => {
+    if (isReadOnlyRecovery && typeof window !== "undefined") {
+      const nextQuery = readDemoPreserveQuery() ?? new URLSearchParams();
+      nextQuery.set("activityTab", "backups");
+      userNavigatedRef.current = true;
+      clearTransientCreationIntents("activity");
+      setUnknownRoutePath(null);
+      setNavigationTarget(null);
+      pushUnleashRoute({ destination: "activity", query: nextQuery }, readWebBasePath());
+      setRecoveryBackupsNonce((n) => n + 1);
+      setActiveSpace("activity");
+      setLiveStatus(`Espace actif : ${destinationLabel("activity")}`);
+      return;
+    }
+    selectSpace("activity");
+  }, [clearTransientCreationIntents, isReadOnlyRecovery, selectSpace]);
+
+  // AUI-0848 : ne pas monter la navigation ni les espaces pendant la vérification initiale
+  // de session ou lorsque la vérification d'authentification Web est injoignable.
+  if (isAutoWebMode && webTransport !== null && (isWebAuthPending || isWebAuthUnreachable)) {
+    return (
+      <div
+        className="ovpt-auth-gate"
+        data-theme={theme}
+        data-testid={isWebAuthPending ? "web-auth-pending-gate" : "web-auth-unreachable-gate"}
+        data-ovpt-auth-gate={isWebAuthPending ? "loading" : "error"}
+      >
+        <div className="ovpt-auth-gate__container">
+          <div className="remote-auth-topbar">
+            <div className="ovpt-auth-gate__brand">
+              <BrandLogo theme={theme} size="md" />
+            </div>
+          </div>
+          <main className="ovpt-auth-gate__card" aria-labelledby="web-auth-probe-heading">
+            <div className="ovpt-auth-gate__body">
+              <div className="remote-auth-header">
+                <h1 id="web-auth-probe-heading" className="ovpt-auth-gate__title">
+                  {isWebAuthPending
+                    ? "Vérification de votre session"
+                    : "Service d’authentification injoignable"}
+                </h1>
+                <p className="ovpt-auth-gate__message">
+                  {isWebAuthPending
+                    ? "Connexion au serveur Web Unleash et contrôle de votre session en cours…"
+                    : "Impossible de vérifier votre session pour le moment. Les espaces et actions restent masqués jusqu’à rétablissement du service."}
+                </p>
+              </div>
+              {isWebAuthPending ? (
+                <div className="ovpt-auth-gate__loading" role="status" aria-live="polite">
+                  <span className="ovpt-auth-gate__spinner" aria-hidden="true" />
+                  <span>Vérification de la session en cours…</span>
+                </div>
+              ) : (
+                <>
+                  <div className="ovpt-auth-gate__alert ovpt-auth-gate__alert--danger" role="alert">
+                    <Icon name="alert" />
+                    <span>
+                      Le point de contrôle de session n’a pas répondu. Vérifiez la disponibilité du
+                      service puis relancez la connexion.
+                    </span>
+                  </div>
+                  <div className="ovpt-auth-gate__actions">
+                    <button
+                      type="button"
+                      className="ovpt-auth-gate__cta"
+                      onClick={refreshConnectedHome}
+                    >
+                      Réessayer la connexion
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </main>
+        </div>
+      </div>
+    );
+  }
 
   if (isWebAuthBlocked && webTransport !== null) {
     return (
       <RemoteAuthGate
         authStatus={webAuthStatus}
         theme={theme}
+        sessionExpired={sessionExpired}
         onToggleTheme={handleToggleTheme}
         onSubmitLogin={(payload) => webTransport.login(payload)}
         onAuthenticated={(nextStatus) => {
           clearSilentSsoFlag();
+          setSessionExpired(false);
           webTransport.setCsrfToken(nextStatus.csrf_token);
           unreachableAutoRecoveryDoneRef.current = false;
           isWebAuthBlockedRef.current = false;
@@ -1559,12 +1983,10 @@ export function App({
           setTransportDisconnectDetected(false);
           setTransportDisconnectMessage(null);
           setConnectedAttempt((n) => n + 1);
-          setHealthProbeAttempt((n) => n + 1);
+          pollNowRef.current();
           setLiveStatus("Session distante authentifiée");
         }}
-        onRetryStatus={() => {
-          setAuthProbeNonce((n) => n + 1);
-        }}
+        onRetryStatus={handleRetryAuthStatus}
         postLogoutEndSessionUrl={postLogoutEndSessionUrl}
         postLogoutPropagation={postLogoutPropagation}
       />
@@ -1575,551 +1997,585 @@ export function App({
 
   return (
     <RuntimeContext.Provider value={runtimeContextValue}>
-      <ProjectContext.Provider value={globalContext}>
-        <NavigationTargetContext.Provider value={navigationTarget}>
-          <div
-            className="app-shell"
-            data-theme={theme}
-            data-compact-nav={isNarrowNav}
-            data-readonly-session={isReadOnlySession ? "true" : undefined}
-          >
-            <TopBar
-              projects={connectedProjectsDir.projects}
-              workspaces={workspaceChoices}
-              projectId={selectedProjectId}
-              workspace={workspace}
-              onSelect={(id, choice) => {
-                selectProject(id);
-                setWorkspaceSelection(choice ? { choice, source: transport } : null);
-              }}
-              onCreate={() => {
-                selectSpace("overview");
-                setOverviewFocusReq({ target: "create_project", nonce: Date.now() });
-              }}
-              onCreateWorkspace={() => {
-                selectSpace("workspaces");
-                setWorkspaceCreateRequest((value) => value + 1);
-              }}
-              gitState={gitObservation?.dirty ?? "unknown"}
-              gitBranch={gitObservation?.branch ?? null}
-              onMenu={() => {
-                if (isNarrowNav) setMobileExpanded((value) => !value);
-                else setDesktopExpanded((value) => !value);
-              }}
-              navExpanded={isNarrowNav ? mobileExpanded : desktopExpanded}
-              onPalette={openPalette}
-              theme={theme}
-              onTheme={handleToggleTheme}
-              status={formatHeaderConnectionLabel(connectionState)}
-              statusClass={connectionBadgeClass(connectionState)}
-              projectsError={projectsError}
-              workspacesError={catalog.error || Boolean(choice && !listedWorkspace)}
-              liveStatus={liveStatus}
-              remoteSession={webAuthStatus}
-              activeDataWorkspace={activeDataWorkspace}
-              onSelectDataWorkspace={(slug) => {
-                setSelectedDataWorkspace(slug);
-                webTransport?.setActiveWorkspace?.(slug);
-                setConnectedAttempt((n) => n + 1);
-                setLiveStatus(`Espace actif basculé sur ${slug}`);
-              }}
-              healthPill={
-                isEnterpriseMode ? null : (
-                  <GlobalHealthPill
-                    transport={transport}
-                    connectionState={connectionState}
-                    enabled={!effectiveDemoMode && !blockAutoDaemonReads && daemonReady}
-                    refreshSignal={connectedAttempt}
-                    {...(persistentWorkspace ? { sharedGuardHealth: persistentGuardHealth } : {})}
-                  />
-                )
-              }
-              {...(webTransport ? { onLogout: handleWebLogout, loggingOut } : {})}
-              diagnostics={
-                <>
-                  {effectiveDemoMode ? (
-                    <>
-                      <span data-testid="daemon-mode-badge">
-                        Mode : {formatEnumLabel(M0_MISSION_SUMMARY.mode)}
-                      </span>
-                      <Button
-                        className="control-button"
-                        onPress={() => {
-                          void handleRefreshAstFromHost();
-                        }}
-                      >
-                        Actualiser le rendu
-                      </Button>
-                    </>
-                  ) : (
-                    effectiveDaemonStatusData && (
-                      <span data-testid="daemon-mode-badge">
-                        {isAutoWebMode ? "Service Unleash" : "Service local"} :{" "}
-                        {formatEnumLabel(effectiveDaemonStatusData.mode)}
-                      </span>
-                    )
-                  )}
-                </>
-              }
-            />
-            {persistentWorkspace ? (
-              <PersistentWorkspaceBanner
-                workspace={persistentWorkspace}
-                dataWorkspaceScope={dataWorkspaceScope}
-                connected={connectionState === "connected"}
-                guardHealthStatus={persistentGuardHealth}
-              />
-            ) : null}
-            {logoutError ? (
-              <div
-                className="remote-unauthenticated-banner"
-                role="alert"
-                data-testid="web-logout-error-banner"
-              >
-                <Icon name="alert" />
-                <span>{logoutError}</span>
-                <Button
-                  className="control-button"
-                  onPress={() => {
-                    setLogoutError(null);
-                  }}
-                >
-                  Fermer
-                </Button>
-              </div>
-            ) : null}
-            {effectiveDemoMode && (
-              <div className="demo-mode-banner" role="note" data-testid="demo-mode-banner">
-                Mode démo — données synthétiques
-              </div>
-            )}
-            {webAuthStatus?.unauthenticated_remote_warning && (
-              <div
-                className="remote-unauthenticated-banner"
-                role="alert"
-                data-testid="remote-unauthenticated-banner"
-              >
-                <Icon name="alert" />
-                <span>
-                  Accès Web distant sans authentification applicative (mode <code>none</code>) —
-                  assurez-vous que cette instance est strictement isolée derrière un tunnel privé ou
-                  un proxy authentifiant.
-                </span>
-              </div>
-            )}
-
-            {isReadOnlySession && (
-              <div className="demo-mode-banner" role="status" data-testid="remote-readonly-banner">
-                Session en lecture seule — les actions de modification sont désactivées.
-              </div>
-            )}
-
-            {paletteOpen && (
-              <CommandPalette
-                theme={theme}
-                readOnly={isReadOnlySession}
-                allowAddProvider={allowLocalApiKeys && !isEnterpriseMode}
-                selectSpace={selectSpace}
-                closePalette={closePalette}
-                onCreate={() => {
-                  if (isReadOnlySession) return;
-                  setOverviewFocusReq({ target: "create_project", nonce: Date.now() });
-                }}
-                {...(isReadOnlySession
-                  ? {}
-                  : {
-                      onSwitchModel: openQuickModelSwitch,
-                      ...(allowLocalApiKeys && !isEnterpriseMode
-                        ? { onAddProvider: openProviderWizard }
-                        : { onOpenEnterpriseModels: openProviderSettings }),
-                      onCreateWorkflow: openWorkflowWizard,
-                    })}
-                onOpenSecurityGuard={openSecurityGuard}
-                onOpenDiffTerminal={openDiffWorkspace}
-              />
-            )}
-
+      <ProjectDirectoryProvider value={sharedProjectDirectory}>
+        <ProjectContext.Provider value={globalContext}>
+          <NavigationTargetContext.Provider value={navigationTarget}>
             <div
-              className="workspace-grid redesigned-grid"
-              data-space={activeSpace}
-              data-collapsed={!desktopExpanded}
+              className="app-shell"
+              data-theme={theme}
+              data-compact-nav={isNarrowNav}
+              data-readonly-session={isReadOnlySession ? "true" : undefined}
             >
-              <ShellNavigation
-                active={activeSpace}
-                narrow={isNarrowNav}
-                expanded={isNarrowNav ? mobileExpanded : desktopExpanded}
-                enterpriseMode={isEnterpriseMode}
-                onSelect={selectSpace}
-                onClose={() => {
-                  setMobileExpanded(false);
-                }}
-              />
-              <main className="main-column" aria-label={`Espace ${destinationLabel(activeSpace)}`}>
-                {!effectiveDemoMode && (
-                  <HomeConnectionNotice
-                    status={connectionState}
-                    mode={effectiveDaemonStatusData?.mode ?? null}
-                    disconnectReason={
-                      transportDisconnectMessage ??
-                      (daemonStatus.state === "error" ? (daemonStatus.message ?? null) : null)
-                    }
-                    transport={transport}
-                    refreshSignal={connectedAttempt + healthProbeAttempt}
-                    onRefresh={refreshConnectedHome}
-                    onOpenActivity={() => {
-                      selectSpace("activity");
-                    }}
-                  />
-                )}
-                {destinations.map((id) => {
-                  const isActive = id === activeSpace;
-                  return (
-                    <div
-                      key={
-                        id === "overview" ||
-                        id === "chat" ||
-                        id === "workflows" ||
-                        id === "settings"
-                          ? id
-                          : id + "/" + (selectedProjectId ?? "") + "/" + (choice?.id ?? "")
-                      }
-                      id={`space-panel-${id}`}
-                      role="tabpanel"
-                      aria-labelledby={
-                        isNarrowNav
-                          ? undefined
-                          : `space-tab-${id === "automations" ? "workflows" : id}`
-                      }
-                      aria-label={isNarrowNav ? destinationLabel(id) : undefined}
-                      hidden={!isActive}
-                      className="space-tabpanel"
-                    >
-                      <SpaceErrorBoundary
-                        spaceLabel={destinationLabel(id)}
-                        resetKey={`${id}:${selectedProjectId ?? ""}`}
-                        onReturnHome={() => {
-                          selectSpace("overview");
-                        }}
-                      >
-                        <Suspense
-                          fallback={
-                            <Skeleton
-                              variant="space"
-                              label="Ouverture de l’espace…"
-                              className="space-loading"
-                            />
-                          }
+              <TopBar
+                projects={connectedProjectsDir.projects}
+                workspaces={workspaceChoices}
+                projectId={selectedProjectId}
+                workspace={workspace}
+                onSelect={handleTopBarSelect}
+                onCreate={handleTopBarCreate}
+                onCreateWorkspace={handleTopBarCreateWorkspace}
+                gitState={gitObservation?.dirty ?? "unknown"}
+                gitBranch={gitObservation?.branch ?? null}
+                onMenu={handleTopBarMenu}
+                navExpanded={isNarrowNav ? mobileExpanded : desktopExpanded}
+                onPalette={openPalette}
+                theme={theme}
+                onTheme={handleToggleTheme}
+                status={formatHeaderConnectionLabel(connectionState)}
+                statusClass={connectionBadgeClass(connectionState)}
+                projectsError={projectsError}
+                workspacesError={catalog.error || Boolean(choice && !listedWorkspace)}
+                liveStatus={liveStatus}
+                remoteSession={webAuthStatus}
+                activeDataWorkspace={activeDataWorkspace}
+                onSelectDataWorkspace={handleSelectDataWorkspace}
+                healthPill={
+                  isEnterpriseMode ? null : (
+                    <GlobalHealthPill
+                      transport={transport}
+                      connectionState={connectionState}
+                      enabled={!effectiveDemoMode && !blockAutoDaemonReads && daemonReady}
+                      refreshSignal={connectedAttempt}
+                      {...(persistentWorkspace ? { sharedGuardHealth: persistentGuardHealth } : {})}
+                    />
+                  )
+                }
+                {...(webTransport ? { onLogout: handleWebLogout, loggingOut } : {})}
+                diagnostics={
+                  <>
+                    {effectiveDemoMode ? (
+                      <>
+                        <span data-testid="daemon-mode-badge">
+                          Mode : {formatEnumLabel(M0_MISSION_SUMMARY.mode)}
+                        </span>
+                        <Button
+                          className="control-button"
+                          onPress={() => {
+                            void handleRefreshAstFromHost();
+                          }}
                         >
-                          {id === "chat" ? (
-                            <ChatSpace
-                              active={isActive}
-                              {...(composeRequest > 0 ? { composeRequest } : {})}
-                              {...(chatModelSwitchRequest > 0
-                                ? { modelSwitchRequest: chatModelSwitchRequest }
-                                : {})}
-                              onOpenJourney={(destination, source) => {
-                                selectSpace(destination);
-                                if (destination === "workflows" && source) {
-                                  setWorkflowIntent((current) => ({
-                                    intent: source.intent,
-                                    sourceRef: `message:${source.sourceMessageId}`,
-                                    nonce: (current?.nonce ?? 0) + 1,
-                                  }));
-                                }
-                              }}
-                              transport={transport}
-                              projectId={selectedProjectId}
-                              operatorUid={effectiveDaemonStatusData?.operatorUid ?? null}
-                              daemonReady={daemonReady}
-                              demoMode={effectiveDemoMode}
-                              onConfigureModel={() => {
-                                navigateSettingsSubView("profiles");
-                                selectSpace("settings");
-                              }}
-                            />
-                          ) : !isActive ? null : id === "connectors" ? (
-                            <ConnectorsSpace
-                              transport={transport}
-                              projectId={selectedProjectId}
-                              projectName={connectedProjectsDir.selectedProject?.name ?? null}
-                            />
-                          ) : id === "overview" ? (
-                            <>
-                              <OverviewSpace
-                                transport={transport}
-                                daemonStatus={daemonStatus}
-                                onNavigateSpace={(id) => {
-                                  if (id === "chat") setComposeRequest((n) => n + 1);
-                                  selectSpace(id);
+                          Actualiser le rendu
+                        </Button>
+                      </>
+                    ) : (
+                      effectiveDaemonStatusData && (
+                        <span data-testid="daemon-mode-badge">
+                          {isAutoWebMode ? "Service Unleash" : "Service local"} :{" "}
+                          {formatEnumLabel(effectiveDaemonStatusData.mode)}
+                        </span>
+                      )
+                    )}
+                  </>
+                }
+              />
+              {persistentWorkspace ? (
+                <PersistentWorkspaceBanner
+                  workspace={persistentWorkspace}
+                  dataWorkspaceScope={dataWorkspaceScope}
+                  connected={connectionState === "connected"}
+                  guardHealthStatus={persistentGuardHealth}
+                />
+              ) : null}
+              {logoutError ? (
+                <div
+                  className="remote-unauthenticated-banner"
+                  role="alert"
+                  data-testid="web-logout-error-banner"
+                >
+                  <Icon name="alert" />
+                  <span>{logoutError}</span>
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setLogoutError(null);
+                    }}
+                  >
+                    Fermer
+                  </Button>
+                </div>
+              ) : null}
+              {effectiveDemoMode && (
+                <div className="demo-mode-banner" role="note" data-testid="demo-mode-banner">
+                  Mode démo — données synthétiques
+                </div>
+              )}
+              {webAuthStatus?.unauthenticated_remote_warning && (
+                <div
+                  className="remote-unauthenticated-banner"
+                  role="alert"
+                  data-testid="remote-unauthenticated-banner"
+                >
+                  <Icon name="alert" />
+                  <span>
+                    Accès Web distant sans authentification applicative (mode <code>none</code>) —
+                    assurez-vous que cette instance est strictement isolée derrière un tunnel privé
+                    ou un proxy authentifiant.
+                  </span>
+                </div>
+              )}
+
+              {isReadOnlySession && (
+                <div
+                  className="demo-mode-banner"
+                  role="status"
+                  data-testid="remote-readonly-banner"
+                >
+                  Session en lecture seule — les actions de modification sont désactivées.
+                </div>
+              )}
+
+              {paletteOpen && (
+                <CommandPalette
+                  theme={theme}
+                  readOnly={isReadOnlySession}
+                  allowAddProvider={allowLocalApiKeys && !isEnterpriseMode}
+                  selectSpace={selectSpace}
+                  closePalette={closePalette}
+                  onCreate={() => {
+                    if (isReadOnlySession) return;
+                    setOverviewFocusReq({ target: "create_project", nonce: Date.now() });
+                  }}
+                  {...(isReadOnlySession
+                    ? {}
+                    : {
+                        onSwitchModel: openQuickModelSwitch,
+                        ...(allowLocalApiKeys && !isEnterpriseMode
+                          ? { onAddProvider: openProviderWizard }
+                          : { onOpenEnterpriseModels: openProviderSettings }),
+                        onCreateWorkflow: openWorkflowWizard,
+                      })}
+                  onOpenSecurityGuard={openSecurityGuard}
+                  onOpenDiff={openDiffWorkspace}
+                  onOpenTerminals={openTerminalActivity}
+                />
+              )}
+
+              <div
+                className="workspace-grid redesigned-grid"
+                data-space={activeSpace}
+                data-collapsed={!desktopExpanded}
+              >
+                <ShellNavigation
+                  active={activeSpace}
+                  narrow={isNarrowNav}
+                  expanded={isNarrowNav ? mobileExpanded : desktopExpanded}
+                  enterpriseMode={isEnterpriseMode}
+                  onSelect={selectSpace}
+                  onClose={handleCloseMobileNav}
+                />
+                <main
+                  className="main-column"
+                  aria-label={`Espace ${destinationLabel(activeSpace)}`}
+                >
+                  {unknownRoutePath !== null ? (
+                    <div
+                      className="space-warning-box"
+                      role="status"
+                      data-testid="unknown-route-banner"
+                    >
+                      <span>
+                        Adresse introuvable (<code className="mono">{unknownRoutePath}</code>). Vous
+                        avez été redirigé vers {destinationLabel(activeSpace)}.
+                      </span>
+                      <div className="space-actions">
+                        <Button
+                          className="control-button"
+                          onPress={() => {
+                            selectSpace(isEnterpriseMode ? "chat" : "overview");
+                          }}
+                        >
+                          {isEnterpriseMode ? "Ouvrir le chat" : "Retour à la vue d’ensemble"}
+                        </Button>
+                        <Button
+                          className="control-button"
+                          onPress={() => {
+                            setUnknownRoutePath(null);
+                          }}
+                        >
+                          Fermer
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                  {!effectiveDemoMode && (
+                    <HomeConnectionNotice
+                      status={connectionState}
+                      mode={effectiveDaemonStatusData?.mode ?? null}
+                      disconnectReason={
+                        transportDisconnectMessage ??
+                        (daemonStatus.state === "error" ? (daemonStatus.message ?? null) : null)
+                      }
+                      transport={transport}
+                      refreshSignal={connectedAttempt + recoveryPollAttempt}
+                      onRefresh={refreshConnectedHome}
+                      onOpenActivity={handleOpenRecoveryBackups}
+                    />
+                  )}
+                  {destinations.map((id) => {
+                    const isActive = id === activeSpace;
+                    return (
+                      <div
+                        key={
+                          id === "overview" ||
+                          id === "chat" ||
+                          id === "workflows" ||
+                          id === "settings"
+                            ? id
+                            : id === "activity"
+                              ? `${id}/${selectedProjectId ?? ""}/${choice?.id ?? ""}/${String(recoveryBackupsNonce)}`
+                              : id + "/" + (selectedProjectId ?? "") + "/" + (choice?.id ?? "")
+                        }
+                        id={`space-panel-${id}`}
+                        role="tabpanel"
+                        aria-labelledby={
+                          isNarrowNav
+                            ? undefined
+                            : `space-tab-${id === "automations" ? "workflows" : id}`
+                        }
+                        aria-label={isNarrowNav ? destinationLabel(id) : undefined}
+                        hidden={!isActive}
+                        className="space-tabpanel"
+                      >
+                        <SpaceErrorBoundary
+                          spaceLabel={destinationLabel(id)}
+                          resetKey={`${id}:${selectedProjectId ?? ""}`}
+                          onReturnHome={() => {
+                            selectSpace("overview");
+                          }}
+                        >
+                          <Suspense
+                            fallback={
+                              <Skeleton
+                                variant="space"
+                                label="Ouverture de l’espace…"
+                                className="space-loading"
+                              />
+                            }
+                          >
+                            {id === "chat" ? (
+                              <ChatSpace
+                                active={isActive}
+                                {...(composeRequest > 0 ? { composeRequest } : {})}
+                                {...(chatModelSwitchRequest > 0
+                                  ? { modelSwitchRequest: chatModelSwitchRequest }
+                                  : {})}
+                                onOpenJourney={(destination, source) => {
+                                  selectSpace(destination);
+                                  if (destination === "workflows" && source) {
+                                    nextWorkflowIntentNonceRef.current += 1;
+                                    setWorkflowIntent({
+                                      intent: source.intent,
+                                      sourceRef: `message:${source.sourceMessageId}`,
+                                      nonce: nextWorkflowIntentNonceRef.current,
+                                    });
+                                  }
                                 }}
+                                transport={transport}
+                                projectId={selectedProjectId}
+                                operatorUid={effectiveDaemonStatusData?.operatorUid ?? null}
+                                daemonReady={daemonReady}
+                                demoMode={effectiveDemoMode}
                                 onConfigureModel={() => {
                                   navigateSettingsSubView("profiles");
                                   selectSpace("settings");
                                 }}
-                                onOpenApprovals={() => {
-                                  navigateSettingsSubView("guard_isolation");
-                                  selectSpace("settings");
-                                }}
-                                focusRequest={overviewFocusReq}
-                                refreshSignal={connectedAttempt}
-                                onRefresh={refreshConnectedHome}
-                                autoLoad={
-                                  !effectiveDemoMode && !blockAutoDaemonReads && daemonReady
-                                }
-                                onMutation={refreshConnectedHome}
-                                onOpenTarget={openTarget}
-                                onCreateAgent={(level) => {
-                                  selectSpace("agents");
-                                  setAgentCreationRequest((current) => ({
-                                    level: level ?? "N+2",
-                                    sequence: (current?.sequence ?? 0) + 1,
-                                  }));
-                                }}
-                                {...(effectiveDemoMode ? { demoAgents: effectiveAgents } : {})}
                               />
-                              <HomeDiagnostics
-                                status={connectionState}
+                            ) : !isActive ? null : id === "connectors" ? (
+                              <ConnectorsSpace
                                 transport={transport}
-                                refreshSignal={connectedAttempt}
-                                onRefresh={refreshConnectedHome}
                                 projectId={selectedProjectId}
-                                project={connectedProjectsDir.selectedProject}
-                                projects={connectedProjectsDir.projectsRead}
-                                workspace={workspace}
-                                overview={connectedOverviewRead}
-                                initialReportAst={initialReportAst ?? null}
-                                demo={
-                                  effectiveDemoMode
-                                    ? { diff: demoDiff, reportAst: demoReportAst }
-                                    : null
-                                }
-                                agentTree={{
-                                  agents: effectiveAgents,
-                                  pool: effectivePool,
-                                  loading:
-                                    shouldFetchConnectedHome &&
-                                    connectedAgentsRead.state === "loading",
-                                  errorMessage:
-                                    shouldFetchConnectedHome &&
-                                    connectedAgentsRead.state === "error"
-                                      ? `Agents indisponibles${connectedAgentsRead.code ? ` (${connectedAgentsRead.code})` : ""}`
-                                      : null,
-                                  selectedAgentId: effectiveSelectedAgent?.id ?? null,
-                                  onSelectAgent: (agent) => {
-                                    setUserSelectedAgent(agent);
-                                    setLiveStatus(`Agent sélectionné : ${agent.name}`);
-                                  },
-                                }}
-                                timeline={{
-                                  totalEvents: eventTotalCount,
-                                  selectedEventId: selectedEvent?.envelope.event_id ?? null,
-                                  onSelectEvent: (item) => {
-                                    setSelectedEvent(item);
-                                    setLiveStatus(
-                                      `Événement sélectionné : #${String(item.envelope.sequence)}`,
-                                    );
-                                  },
-                                }}
+                                projectName={connectedProjectsDir.selectedProject?.name ?? null}
                               />
-                            </>
-                          ) : id === "agents" ? (
-                            <AgentsSpace
-                              onOpenRun={(runId) => {
-                                openTarget({
-                                  kind: "run",
-                                  id: runId,
-                                  projectId: selectedProjectId,
-                                  nonce: Date.now(),
-                                });
-                              }}
-                              onOpenTerminal={(terminalId) => {
-                                setTerminalSelection({
-                                  id: terminalId,
-                                  projectId: selectedProjectId,
-                                  nonce: Date.now(),
-                                });
-                                selectSpace("activity");
-                              }}
-                              {...(agentCreationRequest
-                                ? { creationRequest: agentCreationRequest }
-                                : {})}
-                              onNavigateSpace={selectSpace}
-                              transport={transport}
-                              {...(effectiveDemoMode ? { agents: effectiveAgents } : {})}
-                              pool={effectivePool}
-                              demoMode={effectiveDemoMode}
-                              daemonReady={effectiveDemoMode || daemonReady}
-                              selectedAgentId={effectiveSelectedAgent?.id ?? null}
-                              onSelectAgent={(agent) => {
-                                setUserSelectedAgent(agent);
-                                setLiveStatus(`Agent sélectionné : ${agent.name}`);
-                              }}
-                            />
-                          ) : id === "conversations" ? (
-                            <MissionsSpace
-                              transport={transport}
-                              onNavigateSpace={selectSpace}
-                              daemonReady={effectiveDemoMode || daemonReady}
-                              {...(effectiveDemoMode ? { demoAgents: effectiveAgents } : {})}
-                            />
-                          ) : id === "workspaces" ? (
-                            <WorkspacesSpace
-                              transport={transport}
-                              createRequest={workspaceCreateRequest}
-                              {...(effectiveDemoMode
-                                ? { diff: demoDiff, reportAst: demoReportAst }
-                                : initialReportAst
-                                  ? { reportAst: initialReportAst }
-                                  : {})}
-                              demoMode={effectiveDemoMode}
-                              daemonReady={effectiveDemoMode || daemonReady}
-                            />
-                          ) : id === "workflows" || id === "automations" ? (
-                            <WorkflowsSpace
-                              {...(id === "workflows" && workflowIntent
-                                ? {
-                                    initialIntent: workflowIntent.intent,
-                                    intentRequest: workflowIntent.nonce,
-                                    sourceRef: workflowIntent.sourceRef,
+                            ) : id === "overview" ? (
+                              <>
+                                <OverviewSpace
+                                  transport={transport}
+                                  daemonStatus={daemonStatus}
+                                  overview={connectedOverviewRead}
+                                  onNavigateSpace={(id) => {
+                                    if (id === "chat") setComposeRequest((n) => n + 1);
+                                    selectSpace(id);
+                                  }}
+                                  onConfigureModel={() => {
+                                    navigateSettingsSubView("profiles");
+                                    selectSpace("settings");
+                                  }}
+                                  onOpenApprovals={() => {
+                                    navigateSettingsSubView("guard_isolation");
+                                    selectSpace("settings");
+                                  }}
+                                  focusRequest={overviewFocusReq}
+                                  refreshSignal={connectedAttempt}
+                                  onRefresh={refreshConnectedHome}
+                                  autoLoad={
+                                    !effectiveDemoMode && !blockAutoDaemonReads && daemonReady
                                   }
-                                : {})}
-                              {...(workflowWizardRequest > 0
-                                ? { wizardRequest: workflowWizardRequest }
-                                : {})}
-                              onOpenMissions={() => {
-                                selectSpace("conversations");
-                              }}
-                              {...(id === "automations"
-                                ? { initialView: "automations" as const }
-                                : {})}
-                              transport={transport}
-                              demoMode={effectiveDemoMode}
-                              daemonReady={effectiveDemoMode || daemonReady}
-                              connectionStatus={connectionState}
-                              totalEvents={eventTotalCount}
-                              laggingCount={effectiveDemoMode ? 0 : null}
-                              selectedEventId={selectedEvent?.envelope.event_id ?? null}
-                              onSelectEvent={(item) => {
-                                setSelectedEvent(item);
-                                setLiveStatus(
-                                  `Événement sélectionné : #${String(item.envelope.sequence)}`,
-                                );
-                              }}
-                              onApplied={refreshConnectedHome}
-                              onMutation={refreshConnectedHome}
-                            />
-                          ) : id === "skills" ? (
-                            <StudioSpace transport={transport} />
-                          ) : id === "knowledge" ? (
-                            <KnowledgeSpace
-                              transport={transport}
-                              {...(effectiveDemoMode
-                                ? { diff: demoDiff, reportAst: demoReportAst }
-                                : initialReportAst
-                                  ? { reportAst: initialReportAst }
+                                  onMutation={refreshConnectedHome}
+                                  onOpenTarget={openTarget}
+                                  onCreateAgent={(level) => {
+                                    selectSpace("agents");
+                                    nextAgentCreationSeqRef.current += 1;
+                                    setAgentCreationRequest({
+                                      level: level ?? "N+2",
+                                      sequence: nextAgentCreationSeqRef.current,
+                                    });
+                                  }}
+                                  {...(effectiveDemoMode ? { demoAgents: effectiveAgents } : {})}
+                                />
+                                <HomeDiagnostics
+                                  status={connectionState}
+                                  transport={transport}
+                                  refreshSignal={connectedAttempt}
+                                  onRefresh={refreshConnectedHome}
+                                  projectId={selectedProjectId}
+                                  project={connectedProjectsDir.selectedProject}
+                                  projects={connectedProjectsDir.projectsRead}
+                                  workspace={workspace}
+                                  overview={connectedOverviewRead}
+                                  initialReportAst={initialReportAst ?? null}
+                                  demo={
+                                    effectiveDemoMode
+                                      ? { diff: demoDiff, reportAst: demoReportAst }
+                                      : null
+                                  }
+                                  agentTree={{
+                                    agents: effectiveAgents,
+                                    pool: effectivePool,
+                                    loading:
+                                      shouldFetchConnectedHome &&
+                                      connectedAgentsRead.state === "loading",
+                                    errorMessage:
+                                      shouldFetchConnectedHome &&
+                                      connectedAgentsRead.state === "error"
+                                        ? `Agents indisponibles${connectedAgentsRead.code ? ` (${connectedAgentsRead.code})` : ""}`
+                                        : null,
+                                    selectedAgentId: effectiveSelectedAgent?.id ?? null,
+                                    onSelectAgent: (agent) => {
+                                      setUserSelectedAgent(agent);
+                                      setLiveStatus(`Agent sélectionné : ${agent.name}`);
+                                    },
+                                  }}
+                                  timeline={{
+                                    totalEvents: eventTotalCount,
+                                    selectedEventId: selectedEvent?.envelope.event_id ?? null,
+                                    onSelectEvent: (item) => {
+                                      setSelectedEvent(item);
+                                      setLiveStatus(
+                                        `Événement sélectionné : #${String(item.envelope.sequence)}`,
+                                      );
+                                    },
+                                  }}
+                                />
+                              </>
+                            ) : id === "agents" ? (
+                              <AgentsSpace
+                                onOpenRun={(runId) => {
+                                  openTarget({
+                                    kind: "run",
+                                    id: runId,
+                                    projectId: selectedProjectId,
+                                    nonce: Date.now(),
+                                  });
+                                }}
+                                onOpenTerminal={(terminalId) => {
+                                  setTerminalSelection({
+                                    id: terminalId,
+                                    projectId: selectedProjectId,
+                                    nonce: Date.now(),
+                                  });
+                                  selectSpace("activity");
+                                }}
+                                {...(agentCreationRequest
+                                  ? { creationRequest: agentCreationRequest }
                                   : {})}
-                              demoMode={effectiveDemoMode}
-                              daemonReady={effectiveDemoMode || daemonReady}
-                            />
-                          ) : id === "activity" ? (
-                            <>
-                              <TerminalsSpace
-                                {...(terminalSelection?.projectId === selectedProjectId
-                                  ? {
-                                      selectedTerminalId: terminalSelection.id,
-                                      selectionRequest: terminalSelection.nonce,
-                                    }
-                                  : {})}
+                                onNavigateSpace={selectSpace}
                                 transport={transport}
+                                {...(effectiveDemoMode ? { agents: effectiveAgents } : {})}
+                                pool={effectivePool}
                                 demoMode={effectiveDemoMode}
                                 daemonReady={effectiveDemoMode || daemonReady}
-                                showActivityHeading
-                                onMutation={refreshConnectedHome}
-                              />
-                              <TimelinePanel
-                                compact
-                                transport={transport}
-                                demoMode={effectiveDemoMode}
-                                enabled={daemonReady}
-                                connectionStatus={connectionState}
-                                projectId={selectedProjectId}
-                                totalEvents={eventTotalCount}
-                                laggingCount={effectiveDemoMode ? 0 : null}
-                                selectedEventId={
-                                  navigationTarget?.kind === "event"
-                                    ? (navigationTarget.id ?? null)
-                                    : (selectedEvent?.envelope.event_id ?? null)
-                                }
-                                onSelectEvent={(item) => {
-                                  setSelectedEvent(item);
-                                  setLiveStatus(
-                                    `Événement sélectionné : #${String(item.envelope.sequence)}`,
-                                  );
-                                }}
-                                refreshSignal={connectedAttempt}
-                              />
-                              <AgentTreePanel
-                                compact
-                                agents={effectiveAgents}
-                                pool={effectivePool}
-                                loading={
-                                  shouldFetchConnectedHome &&
-                                  connectedAgentsRead.state === "loading"
-                                }
-                                errorMessage={
-                                  shouldFetchConnectedHome && connectedAgentsRead.state === "error"
-                                    ? `Agents indisponibles${connectedAgentsRead.code ? ` (${connectedAgentsRead.code})` : ""}`
-                                    : null
-                                }
                                 selectedAgentId={effectiveSelectedAgent?.id ?? null}
                                 onSelectAgent={(agent) => {
                                   setUserSelectedAgent(agent);
                                   setLiveStatus(`Agent sélectionné : ${agent.name}`);
                                 }}
                               />
-                            </>
-                          ) : id === "reports" ? (
-                            <ReportsSpace
-                              transport={transport}
-                              {...(effectiveDemoMode
-                                ? { diff: demoDiff, reportAst: demoReportAst }
-                                : initialReportAst
-                                  ? { reportAst: initialReportAst }
+                            ) : id === "conversations" ? (
+                              <MissionsSpace
+                                transport={transport}
+                                onNavigateSpace={selectSpace}
+                                daemonReady={effectiveDemoMode || daemonReady}
+                                {...(effectiveDemoMode ? { demoAgents: effectiveAgents } : {})}
+                              />
+                            ) : id === "workspaces" ? (
+                              <WorkspacesSpace
+                                transport={transport}
+                                createRequest={workspaceCreateRequest}
+                                {...(effectiveDemoMode
+                                  ? { diff: demoDiff, reportAst: demoReportAst }
+                                  : initialReportAst
+                                    ? { reportAst: initialReportAst }
+                                    : {})}
+                                demoMode={effectiveDemoMode}
+                                daemonReady={effectiveDemoMode || daemonReady}
+                              />
+                            ) : id === "workflows" || id === "automations" ? (
+                              <WorkflowsSpace
+                                {...(id === "workflows" && workflowIntent
+                                  ? {
+                                      initialIntent: workflowIntent.intent,
+                                      intentRequest: workflowIntent.nonce,
+                                      sourceRef: workflowIntent.sourceRef,
+                                    }
                                   : {})}
-                              demoMode={effectiveDemoMode}
-                              daemonReady={effectiveDemoMode || daemonReady}
-                            />
-                          ) : (
-                            <SettingsSpace
-                              transport={transport}
-                              activeProject={selectedProjectId}
-                              initialSubView={settingsSubView}
-                              subViewRequest={settingsSubViewRequest}
-                              {...(providerWizardRequest > 0 ? { providerWizardRequest } : {})}
-                              onMutation={refreshConnectedHome}
-                            />
-                          )}
-                        </Suspense>
-                      </SpaceErrorBoundary>
-                    </div>
-                  );
-                })}
-              </main>
+                                {...(id === "workflows" && workflowWizardRequest > 0
+                                  ? { wizardRequest: workflowWizardRequest }
+                                  : {})}
+                                onOpenMissions={() => {
+                                  selectSpace("conversations");
+                                }}
+                                {...(id === "automations"
+                                  ? { initialView: "automations" as const }
+                                  : workflowRouteView
+                                    ? { initialView: workflowRouteView }
+                                    : {})}
+                                transport={transport}
+                                demoMode={effectiveDemoMode}
+                                daemonReady={effectiveDemoMode || daemonReady}
+                                connectionStatus={connectionState}
+                                totalEvents={eventTotalCount}
+                                laggingCount={effectiveDemoMode ? 0 : null}
+                                selectedEventId={selectedEvent?.envelope.event_id ?? null}
+                                onSelectEvent={(item) => {
+                                  setSelectedEvent(item);
+                                  setLiveStatus(
+                                    `Événement sélectionné : #${String(item.envelope.sequence)}`,
+                                  );
+                                }}
+                                onApplied={refreshConnectedHome}
+                                onMutation={refreshConnectedHome}
+                              />
+                            ) : id === "skills" ? (
+                              <StudioSpace transport={transport} />
+                            ) : id === "knowledge" ? (
+                              <KnowledgeSpace
+                                transport={transport}
+                                {...(effectiveDemoMode
+                                  ? { diff: demoDiff, reportAst: demoReportAst }
+                                  : initialReportAst
+                                    ? { reportAst: initialReportAst }
+                                    : {})}
+                                demoMode={effectiveDemoMode}
+                                daemonReady={effectiveDemoMode || daemonReady}
+                              />
+                            ) : id === "activity" ? (
+                              <>
+                                <RuntimeContext.Provider value={recoveryRuntimeContextValue}>
+                                  <TerminalsSpace
+                                    {...(terminalSelection?.projectId === selectedProjectId
+                                      ? {
+                                          selectedTerminalId: terminalSelection.id,
+                                          selectionRequest: terminalSelection.nonce,
+                                        }
+                                      : {})}
+                                    transport={transport}
+                                    demoMode={effectiveDemoMode}
+                                    daemonReady={
+                                      effectiveDemoMode || daemonReady || isReadOnlyRecovery
+                                    }
+                                    showActivityHeading
+                                    onMutation={refreshConnectedHome}
+                                  />
+                                </RuntimeContext.Provider>
+                                <TimelinePanel
+                                  compact
+                                  transport={transport}
+                                  demoMode={effectiveDemoMode}
+                                  enabled={daemonReady}
+                                  connectionStatus={connectionState}
+                                  projectId={selectedProjectId}
+                                  totalEvents={eventTotalCount}
+                                  laggingCount={effectiveDemoMode ? 0 : null}
+                                  selectedEventId={
+                                    navigationTarget?.kind === "event"
+                                      ? (navigationTarget.id ?? null)
+                                      : (selectedEvent?.envelope.event_id ?? null)
+                                  }
+                                  onSelectEvent={(item) => {
+                                    if (navigationTarget?.kind === "event") {
+                                      setNavigationTarget(null);
+                                    }
+                                    setSelectedEvent(item);
+                                    setLiveStatus(
+                                      `Événement sélectionné : #${String(item.envelope.sequence)}`,
+                                    );
+                                  }}
+                                  refreshSignal={connectedAttempt}
+                                />
+                                <AgentTreePanel
+                                  compact
+                                  agents={effectiveAgents}
+                                  pool={effectivePool}
+                                  loading={
+                                    shouldFetchConnectedHome &&
+                                    connectedAgentsRead.state === "loading"
+                                  }
+                                  errorMessage={
+                                    shouldFetchConnectedHome &&
+                                    connectedAgentsRead.state === "error"
+                                      ? `Agents indisponibles${connectedAgentsRead.code ? ` (${connectedAgentsRead.code})` : ""}`
+                                      : null
+                                  }
+                                  selectedAgentId={effectiveSelectedAgent?.id ?? null}
+                                  onSelectAgent={(agent) => {
+                                    setUserSelectedAgent(agent);
+                                    setLiveStatus(`Agent sélectionné : ${agent.name}`);
+                                  }}
+                                />
+                              </>
+                            ) : id === "reports" ? (
+                              <ReportsSpace
+                                transport={transport}
+                                {...(effectiveDemoMode
+                                  ? { diff: demoDiff, reportAst: demoReportAst }
+                                  : initialReportAst
+                                    ? { reportAst: initialReportAst }
+                                    : {})}
+                                demoMode={effectiveDemoMode}
+                                daemonReady={effectiveDemoMode || daemonReady}
+                              />
+                            ) : (
+                              <SettingsSpace
+                                transport={transport}
+                                activeProject={selectedProjectId}
+                                initialSubView={settingsSubView}
+                                subViewRequest={settingsSubViewRequest}
+                                {...(providerWizardRequest > 0 ? { providerWizardRequest } : {})}
+                                onMutation={refreshConnectedHome}
+                              />
+                            )}
+                          </Suspense>
+                        </SpaceErrorBoundary>
+                      </div>
+                    );
+                  })}
+                </main>
 
-              {hasInspector ? (
-                <ShellInspectorDrawer
-                  selectedAgent={effectiveSelectedAgent}
-                  selectedEvent={
-                    selectedEvent?.envelope.project_id === selectedProjectId || effectiveDemoMode
-                      ? selectedEvent
-                      : null
-                  }
-                />
-              ) : null}
+                {hasInspector ? (
+                  <ShellInspectorDrawer
+                    selectedAgent={effectiveSelectedAgent}
+                    selectedEvent={
+                      selectedEvent?.envelope.project_id === selectedProjectId || effectiveDemoMode
+                        ? selectedEvent
+                        : null
+                    }
+                  />
+                ) : null}
+              </div>
             </div>
-          </div>
-        </NavigationTargetContext.Provider>
-      </ProjectContext.Provider>
+          </NavigationTargetContext.Provider>
+        </ProjectContext.Provider>
+      </ProjectDirectoryProvider>
     </RuntimeContext.Provider>
   );
 }

@@ -601,7 +601,10 @@ describe("Qualification concurrence Q20", () => {
     expect(transport.commands("ValidateGuidedSetup")[0]?.request.expected_revision).toBe(2);
     const secondAlert = await screen.findByTestId("guided-setup-recovery-alert");
     expect(secondAlert).toHaveTextContent(/Validation transitoirement indisponible/i);
-    expect(screen.getByTestId("guided-draft-status-strip")).toHaveTextContent(/rev 2 \(draft\)/i);
+    // AUI-1169 : draftState est localisé en français via formatEnumLabel (« Brouillon »)
+    expect(screen.getByTestId("guided-draft-status-strip")).toHaveTextContent(
+      /rev 2 \(Brouillon\)/i,
+    );
     expect(screen.getByTestId("guided-draft-status-strip")).not.toHaveTextContent(
       /Modifications non enregistrées/i,
     );

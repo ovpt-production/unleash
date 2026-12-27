@@ -111,6 +111,7 @@ export function ModelCostComparisonChart({
   const chartRows = rows.map((row, index) => ({
     ...row,
     tick: needsKey ? "M" + String(index + 1) : row.model,
+    rowKey: `${needsKey ? "M" + String(index + 1) : row.model}-${String(index)}`,
   }));
   const freeCount = profileRows.filter((r) => r.inputUsd === 0 && r.outputUsd === 0).length;
 
@@ -183,6 +184,12 @@ export function ModelCostComparisonChart({
             />
             <Tooltip
               cursor={{ fill: "var(--color-surface-subtle)", opacity: 0.6 }}
+              labelFormatter={(label, payload) => {
+                const first = payload[0] as { payload?: CostRow } | undefined;
+                const fallback =
+                  typeof label === "string" || typeof label === "number" ? String(label) : "";
+                return first?.payload?.fullName ?? first?.payload?.model ?? fallback;
+              }}
               contentStyle={CHART_TOOLTIP_STYLE}
               labelStyle={CHART_TOOLTIP_LABEL_STYLE}
               itemStyle={CHART_TOOLTIP_ITEM_STYLE}
@@ -207,33 +214,31 @@ export function ModelCostComparisonChart({
         )}
       </ChartFrame>
 
-      {needsKey ? (
-        <div style={{ overflowX: "auto" }}>
-          <table>
-            <caption>Tarifs indicatifs en USD / 1M jetons</caption>
-            <thead>
-              <tr>
-                <th scope="col">Repère</th>
-                <th scope="col">Modèle</th>
-                <th scope="col">Placement</th>
-                <th scope="col">Entrée</th>
-                <th scope="col">Sortie</th>
+      <div style={{ overflowX: "auto" }}>
+        <table>
+          <caption>Tarifs indicatifs en USD / 1M jetons</caption>
+          <thead>
+            <tr>
+              <th scope="col">Repère</th>
+              <th scope="col">Modèle</th>
+              <th scope="col">Placement</th>
+              <th scope="col">Entrée</th>
+              <th scope="col">Sortie</th>
+            </tr>
+          </thead>
+          <tbody>
+            {chartRows.map((row) => (
+              <tr key={row.rowKey}>
+                <th scope="row">{row.tick}</th>
+                <td style={{ overflowWrap: "anywhere" }}>{row.fullName ?? row.model}</td>
+                <td>{row.placement ?? "Référence"}</td>
+                <td>{row.inputUsd.toLocaleString("fr-FR", { maximumFractionDigits: 8 })}</td>
+                <td>{row.outputUsd.toLocaleString("fr-FR", { maximumFractionDigits: 8 })}</td>
               </tr>
-            </thead>
-            <tbody>
-              {chartRows.map((row) => (
-                <tr key={row.tick}>
-                  <th scope="row">{row.tick}</th>
-                  <td style={{ overflowWrap: "anywhere" }}>{row.fullName ?? row.model}</td>
-                  <td>{row.placement ?? "Référence"}</td>
-                  <td>{row.inputUsd.toLocaleString("fr-FR", { maximumFractionDigits: 8 })}</td>
-                  <td>{row.outputUsd.toLocaleString("fr-FR", { maximumFractionDigits: 8 })}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
+            ))}
+          </tbody>
+        </table>
+      </div>
       <figcaption className="ui-chart-legend">
         <span className="ui-chart-legend-item">
           <span className="ui-chart-dot ui-chart-dot-indigo" aria-hidden="true" />

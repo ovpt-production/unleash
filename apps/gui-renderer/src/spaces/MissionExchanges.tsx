@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
 import type { MissionRow } from "../components/hierarchyData";
@@ -10,6 +10,7 @@ import { useIpcRead } from "../ipc/useIpcRead";
 import { newUuid } from "../ipc/uuid";
 import {
   QueryStateView,
+  asOptionalRecord,
   asRecord,
   decodeRecordList,
   isValidUuid,
@@ -32,6 +33,24 @@ type Conversation = {
   state: string;
 };
 
+type ConversationsPage = {
+  readonly items: readonly Conversation[];
+  readonly nextCursor: string | null;
+};
+
+type ReferenceOption = {
+  readonly value: string;
+  readonly label: string;
+};
+
+type ReferencesPage = {
+  readonly items: readonly ReferenceOption[];
+  readonly coverageStatus: string | null;
+  readonly freshnessStatus: string | null;
+  readonly limitations: readonly string[];
+  readonly nextCursor: string | null;
+};
+
 const conversationDate = new Intl.DateTimeFormat("fr-FR", {
   dateStyle: "short",
   timeStyle: "medium",
@@ -45,37 +64,77 @@ function conversationLabel(conversation: Conversation, index: number): string {
     : `Fil ${String(index + 1)}`;
 }
 
-function decodeConversations(value: unknown): Conversation[] {
-  return decodeRecordList(value, ["items", "conversations"]).flatMap((record) => {
-    const id = readOptionalString(record, "conversation_id");
-    return id
-      ? [
-          {
-            id,
-            title: readString(record, "title").trim(),
-            createdAtMs: readOptionalNumber(record, "created_at_ms"),
-            projectId: readOptionalString(record, "project_id"),
-            revision: readOptionalNumber(record, "revision"),
-            missionId: readOptionalString(record, "mission_id"),
-            state: readString(record, "state", "unknown"),
-          },
-        ]
-      : [];
-  });
+function decodeConversationSummaryRecord(record: Record<string, unknown>): Conversation | null {
+  const id = readOptionalString(record, "conversation_id");
+  if (!id) {
+    return null;
+  }
+  return {
+    id,
+    title: readString(record, "title").trim(),
+    createdAtMs: readOptionalNumber(record, "created_at_ms"),
+    projectId: readOptionalString(record, "project_id"),
+    revision: readOptionalNumber(record, "revision"),
+    missionId: readOptionalString(record, "mission_id"),
+    state: readString(record, "state", "unknown"),
+  };
 }
 
-function decodeConversation(value: unknown, sessionUserLabel = "Utilisateur local") {
-  const overview = asRecord(value);
+// AUI-1041 : conserve next_cursor pour parcourir les pages suivantes de fils.
+function decodeConversationsPage(value: unknown): ConversationsPage {
+  const items = decodeRecordList(value, ["items", "conversations"]).flatMap((record) => {
+    const parsed = decodeConversationSummaryRecord(record);
+    return parsed ? [parsed] : [];
+  });
+  const rec = asOptionalRecord(value);
   return {
-    items: decodeRecordList(overview, ["messages"]).flatMap((record) => {
+    items,
+    nextCursor: rec ? readOptionalString(rec, "next_cursor") : null,
+  };
+}
+
+function decodeSingleConversationMeta(value: unknown): Conversation | null {
+  const rec = asOptionalRecord(value);
+  const meta = asOptionalRecord(rec?.conversation) ?? rec;
+  return meta ? decodeConversationSummaryRecord(meta) : null;
+}
+
+// AUI-3099 : n’attribue le nom de la session courante qu’en cas de correspondance vérifiée
+// avec l’identifiant acteur du lecteur ; distingue chaque auteur local uid:<n>.
+function decodeConversation(
+  value: unknown,
+  sessionUserLabel: string | null,
+  currentActorId: string | null,
+) {
+  const overview = asRecord(value);
+  const uuidParticipantOrder = new Map<string, number>();
+  const rawRecords = decodeRecordList(overview, ["messages"]);
+  for (const record of rawRecords) {
+    const authorRef = readOptionalString(record, "author")?.trim() || null;
+    if (authorRef && isValidUuid(authorRef) && !uuidParticipantOrder.has(authorRef)) {
+      uuidParticipantOrder.set(authorRef, uuidParticipantOrder.size + 1);
+    }
+  }
+  const multipleUuidAuthors = uuidParticipantOrder.size > 1;
+  return {
+    items: rawRecords.flatMap((record) => {
       const id = readOptionalString(record, "message_id");
       const authorRef = readOptionalString(record, "author")?.trim() || null;
-      const author =
-        authorRef && /^uid:[0-9]+$/.test(authorRef)
-          ? sessionUserLabel
-          : !authorRef || isValidUuid(authorRef)
-            ? "Participant"
-            : authorRef;
+      const uidMatch = authorRef ? /^uid:([0-9]+)$/.exec(authorRef) : null;
+      let author: string;
+      if (authorRef && currentActorId && authorRef === currentActorId && sessionUserLabel) {
+        author = sessionUserLabel;
+      } else if (uidMatch) {
+        author = `Utilisateur local #${uidMatch[1] ?? ""}`;
+      } else if (!authorRef) {
+        author = "Participant";
+      } else if (isValidUuid(authorRef)) {
+        author = multipleUuidAuthors
+          ? `Participant #${String(uuidParticipantOrder.get(authorRef) ?? 1)}`
+          : "Participant";
+      } else {
+        author = authorRef;
+      }
       return id
         ? [
             {
@@ -100,11 +159,47 @@ function decodeConversation(value: unknown, sessionUserLabel = "Utilisateur loca
   };
 }
 
-function decodeReferences(value: unknown) {
-  return decodeRecordList(value, ["items", "results", "entries"]).flatMap((record) => {
+// AUI-1044 : conserve couverture, fraîcheur, limites et next_cursor de SearchKnowledge.
+function decodeReferencesPage(value: unknown): ReferencesPage {
+  const rec = asOptionalRecord(value);
+  const items = decodeRecordList(value, ["items", "results", "entries"]).flatMap((record) => {
     const id = readOptionalString(record, "entry_id");
     return id ? [{ value: id, label: readString(record, "title", "Document") }] : [];
   });
+  const limitations = Array.isArray(rec?.limitations)
+    ? rec.limitations.filter(
+        (item): item is string => typeof item === "string" && item.trim() !== "",
+      )
+    : [];
+  return {
+    items,
+    coverageStatus: rec ? readOptionalString(rec, "coverage_status") : null,
+    freshnessStatus: rec ? readOptionalString(rec, "freshness_status") : null,
+    limitations,
+    nextCursor: rec ? readOptionalString(rec, "next_cursor") : null,
+  };
+}
+
+function pushUrlParamState(key: string, value: string | null): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (value) {
+      params.set(key, value);
+    } else {
+      params.delete(key);
+    }
+    const search = params.toString();
+    window.history.pushState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${search ? `?${search}` : ""}`,
+    );
+  } catch {
+    // Ignore hors navigateur
+  }
 }
 
 function MissionMessageList({
@@ -121,12 +216,33 @@ function MissionMessageList({
   refresh: () => void;
 }) {
   const runtime = useRuntimeContext();
+  const currentActorId = runtime.remoteSession?.actor_label?.trim() || null;
   const sessionUserLabel =
-    runtime.remoteSession?.display_name ||
-    runtime.remoteSession?.actor_label ||
-    "Utilisateur local";
-  const [pages, setPages] = useState<string[]>([]);
-  const cursor = pages.at(-1);
+    runtime.remoteSession?.display_name?.trim() ||
+    runtime.remoteSession?.actor_label?.trim() ||
+    null;
+  // AUI-1046 : reprend le repère de page de messages depuis l’URL et le maintient synchronisé.
+  const [pages, setPages] = useState<string[]>(() => {
+    const fromUrl = readUrlSearchParam("msgCursor");
+    return fromUrl ? [fromUrl] : [];
+  });
+  const cursor = pages.at(-1) ?? null;
+  useUrlSearchParamSync({ msgCursor: cursor });
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onPopState = (): void => {
+      const fromUrl = readUrlSearchParam("msgCursor");
+      setPages(fromUrl ? [fromUrl] : []);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, []);
+
   const request = useMemo<GuiQueryInput>(
     () => ({
       project_id: projectId,
@@ -139,20 +255,22 @@ function MissionMessageList({
     [conversation.id, cursor, projectId],
   );
   const decodeMessages = useMemo(
-    () => (value: unknown) => decodeConversation(value, sessionUserLabel),
-    [sessionUserLabel],
+    () => (value: unknown) => decodeConversation(value, sessionUserLabel, currentActorId),
+    [currentActorId, sessionUserLabel],
   );
   const reading = useIpcRead(transport, "GetConversation", request, decodeMessages, attempt);
+  const nextCursor = reading.state === "ready" ? reading.data.nextCursor : null;
+
   return (
-    <QueryStateView
-      reading={reading}
-      emptyCheck={(data) => data.items.length === 0}
-      emptyLabel="Ce fil ne contient encore aucun message."
-      errorLabel="Impossible de charger ce fil."
-      onRetry={refresh}
-    >
-      {(data) => (
-        <>
+    <>
+      <QueryStateView
+        reading={reading}
+        emptyCheck={(data) => data.items.length === 0}
+        emptyLabel="Ce fil ne contient encore aucun message."
+        errorLabel="Impossible de charger ce fil."
+        onRetry={refresh}
+      >
+        {(data) => (
           <ul className="mission-message-list">
             {data.items.map((message) => (
               <li key={message.id}>
@@ -192,32 +310,39 @@ function MissionMessageList({
               </li>
             ))}
           </ul>
-          {pages.length > 0 || data.nextCursor ? (
-            <div className="space-actions">
-              <Button
-                className="control-button"
-                isDisabled={pages.length === 0}
-                onPress={() => {
-                  setPages((previous) => previous.slice(0, -1));
-                }}
-              >
-                Page précédente
-              </Button>
-              <Button
-                className="control-button"
-                isDisabled={!data.nextCursor}
-                onPress={() => {
-                  const next = data.nextCursor;
-                  if (next) setPages((previous) => [...previous, next]);
-                }}
-              >
-                Page suivante
-              </Button>
-            </div>
-          ) : null}
-        </>
-      )}
-    </QueryStateView>
+        )}
+      </QueryStateView>
+      {/* AUI-1045 : pagination hors QueryStateView afin que Page précédente reste accessible même en erreur. */}
+      {pages.length > 0 || nextCursor ? (
+        <div className="space-actions">
+          <Button
+            className="control-button"
+            isDisabled={pages.length === 0}
+            onPress={() => {
+              const nextPages = pages.slice(0, -1);
+              setPages(nextPages);
+              pushUrlParamState("msgCursor", nextPages.at(-1) ?? null);
+            }}
+          >
+            Page précédente
+          </Button>
+          <Button
+            className="control-button"
+            isDisabled={!nextCursor}
+            onPress={() => {
+              if (!nextCursor) {
+                return;
+              }
+              const nextPages = [...pages, nextCursor];
+              setPages(nextPages);
+              pushUrlParamState("msgCursor", nextCursor);
+            }}
+          >
+            Page suivante
+          </Button>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -240,15 +365,41 @@ export function MissionExchanges({
   attempt: number;
   refresh: () => void;
 }) {
+  const runtime = useRuntimeContext();
+  const readOnlySession = runtime.remoteSession?.read_only === true;
+  // AUI-3100 : distingue une cible URL initiale (posée avant l’arrivée de mission) d’un choix local.
   const [selection, setSelection] = useState<{
     missionId: string | null;
     conversationId: string | null;
+    pendingFromUrl?: boolean;
   } | null>(() => {
     const convFromUrl = readUrlSearchParam("conversation");
-    return convFromUrl ? { missionId: mission?.id ?? null, conversationId: convFromUrl } : null;
+    return convFromUrl
+      ? {
+          missionId: mission?.id ?? null,
+          conversationId: convFromUrl,
+          pendingFromUrl: mission === null,
+        }
+      : null;
   });
-  useUrlSearchParamSync({ conversation: selection?.conversationId ?? null });
+
   const [showReferences, setShowReferences] = useState(false);
+  const [referencesAttempt, setReferencesAttempt] = useState(0);
+  const [extraReferences, setExtraReferences] = useState<{
+    readonly scopeKey: string;
+    readonly items: readonly ReferenceOption[];
+    readonly nextCursor: string | null;
+    readonly loading: boolean;
+    readonly error: boolean;
+  } | null>(null);
+  const [extraConversations, setExtraConversations] = useState<{
+    readonly scopeKey: string;
+    readonly items: readonly Conversation[];
+    readonly nextCursor: string | null;
+    readonly loading: boolean;
+    readonly error: boolean;
+  } | null>(null);
+
   const [drafts, setDrafts] = useState<Record<string, { body: string; citation: string }>>({});
   const [submitted, setSubmitted] = useState<{
     id: string;
@@ -258,7 +409,39 @@ export function MissionExchanges({
     citation: string;
     opensConversation: boolean;
   } | null>(null);
+
   const missionId = mission?.id ?? null;
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onPopState = (): void => {
+      const convFromUrl = readUrlSearchParam("conversation");
+      setSelection(
+        convFromUrl
+          ? { missionId, conversationId: convFromUrl, pendingFromUrl: missionId === null }
+          : null,
+      );
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, [missionId]);
+
+  // AUI-3100 : rattache la conversation URL à la mission dès qu’elle arrive.
+  useEffect(() => {
+    if (!missionId || !selection?.pendingFromUrl || selection.missionId !== null) {
+      return;
+    }
+    setSelection({
+      missionId,
+      conversationId: selection.conversationId,
+      pendingFromUrl: false,
+    });
+  }, [missionId, selection]);
+
   const request = useMemo<GuiQueryInput | null>(
     () =>
       daemonReady && !missionLoading
@@ -266,38 +449,254 @@ export function MissionExchanges({
         : null,
     [daemonReady, missionId, missionLoading, projectId],
   );
+  const convScopeKey = `${projectId ?? ""}|${missionId ?? ""}|${String(attempt)}`;
+  const refScopeKey = `${projectId ?? ""}|${String(attempt)}|${String(referencesAttempt)}`;
+
   const referenceRequest = useMemo<GuiQueryInput | null>(
     () =>
       showReferences && daemonReady && projectId ? { project_id: projectId, payload: {} } : null,
     [daemonReady, projectId, showReferences],
   );
-  const reads = useIpcRead(transport, "ListConversations", request, decodeConversations, attempt);
+  const reads = useIpcRead(
+    transport,
+    "ListConversations",
+    request,
+    decodeConversationsPage,
+    attempt,
+  );
   const references = useIpcRead(
     transport,
     "SearchKnowledge",
     referenceRequest,
-    decodeReferences,
+    decodeReferencesPage,
+    attempt + referencesAttempt,
+  );
+
+  const pageOneConversations = useMemo(
+    () => (reads.state === "ready" ? reads.data.items : (reads.previousData?.items ?? [])),
+    [reads],
+  );
+  const scopedExtraConvs =
+    extraConversations?.scopeKey === convScopeKey ? extraConversations : null;
+  const rawConversations = useMemo(() => {
+    const merged = new Map<string, Conversation>();
+    for (const item of pageOneConversations) {
+      merged.set(item.id, item);
+    }
+    for (const item of scopedExtraConvs?.items ?? []) {
+      merged.set(item.id, item);
+    }
+    return [...merged.values()];
+  }, [pageOneConversations, scopedExtraConvs]);
+
+  const conversationsNextCursor =
+    scopedExtraConvs !== null
+      ? scopedExtraConvs.nextCursor
+      : reads.state === "ready"
+        ? reads.data.nextCursor
+        : null;
+
+  const currentSelection =
+    selection &&
+    (selection.missionId === missionId ||
+      (selection.pendingFromUrl === true && selection.missionId === null))
+      ? selection
+      : null;
+  const newConversation = !readOnlySession && currentSelection?.conversationId === null;
+  const requestedConversationId =
+    !newConversation && currentSelection?.conversationId ? currentSelection.conversationId : null;
+
+  const baseConversations = rawConversations.filter(
+    (item) => !missionId || item.missionId === missionId,
+  );
+
+  // AUI-3100 / AUI-1041 : si un fil explicite est absent des pages chargées, tente GetConversation avant de conclure introuvable.
+  const needsDirectLookup = Boolean(
+    daemonReady &&
+    !missionLoading &&
+    requestedConversationId &&
+    reads.state === "ready" &&
+    !baseConversations.some((item) => item.id === requestedConversationId),
+  );
+  const directConvRequest = useMemo<GuiQueryInput | null>(
+    () =>
+      needsDirectLookup && requestedConversationId
+        ? {
+            project_id: projectId,
+            payload: { conversation_id: requestedConversationId, page_size: 1 },
+          }
+        : null,
+    [needsDirectLookup, projectId, requestedConversationId],
+  );
+  const directConvRead = useIpcRead(
+    transport,
+    "GetConversation",
+    directConvRequest,
+    decodeSingleConversationMeta,
     attempt,
   );
-  const lastRead = reads.state === "ready" ? reads.data : (reads.previousData ?? []);
-  const conversations = lastRead.filter((item) => !missionId || item.missionId === missionId);
-  const currentSelection = selection?.missionId === missionId ? selection : null;
-  const newConversation = currentSelection?.conversationId === null;
+  const directMatchedConversation =
+    needsDirectLookup &&
+    directConvRead.state === "ready" &&
+    directConvRead.data &&
+    (!missionId || directConvRead.data.missionId === missionId)
+      ? directConvRead.data
+      : null;
+
+  const conversations = useMemo(() => {
+    if (
+      directMatchedConversation &&
+      !baseConversations.some((item) => item.id === directMatchedConversation.id)
+    ) {
+      return [directMatchedConversation, ...baseConversations];
+    }
+    return baseConversations;
+  }, [baseConversations, directMatchedConversation]);
+
+  const missingRequestedConversation =
+    needsDirectLookup && directConvRead.state !== "loading" && directMatchedConversation === null;
+
   const active = newConversation
     ? null
-    : (conversations.find((item) => item.id === currentSelection?.conversationId) ??
-      conversations.find((item) => item.missionId === missionId) ??
-      null);
+    : requestedConversationId
+      ? (conversations.find((item) => item.id === requestedConversationId) ?? null)
+      : (conversations.find((item) => item.missionId === missionId) ?? conversations[0] ?? null);
+
+  useUrlSearchParamSync({
+    conversation: newConversation ? null : (active?.id ?? requestedConversationId ?? null),
+  });
+
+  const isArchived = active?.state === "archived";
   const draftKey = active?.id ?? `new-${mission?.id ?? projectId ?? "none"}`;
   const draft = drafts[draftKey] ?? { body: "", citation: "" };
   const draftBody = draft.body.trim();
-  const scopeReady = Boolean(daemonReady && projectId && (active || (newConversation && mission)));
+  // AUI-1042 / AUI-1043 : masque le compositeur si lecteur ou fil archivé.
+  const scopeReady = Boolean(
+    !readOnlySession &&
+    !isArchived &&
+    daemonReady &&
+    projectId &&
+    (active || (newConversation && mission)),
+  );
   const canSend =
     scopeReady &&
     reads.state === "ready" &&
     (active ? active.revision !== null && active.state !== "archived" : true) &&
     draftBody.length > 0 &&
     !isOrchestrationCommandLocked(command.state);
+
+  const loadMoreConversations = useCallback(async () => {
+    if (!conversationsNextCursor || !daemonReady || missionLoading) {
+      return;
+    }
+    const existing = extraConversations?.scopeKey === convScopeKey ? extraConversations.items : [];
+    setExtraConversations({
+      scopeKey: convScopeKey,
+      items: existing,
+      nextCursor: conversationsNextCursor,
+      loading: true,
+      error: false,
+    });
+    try {
+      const response = await transport.executeQuery("ListConversations", {
+        project_id: projectId,
+        payload: {
+          ...(missionId ? { mission_id: missionId } : {}),
+          opaque_cursor: conversationsNextCursor,
+        },
+      });
+      const page = decodeConversationsPage(response.result);
+      setExtraConversations((prev) => {
+        if (prev && prev.scopeKey !== convScopeKey) {
+          return prev;
+        }
+        return {
+          scopeKey: convScopeKey,
+          items: [...existing, ...page.items],
+          nextCursor: page.nextCursor,
+          loading: false,
+          error: false,
+        };
+      });
+    } catch {
+      setExtraConversations({
+        scopeKey: convScopeKey,
+        items: existing,
+        nextCursor: conversationsNextCursor,
+        loading: false,
+        error: true,
+      });
+    }
+  }, [
+    convScopeKey,
+    conversationsNextCursor,
+    daemonReady,
+    extraConversations,
+    missionId,
+    missionLoading,
+    projectId,
+    transport,
+  ]);
+
+  const scopedExtraRefs = extraReferences?.scopeKey === refScopeKey ? extraReferences : null;
+  const referenceOptions = useMemo(() => {
+    const base = references.state === "ready" ? references.data.items : [];
+    const merged = new Map<string, ReferenceOption>();
+    for (const item of base) {
+      merged.set(item.value, item);
+    }
+    for (const item of scopedExtraRefs?.items ?? []) {
+      merged.set(item.value, item);
+    }
+    return [...merged.values()];
+  }, [references, scopedExtraRefs]);
+  const referencesNextCursor =
+    scopedExtraRefs !== null
+      ? scopedExtraRefs.nextCursor
+      : references.state === "ready"
+        ? references.data.nextCursor
+        : null;
+
+  const loadMoreReferences = useCallback(async () => {
+    if (!referencesNextCursor || !daemonReady || !projectId) {
+      return;
+    }
+    const existing = extraReferences?.scopeKey === refScopeKey ? extraReferences.items : [];
+    setExtraReferences({
+      scopeKey: refScopeKey,
+      items: existing,
+      nextCursor: referencesNextCursor,
+      loading: true,
+      error: false,
+    });
+    try {
+      const response = await transport.executeQuery("SearchKnowledge", {
+        project_id: projectId,
+        payload: { opaque_cursor: referencesNextCursor },
+      });
+      const page = decodeReferencesPage(response.result);
+      setExtraReferences((prev) => {
+        if (prev && prev.scopeKey !== refScopeKey) {
+          return prev;
+        }
+        return {
+          scopeKey: refScopeKey,
+          items: [...existing, ...page.items],
+          nextCursor: page.nextCursor,
+          loading: false,
+          error: false,
+        };
+      });
+    } catch {
+      setExtraReferences({
+        scopeKey: refScopeKey,
+        items: existing,
+        nextCursor: referencesNextCursor,
+        loading: false,
+        error: true,
+      });
+    }
+  }, [daemonReady, extraReferences, projectId, refScopeKey, referencesNextCursor, transport]);
 
   useEffect(() => {
     const state = command.state;
@@ -343,24 +742,28 @@ export function MissionExchanges({
     <section className="space-subcard space-stack" aria-label="Échanges de mission">
       <div className="panel-header orchestration-header">
         <h3>Échanges</h3>
-        <Button
-          className="control-button"
-          isDisabled={!projectId || !mission}
-          onPress={() => {
-            setSelection(newConversation ? null : { missionId, conversationId: null });
-          }}
-        >
-          {newConversation ? "Choisir un fil existant" : "Commencer un fil"}
-        </Button>
+        {!readOnlySession ? (
+          <Button
+            className="control-button"
+            isDisabled={!projectId || !mission}
+            onPress={() => {
+              setSelection(newConversation ? null : { missionId, conversationId: null });
+            }}
+          >
+            {newConversation ? "Choisir un fil existant" : "Commencer un fil"}
+          </Button>
+        ) : (
+          <span className="badge badge-unknown">Lecture seule</span>
+        )}
       </div>
       {daemonReady ? (
         <QueryStateView
           reading={reads}
-          emptyCheck={() => conversations.length === 0}
+          emptyCheck={() => conversations.length === 0 && !missingRequestedConversation}
           emptyLabel={
             newConversation
               ? "Le premier message ouvre le fil."
-              : mission && projectId
+              : mission && projectId && !readOnlySession
                 ? "Aucune conversation ouverte. Commencez un fil pour écrire à la mission."
                 : "Aucune conversation disponible dans ce périmètre."
           }
@@ -369,25 +772,79 @@ export function MissionExchanges({
         >
           {() =>
             newConversation ? null : (
-              <SmartField
-                className="mission-thread-field"
-                label="Conversation"
-                placeholder="Rechercher un fil"
-                value={active?.id ?? ""}
-                options={conversations.map((item, index) => ({
-                  value: item.id,
-                  label: conversationLabel(item, index),
-                  description:
-                    item.missionId === mission?.id
-                      ? "Mission sélectionnée"
-                      : item.missionId
-                        ? "Autre mission"
-                        : "Projet",
-                }))}
-                onValueChange={(id) => {
-                  setSelection(id ? { missionId, conversationId: id } : null);
-                }}
-              />
+              <div className="space-stack">
+                {missingRequestedConversation ? (
+                  <div className="space-error-box" role="alert">
+                    <span>
+                      Le fil demandé (<code className="mono">{requestedConversationId}</code>) est
+                      introuvable dans cette mission.
+                    </span>
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        setSelection(null);
+                        pushUrlParamState("conversation", null);
+                      }}
+                    >
+                      Ouvrir un autre fil
+                    </Button>
+                  </div>
+                ) : null}
+                {needsDirectLookup && directConvRead.state === "loading" ? (
+                  <p role="status" className="space-muted">
+                    Recherche du fil demandé…
+                  </p>
+                ) : null}
+                {conversations.length > 0 ? (
+                  <SmartField
+                    className="mission-thread-field"
+                    label="Conversation"
+                    placeholder="Rechercher un fil"
+                    value={active?.id ?? ""}
+                    options={conversations.map((item, index) => {
+                      const scopeDesc =
+                        item.missionId === mission?.id
+                          ? "Mission sélectionnée"
+                          : item.missionId
+                            ? "Autre mission"
+                            : "Projet";
+                      return {
+                        value: item.id,
+                        label: conversationLabel(item, index),
+                        description:
+                          item.state === "archived" ? `${scopeDesc} · Archivé` : scopeDesc,
+                      };
+                    })}
+                    onValueChange={(id) => {
+                      setSelection(id ? { missionId, conversationId: id } : null);
+                      pushUrlParamState("conversation", id || null);
+                    }}
+                  />
+                ) : null}
+                {conversationsNextCursor ? (
+                  <div className="space-actions">
+                    <Button
+                      className="control-button"
+                      isPending={scopedExtraConvs?.loading === true}
+                      isDisabled={scopedExtraConvs?.loading === true}
+                      onPress={() => {
+                        void loadMoreConversations();
+                      }}
+                    >
+                      Charger plus de fils
+                    </Button>
+                    {scopedExtraConvs?.error ? (
+                      <span role="alert" className="space-muted">
+                        Impossible de charger les fils suivants.
+                      </span>
+                    ) : (
+                      <span className="space-muted">
+                        Liste partielle ({String(conversations.length)} fils chargés)
+                      </span>
+                    )}
+                  </div>
+                ) : null}
+              </div>
             )
           }
         </QueryStateView>
@@ -403,6 +860,26 @@ export function MissionExchanges({
           attempt={attempt}
           refresh={refresh}
         />
+      ) : null}
+      {isArchived ? (
+        <div className="space-warning-box" role="status">
+          <span>Ce fil est archivé et ne peut plus recevoir de nouveaux messages.</span>
+          {!readOnlySession && projectId && mission ? (
+            <Button
+              className="control-button"
+              onPress={() => {
+                setSelection({ missionId, conversationId: null });
+              }}
+            >
+              Commencer un nouveau fil
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {readOnlySession && active ? (
+        <p className="space-muted">
+          Session en lecture seule : consultation des échanges uniquement.
+        </p>
       ) : null}
       {scopeReady ? (
         <form
@@ -432,15 +909,61 @@ export function MissionExchanges({
             }}
           >
             <summary>Ajouter une référence</summary>
+            {references.state === "loading" ? (
+              <p role="status" className="space-muted">
+                Recherche des références en cours…
+              </p>
+            ) : null}
+            {references.state === "error" ? (
+              <div className="space-error-box space-mb-2" role="alert">
+                <span>Impossible de charger les références de connaissance.</span>
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    setReferencesAttempt((n) => n + 1);
+                  }}
+                >
+                  Réessayer
+                </Button>
+              </div>
+            ) : null}
+            {references.state === "ready" &&
+            ((references.data.coverageStatus && references.data.coverageStatus !== "complete") ||
+              references.data.limitations.length > 0 ||
+              referencesNextCursor !== null) ? (
+              <p className="space-muted" role="status">
+                Couverture des références partielle
+                {references.data.limitations.length > 0
+                  ? ` : ${references.data.limitations.join(" · ")}`
+                  : "."}
+              </p>
+            ) : null}
             <SmartField
               label="Référence citée"
               value={draft.citation}
               allowCustomValue
-              options={references.state === "ready" ? references.data : []}
+              options={referenceOptions}
               onValueChange={(citation) => {
                 setDrafts((previous) => ({ ...previous, [draftKey]: { ...draft, citation } }));
               }}
             />
+            {referencesNextCursor ? (
+              <div className="space-actions space-mt-1">
+                <Button
+                  className="control-button"
+                  isPending={scopedExtraRefs?.loading === true}
+                  isDisabled={scopedExtraRefs?.loading === true}
+                  onPress={() => {
+                    void loadMoreReferences();
+                  }}
+                >
+                  Charger plus de références
+                </Button>
+                {scopedExtraRefs?.error ? (
+                  <span role="alert">Échec du chargement des références suivantes.</span>
+                ) : null}
+              </div>
+            ) : null}
           </details>
           <div className="space-actions">
             <Button

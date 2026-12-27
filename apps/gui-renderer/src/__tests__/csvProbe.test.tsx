@@ -92,7 +92,7 @@ describe("T-F019-005 — probe sur la base", () => {
       target: { value: "\uFEFFid;qty\r\n0012;1\r\n" },
     });
     await user.selectOptions(screen.getByLabelText(/Profil d.analyse CSV/i), "csv_semicolon");
-    fireEvent.change(screen.getByLabelText(/Limite de lignes CSV/), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("Nombre maximal de lignes"), { target: { value: "1" } });
     await user.click(screen.getByText(/Options avancées schéma/i));
     fireEvent.change(screen.getByLabelText(/Provenance de correction/i), {
       target: { value: "fixture:correction" },

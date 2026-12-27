@@ -234,7 +234,8 @@ describe("Lot 3 — Correctifs architecture & modernisation UI 2026", () => {
     Object.defineProperty(canvas, "clientHeight", { value: 360, configurable: true });
     canvas.style.paddingBottom = "68px";
     await user.click(screen.getByRole("button", { name: "Ajuster à la vue" }));
-    const reset = screen.getByRole("button", { name: "Réinitialiser la vue du graphe" });
+    // AUI-0762 (WCAG 2.5.3 Label in Name) : le pourcentage de zoom préfixe le nom accessible
+    const reset = screen.getByRole("button", { name: /Réinitialiser la vue du graphe/i });
     const pctMatch = /(\d+(?:,\d+)?)\s*%/.exec(reset.textContent);
     expect(pctMatch).not.toBeNull();
     const pct = Number((pctMatch?.[1] ?? "100").replace(",", "."));

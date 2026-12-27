@@ -83,26 +83,52 @@ function resolveStageIndex(state: string): number {
   return 0;
 }
 
+const RUN_FLOW_STATE_LABELS: Readonly<Record<string, string>> = {
+  prepared: "Préparé",
+  running: "En cours",
+  paused: "En pause",
+  blocked: "Bloqué",
+  cancelling: "Annulation en cours",
+  cancelled: "Annulé",
+  succeeded: "Réussi",
+  completed: "Terminé",
+  failed: "Échec",
+};
+
+function formatFlowStateLabel(state: string): string {
+  const key = state.trim().toLowerCase();
+  return RUN_FLOW_STATE_LABELS[key] ?? workflowStateLabel(state);
+}
+
 export function WorkflowRunFlowChart({
   runId,
   state,
+  stateLabel,
   stepCount,
   batchCompleted,
   batchFailed,
+  batchProcessed,
+  batchPhase,
   batchTotal,
+  stepsCoverageTruncated = false,
   liveSteps = [],
 }: {
   readonly runId?: string;
   readonly state: string;
+  readonly stateLabel?: string;
   readonly stepCount?: number;
   readonly batchCompleted?: number;
   readonly batchFailed?: number;
+  readonly batchProcessed?: number;
+  readonly batchPhase?: string;
   readonly batchTotal?: number;
+  readonly stepsCoverageTruncated?: boolean;
   readonly liveSteps?: readonly LiveWorkflowStepProgress[];
 }) {
   const animate = !prefersReducedMotion();
   const activePillRef = useRef<HTMLLIElement>(null);
   const normalized = state.toLowerCase();
+  const accessibleState = stateLabel ?? formatFlowStateLabel(state);
   const currentIdx = resolveStageIndex(normalized);
   const isTerminalFailure =
     normalized === "failed" ||
@@ -120,9 +146,18 @@ export function WorkflowRunFlowChart({
     normalized === "en attente d’approbation";
 
   const hasBatch = typeof batchTotal === "number" && batchTotal > 0;
+  const hasObservedBatchCounts = batchCompleted !== undefined || batchFailed !== undefined;
   const completed = batchCompleted ?? 0;
   const failed = batchFailed ?? 0;
-  const remaining = hasBatch ? Math.max(0, batchTotal - completed - failed) : 0;
+  const processed =
+    batchProcessed !== undefined && hasBatch
+      ? Math.max(0, Math.min(batchTotal, batchProcessed))
+      : 0;
+  const remaining = hasBatch
+    ? hasObservedBatchCounts
+      ? Math.max(0, batchTotal - completed - failed)
+      : Math.max(0, batchTotal - processed)
+    : 0;
 
   const hasLiveSteps = liveSteps.length > 0;
   const totalLiveSteps = Math.max(liveSteps.length, typeof stepCount === "number" ? stepCount : 0);
@@ -136,12 +171,18 @@ export function WorkflowRunFlowChart({
     normalized === "succeeded" ||
     normalized === "réussi" ||
     normalized === "terminé";
+  const partialCoverage = stepsCoverageTruncated && !isTerminalSuccess;
   const rawProgressPercent = isTerminalSuccess
     ? 100
     : hasLiveSteps
       ? Math.min(95, Math.round((completedLiveSteps / Math.max(1, totalLiveSteps)) * 100))
       : hasBatch
-        ? Math.min(95, Math.round((completed / Math.max(1, batchTotal)) * 100))
+        ? Math.min(
+            95,
+            Math.round(
+              ((hasObservedBatchCounts ? completed : processed) / Math.max(1, batchTotal)) * 100,
+            ),
+          )
         : currentIdx === 1
           ? 5
           : 0;
@@ -189,32 +230,38 @@ export function WorkflowRunFlowChart({
   }, [activeLiveStep?.id, animate]);
 
   const batchData = hasBatch
-    ? [
-        { label: "Réussis", count: completed, fill: "var(--color-success)" },
-        { label: "Échoués", count: failed, fill: "var(--color-danger)" },
-        { label: "Restants", count: remaining, fill: "var(--color-text-secondary)" },
-      ]
+    ? hasObservedBatchCounts
+      ? [
+          { label: "Réussis", count: completed, fill: "var(--color-success)" },
+          { label: "Échoués", count: failed, fill: "var(--color-danger)" },
+          { label: "Restants", count: remaining, fill: "var(--color-text-secondary)" },
+        ]
+      : [
+          { label: "Parcourus", count: processed, fill: "var(--chart-series-primary)" },
+          { label: "Restants", count: remaining, fill: "var(--color-text-secondary)" },
+        ]
     : [];
+  const stepSummaryLabel = hasLiveSteps
+    ? partialCoverage
+      ? `${String(completedLiveSteps)} étape${completedLiveSteps > 1 ? "s" : ""} observée${completedLiveSteps > 1 ? "s" : ""} terminée${completedLiveSteps > 1 ? "s" : ""} (couverture partielle)`
+      : `${String(completedLiveSteps)} étape${completedLiveSteps > 1 ? "s" : ""} terminée${completedLiveSteps > 1 ? "s" : ""} sur ${String(totalLiveSteps)}`
+    : `${String(totalLiveSteps)} étape${totalLiveSteps > 1 ? "s" : ""} dans le flux`;
 
   return (
     <figure
       className="ui-chart-card ui-chart-card-compact"
       data-testid="workflow-run-flow-chart"
-      aria-label={`Progression du workflow : état ${state}`}
+      aria-label={`Progression du workflow : état ${accessibleState}`}
     >
       <div className="ui-chart-header">
         <div>
           <span className="ui-chart-kicker">Chronologie d’exécution</span>
           {totalLiveSteps > 0 ? (
-            <span className="ui-chart-metric-unit">
-              {hasLiveSteps
-                ? `${String(completedLiveSteps)} / ${String(totalLiveSteps)} étape${totalLiveSteps > 1 ? "s" : ""} terminée${completedLiveSteps > 1 ? "s" : ""}`
-                : `${String(totalLiveSteps)} étape${totalLiveSteps > 1 ? "s" : ""} dans le flux`}
-            </span>
+            <span className="ui-chart-metric-unit">{stepSummaryLabel}</span>
           ) : null}
         </div>
         <span className="ui-flow-progress-pct" aria-hidden="true">
-          {String(progressPercent)} %
+          {partialCoverage ? "Partiel" : `${String(progressPercent)} %`}
         </span>
       </div>
 
@@ -225,7 +272,9 @@ export function WorkflowRunFlowChart({
         aria-label="Avancement global du workflow"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={progressPercent}
+        {...(partialCoverage
+          ? { "aria-valuetext": "Avancement partiel : observations d’étapes tronquées" }
+          : { "aria-valuenow": progressPercent })}
       >
         <div
           className="ui-flow-progress-fill"
@@ -238,9 +287,16 @@ export function WorkflowRunFlowChart({
                   ? "done"
                   : "active"
           }
-          style={{ width: `${String(progressPercent)}%` }}
+          style={{ width: `${String(partialCoverage ? 100 : progressPercent)}%` }}
         />
       </div>
+
+      {partialCoverage ? (
+        <p className="space-muted" role="status" data-testid="workflow-run-flow-coverage-warning">
+          Observations d’étapes partielles : la limite de lecture est atteinte ; le pourcentage
+          global n’est pas calculé sur des données tronquées.
+        </p>
+      ) : null}
 
       {activeLiveStep ? (
         <div
@@ -316,7 +372,7 @@ export function WorkflowRunFlowChart({
                 data-step-id={step.id}
                 data-step-state={step.state}
                 data-step-waiting={isLiveStepWaiting(step.state)}
-                title={LIVE_STEP_STATE_LABELS[step.state]}
+                title={`${step.label} — ${LIVE_STEP_STATE_LABELS[step.state]}${step.detail ? ` · ${step.detail}` : ""}`}
                 aria-current={step.state === "running" ? "step" : undefined}
               >
                 <span className="ui-flow-live-pill-icon" aria-hidden="true">
@@ -340,6 +396,14 @@ export function WorkflowRunFlowChart({
             );
           })}
         </ol>
+      ) : null}
+
+      {hasBatch && batchPhase === "after_batch" && !isTerminalSuccess ? (
+        <p className="space-muted" role="status" data-testid="workflow-run-batch-phase-note">
+          {isTerminalFailure
+            ? "Le traitement de fin de lot s’est interrompu ou a échoué."
+            : "Traitement de fin de lot en attente ou en cours de confirmation."}
+        </p>
       ) : null}
 
       {hasBatch ? (

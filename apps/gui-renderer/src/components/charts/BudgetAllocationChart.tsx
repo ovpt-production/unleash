@@ -26,6 +26,21 @@ function SingleLineYAxisTick({ x = 0, y = 0, payload }: CategoryTickProps) {
   );
 }
 
+function formatBudgetAxisTick(usdValue: number): string {
+  if (!Number.isFinite(usdValue) || usdValue === 0) {
+    return "0 $US";
+  }
+  const abs = Math.abs(usdValue);
+  const maxDigits = abs < 0.01 ? 7 : 2;
+  const minDigits = abs >= 0.01 && !Number.isInteger(usdValue) ? 2 : 0;
+  return new Intl.NumberFormat("fr-FR", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: minDigits,
+    maximumFractionDigits: maxDigits,
+  }).format(usdValue);
+}
+
 export function BudgetAllocationChart({
   previewLimitUsd = null,
   previewLimitMicros = null,
@@ -104,7 +119,7 @@ export function BudgetAllocationChart({
             <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="var(--color-border)" />
             <XAxis
               type="number"
-              tickFormatter={(v: number) => `$${String(v)}`}
+              tickFormatter={formatBudgetAxisTick}
               tick={{ fill: "var(--color-text-secondary)", fontSize: 11 }}
               axisLine={false}
               tickLine={false}

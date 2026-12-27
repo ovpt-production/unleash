@@ -73,7 +73,9 @@ it.each([
     await Promise.resolve();
   });
   await act(async () => {
-    fireEvent.change(screen.getByTestId("timeline-filter-input"), { target: { value: query } });
+    const input = screen.getByTestId("timeline-filter-input");
+    fireEvent.change(input, { target: { value: query } });
+    fireEvent.keyDown(input, { key: "Enter" });
     await Promise.resolve();
   });
   expect(visible()).toEqual([]);
