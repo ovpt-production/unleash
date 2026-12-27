@@ -4,7 +4,7 @@
 use crate::ast::Guard;
 use crate::values::ProjectionPath;
 
-pub(super) fn for_each_guard_path<'a>(
+pub(crate) fn for_each_guard_path<'a>(
     guard: &'a Guard,
     pointer: &str,
     visit: &mut impl FnMut(&'a Guard, &'a ProjectionPath, String),

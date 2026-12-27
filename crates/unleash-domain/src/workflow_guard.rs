@@ -56,6 +56,15 @@ enum ProjectionRead<'a> {
     Unknown,
 }
 
+/// Résultats de prédicats du CSV figés à BodyClosed, hors identifiants de nœuds.
+pub const ROW_TESTS: &str = "/input/rows";
+
+/// Lignes de la révision ou membre de leur projection.
+#[must_use]
+pub fn is_row_path(path: &str) -> bool {
+    path == ROW_TESTS || path.starts_with("/input/rows/")
+}
+
 /// Évalue une garde structurée du DSL (`completion.success_when`) à partir d'une projection
 /// immuable (`pinned_inputs`, `admitted_facts`, `body_results`, `top_items`), avec la même
 /// sémantique trivaluée (`True` / `False` / `Unknown`) que le moteur du harness (`FIAB-1394`).
@@ -73,7 +82,8 @@ pub fn evaluate_workflow_guard_json(
     let inputs_val = pinned_inputs.cloned().map(Value::Object);
     let facts_val = admitted_facts.cloned().map(Value::Object);
     let items_val = top_items.map(|slice| Value::Array(slice.to_vec()));
-    eval_guard(guard_json, &|path| {
+    let rows = body_results.and_then(|m| m.get(ROW_TESTS));
+    eval_guard(guard_json, rows, "", &|path| {
         read_projection_path(
             path,
             inputs_val.as_ref(),
@@ -86,6 +96,8 @@ pub fn evaluate_workflow_guard_json(
 
 fn eval_guard<'a>(
     guard: &Value,
+    rows: Option<&Value>,
+    pointer: &str,
     read: &impl Fn(&str) -> ProjectionRead<'a>,
 ) -> Result<GuardTruth, String> {
     let obj = guard
@@ -96,6 +108,20 @@ fn eval_guard<'a>(
         .and_then(Value::as_str)
         .ok_or_else(|| "opérateur `op` absent dans la garde".to_owned())?;
 
+    if let Some(saved) = rows
+        && obj
+            .get("path")
+            .and_then(Value::as_str)
+            .is_some_and(is_row_path)
+    {
+        return match saved.get(format!("{pointer}/path")) {
+            Some(Value::Bool(true)) => Ok(GuardTruth::True),
+            Some(Value::Bool(false)) => Ok(GuardTruth::False),
+            Some(Value::Null) => Ok(GuardTruth::Unknown),
+            _ => Err("projection des prédicats de lignes incomplète".to_owned()),
+        };
+    }
+
     match op {
         "exists" => {
             let path = required_path(obj)?;
@@ -105,13 +131,18 @@ fn eval_guard<'a>(
                 ProjectionRead::Unknown => GuardTruth::Unknown,
             })
         }
-        "all" => eval_terms(required_terms(obj)?, GuardTruth::False, read),
-        "any" => eval_terms(required_terms(obj)?, GuardTruth::True, read),
+        "all" => eval_terms(required_terms(obj)?, GuardTruth::False, rows, pointer, read),
+        "any" => eval_terms(required_terms(obj)?, GuardTruth::True, rows, pointer, read),
         "not" => {
             let term = obj
                 .get("term")
                 .ok_or_else(|| "champ `term` absent pour `not`".to_owned())?;
-            Ok(negate_truth(eval_guard(term, read)?))
+            Ok(negate_truth(eval_guard(
+                term,
+                rows,
+                &format!("{pointer}/term"),
+                read,
+            )?))
         }
         "eq" => {
             let path = required_path(obj)?;
@@ -167,12 +198,15 @@ fn eval_guard<'a>(
 fn eval_terms<'a>(
     terms: &[Value],
     decisive: GuardTruth,
+    rows: Option<&Value>,
+    pointer: &str,
     read: &impl Fn(&str) -> ProjectionRead<'a>,
 ) -> Result<GuardTruth, String> {
     terms
         .iter()
-        .try_fold(negate_truth(decisive), |previous, term| {
-            let current = eval_guard(term, read)?;
+        .enumerate()
+        .try_fold(negate_truth(decisive), |previous, (index, term)| {
+            let current = eval_guard(term, rows, &format!("{pointer}/terms/{index}"), read)?;
             Ok(match (previous, current) {
                 (left, right) if left == decisive || right == decisive => decisive,
                 (GuardTruth::Unknown, _) | (_, GuardTruth::Unknown) => GuardTruth::Unknown,
