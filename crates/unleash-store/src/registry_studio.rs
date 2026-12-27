@@ -1408,9 +1408,10 @@ impl UnleashStore {
                 ],
             )?;
 
+            let passed_eval_id = (result_str == "passed").then(|| eval_id.to_string());
             tx.execute(
                 "UPDATE registry_drafts SET validation_report_id = ?1 WHERE draft_id = ?2",
-                params![eval_id.to_string(), cur.draft_id.to_string()],
+                params![passed_eval_id, cur.draft_id.to_string()],
             )?;
 
             let report = read_evaluation_report_conn(tx, &cfg, eval_id)?;

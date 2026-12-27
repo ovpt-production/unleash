@@ -649,11 +649,14 @@ fn collect_studio_draft_items_sql(
     items: &mut Vec<(RegistrySearchItem, u8)>,
 ) -> Result<(), StoreError> {
     let mut d_stmt = conn.prepare(
-        "SELECT draft_id, scope_kind, scope_owner_key, entry_id, validation_report_id, revision
-           FROM registry_drafts
-          WHERE entry_kind = ?1
-            AND (?2 IS NULL OR scope_kind = ?2)
-          ORDER BY entry_id ASC",
+        "SELECT d.draft_id, d.scope_kind, d.scope_owner_key, d.entry_id,
+                d.validation_report_id, d.revision, e.result
+           FROM registry_drafts d
+           LEFT JOIN evaluation_reports e
+             ON e.evaluation_report_id = d.validation_report_id
+          WHERE d.entry_kind = ?1
+            AND (?2 IS NULL OR d.scope_kind = ?2)
+          ORDER BY d.entry_id ASC",
     )?;
     let drafts = d_stmt
         .query_map(params![kind.as_str(), scope_str], |r| {
@@ -664,10 +667,11 @@ fn collect_studio_draft_items_sql(
                 r.get::<_, String>(3)?,
                 r.get::<_, Option<String>>(4)?,
                 r.get::<_, i64>(5)?,
+                r.get::<_, Option<String>>(6)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    for (draft_id, sk_str, owner, entry_id, val_id, rev) in drafts {
+    for (draft_id, sk_str, owner, entry_id, val_id, rev, eval_res) in drafts {
         let sk = parse_registry_scope(&sk_str)?;
         if !check_registry_read_visibility(conn, sk, &owner, explicit_project, allowed)? {
             continue;
@@ -678,7 +682,7 @@ fn collect_studio_draft_items_sql(
         {
             continue;
         }
-        let st = if val_id.is_some() {
+        let st = if val_id.is_some() && eval_res.as_deref() == Some("passed") {
             "validated"
         } else {
             "draft"
