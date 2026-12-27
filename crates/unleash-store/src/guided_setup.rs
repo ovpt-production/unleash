@@ -842,7 +842,7 @@ fn tx_create_guided_setup_draft(
     }
 
     let content_hash = publish_staged_cas_tx(tx, config, now_ms, staged)?;
-    let env = read_env_facts_for_doc_conn(tx, Some(&req.document))?;
+    let env = read_env_facts_for_doc_conn(tx, Some(&req.document), req.project_id)?;
     let preview = build_setup_preview(
         draft_id,
         Revision::new(1),
@@ -972,7 +972,7 @@ fn tx_save_guided_setup_draft(
 
     let content_hash = publish_staged_cas_tx(tx, config, now_ms, staged)?;
     let next_rev = Revision::new(current.revision.as_u64().saturating_add(1));
-    let env = read_env_facts_for_doc_conn(tx, Some(&req.document))?;
+    let env = read_env_facts_for_doc_conn(tx, Some(&req.document), next_project)?;
     let preview = build_setup_preview(
         req.draft_id,
         next_rev,
@@ -1073,7 +1073,7 @@ fn tx_validate_guided_setup(
     }
 
     let document = read_draft_document_conn(tx, config, draft.content_hash)?;
-    let env = read_env_facts_for_doc_conn(tx, Some(&document))?;
+    let env = read_env_facts_for_doc_conn(tx, Some(&document), draft.project_id)?;
     let preview = build_setup_preview(
         draft.draft_id,
         draft.revision,
@@ -1326,7 +1326,7 @@ fn tx_apply_guided_setup(
     }
 
     let document = read_draft_document_conn(tx, config, draft.content_hash)?;
-    let env = read_env_facts_for_doc_conn(tx, Some(&document))?;
+    let env = read_env_facts_for_doc_conn(tx, Some(&document), draft.project_id)?;
     let recomputed = build_setup_preview(
         draft.draft_id,
         draft.revision,
@@ -1647,27 +1647,42 @@ fn find_template_spec(template_version_id: &str) -> Option<&'static StaticTempla
 }
 
 fn read_env_facts_conn(conn: &Connection) -> Result<EnvFacts, StoreError> {
-    read_env_facts_for_doc_conn(conn, None)
+    read_env_facts_for_doc_conn(conn, None, None)
 }
 
 fn read_env_facts_for_doc_conn(
     conn: &Connection,
     doc: Option<&GuidedSetupDocument>,
+    target_project_id: Option<ProjectId>,
 ) -> Result<EnvFacts, StoreError> {
     let has_active_provider: bool =
         conn.query_row("SELECT EXISTS(SELECT 1 FROM provider_profiles)", [], |r| {
             r.get(0)
         })?;
-    let has_registered_repo: bool = conn.query_row(
-        "SELECT EXISTS(
-            SELECT 1 FROM projects
-             WHERE state = 'active'
-               AND json_valid(repositories_json)
-               AND json_array_length(repositories_json) > 0
-         )",
-        [],
-        |r| r.get(0),
-    )?;
+    let has_registered_repo: bool = match (doc.is_some(), target_project_id) {
+        (true, Some(pid)) => conn.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM projects
+                 WHERE project_id = ?1
+                   AND state = 'active'
+                   AND json_valid(repositories_json)
+                   AND json_array_length(repositories_json) > 0
+             )",
+            [pid.to_string()],
+            |r| r.get(0),
+        )?,
+        (true, None) => false,
+        (false, _) => conn.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM projects
+                 WHERE state = 'active'
+                   AND json_valid(repositories_json)
+                   AND json_array_length(repositories_json) > 0
+             )",
+            [],
+            |r| r.get(0),
+        )?,
+    };
     let has_browser_runtime: bool = conn.query_row(
         "SELECT EXISTS(
             SELECT 1 FROM registry_versions
@@ -1809,7 +1824,7 @@ fn compute_setup_preview_conn(
 ) -> Result<SetupPreview, StoreError> {
     let draft = read_draft_record_conn(conn, draft_id)?;
     let document = read_draft_document_conn(conn, config, draft.content_hash)?;
-    let env = read_env_facts_for_doc_conn(conn, Some(&document))?;
+    let env = read_env_facts_for_doc_conn(conn, Some(&document), draft.project_id)?;
     build_setup_preview(
         draft.draft_id,
         draft.revision,
