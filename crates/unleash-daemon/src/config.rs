@@ -214,6 +214,8 @@ pub struct DaemonConfig {
     /// Répertoire mTLS monté en lecture seule (`tls.crt`, `tls.key`, `ca.crt` optionnel) épinglé
     /// au démarrage (`unleashd --pinned-guard-mtls-dir`, posé par `unleash worker persistent-ui`)
     /// pour authentifier l'adaptateur `GuardTransport::HttpsMtls` sans stocker de clé dans `SQLite`.
+    /// Il porte aussi l'identité `GuardPort` propre à l'atelier (`workspace-guard.token` et
+    /// `workspace-guard-hmac.key`), obligatoire hors loopback.
     pub pinned_guard_mtls_dir: Option<PathBuf>,
     /// Secrets canaris additionnels à expurger des journaux terminal et à transmettre via `canaries.secret` (`SEC-001`).
     pub terminal_canary_secrets: Vec<unleash_platform::keyring::SecretString>,

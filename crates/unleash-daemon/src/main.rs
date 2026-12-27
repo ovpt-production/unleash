@@ -81,7 +81,8 @@ struct Args {
     /// Pin `guard_required` towards this AI-Guard endpoint for the whole process lifetime.
     #[arg(long)]
     pinned_guard_endpoint: Option<String>,
-    /// Pin read-only mTLS directory (`tls.crt`, `tls.key`, optional `ca.crt`) for `HttpsMtls` `GuardPort`.
+    /// Pin read-only mTLS directory (`tls.crt`, `tls.key`, optional `ca.crt`) for `HttpsMtls` `GuardPort`,
+    /// with the workspace's own `workspace-guard.token` and `workspace-guard-hmac.key`.
     #[arg(long)]
     pinned_guard_mtls_dir: Option<PathBuf>,
 }

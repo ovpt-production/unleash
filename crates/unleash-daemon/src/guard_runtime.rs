@@ -465,6 +465,7 @@ impl Drop for GuardHttpCredentialBundle {
     }
 }
 
+#[derive(Default)]
 struct ResolvedGuardCredentials {
     bearer_token: Option<SecretString>,
     hmac_key: Option<SecretString>,
@@ -473,6 +474,11 @@ struct ResolvedGuardCredentials {
 }
 
 const MAX_GUARD_MTLS_FILE_BYTES: usize = 256 * 1024;
+
+/// `GuardPort` identity AI-Guard issues to this workspace alone, mounted next to `tls.crt`.
+/// Never the tenant's own token or key: the workspace user can read every file of its Pod.
+const WORKSPACE_GUARD_TOKEN_FILE: &str = "workspace-guard.token";
+const WORKSPACE_GUARD_HMAC_FILE: &str = "workspace-guard-hmac.key";
 
 fn read_bounded_guard_pem(
     path: &Path,
@@ -497,6 +503,23 @@ fn read_bounded_guard_pem(
     Ok(Zeroizing::new(bytes))
 }
 
+/// Reads one optional identity file, without the line ending a mounted secret may carry.
+fn read_workspace_guard_secret(
+    dir: &Path,
+    name: &str,
+) -> Result<Option<SecretString>, ActionBrokerError> {
+    let path = dir.join(name);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let raw = read_bounded_guard_pem(&path, name)?;
+    let text = std::str::from_utf8(&raw).map_err(|_| ActionBrokerError::GuardUnavailable {
+        reason: format!("Fichier {name} AI-Guard illisible"),
+    })?;
+    let secret = text.trim_end_matches(['\r', '\n']);
+    Ok(Some(SecretString::from(secret.to_owned())))
+}
+
 fn load_pinned_guard_mtls_credentials(
     dir: &Path,
 ) -> Result<ResolvedGuardCredentials, ActionBrokerError> {
@@ -519,9 +542,16 @@ fn load_pinned_guard_mtls_credentials(
     } else {
         None
     };
+    let bearer_token = read_workspace_guard_secret(dir, WORKSPACE_GUARD_TOKEN_FILE)?;
+    let hmac_key = read_workspace_guard_secret(dir, WORKSPACE_GUARD_HMAC_FILE)?;
+    if bearer_token.is_some() != hmac_key.is_some() {
+        return Err(ActionBrokerError::GuardUnavailable {
+            reason: "Jeton et clé HMAC GuardPort de l'atelier vont ensemble".into(),
+        });
+    }
     Ok(ResolvedGuardCredentials {
-        bearer_token: None,
-        hmac_key: None,
+        bearer_token,
+        hmac_key,
         client_identity_pem: Some(combined),
         tls_root_certs_pem,
     })
@@ -713,7 +743,7 @@ fn resolve_client_identity_pem(
     }
 }
 
-fn build_guard_adapter_config_builder(
+pub(crate) fn build_guard_adapter_config_builder(
     endpoint: &str,
     allow_loopback_http: bool,
     is_mtls: bool,
@@ -740,6 +770,48 @@ fn build_guard_adapter_config_builder(
             .preferred_contract_version(unleash_guard_adapter::CONTRACT_VERSION_V1_1);
     }
     builder
+}
+
+/// The only place where credentials reach the adapter, whatever their source.
+fn build_guard_adapter_config(
+    mut builder: unleash_guard_adapter::GuardAdapterConfigBuilder,
+    creds: ResolvedGuardCredentials,
+) -> Result<GuardAdapterConfig, ActionBrokerError> {
+    if let Some(tok) = creds.bearer_token {
+        builder = builder.bearer_token(tok);
+    }
+    if let Some(key) = creds.hmac_key {
+        builder = builder.hmac_key(key);
+    }
+    if let Some(mut ident) = creds.client_identity_pem {
+        builder = builder.client_identity_pem(std::mem::take(&mut *ident));
+    }
+    if let Some(ca) = creds.tls_root_certs_pem {
+        builder = builder.tls_root_certs_pem(ca);
+    }
+    builder
+        .build()
+        .map_err(|err| ActionBrokerError::GuardUnavailable {
+            reason: err.to_string(),
+        })
+}
+
+/// Settings without `secret_ref_id`: in mTLS, the pinned directory authenticates the adapter.
+/// `ConfigureGuard` and the runtime share this step, so an accepted setting can always be built.
+pub(crate) fn build_pinned_guard_adapter_config(
+    builder: unleash_guard_adapter::GuardAdapterConfigBuilder,
+    is_mtls: bool,
+    pinned_mtls_dir: Option<&Path>,
+) -> Result<GuardAdapterConfig, ActionBrokerError> {
+    let creds = if is_mtls {
+        let dir = pinned_mtls_dir.ok_or_else(|| ActionBrokerError::GuardUnavailable {
+            reason: "mTLS AI-Guard exige secret_ref_id portant l'identité TLS cliente".into(),
+        })?;
+        load_pinned_guard_mtls_credentials(dir)?
+    } else {
+        ResolvedGuardCredentials::default()
+    };
+    build_guard_adapter_config(builder, creds)
 }
 
 async fn build_http_guard_adapter(
@@ -775,7 +847,7 @@ async fn build_http_guard_adapter(
         }
     };
 
-    let mut builder = build_guard_adapter_config_builder(
+    let builder = build_guard_adapter_config_builder(
         endpoint,
         allow_loopback_http,
         is_mtls,
@@ -783,7 +855,7 @@ async fn build_http_guard_adapter(
         mapping_profile,
     );
 
-    if let Some(ref sref_id) = cfg.secret_ref_id {
+    let adapter_cfg = if let Some(ref sref_id) = cfg.secret_ref_id {
         let kr = keyring.ok_or_else(|| ActionBrokerError::GuardUnavailable {
             reason: "Aucun coffre de secrets actif pour authentifier AI-Guard".into(),
         })?;
@@ -793,38 +865,11 @@ async fn build_http_guard_adapter(
                 reason: "mTLS AI-Guard exige une identité TLS cliente (certificat + clé) dans secret_ref_id".into(),
             });
         }
-        if let Some(tok) = creds.bearer_token {
-            builder = builder.bearer_token(tok);
-        }
-        if let Some(key) = creds.hmac_key {
-            builder = builder.hmac_key(key);
-        }
-        if let Some(mut ident) = creds.client_identity_pem {
-            builder = builder.client_identity_pem(std::mem::take(&mut *ident));
-        }
-        if let Some(ca) = creds.tls_root_certs_pem {
-            builder = builder.tls_root_certs_pem(ca);
-        }
-    } else if is_mtls {
-        let mtls_dir = lookup_pinned_guard_mtls_dir_for_store(store).ok_or_else(|| {
-            ActionBrokerError::GuardUnavailable {
-                reason: "mTLS AI-Guard exige secret_ref_id portant l'identité TLS cliente".into(),
-            }
-        })?;
-        let mut creds = load_pinned_guard_mtls_credentials(&mtls_dir)?;
-        if let Some(mut ident) = creds.client_identity_pem.take() {
-            builder = builder.client_identity_pem(std::mem::take(&mut *ident));
-        }
-        if let Some(ca) = creds.tls_root_certs_pem.take() {
-            builder = builder.tls_root_certs_pem(ca);
-        }
-    }
-
-    let adapter_cfg = builder
-        .build()
-        .map_err(|err| ActionBrokerError::GuardUnavailable {
-            reason: err.to_string(),
-        })?;
+        build_guard_adapter_config(builder, creds)?
+    } else {
+        let mtls_dir = lookup_pinned_guard_mtls_dir_for_store(store);
+        build_pinned_guard_adapter_config(builder, is_mtls, mtls_dir.as_deref())?
+    };
     let adapter = HttpGuardAdapter::new(adapter_cfg)
         .map_err(|err| ActionBrokerError::GuardUnavailable {
             reason: err.to_string(),

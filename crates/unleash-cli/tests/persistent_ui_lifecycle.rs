@@ -4,7 +4,8 @@
 //! 1. Pré-vol Zero-Secret (refus `OPENAI_API_KEY`) et `GuardPort` obligatoire (refus `guard_optional`) ;
 //! 2. Cycle réel complet `start → CreateProject + /workspace/tache-x.txt + contrôle GuardRequired & C14
 //!    → SIGTERM pause (< 3 s, exit 0) → resume → PRAGMA integrity_check + persistance totale` ;
-//! 3. Refus fail-closed au démarrage si `unleash-authority.db` est corrompue.
+//! 3. Refus fail-closed au démarrage si `unleash-authority.db` est corrompue ;
+//! 4. Refus au démarrage si AI-Guard n'a pas monté l'identité `GuardPort` de l'atelier (CLDB-114).
 
 #![allow(
     clippy::unwrap_used,
@@ -13,6 +14,7 @@
     clippy::too_many_lines
 )]
 
+use std::io::Read as _;
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -53,6 +55,45 @@ fn write_hmac_key_file(dir: &Path, key: &[u8]) -> PathBuf {
     std::fs::write(&p, hex::encode(key)).expect("write hmac key");
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o400)).expect("chmod 400");
     p
+}
+
+/// Certificat client et autorité, comme AI-Guard les monte dans l'atelier (clé fabriquée ici).
+fn write_mtls_files(dir: &Path) {
+    let system = Path::new("/usr/bin/openssl");
+    let out = Command::new(if system.is_file() {
+        system
+    } else {
+        Path::new("openssl")
+    })
+    .args([
+        "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+    ])
+    .args([
+        "-subj",
+        "/CN=atelier",
+        "-keyout",
+        "tls.key",
+        "-out",
+        "tls.crt",
+    ])
+    .current_dir(dir)
+    .output()
+    .expect("run openssl");
+    assert!(
+        out.status.success(),
+        "openssl : {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::copy(dir.join("tls.crt"), dir.join("ca.crt")).expect("write ca.crt");
+}
+
+/// Identité `GuardPort` de l'atelier, montée par AI-Guard à côté de `tls.crt`.
+const GUARD_IDENTITY_FILES: [&str; 2] = ["workspace-guard.token", "workspace-guard-hmac.key"];
+
+fn write_guard_identity(dir: &Path) {
+    for name in GUARD_IDENTITY_FILES {
+        std::fs::write(dir.join(name), "valeur-factice-".repeat(3)).expect("write identity");
+    }
 }
 
 fn make_dist_dir(root: &Path) -> PathBuf {
@@ -137,6 +178,7 @@ fn base_persistent_ui_cmd(
             "https://gateway-mtls.ai-guard.svc:8443",
         )
         .env("UNLEASH_GUARD_MODE", "required_fail_closed")
+        .env("UNLEASH_MTLS_DIR", key_file.parent().expect("secrets dir"))
         .env("UNLEASH_C14_RELAY_URL", "https://aifm-c14.internal/v1")
         .env("UNLEASH_MODEL_PROFILE", "sovereign-c14-mistral")
         .env(
@@ -199,6 +241,8 @@ async fn t_m42_persistent_ui_zero_secret_guard_required_and_start_pause_resume_l
 
     let hmac_key = [0x33u8; 32];
     let key_file = write_hmac_key_file(&secrets_dir, &hmac_key);
+    write_mtls_files(&secrets_dir);
+    write_guard_identity(&secrets_dir);
     let dist_dir = make_dist_dir(sandbox.path());
     let tenant_id = Uuid::from_u128(0x2222_3333_4444_5555_6666_7777_8888_9999);
     let workspace_id = Uuid::from_u128(0x0042_0042_0042_0042_0042_0042_0042_0042);
@@ -552,4 +596,82 @@ async fn t_m42_persistent_ui_zero_secret_guard_required_and_start_pause_resume_l
         !corrupt_out.status.success(),
         "une base SQLite corrompue doit échouer fail-closed au démarrage"
     );
+}
+
+#[tokio::test]
+async fn cldb_114_atelier_sans_identite_guardport_ne_s_ouvre_pas_et_dit_pourquoi() {
+    let sandbox = local_test_dir("cldb114").expect("sandbox");
+    let workspace_dir = sandbox.path().join("workspace");
+    let secrets_dir = sandbox.path().join("secrets");
+    std::fs::create_dir_all(&workspace_dir).expect("mkdir workspace");
+    std::fs::create_dir_all(&secrets_dir).expect("mkdir secrets");
+    let key_file = write_hmac_key_file(&secrets_dir, &[0x33u8; 32]);
+    let dist_dir = make_dist_dir(sandbox.path());
+    let workspace_id = Uuid::from_u128(0xC114);
+    let start = |port: u16, stderr: Stdio| {
+        base_persistent_ui_cmd(
+            &workspace_dir,
+            &key_file,
+            &dist_dir,
+            port,
+            Uuid::from_u128(0x2222),
+            workspace_id,
+            &format!("/ui-proxy/workspaces/{workspace_id}"),
+        )
+        .stdout(Stdio::null())
+        .stderr(stderr)
+        .spawn()
+        .expect("spawn persistent-ui")
+    };
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .expect("reqwest client");
+
+    // Certificats seuls : AI-Guard refuserait chaque action, l'atelier ne s'ouvre pas.
+    write_mtls_files(&secrets_dir);
+    let port = free_loopback_port();
+    let mut refused = start(port, Stdio::piped());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = refused.try_wait().expect("try_wait") {
+            break status;
+        }
+        let opened = http
+            .get(format!("http://127.0.0.1:{port}/api/v1/healthz"))
+            .send()
+            .await
+            .is_ok_and(|resp| resp.status().is_success());
+        if opened || Instant::now() >= deadline {
+            send_sigterm(refused.id());
+            refused.wait().expect("wait refused");
+            panic!("atelier ouvert ({opened}) alors qu'AI-Guard refusera chacune de ses actions");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let mut reason = String::new();
+    refused
+        .stderr
+        .take()
+        .expect("stderr")
+        .read_to_string(&mut reason)
+        .expect("read stderr");
+    assert!(!status.success(), "{reason}");
+    assert!(reason.contains("identité GuardPort"), "{reason}");
+
+    // Avec l'identité l'atelier s'ouvre ; une fois réglé, il rouvre même si AI-Guard la retire.
+    write_guard_identity(&secrets_dir);
+    for identity_mounted in [true, false] {
+        if !identity_mounted {
+            for name in GUARD_IDENTITY_FILES {
+                std::fs::remove_file(secrets_dir.join(name)).expect("remove identity");
+            }
+        }
+        let port = free_loopback_port();
+        let mut opened = start(port, Stdio::inherit());
+        wait_healthz_ready(&http, port).await;
+        send_sigterm(opened.id());
+        assert!(opened.wait().expect("wait opened").success());
+    }
 }

@@ -591,7 +591,7 @@ fn validate_external_guard_config(
     config: &mut unleash_store::GuardConfigInput,
     http_transport_alias: bool,
     allow_loopback: bool,
-    has_pinned_mtls_dir: bool,
+    pinned_mtls_dir: Option<&std::path::Path>,
     command_id: CommandId,
 ) -> Result<(), IpcError> {
     let invalid = || invalid_security_admin_command(command_id);
@@ -609,7 +609,7 @@ fn validate_external_guard_config(
         || trimmed_ep.len() > 1024
         || (config.transport == unleash_store::GuardTransport::HttpsMtls
             && (!trimmed_ep.starts_with("https://")
-                || (!has_pinned_mtls_dir
+                || (pinned_mtls_dir.is_none()
                     && config
                         .secret_ref_id
                         .as_deref()
@@ -623,10 +623,35 @@ fn validate_external_guard_config(
         .allow_loopback_http(allow_loopback)
         .build()
         .map_err(|_| invalid())?;
+    let mapping_profile =
+        crate::guard_runtime::parse_mapping_profile(&config.guard_mapping_profile)
+            .map_err(|_| invalid())?;
+    // Accepter un réglage que l'adaptateur refusera ensuite bloquerait chaque action.
+    if config.secret_ref_id.is_none() {
+        let is_mtls = config.transport == unleash_store::GuardTransport::HttpsMtls;
+        let builder = crate::guard_runtime::build_guard_adapter_config_builder(
+            &trimmed_ep,
+            allow_loopback,
+            is_mtls,
+            config.evaluate_timeout_ms,
+            &mapping_profile,
+        );
+        crate::guard_runtime::build_pinned_guard_adapter_config(builder, is_mtls, pinned_mtls_dir)
+            .map_err(|err| {
+                IpcError::new(
+                    ErrorCode::InvalidArgument,
+                    None,
+                    format!(
+                        "Réglage AI-Guard inutilisable, toute action serait refusée ({err}). \
+                         Renseigner secret_ref_id ou, dans un atelier, faire monter par AI-Guard \
+                         son identité GuardPort"
+                    ),
+                    RetryClass::Never,
+                )
+                .with_command_id(command_id)
+            })?;
+    }
     config.endpoint = Some(trimmed_ep);
-
-    crate::guard_runtime::parse_mapping_profile(&config.guard_mapping_profile)
-        .map_err(|_| invalid())?;
 
     if config.guard_mode == unleash_store::GuardPolicyMode::GuardRequired {
         if config.fallback_policy_ref.is_some() {
@@ -708,12 +733,12 @@ fn prepare_guard_mutation(
         }
         unleash_store::GuardPolicyMode::GuardRequired
         | unleash_store::GuardPolicyMode::GuardOptional => {
-            let has_pinned_mtls_dir = crate::guard_runtime::pinned_guard_mtls_dir(state).is_some();
+            let pinned_mtls_dir = crate::guard_runtime::pinned_guard_mtls_dir(state);
             validate_external_guard_config(
                 &mut config,
                 http_transport_alias,
                 allow_loopback,
-                has_pinned_mtls_dir,
+                pinned_mtls_dir.as_deref(),
                 cmd.command_id,
             )?;
         }

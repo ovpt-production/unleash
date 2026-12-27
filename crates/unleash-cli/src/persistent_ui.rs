@@ -10,6 +10,8 @@
 //!    `--verify-integrity-on-boot` (`PRAGMA integrity_check` fail-closed), un socket Unix `0600`
 //!    dans `/tmp` (zéro écriture hors `/workspace` et `/tmp`) et `--pinned-guard-endpoint`
 //!    (`UNLEASH_GUARD_URL`) : le daemon refuse ensuite toute autre configuration Guard.
+//!    `--pinned-guard-mtls-dir` lui donne le certificat client et l'identité `GuardPort` propre à
+//!    l'atelier ; sans elle, `ConfigureGuard` est refusé et l'atelier ne s'ouvre pas.
 //! 3. Configure de manière idempotente via IPC (`UnleashClient`) :
 //!    - `ConfigureGuard` (`guard_required`, `unleash.guard_mapping.approval_v1`),
 //!    - `SetProviderProfile` (`aifm_relay` Zero-Secret vers `UNLEASH_C14_RELAY_URL` / `UNLEASH_MODEL_PROFILE`).
