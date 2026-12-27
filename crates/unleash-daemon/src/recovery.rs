@@ -421,3 +421,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod cldb_396_tests;

@@ -761,6 +761,7 @@ struct CollectedSourceDelta {
     object_deletions: Vec<SourceObjectDeletionRow>,
     secret_revocations: Vec<SourceSecretRevocationRow>,
     subject_revocations: Vec<SourceSubjectRevocationRow>,
+    def_revocations: (Vec<String>, Vec<(String, String, Vec<serde_json::Value>)>),
     budget_accounts: Vec<SourceBudgetRow>,
     budget_reservations: Vec<SourceReservationRow>,
     capsule_actions: Vec<CapsuleActionDelta>,
@@ -783,6 +784,78 @@ fn source_data_version(conn: &Connection) -> Result<i64, StoreError> {
     Ok(conn.pragma_query_value(None, "data_version", |row| row.get(0))?)
 }
 
+fn rev_tomb(entity_id: String, ts: i64) -> CapsuleTombstoneDelta {
+    CapsuleTombstoneDelta {
+        kind: CapsuleTombstoneKind::SubjectRevocation,
+        entity_id,
+        sub_id: None,
+        status: "revoked".into(),
+        reason: Some("definition_revoked".into()),
+        updated_at_ms: TimestampMs::new(ts),
+    }
+}
+fn collect_definition_revocations(
+    conn: &Connection,
+    d: &mut CollectedSourceDelta,
+) -> Result<(), StoreError> {
+    let mut s1 = conn.prepare("SELECT registry_version_id, published_at_ms FROM registry_versions WHERE publication_state = 'revoked'")?;
+    for row in s1.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? {
+        let (id, ts): (String, i64) = row?;
+        d.tombstones
+            .push(rev_tomb(format!("registry_version:{id}"), ts));
+        d.def_revocations.0.push(id);
+    }
+    let mut s2 = conn.prepare("SELECT scope_kind, scope_id, model_policy_history_json, updated_at_ms FROM settings WHERE model_policy_history_json != '[]'")?;
+    for row in s2.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))? {
+        let (sk, sid, hist, ts): (String, String, String, i64) = row?;
+        let mut revs: Vec<serde_json::Value> = serde_json::from_str(&hist).unwrap_or_default();
+        revs.retain(|f| f["kind"] == "revoked");
+        for rf in &revs {
+            d.tombstones.push(rev_tomb(
+                format!(
+                    "model_policy:{sk}:{sid}:{}@{}",
+                    rf["policy_id"].as_str().unwrap_or(""),
+                    rf["version"].as_u64().unwrap_or(0)
+                ),
+                ts,
+            ));
+        }
+        if !revs.is_empty() {
+            d.def_revocations.1.push((sk, sid, revs));
+        }
+    }
+    Ok(())
+}
+fn apply_definition_revocations(
+    tx: &rusqlite::Transaction<'_>,
+    defs: &(Vec<String>, Vec<(String, String, Vec<serde_json::Value>)>),
+) -> Result<(), StoreError> {
+    for id in &defs.0 {
+        tx.execute("UPDATE registry_versions SET publication_state = 'revoked' WHERE registry_version_id = ?1 AND publication_state != 'revoked'", [id.as_str()])?;
+    }
+    for (sk, sid, revs) in &defs.1 {
+        let Some(cur): Option<String> = tx.query_row("SELECT model_policy_history_json FROM settings WHERE scope_kind = ?1 AND scope_id = ?2", rusqlite::params![sk, sid], |r| r.get(0)).optional()? else { continue };
+        let mut tf: Vec<serde_json::Value> = serde_json::from_str(&cur).unwrap_or_default();
+        let before = tf.len();
+        for rf in revs {
+            let (p, v) = (&rf["policy_id"], &rf["version"]);
+            if tf.iter().any(|f| {
+                f["kind"] == "published"
+                    && f["document"]["policy_id"] == *p
+                    && f["document"]["version"] == *v
+            }) && !tf
+                .iter()
+                .any(|f| f["kind"] == "revoked" && f["policy_id"] == *p && f["version"] == *v)
+            {
+                tf.push(rf.clone());
+            }
+        }
+        if tf.len() > before {
+            tx.execute("UPDATE settings SET model_policy_history_json = ?1 WHERE scope_kind = ?2 AND scope_id = ?3", rusqlite::params![serde_json::to_string(&tf)?, sk, sid])?;
+        }
+    }
+    Ok(())
+}
 fn open_restore_source(
     req: &RestoreBackupRequest,
     access: OpenFlags,
@@ -1872,6 +1945,9 @@ fn collect_source_delta(
             delta.subject_revocations.push(sr);
         }
     }
+    if src_schema_ver >= 3 {
+        collect_definition_revocations(&src_conn, &mut delta)?;
+    }
 
     // Receipts postérieurs au snapshot : contenu, cutoff et lignée historiques exacts.
     {
@@ -2812,6 +2888,9 @@ pub(crate) fn execute_restore_backup(
             )
             .map_err(StoreError::from_rusqlite)?;
         }
+    }
+    if target_schema_ver >= 3 {
+        apply_definition_revocations(&tx, &src_delta.def_revocations)?;
     }
 
     for res in &src_delta.budget_reservations {
