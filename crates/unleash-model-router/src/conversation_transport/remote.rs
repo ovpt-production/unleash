@@ -378,7 +378,16 @@ impl RemoteExecutor<'_> {
                 }
             }
         }
-        let mut response = request.send().await.map_err(|_| unknown())?;
+        let mut response = request.send().await.map_err(|err| {
+            if crate::tls::is_pre_http_unreachable(&err) {
+                ActionExecutionFailure::ConfirmedFailureNoEffect {
+                    dispatch_id,
+                    reason: "provider_unreachable".into(),
+                }
+            } else {
+                unknown()
+            }
+        })?;
         let status = response.status().as_u16();
         if status == 429 {
             *self.rate_limited.lock().map_err(|_| unknown())? = Some(RateLimited {

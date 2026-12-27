@@ -120,6 +120,7 @@ pub(crate) fn start_for_receipt(
                                 | "provider_access_refused"
                                 | "provider_model_unavailable"
                                 | "provider_request_rejected"
+                                | "provider_unreachable"
                                 | "conversation_rate_limited"
                                 | "conversation_dialect_unsupported"
                                 | "conversation_auth_unsupported"

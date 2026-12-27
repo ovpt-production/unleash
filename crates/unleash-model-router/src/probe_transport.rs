@@ -696,6 +696,10 @@ impl ProbeExecutor<'_> {
                     }
                 }
             }
+            ExchangeFailure::Unreachable => ActionExecutionFailure::ConfirmedFailureNoEffect {
+                dispatch_id,
+                reason: "provider_unreachable".into(),
+            },
             ExchangeFailure::Unknown => unknown(),
         }
     }
@@ -903,3 +907,7 @@ impl ActionExecutorPort for ProbeExecutor<'_> {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "cldb_439_probe_tests.rs"]
+mod cldb_439_probe_tests;

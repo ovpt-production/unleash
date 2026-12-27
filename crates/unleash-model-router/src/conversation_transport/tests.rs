@@ -1364,3 +1364,6 @@ async fn cldb_194_pinned_token_file_sends_fresh_header_rotates_and_redacts_refle
     );
     Ok(())
 }
+
+#[path = "cldb_439_tests.rs"]
+mod cldb_439_tests;

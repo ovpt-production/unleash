@@ -676,6 +676,28 @@ pub async fn discover_gemini_models(
     serde_json::from_slice(&bytes).map_err(|_| TlsTransportError::InventoryRejected { status: 0 })
 }
 
+/// Indique si la chaîne d'erreurs transporte un échec de poignée de main TLS (`rustls::Error`),
+/// y compris lorsqu'il est doublement encapsulé dans `std::io::Error` par `hyper-rustls`.
+pub(crate) fn has_tls_error_source(err: &(dyn std::error::Error + 'static)) -> bool {
+    if err.is::<tokio_rustls::rustls::Error>() {
+        return true;
+    }
+    if let Some(io) = err.downcast_ref::<std::io::Error>()
+        && let Some(inner) = io.get_ref()
+        && has_tls_error_source(inner)
+    {
+        return true;
+    }
+    err.source().is_some_and(has_tls_error_source)
+}
+
+/// Distingue une connexion impossible avant tout échange HTTP (port fermé, DNS, builder)
+/// d'un échec de poignée de main TLS (`rustls::Error`), qui reste classé en issue inconnue
+/// conformément à `T-F012-007/015` et `connect_transport.rs`.
+pub(crate) fn is_pre_http_unreachable(err: &reqwest::Error) -> bool {
+    err.is_builder() || (err.is_connect() && !has_tls_error_source(err))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -127,11 +127,12 @@ pub const REMOTE_PROBE_RATE_LIMITED_UNMAPPED: &str = "provider_rate_limited_unma
 pub const REMOTE_PROBE_RATE_LIMITED: &str = "provider_rate_limited";
 
 /// Motifs fermés de refus fournisseur avant génération (`401`/`403`/`404`/`400`/`413`/`415`/`422`).
-pub const REMOTE_PROBE_REFUSAL_REASONS: [&str; 4] = [
+pub const REMOTE_PROBE_REFUSAL_REASONS: [&str; 5] = [
     "provider_authentication_refused",
     "provider_access_refused",
     "provider_model_unavailable",
     "provider_request_rejected",
+    "provider_unreachable",
 ];
 
 /// Indique si un motif appartient au jeu fermé des refus fournisseur certains avant génération.
