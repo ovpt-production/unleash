@@ -489,9 +489,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                     return;
                   }
 
-                  const opaqueRef = outcome.secret_ref_id.startsWith("os-secret:")
-                    ? outcome.secret_ref_id
-                    : `os-secret:${outcome.secret_ref_id}`;
+                  const opaqueRef = outcome.secret_ref_id;
                   const bindReceipt = await cmd.submitReceipt("SetSecretReference", {
                     projectId: null,
                     aggregateId: boundSecretRefId,
