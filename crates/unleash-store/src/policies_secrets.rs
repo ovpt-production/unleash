@@ -5,10 +5,12 @@
 use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use unleash_domain::{
-    ActorId, GuardMode, IdGeneratorPort, ProjectId, Revision, SecretRef, Sha256Digest, TimestampMs,
+    ActorId, CommandId, GuardMode, IdGeneratorPort, ProjectId, Revision, SecretRef, Sha256Digest,
+    TimestampMs,
 };
 use unleash_protocol::{ReasonCode, canonical_sha256};
 
+use crate::commands::read_command_receipt_inspection;
 use crate::error::StoreError;
 
 /// Rôle effectif de l'appelant résolu côté serveur pour le contrôle d'autorité.
@@ -1797,6 +1799,32 @@ pub(crate) fn ensure_subject_not_blocked_tx(
         });
     }
     Ok(())
+}
+
+/// Refuse la commande d'un auteur suspendu ou révoqué, globalement ou sur `project_id`
+/// (AC-F017-009).
+///
+/// L'opérateur local `uid:` possède le daemon et sa base : le bloquer ici ne protégerait rien et
+/// pourrait laisser l'instance sans opérateur. Un reçu déjà engagé reste relisible : il ne
+/// produit aucun nouvel effet.
+///
+/// # Errors
+/// Retourne `CapabilityDenied` (`SUBJECT_SUSPENDED` ou `SUBJECT_REVOKED`), ou l'erreur de lecture.
+pub fn ensure_command_author_not_blocked(
+    conn: &Connection,
+    author: &ActorId,
+    command_id: CommandId,
+    project_id: Option<ProjectId>,
+) -> Result<(), StoreError> {
+    if author.as_str().starts_with("uid:") {
+        return Ok(());
+    }
+    let verdict =
+        ensure_subject_not_blocked_tx(conn, SubjectKind::Actor, author.as_str(), project_id);
+    if verdict.is_err() && read_command_receipt_inspection(conn, author, command_id).is_ok() {
+        return Ok(());
+    }
+    verdict
 }
 
 fn validate_opaque_secret_ref(secret_ref: &SecretRef) -> Result<(), StoreError> {

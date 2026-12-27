@@ -40,6 +40,7 @@ use unleash_protocol::{
 };
 #[cfg(all(test, feature = "mysql"))]
 use unleash_store::mysql::MySqlProjectStore;
+use unleash_store::policies_secrets::ensure_command_author_not_blocked;
 use unleash_store::{
     AggregateKind, AlertSeverity, CommandMutation, CommitCommandRequest, CommitOutcome,
     EventAppendSpec, NewAlertSpec, ReadEventsOutcome, SnapshotProjection, StoreError, UnleashStore,
@@ -1883,6 +1884,18 @@ async fn execute_guarded_command(
     cmd: &CommandEnvelope,
     upload_slot: Option<ConnectionUploadSlot>,
 ) -> Result<DispatchResponse, IpcError> {
+    // Seul passage commun à toutes les commandes : un auteur bloqué n'y engage plus rien.
+    let store = Arc::clone(&state.store);
+    let (author, command_id, project) = (session.actor_id.clone(), cmd.command_id, cmd.project_id);
+    tokio::task::spawn_blocking(move || {
+        store.read_snapshot(|conn, _ctx| {
+            ensure_command_author_not_blocked(conn, &author, command_id, project)
+        })
+    })
+    .await
+    .map_err(|_| internal_ipc_error("Lecture de la suspension interrompue", Some(command_id)))?
+    .map_err(|error| store_error_to_ipc_error(&error, Some(command_id)))?;
+
     let scoped_upload = (cmd.command_type == "ImportAutomationData")
         .then_some(upload_slot)
         .flatten();

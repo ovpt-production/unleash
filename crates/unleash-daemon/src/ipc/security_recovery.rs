@@ -33,6 +33,7 @@ use unleash_protocol::{
     compute_command_digest_v2,
 };
 use unleash_store::decisions::{DeclassificationVerdict, RecordDeclassificationDecisionRequest};
+use unleash_store::policies_secrets::ensure_command_author_not_blocked;
 use unleash_store::restore::{
     MaintenanceRestoreManifest, RestoreRequestState, read_maintenance_manifest,
     read_restore_barrier_manifest, remove_restore_barrier_file, write_restore_barrier_manifest,
@@ -1675,6 +1676,18 @@ async fn lookup_secret_purge_target(
     } else {
         None
     };
+    if let Some(proj) = proj {
+        let store = Arc::clone(&state.store);
+        let author = session.actor_id.clone();
+        tokio::task::spawn_blocking(move || {
+            store.read_snapshot(move |conn, _ctx| {
+                ensure_command_author_not_blocked(conn, &author, cid, Some(proj))
+            })
+        })
+        .await
+        .map_err(|_| internal_ipc_error("Lecture de la suspension interrompue", Some(cid)))?
+        .map_err(|e| store_error_to_ipc_error(&e, Some(cid)))?;
+    }
     Ok(Some((proj, opaque_ref)))
 }
 
@@ -3959,6 +3972,7 @@ async fn finalize_restore_step3_outcome(
 fn resolve_action_project_conn(
     conn: &Connection,
     cid: CommandId,
+    author: &unleash_domain::ActorId,
     action_id: ActionId,
     cmd_project: Option<ProjectId>,
     allowed: Option<&HashSet<ProjectId>>,
@@ -3994,6 +4008,8 @@ fn resolve_action_project_conn(
             not_found_projection("Action introuvable ou masquée").with_command_id(cid)
         ));
     }
+    // L'enveloppe peut taire le projet : la suspension se vérifie aussi sur celui de l'action.
+    ensure_command_author_not_blocked(conn, author, cid, entity_proj)?;
     Ok(Ok(entity_proj))
 }
 
@@ -4088,10 +4104,11 @@ async fn handle_resolve_action_approval(
     let store = Arc::clone(&state.store);
     let aid = payload.action_id;
     let cmd_proj = cmd.project_id;
+    let author = session.actor_id.clone();
     let allowed = session.allowed_projects.clone();
     let scope_res = tokio::task::spawn_blocking(move || {
         store.read_snapshot(move |conn, _ctx| {
-            resolve_action_project_conn(conn, cid, aid, cmd_proj, allowed.as_ref())
+            resolve_action_project_conn(conn, cid, &author, aid, cmd_proj, allowed.as_ref())
         })
     })
     .await
@@ -4361,17 +4378,24 @@ async fn handle_reconcile_action(
     let store = Arc::clone(&state.store);
     let aid = payload.action_id;
     let cmd_proj = cmd.project_id;
+    let author = session.actor_id.clone();
     let allowed = session.allowed_projects.clone();
     let obs_ev = payload.observation_evidence_id;
     let ev_ref_str = payload.evidence_ref.clone();
 
     let precheck = tokio::task::spawn_blocking(move || {
         store.read_snapshot(move |conn, _ctx| {
-            let entity_proj =
-                match resolve_action_project_conn(conn, cid, aid, cmd_proj, allowed.as_ref())? {
-                    Ok(p) => p,
-                    Err(ipc) => return Ok(Err(ipc)),
-                };
+            let entity_proj = match resolve_action_project_conn(
+                conn,
+                cid,
+                &author,
+                aid,
+                cmd_proj,
+                allowed.as_ref(),
+            )? {
+                Ok(p) => p,
+                Err(ipc) => return Ok(Err(ipc)),
+            };
             Ok(Ok(resolve_reconcile_evidence_conn(
                 conn,
                 outcome,
@@ -4451,6 +4475,7 @@ fn parse_action_outcome_disposition(
 fn precheck_resolve_outcome_conn(
     conn: &Connection,
     cid: CommandId,
+    author: &unleash_domain::ActorId,
     aid: ActionId,
     cmd_proj: Option<ProjectId>,
     allowed: Option<&HashSet<ProjectId>>,
@@ -4458,7 +4483,8 @@ fn precheck_resolve_outcome_conn(
     evidence_ids: &[EvidenceId],
     ev_ref: Option<&str>,
 ) -> Result<Result<(), IpcError>, StoreError> {
-    let entity_proj = match resolve_action_project_conn(conn, cid, aid, cmd_proj, allowed)? {
+    let entity_proj = match resolve_action_project_conn(conn, cid, author, aid, cmd_proj, allowed)?
+    {
         Ok(p) => p,
         Err(ipc) => return Ok(Err(ipc)),
     };
@@ -4522,6 +4548,7 @@ async fn handle_resolve_action_outcome(
     let store = Arc::clone(&state.store);
     let aid = payload.action_id;
     let cmd_proj = cmd.project_id;
+    let author = session.actor_id.clone();
     let allowed = session.allowed_projects.clone();
     let evidence_ids = payload.evidence_ids.clone();
     let ev_ref = payload.evidence_ref.clone();
@@ -4530,6 +4557,7 @@ async fn handle_resolve_action_outcome(
             precheck_resolve_outcome_conn(
                 conn,
                 cid,
+                &author,
                 aid,
                 cmd_proj,
                 allowed.as_ref(),
