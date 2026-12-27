@@ -1079,12 +1079,26 @@ impl UnleashDaemon {
             );
 
         let started_event_id = started_ev.event_id;
+        let auto_bootstrap_dirs = {
+            let ws = crate::workspace_bootstrap::resolve_auto_workspace_dir(
+                config.auto_workspace_dir.as_deref(),
+            );
+            let sk = crate::workspace_bootstrap::resolve_auto_skills_dir(
+                config.auto_skills_dir.as_deref(),
+            );
+            if ws.is_some() || sk.is_some() {
+                Some(Box::new((ws, sk)))
+            } else {
+                None
+            }
+        };
         let has_recovery_gate = config.recovery_gate.is_some();
         let mut backup_start_tx = Some(backup_start_tx);
         let recovery_handle = config.recovery_gate.map(|gate| {
             let state_for_rec = Arc::clone(&state);
             let ready_tx_gate = ready_tx.clone();
             let start_tx_gate = backup_start_tx.take();
+            let bootstrap_gate = auto_bootstrap_dirs.clone();
             tokio::spawn(async move {
                 let mut drain_rx = state_for_rec.subscribe_drain_started();
                 let cancelled_early = tokio::select! {
@@ -1100,10 +1114,24 @@ impl UnleashDaemon {
                     return;
                 }
                 let res = finish_recovery_step(&state_for_rec, prev_mode, started_event_id).await;
-                if res.is_ok()
-                    && let Some(tx) = start_tx_gate
-                {
-                    let _ = tx.send(Some(Duration::ZERO));
+                if res.is_ok() {
+                    if let Some(dirs) = bootstrap_gate
+                        && let Err(err) = Box::pin(bootstrap_workspace_and_skills(
+                            &state_for_rec,
+                            dirs.0,
+                            dirs.1,
+                        ))
+                        .await
+                    {
+                        tracing::warn!(
+                            error_code = "WORKSPACE_BOOTSTRAP_FAILED",
+                            %err,
+                            "Auto-initialisation WORKSPACE_DIR / UNLEASH_SKILLS_DIR en échec"
+                        );
+                    }
+                    if let Some(tx) = start_tx_gate {
+                        let _ = tx.send(Some(Duration::ZERO));
+                    }
                 }
                 drop(state_for_rec);
                 let _ = ready_tx_gate.send(Some(res.map_err(|e| e.to_string())));
@@ -1151,9 +1179,19 @@ impl UnleashDaemon {
         if has_recovery_gate {
             Ok(DaemonStartOutcome::Started(handle))
         } else {
-            let res = finish_recovery_step(&state, prev_mode, started_event_id).await;
+            let res = Box::pin(finish_recovery_step(&state, prev_mode, started_event_id)).await;
             match res {
                 Ok(()) => {
+                    if let Some(dirs) = auto_bootstrap_dirs
+                        && let Err(err) =
+                            Box::pin(bootstrap_workspace_and_skills(&state, dirs.0, dirs.1)).await
+                    {
+                        tracing::warn!(
+                            error_code = "WORKSPACE_BOOTSTRAP_FAILED",
+                            %err,
+                            "Auto-initialisation WORKSPACE_DIR / UNLEASH_SKILLS_DIR en échec"
+                        );
+                    }
                     let initial_outcome = crate::backup_service::evaluate_scheduled_backup_tick(
                         &state,
                         &backup_eval_lock,
@@ -1307,6 +1345,49 @@ async fn prepare_local_recovery(
             Err(error)
         }
     }
+}
+
+async fn bootstrap_workspace_and_skills(
+    state: &Arc<DaemonRuntimeState>,
+    workspace_dir: Option<PathBuf>,
+    skills_dir: Option<PathBuf>,
+) -> Result<(), DaemonError> {
+    if workspace_dir.is_none() && skills_dir.is_none() {
+        return Ok(());
+    }
+    let store = Arc::clone(&state.store);
+    let authority_generation = state.authority_generation;
+    tokio::task::spawn_blocking(move || {
+        if let Some(ref sk_dir) = skills_dir {
+            let created = crate::workspace_bootstrap::ensure_skills_dir_exists(sk_dir)?;
+            tracing::info!(
+                skills_dir = %created.display(),
+                "Répertoire compétences AIFM prêt (UNLEASH_SKILLS_DIR)"
+            );
+        }
+        if let Some(ref ws_dir) = workspace_dir {
+            let outcome = crate::workspace_bootstrap::ensure_default_workspace_adopted(
+                &store,
+                authority_generation,
+                ws_dir,
+                None,
+                None,
+            )?;
+            tracing::info!(
+                workspace_dir = %outcome.workspace_dir.display(),
+                project_id = %outcome.project_id,
+                workspace_id = %outcome.workspace_id,
+                created_project = outcome.created_project,
+                adopted_workspace = outcome.adopted_workspace,
+                "Espace de travail persistant WORKSPACE_DIR prêt"
+            );
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| {
+        DaemonError::InvalidConfiguration(format!("Join error workspace bootstrap: {e}"))
+    })?
 }
 
 async fn finish_recovery_step(

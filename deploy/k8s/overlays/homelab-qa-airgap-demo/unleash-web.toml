@@ -19,8 +19,8 @@ max_concurrent_sse_per_session = 8
 max_concurrent_sse_global = 64
 
 [web.auth.oidc]
-# Parité stricte d'issuer entre navigateur et pod K8s QA Airgap Démo (`ovtp-demo-identity`, résolu via CoreDNS -> Traefik in-cluster).
-issuer_url = "https://sso.demo.ovpt.ai/realms/unleash"
+# Parité stricte d'issuer entre navigateur et pod K8s QA Airgap Démo (`ovtp-demo-identity`, realm `ovpt-airgap`).
+issuer_url = "https://sso.demo.ovpt.ai/realms/ovpt-airgap"
 client_id = "unleash-web"
 client_secret_file = "/run/unleash/secrets/unleash_oidc_client_secret"
 ca_cert_file = "/etc/ovtp-pki/ca.crt"

@@ -60,6 +60,21 @@ pub struct PersistentWorkspaceStatus {
     /// Indique si la lecture seule du workspace commun `public` est autorisée.
     #[serde(default)]
     pub allow_public_workspace_read: bool,
+    /// Chemin du répertoire de travail persistant monté (`WORKSPACE_DIR`, `UX-27`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_dir: Option<String>,
+    /// Plafond configuré du volume persistant en MiB (`UNLEASH_WORKSPACE_STORAGE_MIB`, `UX-27`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage_limit_mib: Option<u64>,
+    /// Utilisation réelle observée en octets dans `workspace_dir` (`UX-27`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage_used_bytes: Option<u64>,
+    /// Répertoire des compétences synchronisées AIFM (`UNLEASH_SKILLS_DIR`, `UX-27`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills_dir: Option<String>,
+    /// Résumé de l'état de synchronisation des compétences AIFM (`UX-27`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills_sync_status: Option<crate::skills_sync::SkillsSyncStatusSummary>,
 }
 
 /// Périmètre Workspace métier/données actif exposé au renderer (`ovpt.workspaces.v1`, Mandat 55).
@@ -146,6 +161,30 @@ pub struct WebAuthStatus {
     /// Périmètre Workspace métier/données actif (`ovpt.workspaces.v1`, Mandat 55).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_workspace_scope: Option<DataWorkspaceScopeStatus>,
+    /// Chemin du répertoire de travail persistant (`WORKSPACE_DIR` / `UNLEASH_WORKSPACE_DIR`, `UX-27`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_dir: Option<String>,
+    /// Plafond de stockage persistant configuré en MiB (`UNLEASH_WORKSPACE_STORAGE_MIB`, `UX-27`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage_limit_mib: Option<u64>,
+    /// Usage réel calculé en octets de `workspace_dir` (`UX-27`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage_used_bytes: Option<u64>,
+    /// Chemin du répertoire des compétences synchronisées AIFM (`UNLEASH_SKILLS_DIR`, `UX-27`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills_dir: Option<String>,
+    /// URL publique validée de l'Atelier Compétences AIFM (`https://aifm.<env>/skills`, `UX-27`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aifm_skills_url: Option<String>,
+    /// URL publique validée de la gouvernance fournisseurs AI-Guard (`https://ai-guard.<env>/providers`, `UX-26`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_guard_providers_url: Option<String>,
+    /// `true` lorsque la politique entreprise verrouille la config fournisseurs/clés (`UX-26`).
+    #[serde(default)]
+    pub enterprise_policy_locked: bool,
+    /// `true` lorsque le workspace est géré/monté automatiquement par Kubernetes ou AI-Guard (`UX-27`).
+    #[serde(default)]
+    pub k8s_managed_workspace: bool,
 }
 
 /// Valide et normalise une URL publique optionnelle OVPT Scribe (`OVPT_SCRIBE_PUBLIC_URL`).

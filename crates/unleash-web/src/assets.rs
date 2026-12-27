@@ -111,26 +111,53 @@ impl StaticAssets {
 }
 
 fn apply_base_path_to_html(resp: &mut StaticAssetResponse, base_path: Option<&str>) {
-    let Some(prefix) = base_path.filter(|p| !p.is_empty() && *p != "/") else {
-        return;
-    };
+    let prefix = base_path
+        .filter(|p| !p.is_empty() && *p != "/")
+        .unwrap_or("");
     let Ok(html) = String::from_utf8(resp.bytes.clone()) else {
         return;
     };
-    let rewritten = html
-        .replace("src=\"/assets/", &format!("src=\"{prefix}/assets/"))
-        .replace("href=\"/assets/", &format!("href=\"{prefix}/assets/"))
+    let mut rewritten = html
         .replace("src=\"./assets/", &format!("src=\"{prefix}/assets/"))
         .replace("href=\"./assets/", &format!("href=\"{prefix}/assets/"))
         .replace("href=\"./favicon.", &format!("href=\"{prefix}/favicon."))
-        .replace("href=\"/favicon.", &format!("href=\"{prefix}/favicon."));
-    let meta_tag = format!("    <meta name=\"unleash-base-path\" content=\"{prefix}\" />\n");
-    let with_meta = if rewritten.contains("</head>") {
-        rewritten.replacen("</head>", &format!("{meta_tag}</head>"), 1)
-    } else {
-        rewritten
-    };
-    resp.bytes = with_meta.into_bytes();
+        .replace("href=\"./favicon-", &format!("href=\"{prefix}/favicon-"))
+        .replace(
+            "href=\"./apple-touch-icon.",
+            &format!("href=\"{prefix}/apple-touch-icon."),
+        )
+        .replace("href=\"./icon-512.", &format!("href=\"{prefix}/icon-512."))
+        .replace(
+            "src=\"./theme-sync.js\"",
+            &format!("src=\"{prefix}/theme-sync.js\""),
+        )
+        .replace("href=\"./favicons/", &format!("href=\"{prefix}/favicons/"))
+        .replace("src=\"./logos/", &format!("src=\"{prefix}/logos/"))
+        .replace("href=\"./logos/", &format!("href=\"{prefix}/logos/"));
+    if !prefix.is_empty() {
+        rewritten = rewritten
+            .replace("src=\"/assets/", &format!("src=\"{prefix}/assets/"))
+            .replace("href=\"/assets/", &format!("href=\"{prefix}/assets/"))
+            .replace("href=\"/favicon.", &format!("href=\"{prefix}/favicon."))
+            .replace("href=\"/favicon-", &format!("href=\"{prefix}/favicon-"))
+            .replace(
+                "href=\"/apple-touch-icon.",
+                &format!("href=\"{prefix}/apple-touch-icon."),
+            )
+            .replace("href=\"/icon-512.", &format!("href=\"{prefix}/icon-512."))
+            .replace(
+                "src=\"/theme-sync.js\"",
+                &format!("src=\"{prefix}/theme-sync.js\""),
+            )
+            .replace("href=\"/favicons/", &format!("href=\"{prefix}/favicons/"))
+            .replace("src=\"/logos/", &format!("src=\"{prefix}/logos/"))
+            .replace("href=\"/logos/", &format!("href=\"{prefix}/logos/"));
+        let meta_tag = format!("    <meta name=\"unleash-base-path\" content=\"{prefix}\" />\n");
+        if rewritten.contains("</head>") {
+            rewritten = rewritten.replacen("</head>", &format!("{meta_tag}</head>"), 1);
+        }
+    }
+    resp.bytes = rewritten.into_bytes();
 }
 
 fn validate_raw_asset_uri_path(raw_path: &str) -> Result<(), HttpApiError> {
@@ -211,6 +238,7 @@ fn mime_type_for_path(path: &Path) -> &'static str {
         Some("css") => "text/css; charset=utf-8",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
+        Some("webp") => "image/webp",
         Some("ico") => "image/x-icon",
         Some("json" | "map") => "application/json; charset=utf-8",
         Some("woff2") => "font/woff2",
@@ -266,5 +294,92 @@ mod tests {
         ] {
             assert!(assets.resolve(evil).is_err(), "devrait refuser {evil}");
         }
+    }
+
+    #[test]
+    fn ux02_ux29_ux30_base_path_rewrites_assets_serves_webp_and_spa_routes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("assets")).expect("mkdir assets");
+        std::fs::create_dir_all(dir.path().join("logos")).expect("mkdir logos");
+        std::fs::create_dir_all(dir.path().join("favicons/unleash")).expect("mkdir favicons");
+
+        let index_html = r#"<!doctype html><html><head>
+<link rel="icon" href="./favicon.svg" />
+<link rel="shortcut icon" href="/favicon.ico" />
+<link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+<link rel="icon" sizes="512x512" href="./icon-512.png" />
+<link rel="icon" sizes="512x512" href="/icon-512.png" />
+<link rel="icon" href="./favicons/unleash/favicon-32x32.png" />
+<link rel="icon" href="/favicons/unleash/favicon.svg" />
+<link rel="preload" as="image" href="./logos/unleash-light.webp" />
+<link rel="preload" as="image" href="/logos/unleash-dark.webp" />
+<script src="./theme-sync.js"></script>
+<script src="/theme-sync.js"></script>
+<script type="module" src="./assets/app.js"></script>
+</head><body><img src="./logos/unleash-light.webp" /><img src="/logos/unleash-dark.webp" /></body></html>"#;
+        std::fs::write(dir.path().join("index.html"), index_html).expect("write index");
+        std::fs::write(
+            dir.path().join("logos/unleash-light.webp"),
+            b"RIFF\x00\x00\x00\x00WEBP",
+        )
+        .expect("write webp");
+
+        let assets = StaticAssets::new(Some(dir.path()));
+        let base_path = "/ui-proxy/workspaces/ws-123";
+
+        // 1. MIME image/webp exact.
+        let webp = assets
+            .resolve_with_base_path("/logos/unleash-light.webp", Some(base_path))
+            .expect("webp");
+        assert_eq!(webp.content_type, "image/webp");
+
+        // 2. Réécriture complète de index.html sur / et routes SPA UX-30.
+        for route in ["/", "/chat", "/skills", "/settings/models", "/workspaces"] {
+            let resp = assets
+                .resolve_with_base_path(route, Some(base_path))
+                .expect("spa route");
+            assert_eq!(resp.content_type, "text/html; charset=utf-8");
+            let html = String::from_utf8(resp.bytes).expect("utf8 html");
+            assert!(
+                html.contains(
+                    "<meta name=\"unleash-base-path\" content=\"/ui-proxy/workspaces/ws-123\" />"
+                ),
+                "meta base_path manquant sur {route}"
+            );
+            for expected in [
+                "href=\"/ui-proxy/workspaces/ws-123/favicon.svg\"",
+                "href=\"/ui-proxy/workspaces/ws-123/favicon.ico\"",
+                "href=\"/ui-proxy/workspaces/ws-123/apple-touch-icon.png\"",
+                "href=\"/ui-proxy/workspaces/ws-123/icon-512.png\"",
+                "href=\"/ui-proxy/workspaces/ws-123/favicons/unleash/favicon-32x32.png\"",
+                "href=\"/ui-proxy/workspaces/ws-123/favicons/unleash/favicon.svg\"",
+                "href=\"/ui-proxy/workspaces/ws-123/logos/unleash-light.webp\"",
+                "href=\"/ui-proxy/workspaces/ws-123/logos/unleash-dark.webp\"",
+                "src=\"/ui-proxy/workspaces/ws-123/logos/unleash-light.webp\"",
+                "src=\"/ui-proxy/workspaces/ws-123/logos/unleash-dark.webp\"",
+                "src=\"/ui-proxy/workspaces/ws-123/theme-sync.js\"",
+                "src=\"/ui-proxy/workspaces/ws-123/assets/app.js\"",
+            ] {
+                assert!(
+                    html.contains(expected),
+                    "réécriture manquante `{expected}` sur {route} :\n{html}"
+                );
+            }
+        }
+
+        // 3. Sans base_path (racine `/`), les chemins relatifs `./` doivent être normalisés en `/`
+        // pour éviter les écrans blancs sur les routes imbriquées (`/settings/models`, `/chat/:id`).
+        let root_nested = assets
+            .resolve_with_base_path("/settings/models", None)
+            .expect("nested root spa route");
+        let root_html = String::from_utf8(root_nested.bytes).expect("utf8 root html");
+        assert!(!root_html.contains("name=\"unleash-base-path\""));
+        assert!(!root_html.contains("./assets/"));
+        assert!(!root_html.contains("./favicon."));
+        assert!(!root_html.contains("./theme-sync.js"));
+        assert!(root_html.contains("src=\"/assets/app.js\""));
+        assert!(root_html.contains("href=\"/favicon.svg\""));
+        assert!(root_html.contains("src=\"/theme-sync.js\""));
     }
 }

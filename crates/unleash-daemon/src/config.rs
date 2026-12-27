@@ -223,6 +223,12 @@ pub struct DaemonConfig {
     /// `--persist-sync-dir` : la base restaurée sous `restored/<cid>` n'y serait ni publiée ni
     /// adoptée, et la source figée en `read_only_recovery` serait réhydratée à chaque pod.
     pub restore_activation_supported: bool,
+    /// Répertoire de travail persistant à créer et auto-adopter idempotemment au démarrage
+    /// (`WORKSPACE_DIR` / `UNLEASH_WORKSPACE_DIR`, `UX-27`).
+    pub auto_workspace_dir: Option<PathBuf>,
+    /// Répertoire des compétences synchronisées AIFM à créer au démarrage
+    /// (`UNLEASH_SKILLS_DIR`, `UX-27`).
+    pub auto_skills_dir: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for DaemonConfig {
@@ -271,6 +277,8 @@ impl Default for DaemonConfig {
             terminal_canary_secrets: Vec::new(),
             supported_execution_versions: ExecutionVersionsAvailability::default(),
             restore_activation_supported: true,
+            auto_workspace_dir: None,
+            auto_skills_dir: None,
         }
     }
 }

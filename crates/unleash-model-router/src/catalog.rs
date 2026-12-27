@@ -97,7 +97,7 @@ static PROVIDER_PRESETS: &[ProviderPresetSpec] = &[
         default_max_inflight: 4,
         requires_auth_by_default: true,
         allows_custom_model_id: true,
-        suggested_models: &["gpt-6.1-sol", "gpt-6-luna", "gpt-5.4", "gpt-5-mini"],
+        suggested_models: &["gpt-6.1-sol", "gpt-5.4", "gpt-5-mini"],
     },
     ProviderPresetSpec {
         provider_kind: ProviderKind::Anthropic,
@@ -173,7 +173,7 @@ static PROVIDER_PRESETS: &[ProviderPresetSpec] = &[
         suggested_models: &[
             "google/gemini-2.5-pro",
             "anthropic/claude-sonnet-5",
-            "openai/gpt-6-luna",
+            "openai/gpt-5.4",
         ],
     },
     ProviderPresetSpec {
@@ -298,7 +298,7 @@ static PROVIDER_PRESETS: &[ProviderPresetSpec] = &[
         default_max_inflight: 4,
         requires_auth_by_default: false,
         allows_custom_model_id: true,
-        suggested_models: &["gemini-2.5-flash", "gpt-6-luna"],
+        suggested_models: &["gemini-2.5-flash", "claude-sonnet-5-0"],
     },
     ProviderPresetSpec {
         provider_kind: ProviderKind::OpenaiCompatible,
@@ -324,14 +324,14 @@ static PROVIDER_PRESETS: &[ProviderPresetSpec] = &[
     },
     ProviderPresetSpec {
         provider_kind: ProviderKind::AifmRelay,
-        label: "Relais AIFM C14 (passerelle OpenAI /v1 ; worker via unleash worker llm-relay)",
+        label: "Relais AIFM C14 (découverte dynamique /v1/models ; worker via unleash worker llm-relay)",
         default_dialect: ProviderDialectKind::OpenaiChatCompletions,
         default_placement: PlacementClass::SelfHostedPrivate,
         default_endpoint: "https://aifm-c14.internal/v1",
         default_max_inflight: 2,
         requires_auth_by_default: false,
         allows_custom_model_id: true,
-        suggested_models: &["aifm-managed"],
+        suggested_models: &["astra-6.3"],
     },
 ];
 
@@ -471,14 +471,14 @@ static EMBEDDED_SEEDS: &[CatalogSeed] = &[
         price: Some((2_500_000, Some(625_000), 10_000_000, SRC_OPENAI)),
     },
     CatalogSeed {
-        provider_kind: ProviderKind::Openai,
-        model_id: "gpt-6-luna",
-        family: "OpenAI GPT-6",
-        dialect: ProviderDialectKind::OpenaiResponses,
-        placement: PlacementClass::ExternalCloud,
-        capabilities: CAPS_STD,
+        provider_kind: ProviderKind::AifmRelay,
+        model_id: "astra-6.3",
+        family: "OVPT Astra 6.3 (C14 dynamique)",
+        dialect: ProviderDialectKind::OpenaiChatCompletions,
+        placement: PlacementClass::SelfHostedPrivate,
+        capabilities: CAPS_FULL,
         max_context_tokens: Some(200_000),
-        price: Some((250_000, Some(62_500), 1_000_000, SRC_OPENAI)),
+        price: None,
     },
     CatalogSeed {
         provider_kind: ProviderKind::Anthropic,
@@ -679,5 +679,37 @@ mod tests {
         assert_eq!(ptr, format!("/entries/{idx}"));
         assert_eq!(provider_presets().len(), 20);
         assert!(provider_presets().iter().all(|p| p.allows_custom_model_id));
+    }
+
+    #[test]
+    fn ux26_catalog_removes_static_gpt6_luna_and_exposes_dynamic_aifm_astra() {
+        for preset in provider_presets() {
+            for model in preset.suggested_models {
+                assert!(
+                    !model.contains("gpt-6-luna"),
+                    "UX-26 interdit le hardcode statique gpt-6-luna dans {:?}: {model}",
+                    preset.provider_kind
+                );
+                assert_ne!(
+                    *model, "aifm-managed",
+                    "UX-26 remplace le placeholder figé aifm-managed par la découverte dynamique"
+                );
+            }
+        }
+        let aifm = preset_for(ProviderKind::AifmRelay).expect("preset AifmRelay");
+        assert!(aifm.label.contains("découverte dynamique"));
+        assert!(aifm.suggested_models.contains(&"astra-6.3"));
+
+        let entries = embedded_catalog_entries();
+        assert!(
+            entries.iter().all(|e| e.model_id != "gpt-6-luna"),
+            "UX-26 interdit le seed statique gpt-6-luna dans EMBEDDED_SEEDS"
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.provider_kind == ProviderKind::AifmRelay && e.model_id == "astra-6.3"),
+            "astra-6.3 doit être référencé comme modèle dynamique C14"
+        );
     }
 }

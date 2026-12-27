@@ -59,6 +59,7 @@ use crate::auth::{
 };
 use crate::config::{AuthMode, LoadedTlsMaterial, NormalizedOrigin, ValidatedConfig, WebConfig};
 use crate::error::{HttpApiError, WebError};
+use crate::models_catalog::{ModelsCatalogConfig, ModelsCatalogService};
 use crate::secrets::{
     WebSecretImportRegistry, WebSecretImportRequest, execute_write_only_secret_import,
 };
@@ -73,6 +74,7 @@ use crate::session::{
     MAX_ACTIVE_SESSIONS, SessionSnapshot, SessionStore, constant_time_eq_str,
     generate_random_token_256, sha256_digest,
 };
+use crate::skills_sync::{SkillsSyncConfig, SkillsSyncService, spawn_periodic_skills_sync_task};
 use crate::sse::{
     DEFAULT_SSE_HEARTBEAT_INTERVAL, SseBody, SseEventSink, WorkspaceSseScope, parse_sse_request,
 };
@@ -105,6 +107,32 @@ const DEFAULT_AUTO_SESSION_PER_MIN_PER_IP: u32 = 60;
 /// Plafond par défaut de requêtes `POST /api/v1/query/*` par minute et par IP (`AUD-P5-UNLEASH-014`).
 const DEFAULT_QUERY_PER_MIN_PER_IP: u32 = 600;
 
+/// Surcharges injectables de contexte workspace / modèles dynamiques / compétences AIFM
+/// (`UX-26`, `UX-27`, utilisées notamment par les tests déterministes sans mutation d'environnement).
+#[derive(Debug, Clone, Default)]
+pub struct WorkspaceRuntimeOptions {
+    /// Surcharge `WORKSPACE_DIR` / `UNLEASH_WORKSPACE_DIR`.
+    pub workspace_dir: Option<PathBuf>,
+    /// Surcharge `UNLEASH_WORKSPACE_STORAGE_MIB`.
+    pub storage_limit_mib: Option<u64>,
+    /// Surcharge `UNLEASH_SKILLS_DIR`.
+    pub skills_dir: Option<PathBuf>,
+    /// Surcharge `UNLEASH_MODELS_CATALOG_URL` / `UNLEASH_C14_RELAY_URL`.
+    pub models_catalog_url: Option<String>,
+    /// Surcharge `UNLEASH_AIFM_SKILLS_URL` (endpoint interne pull `/internal/v1/skills/published`).
+    pub aifm_skills_internal_url: Option<String>,
+    /// Surcharge URL publique Atelier Compétences AIFM (`https://aifm.<env>/skills`).
+    pub aifm_skills_public_url: Option<String>,
+    /// Surcharge URL publique AI-Guard `/providers` (`https://ai-guard.<env>/providers`).
+    pub ai_guard_providers_url: Option<String>,
+    /// Surcharge répertoire mTLS (`tls.crt`, `tls.key`, `ca.crt`).
+    pub mtls_dir: Option<PathBuf>,
+    /// Surcharge certificat CA PEM.
+    pub ca_cert_file: Option<PathBuf>,
+    /// Surcharge `UNLEASH_ENTERPRISE_POLICY_LOCKED`.
+    pub enterprise_policy_locked: Option<bool>,
+}
+
 /// Options d'exécution injectables de [`WebServer`] (notamment pour les tests déterministes).
 #[derive(Clone)]
 pub struct WebServerOptions {
@@ -127,6 +155,8 @@ pub struct WebServerOptions {
     pub auto_session_max_per_min_per_ip: u32,
     /// Backend de coffre de secrets optionnel (par défaut : `OsNativeKeyring::detect_default()`).
     pub keyring: Option<Arc<dyn KeyringPort>>,
+    /// Surcharges optionnelles du contexte workspace, modèles dynamiques et compétences AIFM.
+    pub workspace_runtime: Option<WorkspaceRuntimeOptions>,
 }
 
 impl Default for WebServerOptions {
@@ -141,6 +171,7 @@ impl Default for WebServerOptions {
             oidc_login_max_per_min_per_ip: DEFAULT_OIDC_LOGIN_PER_MIN_PER_IP,
             auto_session_max_per_min_per_ip: DEFAULT_AUTO_SESSION_PER_MIN_PER_IP,
             keyring: None,
+            workspace_runtime: None,
         }
     }
 }
@@ -169,6 +200,7 @@ impl fmt::Debug for WebServerOptions {
                 &self.auto_session_max_per_min_per_ip,
             )
             .field("custom_keyring", &self.keyring.is_some())
+            .field("workspace_runtime", &self.workspace_runtime)
             .finish()
     }
 }
@@ -199,6 +231,18 @@ struct WebAppState {
     /// Indique si au moins un projet `SQLite` n'a pas de `workspace_slug` (CLI/seed/legacy) afin
     /// de supprimer les compteurs globaux non-scopés en mode fail-closed (`RBH-002` IMPORTANT-2).
     has_untagged_projects: Arc<AtomicBool>,
+    /// Service de découverte dynamique des modèles (`GET /api/v1/models`, `UX-26`).
+    models_catalog: Arc<ModelsCatalogService>,
+    /// Service de lecture PVC et synchronisation pull des compétences AIFM (`UX-27`).
+    skills_sync: Arc<SkillsSyncService>,
+    /// Répertoire de travail persistant monté (`WORKSPACE_DIR` / `UNLEASH_WORKSPACE_DIR`, `UX-27`).
+    workspace_dir: Option<PathBuf>,
+    /// Limite de stockage PVC configurée en MiB (`UNLEASH_WORKSPACE_STORAGE_MIB`, `UX-27`).
+    storage_limit_mib: Option<u64>,
+    /// URL publique validée de la console fournisseurs AI-Guard (`UX-26`).
+    ai_guard_providers_url: Option<String>,
+    /// Cache court (`5 s`) de la mesure bornée d'utilisation disque de `workspace_dir`.
+    storage_usage_cache: Arc<tokio::sync::RwLock<Option<(u64, Instant)>>>,
     keyring: Arc<dyn KeyringPort>,
     heartbeat_interval: Duration,
     body_read_timeout: Duration,
@@ -304,79 +348,16 @@ impl WebServer {
             source,
         })?;
 
-        let stream_limits = StreamLimits::new(
-            validated.config.max_concurrent_sse_per_session,
-            validated.config.max_concurrent_sse_global,
-        );
-        let core = Arc::new(PresentationCore::new(
-            Some(client_config),
-            CommandCorrelationQueue::in_memory(),
-            stream_limits,
-        ));
-        let sessions = Arc::new(SessionStore::with_capacity_signing_and_revocation(
-            Duration::from_secs(validated.config.session_ttl_secs),
-            Duration::from_secs(validated.config.session_idle_timeout_secs),
-            options.max_active_sessions,
-            validated.session_signing_key,
-            validated.config.session_revocation_file.clone(),
-        ));
-        let rate_limiter = AuthRateLimiter::new(
-            options.rate_limit_max_failures,
-            options.rate_limit_base_lockout_secs,
-        );
-        let oidc_login_limiter = IpWindowRateLimiter::new(
-            options.oidc_login_max_per_min_per_ip,
-            Duration::from_secs(60),
-        );
-        let auto_session_limiter = IpWindowRateLimiter::new(
-            options.auto_session_max_per_min_per_ip,
-            Duration::from_secs(60),
-        );
-        let query_limiter =
-            IpWindowRateLimiter::new(DEFAULT_QUERY_PER_MIN_PER_IP, Duration::from_secs(60));
-        let assets = StaticAssets::new(validated.dist_dir.as_deref());
-        let keyring = options
-            .keyring
-            .unwrap_or_else(OsNativeKeyring::detect_default);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
-
-        let workspace_projects_file = validated
-            .config
-            .session_revocation_file
-            .as_ref()
-            .and_then(|p| p.parent().map(|dir| dir.join("workspace-projects.json")));
-        let initial_workspace_projects = workspace_projects_file
-            .as_deref()
-            .map(load_workspace_projects_from_file)
-            .unwrap_or_default();
-
-        let state = Arc::new(WebAppState {
-            config: validated.config,
-            public_origin: validated.public_origin,
-            base_path: validated.base_path,
-            remote_mode: validated.remote_mode,
-            https_required: validated.https_required,
+        let state = build_web_app_state(
+            validated,
+            client_config,
+            options,
+            auth,
             is_native_tls,
             bound_addr,
-            auth,
-            sessions,
-            rate_limiter,
-            oidc_login_limiter,
-            auto_session_limiter,
-            query_limiter,
-            assets,
-            core,
-            secret_registry: Arc::new(Mutex::new(WebSecretImportRegistry::default())),
-            workspace_projects: Arc::new(RwLock::new(initial_workspace_projects)),
-            workspace_projects_file,
-            workspace_projects_hydrated: Arc::new(AtomicBool::new(false)),
-            has_untagged_projects: Arc::new(AtomicBool::new(false)),
-            keyring,
-            heartbeat_interval: options.heartbeat_interval,
-            body_read_timeout: options.body_read_timeout.max(Duration::from_millis(50)),
-            max_concurrent_connections: options.max_concurrent_connections.max(1),
             shutdown_rx,
-        });
+        );
 
         Ok(Self {
             listener,
@@ -482,6 +463,10 @@ impl WebServer {
             !matches!(self.state.auth, AuthRuntime::PersistentConfinedUi(_)),
             self.state.shutdown_rx.clone(),
         );
+        let skills_sync_handle = spawn_periodic_skills_sync_task(
+            Arc::clone(&self.state.skills_sync),
+            self.state.shutdown_rx.clone(),
+        );
 
         loop {
             tokio::select! {
@@ -529,7 +514,9 @@ impl WebServer {
         drop(self.listener);
         let _ = self.shutdown_tx.send(true);
         pending_flush_handle.abort();
+        skills_sync_handle.abort();
         let _ = pending_flush_handle.await;
+        let _ = skills_sync_handle.await;
         self.state.core.stop_all_streams();
         if tokio::time::timeout(HTTP_DRAIN_TIMEOUT, async {
             while connections.join_next().await.is_some() {}
@@ -1063,12 +1050,23 @@ async fn route_request(
             handle_auth_status(req.headers(), peer, state).await
         }
         (Method::POST, "/api/v1/auth/login") => handle_auth_login(req, peer, state).await,
-        (Method::GET, "/api/v1/auth/oidc/login") => handle_oidc_login(peer, state).await,
+        (Method::GET, "/api/v1/auth/oidc/login") => {
+            handle_oidc_login(req.uri().query(), peer, state).await
+        }
         (Method::GET, "/api/v1/auth/oidc/callback") => {
             handle_oidc_callback(req.uri().query(), req.headers(), peer, state).await
         }
         (Method::POST, "/api/v1/auth/logout") => {
             handle_auth_logout(req.headers(), peer, state).await
+        }
+        (Method::GET, "/api/v1/models") => {
+            handle_get_models(req.uri().query(), req.headers(), peer, state).await
+        }
+        (Method::GET, "/api/v1/skills/synced") => {
+            handle_get_skills_synced(req.headers(), peer, state).await
+        }
+        (Method::POST, "/api/v1/skills/sync") => {
+            handle_post_skills_sync(req.headers(), peer, state).await
         }
         (Method::GET, "/api/v1/operations") => {
             handle_list_operations(req.headers(), peer, state).await
@@ -1109,6 +1107,9 @@ fn is_known_api_path(path: &str) -> bool {
             | "/api/v1/auth/oidc/login"
             | "/api/v1/auth/oidc/callback"
             | "/api/v1/auth/logout"
+            | "/api/v1/models"
+            | "/api/v1/skills/synced"
+            | "/api/v1/skills/sync"
             | "/api/v1/operations"
             | "/api/v1/markdown"
             | "/api/v1/events"
@@ -1210,41 +1211,206 @@ fn build_auth_status(
     display_name: Option<String>,
     csrf_token: Option<String>,
 ) -> WebAuthStatus {
-    build_auth_status_with_access(
+    build_auth_status_with_storage(
         state,
         authenticated,
         actor_label,
         display_name,
         false,
         csrf_token,
-    )
-}
-
-fn build_auth_status_with_access(
-    state: &WebAppState,
-    authenticated: bool,
-    actor_label: Option<String>,
-    display_name: Option<String>,
-    read_only: bool,
-    csrf_token: Option<String>,
-) -> WebAuthStatus {
-    build_auth_status_with_workspaces(
-        state,
-        authenticated,
-        actor_label,
-        display_name,
-        read_only,
-        csrf_token,
         Vec::new(),
+        None,
         None,
     )
 }
 
+fn build_web_app_state(
+    validated: ValidatedConfig,
+    client_config: ClientConfig,
+    options: WebServerOptions,
+    auth: AuthRuntime,
+    is_native_tls: bool,
+    bound_addr: SocketAddr,
+    shutdown_rx: watch::Receiver<bool>,
+) -> Arc<WebAppState> {
+    let stream_limits = StreamLimits::new(
+        validated.config.max_concurrent_sse_per_session,
+        validated.config.max_concurrent_sse_global,
+    );
+    let core = Arc::new(PresentationCore::new(
+        Some(client_config),
+        CommandCorrelationQueue::in_memory(),
+        stream_limits,
+    ));
+    let sessions = Arc::new(SessionStore::with_capacity_signing_and_revocation(
+        Duration::from_secs(validated.config.session_ttl_secs),
+        Duration::from_secs(validated.config.session_idle_timeout_secs),
+        options.max_active_sessions,
+        validated.session_signing_key,
+        validated.config.session_revocation_file.clone(),
+    ));
+    let assets = StaticAssets::new(validated.dist_dir.as_deref());
+    let keyring = options
+        .keyring
+        .unwrap_or_else(OsNativeKeyring::detect_default);
+    let workspace_projects_file = validated
+        .config
+        .session_revocation_file
+        .as_ref()
+        .and_then(|p| p.parent().map(|dir| dir.join("workspace-projects.json")));
+    let initial_workspace_projects = workspace_projects_file
+        .as_deref()
+        .map(load_workspace_projects_from_file)
+        .unwrap_or_default();
+    let is_persistent_confined = matches!(auth, AuthRuntime::PersistentConfinedUi(_));
+    let runtime_ctx = init_workspace_runtime_context(
+        options.workspace_runtime.unwrap_or_default(),
+        validated
+            .config
+            .auth
+            .persistent_confined_ui
+            .as_ref()
+            .and_then(|pc| pc.return_url.as_deref()),
+        is_persistent_confined,
+    );
+    Arc::new(WebAppState {
+        config: validated.config,
+        public_origin: validated.public_origin,
+        base_path: validated.base_path,
+        remote_mode: validated.remote_mode,
+        https_required: validated.https_required,
+        is_native_tls,
+        bound_addr,
+        auth,
+        sessions,
+        rate_limiter: AuthRateLimiter::new(
+            options.rate_limit_max_failures,
+            options.rate_limit_base_lockout_secs,
+        ),
+        oidc_login_limiter: IpWindowRateLimiter::new(
+            options.oidc_login_max_per_min_per_ip,
+            Duration::from_secs(60),
+        ),
+        auto_session_limiter: IpWindowRateLimiter::new(
+            options.auto_session_max_per_min_per_ip,
+            Duration::from_secs(60),
+        ),
+        query_limiter: IpWindowRateLimiter::new(
+            DEFAULT_QUERY_PER_MIN_PER_IP,
+            Duration::from_secs(60),
+        ),
+        assets,
+        core,
+        secret_registry: Arc::new(Mutex::new(WebSecretImportRegistry::default())),
+        workspace_projects: Arc::new(RwLock::new(initial_workspace_projects)),
+        workspace_projects_file,
+        workspace_projects_hydrated: Arc::new(AtomicBool::new(false)),
+        has_untagged_projects: Arc::new(AtomicBool::new(false)),
+        models_catalog: runtime_ctx.models_catalog,
+        skills_sync: runtime_ctx.skills_sync,
+        workspace_dir: runtime_ctx.workspace_dir,
+        storage_limit_mib: runtime_ctx.storage_limit_mib,
+        ai_guard_providers_url: runtime_ctx.ai_guard_providers_url,
+        storage_usage_cache: Arc::new(tokio::sync::RwLock::new(None)),
+        keyring,
+        heartbeat_interval: options.heartbeat_interval,
+        body_read_timeout: options.body_read_timeout.max(Duration::from_millis(50)),
+        max_concurrent_connections: options.max_concurrent_connections.max(1),
+        shutdown_rx,
+    })
+}
+
+struct ResolvedWorkspaceRuntimeContext {
+    models_catalog: Arc<ModelsCatalogService>,
+    skills_sync: Arc<SkillsSyncService>,
+    workspace_dir: Option<PathBuf>,
+    storage_limit_mib: Option<u64>,
+    ai_guard_providers_url: Option<String>,
+}
+
+fn init_workspace_runtime_context(
+    ws_opts: WorkspaceRuntimeOptions,
+    return_url: Option<&str>,
+    is_persistent_confined: bool,
+) -> ResolvedWorkspaceRuntimeContext {
+    let workspace_dir = ws_opts
+        .workspace_dir
+        .or_else(resolve_workspace_dir_from_env);
+    let storage_limit_mib = ws_opts
+        .storage_limit_mib
+        .or_else(resolve_storage_limit_mib_from_env);
+    let ai_guard_providers_url =
+        resolve_ai_guard_providers_url(ws_opts.ai_guard_providers_url.as_deref(), return_url);
+    let models_catalog = Arc::new(ModelsCatalogService::new(ModelsCatalogConfig::from_env(
+        ws_opts.models_catalog_url,
+        ws_opts.mtls_dir.clone(),
+        ws_opts.ca_cert_file.clone(),
+        ws_opts.enterprise_policy_locked,
+        is_persistent_confined,
+    )));
+    let skills_sync = Arc::new(SkillsSyncService::new(SkillsSyncConfig::from_env(
+        ws_opts
+            .skills_dir
+            .or_else(|| workspace_dir.as_ref().map(|w| w.join(".unleash/skills"))),
+        ws_opts.aifm_skills_internal_url,
+        ws_opts.aifm_skills_public_url,
+        ws_opts.mtls_dir,
+        ws_opts.ca_cert_file,
+        is_persistent_confined,
+    )));
+    ResolvedWorkspaceRuntimeContext {
+        models_catalog,
+        skills_sync,
+        workspace_dir,
+        storage_limit_mib,
+        ai_guard_providers_url,
+    }
+}
+
+fn build_persistent_workspace_status(
+    state: &WebAppState,
+    workspace_dir: Option<String>,
+    storage_limit_mib: Option<u64>,
+    storage_used_bytes: Option<u64>,
+    skills_dir: Option<String>,
+    skills_sync_status: Option<crate::skills_sync::SkillsSyncStatusSummary>,
+) -> Option<PersistentWorkspaceStatus> {
+    let AuthRuntime::PersistentConfinedUi(proxy_auth) = &state.auth else {
+        return None;
+    };
+    let cfg = proxy_auth.config();
+    let label = cfg
+        .workspace_label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| String::from("Workspace persistant"), ToOwned::to_owned);
+    Some(PersistentWorkspaceStatus {
+        workspace_id: cfg.workspace_id.to_string(),
+        tenant_id: cfg.tenant_id.to_string(),
+        label,
+        return_url: cfg.return_url.clone(),
+        guardport_mode: String::from("required_fail_closed"),
+        c14_relay_configured: cfg.c14_relay_configured,
+        model_profile_id: cfg.model_profile_id.clone(),
+        allow_local_api_keys: cfg.allow_local_api_keys,
+        data_workspace_id: cfg.data_workspace_id.map(|id| id.to_string()),
+        data_workspace_slug: cfg.data_workspace_slug.clone(),
+        data_workspace_label: cfg.data_workspace_label.clone(),
+        allow_public_workspace_read: cfg.allow_public_workspace_read,
+        workspace_dir,
+        storage_limit_mib,
+        storage_used_bytes,
+        skills_dir,
+        skills_sync_status,
+    })
+}
+
 #[expect(
     clippy::too_many_arguments,
-    reason = "Construit le contrat JSON complet WebAuthStatus incluant data_workspace_scope (Mandat 55)"
+    reason = "Construit le contrat JSON complet WebAuthStatus incluant data_workspace_scope et métadonnées workspace UX-26/UX-27"
 )]
-fn build_auth_status_with_workspaces(
+fn build_auth_status_with_storage(
     state: &WebAppState,
     authenticated: bool,
     actor_label: Option<String>,
@@ -1253,33 +1419,49 @@ fn build_auth_status_with_workspaces(
     csrf_token: Option<String>,
     authorized_workspaces: Vec<String>,
     requested_workspace: Option<&str>,
+    storage_used_bytes: Option<u64>,
 ) -> WebAuthStatus {
-    let persistent_workspace = match &state.auth {
-        AuthRuntime::PersistentConfinedUi(proxy_auth) => {
-            let cfg = proxy_auth.config();
-            let label = cfg
-                .workspace_label
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map_or_else(|| String::from("Workspace persistant"), ToOwned::to_owned);
-            Some(PersistentWorkspaceStatus {
-                workspace_id: cfg.workspace_id.to_string(),
-                tenant_id: cfg.tenant_id.to_string(),
-                label,
-                return_url: cfg.return_url.clone(),
-                guardport_mode: String::from("required_fail_closed"),
-                c14_relay_configured: cfg.c14_relay_configured,
-                model_profile_id: cfg.model_profile_id.clone(),
-                allow_local_api_keys: cfg.allow_local_api_keys,
-                data_workspace_id: cfg.data_workspace_id.map(|id| id.to_string()),
-                data_workspace_slug: cfg.data_workspace_slug.clone(),
-                data_workspace_label: cfg.data_workspace_label.clone(),
-                allow_public_workspace_read: cfg.allow_public_workspace_read,
-            })
-        }
-        _ => None,
-    };
+    let is_persistent_confined = matches!(state.auth, AuthRuntime::PersistentConfinedUi(_));
+    let workspace_dir_str = authenticated
+        .then(|| {
+            state
+                .workspace_dir
+                .as_ref()
+                .map(|p| p.display().to_string())
+        })
+        .flatten();
+    let skills_dir_str = authenticated
+        .then(|| {
+            state
+                .skills_sync
+                .skills_dir()
+                .map(|p| p.display().to_string())
+        })
+        .flatten();
+    let storage_limit_mib = authenticated.then_some(state.storage_limit_mib).flatten();
+    let effective_storage_used = authenticated.then_some(storage_used_bytes).flatten();
+    let aifm_skills_url = authenticated
+        .then(|| {
+            state
+                .skills_sync
+                .aifm_skills_public_url()
+                .map(str::to_owned)
+        })
+        .flatten();
+    let ai_guard_providers_url = authenticated
+        .then(|| state.ai_guard_providers_url.clone())
+        .flatten();
+    let skills_sync_status = (authenticated
+        && (skills_dir_str.is_some() || aifm_skills_url.is_some()))
+    .then(|| state.skills_sync.cached_summary());
+    let persistent_workspace = build_persistent_workspace_status(
+        state,
+        workspace_dir_str.clone(),
+        storage_limit_mib,
+        effective_storage_used,
+        skills_dir_str.clone(),
+        skills_sync_status,
+    );
     let data_workspace_scope = build_data_workspace_scope_status(
         state,
         authenticated,
@@ -1294,6 +1476,8 @@ fn build_auth_status_with_workspaces(
     } else {
         None
     };
+    let enterprise_policy_locked = state.models_catalog.policy_locked();
+    let k8s_managed_workspace = state.workspace_dir.is_some() || is_persistent_confined;
     WebAuthStatus {
         auth_mode: state.auth.mode(),
         authenticated,
@@ -1318,7 +1502,144 @@ fn build_auth_status_with_workspaces(
         persistent_workspace,
         scribe_public_url,
         data_workspace_scope,
+        workspace_dir: workspace_dir_str,
+        storage_limit_mib,
+        storage_used_bytes: effective_storage_used,
+        skills_dir: skills_dir_str,
+        aifm_skills_url,
+        ai_guard_providers_url,
+        enterprise_policy_locked,
+        k8s_managed_workspace,
     }
+}
+
+fn resolve_workspace_dir_from_env() -> Option<PathBuf> {
+    for key in ["WORKSPACE_DIR", "UNLEASH_WORKSPACE_DIR"] {
+        if let Ok(raw) = std::env::var(key) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                return Some(PathBuf::from(trimmed));
+            }
+        }
+    }
+    None
+}
+
+fn resolve_storage_limit_mib_from_env() -> Option<u64> {
+    std::env::var("UNLEASH_WORKSPACE_STORAGE_MIB")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|&mib| mib > 0)
+}
+
+fn resolve_ai_guard_providers_url(
+    override_url: Option<&str>,
+    return_url: Option<&str>,
+) -> Option<String> {
+    if let Some(raw) = override_url {
+        return crate::auth::sanitize_scribe_public_url(raw);
+    }
+    if let Ok(explicit) = std::env::var("UNLEASH_AIGUARD_PROVIDERS_URL")
+        && let Some(clean) = crate::auth::sanitize_scribe_public_url(&explicit)
+    {
+        return Some(clean);
+    }
+    for key in ["UNLEASH_AIGUARD_PUBLIC_URL", "OVPT_AIGUARD_PUBLIC_URL"] {
+        if let Ok(raw) = std::env::var(key)
+            && let Some(clean) = crate::auth::sanitize_scribe_public_url(&raw)
+        {
+            return Some(if clean.ends_with("/providers") {
+                clean
+            } else {
+                format!("{clean}/providers")
+            });
+        }
+    }
+    if let Some(ret) = return_url
+        && let Ok(parsed) = Url::parse(ret)
+        && parsed.scheme() == "https"
+        && let Some(host) = parsed.host_str()
+        && host.starts_with("ai-guard.")
+    {
+        let origin = match parsed.port() {
+            Some(port) => format!("https://{host}:{port}"),
+            None => format!("https://{host}"),
+        };
+        return crate::auth::sanitize_scribe_public_url(&format!("{origin}/providers"));
+    }
+    None
+}
+
+const STORAGE_USAGE_CACHE_TTL: Duration = Duration::from_secs(5);
+const STORAGE_USAGE_MAX_ENTRIES: usize = 10_000;
+const STORAGE_USAGE_MAX_DEPTH: usize = 16;
+
+async fn measure_workspace_storage_used_bytes(state: &WebAppState) -> Option<u64> {
+    let dir = state.workspace_dir.clone()?;
+    {
+        let guard = state.storage_usage_cache.read().await;
+        if let Some((bytes, measured_at)) = *guard
+            && measured_at.elapsed() < STORAGE_USAGE_CACHE_TTL
+        {
+            return Some(bytes);
+        }
+    }
+    let measured = tokio::task::spawn_blocking(move || compute_dir_bytes_bounded(&dir))
+        .await
+        .ok()??;
+    {
+        let mut guard = state.storage_usage_cache.write().await;
+        *guard = Some((measured, Instant::now()));
+    }
+    Some(measured)
+}
+
+fn compute_dir_bytes_bounded(root: &Path) -> Option<u64> {
+    let root_meta = std::fs::symlink_metadata(root).ok()?;
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        return None;
+    }
+    let mut total: u64 = 0;
+    let mut visited: usize = 0;
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if visited >= STORAGE_USAGE_MAX_ENTRIES {
+                return Some(total);
+            }
+            visited = visited.saturating_add(1);
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_file() {
+                if let Ok(meta) = entry.metadata() {
+                    total = total.saturating_add(meta.len());
+                }
+            } else if ft.is_dir() && depth < STORAGE_USAGE_MAX_DEPTH {
+                stack.push((entry.path(), depth + 1));
+            }
+        }
+    }
+    Some(total)
+}
+
+fn with_configured_base_path(base_path: Option<&str>, target: &str) -> String {
+    let Some(prefix) = base_path.filter(|p| !p.is_empty() && *p != "/") else {
+        return target.to_owned();
+    };
+    if target == prefix || target.starts_with(&format!("{prefix}/")) {
+        return target.to_owned();
+    }
+    if target == "/" {
+        return format!("{prefix}/");
+    }
+    format!("{prefix}{target}")
 }
 
 fn host_has_airgap_label(host: &str) -> bool {
@@ -2376,12 +2697,17 @@ async fn handle_auth_status(
     if let AuthRuntime::PersistentConfinedUi(ref proxy_auth) = state.auth {
         return match proxy_auth.verify_headers(headers) {
             Ok(verified) => {
-                let status = build_auth_status(
+                let storage_used = measure_workspace_storage_used_bytes(state).await;
+                let status = build_auth_status_with_storage(
                     state,
                     true,
                     Some(verified.actor_label),
                     verified.display_name,
+                    false,
                     Some(verified.csrf_token.as_str().to_owned()),
+                    Vec::new(),
+                    None,
+                    storage_used,
                 );
                 build_json_response(StatusCode::OK, &status, peer.is_secure, &[], false)
             }
@@ -2394,7 +2720,8 @@ async fn handle_auth_status(
             let requested_ws = headers
                 .get("x-unleash-workspace")
                 .and_then(|v| v.to_str().ok());
-            let status = build_auth_status_with_workspaces(
+            let storage_used = measure_workspace_storage_used_bytes(state).await;
+            let status = build_auth_status_with_storage(
                 state,
                 true,
                 Some(session.actor_label),
@@ -2403,6 +2730,7 @@ async fn handle_auth_status(
                 Some(session.csrf_token.as_str().to_owned()),
                 session.authorized_workspaces,
                 requested_ws,
+                storage_used,
             );
             return build_json_response(StatusCode::OK, &status, peer.is_secure, &[], false);
         }
@@ -2501,12 +2829,17 @@ async fn issue_auto_session_status(
                 peer.is_secure,
                 state.sessions.ttl_secs(),
             );
-            let status = build_auth_status(
+            let storage_used = measure_workspace_storage_used_bytes(state).await;
+            let status = build_auth_status_with_storage(
                 state,
                 true,
                 Some(created.snapshot.actor_label),
                 created.snapshot.display_name,
+                false,
                 Some(created.snapshot.csrf_token.as_str().to_owned()),
+                Vec::new(),
+                None,
+                storage_used,
             );
             build_json_response(StatusCode::OK, &status, peer.is_secure, &[cookie], false)
         }
@@ -2819,12 +3152,17 @@ async fn finish_interactive_login(
                 ),
                 format_clear_preauth_csrf_cookie(peer.is_secure),
             ];
-            let status = build_auth_status(
+            let storage_used = measure_workspace_storage_used_bytes(state).await;
+            let status = build_auth_status_with_storage(
                 state,
                 true,
                 Some(created.snapshot.actor_label),
                 created.snapshot.display_name,
+                false,
                 Some(created.snapshot.csrf_token.as_str().to_owned()),
+                Vec::new(),
+                None,
+                storage_used,
             );
             build_json_response(StatusCode::OK, &status, peer.is_secure, &cookies, false)
         }
@@ -2836,6 +3174,7 @@ async fn finish_interactive_login(
 }
 
 async fn handle_oidc_login(
+    query: Option<&str>,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
@@ -2844,6 +3183,17 @@ async fn handle_oidc_login(
             &HttpApiError::not_found("Le profil OIDC n'est pas actif sur cette instance."),
             peer.is_secure,
         );
+    };
+    let options = match crate::auth::oidc::parse_oidc_login_query(query) {
+        Ok(opts) => opts,
+        Err(err) => {
+            tracing::warn!(
+                error_code = "OIDC_INVALID_RETURN_TO",
+                client_ip = %peer.client_ip,
+                "Paramètre return_to OIDC invalide refusé (anti Open-Redirect)"
+            );
+            return build_error_response(&err, peer.is_secure);
+        }
     };
     if let Err(retry_after) = state.oidc_login_limiter.check_and_record(peer.client_ip) {
         tracing::warn!(
@@ -2861,7 +3211,7 @@ async fn handle_oidc_login(
         );
     }
     let callback_origin = effective_origin_for_request(state, peer.is_secure);
-    match oidc.begin_login(&callback_origin).await {
+    match oidc.begin_login(&callback_origin, options).await {
         Ok(redirect) => {
             let tx_cookie = format_oidc_tx_cookie(
                 redirect.binding_cookie_value.as_str(),
@@ -2895,9 +3245,15 @@ async fn handle_oidc_callback(
         .complete_callback(query, binding_cookie.as_deref())
         .await
     {
-        Ok(user) => {
+        Ok(crate::auth::oidc::OidcCallbackOutcome::SilentSsoRequired { redirect_to }) => {
+            let target = with_configured_base_path(state.base_path.as_deref(), &redirect_to);
+            build_redirect_response(&target, peer.is_secure, &[clear_tx_cookie])
+        }
+        Ok(crate::auth::oidc::OidcCallbackOutcome::Authenticated(user)) => {
             let actor_label_for_log = user.actor_label.clone();
             let read_only_for_log = user.read_only;
+            let redirect_target =
+                with_configured_base_path(state.base_path.as_deref(), &user.return_to);
             let prev_owned = previous_session_cookie.clone();
             match run_sessions_blocking(&state.sessions, move |s| {
                 s.create_or_rotate_with_access_and_workspaces(
@@ -2926,7 +3282,11 @@ async fn handle_oidc_callback(
                         peer.is_secure,
                         state.sessions.ttl_secs(),
                     );
-                    build_redirect_response("/", peer.is_secure, &[session_cookie, clear_tx_cookie])
+                    build_redirect_response(
+                        &redirect_target,
+                        peer.is_secure,
+                        &[session_cookie, clear_tx_cookie],
+                    )
                 }
                 Ok(Err(_)) | Err(_) => build_oidc_callback_error_response(
                     headers,
@@ -2946,6 +3306,71 @@ async fn handle_oidc_callback(
             build_oidc_callback_error_response(headers, &err, peer.is_secure, &[clear_tx_cookie])
         }
     }
+}
+
+async fn handle_get_models(
+    query: Option<&str>,
+    headers: &HeaderMap,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Response<BoxBody<Bytes, std::io::Error>> {
+    if let Err(err) =
+        require_authenticated_session_with_workspace(headers, None, peer, state, false, false).await
+    {
+        return build_error_response(&err, peer.is_secure);
+    }
+    let force_refresh = query.is_some_and(|q| {
+        url::form_urlencoded::parse(q.as_bytes()).any(|(k, v)| {
+            k == "refresh"
+                && matches!(
+                    v.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "yes" | ""
+                )
+        })
+    });
+    let catalog = state
+        .models_catalog
+        .get_catalog(&state.core, force_refresh)
+        .await;
+    build_json_response(StatusCode::OK, &catalog, peer.is_secure, &[], false)
+}
+
+async fn handle_get_skills_synced(
+    headers: &HeaderMap,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Response<BoxBody<Bytes, std::io::Error>> {
+    if let Err(err) =
+        require_authenticated_session_with_workspace(headers, None, peer, state, false, false).await
+    {
+        return build_error_response(&err, peer.is_secure);
+    }
+    let catalog = state.skills_sync.read_synced_catalog().await;
+    build_json_response(StatusCode::OK, &catalog, peer.is_secure, &[], false)
+}
+
+async fn handle_post_skills_sync(
+    headers: &HeaderMap,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Response<BoxBody<Bytes, std::io::Error>> {
+    let (_, session, _) =
+        match require_authenticated_session_with_workspace(headers, None, peer, state, true, false)
+            .await
+        {
+            Ok(triple) => triple,
+            Err(err) => return build_error_response(&err, peer.is_secure),
+        };
+    if session.read_only {
+        return build_error_response(
+            &HttpApiError::forbidden(
+                "Accès lecture seule (rôle viewer) : synchronisation manuelle interdite.",
+            ),
+            peer.is_secure,
+        );
+    }
+    let catalog = state.skills_sync.sync_now().await;
+    build_json_response(StatusCode::OK, &catalog, peer.is_secure, &[], false)
 }
 
 async fn handle_auth_logout(

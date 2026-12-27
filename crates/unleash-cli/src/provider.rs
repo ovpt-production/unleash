@@ -56,7 +56,7 @@ static PROVIDER_PRESETS: &[ProviderPresetInfo] = &[
         default_max_inflight: 4,
         requires_auth_by_default: true,
         allows_custom_model_id: true,
-        suggested_models: &["gpt-6.1-sol", "gpt-6-luna", "gpt-5.4", "gpt-5-mini"],
+        suggested_models: &["gpt-6.1-sol", "gpt-5.4", "gpt-5-mini"],
     },
     ProviderPresetInfo {
         provider_kind: ProviderKind::Anthropic,
@@ -132,7 +132,7 @@ static PROVIDER_PRESETS: &[ProviderPresetInfo] = &[
         suggested_models: &[
             "google/gemini-2.5-pro",
             "anthropic/claude-sonnet-5",
-            "openai/gpt-6-luna",
+            "openai/gpt-5.4",
         ],
     },
     ProviderPresetInfo {
@@ -257,7 +257,7 @@ static PROVIDER_PRESETS: &[ProviderPresetInfo] = &[
         default_max_inflight: 4,
         requires_auth_by_default: false,
         allows_custom_model_id: true,
-        suggested_models: &["gemini-2.5-flash", "gpt-6-luna"],
+        suggested_models: &["gemini-2.5-flash", "claude-sonnet-5-0"],
     },
     ProviderPresetInfo {
         provider_kind: ProviderKind::OpenaiCompatible,
@@ -283,14 +283,14 @@ static PROVIDER_PRESETS: &[ProviderPresetInfo] = &[
     },
     ProviderPresetInfo {
         provider_kind: ProviderKind::AifmRelay,
-        label: "Relais AIFM C14 (passerelle OpenAI /v1 ; worker via unleash worker llm-relay)",
+        label: "Relais AIFM C14 (découverte dynamique /v1/models ; worker via unleash worker llm-relay)",
         default_dialect: ProviderDialectKind::OpenaiChatCompletions,
         default_placement: PlacementClass::SelfHostedPrivate,
         default_endpoint: "https://aifm-c14.internal/v1",
         default_max_inflight: 2,
         requires_auth_by_default: false,
         allows_custom_model_id: true,
-        suggested_models: &["aifm-managed"],
+        suggested_models: &["astra-6.3"],
     },
 ];
 
