@@ -1036,11 +1036,33 @@ fn is_event_protected_tx(
             [aggregate_id],
             |r| r.get(0),
         ),
+        "goal" => tx.query_row(
+            "SELECT COUNT(*) FROM goals WHERE goal_id = ?1 AND state NOT IN ('achieved', 'cancelled')",
+            [aggregate_id],
+            |r| r.get(0),
+        ),
+        "workflow_draft" => tx.query_row(
+            "SELECT COUNT(*) FROM workflow_drafts d
+             WHERE d.draft_id = ?1
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM workflow_publication_versions pv
+                   JOIN workflow_validation_reports vr
+                     ON vr.validation_report_id = pv.validation_report_id
+                   WHERE json_extract(vr.report_json, '$.draft_id') = d.draft_id
+                     AND CAST(json_extract(vr.report_json, '$.draft_revision') AS INTEGER) >= d.revision
+               )",
+            [aggregate_id],
+            |r| r.get(0),
+        ),
         _ => Ok(0),
     }
     .map_err(StoreError::from_rusqlite)?;
     Ok(protected > 0)
 }
+
+#[cfg(test)]
+mod cldb_395_tests;
 
 /// Résultat d'évaluation Q-12 pour les copies de documents connectés (`ASTRA-140`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
