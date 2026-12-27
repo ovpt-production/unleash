@@ -621,14 +621,57 @@ impl AifmHttpClient {
         idempotency_key: &str,
         req: &WorkerEventRequest,
     ) -> Result<WorkerEventReceipt, BootstrapError> {
-        match self.publish_event_attempt(idempotency_key, req).await? {
-            EndpointOutcome::Ok(receipt) => Ok(receipt),
-            EndpointOutcome::Unavailable {
-                status,
-                code,
-                retry_after_secs: _,
-            } => Err(endpoint_unavailable_error("/events", status, code)),
+        self.publish_event_with_retry(idempotency_key, req, 3, 30)
+            .await
+    }
+
+    /// Route v2 — Publie un jalon sur `POST /internal/v1/worker-missions/events` avec reprise bornée sur `503`.
+    ///
+    /// # Errors
+    /// Retourne [`BootstrapError`] si la requête est rejetée ou si les tentatives bornées sont épuisées.
+    pub async fn publish_event_with_retry(
+        &self,
+        idempotency_key: &str,
+        req: &WorkerEventRequest,
+        max_retries: u32,
+        max_retry_after_secs: u64,
+    ) -> Result<WorkerEventReceipt, BootstrapError> {
+        let correlation_id = Uuid::new_v4();
+        let max_attempts = max_retries.saturating_add(1);
+        for attempt in 1..=max_attempts {
+            match self
+                .publish_event_attempt_with_correlation(idempotency_key, correlation_id, req)
+                .await?
+            {
+                EndpointOutcome::Ok(receipt) => return Ok(receipt),
+                EndpointOutcome::Unavailable {
+                    status,
+                    code,
+                    retry_after_secs,
+                } => {
+                    if attempt >= max_attempts {
+                        return Err(BootstrapError::AifmUnavailable {
+                            attempts: attempt,
+                            last_status: Some(status),
+                            code: Some(code),
+                            reason: String::from("réponse 503 persistante sur /events"),
+                        });
+                    }
+                    let delay = match retry_after_secs {
+                        Some(secs) => Duration::from_secs(secs.min(max_retry_after_secs)),
+                        None => {
+                            Duration::from_millis(50_u64.saturating_mul(1_u64 << attempt.min(4)))
+                        }
+                    };
+                    tokio::time::sleep(delay).await;
+                }
+            }
         }
+        Err(endpoint_unavailable_error(
+            "/events",
+            503,
+            String::from("EVENT_UNAVAILABLE"),
+        ))
     }
 
     /// Route v2 — Persiste un checkpoint (`WAITING_HUMAN_APPROVAL` ou `PAUSED_RETRYABLE`) avant libération Pod 1.
@@ -1180,9 +1223,10 @@ impl AifmHttpClient {
         }
     }
 
-    pub(crate) async fn publish_event_attempt(
+    pub(crate) async fn publish_event_attempt_with_correlation(
         &self,
         idempotency_key: &str,
+        correlation_id: Uuid,
         req: &WorkerEventRequest,
     ) -> Result<EndpointOutcome<WorkerEventReceipt>, BootstrapError> {
         validate_idempotency_key(idempotency_key)?;
@@ -1192,7 +1236,7 @@ impl AifmHttpClient {
                 "events",
                 EVENTS_PATH,
                 idempotency_key,
-                Uuid::new_v4(),
+                correlation_id,
                 req,
                 MAX_EVENT_REQUEST_BYTES,
                 MAX_EVENT_REQUEST_BYTES,
@@ -2131,6 +2175,10 @@ fn collect_header_values<'a>(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+#[path = "cldb_440_tests.rs"]
+mod cldb_440_tests;
 
 fn parse_retry_after(headers: &HeaderMap) -> Option<u64> {
     let mut values = headers.get_all(RETRY_AFTER).iter();
