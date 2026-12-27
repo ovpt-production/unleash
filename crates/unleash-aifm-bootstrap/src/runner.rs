@@ -256,6 +256,7 @@ struct ClaimStartInternal {
     effective_allow_external: bool,
     effective_model_policy: Option<WorkerModelPolicy>,
     effective_egress_profile: Option<String>,
+    effective_objective: Option<String>,
     materialized_bundle: Option<Box<MaterializedWorkflowBundleV1>>,
     tenant_id: Option<String>,
     data_workspace_scope: Option<DataWorkspaceScope>,
@@ -348,6 +349,10 @@ async fn run_worker_claim_start_internal(
         .and_then(|m| m.egress_profile.clone())
         .or_else(|| state.manifest_egress_profile.clone())
         .or_else(|| validated.trust.egress_profile.clone());
+    let effective_objective = resolve_effective_objective(
+        fetched_manifest.as_ref(),
+        state.manifest_objective.as_deref(),
+    );
     let effective_model_policy =
         merge_model_policy(validated.trust.model_policy, manifest_model_policy);
     let effective_allow_external = resolve_effective_allow_external(
@@ -531,10 +536,101 @@ async fn run_worker_claim_start_internal(
         effective_allow_external,
         effective_model_policy,
         effective_egress_profile,
+        effective_objective,
         materialized_bundle: state.materialized_bundle,
         tenant_id: state.tenant_id,
         data_workspace_scope: effective_data_workspace_scope,
     })
+}
+
+/// Objectif effectif de la mission (`CLDB-497`) : celui du manifeste fraîchement lu prime, sinon
+/// celui persisté dans le journal bootstrap privé lors d'une reprise après `AckConfirmed`.
+fn resolve_effective_objective(
+    fetched: Option<&WorkerMissionManifest>,
+    persisted: Option<&str>,
+) -> Option<String> {
+    match fetched {
+        Some(manifest) => manifest.objective.clone(),
+        None => persisted.map(str::to_owned),
+    }
+}
+
+#[cfg(test)]
+mod cldb_497_tests {
+    use super::resolve_effective_objective;
+    use crate::journal::{PersistedBootstrapState, load_bootstrap_state, save_bootstrap_state};
+    use crate::wire::decode_manifest_strict;
+
+    #[test]
+    fn cldb_497_objective_flows_from_manifest_or_persisted_journal() {
+        let raw = serde_json::json!({
+            "schema_version": "aifm.worker-mission.v2",
+            "mission": {
+                "mission_id": "11111111-1111-4111-8111-111111111111",
+                "tenant_id": "00000001-abcd-4abc-8123-000000000001",
+                "project_id": "00000002-abcd-4abc-8123-000000000001",
+                "run_id": "00000003-abcd-4abc-8123-000000000001",
+                "attempt_id": "22222222-2222-4222-8222-222222222222",
+                "generation": 1,
+                "workflow": "abc",
+                "revision": 7,
+                "installation_id": "00000004-abcd-4abc-8123-000000000001",
+                "policy_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "expires_at": 1_893_456_000
+            },
+            "workflow": {
+                "name": "abc",
+                "revision": 7,
+                "digest": "sha256:47b8b4ac6ba49097d669aaa4856c7ca886422b8797260c3da623cf1411b47e73",
+                "content_base64": "e30=",
+                "published_by": "00000008-abcd-4abc-8123-000000000001"
+            },
+            "admission_id": "44444444-4444-4444-8444-444444444444",
+            "mission_kind": "workflow_run",
+            "objective": "Comparer les offres A et B"
+        });
+        let manifest = decode_manifest_strict(raw.to_string().as_bytes()).expect("manifest");
+        assert_eq!(
+            resolve_effective_objective(Some(&manifest), Some("ancien objectif")).as_deref(),
+            Some("Comparer les offres A et B"),
+            "le manifeste fraîchement lu prime sur le journal"
+        );
+        assert_eq!(
+            resolve_effective_objective(None, Some("Objectif repris du journal")).as_deref(),
+            Some("Objectif repris du journal")
+        );
+        assert_eq!(resolve_effective_objective(None, None), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cldb_497_manifest_objective_survives_private_journal_round_trip() {
+        let dir = unleash_testkit::local_test_dir("cldb497").expect("dir");
+        let mission = uuid::Uuid::from_u128(0x497);
+        let attempt = uuid::Uuid::from_u128(0x4971);
+        let state: PersistedBootstrapState = serde_json::from_value(serde_json::json!({
+            "schema_version": crate::journal::SCHEMA_BOOTSTRAP_STATE_V1,
+            "mission_id": mission.hyphenated().to_string(),
+            "attempt_id": attempt.hyphenated().to_string(),
+            "admission_id": uuid::Uuid::from_u128(3).hyphenated().to_string(),
+            "acknowledgement_id": uuid::Uuid::from_u128(4).hyphenated().to_string(),
+            "ack_dispatched": true,
+            "ack_confirmed": true,
+            "report": null,
+            "manifest_objective": "Rédiger la note de synthèse Q4"
+        }))
+        .expect("state with objective");
+        let path = dir.path().join("state.json");
+        save_bootstrap_state(&path, &state).expect("save");
+        let loaded = load_bootstrap_state(&path, mission, attempt)
+            .expect("load")
+            .expect("present");
+        assert_eq!(
+            loaded.manifest_objective.as_deref(),
+            Some("Rédiger la note de synthèse Q4")
+        );
+    }
 }
 
 const fn merge_model_policy(
@@ -1901,6 +1997,8 @@ pub struct WorkerV2StepContext {
     pub model_policy: Option<WorkerModelPolicy>,
     /// Profil egress effectif, le cas échéant.
     pub egress_profile: Option<String>,
+    /// Objectif métier de la mission confinée transmis par le manifeste `v2` (`CLDB-497`).
+    pub objective: Option<String>,
     /// Contexte figé de revue lorsque `mission_kind == MissionKind::CommitReview`.
     pub review_context: Option<WorkerReviewContext>,
     /// Bundle webhook `aifm.workflow-execution.v1` matérialisé (pages PNG assainies + entrées), si présent.
@@ -1919,6 +2017,10 @@ impl std::fmt::Debug for WorkerV2StepContext {
             .field("allow_external", &self.allow_external)
             .field("model_policy", &self.model_policy)
             .field("egress_profile", &self.egress_profile)
+            .field(
+                "objective_chars",
+                &self.objective.as_ref().map(|o| o.chars().count()),
+            )
             .field("data_workspace_scope", &self.data_workspace_scope)
             .field("has_review_context", &self.review_context.is_some())
             .finish_non_exhaustive()
@@ -2416,6 +2518,7 @@ where
             internal.effective_allow_external,
             internal.effective_model_policy,
             internal.effective_egress_profile,
+            internal.effective_objective,
             next_event_seq,
             step_fn,
             &clock_now_secs,
@@ -2441,6 +2544,7 @@ where
         allow_external: internal.effective_allow_external,
         model_policy: internal.effective_model_policy,
         egress_profile: internal.effective_egress_profile,
+        objective: internal.effective_objective,
         review_context: None,
         materialized_bundle: internal.materialized_bundle,
         data_workspace_scope: internal.data_workspace_scope.clone(),
@@ -2518,6 +2622,7 @@ async fn execute_v2_commit_review<F, Fut>(
     allow_external: bool,
     model_policy: Option<WorkerModelPolicy>,
     egress_profile: Option<String>,
+    objective: Option<String>,
     next_event_seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
     step_fn: F,
     clock_now_secs: &impl Fn() -> i64,
@@ -2580,6 +2685,7 @@ where
         allow_external,
         model_policy,
         egress_profile,
+        objective,
         review_context: Some(context.clone()),
         materialized_bundle: None,
         data_workspace_scope: http_client.data_workspace_scope().cloned(),
