@@ -19,7 +19,13 @@ import {
   profilePage,
   type ProviderProfileRow,
 } from "../ipc/providerProfileViews";
-import type { AgentNode, GuiQueryInput, SpaceId, TransportAdapter } from "../ipc/types";
+import type {
+  AgentNode,
+  GuiQueryInput,
+  SpaceId,
+  TimelineEventItem,
+  TransportAdapter,
+} from "../ipc/types";
 import { type Reading, useIpcRead } from "../ipc/useIpcRead";
 import { AutomationsSpace } from "./lazySpaces";
 import { OverviewProjectControls, type OverviewFocusRequest } from "./OverviewProjectControls";
@@ -114,7 +120,7 @@ export function OverviewSpace({
   onRefresh?: () => void;
   onMutation?: () => void;
   demoAgents?: readonly AgentNode[];
-  onOpenTarget?: (target: NavigationTarget) => void;
+  onOpenTarget?: (target: NavigationTarget, event?: TimelineEventItem) => void;
   onCreateAgent?: (level?: AgentNode["level"]) => void;
 }) {
   const headingId = useId();
@@ -975,7 +981,9 @@ export function OverviewSpace({
         {...(onOpenTarget
           ? {
               onOpenRelated: (item) => {
-                onOpenTarget(navigationTargetFromEvent(item, Date.now()));
+                const target = navigationTargetFromEvent(item, Date.now());
+                if (target.kind === "event") onOpenTarget(target, item);
+                else onOpenTarget(target);
               },
             }
           : {})}
