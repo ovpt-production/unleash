@@ -1282,6 +1282,61 @@ pub(crate) fn is_connector_object_actively_assigned_tx(
     ))
 }
 
+/// Q-12 : requête qui compte ce qui retient encore l'objet d'un propriétaire. `None` quand sa fin
+/// n'est pas connue (configuration, brouillon, rapport scellé, sorte nouvelle) : l'objet est gardé.
+fn owner_hold_query(owner_kind: &str) -> Option<&'static str> {
+    let query = match owner_kind {
+        "context_manifest" => {
+            "SELECT COUNT(*) FROM context_manifests c
+             JOIN sessions s ON s.session_id = c.session_id
+             JOIN agents a ON a.agent_id = s.agent_id
+             WHERE c.manifest_id = ?1 AND a.state != 'retired'"
+        }
+        "task" => {
+            "SELECT COUNT(*) FROM tasks t JOIN missions m ON m.mission_id = t.mission_id
+             WHERE t.task_id = ?1 AND m.state NOT IN ('succeeded', 'failed', 'cancelled')"
+        }
+        "invocation_attempt" => {
+            "SELECT COUNT(*) FROM invocation_attempts a
+             JOIN invocations i ON i.invocation_id = a.invocation_id
+             LEFT JOIN workflow_runs r ON r.run_id = i.run_id
+             LEFT JOIN missions m ON m.mission_id = r.mission_id
+             WHERE a.attempt_id = ?1
+               AND (i.state NOT IN ('completed', 'failed', 'cancelled')
+                    OR m.state NOT IN ('succeeded', 'failed', 'cancelled'))"
+        }
+        "conversation_turn" => {
+            "SELECT COUNT(*) FROM conversation_turns
+             WHERE turn_id = ?1 AND state NOT IN ('succeeded', 'failed', 'cancelled')"
+        }
+        "provider_probe" => {
+            "SELECT COUNT(*) FROM provider_probes
+             WHERE probe_id = ?1 AND state NOT IN ('ended', 'failed', 'cancelled')"
+        }
+        // Gardées tant qu'aucun run ne les a lues, puis jusqu'à la fin du dernier.
+        "automation_data_revision" => {
+            "SELECT COUNT(*) = 0 OR SUM(r.state NOT IN ('succeeded', 'failed', 'cancelled')) > 0
+             FROM automation_runs a JOIN workflow_runs r ON r.run_id = a.run_id
+             WHERE a.data_revision_id = ?1"
+        }
+        "terminal_environment" => return None,
+        // Observations détenues par le terminal ou par l'une de ses actions.
+        kind if kind.starts_with("terminal_") => {
+            "SELECT COUNT(*) FROM terminal_allocations t
+             JOIN missions m ON m.mission_id = t.mission_id
+             WHERE (t.state != 'retired' OR m.state NOT IN ('succeeded', 'failed', 'cancelled'))
+               AND t.terminal_id IN (
+                   SELECT ?1
+                   UNION ALL SELECT terminal_id FROM terminal_control_intents WHERE action_id = ?1
+                   UNION ALL SELECT terminal_id FROM terminal_input_intents WHERE action_id = ?1
+                   UNION ALL SELECT terminal_id FROM terminal_renewal_intents WHERE action_id = ?1
+                   UNION ALL SELECT terminal_id FROM terminal_release_intents WHERE action_id = ?1)"
+        }
+        _ => return None,
+    };
+    Some(query)
+}
+
 fn is_object_protected_tx(
     tx: &Transaction<'_>,
     object_hash: &str,
@@ -1368,7 +1423,14 @@ fn is_object_protected_tx(
             ),
             "workflow_version" | "skill_version" | "role_version" | "automation_version"
             | "pin" | "keep_by_policy" | "contract_proof" | "restore_import" => Ok(1),
-            _ => Ok(0),
+            // Retenus par un autre propriétaire (tâche, connecteur) ou jetables à leur échéance.
+            "effective_bundle" | "connector_snapshot" | "artifact_export" | "discovery_receipt"
+            | "command_receipt" | "command_wire_digest" | "tool_log" | "diagnostic" => Ok(0),
+            kind if kind.ends_with("_preparation") || kind.ends_with("_eligibility") => Ok(0),
+            kind => match owner_hold_query(kind) {
+                Some(query) => tx.query_row(query, [&owner_id], |r| r.get(0)),
+                None => Ok(1),
+            },
         }
         .map_err(StoreError::from_rusqlite)?;
         if locked > 0 {
@@ -1378,6 +1440,9 @@ fn is_object_protected_tx(
 
     Ok(false)
 }
+
+#[cfg(test)]
+mod cldb_066_tests;
 
 #[expect(
     clippy::too_many_lines,
