@@ -510,6 +510,7 @@ pub(super) async fn cmd_publish_integration(
                 &prepared.candidate.target.ref_name,
                 old_oid,
                 &prepared.candidate.new_oid,
+                prepared.action_id,
             )
             .await
         }
@@ -518,6 +519,7 @@ pub(super) async fn cmd_publish_integration(
                 repo_path,
                 &prepared.candidate.target.ref_name,
                 &prepared.candidate.new_oid,
+                prepared.action_id,
             )
             .await
         }
@@ -2127,6 +2129,7 @@ async fn classify_cas_non_zero_exit(
     }
 }
 
+#[cfg(test)]
 pub(super) async fn execute_ref_cas_with_observer<F, Fut>(
     repo: &Path,
     target_ref: &str,
@@ -2151,11 +2154,41 @@ where
     .await
 }
 
+#[cfg(test)]
 pub(super) async fn execute_ref_cas_with_hooks<B, BFut, F, Fut>(
     repo: &Path,
     target_ref: &str,
     old_oid: Option<&GitObjectId>,
     new_oid: &GitObjectId,
+    before_cas: B,
+    reobserve: F,
+) -> GitCasPublishOutcome
+where
+    B: FnOnce(std::path::PathBuf, String, GitObjectFormat) -> BFut,
+    BFut: std::future::Future<Output = ()>,
+    F: FnOnce(std::path::PathBuf, String, GitObjectFormat) -> Fut,
+    Fut: std::future::Future<
+            Output = Result<(GitObjectId, git_inspector::WorktreeInventory), String>,
+        >,
+{
+    execute_ref_cas_inner(
+        repo,
+        target_ref,
+        old_oid,
+        new_oid,
+        "unleash:cas",
+        before_cas,
+        reobserve,
+    )
+    .await
+}
+
+async fn execute_ref_cas_inner<B, BFut, F, Fut>(
+    repo: &Path,
+    target_ref: &str,
+    old_oid: Option<&GitObjectId>,
+    new_oid: &GitObjectId,
+    reflog_reason: &str,
     before_cas: B,
     reobserve: F,
 ) -> GitCasPublishOutcome
@@ -2186,6 +2219,9 @@ where
         &[
             "update-ref",
             "--no-deref",
+            "--create-reflog",
+            "-m",
+            reflog_reason,
             target_ref,
             &new_oid.hex,
             expected_cas_old,
@@ -2225,12 +2261,16 @@ async fn apply_adoption_ref_cas(
     target_ref: &str,
     old_oid: &GitObjectId,
     new_oid: &GitObjectId,
+    action_id: ActionId,
 ) -> GitCasPublishOutcome {
-    execute_ref_cas_with_observer(
+    let reason = format!("unleash:{action_id}");
+    execute_ref_cas_inner(
         repo,
         target_ref,
         Some(old_oid),
         new_oid,
+        &reason,
+        |_, _, _| async {},
         reobserve_post_cas_real,
     )
     .await
@@ -2319,8 +2359,19 @@ async fn apply_ref_creation_cas(
     repo: &Path,
     target_ref: &str,
     new_oid: &GitObjectId,
+    action_id: ActionId,
 ) -> GitCasPublishOutcome {
-    execute_ref_cas_with_observer(repo, target_ref, None, new_oid, reobserve_post_cas_real).await
+    let reason = format!("unleash:{action_id}");
+    execute_ref_cas_inner(
+        repo,
+        target_ref,
+        None,
+        new_oid,
+        &reason,
+        |_, _, _| async {},
+        reobserve_post_cas_real,
+    )
+    .await
 }
 
 type IntegrationCandidateRow = (

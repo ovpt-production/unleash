@@ -285,6 +285,13 @@ pub(crate) async fn allocate(
         .await
         .map_err(|_| AllocationError::Unknown)?;
 
+    let lock_reason = worktree
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map_or_else(
+            || String::from("unleash:integration"),
+            |id| format!("unleash:{id}"),
+        );
     args.extend(arguments(&WRITE_CONFIG));
     args.extend(arguments(&[
         "worktree",
@@ -293,7 +300,7 @@ pub(crate) async fn allocate(
         "--no-checkout",
         "--lock",
         "--reason",
-        "Unleash integration candidate",
+        &lock_reason,
         "--",
         worktree_path,
         &payload.source_oid.hex,

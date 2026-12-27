@@ -117,6 +117,9 @@ where
         &[
             "update-ref",
             "--no-deref",
+            "--create-reflog",
+            "-m",
+            "unleash:adoption",
             target_ref,
             &new_oid.hex,
             &old_oid.hex,
