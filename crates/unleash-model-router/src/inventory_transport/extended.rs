@@ -419,7 +419,11 @@ fn parse_extended_response(
         ExtendedInventoryDialect::GoogleGeminiModels => {
             let decoded: StrictGeminiModelsResponse =
                 serde_json::from_slice(body).map_err(|_| InventoryError::InvalidResponse)?;
-            if decoded.models.iter().any(|m| !is_clean_model_id(&m.name)) {
+            let has_more = decoded
+                .next_page_token
+                .as_deref()
+                .is_some_and(|t| !t.trim().is_empty());
+            if has_more || decoded.models.iter().any(|m| !is_clean_model_id(&m.name)) {
                 return Err(InventoryError::InvalidResponse);
             }
             Ok(GeminiModelsInventory {
@@ -677,6 +681,59 @@ impl ExtendedInventoryExecutor {
         Ok(body)
     }
 
+    async fn finish_gemini_inventory(
+        &self,
+        client: &reqwest::Client,
+        live_ok: impl Fn() -> bool,
+        secrets: &[ResolvedSecret],
+        body: &mut Vec<u8>,
+    ) -> Result<OllamaInventory, InventoryAttemptError> {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = GeminiModelsInventory {
+            models: vec![],
+            next_page_token: None,
+        };
+        let mut chunk = body.clone();
+        loop {
+            let dec: StrictGeminiModelsResponse =
+                serde_json::from_slice(&chunk).map_err(|_| InventoryError::InvalidResponse)?;
+            if dec.models.iter().any(|m| !is_clean_model_id(&m.name)) {
+                Err(InventoryError::InvalidResponse)?;
+            }
+            out.models.extend(dec.models);
+            let Some(tok) = dec.next_page_token.filter(|t| !t.trim().is_empty()) else {
+                return Ok(out.into_canonical_inventory());
+            };
+            let ok = seen.len() < 15
+                && tok.len() <= 2048
+                && !tok.bytes().any(|b| b.is_ascii_control())
+                && seen.insert(tok.clone());
+            if !ok {
+                Err(InventoryError::InvalidResponse)?;
+            }
+            live_ok()
+                .then_some(())
+                .ok_or(InventoryError::DeadlineExpired)?;
+            let mut next = self.request.url.clone();
+            next.query_pairs_mut().append_pair("pageToken", &tok);
+            let req = client
+                .get(next)
+                .header(ACCEPT, "application/json")
+                .header(ACCEPT_ENCODING, "identity");
+            let resp = self
+                .attach_auth_header(req, secrets)?
+                .send()
+                .await
+                .map_err(|_| InventoryError::Unavailable)?;
+            let _ = self.validate_response_head(&resp)?;
+            chunk = self.read_bounded_body(resp).await?;
+            if body.len().saturating_add(chunk.len()) > self.request.max_response_bytes {
+                Err(InventoryError::ResponseTooLarge)?;
+            }
+            body.extend_from_slice(&chunk);
+        }
+    }
+
     async fn observe(
         &self,
         dispatch: DispatchId,
@@ -711,14 +768,20 @@ impl ExtendedInventoryExecutor {
         })?;
 
         let (status, peer) = self.validate_response_head(&resp)?;
-        let body = self.read_bounded_body(resp).await?;
+        let mut body = self.read_bounded_body(resp).await?;
 
-        let inventory = parse_extended_response(self.request.dialect, &body).map_err(|public| {
-            InventoryAttemptError {
-                public,
-                no_effect_reason: Some("inventory_payload_invalid"),
-            }
-        })?;
+        let inventory = if self.request.dialect == ExtendedInventoryDialect::GoogleGeminiModels {
+            let live = || self.live(intent, decision) && Instant::now() < deadline;
+            self.finish_gemini_inventory(&client, live, secrets, &mut body)
+                .await?
+        } else {
+            parse_extended_response(self.request.dialect, &body).map_err(|public| {
+                InventoryAttemptError {
+                    public,
+                    no_effect_reason: Some("inventory_payload_invalid"),
+                }
+            })?
+        };
         let inventory_digest = self.observation_digest(&inventory, MAX_INVENTORY_LIST_BYTES)?;
         let observation = InventoryObservation {
             schema_version: 1,
@@ -1501,4 +1564,6 @@ mod tests {
         }
         assert_eq!(exec.state, ActionState::ObservedSuccess);
     }
+
+    mod cldb_630_tests;
 }
