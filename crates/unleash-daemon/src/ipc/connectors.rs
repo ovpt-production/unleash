@@ -618,7 +618,10 @@ enum SecretRefConnectPrep {
 
 enum SecretRefCommitOutcome {
     Replayed(CommandReceipt),
-    Connected(CommandReceipt),
+    Connected {
+        receipt: CommandReceipt,
+        prev_secret_purge: Option<(String, String, Option<ProjectId>)>,
+    },
     IdentityMismatch {
         stream_id: StreamId,
         last_seq: u64,
@@ -1232,20 +1235,38 @@ async fn cmd_connect_account_secret_ref(
             let scopes_json = serde_json::to_string(&resolved.consented_scopes)?;
             let receipt_id = ReceiptId::from_uuid(id_gen.new_uuid());
 
+            let mut prev_secret_purge: Option<(String, String, Option<ProjectId>)> = None;
             let (next_acc_rev, auth_gen, principal_binding, binding_digest) =
                 if let Some(ref existing) = existing_account {
                     if let Some(ref prev_sec_id) = existing.secret_ref_id
                         && prev_sec_id != &secret_ref_id
                     {
+                        let row: Option<(String, String, String)> = tx
+                            .query_row(
+                                "SELECT scope_kind, scope_id, opaque_secret_ref FROM secret_references WHERE secret_ref_id = ?1",
+                                [prev_sec_id],
+                                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                            )
+                            .optional()?;
                         tx.execute(
                             "UPDATE secret_references
                                 SET status = CASE WHEN status = 'revoked_remote' THEN 'revoked_remote' ELSE 'revoked_local' END,
                                     local_revoked_at_ms = COALESCE(local_revoked_at_ms, ?1),
+                                    local_purge_pending = 1,
+                                    local_purge_error = NULL,
                                     revision = revision + 1,
                                     updated_at_ms = ?1
                               WHERE secret_ref_id = ?2",
                             params![now.as_i64(), prev_sec_id],
                         )?;
+                        prev_secret_purge = row.map(|(sk, sid, opaque)| {
+                            let proj = if sk == "project" {
+                                sid.parse::<ProjectId>().ok()
+                            } else {
+                                None
+                            };
+                            (prev_sec_id.clone(), opaque, proj)
+                        });
                     }
                     let next_rev = existing.revision.next();
                     let next_auth = existing.auth_generation.saturating_add(1);
@@ -1382,7 +1403,10 @@ async fn cmd_connect_account_secret_ref(
                 Some(seq),
                 Some(format!("connector-account:{target_account_id}")),
             )?;
-            Ok(SecretRefCommitOutcome::Connected(receipt))
+            Ok(SecretRefCommitOutcome::Connected {
+                receipt,
+                prev_secret_purge,
+            })
         })
     })
     .await
@@ -1396,7 +1420,22 @@ async fn cmd_connect_account_secret_ref(
 
     match outcome {
         SecretRefCommitOutcome::Replayed(receipt) => Ok(receipt),
-        SecretRefCommitOutcome::Connected(receipt) => {
+        SecretRefCommitOutcome::Connected {
+            receipt,
+            prev_secret_purge,
+        } => {
+            if let Some((ref prev_sec_id, ref opaque, proj)) = prev_secret_purge
+                && let Ok(parsed_ref) = SecretRef::new(opaque)
+            {
+                let _ = crate::connector_runtime::purge_revoked_secret_in_keyring(
+                    state,
+                    prev_sec_id,
+                    &parsed_ref,
+                    proj,
+                    None,
+                )
+                .await;
+            }
             publish_committed_events_ordered(
                 state,
                 receipt.event_cursor.stream_id,
