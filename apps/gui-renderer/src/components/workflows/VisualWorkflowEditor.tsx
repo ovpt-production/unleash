@@ -642,9 +642,11 @@ export function VisualWorkflowEditor({
                     let key = binding;
                     if (!key || shared) {
                       const base = `role.${readString(node, "id")}`;
-                      key = base;
+                      const candidate = (ending: string) =>
+                        base.slice(0, 128 - ending.length).replace(/[._-]+$/u, "") + ending;
+                      key = candidate("");
                       let suffix = 1;
-                      while (Object.hasOwn(bindings, key)) key = `${base}.${String(suffix++)}`;
+                      while (Object.hasOwn(bindings, key)) key = candidate(`.${String(suffix++)}`);
                     }
                     setSelectedRoleChoice({ bindingKey: key, entry: selected });
                     write({
