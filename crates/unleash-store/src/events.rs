@@ -1017,7 +1017,11 @@ fn is_event_protected_tx(
 ) -> Result<bool, StoreError> {
     let protected: i64 = match aggregate_type {
         "action" => tx.query_row(
-            "SELECT COUNT(*) FROM actions WHERE action_id = ?1 AND state IN ('outcome_unknown', 'prepared', 'authorizing', 'approval_required', 'authorized', 'dispatching', 'in_flight', 'cancel_requested')",
+            "SELECT COUNT(*) FROM actions a
+             LEFT JOIN workflow_runs r ON r.run_id = a.run_id
+             WHERE a.action_id = ?1
+               AND (a.state IN ('outcome_unknown', 'prepared', 'authorizing', 'approval_required', 'authorized', 'dispatching', 'in_flight', 'cancel_requested')
+                 OR (r.run_id IS NOT NULL AND r.state NOT IN ('succeeded', 'failed', 'cancelled')))",
             [aggregate_id],
             |r| r.get(0),
         ),

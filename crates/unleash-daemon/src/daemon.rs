@@ -40,6 +40,8 @@ use crate::ipc::{
 use crate::recovery::classify_and_finish_recovery;
 use crate::subscriptions::SubscriptionHub;
 
+#[cfg(test)]
+mod cldb_503_tests;
 #[cfg(all(test, feature = "mysql"))]
 mod mysql_recovery_entry_tests;
 #[cfg(all(test, feature = "mysql"))]
@@ -2103,6 +2105,60 @@ const WAL_MAINTENANCE_INTERVAL: Duration = Duration::from_millis(1500);
 
 /// Lance une tâche périodique bornée qui réape les lecteurs expirés et exécute
 /// `run_wal_maintenance_tick()` lorsque du journal WAL ou des lecteurs sont actifs (`Q15`).
+async fn drain_internal_outbox(state: &Arc<DaemonRuntimeState>) {
+    let store = Arc::clone(&state.store);
+    let (max_clients_seq, woke_scheduler) = tokio::task::spawn_blocking(move || {
+        let now_ms = store.config().clock.now_ms().as_i64();
+        let has_pending = store
+            .read_snapshot(move |conn, _| {
+                conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM outbox WHERE state = 'pending' AND destination IN ('clients', 'harness', 'scheduler') AND next_attempt_at_ms <= ?1)",
+                    [now_ms],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(StoreError::from_rusqlite)
+            })
+            .unwrap_or(false);
+        if !has_pending {
+            return (None, false);
+        }
+        let mut max_seq = None::<u64>;
+        let mut woke = false;
+        for dest in ["clients", "harness", "scheduler"] {
+            for _ in 0..8 {
+                let Ok(items) = store.lease_outbox_batch(dest, 32) else {
+                    break;
+                };
+                let count = items.len();
+                if count == 0 {
+                    break;
+                }
+                for item in items {
+                    if dest == "clients" {
+                        let seq = item.sequence.as_u64();
+                        max_seq = Some(max_seq.map_or(seq, |m| m.max(seq)));
+                    } else if dest == "scheduler" {
+                        woke = true;
+                    }
+                    let _ = store.ack_outbox_delivery(item.event_id, dest);
+                }
+                if count < 32 {
+                    break;
+                }
+            }
+        }
+        (max_seq, woke)
+    })
+    .await
+    .unwrap_or((None, false));
+    if let Some(seq) = max_clients_seq {
+        publish_committed_events_ordered(state, state.stream_id, seq, 1, &[]).await;
+    }
+    if woke_scheduler {
+        state.wake_scheduler();
+    }
+}
+
 fn spawn_wal_maintenance_scheduler(
     state: std::sync::Weak<DaemonRuntimeState>,
     mut stop_rx: watch::Receiver<bool>,
@@ -2143,6 +2199,9 @@ fn spawn_wal_maintenance_scheduler(
                 return;
             };
             let _ = crate::terminal_service::reap_exited_terminal_children(&strong);
+            if strong.current_mode() == DaemonMode::Ready {
+                drain_internal_outbox(&strong).await;
+            }
             if !do_wal {
                 continue;
             }
