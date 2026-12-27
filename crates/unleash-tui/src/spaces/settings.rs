@@ -409,6 +409,8 @@ pub struct SettingsState {
     pub connector_extras: BTreeMap<String, ConnectorExtras>,
     /// Sélection dans `connectors`.
     pub selected_connector: usize,
+    /// Identifiant `conn-<uuid>` et URL de consentement OAuth actifs.
+    pub oauth_state: (Option<String>, Option<String>),
     /// Santé `AI-Guard` (`ReadGuardHealth`).
     pub guard_health: GuardHealthProjection,
     /// Mode d'isolation effectif lu depuis `ReadPolicySummary` (`None` tant que non lu).
@@ -474,6 +476,7 @@ impl Default for SettingsState {
             connectors: Vec::new(),
             connector_extras: BTreeMap::new(),
             selected_connector: 0,
+            oauth_state: (None, None),
             guard_health: GuardHealthProjection::default(),
             isolation_mode: None,
             policy_revision: Revision::INITIAL,
@@ -1223,6 +1226,12 @@ impl SettingsState {
             }
             OperationName::GetProviderProfile => self.project_provider_detail(result),
             OperationName::ListConnectorAccounts => self.project_connector_accounts(result),
+            OperationName::GetAccountConnection => {
+                self.oauth_state.1 = result
+                    .get("consent_url")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+            }
             OperationName::ReadGuardHealth => self.project_guard_health(result),
             OperationName::ReadPolicySummary => {
                 if let Some(SettingsScopeExpectation::SelectedProject(req_scope)) =
@@ -3140,6 +3149,7 @@ fn connector_rows(cfg: &SettingsState, ascii: bool) -> Vec<String> {
                 c.provider
             )
         })
+        .chain(cfg.oauth_state.1.iter().map(|u| format!("OAuth : {u}")))
         .collect()
 }
 

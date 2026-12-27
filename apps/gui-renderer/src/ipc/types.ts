@@ -192,4 +192,5 @@ export interface TransportAdapter {
   renderMarkdownAst(markdown: string): Promise<MarkdownDocumentAst>;
   listExposedOperations(): Promise<OperationName[]>;
   completeNativeSecretImport?: (spec: NativeSecretImportSpec) => Promise<NativeSecretImportOutcome>;
+  openOAuthConsentUrl?: (url: string) => Promise<void>;
 }

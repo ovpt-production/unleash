@@ -411,5 +411,9 @@ export function createTauriTransportAdapter(options?: { demoMode?: boolean }): T
         input: spec,
       });
     },
+    async openOAuthConsentUrl(url: string): Promise<void> {
+      const tauri = getTauriInternals();
+      if (tauri) await tauri.invoke<void>("gui_open_oauth_consent_url", { url });
+    },
   };
 }

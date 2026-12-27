@@ -6,6 +6,7 @@ const EXPOSED_TAURI_COMMANDS: &[&str] = &[
     "gui_check_update",
     "gui_complete_native_secret_import",
     "gui_list_exposed_operations",
+    "gui_open_oauth_consent_url",
     "gui_render_markdown_ast",
     "gui_subscribe_events",
     "op_accept_step",

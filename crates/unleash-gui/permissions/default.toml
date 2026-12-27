@@ -7,6 +7,7 @@ permissions = [
     "allow-gui-check-update",
     "allow-gui-complete-native-secret-import",
     "allow-gui-list-exposed-operations",
+    "allow-gui-open-oauth-consent-url",
     "allow-gui-render-markdown-ast",
     "allow-gui-subscribe-events",
     "allow-op-accept-step",

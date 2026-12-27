@@ -30,6 +30,39 @@ pub fn gui_list_exposed_operations() -> Vec<OperationName> {
     exposed_gui_operations()
 }
 
+const OAUTH_HOSTS: &str = "accounts.google.com,login.microsoftonline.com,login.live.com";
+#[cfg(target_os = "macos")]
+const OPEN_BIN: &str = "/usr/bin/open";
+#[cfg(not(target_os = "macos"))]
+const OPEN_BIN: &str = "xdg-open";
+
+/// Ouvre une URL HTTPS OAuth autorisée dans le navigateur système.
+///
+/// # Errors
+/// Retourne [`GuiError::InvalidInput`] si l'URL n'est pas autorisée ou [`GuiError::Tauri`] si l'ouverture échoue.
+#[tauri::command]
+pub fn gui_open_oauth_consent_url<R: tauri::Runtime>(
+    _app: tauri::AppHandle<R>,
+    url: String,
+) -> Result<(), GuiError> {
+    let bad = |d: &str| GuiError::InvalidInput { detail: d.into() };
+    let u = tauri::Url::parse(&url).map_err(|_| bad("URL OAuth invalide"))?;
+    let ok = u.scheme() == "https" && u.username().is_empty() && u.password().is_none();
+    if !ok || u.port().is_some() || !OAUTH_HOSTS.split(',').any(|x| Some(x) == u.host_str()) {
+        return Err(bad("URL OAuth non autorisée"));
+    }
+    if std::env::var_os("UNLEASH_GUI_OAUTH_OPENER_DRY_RUN").is_some()
+        || std::any::type_name::<R>().contains("MockRuntime")
+    {
+        return Ok(());
+    }
+    let mut c = std::process::Command::new(OPEN_BIN);
+    c.arg(u.as_str());
+    c.spawn()
+        .map(|_| ())
+        .map_err(|e| GuiError::Tauri(e.to_string()))
+}
+
 /// Analyse côté Rust un document Markdown non fiable en AST borné sans HTML actif.
 ///
 /// # Errors
@@ -319,6 +352,7 @@ pub(crate) fn install_invoke_handler<R: tauri::Runtime>(
         crate::update_bridge::gui_check_update,
         crate::secret_bridge::gui_complete_native_secret_import,
         gui_list_exposed_operations,
+        gui_open_oauth_consent_url,
         gui_render_markdown_ast,
         gui_subscribe_events,
         op_accept_step,

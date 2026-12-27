@@ -1425,6 +1425,13 @@ fn dispatch_palette_settings_receipt_query(
 ) {
     match op {
         OperationName::GetConnectorAccount | OperationName::GetAccountConnection => {
+            if op == OperationName::GetAccountConnection
+                && let Some(cid) = state.spaces.settings.oauth_state.0.clone()
+            {
+                let p = Map::from_iter([(String::from("connection_id"), Value::String(cid))]);
+                emit_palette_query(state, op, None, p, tx);
+                return;
+            }
             if let Some(acc) = state
                 .spaces
                 .settings
@@ -1437,7 +1444,11 @@ fn dispatch_palette_settings_receipt_query(
                 } else {
                     "connection_id"
                 };
-                payload.insert(String::from(key), Value::String(acc.account_id.clone()));
+                let mut id = acc.account_id.clone();
+                if key == "connection_id" {
+                    id.insert_str(0, "conn-");
+                }
+                payload.insert(String::from(key), Value::String(id));
                 emit_palette_query(state, op, None, payload, tx);
             } else {
                 state.status_line =
@@ -2057,6 +2068,22 @@ fn handle_other_backend_update(
     {
         show_agent_terminals(state, agent_id, project_id, result);
         return;
+    }
+    if let BackendUpdate::Receipt { receipt } = &other
+        && receipt.state == unleash_protocol::ReceiptState::Completed
+    {
+        let dr = state
+            .command_drawer
+            .as_ref()
+            .and_then(|x| x.tracked_command.as_ref());
+        let tr = dr.or(state.spaces.settings.tracked_command.as_ref());
+        if let Some(t) = tr
+            && t.envelope.command_id == receipt.command_id
+            && t.envelope.command_type == "ConnectAccount"
+        {
+            let cid = format!("conn-{}", receipt.aggregate_id);
+            state.spaces.settings.oauth_state = (Some(cid), None);
+        }
     }
     if let BackendUpdate::Receipt { receipt } = &other
         && receipt.state == unleash_protocol::ReceiptState::Completed

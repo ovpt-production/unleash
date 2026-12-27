@@ -712,19 +712,39 @@ export function ConnectorsSpace({
                       ) : null}
                       {data.state === "user_action_required" ? (
                         data.consentUrl && remoteOauthAllowed ? (
-                          <div className="space-actions">
-                            <a
-                              href={data.consentUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="control-button control-button-primary"
-                              data-testid="connector-consent-link"
-                            >
-                              Poursuivre l’autorisation dans le navigateur
-                            </a>
-                            <Button className="control-button" onPress={refresh}>
-                              Vérifier l’avancement
-                            </Button>
+                          <div className="catalog-stack">
+                            <div className="space-actions">
+                              {transport.openOAuthConsentUrl ? (
+                                <Button
+                                  className="control-button control-button-primary"
+                                  onPress={() => {
+                                    if (data.consentUrl && transport.openOAuthConsentUrl) {
+                                      void transport.openOAuthConsentUrl(data.consentUrl);
+                                    }
+                                  }}
+                                >
+                                  Ouvrir la page d’autorisation
+                                </Button>
+                              ) : null}
+                              <a
+                                href={data.consentUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="control-button control-button-primary"
+                                data-testid="connector-consent-link"
+                              >
+                                Poursuivre l’autorisation dans le navigateur
+                              </a>
+                              <Button className="control-button" onPress={refresh}>
+                                Vérifier l’avancement
+                              </Button>
+                            </div>
+                            <input
+                              aria-label="Adresse d’autorisation OAuth"
+                              className="control-input mono"
+                              readOnly
+                              value={data.consentUrl}
+                            />
                           </div>
                         ) : (
                           <p
