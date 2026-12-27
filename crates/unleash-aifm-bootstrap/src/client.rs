@@ -2019,30 +2019,23 @@ fn classify_v1_error_response<T>(
 ) -> Result<EndpointOutcome<T>, BootstrapError> {
     let parsed_err = if err_bytes.is_empty() {
         None
+    } else if let Ok(err) = decode_error_strict(err_bytes) {
+        Some((err.code.as_str().to_owned(), err.retryable))
+    } else if let Ok(err) = decode_v2_error_strict(err_bytes) {
+        Some((err.code, err.retryable))
     } else {
-        match decode_error_strict(err_bytes) {
-            Ok(err) => Some(err),
-            Err(err) => {
-                tracing::warn!(
-                    operation,
-                    status = status.as_u16(),
-                    reason = %err,
-                    "Réponse d'erreur AIFM v1 malformée ou hors contrat : repli HTTP générique"
-                );
-                None
-            }
-        }
+        tracing::warn!(
+            operation,
+            status = status.as_u16(),
+            "Réponse d'erreur AIFM v1 malformée ou hors contrat : repli HTTP générique"
+        );
+        None
     };
     let retry_after_secs = parse_retry_after(headers);
-    let code = parsed_err.as_ref().map_or_else(
-        || format!("HTTP_{}", status.as_u16()),
-        |e| e.code.as_str().to_owned(),
-    );
-    let retryable = parsed_err.as_ref().is_some_and(|e| e.retryable);
+    let (code, retryable) =
+        parsed_err.unwrap_or_else(|| (format!("HTTP_{}", status.as_u16()), false));
     let is_retryable_503 = status == StatusCode::SERVICE_UNAVAILABLE
-        && parsed_err
-            .as_ref()
-            .is_some_and(|e| e.code == AifmErrorCode::MissionUnavailable || e.retryable);
+        && (code == AifmErrorCode::MissionUnavailable.as_str() || retryable);
 
     if is_retryable_503 {
         return Ok(EndpointOutcome::Unavailable {
@@ -2179,6 +2172,9 @@ fn collect_header_values<'a>(
 #[cfg(test)]
 #[path = "cldb_440_tests.rs"]
 mod cldb_440_tests;
+#[cfg(test)]
+#[path = "cldb_504_tests.rs"]
+mod cldb_504_tests;
 
 fn parse_retry_after(headers: &HeaderMap) -> Option<u64> {
     let mut values = headers.get_all(RETRY_AFTER).iter();
