@@ -314,6 +314,7 @@ impl UnleashStore {
                 &ready_daemon,
                 now_ms,
             )?;
+            crate::backup::abandon_interrupted_backup_jobs_tx(tx, now_ms)?;
         }
 
         tx.execute(

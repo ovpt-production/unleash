@@ -1279,6 +1279,32 @@ pub(crate) fn tx_abandon_backup_job(
     Ok(())
 }
 
+/// Abandonne au redémarrage les jobs de sauvegarde interrompus (`preparing`/`copying`).
+pub(crate) fn abandon_interrupted_backup_jobs_tx(
+    tx: &rusqlite::Transaction<'_>,
+    now_ms: TimestampMs,
+) -> Result<usize, StoreError> {
+    tx.execute(
+        "UPDATE backup_requests SET state = 'blocked', block_reason = 'preflight_failed', revision = revision + 1
+         WHERE state = 'executing'",
+        [],
+    )?;
+    let mut stmt = tx.prepare(
+        "SELECT j.backup_id FROM backup_jobs j
+         WHERE j.state IN ('preparing', 'copying', 'verifying')",
+    )?;
+    let ids: Vec<String> = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    drop(stmt);
+    for raw in &ids {
+        if let Ok(backup_id) = raw.parse::<BackupId>() {
+            tx_abandon_backup_job(tx, now_ms, backup_id)?;
+        }
+    }
+    Ok(ids.len())
+}
+
 fn prevalidate_backup_destination(destination: &Path) -> Result<(), StoreError> {
     if destination.file_name().is_none() {
         return Err(StoreError::InvalidArgument {
@@ -1591,11 +1617,43 @@ fn validate_managed_root_metadata(metadata: &fs::Metadata) -> Result<(), StoreEr
     Ok(())
 }
 
+fn continue_backup_from_barrier(
+    config: &StoreConfig,
+    writer: &StoreWriterHandle,
+    cutpoints: &dyn CutpointObserver,
+    req: &PrepareBackupRequest,
+    context: BackupBarrierContext,
+) -> Result<BackupManifest, StoreError> {
+    let (backup_id, source_auth, reserved) =
+        (context.backup_id, context.source_auth, context.reserved);
+    let res = continue_backup_from_barrier_inner(config, writer, cutpoints, req, context);
+    if let Err(ref err) = res
+        && !matches!(
+            err,
+            StoreError::CutpointInjected { .. } | StoreError::BackupStorageBudgetExceeded { .. }
+        )
+    {
+        let auth_s = source_auth.to_string();
+        let _ = writer.submit_immediate_blocking(WriteCriticality::Critical, false, move |tx, now_ms| {
+            if let Some(request) = reserved {
+                tx.execute(
+                    "UPDATE backup_requests SET state = 'blocked', block_reason = 'preflight_failed', revision = revision + 1
+                     WHERE backup_id = ?1 AND authority_generation = ?2 AND state = 'executing'",
+                    rusqlite::params![request.backup_id.to_string(), auth_s],
+                )?;
+            }
+            let _ = tx_abandon_backup_job(tx, now_ms, backup_id);
+            Ok(())
+        });
+    }
+    res
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "Suite du protocole C11 depuis une barrière déjà durable, commune aux chemins historique et réservé"
 )]
-fn continue_backup_from_barrier(
+fn continue_backup_from_barrier_inner(
     config: &StoreConfig,
     writer: &StoreWriterHandle,
     cutpoints: &dyn CutpointObserver,
@@ -2262,3 +2320,6 @@ pub(crate) fn run_bounded_export(
         complete: true,
     })
 }
+
+#[cfg(test)]
+mod cldb_401_tests;
