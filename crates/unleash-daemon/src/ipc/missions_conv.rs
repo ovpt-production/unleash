@@ -4960,6 +4960,10 @@ fn reject_direct_message_under_forbidden_run(
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "cldb_435_tests.rs"]
+mod cldb_435_tests;
+
 async fn handle_request_interruption(
     state: &Arc<DaemonRuntimeState>,
     session: &AuthenticatedSession,
@@ -4984,6 +4988,25 @@ async fn handle_request_interruption(
     })
     .await?;
 
+    let targets = match receipt.result_ref.as_deref() {
+        Some(r) if r.starts_with("interruption:invocation:") => {
+            vec![InvocationId::from_uuid(receipt.aggregate_id)]
+        }
+        Some(r) if r.starts_with("interruption:mission:") => {
+            let mid = receipt.aggregate_id.to_string();
+            let s = Arc::clone(&state.store);
+            tokio::task::spawn_blocking(move || {
+                s.read_snapshot(|conn, _| {
+                    let mut st = conn.prepare("SELECT DISTINCT i.invocation_id FROM invocations i WHERE i.state IN ('admitted','running','checkpointing','reconciling') AND (i.run_id IN (SELECT run_id FROM workflow_runs WHERE mission_id=?1) OR i.agent_id IN (SELECT agent_id FROM mission_assignments WHERE mission_id=?1 AND state='active') OR i.agent_id IN (SELECT leader_agent_id FROM missions WHERE mission_id=?1 AND leader_agent_id IS NOT NULL) OR i.agent_id IN (SELECT owner_agent_id FROM missions WHERE mission_id=?1 AND owner_agent_id IS NOT NULL))")?;
+                    st.query_map([&mid], |row| row.get::<_, String>(0))?.map(|x| x?.parse().map_err(Into::into)).collect::<Result<Vec<_>, StoreError>>()
+                }).unwrap_or_default()
+            }).await.unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+    state
+        .invocation_workers
+        .request_interrupt_invocations(&targets);
     publish_command_events(state, &receipt, 1, newly_committed, false).await;
     Ok(receipt)
 }
