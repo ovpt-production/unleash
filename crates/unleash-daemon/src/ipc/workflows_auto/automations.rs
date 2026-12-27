@@ -3097,10 +3097,9 @@ fn node_unconditionally_fails(node: &Node) -> bool {
                 && node_unconditionally_fails(ch.otherwise())
         }
         NodeKind::Repeat(rep) => node_unconditionally_fails(rep.body()),
-        NodeKind::ForEach(fe) => {
-            node_unconditionally_fails(fe.body())
-                || fe.after_batch().is_some_and(node_unconditionally_fails)
-        }
+        // Une collection vide n'active ni le corps ni after_batch.
+        // Le rejeu à blanc évalue la route effectivement atteinte.
+        NodeKind::ForEach(_) => false,
         NodeKind::Action(_) | NodeKind::Task(_) => false,
     }
 }
@@ -4574,3 +4573,99 @@ fn t_f019_m16_followup_sample_uses_business_id() {
     assert!(ok);
     assert_eq!(items.first().unwrap().get("row_id").unwrap(), "invoice-a");
 }
+
+// M298-R7-B02
+// T-F019-005 / REQ-AUTO-005. Vérifier un export d'exceptions avec et sans anomalies.
+#[cfg(test)]
+mod empty_exception_export {
+    use super::*;
+
+    fn exceptions(after: bool) -> ast::Definition {
+        let mut body = super::super::workflows::m16_batch_body();
+        let stop = json!({"id":"exception","kind":"fail","code":"ROW_FOUND","message":"Anomalie à revoir"});
+        if after {
+            body["after_batch"] = stop;
+        } else {
+            body["body"] = stop;
+            body.as_object_mut().unwrap().remove("after_batch");
+        }
+        let guard = json!({"op":"eq","path":"/results/rows/outputs/item_count","value":0});
+        super::super::workflows::m16_definition(&body, &guard)
+    }
+
+    fn dry_run(def: &ast::Definition, bytes: &[u8]) -> bool {
+        let sample = LoadedEvalDataSample {
+            schema: None,
+            bytes: bytes.to_vec(),
+            profile: CsvParseProfile::default(),
+        };
+        let mut checks = vec![];
+        let (items, valid) = extract_v1_2_sample_items(Some(&sample), &mut checks);
+        assert!(valid);
+        let mut steps = vec![];
+        let ok = execute_v1_2_replay_dry_run(def, &items, true, &mut checks, &mut 0, &mut steps);
+        if items.is_empty() {
+            assert!(steps.is_empty());
+        } else {
+            assert!(steps.contains(&("exception".to_owned(), false)));
+        }
+        ok
+    }
+
+    #[test]
+    fn header_only_csv_does_not_execute_a_failing_body() {
+        let def = exceptions(false);
+        assert!(dry_run(&def, b"id\n"));
+        assert_eq!(
+            node_unconditionally_fails(def.body()).then_some("static_ast_fail"),
+            None,
+            "R7 export vide : corps non atteint"
+        );
+    }
+
+    #[test]
+    fn header_only_csv_has_no_after_batch_failure() {
+        let def = exceptions(true);
+        assert!(dry_run(&def, b"id\n"));
+        assert_eq!(
+            node_unconditionally_fails(def.body()).then_some("static_ast_fail"),
+            None,
+            "R7 export vide : aucun lot à clôturer"
+        );
+    }
+
+    #[test]
+    fn one_exception_still_reaches_the_declared_failure() {
+        for after in [false, true] {
+            assert!(!dry_run(&exceptions(after), b"id\nA12\n"));
+        }
+    }
+
+    #[test]
+    fn unconditionally_failing_siblings_still_reject_the_definition() {
+        let stop = json!({"id":"stop","kind":"fail","code":"INVALID","message":"Arrêt"});
+        let mut body = super::super::workflows::m16_batch_body();
+        body["body"] = json!({"id":"condition","kind":"fail","code":"ROWS","message":"Lignes"});
+        let seq = json!({"id":"seq","kind":"sequence","steps":[body,stop]});
+        for node in [stop, seq] {
+            let def = super::super::workflows::m16_definition(
+                &node,
+                &json!({"op":"exists","path":"/input/ok"}),
+            );
+            assert!(node_unconditionally_fails(def.body()));
+        }
+    }
+
+    #[test]
+    fn mandatory_first_repeat_still_fails_before_its_condition() {
+        let stop = json!({"id":"stop","kind":"fail","code":"INVALID","message":"Arrêt"});
+        let repeat = json!({"id":"recherche","kind":"repeat","max_iterations":1,"body":stop,
+             "until":{"op":"exists","path":"/input/ok"}});
+        let def = super::super::workflows::m16_definition(
+            &repeat,
+            &json!({"op":"exists","path":"/input/ok"}),
+        );
+        assert!(node_unconditionally_fails(def.body()));
+    }
+}
+// M298-R7-FIN-B02
