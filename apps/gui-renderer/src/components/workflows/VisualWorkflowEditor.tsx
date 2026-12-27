@@ -1041,11 +1041,13 @@ export function VisualWorkflowEditor({
             <span>Appels aux modèles</span>
             <select
               className="control-input"
-              value={readString(definition, "model_policy", "allowed_bounded")}
+              disabled={versionOne}
+              value={versionOne ? "" : readString(definition, "model_policy", "allowed_bounded")}
               onChange={(event) => {
                 write({ ...definition, model_policy: event.currentTarget.value });
               }}
             >
+              {versionOne ? <option value="">Politique indisponible en v1</option> : null}
               <option value="forbidden">Interdits · sans modèle</option>
               <option value="allowed_bounded">Autorisés dans le budget</option>
             </select>
