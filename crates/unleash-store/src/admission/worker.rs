@@ -554,3 +554,6 @@ fn mark_invocation_running(
         u64::try_from(next).map_err(|_| invalid("révision worker invalide"))?,
     ))
 }
+
+#[cfg(test)]
+mod cldut_033_tests;

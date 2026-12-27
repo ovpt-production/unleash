@@ -2236,3 +2236,6 @@ pub(crate) fn requeue(
         &json!({"resumed_after_checkpoint":true}),
     )
 }
+
+#[cfg(test)]
+mod cldut_033_tests;

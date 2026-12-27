@@ -7674,3 +7674,6 @@ mod agent_role_binding_tests;
 #[cfg(test)]
 #[path = "cldb_433_tests.rs"]
 mod cldb_433_tests;
+#[cfg(test)]
+#[path = "decisions/cldut_033_tests.rs"]
+mod cldut_033_tests;
