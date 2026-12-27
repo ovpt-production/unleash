@@ -409,8 +409,12 @@ pub(crate) fn finish_tx(
     }
     if terminal == "outcome_unknown" {
         tx.execute("UPDATE actions SET state='outcome_unknown',revision=revision+1,updated_at_ms=?2 WHERE action_id=?1 AND state IN ('dispatching','in_flight','cancel_requested')",params![context.action_id.to_string(),now.as_i64()])?;
-        tx.execute("UPDATE capacity_reservations SET state='reconciling' WHERE owner_type='agent_invocation' AND owner_id=?1 AND state='held'",[context.invocation_id.to_string()])?;
-        tx.execute("UPDATE resource_leases SET state='reconciling' WHERE resource_kind='execution' AND owner_type='agent_invocation' AND owner_id=?1 AND state IN ('held','suspect')",[context.invocation_id.to_string()])?;
+        if context.profile.payload.locality() == unleash_domain::DataLocality::ApprovedRemote {
+            release_execution(tx, now, &context)?;
+        } else {
+            tx.execute("UPDATE capacity_reservations SET state='reconciling' WHERE owner_type='agent_invocation' AND owner_id=?1 AND state='held'",[context.invocation_id.to_string()])?;
+            tx.execute("UPDATE resource_leases SET state='reconciling' WHERE resource_kind='execution' AND owner_type='agent_invocation' AND owner_id=?1 AND state IN ('held','suspect')",[context.invocation_id.to_string()])?;
+        }
         tx.execute(
             "UPDATE budget_reservations SET state='unknown' WHERE action_id=?1 AND state='held'",
             [context.action_id.to_string()],

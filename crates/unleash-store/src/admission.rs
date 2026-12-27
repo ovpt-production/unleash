@@ -2063,6 +2063,11 @@ pub(crate) fn ensure_no_inflight_local_model_call(
                   FROM model_calls m
                   JOIN actions a ON a.action_id = m.action_id
                  WHERE m.{column} = ?1
+                   AND NOT (
+                       a.action_type = 'model.conversation.remote'
+                       AND a.state = 'outcome_unknown'
+                       AND m.state = 'outcome_unknown'
+                   )
                    AND (
                        m.state IN ('dispatching', 'in_flight', 'streaming', 'running', 'outcome_unknown')
                        OR a.state IN ('dispatching', 'in_flight', 'cancel_requested', 'outcome_unknown')

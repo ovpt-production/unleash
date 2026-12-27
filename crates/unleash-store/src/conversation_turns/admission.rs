@@ -264,9 +264,11 @@ pub(crate) fn validate_budgets(
             ));
         }
     }
-    let active:i64=conn.query_row(
-        "SELECT COUNT(*) FROM conversation_turns t WHERE t.state IN ('running','outcome_unknown') AND json_extract(t.context_json,'$.profile.profile_id')=?1",
-        [context.profile.profile_id.to_string()],|r|r.get(0))?;
+    let active: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM conversation_turns t WHERE (t.state = 'running' OR (t.state = 'outcome_unknown' AND t.local_server_key IS NOT NULL)) AND json_extract(t.context_json,'$.profile.profile_id')=?1",
+        [context.profile.profile_id.to_string()],
+        |r| r.get(0),
+    )?;
     if u64::try_from(active).unwrap_or(u64::MAX) >= context.profile.payload.limits().max_inflight {
         return Err(StoreError::CapacityBlocked(
             "Le profil de modèle a atteint sa limite simultanée.".into(),
