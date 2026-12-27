@@ -692,7 +692,7 @@ function ProviderSetupWizardSession({
       }
       pricingPayload = {
         kind: "user_declared",
-        stale_policy: "warn",
+        stale_policy: "block",
         entry: {
           currency: "USD",
           input_micros_per_million: inputMicros,
