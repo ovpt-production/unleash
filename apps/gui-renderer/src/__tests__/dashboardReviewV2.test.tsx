@@ -30,7 +30,7 @@ describe("REQ-UI-001 — revue de l’état réellement actionnable", () => {
     render(
       <OverviewActivity
         overview={overview}
-        alerts={{ state: "ready", data: [] }}
+        alerts={{ state: "ready", data: { items: [], nextCursor: null } }}
         recovery={{ state: "ready", data: { actions: [], blockedRuns: [] } }}
         projects={[]}
         projectId={null}

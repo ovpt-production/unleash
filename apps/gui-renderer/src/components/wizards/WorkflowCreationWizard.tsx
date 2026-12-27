@@ -21,6 +21,7 @@ import type { TransportAdapter } from "../../ipc/types";
 import { newUuid } from "../../ipc/uuid";
 import {
   extractErrorDetails,
+  isOutcomeUnknownError,
   readUrlSearchParam,
   useProjectDirectory,
   useUrlSearchParamSync,
@@ -36,12 +37,42 @@ import {
   type WorkflowTierId,
 } from "../workflows/workflowTierPresets";
 
+export type WorkflowWizardPolicy = "forbidden" | "allowed_bounded";
+
+export type WizardSubmissionEvent =
+  | {
+      readonly kind: "pending";
+      readonly draftId: string;
+      readonly name: string;
+      readonly projectId: string;
+      readonly phase: "create" | "validate";
+    }
+  | {
+      readonly kind: "created";
+      readonly draftId: string;
+      readonly name: string;
+      readonly source: string;
+      readonly projectId: string;
+      readonly closedDuringRequest: boolean;
+      readonly validationWarning?: string | null;
+    }
+  | {
+      readonly kind: "failed";
+      readonly draftId: string;
+      readonly name: string;
+      readonly projectId: string;
+      readonly message: string;
+      readonly uncertain: boolean;
+      readonly closedDuringRequest: boolean;
+    };
+
 export type WorkflowTemplateSpec = {
   readonly id:
     WorkflowTierId | "code-review" | "security-audit" | "report-synthesis" | "recurring-automation";
+  readonly kind: "ready" | "outline";
   readonly title: string;
   readonly summary: string;
-  readonly defaultPolicy: "forbidden" | "local_only" | "allowed_bounded";
+  readonly defaultPolicy: WorkflowWizardPolicy;
   readonly badge: string;
   readonly steps: readonly {
     readonly id: string;
@@ -50,11 +81,23 @@ export type WorkflowTemplateSpec = {
   }[];
 };
 
+type TemplateCustomizationDraft = {
+  readonly name: string;
+  readonly description: string;
+  readonly policy: WorkflowWizardPolicy;
+  readonly customSource: string | null;
+};
+
+function normalizeWizardPolicy(raw: string): WorkflowWizardPolicy {
+  return raw === "forbidden" ? "forbidden" : "allowed_bounded";
+}
+
 const TIER_TEMPLATES: readonly WorkflowTemplateSpec[] = WORKFLOW_TIER_PRESETS.map((tier) => ({
   id: tier.id,
+  kind: "ready",
   title: tier.tierNumber === 4 ? tier.title : `${tier.tierLabel} · ${tier.title}`,
   summary: tier.summary,
-  defaultPolicy: tier.defaultPolicy,
+  defaultPolicy: normalizeWizardPolicy(tier.defaultPolicy),
   badge: tier.badge,
   steps: tier.highlightPoints.map((point, idx) => ({
     id: `${tier.id}-${String(idx + 1)}`,
@@ -66,10 +109,11 @@ const TIER_TEMPLATES: readonly WorkflowTemplateSpec[] = WORKFLOW_TIER_PRESETS.ma
 const WORKFLOW_TEMPLATES: readonly [WorkflowTemplateSpec, ...WorkflowTemplateSpec[]] = [
   {
     id: "code-review",
+    kind: "outline",
     title: "Revue de code",
-    summary: "Analyse les modifications Git, vérifie les tests et résume les points d’attention.",
+    summary: "Canevas de départ pour analyser les changements Git, vérifier les tests et résumer.",
     defaultPolicy: "forbidden",
-    badge: "Qualité & Git",
+    badge: "Canevas à compléter · Git",
     steps: [
       {
         id: "inspect",
@@ -82,10 +126,12 @@ const WORKFLOW_TEMPLATES: readonly [WorkflowTemplateSpec, ...WorkflowTemplateSpe
   },
   {
     id: "security-audit",
+    kind: "outline",
     title: "Audit sécurité",
-    summary: "Contrôle les dépendances, l’absence de secrets exposés et les règles de garde.",
+    summary:
+      "Canevas de départ pour contrôler les dépendances, les secrets exposés et les règles de garde.",
     defaultPolicy: "forbidden",
-    badge: "Déterministe · Sans IA",
+    badge: "Canevas à compléter · Sans IA",
     steps: [
       {
         id: "scan_deps",
@@ -98,11 +144,12 @@ const WORKFLOW_TEMPLATES: readonly [WorkflowTemplateSpec, ...WorkflowTemplateSpe
   },
   {
     id: "report-synthesis",
+    kind: "outline",
     title: "Synthèse & rapport",
     summary:
-      "Consolide les résultats récents d’un projet dans un rapport structuré prêt à exporter.",
+      "Canevas de départ pour consolider les résultats récents d’un projet dans un rapport Markdown.",
     defaultPolicy: "forbidden",
-    badge: "Livrable Markdown",
+    badge: "Canevas à compléter · Markdown",
     steps: [
       {
         id: "gather",
@@ -114,10 +161,12 @@ const WORKFLOW_TEMPLATES: readonly [WorkflowTemplateSpec, ...WorkflowTemplateSpe
   },
   {
     id: "recurring-automation",
+    kind: "outline",
     title: "Automatisation récurrente",
-    summary: "Procédure répétable bornée avec contrôle strict du budget et reprise sûre.",
+    summary:
+      "Canevas de départ pour une procédure répétable bornée avec contrôle strict du budget.",
     defaultPolicy: "forbidden",
-    badge: "Reproductible",
+    badge: "Canevas à compléter",
     steps: [
       { id: "prepare", label: "Préparer les entrées", detail: "Valider les paramètres bornés" },
       { id: "execute", label: "Exécuter l’action bornée", detail: "Suivi étape par étape" },
@@ -131,7 +180,7 @@ function buildWorkflowJson(
   template: WorkflowTemplateSpec,
   name: string,
   description: string,
-  policy: "forbidden" | "local_only" | "allowed_bounded",
+  policy: WorkflowWizardPolicy,
 ): string {
   const tierPreset = WORKFLOW_TIER_PRESETS.find((item) => item.id === template.id);
   if (tierPreset) {
@@ -146,7 +195,7 @@ function buildWorkflowJson(
       .replace(/^\.+|\.+$/g, "")
       .slice(0, 32)
       .replace(/\.+$/u, "") || template.id.replace(/-/g, ".");
-  const allowModel = policy !== "forbidden";
+  const allowModel = policy === "allowed_bounded";
   return JSON.stringify(
     {
       schema_version: "unleash.workflow.v1.2",
@@ -154,7 +203,7 @@ function buildWorkflowJson(
       version: 1,
       name: name.trim() || template.title,
       description: description.trim() || template.summary,
-      model_policy: policy === "forbidden" ? "forbidden" : "allowed_bounded",
+      model_policy: policy,
       bindings: {},
       budget: {
         max_duration_seconds: 120,
@@ -181,17 +230,21 @@ export function WorkflowCreationWizard({
   transport,
   initialProjectId,
   onCreated,
+  onSubmissionStateChange,
 }: {
   readonly isOpen: boolean;
   readonly onClose: () => void;
   readonly transport: TransportAdapter;
   readonly initialProjectId: string | null;
   readonly onCreated: (draftId: string, source: string, projectId: string) => void;
+  readonly onSubmissionStateChange?: ((event: WizardSubmissionEvent) => void) | undefined;
 }) {
   const runtime = useRuntimeContext();
+  const readOnlySession = runtime.remoteSession?.read_only === true;
   const [wasOpen, setWasOpen] = useState(isOpen);
   const pendingDraft = useRef<string | null>(null);
   const templateRadioRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const draftsByTemplateRef = useRef<Record<string, TemplateCustomizationDraft>>({});
   useLayoutEffect(() => {
     return () => {
       pendingDraft.current = null;
@@ -207,19 +260,19 @@ export function WorkflowCreationWizard({
     WORKFLOW_TEMPLATES.find((t) => t.id === selectedTemplateId) ?? WORKFLOW_TEMPLATES[0];
   const [name, setName] = useState<string>(template.title);
   const [description, setDescription] = useState<string>(template.summary);
-  const [policy, setPolicy] = useState<"forbidden" | "local_only" | "allowed_bounded">(
-    template.defaultPolicy,
-  );
+  const [policy, setPolicy] = useState<WorkflowWizardPolicy>(template.defaultPolicy);
   const [customSource, setCustomSource] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [chosenProjectId, setChosenProjectId] = useState<string | null>(initialProjectId);
+  const [projectAttempt, setProjectAttempt] = useState(0);
 
   if (isOpen !== wasOpen) {
     setWasOpen(isOpen);
     if (isOpen) {
       const initialTemplate = WORKFLOW_TEMPLATES[0];
+      draftsByTemplateRef.current = {};
       setChosenProjectId(initialProjectId);
       setStep(1);
       setSelectedTemplateId(initialTemplate.id);
@@ -243,8 +296,14 @@ export function WorkflowCreationWizard({
       : { wizardTemplate: null, wizardStep: null },
   );
 
-  const projectsDir = useProjectDirectory(transport, initialProjectId, 0, isOpen);
+  const projectsDir = useProjectDirectory(transport, initialProjectId, projectAttempt, isOpen);
   const activeProjectId = chosenProjectId ?? projectsDir.selectedProjectId;
+  const projectLoading =
+    projectsDir.projectsRead.state === "loading" && projectsDir.projects.length === 0;
+  const projectReadError =
+    projectsDir.projectsRead.state === "error"
+      ? (projectsDir.projectsRead.message ?? "Erreur de lecture du catalogue de projets.")
+      : null;
 
   const generatedSource = useMemo(
     () => customSource ?? buildWorkflowJson(template, name, description, policy),
@@ -258,17 +317,32 @@ export function WorkflowCreationWizard({
 
   if (!isOpen) return null;
 
+  function persistCurrentCustomization(nextOverrides?: Partial<TemplateCustomizationDraft>) {
+    draftsByTemplateRef.current[selectedTemplateId] = {
+      name: nextOverrides?.name ?? name,
+      description: nextOverrides?.description ?? description,
+      policy: nextOverrides?.policy ?? policy,
+      customSource:
+        nextOverrides && "customSource" in nextOverrides
+          ? (nextOverrides.customSource ?? null)
+          : customSource,
+    };
+  }
+
+  // AUI-2886 : préserver les personnalisations par modèle lors de la navigation au clavier ou après Retour.
   function pickTemplate(next: WorkflowTemplateSpec) {
+    persistCurrentCustomization();
+    const preserved = draftsByTemplateRef.current[next.id];
     setSelectedTemplateId(next.id);
-    setName(next.title);
-    setDescription(next.summary);
-    setPolicy(next.defaultPolicy);
-    setCustomSource(null);
+    setName(preserved ? preserved.name : next.title);
+    setDescription(preserved ? preserved.description : next.summary);
+    setPolicy(preserved ? preserved.policy : next.defaultPolicy);
+    setCustomSource(preserved ? preserved.customSource : null);
     setSaveError(null);
   }
 
   async function saveDraft() {
-    if (saving || savedNotice) return;
+    if (readOnlySession || saving || savedNotice) return;
     if (!activeProjectId) {
       setSaveError("Créez ou sélectionnez d’abord un projet pour enregistrer ce workflow.");
       return;
@@ -276,27 +350,72 @@ export function WorkflowCreationWizard({
     setSaving(true);
     setSaveError(null);
     const draftId = newUuid();
+    const draftTitle = name.trim() || template.title;
+    const targetProjectId = activeProjectId;
+    const sourceToSave = generatedSource;
+    const policyToSave = policy;
     pendingDraft.current = draftId;
     const current = () => pendingDraft.current === draftId;
+
+    onSubmissionStateChange?.({
+      kind: "pending",
+      draftId,
+      name: draftTitle,
+      projectId: targetProjectId,
+      phase: "create",
+    });
+
     try {
       const receipt = await transport.submitCommand("CreateWorkflowDraft", {
-        project_id: activeProjectId,
+        project_id: targetProjectId,
         aggregate_id: draftId,
         command_id: newUuid(),
         expected_revision: 0,
-        payload: { source: { kind: "text", text: generatedSource } },
+        payload: { source: { kind: "text", text: sourceToSave } },
       });
-      if (!current()) return;
+      const stillOpenOnThisDraft = current();
       if (receipt.state === "blocked" || receipt.state === "rejected") {
-        setSaveError("Le service a refusé ce brouillon de workflow. Vérifiez les paramètres.");
+        const msg = "Le service a refusé ce brouillon de workflow. Vérifiez les paramètres.";
+        onSubmissionStateChange?.({
+          kind: "failed",
+          draftId,
+          name: draftTitle,
+          projectId: targetProjectId,
+          message: msg,
+          uncertain: false,
+          closedDuringRequest: !stillOpenOnThisDraft,
+        });
+        if (stillOpenOnThisDraft) setSaveError(msg);
         return;
       }
-      onCreated(draftId, generatedSource, activeProjectId);
+
+      if (!stillOpenOnThisDraft) {
+        // AUI-0886 : si la fenêtre a été fermée pendant CreateWorkflowDraft, remonter le résultat au suivi parent
+        // sans perturber une éventuelle seconde ouverture du dialogue.
+        onSubmissionStateChange?.({
+          kind: "created",
+          draftId,
+          name: draftTitle,
+          source: sourceToSave,
+          projectId: targetProjectId,
+          closedDuringRequest: true,
+        });
+        return;
+      }
+
+      onCreated(draftId, sourceToSave, targetProjectId);
       // Validation locale immédiate uniquement quand le brouillon sans bindings est éligible (sans appel modèle)
-      if (policy === "forbidden") {
+      if (policyToSave === "forbidden") {
+        onSubmissionStateChange?.({
+          kind: "pending",
+          draftId,
+          name: draftTitle,
+          projectId: targetProjectId,
+          phase: "validate",
+        });
         try {
           const verification = await transport.submitCommand("ValidateWorkflowDraft", {
-            project_id: activeProjectId,
+            project_id: targetProjectId,
             aggregate_id: newUuid(),
             command_id: newUuid(),
             expected_revision: 0,
@@ -306,25 +425,70 @@ export function WorkflowCreationWizard({
               catalogue_snapshot_ref: null,
             },
           });
-          if (!current()) return;
+          const stillCurrentAfterValidate = current();
           if (verification.state === "blocked" || verification.state === "rejected") {
-            setSavedNotice(
-              "Brouillon enregistré, mais la vérification automatique n’a pas abouti. Relancez-la dans le brouillon.",
-            );
+            const warning =
+              "Brouillon enregistré, mais la vérification automatique n’a pas abouti. Relancez-la dans le brouillon.";
+            onSubmissionStateChange?.({
+              kind: "created",
+              draftId,
+              name: draftTitle,
+              source: sourceToSave,
+              projectId: targetProjectId,
+              closedDuringRequest: !stillCurrentAfterValidate,
+              validationWarning: warning,
+            });
+            if (stillCurrentAfterValidate) setSavedNotice(warning);
             return;
           }
+          onSubmissionStateChange?.({
+            kind: "created",
+            draftId,
+            name: draftTitle,
+            source: sourceToSave,
+            projectId: targetProjectId,
+            closedDuringRequest: !stillCurrentAfterValidate,
+          });
+          if (!stillCurrentAfterValidate) return;
         } catch (validationErr) {
-          if (!current()) return;
-          // AUD-P5-UNLEASH-022 : ne jamais avaler silencieusement un échec de validation.
-          setSavedNotice(
-            `Brouillon enregistré, mais la vérification automatique a échoué : ${extractErrorDetails(validationErr).message}`,
-          );
+          const stillCurrentAfterErr = current();
+          const warning = `Brouillon enregistré, mais la vérification automatique a échoué : ${extractErrorDetails(validationErr).message}`;
+          onSubmissionStateChange?.({
+            kind: "created",
+            draftId,
+            name: draftTitle,
+            source: sourceToSave,
+            projectId: targetProjectId,
+            closedDuringRequest: !stillCurrentAfterErr,
+            validationWarning: warning,
+          });
+          if (stillCurrentAfterErr) setSavedNotice(warning);
           return;
         }
+      } else {
+        onSubmissionStateChange?.({
+          kind: "created",
+          draftId,
+          name: draftTitle,
+          source: sourceToSave,
+          projectId: targetProjectId,
+          closedDuringRequest: false,
+        });
       }
       onClose();
     } catch (error) {
-      if (current()) setSaveError(extractErrorDetails(error).message);
+      const details = extractErrorDetails(error);
+      const stillOpen = current();
+      onSubmissionStateChange?.({
+        kind: "failed",
+        draftId,
+        name: draftTitle,
+        projectId: targetProjectId,
+        message: details.message,
+        uncertain: isOutcomeUnknownError(details),
+        closedDuringRequest: !stillOpen,
+      });
+      if (stillOpen) setSaveError(details.message);
     } finally {
       if (current()) {
         pendingDraft.current = null;
@@ -375,7 +539,8 @@ export function WorkflowCreationWizard({
                 Nouveau workflow guidé
               </Heading>
               <p className="ui-modal-subtitle">
-                Choisissez un modèle prêt à l’emploi, ajustez sa politique et validez en direct.
+                Choisissez un modèle prêt à l’emploi (4 paliers) ou un canevas à compléter, ajustez
+                sa politique et enregistrez votre brouillon.
               </p>
             </div>
             <Button
@@ -389,14 +554,27 @@ export function WorkflowCreationWizard({
 
           <nav className="ui-wizard-steps" aria-label="Progression de création">
             <span className="ui-wizard-step-pill" aria-current={step === 1 ? "step" : undefined}>
-              1. Choisir un modèle
+              1. Choisir un modèle ou canevas
             </span>
             <span className="ui-wizard-step-pill" aria-current={step === 2 ? "step" : undefined}>
-              2. Personnaliser &amp; valider
+              2. Personnaliser &amp; enregistrer
             </span>
           </nav>
 
           <div className="ui-modal-body space-stack">
+            {readOnlySession ? (
+              <p className="space-warning-box" role="status">
+                Session lecture seule : la création d’un brouillon de workflow est désactivée.
+              </p>
+            ) : null}
+
+            {saving ? (
+              <p className="space-muted" role="status">
+                Enregistrement en cours : fermer cette fenêtre n’annule pas la requête déjà
+                transmise ; son suivi restera affiché dans Workflows.
+              </p>
+            ) : null}
+
             {savedNotice ? (
               <p className="space-error-box" role="alert">
                 {savedNotice}
@@ -461,8 +639,10 @@ export function WorkflowCreationWizard({
                     className="control-input"
                     value={name}
                     onChange={(event) => {
-                      setName(event.currentTarget.value);
+                      const nextName = event.currentTarget.value;
+                      setName(nextName);
                       setCustomSource(null);
+                      persistCurrentCustomization({ name: nextName, customSource: null });
                     }}
                   />
                 </label>
@@ -473,23 +653,26 @@ export function WorkflowCreationWizard({
                     rows={2}
                     value={description}
                     onChange={(event) => {
-                      setDescription(event.currentTarget.value);
+                      const nextDescription = event.currentTarget.value;
+                      setDescription(nextDescription);
                       setCustomSource(null);
+                      persistCurrentCustomization({
+                        description: nextDescription,
+                        customSource: null,
+                      });
                     }}
                   />
                 </label>
                 <div className="space-form-grid">
+                  {/* AUI-3074 : n’exposer que les deux politiques réellement encodées dans unleash.workflow.v1.2 */}
                   <FilterableSelect
                     label="Politique IA"
                     value={policy}
                     onChange={(next) => {
-                      if (
-                        next === "forbidden" ||
-                        next === "local_only" ||
-                        next === "allowed_bounded"
-                      ) {
+                      if (next === "forbidden" || next === "allowed_bounded") {
                         setPolicy(next);
                         setCustomSource(null);
+                        persistCurrentCustomization({ policy: next, customSource: null });
                       }
                     }}
                     options={[
@@ -501,48 +684,80 @@ export function WorkflowCreationWizard({
                         badgeTone: "local",
                       },
                       {
-                        value: "local_only",
-                        label: "Modèles locaux / souverains uniquement",
-                        description: "Interdit tout repli vers un modèle externe hors périmètre",
-                        badge: "Local",
-                        badgeTone: "local",
-                      },
-                      {
                         value: "allowed_bounded",
                         label: runtime.localOnlyEnforced
                           ? "Modèle souverain autorisé sous budget borné"
                           : "Modèle autorisé sous budget borné",
                         description: runtime.localOnlyEnforced
-                          ? "Mode Airgap actif : seuls les modèles locaux/souverains sont autorisés"
-                          : "Respecte strictement les plafonds et profils configurés",
+                          ? "Mode Airgap actif : seuls les modèles locaux/souverains sont autorisés par la politique active"
+                          : "Respecte les plafonds déclarés ; la localité (local vs cloud) est appliquée par les profils de modèles",
                         badge: runtime.localOnlyEnforced ? "Local" : "Encadré",
                         badgeTone: runtime.localOnlyEnforced ? "local" : "cloud",
                       },
                     ]}
                   />
-                  <FilterableSelect
-                    label="Projet cible"
-                    value={activeProjectId ?? ""}
-                    onChange={(next) => {
-                      setChosenProjectId(next || null);
-                    }}
-                    options={projectsDir.projects.map((p) => ({
-                      value: p.id,
-                      label: p.name,
-                      description: p.description || "Projet actif",
-                    }))}
-                    emptyMessage="Aucun projet disponible — créez-en un depuis la Vue d’ensemble."
-                  />
+                  <div className="space-stack">
+                    <FilterableSelect
+                      label="Projet cible"
+                      value={activeProjectId ?? ""}
+                      onChange={(next) => {
+                        setChosenProjectId(next || null);
+                      }}
+                      options={projectsDir.projects.map((p) => ({
+                        value: p.id,
+                        label: p.name,
+                        description: p.description || "Projet actif",
+                      }))}
+                      emptyMessage={
+                        projectLoading
+                          ? "Chargement des projets en cours…"
+                          : projectReadError
+                            ? "Lecture des projets impossible."
+                            : "Aucun projet disponible — créez-en un depuis la Vue d’ensemble."
+                      }
+                    />
+                    {projectLoading ? (
+                      <p className="space-muted" role="status">
+                        Chargement de la liste des projets…
+                      </p>
+                    ) : null}
+                    {projectReadError ? (
+                      <div
+                        className="space-error-box space-stack"
+                        role="alert"
+                        data-testid="workflow-wizard-projects-error"
+                      >
+                        <span>Impossible de lire la liste des projets : {projectReadError}</span>
+                        <Button
+                          className="control-button"
+                          onPress={() => {
+                            setProjectAttempt((n) => n + 1);
+                          }}
+                        >
+                          Réessayer la lecture des projets
+                        </Button>
+                      </div>
+                    ) : null}
+                    {activeProjectId && initialProjectId && activeProjectId !== initialProjectId ? (
+                      <p className="space-muted" role="status">
+                        L’ouverture du brouillon basculera la vue vers le projet cible sélectionné.
+                      </p>
+                    ) : null}
+                  </div>
                 </div>
                 <div className="ui-wizard-summary-box">
                   <div className="ui-wizard-summary-head">
                     <CheckCircle2 size={18} strokeWidth={2} aria-hidden="true" />
-                    <strong>Objectifs du modèle</strong>
+                    <strong>
+                      {template.kind === "outline"
+                        ? "Objectifs du canevas à compléter"
+                        : "Objectifs du modèle"}
+                    </strong>
                     <span className="badge">
                       {policy === "forbidden"
                         ? "Sans appel IA"
-                        : policy === "local_only"
-                          ? "Local uniquement"
+                        : runtime.localOnlyEnforced
+                          ? "IA locale encadrée"
                           : "IA encadrée"}
                     </span>
                   </div>
@@ -556,6 +771,12 @@ export function WorkflowCreationWizard({
                       </>
                     )}
                   </p>
+                  {template.kind === "outline" ? (
+                    <p className="space-muted">
+                      Ce canevas crée un point de départ provisoire à compléter dans l’éditeur
+                      visuel avec vos propres étapes.
+                    </p>
+                  ) : null}
                   <ol className="ui-struct-timeline">
                     {template.steps.map((s) => (
                       <li key={s.id} className="ui-struct-timeline-item" data-tone="success">
@@ -580,6 +801,7 @@ export function WorkflowCreationWizard({
                       modelPolicy={policy}
                       onApplyProposal={(nextValue) => {
                         setCustomSource(nextValue);
+                        persistCurrentCustomization({ customSource: nextValue });
                         setSaveError(null);
                       }}
                     />
@@ -598,6 +820,7 @@ export function WorkflowCreationWizard({
               <Button
                 className="control-button"
                 onPress={() => {
+                  persistCurrentCustomization();
                   setStep(1);
                 }}
               >
@@ -625,7 +848,7 @@ export function WorkflowCreationWizard({
                 className="control-button control-button-primary"
                 data-testid="workflow-wizard-save"
                 isPending={saving}
-                isDisabled={saving}
+                isDisabled={saving || readOnlySession}
                 onPress={() => {
                   void saveDraft();
                 }}

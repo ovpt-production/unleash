@@ -154,7 +154,8 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     ).rejects.toThrow(/Service indisponible/i);
 
     const user = userEvent.setup();
-    render(<App />);
+    // AUI-0843 : render(<App />) sonde désormais l'auth web auto ; passer le pont Tauri explicite pour tester le mode hors-ligne Tauri
+    render(<App transport={createTauriTransportAdapter()} />);
     const projectInput = screen.getByLabelText(/Nom du projet/i);
     await user.type(projectInput, "Mon Projet");
     await user.click(screen.getByRole("button", { name: /Créer le projet/i }));
@@ -734,8 +735,9 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     const guideHeading = await screen.findByTestId("q20-guide-heading");
     expect(document.activeElement).toBe(guideHeading);
     expect(await screen.findByText("Rapprocher deux fichiers CSV")).toBeInTheDocument();
+    // AUI-1168 : le titre d'étape « Choisir un modèle et l’objectif » coexiste avec le titre du sélecteur de gabarit
     expect(
-      screen.getByRole("heading", { name: /Choisir un gabarit de workflow|Choisir un modèle/i }),
+      screen.getByRole("heading", { name: "Choisir un gabarit de workflow" }),
     ).toBeInTheDocument();
 
     const nameInput = screen.getByLabelText(/Nom du brouillon/i);
@@ -786,9 +788,14 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
       expect(restoredNameInput).toHaveValue("Rapprochement Q4");
     });
 
-    // Modification locale -> bouton « Recharger la version enregistrée » restaure la version enregistrée
+    // Modification locale -> bouton « Recharger la version enregistrée » demande confirmation (AUI-1159) puis restaure la version enregistrée
     await user.type(restoredNameInput, " brouillon temporaire");
     await user.click(screen.getByRole("button", { name: /Recharger la version enregistrée/i }));
+    await user.click(
+      within(await screen.findByTestId("guided-reload-confirm-dialog")).getByRole("button", {
+        name: "Confirmer le rechargement",
+      }),
+    );
     await waitFor(() => {
       expect(restoredNameInput).toHaveValue("Rapprochement Q4");
     });
@@ -998,7 +1005,8 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
       /Autres gabarits disponibles \(1\)/i,
     );
 
-    await user.click(screen.getByRole("button", { name: /Étape 4 · Lancer/i }));
+    // AUI-1157 : découpage explicite en 5 étapes (Étape 4 · Aperçu, Étape 5 · Appliquer)
+    await user.click(screen.getByRole("button", { name: /Étape 5 · Appliquer/i }));
     const applyBtn = screen.getByRole("button", { name: /Appliquer la préparation/i });
     expect(applyBtn).toBeEnabled();
     await user.click(applyBtn);
@@ -1046,7 +1054,8 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     expect(screen.getByTestId("guided-draft-status-strip")).toHaveTextContent(
       /Validation requise/i,
     );
-    await user.click(screen.getByRole("button", { name: /Étape 4 · Lancer/i }));
+    // AUI-1157 : découpage explicite en 5 étapes (Étape 4 · Aperçu, Étape 5 · Appliquer)
+    await user.click(screen.getByRole("button", { name: /Étape 5 · Appliquer/i }));
     expect(
       screen.queryByRole("button", { name: /Appliquer la préparation/i }),
     ).not.toBeInTheDocument();
@@ -1377,7 +1386,10 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
       },
     });
 
-    // Sélection explicite de unleash.guard_mapping.approval_v1 + transport http
+    // Sélection explicite de unleash.guard_mapping.approval_v1 + transport http (AUI-0961 exige http:// pour le transport HTTP local)
+    const endpointInput = screen.getByRole("textbox", { name: "Adresse AI-Guard" });
+    await user.clear(endpointInput);
+    await user.type(endpointInput, "http://127.0.0.1:8080");
     await user.selectOptions(transportSelect, "http");
     await user.selectOptions(
       screen.getByRole("combobox", { name: "Traitement des approbations AI-Guard" }),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Mandate M213 (Astra 185-R3) — Core GUI renderer regression tests (22 findings:
 // FIAB-770, 771, 772, 899..909, 911..913, 917..920, 923).
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { TimelinePanel } from "../components/TimelinePanel";
@@ -374,7 +374,8 @@ describe("Mandat M213 (Astra 185-R3) — Correctifs GUI cœur", () => {
     const workflowInput = document.querySelector<HTMLInputElement>("input[name=workflow]");
     expect(workflowInput?.value).toBe("revue.projet");
 
-    await user.click(screen.getByRole("button", { name: "Préparer le run" }));
+    // AUI-0750 : harmonisation vers « Préparer l’exécution »
+    await user.click(screen.getByRole("button", { name: "Préparer l’exécution" }));
     const payloads = bus.commands("CreateRun").map((call) => call.request.payload);
     expect(payloads).toHaveLength(2);
     expect(payloads[1]?.inputs).toEqual(initial);
@@ -382,7 +383,7 @@ describe("Mandat M213 (Astra 185-R3) — Correctifs GUI cœur", () => {
     const expertTextarea = screen.getByLabelText("Données d’entrée (JSON)");
     fireEvent.change(expertTextarea, { target: { value: "{invalide" } });
     expect(screen.getByText("JSON des données d’entrée invalide.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Préparer le run" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Préparer l’exécution" })).toBeDisabled();
   });
 
   it("FIAB-901: MissionsSpace n’emporte pas le motif de révision vers la mission révélée par le filtre actif", async () => {
@@ -609,7 +610,10 @@ describe("Mandat M213 (Astra 185-R3) — Correctifs GUI cœur", () => {
       });
       await Promise.resolve();
     });
-    expect(bus.queries("SearchEvents").at(-1)?.request.payload.query).toBe("inv-724");
+    // AUI-1077 : la recherche SearchEvents est temporisée de 180 ms
+    await waitFor(() => {
+      expect(bus.queries("SearchEvents").at(-1)?.request.payload.query).toBe("inv-724");
+    });
     expect(screen.getByTestId("timeline-empty")).toBeInTheDocument();
 
     source = [sample, negative];
@@ -672,7 +676,8 @@ describe("Mandat M213 (Astra 185-R3) — Correctifs GUI cœur", () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByText(/Curseur : seq/).textContent).toMatch(/seq 0/);
+    // AUI-1080 : « Curseur : seq » remplacé par « Curseur : séquence »
+    expect(screen.getByText(/Curseur : séquence/).textContent).toMatch(/séquence 0/);
     expect(screen.queryAllByRole("listitem")).toHaveLength(0);
   });
 

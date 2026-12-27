@@ -60,9 +60,9 @@ it.each([true, false])(
     expect(add).toBeEnabled();
     fireEvent.click(add);
     expect(screen.getByLabelText(name)).toHaveValue("");
-    fireEvent.click(screen.getByRole("button", { name: "Supprimer l’entrée ligne" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retirer l’entrée ligne" }));
     expect(values()).toEqual({ page: action ? { source: "literal", value: "" } : "" });
-    fireEvent.click(screen.getByRole("button", { name: "Supprimer l’entrée page" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retirer l’entrée page" }));
     expect(values()).toEqual({});
     expect(screen.getByText("Aucune entrée définie.")).toBeVisible();
   },

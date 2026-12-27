@@ -22,6 +22,41 @@ export const CONNECTOR_PROVIDER_LABELS: Readonly<Record<string, string>> = {
 export function connectorProviderLabel(provider: string): string {
   return CONNECTOR_PROVIDER_LABELS[provider] ?? "Compte documentaire";
 }
+
+export function connectorAccountAlias(
+  account: Pick<
+    ConnectorAccount,
+    "id" | "provider" | "profileRef" | "principalSubjectId" | "tenantOrWorkspaceId"
+  >,
+  accounts: readonly Pick<ConnectorAccount, "id" | "provider">[],
+): string | null {
+  const sameProviderCount = accounts.filter((item) => item.provider === account.provider).length;
+  const named =
+    account.tenantOrWorkspaceId?.trim() ||
+    account.principalSubjectId?.trim() ||
+    account.profileRef?.trim() ||
+    null;
+  if (named) {
+    return sameProviderCount > 1 ? `${named} (#${account.id.slice(0, 8)})` : named;
+  }
+  if (sameProviderCount > 1) {
+    return `compte #${account.id.slice(0, 8)}`;
+  }
+  return null;
+}
+
+export function connectorAccountDisplayName(
+  account: Pick<
+    ConnectorAccount,
+    "id" | "provider" | "profileRef" | "principalSubjectId" | "tenantOrWorkspaceId"
+  >,
+  accounts: readonly Pick<ConnectorAccount, "id" | "provider">[],
+): string {
+  const base = connectorProviderLabel(account.provider);
+  const alias = connectorAccountAlias(account, accounts);
+  return alias ? `${base} · ${alias}` : base;
+}
+
 const providers = Object.entries(PROVIDER_DISPLAY).map(([value, label]) => ({ value, label }));
 const authModes = [
   { value: "secret_ref", label: "Référence de secret enregistrée" },
@@ -56,6 +91,12 @@ const scopeSuggestions: Readonly<Record<string, readonly string[]>> = {
   notion: ["read:metadata", "read:content"],
 };
 
+const refScopeLabels: Readonly<Record<string, string>> = {
+  global: "portée globale",
+  project: "portée projet",
+  user: "portée utilisateur",
+};
+
 export type ConnectorAccount = {
   readonly id: string;
   readonly provider: string;
@@ -65,17 +106,23 @@ export type ConnectorAccount = {
   readonly secretRefId: string | null;
   readonly consentedScopes: readonly string[];
   readonly revision: number;
+  readonly principalSubjectId?: string | null;
+  readonly tenantOrWorkspaceId?: string | null;
 };
 
 export function ConnectorSetup({
   accounts,
   selectedAccount,
   refs,
+  refsState = "ready",
+  onRetryRefs,
   command,
 }: {
   accounts: readonly ConnectorAccount[];
   selectedAccount: ConnectorAccount | null;
   refs: readonly SecretRefRow[];
+  refsState?: "loading" | "ready" | "error";
+  onRetryRefs?: () => void;
   command: ReturnType<typeof useSpaceCommand>;
 }) {
   const runtime = useRuntimeContext();
@@ -83,6 +130,10 @@ export function ConnectorSetup({
   const enterpriseLocked =
     isEnterprisePolicyLocked(runtime.remoteSession) || !runtime.allowLocalApiKeys;
   const aiGuardProvidersUrl = resolveAiGuardProvidersUrl(runtime.remoteSession);
+  const canImportNativeSecrets = runtime.hasNativeSecretChannel && !enterpriseLocked;
+  const remoteOauthAllowed =
+    runtime.runtimeMode !== "web" || runtime.remoteSession?.capabilities.remote_oauth !== false;
+
   const [provider, setProvider] = useState("google_drive");
   const [notionAuthMode, setNotionAuthMode] = useState("secret_ref");
   const [profile, setProfile] = useState("ovpt_official");
@@ -114,29 +165,63 @@ export function ConnectorSetup({
       (!account || account.provider === "notion")
     );
   });
+
+  // AUI-1088 : préférer la référence associée au compte Notion sélectionné plutôt que le rang 0 arbitraire.
+  const selectedAccountMatchingRef =
+    selectedAccount?.provider === "notion"
+      ? (compatibleRefs.find((ref) => ref.targetId === selectedAccount.id) ?? null)
+      : null;
   const secretRef =
-    compatibleRefs.find((ref) => ref.refId === selectedRef) ?? compatibleRefs[0] ?? null;
+    compatibleRefs.find((ref) => ref.refId === selectedRef) ??
+    selectedAccountMatchingRef ??
+    (compatibleRefs.length === 1 ? (compatibleRefs[0] ?? null) : null);
+  const ambiguousNotionRef =
+    secretFlow && refsState === "ready" && compatibleRefs.length > 1 && secretRef === null;
+
   const targetId =
     secretRef?.targetId ??
     (!secretRef?.targetId && selectedAccount?.provider === "notion" ? selectedAccount.id : null);
   const target = targetId && isValidUuid(targetId) ? targetId.trim() : null;
   const matchingAccount = accounts.find((account) => account.id === target);
   const busy = command.state.kind === "submitting";
+  // AUI-1089 : bloquer tout nouvel envoi tant qu'une commande est en issue inconnue, réessayable ou obsolète.
+  const commandBlocked =
+    command.state.kind === "outcome_unknown" ||
+    command.state.kind === "retryable" ||
+    command.state.kind === "stale_lineage";
   const canConnect =
     !readOnlySession &&
     !busy &&
+    !commandBlocked &&
     (secretFlow
-      ? Boolean(target && secretRef)
+      ? refsState === "ready" && Boolean(target && secretRef)
       : profile !== "bring_your_own" || Boolean(customProfile.trim()));
+
   const disabledReason = readOnlySession
     ? "Action désactivée en session lecture seule."
-    : secretFlow && (!target || !secretRef)
-      ? enterpriseLocked
-        ? "Les secrets de connecteurs sont gérés par votre organisation dans AI-Guard."
-        : "Sélectionnez ou importez une référence de secret Notion valide."
-      : !secretFlow && profile === "bring_your_own" && !customProfile.trim()
-        ? "Renseignez la référence du profil personnalisé avant de connecter."
-        : null;
+    : command.state.kind === "outcome_unknown"
+      ? "Issue de la tentative précédente inconnue : inspectez le reçu ci-dessous avant toute nouvelle connexion."
+      : command.state.kind === "retryable"
+        ? "Tentative précédente en attente de reprise : utilisez « Réessayer la même demande en sécurité » ci-dessous."
+        : command.state.kind === "stale_lineage"
+          ? "Session du service obsolète : actualisez les comptes avant de réessayer."
+          : secretFlow && refsState === "loading"
+            ? "Chargement des références de secrets Notion en cours…"
+            : secretFlow && refsState === "error"
+              ? "Impossible de lire les références Notion : réessayez la lecture avant de connecter."
+              : ambiguousNotionRef
+                ? "Plusieurs références Notion existent : choisissez explicitement le compte cible."
+                : secretFlow && (!target || !secretRef)
+                  ? enterpriseLocked
+                    ? "Les secrets de connecteurs sont gérés par votre organisation dans AI-Guard."
+                    : !canImportNativeSecrets
+                      ? remoteOauthAllowed
+                        ? "Aucune référence enregistrée : utilisez « Autoriser dans le navigateur » pour connecter Notion depuis le Web."
+                        : "Aucune référence Notion prête : demandez à l’opérateur de l’hôte local de préparer la référence de secret."
+                      : "Sélectionnez ou importez une référence de secret Notion valide dans le Coffre de secrets."
+                  : !secretFlow && profile === "bring_your_own" && !customProfile.trim()
+                    ? "Renseignez la référence du profil personnalisé avant de connecter."
+                    : null;
 
   function connect() {
     if (!canConnect) return;
@@ -189,10 +274,23 @@ export function ConnectorSetup({
               setScopes([]);
               setLastScope("");
               setCustomScopes("");
+              // AUI-1087 : réinitialiser le profil personnalisé lors du changement de fournisseur.
+              setProfile("ovpt_official");
               setCustomProfile("");
+              setSelectedRef("");
+              // AUI-1085 : sur le Web sans coffre natif ni référence existante, proposer directement OAuth navigateur.
+              if (
+                value === "notion" &&
+                !canImportNativeSecrets &&
+                refsState === "ready" &&
+                compatibleRefs.length === 0 &&
+                remoteOauthAllowed
+              ) {
+                setNotionAuthMode("oauth_pkce");
+              }
             }
           }}
-          disabled={busy}
+          disabled={busy || commandBlocked}
         />
         {provider === "notion" ? (
           <SmartField
@@ -200,24 +298,46 @@ export function ConnectorSetup({
             options={authModes}
             value={notionAuthMode}
             onValueChange={setNotionAuthMode}
-            disabled={busy}
+            disabled={busy || commandBlocked}
           />
         ) : null}
         {secretFlow ? (
           <SmartField
             label="Référence de secret Notion"
-            options={compatibleRefs.map((ref, index) => ({
-              value: ref.refId,
-              label: `Référence Notion ${String(index + 1)}`,
-              description: accounts.some((account) => account.id === ref.targetId)
-                ? "Compte Notion existant"
-                : "Nouveau compte Notion",
-              keywords: ref.targetId ? [ref.refId, ref.targetId] : [ref.refId],
-            }))}
+            options={compatibleRefs.map((ref) => {
+              const linkedAccount = accounts.find((account) => account.id === ref.targetId);
+              const scopeSuffix = ref.scopeKind
+                ? ` (${refScopeLabels[ref.scopeKind] ?? ref.scopeKind})`
+                : "";
+              const targetShort = ref.targetId ? `#${ref.targetId.slice(0, 8)}` : "";
+              const label = linkedAccount
+                ? `${connectorAccountDisplayName(linkedAccount, accounts)}${scopeSuffix}`
+                : `Notion · nouveau compte ${targetShort}${scopeSuffix}`.trim();
+              return {
+                value: ref.refId,
+                label,
+                description: linkedAccount ? "Compte Notion existant" : "Nouveau compte Notion",
+                keywords: [
+                  ref.refId,
+                  ...(ref.targetId ? [ref.targetId] : []),
+                  ...(linkedAccount?.profileRef ? [linkedAccount.profileRef] : []),
+                  ...(linkedAccount?.tenantOrWorkspaceId
+                    ? [linkedAccount.tenantOrWorkspaceId]
+                    : []),
+                  ...(linkedAccount?.principalSubjectId ? [linkedAccount.principalSubjectId] : []),
+                ],
+              };
+            })}
             value={secretRef?.refId ?? ""}
             onValueChange={setSelectedRef}
-            disabled={busy}
-            emptyMessage="Aucune référence de connecteur disponible."
+            loading={refsState === "loading"}
+            disabled={busy || commandBlocked || refsState === "error"}
+            placeholder={ambiguousNotionRef ? "Choisissez le compte Notion cible" : "Rechercher…"}
+            emptyMessage={
+              refsState === "error"
+                ? "Lecture des références en échec."
+                : "Aucune référence de connecteur disponible."
+            }
           />
         ) : null}
         {!secretFlow ? (
@@ -225,8 +345,13 @@ export function ConnectorSetup({
             label="Profil client"
             options={profiles}
             value={profile}
-            onValueChange={setProfile}
-            disabled={busy}
+            onValueChange={(next) => {
+              setProfile(next);
+              if (next !== "bring_your_own") {
+                setCustomProfile("");
+              }
+            }}
+            disabled={busy || commandBlocked}
           />
         ) : null}
         {!secretFlow && profile === "bring_your_own" ? (
@@ -236,28 +361,58 @@ export function ConnectorSetup({
             value={customProfile}
             onValueChange={setCustomProfile}
             allowCustomValue
-            disabled={busy}
+            disabled={busy || commandBlocked}
           />
         ) : null}
       </div>
-      {secretFlow && !secretRef ? (
-        <p className="catalog-caption">
-          {enterpriseLocked ? (
-            <>
-              Les secrets de connecteurs sont gérés de manière centralisée dans AI-Guard.
-              {aiGuardProvidersUrl ? (
-                <>
-                  {" "}
-                  <a href={aiGuardProvidersUrl} target="_blank" rel="noopener noreferrer">
-                    Ouvrir AI-Guard
-                  </a>
-                </>
-              ) : null}
-            </>
-          ) : (
-            "Importez d’abord une référence de connecteur dans le coffre de secrets."
-          )}
-        </p>
+      {secretFlow && refsState === "error" ? (
+        <div className="space-error-box" role="alert" data-testid="connector-refs-error">
+          <span>Impossible de lire les références de secrets Notion depuis le service.</span>
+          {onRetryRefs ? (
+            <Button className="control-button" onPress={onRetryRefs}>
+              Réessayer la lecture des références
+            </Button>
+          ) : null}
+        </div>
+      ) : secretFlow && refsState === "ready" && !secretRef && compatibleRefs.length === 0 ? (
+        <div className="catalog-stack" data-testid="connector-notion-empty-help">
+          <p className="catalog-caption">
+            {enterpriseLocked ? (
+              <>
+                Les secrets de connecteurs sont gérés de manière centralisée dans AI-Guard.
+                {aiGuardProvidersUrl ? (
+                  <>
+                    {" "}
+                    <a href={aiGuardProvidersUrl} target="_blank" rel="noopener noreferrer">
+                      Ouvrir AI-Guard
+                    </a>
+                  </>
+                ) : null}
+              </>
+            ) : !canImportNativeSecrets ? (
+              remoteOauthAllowed ? (
+                "L’import interactif d’un jeton dans le Coffre de secrets est indisponible depuis le navigateur. Utilisez l’autorisation navigateur ou demandez à un opérateur local de préparer la référence."
+              ) : (
+                "L’import interactif de secret et l’OAuth distant sont désactivés dans cette session Web. Demandez à l’opérateur de l’hôte local de préparer la référence de secret Notion."
+              )
+            ) : (
+              "Importez d’abord une référence de connecteur dans Paramètres → Sécurité & Garde → Coffre de secrets."
+            )}
+          </p>
+          {!enterpriseLocked && !canImportNativeSecrets && remoteOauthAllowed ? (
+            <div className="space-actions">
+              <Button
+                className="control-button"
+                isDisabled={busy || commandBlocked}
+                onPress={() => {
+                  setNotionAuthMode("oauth_pkce");
+                }}
+              >
+                Passer à l’autorisation dans le navigateur
+              </Button>
+            </div>
+          ) : null}
+        </div>
       ) : null}
       <details className="ovpt-disclosure">
         <summary>Options d’authentification</summary>
@@ -278,7 +433,7 @@ export function ConnectorSetup({
                   setLastScope(scope);
                 }
               }}
-              disabled={busy}
+              disabled={busy || commandBlocked}
             />
           ) : null}
           {scopes.length > 0 ? (
@@ -294,7 +449,7 @@ export function ConnectorSetup({
                         setScopes((current) => current.filter((value) => value !== scope));
                         if (scope === lastScope) setLastScope("");
                       }}
-                      isDisabled={busy}
+                      isDisabled={busy || commandBlocked}
                     >
                       Retirer
                     </Button>
@@ -320,7 +475,7 @@ export function ConnectorSetup({
                 setCustomScopes(event.currentTarget.value);
               }}
               placeholder="Séparez les valeurs par des virgules"
-              disabled={busy}
+              disabled={busy || commandBlocked}
             />
           </label>
         </div>
@@ -335,7 +490,9 @@ export function ConnectorSetup({
         </Button>
       </div>
       {!canConnect && !busy && disabledReason ? (
-        <p className="catalog-caption">{disabledReason}</p>
+        <p className="catalog-caption" data-testid="connector-setup-disabled-reason">
+          {disabledReason}
+        </p>
       ) : null}
     </CatalogDetails>
   );

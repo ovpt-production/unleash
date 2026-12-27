@@ -90,16 +90,14 @@ function InlineContent({ nodes }: { nodes: readonly MarkdownInlineNode[] }) {
 function Blocks({ blocks }: { blocks: readonly MarkdownBlockNode[] }) {
   return blocks.map((block, index) => {
     switch (block.kind) {
-      case "heading":
-        return block.level <= 2 ? (
-          <h3 key={index}>
-            <InlineContent nodes={block.children} />
-          </h3>
-        ) : (
-          <h4 key={index}>
-            <InlineContent nodes={block.children} />
-          </h4>
-        );
+      case "heading": {
+        const content = <InlineContent nodes={block.children} />;
+        const shifted = Math.min(Math.max(block.level + 2, 3), 6);
+        if (shifted === 3) return <h3 key={index}>{content}</h3>;
+        if (shifted === 4) return <h4 key={index}>{content}</h4>;
+        if (shifted === 5) return <h5 key={index}>{content}</h5>;
+        return <h6 key={index}>{content}</h6>;
+      }
       case "paragraph":
         return (
           <p key={index}>

@@ -1,22 +1,176 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Button } from "react-aria-components";
 import { ShellIcon } from "../components/ShellIcon";
 import { Icon } from "../components/Icons";
 import { decodeMissionRows, missionTitle } from "../components/hierarchyData";
 import type { NavigationTarget } from "../ipc/navigationTarget";
-import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
+import type { GuiQueryInput, QueryResponse, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
-import { decodeRecordList, readOptionalString } from "./shared";
+import {
+  asOptionalRecord,
+  decodeRecordList,
+  readOptionalNumber,
+  readOptionalString,
+} from "./shared";
 
-function decodeOpenRuns(value: unknown) {
-  return decodeRecordList(value, ["items", "runs"]).flatMap((record) => {
+const OPEN_RUN_STATES = new Set(["prepared", "running", "paused", "blocked", "cancelling"]);
+const RUN_PAGE_SIZE = 20;
+const MAX_RUN_SCAN_PAGES = 10;
+
+const RUN_TIME_FORMAT = new Intl.DateTimeFormat("fr-FR", {
+  dateStyle: "short",
+  timeStyle: "short",
+});
+
+type OpenRunItem = {
+  readonly id: string;
+  readonly state: string;
+  readonly workflowLabel: string;
+  readonly meta: string | null;
+};
+
+type OpenRunsScanResult = {
+  readonly runs: readonly OpenRunItem[];
+  readonly truncated: boolean;
+  readonly scannedCount: number;
+};
+
+function formatRunWorkflowLabel(record: Record<string, unknown>): string {
+  const explicitName =
+    readOptionalString(record, "workflow_name") ?? readOptionalString(record, "title");
+  if (explicitName) {
+    return explicitName;
+  }
+  const versionId = readOptionalString(record, "workflow_version_id");
+  if (versionId) {
+    return versionId;
+  }
+  return "Workflow";
+}
+
+function formatRunMeta(record: Record<string, unknown>, id: string): string | null {
+  const parts: string[] = [];
+  const rawTs =
+    readOptionalNumber(record, "updated_at_ms") ??
+    readOptionalNumber(record, "created_at_ms") ??
+    readOptionalString(record, "updated_at") ??
+    readOptionalString(record, "created_at");
+  if (rawTs !== null) {
+    const parsed = typeof rawTs === "number" ? new Date(rawTs) : new Date(rawTs);
+    if (Number.isFinite(parsed.getTime())) {
+      parts.push(RUN_TIME_FORMAT.format(parsed));
+    }
+  }
+  const revision = readOptionalNumber(record, "revision");
+  if (revision !== null) {
+    parts.push(`rév. ${String(revision)}`);
+  }
+  if (parts.length === 0) {
+    parts.push(id.slice(0, 8));
+  }
+  return parts.join(" · ");
+}
+
+function extractOpenRuns(value: unknown): {
+  readonly openRuns: OpenRunItem[];
+  readonly rawCount: number;
+  readonly nextCursor: string | null;
+} {
+  const records = decodeRecordList(value, ["items", "runs"]);
+  const openRuns = records.flatMap((record): OpenRunItem[] => {
     const id = readOptionalString(record, "run_id");
     const state = readOptionalString(record, "state");
-    return id && state && ["prepared", "running", "paused", "blocked", "cancelling"].includes(state)
-      ? [{ id, state }]
-      : [];
+    if (!id || !state || !OPEN_RUN_STATES.has(state)) {
+      return [];
+    }
+    return [
+      {
+        id,
+        state,
+        workflowLabel: formatRunWorkflowLabel(record),
+        meta: formatRunMeta(record, id),
+      },
+    ];
   });
+  const rec = asOptionalRecord(value);
+  const nextCursor = rec ? readOptionalString(rec, "next_cursor") : null;
+  return { openRuns, rawCount: records.length, nextCursor };
+}
+
+function decodeOpenRunsScan(value: unknown): OpenRunsScanResult {
+  const rec = asOptionalRecord(value);
+  if (rec && Array.isArray(rec.scanned_open_runs)) {
+    const runs = rec.scanned_open_runs as OpenRunItem[];
+    return {
+      runs,
+      truncated: rec.truncated === true,
+      scannedCount: readOptionalNumber(rec, "scanned_count") ?? runs.length,
+    };
+  }
+  const { openRuns, rawCount, nextCursor } = extractOpenRuns(value);
+  return {
+    runs: openRuns,
+    truncated: openRuns.length === 0 && nextCursor !== null,
+    scannedCount: rawCount,
+  };
+}
+
+// AUI-1064 : parcourt les pages suivantes de ListRuns si la première page ne contient
+// que des exécutions terminées, dans une borne stricte et annoncée.
+async function loadOpenRunsAcrossPages(
+  transport: TransportAdapter,
+  firstRequest: GuiQueryInput,
+  current: () => boolean,
+): Promise<QueryResponse> {
+  const firstResponse = await transport.executeQuery("ListRuns", firstRequest);
+  const firstPage = extractOpenRuns(firstResponse.result);
+  if (firstPage.openRuns.length > 0 || !firstPage.nextCursor) {
+    return {
+      ...firstResponse,
+      result: {
+        scanned_open_runs: firstPage.openRuns,
+        truncated: false,
+        scanned_count: firstPage.rawCount,
+      },
+    };
+  }
+
+  let cursor: string | null = firstPage.nextCursor;
+  let scannedCount = firstPage.rawCount;
+  let lastResponse = firstResponse;
+  for (let page = 1; page < MAX_RUN_SCAN_PAGES && cursor !== null; page += 1) {
+    if (!current()) {
+      break;
+    }
+    const nextResponse = await transport.executeQuery("ListRuns", {
+      project_id: firstRequest.project_id,
+      payload: { page_size: RUN_PAGE_SIZE, opaque_cursor: cursor },
+    });
+    lastResponse = nextResponse;
+    const parsed = extractOpenRuns(nextResponse.result);
+    scannedCount += parsed.rawCount;
+    if (parsed.openRuns.length > 0) {
+      return {
+        ...nextResponse,
+        result: {
+          scanned_open_runs: parsed.openRuns,
+          truncated: false,
+          scanned_count: scannedCount,
+        },
+      };
+    }
+    cursor = parsed.nextCursor;
+  }
+
+  return {
+    ...lastResponse,
+    result: {
+      scanned_open_runs: [],
+      truncated: cursor !== null,
+      scanned_count: scannedCount,
+    },
+  };
 }
 
 export function OverviewResume({
@@ -34,8 +188,13 @@ export function OverviewResume({
   attempt: number;
   onOpenTarget: (target: NavigationTarget) => void;
 }) {
+  const [localRetry, setLocalRetry] = useState(0);
+  const effectiveAttempt = attempt + localRetry;
   const request = useMemo<GuiQueryInput | null>(
-    () => (enabled && projectId ? { project_id: projectId, payload: { page_size: 20 } } : null),
+    () =>
+      enabled && projectId
+        ? { project_id: projectId, payload: { page_size: RUN_PAGE_SIZE } }
+        : null,
     [enabled, projectId],
   );
   const missionRequest = useMemo<GuiQueryInput | null>(
@@ -47,58 +206,118 @@ export function OverviewResume({
     "ListMissions",
     missionRequest,
     decodeMissionRows,
-    attempt,
+    effectiveAttempt,
   );
-  const runs = useIpcRead(transport, "ListRuns", request, decodeOpenRuns, attempt);
+  const runs = useIpcRead(
+    transport,
+    "ListRuns",
+    request,
+    decodeOpenRunsScan,
+    effectiveAttempt,
+    loadOpenRunsAcrossPages,
+  );
+  const handleRetry = useCallback(() => {
+    setLocalRetry((n) => n + 1);
+  }, []);
+
+  if (!enabled || !projectId) {
+    return null;
+  }
+
   const mission =
-    missions.state === "ready" ? missions.data.find((item) => item.state === "active") : null;
-  const run = runs.state === "ready" ? runs.data[0] : null;
-  if (!mission && !run) return null;
+    missions.state === "ready"
+      ? (missions.data.find((item) => item.state === "active") ?? null)
+      : null;
+  const run = runs.state === "ready" ? (runs.data.runs[0] ?? null) : null;
+  const runsTruncated = runs.state === "ready" && runs.data.truncated;
+  const missionsError = missions.state === "error";
+  const runsError = runs.state === "error";
+  const hasError = missionsError || runsError;
+
+  // AUI-1065 : ne jamais masquer une panne de lecture en retournant null.
+  if (!mission && !run && !hasError && !runsTruncated) {
+    return null;
+  }
+
+  const errorMessage =
+    missionsError && runsError
+      ? "Impossible de vérifier les travaux à reprendre pour ce projet."
+      : runsError
+        ? "Les exécutions ouvertes n’ont pas pu être relues."
+        : "Les missions actives n’ont pas pu être relues.";
+
   return (
     <section className="overview-resume" aria-label="Reprendre le travail du projet">
       <h3>Reprendre</h3>
-      <div className="overview-resume-list">
-        {run ? (
-          <Button
-            className="overview-resume-row"
-            onPress={() => {
-              onOpenTarget({ kind: "run", id: run.id, projectId, nonce: Date.now() });
-            }}
-          >
-            <ShellIcon name="workflows" />
-            <span>
-              <strong>Exécution du workflow</strong>
+      {mission || run ? (
+        <div className="overview-resume-list">
+          {run ? (
+            <Button
+              className="overview-resume-row"
+              onPress={() => {
+                onOpenTarget({ kind: "run", id: run.id, projectId, nonce: Date.now() });
+              }}
+            >
+              <ShellIcon name="workflows" />
               <span>
-                {
+                <strong>Exécution du workflow · {run.workflowLabel}</strong>
+                <span>
                   {
-                    prepared: "Prête",
-                    running: "En cours",
-                    paused: "En pause",
-                    blocked: "Bloquée",
-                    cancelling: "Annulation en cours",
-                  }[run.state]
-                }
+                    {
+                      prepared: "Prête",
+                      running: "En cours",
+                      paused: "En pause",
+                      blocked: "Bloquée",
+                      cancelling: "Annulation en cours",
+                    }[run.state]
+                  }
+                </span>
+                {run.meta ? <span className="space-muted">{run.meta}</span> : null}
               </span>
-            </span>
-            <Icon name="arrow-up-right" className="overview-resume-arrow" />
-          </Button>
-        ) : null}
-        {mission ? (
+              <Icon name="arrow-up-right" className="overview-resume-arrow" />
+            </Button>
+          ) : null}
+          {mission ? (
+            <Button
+              className="overview-resume-row"
+              onPress={() => {
+                onOpenTarget({ kind: "mission", id: mission.id, projectId, nonce: Date.now() });
+              }}
+            >
+              <ShellIcon name="conversations" />
+              <span>
+                <strong>{missionTitle(mission, 0, projectName ?? undefined)}</strong>
+                <span>Mission active</span>
+              </span>
+              <Icon name="arrow-up-right" className="overview-resume-arrow" />
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {runsTruncated ? (
+        <div className="space-actions space-mt-1">
+          <p className="space-muted" role="status">
+            Aucune exécution ouverte trouvée parmi les {String(runs.data.scannedCount)} plus
+            récentes.
+          </p>
           <Button
-            className="overview-resume-row"
+            className="control-button"
             onPress={() => {
-              onOpenTarget({ kind: "mission", id: mission.id, projectId, nonce: Date.now() });
+              onOpenTarget({ kind: "run", projectId, filter: "active", nonce: Date.now() });
             }}
           >
-            <ShellIcon name="conversations" />
-            <span>
-              <strong>{missionTitle(mission, 0, projectName ?? undefined)}</strong>
-              <span>Mission active</span>
-            </span>
-            <Icon name="arrow-up-right" className="overview-resume-arrow" />
+            Parcourir les exécutions
           </Button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
+      {hasError ? (
+        <div className="space-error-box space-mt-1" role="alert">
+          <span>{errorMessage}</span>
+          <Button className="control-button" onPress={handleRetry}>
+            Réessayer
+          </Button>
+        </div>
+      ) : null}
     </section>
   );
 }

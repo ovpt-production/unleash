@@ -12,7 +12,9 @@ import { fileLabel } from "./catalogPresentation";
 import {
   CommandFeedbackBox,
   QueryStateView,
+  asOptionalRecord,
   asRecord,
+  isRemoteRuntimeSession,
   readOptionalString,
   useSpaceCommand,
 } from "./shared";
@@ -34,6 +36,7 @@ export function WorkspaceAddForm({
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const k8sManaged =
     isK8sManagedWorkspace(runtime.remoteSession) || runtime.persistentWorkspace !== null;
+  const remoteSession = isRemoteRuntimeSession(runtime);
   const persistentInfo = k8sManaged ? resolvePersistentWorkspaceInfo(runtime.remoteSession) : null;
   const [path, setPath] = useState("");
   const [access, setAccess] = useState("read_write");
@@ -56,13 +59,66 @@ export function WorkspaceAddForm({
     command.state.kind === "retryable" ||
     command.state.kind === "stale_lineage";
   const busy = command.state.kind === "submitting";
-  const sources: readonly unknown[] =
-    project && Array.isArray(project.sources) ? project.sources : [];
-  const suggestions = sources.flatMap((source) => {
-    const record = asRecord(source);
-    const root = readOptionalString(record, "path_or_uri");
-    return root && record.kind === "directory" ? [{ value: root, label: root }] : [];
-  });
+  const sources = useMemo<readonly unknown[]>(
+    () =>
+      project && Array.isArray(project.sources) ? (project.sources as readonly unknown[]) : [],
+    [project],
+  );
+
+  // AUI-0824 : proposer les emplacements déjà déclarés (sources, racine principale, dépôts).
+  const suggestions = useMemo(() => {
+    const seen = new Map<string, { readonly value: string; readonly label: string }>();
+    for (const source of sources) {
+      const record = asOptionalRecord(source);
+      const root = record ? readOptionalString(record, "path_or_uri") : null;
+      if (root && record?.kind === "directory" && !seen.has(root)) {
+        seen.set(root, { value: root, label: root });
+      }
+    }
+    const primaryRoot = project ? readOptionalString(project, "primary_root_path") : null;
+    if (primaryRoot && !seen.has(primaryRoot)) {
+      seen.set(primaryRoot, { value: primaryRoot, label: primaryRoot });
+    }
+    if (project && Array.isArray(project.repositories)) {
+      for (const repo of project.repositories) {
+        const repoRec = asOptionalRecord(repo);
+        const repoRoot = repoRec ? readOptionalString(repoRec, "root_path") : null;
+        if (repoRoot && !seen.has(repoRoot)) {
+          seen.set(repoRoot, { value: repoRoot, label: repoRoot });
+        }
+      }
+    }
+    return [...seen.values()];
+  }, [project, sources]);
+
+  // AUI-0823 : identifier si le chemin choisi correspond déjà à une source déclarée et connaître son accès existant.
+  const trimmedPath = path.trim();
+  const declaredSourceMatch = useMemo(() => {
+    if (!project || !trimmedPath) return null;
+    for (const source of sources) {
+      const item = asOptionalRecord(source);
+      if (item && item.path_or_uri === trimmedPath && item.kind !== "uri") {
+        return { readOnly: item.read_only === true };
+      }
+    }
+    if (project.primary_root_path === trimmedPath) {
+      return { readOnly: false };
+    }
+    if (
+      Array.isArray(project.repositories) &&
+      project.repositories.some((repo) => asOptionalRecord(repo)?.root_path === trimmedPath)
+    ) {
+      return { readOnly: false };
+    }
+    return null;
+  }, [project, sources, trimmedPath]);
+
+  const effectiveAccessValue = declaredSourceMatch
+    ? declaredSourceMatch.readOnly
+      ? "read_only"
+      : "read_write"
+    : access;
+
   useEffect(() => {
     if (projectRead.state === "ready" && !focused.current) {
       formRef.current?.querySelector<HTMLInputElement>("input")?.focus();
@@ -75,14 +131,7 @@ export function WorkspaceAddForm({
       return;
     const root = path.trim();
     if (!root) return;
-    const declared =
-      project.primary_root_path === root ||
-      sources.some((source) => {
-        const item = asRecord(source);
-        return item.path_or_uri === root && item.kind !== "uri";
-      }) ||
-      (Array.isArray(project.repositories) &&
-        project.repositories.some((repo) => asRecord(repo).root_path === root));
+    const declared = declaredSourceMatch !== null;
     const receipt = await command.submitReceipt("ReviseProject", {
       projectId,
       aggregateId: projectId,
@@ -104,7 +153,9 @@ export function WorkspaceAddForm({
               },
             ],
         repositories: project.repositories,
-        settings_json: project.settings_json,
+        // AUI-2878 : `prepare_revise_project` (`core_admin.rs:1131`) refuse tout `settings_json` non vide,
+        // tandis que `projects_settings.rs:583` préserve `workspace_slug` côté serveur sur objet vide.
+        settings_json: {},
         adopt_workspace: { root_path: root },
       },
     });
@@ -181,9 +232,10 @@ export function WorkspaceAddForm({
           Fermer
         </Button>
       </div>
-      <p className="catalog-caption">
-        Choisissez un dossier existant accessible au service local. Son chemin et ses droits seront
-        vérifiés avant l’enregistrement.
+      <p className="catalog-caption" data-testid="workspace-add-host-guidance">
+        {remoteSession
+          ? "Choisissez un emplacement autorisé sur l’hôte distant du service Unleash (distinct de votre poste navigateur). Son chemin et ses droits seront vérifiés avant l’enregistrement."
+          : "Choisissez un dossier existant accessible au service local. Son chemin et ses droits seront vérifiés avant l’enregistrement."}
       </p>
       <QueryStateView
         reading={projectRead}
@@ -203,19 +255,34 @@ export function WorkspaceAddForm({
               onValueChange={setPath}
               options={suggestions}
               allowCustomValue
-              placeholder="/chemin/vers/le/dossier"
+              placeholder={
+                remoteSession ? "/chemin/sur/hote-distant/dossier" : "/chemin/vers/le/dossier"
+              }
               disabled={busy || blocked || completed}
             />
+            {remoteSession && suggestions.length === 0 ? (
+              <p className="catalog-caption" role="note" data-testid="workspace-add-remote-empty">
+                Aucun emplacement de projet pré-déclaré : demandez à l’opérateur de l’instance
+                distante le chemin du volume autorisé pour ce projet.
+              </p>
+            ) : null}
             <SmartField
               label="Accès de la nouvelle source"
-              value={access}
+              value={effectiveAccessValue}
               onValueChange={setAccess}
               options={[
                 { value: "read_only", label: "Lecture seule" },
                 { value: "read_write", label: "Lecture et écriture" },
               ]}
-              disabled={busy || blocked || completed}
+              disabled={busy || blocked || completed || declaredSourceMatch !== null}
             />
+            {declaredSourceMatch !== null ? (
+              <p className="catalog-caption" role="note" data-testid="workspace-add-declared-mode">
+                Ce dossier est déjà déclaré sur ce projet en mode «{" "}
+                {declaredSourceMatch.readOnly ? "Lecture seule" : "Lecture et écriture"} » : son
+                mode existant est conservé lors de l’adoption.
+              </p>
+            ) : null}
             <div className="space-actions">
               <Button
                 className="control-button control-button-primary"

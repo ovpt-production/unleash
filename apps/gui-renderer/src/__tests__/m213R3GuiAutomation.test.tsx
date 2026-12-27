@@ -287,13 +287,13 @@ describe("Mandat M213 (Astra 185-R3) — Outils d’automatisation et éditeur C
 
     await clickNode("Brouillon, publication et références avancées");
     await act(async () => {
-      fireEvent.change(screen.getByPlaceholderText("Identifiant d’un brouillon existant"), {
+      fireEvent.change(screen.getByRole("combobox", { name: "Brouillon à évaluer ou publier" }), {
         target: { value: REVISION_M },
       });
       await Promise.resolve();
     });
 
-    const evaluateBtn = screen.getByRole("button", { name: "Lancer l'évaluation dry-run" });
+    const evaluateBtn = screen.getByRole("button", { name: "Lancer la simulation sans effet" });
     expect(evaluateBtn).toBeEnabled();
 
     await clickNode(evaluateBtn);

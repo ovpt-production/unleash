@@ -37,6 +37,8 @@ export function HumanUserChip({ session }: { readonly session: WebAuthStatus }) 
     function closeOnEscape(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
         setOpen(false);
         triggerRef.current?.focus();
       }
@@ -47,11 +49,19 @@ export function HumanUserChip({ session }: { readonly session: WebAuthStatus }) 
         setOpen(false);
       }
     }
-    document.addEventListener("keydown", closeOnEscape);
+    function closeOnOutsideFocusIn(event: FocusEvent) {
+      const container = containerRef.current;
+      if (container && event.target instanceof Node && !container.contains(event.target)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("keydown", closeOnEscape, true);
     document.addEventListener("pointerdown", closeOnOutsidePointerDown);
+    document.addEventListener("focusin", closeOnOutsideFocusIn);
     return () => {
-      document.removeEventListener("keydown", closeOnEscape);
+      document.removeEventListener("keydown", closeOnEscape, true);
       document.removeEventListener("pointerdown", closeOnOutsidePointerDown);
+      document.removeEventListener("focusin", closeOnOutsideFocusIn);
     };
   }, [open]);
 
@@ -103,7 +113,7 @@ export function HumanUserChip({ session }: { readonly session: WebAuthStatus }) 
               title="Détails techniques"
               entries={[
                 {
-                  label: "Identifiant de session",
+                  label: "Identifiant du compte",
                   value: actor.technicalId,
                   copyable: true,
                 },

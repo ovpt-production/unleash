@@ -3122,46 +3122,96 @@ fn list_dependencies_filtered_snapshot(
         .map_err(|e| store_error_to_ipc_error(&e, None))
 }
 
+enum ConversationPageRequest {
+    Forward {
+        limit: u32,
+        offset: u32,
+    },
+    Tail {
+        limit: u32,
+        before_offset: Option<u32>,
+    },
+}
+
+fn parse_conversation_page_args(
+    page_size: Option<u32>,
+    opaque_cursor: Option<&str>,
+) -> Result<ConversationPageRequest, IpcError> {
+    if let Some(raw) = opaque_cursor {
+        if raw == "tail" {
+            let (limit, _) = parse_page_args(page_size, None)?;
+            return Ok(ConversationPageRequest::Tail {
+                limit,
+                before_offset: None,
+            });
+        }
+        if let Some(digits) = raw.strip_prefix("tail_before_") {
+            if raw.len() > 512 {
+                return Err(invalid_projection());
+            }
+            let (limit, _) = parse_page_args(page_size, None)?;
+            let before = digits.parse::<u32>().map_err(|_| invalid_projection())?;
+            return Ok(ConversationPageRequest::Tail {
+                limit,
+                before_offset: Some(before),
+            });
+        }
+    }
+    let (limit, offset) = parse_page_args(page_size, opaque_cursor)?;
+    Ok(ConversationPageRequest::Forward { limit, offset })
+}
+
 async fn query_get_conversation(
     state: &Arc<DaemonRuntimeState>,
     session: &AuthenticatedSession,
     query: &QueryEnvelope,
 ) -> Result<QueryResponse, IpcError> {
     let args: GetConversationQuery = decode_query_payload(query)?;
-    let (limit, offset) = parse_page_args(args.page_size, args.opaque_cursor.as_deref())?;
+    let page_req = parse_conversation_page_args(args.page_size, args.opaque_cursor.as_deref())?;
     let conv_id = parse_uuid_arg(&args.conversation_id, "conversation_id", None)?;
     let store = Arc::clone(&state.store);
     let q_proj = query.project_id;
     let allowed = session.allowed_projects.clone();
     let snap = run_blocking_query("GetConversation", move || {
-        let proj: SnapshotProjection<ConversationDetail> = store
-            .get_conversation(StoreGetConversationQuery {
-                conversation_id: conv_id,
-                limit: Some(limit),
-                offset: Some(offset),
-            })
-            .map_err(|e| map_store_or_hidden(&e, None))?;
+        let (value, next_cursor, cursor) = match page_req {
+            ConversationPageRequest::Forward { limit, offset } => {
+                let proj: SnapshotProjection<ConversationDetail> = store
+                    .get_conversation(StoreGetConversationQuery {
+                        conversation_id: conv_id,
+                        limit: Some(limit),
+                        offset: Some(offset),
+                    })
+                    .map_err(|e| map_store_or_hidden(&e, None))?;
+                let next = proj.value.next_offset.map(|n| format!("p_{n}"));
+                (proj.value, next, proj.cursor)
+            }
+            ConversationPageRequest::Tail {
+                limit,
+                before_offset,
+            } => {
+                let proj = store
+                    .get_conversation_tail(conv_id, Some(limit), before_offset)
+                    .map_err(|e| map_store_or_hidden(&e, None))?;
+                let (detail, prev_before) = proj.value;
+                let next = prev_before.map(|n| format!("tail_before_{n}"));
+                (detail, next, proj.cursor)
+            }
+        };
         ensure_entity_scope(
             allowed.as_ref(),
             q_proj,
-            proj.value.conversation.project_id,
+            value.conversation.project_id,
             None,
         )?;
-        let next_cursor = proj.value.next_offset.map(|n| format!("p_{n}"));
         let detail = ConversationDetailResponse {
-            conversation: project_conversation_summary(proj.value.conversation),
-            messages: proj
-                .value
-                .messages
-                .into_iter()
-                .map(project_message)
-                .collect(),
+            conversation: project_conversation_summary(value.conversation),
+            messages: value.messages.into_iter().map(project_message).collect(),
             next_cursor,
-            assistant_turns: proj.value.assistant_turns,
+            assistant_turns: value.assistant_turns,
         };
         Ok(SnapshotProjection {
             value: detail,
-            cursor: proj.cursor,
+            cursor,
         })
     })
     .await?;

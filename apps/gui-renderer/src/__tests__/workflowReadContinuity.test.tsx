@@ -89,7 +89,7 @@ it.each([
     expect.soft(strip.firstElementChild).toHaveAttribute("data-step-state", expected);
     expect
       .soft(screen.getByTestId("workflow-run-flow-chart"))
-      .toHaveTextContent(complete ? "1 / 1 étape terminée" : "0 / 1 étape terminée");
+      .toHaveTextContent(complete ? "1 étape terminée sur 1" : "0 étape terminée sur 1");
     expect
       .soft(screen.getByTestId("workflow-run-progress-bar"))
       .toHaveAttribute("aria-valuenow", complete ? "100" : "0");

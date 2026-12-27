@@ -40,15 +40,17 @@ export function HomeDiagnosticsContents({
   demo,
   agentTree,
   timeline,
+  active = true,
 }: DiagnosticsProps) {
   const runtime = useRuntimeContext();
+  const readOnlySession = runtime.remoteSession?.read_only === true;
   const isRemoteOrConfined =
     runtime.runtimeMode === "web" ||
     runtime.remoteSession?.remote_mode === true ||
     runtime.persistentWorkspace !== null;
   const serviceLabel = isRemoteOrConfined ? "service Unleash" : "service local";
 
-  const connected = !demo && status === "connected";
+  const connected = !demo && status === "connected" && active;
   const request = useMemo<GuiQueryInput | null>(
     () => (connected ? { project_id: projectId, payload: {} } : null),
     [connected, projectId],
@@ -170,6 +172,31 @@ export function HomeDiagnosticsContents({
         laggingCount={demo ? 0 : null}
         refreshSignal={refreshSignal}
       />
+      {connected && reports.state === "error" ? (
+        <div className="space-error-box" role="alert" data-testid="diagnostics-reports-error">
+          <span>
+            Impossible de charger la liste des rapports
+            {reports.code ? ` (${reports.code})` : ""}.
+          </span>
+          <Button className="control-button" onPress={onRefresh}>
+            Actualiser les rapports
+          </Button>
+        </div>
+      ) : connected && snapshotRequest && snapshot.state === "error" ? (
+        <div
+          className="space-warning-box"
+          role="alert"
+          data-testid="diagnostics-report-snapshot-error"
+        >
+          <span>
+            Le rapport complet est indisponible{snapshot.code ? ` (${snapshot.code})` : ""} — seul
+            le résumé du rapport est affiché ci-dessous.
+          </span>
+          <Button className="control-button" onPress={onRefresh}>
+            Actualiser les rapports
+          </Button>
+        </div>
+      ) : null}
       <DiffAndReportPanel
         diff={
           demo ? demo.diff : connected && diffOutcome?.kind === "diff" ? diffOutcome.diff : null
@@ -178,6 +205,11 @@ export function HomeDiagnosticsContents({
         diffErrorLabel={
           diffRequest && diff.state === "error"
             ? `Diff indisponible${diff.code ? ` (${diff.code})` : ""}`
+            : null
+        }
+        reportErrorLabel={
+          connected && !initialReportAst && reports.state === "error"
+            ? `Rapports indisponibles${reports.code ? ` (${reports.code})` : ""}`
             : null
         }
         diffBadgeLabel={connected && diffOutcome?.kind === "empty" ? "Aucun changement" : undefined}
@@ -196,16 +228,34 @@ export function HomeDiagnosticsContents({
         reportEmptyLabel={
           !demo && !connected
             ? `Rapport indisponible tant que le ${serviceLabel} n’est pas connecté.`
-            : "Aucun rapport généré pour le moment."
+            : connected && !initialReportAst && reports.state === "loading"
+              ? "Chargement des rapports…"
+              : "Aucun rapport généré pour le moment."
         }
       />
+      {connected && terminals.state === "error" ? (
+        <div className="space-error-box" role="alert" data-testid="diagnostics-terminals-error">
+          <span>
+            Impossible de charger les processus et terminaux
+            {terminals.code ? ` (${terminals.code})` : ""}.
+          </span>
+          <Button className="control-button" onPress={onRefresh}>
+            Actualiser les terminaux
+          </Button>
+        </div>
+      ) : null}
       <TerminalPanel
         terminal={terminal}
         transport={transport}
+        showInput={!readOnlySession}
         emptyLabel={
           !demo && !connected
             ? `Terminal indisponible tant que le ${serviceLabel} n’est pas connecté.`
-            : "Aucun terminal actif."
+            : connected && terminals.state === "loading"
+              ? "Chargement des terminaux…"
+              : connected && terminals.state === "error"
+                ? `Terminaux indisponibles${terminals.code ? ` (${terminals.code})` : ""}.`
+                : "Aucun terminal actif."
         }
       />
     </div>
@@ -227,7 +277,8 @@ function DemoMissionSummary() {
         <span className="badge badge-danger">{blockedIntegrationNote}</span>
         <span className="badge badge-attention">{staleDocumentNote}</span>
         <span className="badge badge-unknown">
-          Coût : est. {cost.estimatedUsd} / eng. {cost.committedUsd} / conf. {cost.confirmedUsd}
+          Coût (USD) : estimé {cost.estimatedUsd} / engagé {cost.committedUsd} / confirmé{" "}
+          {cost.confirmedUsd}
           {cost.hasUnknownUsage ? " (+ usage inconnu)" : ""}
         </span>
       </div>
@@ -257,13 +308,14 @@ function ConnectedMissionSummary({
   if (!title) {
     if (countersUnavailable && !stats) title = "État des projets indisponible";
     else if (count === 0) title = "Aucun projet ni mission active";
-    else if (count !== null) title = `Accueil connecté — ${String(count)} projet(s)`;
+    else if (count !== null)
+      title = `Accueil connecté — ${String(count)} ${count > 1 ? "projets" : "projet"}`;
     else title = "Projets et missions";
   }
   const cost = stats?.cost;
   const costSummary = stats?.costSummaryText ?? reportCost;
   const costLabel = cost
-    ? `Coût : est. ${cost.estimatedUsd} / eng. ${cost.committedUsd} / conf. ${cost.confirmedUsd}${cost.hasUnknownUsage ? " (+ usage inconnu)" : ""}`
+    ? `Coût (USD) : estimé ${cost.estimatedUsd} / engagé ${cost.committedUsd} / confirmé ${cost.confirmedUsd}${cost.hasUnknownUsage ? " (+ usage inconnu)" : ""}`
     : costSummary
       ? `Coût : ${costSummary}`
       : "Coût inconnu";

@@ -96,14 +96,16 @@ it.each(controls)("utilise « $label » sur l’exécution affichée", async (co
   const transport = runTransport(control);
   render(<WorkflowRunViewer transport={transport} projectId={projectId} runId={targetRunId} />);
 
-  const detail = within(await screen.findByRole("region", { name: "Détail du run" }));
+  // AUI-0750 & AUI-3057 : libellés harmonisés « Détail de l’exécution » et « Arrêter cette exécution »
+  const detail = within(await screen.findByRole("region", { name: "Détail de l’exécution" }));
   const command = await detail.findByRole("button", { name: control.label });
   act(() => {
     command.focus();
   });
   await user.keyboard("{Enter}");
   if (control.operation === "CancelRun") {
-    await user.click(await detail.findByRole("button", { name: "Confirmer l’annulation" }));
+    // AUI-3091 & AUI-3057 : InlineConfirmDialog est porté en ModalOverlay sur document.body
+    await user.click(await screen.findByRole("button", { name: "Arrêter cette exécution" }));
   }
 
   expect(transport.commands(control.operation)).toHaveLength(1);
@@ -132,10 +134,18 @@ it.each(controls)(
     );
     await user.click(screen.getByText("Édition avancée et contrôle des exécutions"));
     const picker = await screen.findByRole("combobox", { name: "Exécution à contrôler" });
+    // AUI-1174 : les options affichent le nom du workflow, l'état et l'identifiant court (#...)
     await user.clear(picker);
-    await user.type(picker, "Exécution 2");
-    await user.click(await screen.findByRole("option", { name: /^Exécution 2 ·/u }));
+    await user.type(picker, "Wf selected@1");
+    await user.click(await screen.findByRole("option", { name: /^Wf selected@1 ·/u }));
     await user.click(screen.getByRole("button", { name: control.label }));
+    if (control.operation === "CancelRun") {
+      await user.click(
+        within(await screen.findByTestId("workflow-draft-cancel-run-confirm")).getByRole("button", {
+          name: "Confirmer l’annulation",
+        }),
+      );
+    }
 
     expect(transport.commands(control.operation)).toHaveLength(1);
     expect(transport.commands(control.operation)[0]?.request).toMatchObject({
@@ -146,7 +156,7 @@ it.each(controls)(
     expect(await screen.findByText(control.receiptLabel, { exact: false })).toBeVisible();
     await waitFor(() => {
       expect(screen.getByRole("combobox", { name: "Exécution à contrôler" })).toHaveValue(
-        `Exécution 2 · ${control.stateLabel}`,
+        `Wf selected@1 · ${control.stateLabel} · #${targetRunId.slice(0, 8)}`,
       );
     });
   },

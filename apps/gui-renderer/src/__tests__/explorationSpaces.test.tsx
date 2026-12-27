@@ -227,8 +227,9 @@ describe("Exploration et configuration guidées", () => {
       string,
       unknown
     >;
+    // AUI-0822 : conserve la référence complète (portée + version) indépendamment du filtre du registre
     expect(rolePayload).toMatchObject({
-      skills: ["skill.relecture"],
+      skills: ["skill:global:global:skill.relecture@1"],
     });
     expect(typeof rolePayload.content).toBe("string");
     const parsedRoleDoc = JSON.parse(String(rolePayload.content)) as Record<string, unknown>;

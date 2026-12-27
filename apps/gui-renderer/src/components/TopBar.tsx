@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
@@ -101,7 +102,7 @@ type Props = {
   loggingOut?: boolean;
 };
 
-export function TopBar(props: Props) {
+export const TopBar = memo(function TopBar(props: Props) {
   const { projects, workspaces, projectId, workspace } = props;
   const bar = useRef<HTMLElement>(null);
   const connectionContainerRef = useRef<HTMLDivElement>(null);
@@ -116,6 +117,8 @@ export function TopBar(props: Props) {
     function closeOnEscape(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
         setConnectionOpen(false);
         connectionTriggerRef.current?.focus();
       }
@@ -126,11 +129,19 @@ export function TopBar(props: Props) {
         setConnectionOpen(false);
       }
     }
-    document.addEventListener("keydown", closeOnEscape);
+    function closeOnOutsideFocusIn(event: FocusEvent) {
+      const container = connectionContainerRef.current;
+      if (container && event.target instanceof Node && !container.contains(event.target)) {
+        setConnectionOpen(false);
+      }
+    }
+    document.addEventListener("keydown", closeOnEscape, true);
     document.addEventListener("pointerdown", closeOnOutsidePointerDown);
+    document.addEventListener("focusin", closeOnOutsideFocusIn);
     return () => {
-      document.removeEventListener("keydown", closeOnEscape);
+      document.removeEventListener("keydown", closeOnEscape, true);
       document.removeEventListener("pointerdown", closeOnOutsidePointerDown);
+      document.removeEventListener("focusin", closeOnOutsideFocusIn);
     };
   }, [connectionOpen]);
 
@@ -211,7 +222,7 @@ export function TopBar(props: Props) {
   const technicalDetailEntries: TechnicalDetailEntry[] = [];
   if (resolvedActor?.technicalId) {
     technicalDetailEntries.push({
-      label: "Identifiant de session",
+      label: "Identifiant du compte",
       value: resolvedActor.technicalId,
       copyable: true,
     });
@@ -548,4 +559,4 @@ export function TopBar(props: Props) {
       </span>
     </header>
   );
-}
+});

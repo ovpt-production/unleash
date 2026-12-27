@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CommandPalette } from "../components/CommandPalette";
 import { CloudProviderProfileForm } from "../components/CloudProviderProfileForm";
@@ -171,7 +171,11 @@ describe("M183 Audit Remediations (RED -> GREEN)", () => {
     const form = providerSelect.closest("form");
     expect(form).not.toBeNull();
     if (form) fireEvent.submit(form);
-    expect(screen.getByText(/Politique OPENROUTER_FREE_ONLY active/i)).toBeTruthy();
+    // AUI-1113 : alerte humaine en français sans exposer la variable interne OPENROUTER_FREE_ONLY
+    expect(screen.getAllByText(/Politique modèles gratuits active/i).length).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(screen.queryByText(/OPENROUTER_FREE_ONLY/)).toBeNull();
     expect(submitCommandMock).not.toHaveBeenCalled();
   });
 
@@ -328,6 +332,12 @@ describe("M183 Audit Remediations (RED -> GREEN)", () => {
       target: { value: "33333333-3333-4333-8333-333333333333" },
     });
     fireEvent.click(screen.getByRole("button", { name: /Suspendre le sujet/i }));
+    // AUI-0969 : confirmation modale obligatoire nommant type, cible et portée globale avant SuspendSubject
+    expect(submitted.find((entry) => entry.op === "SuspendSubject")).toBeUndefined();
+    const confirmDialog = await screen.findByTestId("guard-suspend-confirm-dialog");
+    fireEvent.click(
+      within(confirmDialog).getByRole("button", { name: /Confirmer la suspension globale/i }),
+    );
 
     await waitFor(() => {
       const suspend = submitted.find((entry) => entry.op === "SuspendSubject");
@@ -443,9 +453,15 @@ describe("M183 Audit Remediations (RED -> GREEN)", () => {
     expect(openProviderWizard).not.toHaveBeenCalled();
   });
 
-  it("AUD-P5-UNLEASH-018: SkillDraftEditor queries SearchKnowledge for discovery receipts in global scope (projectId=null)", async () => {
+  it("AUD-P5-UNLEASH-018 + AUI-0813: SkillDraftEditor loads eligible projects in global scope (projectId=null) and queries SearchKnowledge on an explicit project_id", async () => {
+    const eligibleProjectId = "55555555-5555-4555-8555-555555555555";
     const { transport, executeQueryMock } = makeStubTransport({
       query: (op) => {
+        if (op === "ListProjects") {
+          return Promise.resolve(
+            queryResp([{ project_id: eligibleProjectId, name: "Projet Atlas" }]),
+          );
+        }
         if (op === "SearchKnowledge") {
           return Promise.resolve(
             queryResp({
@@ -483,9 +499,14 @@ describe("M183 Audit Remediations (RED -> GREEN)", () => {
     await waitFor(() => {
       expect(executeQueryMock).toHaveBeenCalledWith(
         "SearchKnowledge",
-        expect.objectContaining({ project_id: null }),
+        expect.objectContaining({ project_id: eligibleProjectId }),
       );
     });
+    // AUI-0813 : jamais d'appel SearchKnowledge avec project_id: null (rejeté par queries_knowledge.rs:548)
+    expect(executeQueryMock).not.toHaveBeenCalledWith(
+      "SearchKnowledge",
+      expect.objectContaining({ project_id: null }),
+    );
   });
 
   it("AUD-P5-UNLEASH-019: webBridge.logout() sends POST /api/v1/auth/logout before tearing down SSE streams", async () => {

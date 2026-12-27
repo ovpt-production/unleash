@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Dialog, Modal, ModalOverlay } from "react-aria-components";
 import { buildCanonicalUrl } from "../ipc/router";
@@ -53,7 +61,7 @@ function enterpriseDestinationLabel(id: Destination): string {
   return destinationLabel(id);
 }
 
-export function ShellNavigation({
+export const ShellNavigation = memo(function ShellNavigation({
   active,
   narrow,
   expanded,
@@ -252,4 +260,4 @@ export function ShellNavigation({
       </Modal>
     </ModalOverlay>
   );
-}
+});

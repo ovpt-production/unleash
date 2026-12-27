@@ -28,6 +28,20 @@ export type DaemonStatusSummary = {
   readonly resyncState: string;
 };
 
+export type OverviewAlertItem = {
+  readonly id: string;
+  readonly severity: string;
+  readonly message: string;
+  readonly state: string;
+  readonly blocking: boolean;
+  readonly resolvedAtMs?: number | null;
+};
+
+export type OverviewAlertsPage = {
+  readonly items: readonly OverviewAlertItem[];
+  readonly nextCursor: string | null;
+};
+
 export function decodeDaemonStatusSummary(value: unknown): DaemonStatusSummary {
   const record = asRecord(value);
   const mode = readString(record, "mode");
@@ -44,12 +58,73 @@ export function decodeDaemonStatusSummary(value: unknown): DaemonStatusSummary {
   };
 }
 
-export function decodeOverviewAlerts(value: unknown) {
-  return decodeRecordList(value, ["alerts", "items"]).map((record, index) => ({
+// AUI-0805 : conserve l’état (active/resolved/...) et next_cursor de ListAlerts.
+export function decodeOverviewAlerts(value: unknown): OverviewAlertsPage {
+  const items = decodeRecordList(value, ["alerts", "items"]).map((record, index) => ({
     id: readString(record, "alert_id", `alert-${String(index)}`),
     severity: readString(record, "severity", "info"),
     message: readString(record, "message", readString(record, "title", "Alerte")),
+    state: readString(record, "state", "active"),
+    blocking: record.blocking === true || readString(record, "severity", "") === "blocking",
+    resolvedAtMs: readOptionalNumber(record, "resolved_at_ms"),
   }));
+  const rec = asOptionalRecord(value);
+  return {
+    items,
+    nextCursor: rec ? readOptionalString(rec, "next_cursor") : null,
+  };
+}
+
+// AUI-0808 : mappe les quatre gravités du contrat (info, warning, error, blocking) sans classe orpheline.
+export function alertSeverityMeta(
+  severity: string,
+  blocking = false,
+): { readonly className: string; readonly label: string } {
+  const normalized = severity.toLowerCase();
+  if (blocking || normalized === "blocking") {
+    return { className: "badge badge-danger", label: "Bloquant" };
+  }
+  if (normalized === "error" || normalized === "danger") {
+    return { className: "badge badge-danger", label: "Erreur" };
+  }
+  if (normalized === "warning" || normalized === "attention") {
+    return { className: "badge badge-attention", label: "Avertissement" };
+  }
+  if (normalized === "info") {
+    return { className: "badge", label: "Information" };
+  }
+  return { className: "badge", label: formatEnumLabel(severity) };
+}
+
+export function alertStateLabel(state: string): string {
+  switch (state) {
+    case "active":
+      return "Active";
+    case "acknowledged":
+      return "Acquittée";
+    case "resolved":
+      return "Résolue";
+    case "superseded":
+      return "Remplacée";
+    default:
+      return formatEnumLabel(state);
+  }
+}
+
+// AUI-0807 : accorde singulier/pluriel sans "(s)" et masque les groupes à zéro.
+function formatRecoverySummary(blockedCount: number, unknownCount: number): string {
+  const parts: string[] = [];
+  if (blockedCount > 0) {
+    parts.push(
+      `${String(blockedCount)} ${blockedCount > 1 ? "exécutions bloquées" : "exécution bloquée"}`,
+    );
+  }
+  if (unknownCount > 0) {
+    parts.push(
+      `${String(unknownCount)} ${unknownCount > 1 ? "issues inconnues" : "issue inconnue"}`,
+    );
+  }
+  return parts.join(" · ");
 }
 
 export function decodeOverviewRecovery(value: unknown) {
@@ -86,16 +161,26 @@ export function OverviewActivity({
   onReviewApprovals,
   onOpenActivity,
   onResumeDraft,
+  showResolvedAlerts = false,
+  onToggleResolvedAlerts,
+  hasPreviousAlertsPage = false,
+  onPreviousAlertsPage,
+  onNextAlertsPage,
 }: {
   overview: DaemonOverviewProjection | null;
-  alerts: Reading<ReturnType<typeof decodeOverviewAlerts>>;
+  alerts: Reading<OverviewAlertsPage>;
   recovery: Reading<ReturnType<typeof decodeOverviewRecovery>>;
   projects: readonly ProjectSummaryItem[];
   projectId: string | null;
   refresh: () => void;
-  onReviewApprovals: () => void;
+  onReviewApprovals: (approvalId?: string) => void;
   onOpenActivity: () => void;
   onResumeDraft: (draft: DaemonOverviewDraftItem) => void;
+  showResolvedAlerts?: boolean;
+  onToggleResolvedAlerts?: (show: boolean) => void;
+  hasPreviousAlertsPage?: boolean;
+  onPreviousAlertsPage?: () => void;
+  onNextAlertsPage?: (nextCursor: string) => void;
 }) {
   const observed = recovery.state === "ready" ? recovery.data : null;
   const approvals = (observed?.actions ?? []).filter(
@@ -111,6 +196,7 @@ export function OverviewActivity({
   const openDrafts = overview?.guidedSetupDrafts.filter((draft) => draft.state !== "applied") ?? [];
   const blockedRuns = observed?.blockedRuns ?? [];
   const showRecovery = unknownActions.length > 0 || blockedRuns.length > 0;
+  const alertsNextCursor = alerts.state === "ready" ? alerts.data.nextCursor : null;
 
   return (
     <>
@@ -146,7 +232,9 @@ export function OverviewActivity({
                       </div>
                       <Button
                         className="control-button control-button-primary"
-                        onPress={onReviewApprovals}
+                        onPress={() => {
+                          onReviewApprovals(item.id);
+                        }}
                       >
                         Examiner
                       </Button>
@@ -195,15 +283,26 @@ export function OverviewActivity({
           ) : null}
         </section>
         <section className="overview-zone" aria-label="Alertes système et métier">
-          <h3>Alertes</h3>
+          <div className="panel-header">
+            <h3>Alertes</h3>
+            {onToggleResolvedAlerts ? (
+              <label className="space-checkbox">
+                <input
+                  type="checkbox"
+                  checked={showResolvedAlerts}
+                  onChange={(event) => {
+                    onToggleResolvedAlerts(event.currentTarget.checked);
+                  }}
+                />
+                <span>Inclure l’historique résolu</span>
+              </label>
+            ) : null}
+          </div>
           {showRecovery ? (
             <div className="space-error-box" role="alert" data-testid="overview-blocked-runs-alert">
               <div>
                 <strong>Reprise humaine requise</strong>
-                <div>
-                  {blockedRuns.length} exécution(s) bloquée(s) · {unknownActions.length} issue(s)
-                  inconnue(s)
-                </div>
+                <div>{formatRecoverySummary(blockedRuns.length, unknownActions.length)}</div>
                 <details className="ovpt-disclosure space-muted space-mt-1">
                   <summary>Détails techniques</summary>
                   {blockedRuns.length > 0 ? <p className="mono">{blockedRuns.join(", ")}</p> : null}
@@ -223,27 +322,72 @@ export function OverviewActivity({
           ) : null}
           <QueryStateView
             reading={alerts}
-            emptyCheck={(items) => items.length === 0}
-            emptyLabel={showRecovery ? "Aucune autre alerte." : "Aucune alerte active."}
+            emptyCheck={(page) => page.items.length === 0}
+            emptyLabel={
+              showRecovery
+                ? "Aucune autre alerte."
+                : showResolvedAlerts
+                  ? "Aucune alerte enregistrée."
+                  : "Aucune alerte active."
+            }
             loadingLabel="Chargement des alertes…"
             errorLabel="Alertes indisponibles."
             onRetry={refresh}
           >
-            {(items) => (
-              <ul className="space-list">
-                {items.map((alert) => (
-                  <li key={alert.id} className="space-list-row">
-                    <span>{alert.message}</span>
-                    <span
-                      className={`badge ${alert.severity === "danger" || alert.severity === "blocking" ? "badge-danger" : "badge-attention"}`}
-                    >
-                      {formatEnumLabel(alert.severity)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+            {(page) => (
+              <>
+                <ul className="space-list">
+                  {page.items.map((alert) => {
+                    const sev = alertSeverityMeta(alert.severity, alert.blocking);
+                    return (
+                      <li key={alert.id} className="space-list-row">
+                        <span>{alert.message}</span>
+                        <div className="space-actions">
+                          {alert.state !== "active" ? (
+                            <span className="badge badge-unknown">
+                              {alertStateLabel(alert.state)}
+                            </span>
+                          ) : null}
+                          <span className={sev.className}>{sev.label}</span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {page.nextCursor ? (
+                  <p className="space-muted space-mt-1" role="status">
+                    D’autres alertes sont disponibles sur la page suivante.
+                  </p>
+                ) : null}
+              </>
             )}
           </QueryStateView>
+          {hasPreviousAlertsPage || (alertsNextCursor && onNextAlertsPage) ? (
+            <div className="space-actions space-mt-2">
+              {onPreviousAlertsPage ? (
+                <Button
+                  className="control-button"
+                  isDisabled={!hasPreviousAlertsPage}
+                  onPress={onPreviousAlertsPage}
+                >
+                  Alertes précédentes
+                </Button>
+              ) : null}
+              {onNextAlertsPage ? (
+                <Button
+                  className="control-button"
+                  isDisabled={!alertsNextCursor}
+                  onPress={() => {
+                    if (alertsNextCursor) {
+                      onNextAlertsPage(alertsNextCursor);
+                    }
+                  }}
+                >
+                  Alertes suivantes
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
         </section>
       </div>
       {appliedConfigurations.length > 0 ? (
@@ -329,7 +473,7 @@ export function OverviewSystemDetails({
                     <dd className="mono">{status.resyncState}</dd>
                   </div>
                   <div>
-                    <dt>Historique des approbations</dt>
+                    <dt>Génération du service</dt>
                     <dd className="mono">{status.authorityGeneration ?? "non renseigné"}</dd>
                   </div>
                 </dl>

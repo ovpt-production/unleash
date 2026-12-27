@@ -2,43 +2,66 @@
 
 import { useState } from "react";
 import { Button } from "react-aria-components";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { AgentGovernance } from "./hierarchyData";
-import { InlineConfirmDialog, formatEnumLabel, type useSpaceCommand } from "../spaces/shared";
+import { InlineConfirmDialog, type useSpaceCommand } from "../spaces/shared";
 import { isOrchestrationCommandLocked } from "../spaces/useOrchestrationCommand";
 
 const PROPAGATION_LABELS: Readonly<Record<string, string>> = {
-  local_only: "locale uniquement",
+  local_only: "locale uniquement (aucun garde externe actif)",
+  propagated: "propagée au garde externe (portée distante confirmée)",
+  unnegotiated_warning:
+    "locale uniquement — avertissement : propagation non négociée avec le garde distant",
   confirmed: "confirmée",
-  pending_propagation: "propagation en cours",
-  failed: "échec de propagation",
-  unconfirmed: "non confirmée",
+  pending_propagation: "propagation en cours (prise en compte locale uniquement confirmée)",
+  failed: "échec de propagation (prise en compte locale uniquement confirmée)",
+  unconfirmed: "non confirmée (prise en compte locale uniquement confirmée)",
 };
+
+function formatPropagationState(state: string): string {
+  return Object.hasOwn(PROPAGATION_LABELS, state)
+    ? (PROPAGATION_LABELS[state] ??
+        "état de propagation non reconnu (prise en compte locale uniquement confirmée)")
+    : "état de propagation non reconnu (prise en compte locale uniquement confirmée)";
+}
 
 export function AgentGovernanceActions({
   agentId,
+  agentName = null,
   governance,
   globalGovernance,
   command,
   fresh,
+  readOnly = false,
 }: {
   agentId: string;
+  agentName?: string | null;
   governance: AgentGovernance | null;
   globalGovernance: AgentGovernance | null;
   command: ReturnType<typeof useSpaceCommand>;
   fresh: boolean;
+  readOnly?: boolean;
 }) {
+  const runtime = useRuntimeContext();
+  const isReadOnly = readOnly || runtime.remoteSession?.read_only === true;
   const [reason, setReason] = useState("");
   const [confirmRevokeOpen, setConfirmRevokeOpen] = useState(false);
   if (!governance) return null;
   const globalBlock = globalGovernance && globalGovernance.status !== "active";
-  const locked = !fresh || !reason.trim() || isOrchestrationCommandLocked(command.state);
-  const lockReason = !fresh
-    ? "Actualisation de l’état en cours avant toute modification."
-    : !reason.trim()
-      ? "Saisissez un motif obligatoire pour activer la modification d’accès."
-      : isOrchestrationCommandLocked(command.state)
-        ? "Une commande de gouvernance est déjà en cours."
-        : null;
+  const locked =
+    isReadOnly || !fresh || !reason.trim() || isOrchestrationCommandLocked(command.state);
+  const lockReason = isReadOnly
+    ? "Session en lecture seule : les modifications d’accès sont désactivées."
+    : !fresh
+      ? "Actualisation de l’état en cours avant toute modification."
+      : !reason.trim()
+        ? "Saisissez un motif obligatoire pour activer la modification d’accès."
+        : isOrchestrationCommandLocked(command.state)
+          ? "Une commande de gouvernance est déjà en cours."
+          : null;
+  const scopeLabel = governance.scopeKind === "global" ? "dans tous les projets" : "dans ce projet";
+  const shortAgentId = agentId.slice(0, 8);
+  const targetIdentity = agentName ? `${agentName} (${shortAgentId})` : `l’agent ${shortAgentId}`;
   function act(operation: "SuspendSubject" | "ResumeSubject" | "RevokeSubject") {
     if (!governance || locked) return;
     void command.submit(operation, {
@@ -80,6 +103,7 @@ export function AgentGovernanceActions({
             <input
               className="control-input"
               required
+              disabled={isReadOnly}
               value={reason}
               placeholder="Motif obligatoire (audit de gouvernance)"
               onChange={(event) => {
@@ -114,6 +138,7 @@ export function AgentGovernanceActions({
               className="control-button control-button-danger"
               isDisabled={locked}
               onPress={() => {
+                if (locked) return;
                 setConfirmRevokeOpen(true);
               }}
             >
@@ -121,9 +146,9 @@ export function AgentGovernanceActions({
             </Button>
           </div>
           <InlineConfirmDialog
-            open={confirmRevokeOpen}
-            title="Confirmer la révocation définitive ?"
-            description={`La révocation retire l’autorisation d’agir ${governance.scopeKind === "global" ? "dans tous les projets" : "dans ce projet"}. Cette action est irréversible.`}
+            open={confirmRevokeOpen && !isReadOnly}
+            title={`Confirmer la révocation définitive de ${targetIdentity} ?`}
+            description={`La révocation retire définitivement l’autorisation d’agir de ${targetIdentity} ${scopeLabel}. Cette action est irréversible.`}
             confirmLabel="Confirmer la révocation de cet agent"
             testId="agent-revoke-confirm"
             onConfirm={() => {
@@ -138,9 +163,7 @@ export function AgentGovernanceActions({
       ) : null}
       {governance.guardPropagationState ? (
         <p className="space-muted">
-          Propagation AI-Guard ·{" "}
-          {PROPAGATION_LABELS[governance.guardPropagationState] ??
-            formatEnumLabel(governance.guardPropagationState)}
+          Propagation AI-Guard · {formatPropagationState(governance.guardPropagationState)}
         </p>
       ) : null}
     </section>

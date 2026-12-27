@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  memo,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -8,6 +10,8 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
+  type Ref,
 } from "react";
 import { Button } from "react-aria-components";
 import { Download, PanelLeft, Sparkles } from "lucide-react";
@@ -22,12 +26,9 @@ import { parseUnleashRoute, pushUnleashRoute, replaceUnleashRoute } from "../ipc
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { TransportAdapter } from "../ipc/types";
 import { newUuid } from "../ipc/uuid";
-import {
-  buildChatMarkdown,
-  downloadMarkdownFile,
-  sanitizeFilenameSegment,
-} from "../utils/markdownExport";
-import { isRemoteRuntimeSession, QueryStateView } from "./shared";
+import { downloadMarkdownFile, sanitizeFilenameSegment } from "../utils/markdownExport";
+import { redactSecretsForAiPrompt } from "../utils/secretRedaction";
+import { InlineConfirmDialog, isRemoteRuntimeSession, QueryStateView } from "./shared";
 import { ChatHistory } from "./chat/ChatHistory";
 import { ChatMessageView } from "./chat/ChatMessageView";
 import { ChatModelPicker } from "./chat/ChatModelPicker";
@@ -37,11 +38,12 @@ import {
   conversationLabel,
   referenceKey,
   type AssistantRequest,
+  type AssistantTurn,
   type ChatMessage,
   type ChatReference,
   type MessageCommit,
 } from "./chat/chatViews";
-import { useChatSend } from "./chat/useChatSend";
+import { useChatSend, type ChatSender } from "./chat/useChatSend";
 import { CHAT_PAGE_SIZE, isGenerating, latestThread, useChatThread } from "./chat/useChatThread";
 import { ChatTurnStatus } from "./chat/ChatTurnStatus";
 import { isValidUuid } from "./shared";
@@ -121,11 +123,134 @@ function readUrlSkillParam(): string | null {
 
 const MAX_OPEN_PROJECTS = 4;
 
+type TrackedUnknownSend = {
+  readonly commandId: string;
+  readonly check: "expired" | "historical";
+  readonly details: string;
+};
+
+function draftStorageKey(projectId: string | null, threadId: string | null): string {
+  return `${projectId ?? "personal"}::${threadId ?? "new"}`;
+}
+
+function formatTranscriptExportMarkdown({
+  title,
+  modelLabel,
+  messages,
+}: {
+  readonly title: string;
+  readonly modelLabel: string | null;
+  readonly messages: readonly {
+    readonly speaker: string;
+    readonly body: string;
+    readonly createdAt: number;
+  }[];
+}): string {
+  const formatTs = (value: number, exact = false): string => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    const local = date.toLocaleString("fr-FR");
+    return exact ? `${local} [${date.toISOString()}]` : local;
+  };
+  const lines: string[] = [
+    `# ${title.trim() || "Conversation OVPT Unleash"}`,
+    "",
+    `- **Date d’export** : ${formatTs(Date.now())}`,
+  ];
+  if (modelLabel) {
+    lines.push(`- **Modèle actif** : ${modelLabel}`);
+  }
+  lines.push(`- **Messages** : ${String(messages.length)}`, "", "---", "");
+  if (messages.length === 0) {
+    lines.push("_Aucun message enregistré dans cette conversation._", "");
+  } else {
+    for (const msg of messages) {
+      const when = ` · ${formatTs(msg.createdAt, true)}`;
+      const safeBody = redactSecretsForAiPrompt(msg.body).redacted;
+      lines.push(`## ${msg.speaker}${when}`, "", safeBody, "");
+    }
+  }
+  return lines.join("\n");
+}
+
+function ChatSenderBoundary({
+  transport,
+  onCommit,
+  onRefresh,
+  children,
+}: {
+  transport: TransportAdapter;
+  onCommit: (commit: MessageCommit) => void;
+  onRefresh: () => void;
+  children: (sender: ChatSender) => ReactNode;
+}) {
+  const sender = useChatSend(transport, onCommit, onRefresh);
+  return <>{children(sender)}</>;
+}
+
+const ChatTranscript = memo(function ChatTranscript({
+  shownMessages,
+  turnsByResponseId,
+  transport,
+  operatorUid,
+  sentReceipts,
+  tailId,
+  recentMessage,
+  transcriptRef,
+  onOpenJourney,
+}: {
+  shownMessages: readonly ChatMessage[];
+  turnsByResponseId: ReadonlyMap<string, AssistantTurn>;
+  transport: TransportAdapter;
+  operatorUid: number | null;
+  sentReceipts: ReadonlySet<string>;
+  tailId: string | undefined;
+  recentMessage: Ref<HTMLElement>;
+  transcriptRef: Ref<HTMLDivElement>;
+  onOpenJourney?: ChatSpaceProps["onOpenJourney"];
+}) {
+  return (
+    <div
+      className="chat-transcript"
+      role="group"
+      aria-label="Messages de la conversation"
+      ref={transcriptRef}
+      tabIndex={-1}
+    >
+      {shownMessages.map((item) => {
+        const relatedTurn = turnsByResponseId.get(item.id);
+        return (
+          <ChatMessageView
+            key={item.id}
+            item={item}
+            transport={transport}
+            operatorUid={operatorUid}
+            {...(relatedTurn ? { turn: relatedTurn } : {})}
+            {...(onOpenJourney
+              ? {
+                  onTransform: () => {
+                    onOpenJourney("workflows", {
+                      intent: item.body,
+                      sourceMessageId: item.id,
+                    });
+                  },
+                }
+              : {})}
+            mine={item.receiptId !== null && sentReceipts.has(item.receiptId)}
+            {...(item.id === tailId ? { messageRef: recentMessage } : {})}
+          />
+        );
+      })}
+    </div>
+  );
+});
+
 export function ChatSpace({ active = true, composeRequest, ...props }: ChatSpaceProps) {
   const initialMountedProjectRef = useRef<string | null>(props.projectId);
   const [openedProjects, setOpenedProjects] = useState<(string | null)[]>(() =>
     active ? [props.projectId] : [],
   );
+  const [allDrafts, setAllDrafts] = useState<Map<string, Draft>>(() => new Map());
   const [requestScope, setRequestScope] = useState<{ id: number; projectId: string | null } | null>(
     () =>
       active && composeRequest !== undefined
@@ -170,12 +295,105 @@ export function ChatSpace({ active = true, composeRequest, ...props }: ChatSpace
       projectId={projectId}
       active={active && projectId === props.projectId}
       useUrlThread={projectId === initialMountedProjectRef.current}
+      allDrafts={allDrafts}
+      setAllDrafts={setAllDrafts}
       {...(requestScope?.projectId === projectId ? { composeRequest: requestScope.id } : {})}
     />
   ));
 }
 
-function ScopedChat({
+function ScopedChat(
+  props: ChatSpaceProps & {
+    useUrlThread?: boolean;
+    allDrafts: ReadonlyMap<string, Draft>;
+    setAllDrafts: React.Dispatch<React.SetStateAction<Map<string, Draft>>>;
+  },
+) {
+  const [sendSessionKey, setSendSessionKey] = useState(0);
+  const [threadId, setThreadId] = useState<string | null>(() =>
+    props.demoMode
+      ? null
+      : (props.useUrlThread ?? true)
+        ? (readUrlThreadId() ?? savedThread(props.projectId))
+        : savedThread(props.projectId),
+  );
+  const [attempt, setAttempt] = useState(0);
+  const [lastCommit, setLastCommit] = useState<MessageCommit | null>(null);
+  const [sentReceipts, setSentReceipts] = useState<Set<string>>(() => new Set());
+  const [trackedUnknowns, setTrackedUnknowns] = useState<Map<string | null, TrackedUnknownSend>>(
+    () => new Map(),
+  );
+
+  const refresh = useCallback(() => {
+    setAttempt((next) => next + 1);
+  }, []);
+
+  const handleCommit = useCallback(
+    (commit: MessageCommit) => {
+      props.setAllDrafts((previous) => {
+        const updated = new Map(previous);
+        updated.delete(draftStorageKey(props.projectId, threadId));
+        return updated;
+      });
+      setThreadId(commit.conversationId);
+      if ((props.active ?? true) && !props.demoMode && typeof window !== "undefined") {
+        const parsed = parseUnleashRoute();
+        pushUnleashRoute({
+          destination: "chat",
+          itemId: commit.conversationId,
+          query: parsed.query,
+        });
+      }
+      setSentReceipts((previous) => new Set(previous).add(commit.receiptId));
+      setLastCommit(commit);
+      refresh();
+    },
+    [props, refresh, threadId],
+  );
+
+  return (
+    <ChatSenderBoundary
+      key={sendSessionKey}
+      transport={props.transport}
+      onCommit={handleCommit}
+      onRefresh={refresh}
+    >
+      {(sender) => (
+        <ScopedChatInner
+          {...props}
+          sender={sender}
+          threadId={threadId}
+          setThreadId={setThreadId}
+          attempt={attempt}
+          refresh={refresh}
+          lastCommit={lastCommit}
+          sentReceipts={sentReceipts}
+          trackedUnknowns={trackedUnknowns}
+          setTrackedUnknowns={setTrackedUnknowns}
+          onIsolateUnknownSend={(record) => {
+            setTrackedUnknowns((prev) => {
+              const next = new Map(prev);
+              next.set(threadId, record);
+              return next;
+            });
+            setSendSessionKey((k) => k + 1);
+            setThreadId(null);
+            if ((props.active ?? true) && !props.demoMode && typeof window !== "undefined") {
+              const parsed = parseUnleashRoute();
+              pushUnleashRoute({
+                destination: "chat",
+                itemId: null,
+                query: parsed.query,
+              });
+            }
+          }}
+        />
+      )}
+    </ChatSenderBoundary>
+  );
+}
+
+function ScopedChatInner({
   transport,
   projectId,
   operatorUid = null,
@@ -186,19 +404,36 @@ function ScopedChat({
   active = true,
   daemonReady = true,
   demoMode = false,
-  useUrlThread = true,
-}: ChatSpaceProps & { useUrlThread?: boolean }) {
+  allDrafts,
+  setAllDrafts,
+  sender,
+  threadId,
+  setThreadId,
+  attempt,
+  refresh,
+  lastCommit,
+  sentReceipts,
+  trackedUnknowns,
+  setTrackedUnknowns,
+  onIsolateUnknownSend,
+}: ChatSpaceProps & {
+  allDrafts: ReadonlyMap<string, Draft>;
+  setAllDrafts: React.Dispatch<React.SetStateAction<Map<string, Draft>>>;
+  sender: ChatSender;
+  threadId: string | null;
+  setThreadId: React.Dispatch<React.SetStateAction<string | null>>;
+  attempt: number;
+  refresh: () => void;
+  lastCommit: MessageCommit | null;
+  sentReceipts: ReadonlySet<string>;
+  trackedUnknowns: ReadonlyMap<string | null, TrackedUnknownSend>;
+  setTrackedUnknowns: React.Dispatch<React.SetStateAction<Map<string | null, TrackedUnknownSend>>>;
+  onIsolateUnknownSend: (record: TrackedUnknownSend) => void;
+}) {
   const [historyOpen, setHistoryOpen] = useState(
     () => window.matchMedia("(min-width: 1000px)").matches,
   );
   const [referencesOpen, setReferencesOpen] = useState(false);
-  const [threadId, setThreadId] = useState<string | null>(() =>
-    demoMode
-      ? null
-      : useUrlThread
-        ? (readUrlThreadId() ?? savedThread(projectId))
-        : savedThread(projectId),
-  );
   const [activeSkill, setActiveSkill] = useState<{
     readonly id: string;
     readonly name: string;
@@ -207,27 +442,40 @@ function ScopedChat({
   } | null>(null);
   const appliedSkillParamRef = useRef<string | null>(null);
   const [selectedModel, setSelectedModel] = useState<AssistantRequest | null>(null);
-  const [drafts, setDrafts] = useState<Map<string | null, Draft>>(() => new Map());
+  const [modelValidationError, setModelValidationError] = useState<string | null>(null);
+  const [openModelOptionsSignal, setOpenModelOptionsSignal] = useState(0);
+  const [pendingRetryMessage, setPendingRetryMessage] = useState<ChatMessage | null>(null);
+  const [pendingSuggestionBody, setPendingSuggestionBody] = useState<string | null>(null);
+  const [previousDraftSnapshot, setPreviousDraftSnapshot] = useState<Draft | null>(null);
+  const [liveAnnouncement, setLiveAnnouncement] = useState<string>("");
   const [shownCount, setShownCount] = useState(CHAT_PAGE_SIZE);
-  const [attempt, setAttempt] = useState(0);
-  const [lastCommit, setLastCommit] = useState<MessageCommit | null>(null);
-  const [sentReceipts, setSentReceipts] = useState<Set<string>>(() => new Set());
   const [appliedComposeRequest, setAppliedComposeRequest] = useState<number>();
   const titleId = useId();
   const historyId = useId();
   const noticeId = useId();
   const textbox = useRef<HTMLTextAreaElement>(null);
+  const atTriggerCaretRef = useRef<number | null>(null);
   const focusedComposeRequest = useRef<number | undefined>(undefined);
   const modelControls = useRef<HTMLDivElement>(null);
   const recentMessage = useRef<HTMLElement>(null);
   const openedTail = useRef<string | null>(null);
   const followedMessage = useRef<string | null>(null);
+  const lastAnnouncedAssistantRef = useRef<{ threadId: string | null; messageId: string | null }>({
+    threadId: null,
+    messageId: null,
+  });
   const transcript = useRef<HTMLDivElement>(null);
   const revealingHistory = useRef(false);
 
   const enabled = active && daemonReady && !demoMode;
-  const draft = drafts.get(threadId) ?? EMPTY_DRAFT;
-  const reading = useChatThread(transport, projectId, enabled ? threadId : null, attempt);
+  const currentDraftKey = draftStorageKey(projectId, threadId);
+  const draft = allDrafts.get(currentDraftKey) ?? EMPTY_DRAFT;
+  const { reading, hasOlderPages, loadingOlderPages, loadOlderPages } = useChatThread(
+    transport,
+    projectId,
+    enabled ? threadId : null,
+    attempt,
+  );
   const detail = latestThread(reading);
   const visibleReading =
     detail && reading.state !== "ready" ? { state: "ready" as const, data: detail } : reading;
@@ -251,8 +499,39 @@ function ScopedChat({
   const longThread = messageCount > CHAT_PAGE_SIZE;
   const recentArrival =
     tailId !== undefined && (tailId === latestId || tailId === sentTurn?.responseMessageId);
-  const shownMessages = detail?.messages.slice(-shownCount) ?? [];
-  const shownIds = new Set(shownMessages.map(({ id }) => id));
+  const shownMessages = useMemo(
+    () => detail?.messages.slice(-shownCount) ?? [],
+    [detail?.messages, shownCount],
+  );
+  const turnsByResponseId = useMemo(() => {
+    const map = new Map<string, AssistantTurn>();
+    for (const turn of detail?.turns ?? []) {
+      if (turn.responseMessageId) {
+        map.set(turn.responseMessageId, turn);
+      }
+    }
+    return map;
+  }, [detail?.turns]);
+  const shownIds = useMemo(() => new Set(shownMessages.map(({ id }) => id)), [shownMessages]);
+  const trackedUnknownForThread = trackedUnknowns.get(threadId) ?? null;
+
+  useEffect(() => {
+    const lastAssistant = [...(detail?.messages ?? [])]
+      .reverse()
+      .find((msg) => msg.author === "assistant");
+    const lastAssistantId = lastAssistant?.id ?? null;
+    if (lastAnnouncedAssistantRef.current.threadId !== threadId) {
+      lastAnnouncedAssistantRef.current = { threadId, messageId: lastAssistantId };
+      return;
+    }
+    if (
+      lastAssistantId !== null &&
+      lastAnnouncedAssistantRef.current.messageId !== lastAssistantId
+    ) {
+      lastAnnouncedAssistantRef.current = { threadId, messageId: lastAssistantId };
+      setLiveAnnouncement("Nouvelle réponse de l’assistant reçue.");
+    }
+  }, [detail?.messages, threadId]);
 
   useEffect(() => {
     if (!enabled || threadId === null || tailId === undefined) return;
@@ -276,10 +555,6 @@ function ScopedChat({
       element.scrollIntoView({ block: "start" });
     }
   }, [shownCount]);
-
-  function refresh() {
-    setAttempt((next) => next + 1);
-  }
 
   useEffect(() => {
     if (demoMode) return;
@@ -307,7 +582,7 @@ function ScopedChat({
     return () => {
       window.removeEventListener("popstate", handlePopState);
     };
-  }, [active, demoMode]);
+  }, [active, demoMode, setThreadId]);
 
   useEffect(() => {
     if (!active || demoMode || typeof window === "undefined") {
@@ -351,11 +626,12 @@ function ScopedChat({
           },
         };
         const refKey = referenceKey(ref.attachment);
-        setDrafts((previous) => {
+        setAllDrafts((previous) => {
           const updated = new Map(previous);
-          const current = previous.get(threadId) ?? EMPTY_DRAFT;
+          const key = draftStorageKey(projectId, threadId);
+          const current = previous.get(key) ?? EMPTY_DRAFT;
           if (!current.references.some((item) => referenceKey(item.attachment) === refKey)) {
-            updated.set(threadId, {
+            updated.set(key, {
               ...current,
               references: [...current.references, ref],
             });
@@ -395,36 +671,12 @@ function ScopedChat({
       controller.abort();
       window.removeEventListener("popstate", applySkillFromLocation);
     };
-  }, [active, threadId]);
-
-  const sender = useChatSend(
-    transport,
-    (commit) => {
-      setDrafts((previous) => {
-        const updated = new Map(previous);
-        updated.delete(threadId);
-        return updated;
-      });
-      setThreadId(commit.conversationId);
-      if (active && !demoMode && typeof window !== "undefined") {
-        const parsed = parseUnleashRoute();
-        pushUnleashRoute({
-          destination: "chat",
-          itemId: commit.conversationId,
-          query: parsed.query,
-        });
-      }
-      setSentReceipts((previous) => new Set(previous).add(commit.receiptId));
-      setLastCommit(commit);
-      refresh();
-    },
-    refresh,
-  );
+  }, [active, projectId, setAllDrafts, threadId]);
 
   function setDraft(change: (previous: Draft) => Draft) {
-    setDrafts((previous) => {
+    setAllDrafts((previous) => {
       const updated = new Map(previous);
-      updated.set(threadId, change(previous.get(threadId) ?? EMPTY_DRAFT));
+      updated.set(currentDraftKey, change(previous.get(currentDraftKey) ?? EMPTY_DRAFT));
       return updated;
     });
   }
@@ -487,6 +739,7 @@ function ScopedChat({
     reading.state,
     resetSender,
     senderLocked,
+    setThreadId,
     threadId,
   ]);
 
@@ -521,12 +774,19 @@ function ScopedChat({
   }, [active, draft.body, readOnlyThread]);
 
   function startWith(body: string) {
+    if (draft.body.trim().length > 0 && draft.body.trim() !== body.trim()) {
+      setPendingSuggestionBody(body);
+      return;
+    }
+    setPendingSuggestionBody(null);
     setDraft((previous) => ({ ...previous, body }));
     textbox.current?.focus();
   }
 
-  function prepareRetry(original: ChatMessage) {
-    if (sender.locked || readOnlyThread) return;
+  function applyRetryDraft(original: ChatMessage) {
+    setPreviousDraftSnapshot(
+      draft.body.trim().length > 0 || draft.references.length > 0 ? draft : null,
+    );
     setDraft((previous) => ({
       body: original.body,
       references: original.attachments.map((attachment) => {
@@ -546,11 +806,24 @@ function ScopedChat({
     textbox.current?.focus();
   }
 
+  function prepareRetry(original: ChatMessage) {
+    if (sender.locked || readOnlyThread) return;
+    const hasExistingDraft =
+      (draft.body.trim().length > 0 && draft.body.trim() !== original.body.trim()) ||
+      draft.references.length > 0;
+    if (hasExistingDraft) {
+      setPendingRetryMessage(original);
+      return;
+    }
+    applyRetryDraft(original);
+  }
+
   const canSend =
     enabled &&
     !sender.locked &&
     !generating &&
     selectedModel !== null &&
+    modelValidationError === null &&
     draft.body.trim() !== "" &&
     (threadId === null || (reading.state === "ready" && conversation !== null && !readOnlyThread));
 
@@ -568,7 +841,8 @@ function ScopedChat({
 
   function onComposerKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey) return;
-    const beforeCaret = event.currentTarget.value.slice(0, event.currentTarget.selectionStart);
+    const caret = event.currentTarget.selectionStart;
+    const beforeCaret = event.currentTarget.value.slice(0, caret);
     if (
       event.key === "@" &&
       enabled &&
@@ -576,6 +850,7 @@ function ScopedChat({
       (beforeCaret === "" || /\s$/u.test(beforeCaret))
     ) {
       event.preventDefault();
+      atTriggerCaretRef.current = caret;
       setReferencesOpen(true);
     } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
       event.preventDefault();
@@ -584,11 +859,13 @@ function ScopedChat({
   }
 
   let notice =
-    selectedModel === null
-      ? isEnterpriseMode
-        ? "Chargement du modèle entreprise…"
-        : "Choisissez un modèle pour recevoir une réponse."
-      : "Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne";
+    modelValidationError !== null
+      ? modelValidationError
+      : selectedModel === null
+        ? isEnterpriseMode
+          ? "Chargement du modèle entreprise…"
+          : "Choisissez un modèle pour recevoir une réponse."
+        : "Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne";
   if (demoMode)
     notice = isRemoteMode
       ? "Aperçu démo. Connectez le service Unleash pour envoyer un message."
@@ -601,28 +878,39 @@ function ScopedChat({
   else if (readOnlySession)
     notice = "Session en lecture seule — l'envoi de messages est désactivé.";
   else if (readOnlyThread) notice = "Cette conversation est archivée.";
+  else if (sender.locked)
+    notice =
+      "Envoi en cours ou en attente de vérification — vérifiez le reçu avant un nouvel envoi.";
+  else if (generating)
+    notice =
+      "Réponse de l’assistant en cours — vous pourrez envoyer un autre message une fois la réponse terminée.";
   const pinnedProfile = detail?.turns.at(-1);
+  const canExportMarkdown = threadId !== null && reading.state === "ready" && detail !== undefined;
 
   function exportCurrentChatMarkdown() {
-    const title = conversation ? conversationLabel(conversation) : "Nouvelle question";
-    const messages = (detail?.messages ?? []).map((msg) => {
-      const relatedTurn = detail?.turns.find((t) => t.responseMessageId === msg.id);
+    if (threadId === null || reading.state !== "ready" || detail === undefined) return;
+    const title = conversation ? conversationLabel(conversation) : "Conversation";
+    const messages = detail.messages.map((msg) => {
+      const relatedTurn = turnsByResponseId.get(msg.id);
+      const isAssistant = msg.author === "assistant" || msg.author === "agent";
+      const isSystem = msg.author === "system";
+      const isMine =
+        (msg.receiptId !== null && sentReceipts.has(msg.receiptId)) ||
+        (operatorUid !== null && msg.author === `uid:${String(operatorUid)}`);
+      const speaker = isAssistant
+        ? `Assistant${relatedTurn?.model ? ` (${relatedTurn.model})` : ""}`
+        : isSystem
+          ? "Système"
+          : isMine
+            ? "Vous"
+            : "Participant";
       return {
-        role: msg.author === "agent" || msg.author === "assistant" ? "assistant" : msg.author,
+        speaker,
         body: msg.body,
         createdAt: msg.createdAt,
-        model: relatedTurn?.model ?? null,
       };
     });
-    if (messages.length === 0 && draft.body.trim().length > 0) {
-      messages.push({
-        role: "human",
-        body: draft.body.trim(),
-        createdAt: Date.now(),
-        model: null,
-      });
-    }
-    const md = buildChatMarkdown({
+    const md = formatTranscriptExportMarkdown({
       title,
       modelLabel: pinnedProfile?.model ?? null,
       messages,
@@ -665,7 +953,7 @@ function ScopedChat({
           className="chat-text-button"
           {...(active ? { "data-testid": "chat-export-markdown" } : {})}
           aria-label="Exporter la conversation en Markdown"
-          isDisabled={threadId === null}
+          isDisabled={!canExportMarkdown}
           onPress={exportCurrentChatMarkdown}
         >
           <Download size={15} strokeWidth={1.85} aria-hidden="true" />
@@ -743,40 +1031,17 @@ function ScopedChat({
                 >
                   {({ messages, turns }) => (
                     <>
-                      <div
-                        className="chat-transcript"
-                        role="group"
-                        aria-label="Messages de la conversation"
-                        ref={transcript}
-                        tabIndex={-1}
-                      >
-                        {shownMessages.map((item) => {
-                          const relatedTurn = turns.find(
-                            (turn) => turn.responseMessageId === item.id,
-                          );
-                          return (
-                            <ChatMessageView
-                              key={item.id}
-                              item={item}
-                              transport={transport}
-                              operatorUid={operatorUid}
-                              {...(relatedTurn ? { turn: relatedTurn } : {})}
-                              {...(onOpenJourney
-                                ? {
-                                    onTransform: () => {
-                                      onOpenJourney("workflows", {
-                                        intent: item.body,
-                                        sourceMessageId: item.id,
-                                      });
-                                    },
-                                  }
-                                : {})}
-                              mine={item.receiptId !== null && sentReceipts.has(item.receiptId)}
-                              {...(item.id === tailId ? { messageRef: recentMessage } : {})}
-                            />
-                          );
-                        })}
-                      </div>
+                      <ChatTranscript
+                        shownMessages={shownMessages}
+                        turnsByResponseId={turnsByResponseId}
+                        transport={transport}
+                        operatorUid={operatorUid}
+                        sentReceipts={sentReceipts}
+                        tailId={tailId}
+                        recentMessage={recentMessage}
+                        transcriptRef={transcript}
+                        onOpenJourney={onOpenJourney}
+                      />
                       {turns
                         .filter(
                           (turn) =>
@@ -792,6 +1057,19 @@ function ScopedChat({
                             projectId={projectId}
                             transport={transport}
                             onRefresh={refresh}
+                            canStop={!readOnlySession}
+                            canRetry={!readOnlyThread && !sender.locked}
+                            retryDisabledReason={
+                              readOnlySession
+                                ? "Reprise indisponible en session de lecture seule."
+                                : conversation?.missionId
+                                  ? "Ce fil est rattaché à une mission : poursuivez-le depuis Missions."
+                                  : readOnlyThread
+                                    ? "Cette conversation est archivée : la reprise est désactivée."
+                                    : sender.locked
+                                      ? "Un envoi est en cours ou à vérifier."
+                                      : undefined
+                            }
                             onRetry={() => {
                               const original = messages.find(
                                 (message) => message.id === turn.messageId,
@@ -800,16 +1078,22 @@ function ScopedChat({
                             }}
                           />
                         ))}
-                      {messageCount > shownCount ? (
+                      {messageCount > shownCount || hasOlderPages ? (
                         <div className="chat-inline">
                           <Button
                             className="control-button"
+                            isDisabled={loadingOlderPages}
                             onPress={() => {
                               revealingHistory.current = true;
                               setShownCount((count) => count + CHAT_PAGE_SIZE);
+                              if (hasOlderPages && messageCount <= shownCount) {
+                                loadOlderPages();
+                              }
                             }}
                           >
-                            Afficher les messages précédents
+                            {loadingOlderPages
+                              ? "Chargement des messages précédents…"
+                              : "Afficher les messages précédents"}
                           </Button>
                         </div>
                       ) : null}
@@ -831,6 +1115,89 @@ function ScopedChat({
             ) : null}
           </div>
         )}
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {liveAnnouncement}
+        </div>
+        {trackedUnknownForThread ? (
+          <div className="chat-feedback" role="status" data-testid="chat-tracked-unknown-banner">
+            <strong>
+              Envoi précédent non confirmé (
+              {trackedUnknownForThread.check === "expired" ? "reçu expiré" : "lignée historique"}).
+            </strong>
+            <p className="chat-muted">
+              Référence conservée : <code>{trackedUnknownForThread.commandId}</code>. Vérifiez
+              l’historique du fil avant tout nouvel envoi.
+            </p>
+            <Button
+              className="chat-text-button"
+              onPress={() => {
+                setTrackedUnknowns((prev) => {
+                  const next = new Map(prev);
+                  next.delete(threadId);
+                  return next;
+                });
+              }}
+            >
+              Masquer ce rappel
+            </Button>
+          </div>
+        ) : null}
+        {pendingSuggestionBody !== null ? (
+          <div className="chat-feedback" role="status" data-testid="chat-suggestion-confirm">
+            <span>Votre brouillon contient déjà du texte. Que souhaitez-vous faire ?</span>
+            <div className="chat-inline">
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setPreviousDraftSnapshot(draft);
+                  setDraft((previous) => ({ ...previous, body: pendingSuggestionBody }));
+                  setPendingSuggestionBody(null);
+                  textbox.current?.focus();
+                }}
+              >
+                Remplacer le texte
+              </Button>
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setPreviousDraftSnapshot(draft);
+                  setDraft((previous) => ({
+                    ...previous,
+                    body: `${previous.body.trimEnd()}\n${pendingSuggestionBody}`,
+                  }));
+                  setPendingSuggestionBody(null);
+                  textbox.current?.focus();
+                }}
+              >
+                Ajouter à la suite
+              </Button>
+              <Button
+                className="chat-text-button"
+                onPress={() => {
+                  setPendingSuggestionBody(null);
+                  textbox.current?.focus();
+                }}
+              >
+                Annuler
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        {previousDraftSnapshot !== null ? (
+          <div className="chat-inline" role="status">
+            <span className="chat-muted">Brouillon précédent mis de côté.</span>
+            <Button
+              className="chat-text-button"
+              onPress={() => {
+                setDraft(() => previousDraftSnapshot);
+                setPreviousDraftSnapshot(null);
+                textbox.current?.focus();
+              }}
+            >
+              Restaurer le brouillon précédent
+            </Button>
+          </div>
+        ) : null}
         <div className="chat-compose" hidden={readOnlyThread}>
           {activeSkill ? (
             <div
@@ -927,6 +1294,8 @@ function ScopedChat({
                     onReference={attach}
                     writeLocked={sender.locked || generating}
                     onSelection={setSelectedModel}
+                    onValidationError={setModelValidationError}
+                    openOptionsRequest={openModelOptionsSignal}
                     newConversation={threadId === null}
                     {...(modelSwitchRequest !== undefined
                       ? { openRequest: modelSwitchRequest }
@@ -941,6 +1310,7 @@ function ScopedChat({
                   aria-label="Ajouter une référence"
                   isDisabled={!enabled || sender.locked}
                   onPress={() => {
+                    atTriggerCaretRef.current = null;
                     setReferencesOpen(true);
                   }}
                 >
@@ -960,21 +1330,88 @@ function ScopedChat({
         </div>
         <p id={noticeId} className="chat-muted chat-notice">
           {notice}
+          {modelValidationError !== null ? (
+            <>
+              {" "}
+              <Button
+                className="chat-text-button"
+                onPress={() => {
+                  setOpenModelOptionsSignal((n) => n + 1);
+                }}
+              >
+                Corriger la limite
+              </Button>
+            </>
+          ) : null}
         </p>
-        <ChatSendStatus sender={sender} active={enabled} showCommitted={sentTurn === undefined} />
+        <ChatSendStatus
+          sender={sender}
+          active={enabled}
+          showCommitted={sentTurn === undefined}
+          onIsolateUnknown={() => {
+            if (
+              sender.state.kind === "unknown" &&
+              (sender.state.check === "expired" || sender.state.check === "historical")
+            ) {
+              onIsolateUnknownSend({
+                commandId: sender.state.command.command_id,
+                check: sender.state.check,
+                details: sender.state.details,
+              });
+            }
+          }}
+        />
       </div>
+      <InlineConfirmDialog
+        open={pendingRetryMessage !== null}
+        title="Remplacer votre brouillon en cours ?"
+        description="Votre compositeur contient déjà du texte ou des références jointes. Reprendre la question précédente remplacera ce brouillon (vous pourrez le restaurer ensuite)."
+        confirmLabel="Reprendre cette question"
+        testId="chat-retry-replace-confirm"
+        onConfirm={() => {
+          const target = pendingRetryMessage;
+          setPendingRetryMessage(null);
+          if (target) {
+            applyRetryDraft(target);
+            window.setTimeout(() => {
+              textbox.current?.focus();
+            }, 0);
+          }
+        }}
+        onCancel={() => {
+          setPendingRetryMessage(null);
+          textbox.current?.focus();
+        }}
+      />
       {referencesOpen && enabled && !readOnlyThread ? (
         <ChatReferencePicker
           transport={transport}
           projectId={projectId}
           onSelect={(reference) => {
+            atTriggerCaretRef.current = null;
             attach(reference);
             setReferencesOpen(false);
             textbox.current?.focus();
           }}
           onClose={() => {
+            const caret = atTriggerCaretRef.current;
+            atTriggerCaretRef.current = null;
             setReferencesOpen(false);
-            textbox.current?.focus();
+            if (caret !== null) {
+              setDraft((previous) => ({
+                ...previous,
+                body: `${previous.body.slice(0, caret)}@${previous.body.slice(caret)}`,
+              }));
+              window.setTimeout(() => {
+                const el = textbox.current;
+                if (el) {
+                  el.focus();
+                  el.setSelectionRange(caret + 1, caret + 1);
+                }
+              }, 0);
+            } else {
+              textbox.current?.focus();
+            }
           }}
         />
       ) : null}

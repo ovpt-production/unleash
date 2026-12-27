@@ -536,9 +536,13 @@ describe("REQ-UI-007 éditeur visuel de workflow", () => {
     await user.click(screen.getByRole("button", { name: /^Review ·/ }));
     expect(await screen.findByText(/model\.local\.review · version 3/)).toBeVisible();
     expect(transport.commands("ExportBundle")).toHaveLength(0);
-    await user.click(screen.getByRole("button", { name: "Voir la compétence du rôle" }));
+    await user.click(
+      screen.getByRole("button", { name: "Exporter et afficher la compétence du rôle" }),
+    );
     expect(await screen.findByText(/skill\.invoice · version 4/)).toBeVisible();
-    await user.click(await screen.findByRole("button", { name: "Voir les entrées et sorties" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Exporter et afficher les entrées et sorties" }),
+    );
     expect(await screen.findByText("invoice_date")).toBeVisible();
     expect(screen.getByText("sorted_invoices")).toBeVisible();
     expect(transport.commands("ExportBundle")).toHaveLength(2);
@@ -751,7 +755,8 @@ it("ouvre la référence exacte depuis le journal sans perdre l’intention du b
     "Ranger cette réponse",
   );
   expect(transport.commands("DraftWorkflowFromIntent")).toHaveLength(0);
-  expect(screen.getByRole("button", { name: "Masquer le graphe" })).toHaveAttribute(
+  // AUI-1189 : le nom accessible inclut désormais le nom et la version (WCAG 2.5.3)
+  expect(screen.getByRole("button", { name: /^Masquer le graphe/ })).toHaveAttribute(
     "aria-pressed",
     "true",
   );

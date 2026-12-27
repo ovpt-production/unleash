@@ -125,12 +125,18 @@ describe("T-F014 — agents hors coupe et frise du même projet", () => {
     expect(screen.queryByRole("button", { name: /Inspecter Agent [48]/ })).toBeNull();
     await user.click(eventButton);
     for (const index of [1, 4, 8]) {
-      expect(
-        screen.getByRole("button", { name: new RegExp("Inspecter Agent " + String(index)) }),
-      ).toHaveAttribute("aria-pressed", "true");
+      const card = screen.getByRole("button", {
+        name: new RegExp("Inspecter Agent " + String(index)),
+      });
+      expect(card).toHaveAttribute("data-highlighted", "true");
+      expect(card).toHaveAttribute("aria-pressed", "false");
     }
     const link = screen.getByRole("button", { name: "Lien de Agent 4 à Agent 8 · 1 événement" });
     expect(link).toBeVisible();
+    expect(screen.getByRole("button", { name: /Inspecter Agent 7/ })).toHaveAttribute(
+      "data-highlighted",
+      "false",
+    );
     expect(screen.getByRole("button", { name: /Inspecter Agent 7/ })).toHaveAttribute(
       "aria-pressed",
       "false",

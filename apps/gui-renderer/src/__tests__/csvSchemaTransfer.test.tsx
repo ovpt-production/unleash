@@ -76,7 +76,7 @@ async function prepare(schema: unknown, limit: string) {
   fireEvent.change(screen.getByLabelText(/Schéma JSON des colonnes/), {
     target: { value: schema === null ? "" : JSON.stringify(schema) },
   });
-  fireEvent.change(screen.getByLabelText(/Limite de lignes CSV/), { target: { value: limit } });
+  fireEvent.change(screen.getByLabelText("Nombre maximal de lignes"), { target: { value: limit } });
   fireEvent.change(screen.getByLabelText("Contenu CSV à éditer"), {
     target: { value: "id,qty\nA,1\nB,2\n" },
   });

@@ -234,8 +234,8 @@ describe("Mandat 55 — Périmètre Workspace métier (UI Web confinée & OIDC)"
       expect(screen.getByText(/Effet externe/)).toBeTruthy();
     });
 
-    // UX-M58-06 : dans le panneau d'examen de décision, le workspace concerné doit aussi être rappelé lisiblement
-    fireEvent.click(screen.getByRole("button", { name: "Examiner" }));
+    // UX-M58-06 + AUI-0964 (WCAG 2.5.3 nom accessible distinct par approbation) : dans le panneau d'examen de décision, le workspace concerné doit aussi être rappelé lisiblement
+    fireEvent.click(screen.getByRole("button", { name: /^Examiner\b/i }));
     await waitFor(() => {
       const examineWorkspace = screen.getByTestId("approval-examine-workspace");
       expect(examineWorkspace.textContent).toContain("Ressources Humaines");

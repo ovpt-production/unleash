@@ -14,52 +14,76 @@ import {
 export function ProviderFleetChart({
   profiles,
   qualifiedReferences,
+  checkedReferences,
 }: {
   readonly profiles: readonly ProviderProfileRow[];
-  readonly qualifiedReferences?: ReadonlySet<string>;
+  readonly qualifiedReferences?: ReadonlySet<string> | undefined;
+  readonly checkedReferences?: ReadonlySet<string> | undefined;
 }) {
   const animate = !prefersReducedMotion();
   let localReady = 0;
   let localPending = 0;
+  let localUnchecked = 0;
   let selfHostedReady = 0;
   let selfHostedPending = 0;
+  let selfHostedUnchecked = 0;
   let cloudReady = 0;
   let cloudPending = 0;
+  let cloudUnchecked = 0;
 
   for (const profile of profiles) {
     const tier = resolveSovereigntyTier(profile.placementClass, profile.dataLocality) ?? "local";
     const isReady =
+      profile.qualification === "not_required" ||
       profile.qualification === "qualified" ||
       profile.qualification === "ready" ||
       (qualifiedReferences?.has(profile.reference) ?? false);
+    const isUnchecked =
+      !isReady && checkedReferences !== undefined && !checkedReferences.has(profile.reference);
     if (tier === "local") {
       if (isReady) localReady += 1;
+      else if (isUnchecked) localUnchecked += 1;
       else localPending += 1;
     } else if (tier === "self_hosted") {
       if (isReady) selfHostedReady += 1;
+      else if (isUnchecked) selfHostedUnchecked += 1;
       else selfHostedPending += 1;
     } else {
       if (isReady) cloudReady += 1;
+      else if (isUnchecked) cloudUnchecked += 1;
       else cloudPending += 1;
     }
   }
 
   const totalReady = localReady + selfHostedReady + cloudReady;
-  const totalSovereign = localReady + localPending + selfHostedReady + selfHostedPending;
+  const totalPending = localPending + selfHostedPending + cloudPending;
+  const totalUnchecked = localUnchecked + selfHostedUnchecked + cloudUnchecked;
+  const totalSovereign =
+    localReady +
+    localPending +
+    localUnchecked +
+    selfHostedReady +
+    selfHostedPending +
+    selfHostedUnchecked;
   const sovereignPct =
     profiles.length > 0 ? Math.round((totalSovereign / profiles.length) * 100) : 0;
 
   const data = [
-    { tier: "Locaux", ready: localReady, pending: localPending },
-    { tier: "Auto-hébergés", ready: selfHostedReady, pending: selfHostedPending },
-    { tier: "Cloud", ready: cloudReady, pending: cloudPending },
+    { tier: "Locaux", ready: localReady, pending: localPending, unchecked: localUnchecked },
+    {
+      tier: "Auto-hébergés",
+      ready: selfHostedReady,
+      pending: selfHostedPending,
+      unchecked: selfHostedUnchecked,
+    },
+    { tier: "Cloud", ready: cloudReady, pending: cloudPending, unchecked: cloudUnchecked },
   ];
 
   return (
     <figure
       className="ui-chart-card ui-chart-card-compact"
       data-testid="provider-fleet-chart"
-      aria-label={`Flotte de ${String(profiles.length)} profils IA : ${String(totalReady)} prêts, ${String(sovereignPct)} pour cent souverains`}
+      aria-label={`Flotte de ${String(profiles.length)} profils IA : ${String(totalReady)} prêts, ${String(totalPending)} à qualifier${totalUnchecked > 0 ? `, ${String(totalUnchecked)} non vérifiés` : ""}, ${String(sovereignPct)} pour cent souverains`}
     >
       <div className="ui-chart-header">
         <div>
@@ -68,7 +92,11 @@ export function ProviderFleetChart({
             <strong className="ui-chart-metric-value">
               {totalReady} / {profiles.length}
             </strong>
-            <span className="ui-chart-metric-unit">profils qualifiés</span>
+            <span className="ui-chart-metric-unit">
+              {totalUnchecked > 0
+                ? "profils qualifiés (vérification partielle)"
+                : "profils qualifiés"}
+            </span>
           </div>
         </div>
         <span className="ui-chart-pill">{sovereignPct}% local / auto-hébergé</span>
@@ -116,10 +144,21 @@ export function ProviderFleetChart({
               name="À qualifier"
               stackId="fleet"
               fill="var(--chart-series-amber)"
-              radius={[6, 6, 0, 0]}
+              radius={totalUnchecked > 0 ? [0, 0, 0, 0] : [6, 6, 0, 0]}
               maxBarSize={44}
               isAnimationActive={animate}
             />
+            {totalUnchecked > 0 ? (
+              <Bar
+                dataKey="unchecked"
+                name="Non vérifiés"
+                stackId="fleet"
+                fill="var(--color-text-secondary)"
+                radius={[6, 6, 0, 0]}
+                maxBarSize={44}
+                isAnimationActive={animate}
+              />
+            ) : null}
           </BarChart>
         )}
       </ChartFrame>
@@ -131,8 +170,14 @@ export function ProviderFleetChart({
         </span>
         <span className="ui-chart-legend-item">
           <span className="ui-chart-dot ui-chart-dot-amber" aria-hidden="true" />À qualifier :{" "}
-          {profiles.length - totalReady}
+          {totalPending}
         </span>
+        {totalUnchecked > 0 ? (
+          <span className="ui-chart-legend-item">
+            <span className="ui-chart-dot" aria-hidden="true" />
+            Non vérifiés : {totalUnchecked}
+          </span>
+        ) : null}
       </figcaption>
     </figure>
   );

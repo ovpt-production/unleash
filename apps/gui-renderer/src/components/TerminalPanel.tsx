@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable jsx-a11y/no-noninteractive-tabindex, jsx-a11y/no-noninteractive-element-interactions -- Named overflow region supports native reading keys (WCAG 2.1.1), without application-mode semantics. */
+/* eslint-disable jsx-a11y/no-noninteractive-element-interactions -- Named overflow region supports native reading keys (WCAG 2.1.1), without application-mode semantics. */
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Terminal } from "@xterm/xterm";
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "../styles/terminal-emulator.css";
 import { Button } from "react-aria-components";
+import { ProjectContext } from "../ipc/projectContext";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import { buildSendTerminalInputCommand } from "../ipc/terminalInput";
 import type { CommandReceipt, TerminalProjection, TransportAdapter } from "../ipc/types";
 import { extractErrorDetails } from "../spaces/shared";
@@ -39,10 +41,9 @@ export function createCspSafeXtermDocument(baseDocument: Document): Document {
   });
 }
 
-function readTerminalTheme(host: HTMLElement) {
+function readTerminalTheme(host: HTMLElement): ITheme {
   const doc = host.ownerDocument;
   const rootStyle = window.getComputedStyle(doc.documentElement);
-  const hostStyle = window.getComputedStyle(host);
   const readVar = (names: readonly string[], fallback: string): string => {
     for (const name of names) {
       const value = rootStyle.getPropertyValue(name).trim();
@@ -51,17 +52,51 @@ function readTerminalTheme(host: HTMLElement) {
     return fallback;
   };
   const isDark = doc.documentElement.dataset.theme === "dark";
+  if (isDark) {
+    const background = readVar(["--ovpt-terminal-bg", "--xterm-bg", "--ovpt-canvas"], "#0b0f14");
+    const foreground = readVar(
+      ["--ovpt-terminal-fg", "--xterm-fg", "--ovpt-text-primary"],
+      "#f3f6fa",
+    );
+    const selectionBackground = readVar(
+      ["--ovpt-terminal-selection", "--xterm-selection"],
+      "rgba(96, 165, 250, 0.34)",
+    );
+    return {
+      background,
+      foreground,
+      cursor: foreground,
+      cursorAccent: background,
+      selectionBackground,
+      black: readVar(["--xterm-ansi-0"], "#b8c4d4"),
+      red: readVar(["--xterm-ansi-1"], "#fca5a5"),
+      green: readVar(["--xterm-ansi-2"], "#6ee7b7"),
+      yellow: readVar(["--xterm-ansi-3"], "#fcd34d"),
+      blue: readVar(["--xterm-ansi-4"], "#93c5fd"),
+      magenta: readVar(["--xterm-ansi-5"], "#d8b4fe"),
+      cyan: readVar(["--xterm-ansi-6"], "#67e8f9"),
+      white: readVar(["--xterm-ansi-7"], "#e2e8f0"),
+      brightBlack: readVar(["--xterm-ansi-8"], "#94a3b8"),
+      brightRed: readVar(["--xterm-ansi-9"], "#fecaca"),
+      brightGreen: readVar(["--xterm-ansi-10"], "#a7f3d0"),
+      brightYellow: readVar(["--xterm-ansi-11"], "#fde68a"),
+      brightBlue: readVar(["--xterm-ansi-12"], "#bfdbfe"),
+      brightMagenta: readVar(["--xterm-ansi-13"], "#e9d5ff"),
+      brightCyan: readVar(["--xterm-ansi-14"], "#a5f3fc"),
+      brightWhite: readVar(["--xterm-ansi-15"], "#ffffff"),
+    };
+  }
   const background = readVar(
-    ["--ovpt-terminal-bg", "--ovpt-surface-elevated", "--ovpt-surface", "--color-surface"],
-    hostStyle.backgroundColor || (isDark ? "rgb(17, 22, 29)" : "rgb(248, 250, 252)"),
+    ["--ovpt-terminal-bg-light", "--ovpt-surface-elevated", "--ovpt-canvas"],
+    "#f1f5f9",
   );
   const foreground = readVar(
-    ["--ovpt-terminal-fg", "--ovpt-text-primary", "--color-text"],
-    hostStyle.color || (isDark ? "rgb(243, 246, 250)" : "rgb(15, 23, 42)"),
+    ["--ovpt-terminal-fg-light", "--xterm-on-light-fg", "--ovpt-text-primary"],
+    "#0f172a",
   );
   const selectionBackground = readVar(
-    ["--ovpt-terminal-selection", "--ovpt-accent-soft", "--ovpt-accent"],
-    isDark ? "rgba(96, 165, 250, 0.28)" : "rgba(37, 99, 235, 0.2)",
+    ["--ovpt-terminal-selection-light"],
+    "rgba(37, 99, 235, 0.2)",
   );
   return {
     background,
@@ -69,7 +104,41 @@ function readTerminalTheme(host: HTMLElement) {
     cursor: foreground,
     cursorAccent: background,
     selectionBackground,
+    black: readVar(["--xterm-on-light-fg"], "#0f172a"),
+    red: readVar(["--xterm-on-light-1"], "#991b1b"),
+    green: readVar(["--xterm-on-light-2"], "#166534"),
+    yellow: readVar(["--xterm-on-light-3"], "#854d0e"),
+    blue: readVar(["--xterm-on-light-4"], "#1e40af"),
+    magenta: readVar(["--xterm-on-light-5"], "#6b21a8"),
+    cyan: readVar(["--xterm-on-light-6"], "#155e75"),
+    white: readVar(["--xterm-on-light-0"], "#334155"),
+    brightBlack: "#334155",
+    brightRed: "#b91c1c",
+    brightGreen: "#15803d",
+    brightYellow: "#92400e",
+    brightBlue: "#1d4ed8",
+    brightMagenta: "#7e22ce",
+    brightCyan: "#0e7490",
+    brightWhite: "#0f172a",
   };
+}
+
+function applyHostTerminalTokens(host: HTMLElement, theme: ITheme): void {
+  if (theme.background) {
+    host.style.setProperty("--xterm-bg", theme.background);
+  }
+  if (theme.foreground) {
+    host.style.setProperty("--xterm-fg", theme.foreground);
+  }
+  if (theme.selectionBackground) {
+    host.style.setProperty("--xterm-selection", theme.selectionBackground);
+  }
+}
+
+function canBufferScroll(view: TerminalView, direction: number): boolean {
+  const { viewportY, baseY } = view.instance.buffer.active;
+  if (baseY <= 0 || direction === 0) return false;
+  return direction < 0 ? viewportY > 0 : viewportY < baseY;
 }
 
 function terminalFontMetrics(host: HTMLElement) {
@@ -231,9 +300,13 @@ export function TerminalPanel({
   onInputSent,
   historyKey = "live",
 }: TerminalPanelProps) {
+  const runtime = useRuntimeContext();
+  const projectCtx = useContext(ProjectContext);
+  const readOnlySession = runtime.remoteSession?.read_only === true;
   const xtermHostRef = useRef<HTMLDivElement | null>(null);
   const terminalViewRef = useRef<TerminalView | null>(null);
   const [rendererEpoch, setRendererEpoch] = useState(0);
+  const [emulatorUnavailable, setEmulatorUnavailable] = useState(false);
   const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
   const userScrollRef = useRef(false);
   const captureUserScroll = (atBottom?: boolean) => {
@@ -314,11 +387,14 @@ export function TerminalPanel({
       const metrics = terminalFontMetrics(host);
       return row?.getBoundingClientRect().height || metrics.fontSize * metrics.lineHeight;
     };
-    const scrollFromGesture = (lines: number) => {
-      if (!view || view.disposed) return;
+    const scrollFromGesture = (lines: number): boolean => {
+      if (!view || view.disposed || !canBufferScroll(view, lines)) {
+        gestureRemainder = 0;
+        return false;
+      }
       gestureRemainder += lines;
       const wholeLines = Math.trunc(gestureRemainder);
-      if (!wholeLines) return;
+      if (!wholeLines) return true;
       gestureRemainder -= wholeLines;
       userScrollRef.current = true;
       try {
@@ -327,6 +403,7 @@ export function TerminalPanel({
       } finally {
         userScrollRef.current = false;
       }
+      return true;
     };
     const touchStart = (event: TouchEvent) => {
       touchY = event.touches.length === 1 ? (event.touches[0]?.clientY ?? null) : null;
@@ -334,10 +411,12 @@ export function TerminalPanel({
     const touchMove = (event: TouchEvent) => {
       const current = event.touches.length === 1 ? event.touches[0]?.clientY : undefined;
       if (touchY === null || current === undefined) return;
-      scrollFromGesture((touchY - current) / rowHeight());
+      const deltaLines = (touchY - current) / rowHeight();
       touchY = current;
-      event.preventDefault();
-      event.stopPropagation();
+      if (scrollFromGesture(deltaLines)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
     };
     const touchEnd = () => {
       touchY = null;
@@ -395,9 +474,12 @@ export function TerminalPanel({
       host.dataset.terminalCols = String(instance.cols);
       flushWhenMeasured();
     };
+    setEmulatorUnavailable(false);
     try {
       measureContext = host.ownerDocument.createElement("canvas").getContext("2d");
       const { style, fontSize, lineHeight } = terminalFontMetrics(host);
+      const initialTheme = readTerminalTheme(host);
+      applyHostTerminalTokens(host, initialTheme);
       instance = new Terminal({
         convertEol: true,
         disableStdin: true,
@@ -407,7 +489,7 @@ export function TerminalPanel({
         fontFamily: style.fontFamily || 'ui-monospace, "SF Mono", Menlo, monospace',
         fontSize,
         lineHeight,
-        theme: readTerminalTheme(host),
+        theme: initialTheme,
         // Neutralise explicitement les liens OSC 8 (ADR-03).
         linkHandler: {
           activate: () => {},
@@ -464,7 +546,9 @@ export function TerminalPanel({
             : event.deltaMode === 2
               ? event.deltaY * (instance?.rows ?? 10)
               : event.deltaY / rowHeight();
-        scrollFromGesture(lines);
+        if (!scrollFromGesture(lines)) {
+          return false;
+        }
         event.preventDefault();
         return false;
       });
@@ -497,7 +581,9 @@ export function TerminalPanel({
       }
       const syncAppearance = () => {
         if (instance && !disposed) {
-          instance.options.theme = readTerminalTheme(host);
+          const nextTheme = readTerminalTheme(host);
+          applyHostTerminalTokens(host, nextTheme);
+          instance.options.theme = nextTheme;
         }
         fit();
       };
@@ -512,8 +598,9 @@ export function TerminalPanel({
       fonts?.addEventListener("loadingdone", fit);
       void fonts?.ready.then(fit);
     } catch {
-      // Environnement headless sans Canvas 2D (ex: jsdom) : le miroir texte accessible prend le relais.
+      // Échec d'initialisation de l'émulateur : révéler le miroir texte accessible.
       terminalViewRef.current = null;
+      setEmulatorUnavailable(true);
     }
 
     return () => {
@@ -566,12 +653,15 @@ export function TerminalPanel({
   }
 
   const effectiveSeq = Math.max(inputSeq, terminal.nextInputSeq ?? 1);
+  const effectiveProjectId = terminal.projectId ?? projectCtx?.projectId ?? null;
+  const hasVerifiedTarget = Boolean(effectiveProjectId && terminal.terminalId);
   const canSend = Boolean(
-    terminal.projectId && terminal.terminalId && terminal.leaseId && commandInput.trim().length > 0,
+    !readOnlySession && hasVerifiedTarget && terminal.leaseId && commandInput.trim().length > 0,
   );
-  const sendDisabledReason =
-    !terminal.projectId || !terminal.terminalId
-      ? "Sélectionnez un terminal actif dans un projet pour envoyer une commande."
+  const sendDisabledReason = readOnlySession
+    ? "Envoi désactivé en session lecture seule."
+    : !hasVerifiedTarget
+      ? "Vue consultative : le projet associé à ce terminal n’est pas attesté par cette projection. Ouvrez l’espace Activité et terminaux pour interagir."
       : !terminal.leaseId
         ? "Session interactive non acquise : obtenez un bail de contrôle avant d’envoyer une commande."
         : commandInput.trim().length === 0
@@ -579,8 +669,11 @@ export function TerminalPanel({
           : null;
 
   const handleSendCommand = async (): Promise<void> => {
+    if (readOnlySession) {
+      return;
+    }
     const command = buildSendTerminalInputCommand({
-      projectId: terminal.projectId ?? null,
+      projectId: effectiveProjectId,
       terminalId: terminal.terminalId ?? null,
       processRunUuid: terminal.processRunUuid,
       leaseId: terminal.leaseId,
@@ -642,13 +735,26 @@ export function TerminalPanel({
         ) : null}
       </div>
 
+      {emulatorUnavailable ? (
+        <p
+          role="status"
+          className="space-muted space-mb-2"
+          data-testid="terminal-emulator-fallback-notice"
+        >
+          L’émulateur terminal interactif est indisponible dans cet environnement. La sortie
+          textuelle bornée ci-dessous prend le relais.
+        </p>
+      ) : null}
+
       <div
         ref={xtermHostRef}
         className="xterm-host terminal-emulator"
         data-testid="xterm-container"
         role="region"
         aria-label="Vue émulateur terminal"
-        tabIndex={0}
+        hidden={emulatorUnavailable}
+        aria-hidden={emulatorUnavailable || undefined}
+        tabIndex={emulatorUnavailable ? -1 : 0}
         onKeyDown={(event) => {
           if (
             event.altKey ||
@@ -665,6 +771,8 @@ export function TerminalPanel({
             return;
           const instance = view.instance;
           const previousY = instance.buffer.active.viewportY;
+          const direction = ["ArrowUp", "PageUp", "Home"].includes(event.key) ? -1 : 1;
+          const couldScroll = canBufferScroll(view, direction);
           userScrollRef.current = true;
           try {
             switch (event.key) {
@@ -703,7 +811,9 @@ export function TerminalPanel({
           } finally {
             userScrollRef.current = false;
           }
-          event.preventDefault();
+          if (couldScroll || instance.buffer.active.viewportY !== previousY) {
+            event.preventDefault();
+          }
         }}
         onPointerDownCapture={() => {
           userScrollRef.current = true;
@@ -718,14 +828,17 @@ export function TerminalPanel({
         }}
       />
 
-      <details className="ovpt-disclosure local-disclosure terminal-text-view">
+      <details
+        className="ovpt-disclosure local-disclosure terminal-text-view"
+        {...(emulatorUnavailable ? { open: true } : {})}
+      >
         <summary>Sortie en texte</summary>
         <pre className="mono space-code-preview" aria-label="Journal textuel borné du terminal">
           {formatPlainTerminalLog(lines)}
         </pre>
       </details>
 
-      {showInput ? (
+      {showInput && hasVerifiedTarget ? (
         <form
           className="space-inline-form space-mt-2"
           onSubmit={(event) => {
@@ -740,6 +853,7 @@ export function TerminalPanel({
               className="control-input mono"
               data-testid="terminals-pty-input"
               value={commandInput}
+              disabled={readOnlySession}
               placeholder="Saisir une commande"
               onChange={(e) => {
                 setCommandInput(e.currentTarget.value);
@@ -755,7 +869,23 @@ export function TerminalPanel({
           </Button>
         </form>
       ) : null}
-      {showInput && sendDisabledReason ? (
+      {showInput && !hasVerifiedTarget ? (
+        <div
+          className="space-actions space-mt-2"
+          role="status"
+          data-testid="terminal-consultative-notice"
+        >
+          <p className="space-muted">{sendDisabledReason}</p>
+          <Button
+            className="control-button"
+            onPress={() => {
+              runtime.openTerminalActivity();
+            }}
+          >
+            Ouvrir dans Activité et terminaux
+          </Button>
+        </div>
+      ) : showInput && sendDisabledReason ? (
         <p className="space-muted space-mt-1">{sendDisabledReason}</p>
       ) : null}
 

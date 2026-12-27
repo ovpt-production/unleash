@@ -5,7 +5,13 @@ import { Button } from "react-aria-components";
 import { AgentTreePanel } from "../components/AgentTreePanel";
 import { HierarchyPanel } from "../components/HierarchyPanel";
 import { SmartField } from "../components/SmartField";
-import { decodeInvocations, decodeMissionRows, missionTitle } from "../components/hierarchyData";
+import {
+  decodeInvocations,
+  decodeMissionRows,
+  missionTitle,
+  type InvocationRow,
+  type MissionRow,
+} from "../components/hierarchyData";
 import { buildAgentTree, M0_MISSION_SUMMARY } from "../data/m0Fixtures";
 import { decodeAgentTreeNodes } from "../ipc/connectedProjections";
 import { useRuntimeContext } from "../ipc/runtimeContext";
@@ -20,6 +26,7 @@ import {
   QueryStateView,
   asRecord,
   formatEnumLabel,
+  readOptionalString,
   readString,
   readUrlSearchParam,
   useProjectDirectory,
@@ -27,6 +34,35 @@ import {
 } from "./shared";
 import { isOrchestrationCommandLocked, useOrchestrationCommand } from "./useOrchestrationCommand";
 import "./orchestrationSpaces.css";
+
+const TERMINAL_MISSION_STATES = new Set(["succeeded", "failed", "cancelled"]);
+
+function decodeMissionPage(value: unknown): { items: MissionRow[]; nextCursor: string | null } {
+  return {
+    items: decodeMissionRows(value),
+    nextCursor: Array.isArray(value) ? null : readOptionalString(asRecord(value), "next_cursor"),
+  };
+}
+
+function decodeAgentDirectoryPage(value: unknown): {
+  items: AgentNode[];
+  nextCursor: string | null;
+} {
+  return {
+    items: decodeAgentTreeNodes(value),
+    nextCursor: Array.isArray(value) ? null : readOptionalString(asRecord(value), "next_cursor"),
+  };
+}
+
+function decodeInvocationsPage(value: unknown): {
+  items: InvocationRow[];
+  nextCursor: string | null;
+} {
+  return {
+    items: decodeInvocations(value),
+    nextCursor: Array.isArray(value) ? null : readOptionalString(asRecord(value), "next_cursor"),
+  };
+}
 
 function decodeContextManifest(value: unknown) {
   const record = asRecord(value);
@@ -75,28 +111,35 @@ export function AgentsSpace({
     level: AgentNode["level"];
     overriddenSeq: number | null;
   }>(() => ({
-    opened: Boolean(creationRequest),
+    opened: !readOnlySession && Boolean(creationRequest),
     mode: creationRequest ? "delegation" : "task",
     level: creationRequest?.level ?? "N",
     overriddenSeq: requestSeq,
   }));
   const usesIncomingRequest =
+    !readOnlySession &&
     creationRequest !== undefined &&
     creationRequest !== null &&
     localCreation.overriddenSeq !== creationRequest.sequence;
-  const creationOpened = usesIncomingRequest ? true : localCreation.opened;
+  const creationOpened = readOnlySession
+    ? false
+    : usesIncomingRequest
+      ? true
+      : localCreation.opened;
   const creationMode = usesIncomingRequest ? "delegation" : localCreation.mode;
   const creationLevel = usesIncomingRequest ? creationRequest.level : localCreation.level;
   useEffect(() => {
     if (creationOpened)
       creationPanel.current?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
   }, [creationOpened, creationLevel, requestSeq]);
-  const [showDirectory, setShowDirectory] = useState(
-    () => readUrlSearchParam("agentTab") === "directory",
-  );
-  const [inspectionOpen, setInspectionOpen] = useState(
-    () => readUrlSearchParam("agentTab") === "commands",
-  );
+  const [showDirectory, setShowDirectory] = useState(() => {
+    const tab = readUrlSearchParam("agentTab");
+    return tab === "directory" || tab === "both";
+  });
+  const [inspectionOpen, setInspectionOpen] = useState(() => {
+    const tab = readUrlSearchParam("agentTab");
+    return tab === "commands" || tab === "both";
+  });
   const [selectedMissionId, setSelectedMissionId] = useState(
     () => readUrlSearchParam("mission") ?? "",
   );
@@ -104,13 +147,20 @@ export function AgentsSpace({
     () => readUrlSearchParam("invocation") ?? "",
   );
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(() =>
-    readUrlSearchParam("agent"),
+    readUrlSearchParam("directoryAgent"),
   );
   useUrlSearchParamSync({
     mission: selectedMissionId || null,
     invocation: selectedInvocationId || null,
-    agent: localSelectedId,
-    agentTab: inspectionOpen ? "commands" : showDirectory ? "directory" : null,
+    directoryAgent: localSelectedId,
+    agentTab:
+      inspectionOpen && showDirectory
+        ? "both"
+        : inspectionOpen
+          ? "commands"
+          : showDirectory
+            ? "directory"
+            : null,
   });
   const demoAgents = useMemo(
     () => (demoMode ? (providedAgents ?? buildAgentTree(30)) : undefined),
@@ -118,6 +168,30 @@ export function AgentsSpace({
   );
   const projectsDir = useProjectDirectory(transport, null, attempt, daemonReady);
   const projectId = projectsDir.selectedProjectId;
+  const pageScopeKey = `${projectId ?? "none"}:${String(attempt)}`;
+
+  const [extraMissions, setExtraMissions] = useState<{
+    key: string;
+    items: MissionRow[];
+    nextCursor: string | null | undefined;
+    loading: boolean;
+    error: string | null;
+  }>({ key: "", items: [], nextCursor: undefined, loading: false, error: null });
+  const [extraDirectoryAgents, setExtraDirectoryAgents] = useState<{
+    key: string;
+    items: AgentNode[];
+    nextCursor: string | null | undefined;
+    loading: boolean;
+    error: string | null;
+  }>({ key: "", items: [], nextCursor: undefined, loading: false, error: null });
+  const [extraInvocations, setExtraInvocations] = useState<{
+    key: string;
+    items: InvocationRow[];
+    nextCursor: string | null | undefined;
+    loading: boolean;
+    error: string | null;
+  }>({ key: "", items: [], nextCursor: undefined, loading: false, error: null });
+
   const scopedRequest = useMemo<GuiQueryInput | null>(
     () => (daemonReady && projectId ? { project_id: projectId, payload: {} } : null),
     [daemonReady, projectId],
@@ -134,50 +208,218 @@ export function AgentsSpace({
     transport,
     "ListMissions",
     scopedRequest,
-    decodeMissionRows,
+    decodeMissionPage,
     attempt,
   );
   const agentsRead = useIpcRead(
     transport,
     "ListAgents",
     directoryRequest,
-    decodeAgentTreeNodes,
+    decodeAgentDirectoryPage,
     attempt,
   );
   const invocationsRead = useIpcRead(
     transport,
     "ListInvocations",
     inspectionOpen ? scopedRequest : null,
-    decodeInvocations,
+    decodeInvocationsPage,
     attempt,
   );
-  const missions = useMemo(
-    () =>
-      missionsRead.state === "ready"
-        ? missionsRead.data.map((mission, index) => ({
-            ...mission,
-            title: missionTitle(mission, index, projectsDir.selectedProject?.name),
-          }))
-        : [],
-    [missionsRead, projectsDir.selectedProject?.name],
-  );
+
+  const activeExtraMissions = extraMissions.key === pageScopeKey ? extraMissions : null;
+  const activeExtraAgents = extraDirectoryAgents.key === pageScopeKey ? extraDirectoryAgents : null;
+  const activeExtraInvocations = extraInvocations.key === pageScopeKey ? extraInvocations : null;
+
+  const missionsNextCursor =
+    activeExtraMissions && activeExtraMissions.nextCursor !== undefined
+      ? activeExtraMissions.nextCursor
+      : missionsRead.state === "ready"
+        ? missionsRead.data.nextCursor
+        : null;
+  const directoryNextCursor =
+    activeExtraAgents && activeExtraAgents.nextCursor !== undefined
+      ? activeExtraAgents.nextCursor
+      : agentsRead.state === "ready"
+        ? agentsRead.data.nextCursor
+        : null;
+  const invocationsNextCursor =
+    activeExtraInvocations && activeExtraInvocations.nextCursor !== undefined
+      ? activeExtraInvocations.nextCursor
+      : invocationsRead.state === "ready"
+        ? invocationsRead.data.nextCursor
+        : null;
+
+  const loadMoreMissions = useCallback(() => {
+    if (!projectId || !missionsNextCursor || activeExtraMissions?.loading) return;
+    const cursorToFetch = missionsNextCursor;
+    setExtraMissions((prev) => ({
+      key: pageScopeKey,
+      items: prev.key === pageScopeKey ? prev.items : [],
+      nextCursor: prev.key === pageScopeKey ? prev.nextCursor : cursorToFetch,
+      loading: true,
+      error: null,
+    }));
+    void transport
+      .executeQuery("ListMissions", {
+        project_id: projectId,
+        payload: { opaque_cursor: cursorToFetch },
+      })
+      .then(
+        ({ result }) => {
+          const decoded = decodeMissionPage(result);
+          setExtraMissions((prev) => ({
+            key: pageScopeKey,
+            items: [...(prev.key === pageScopeKey ? prev.items : []), ...decoded.items],
+            nextCursor: decoded.nextCursor,
+            loading: false,
+            error: null,
+          }));
+        },
+        () => {
+          setExtraMissions((prev) => ({
+            key: pageScopeKey,
+            items: prev.key === pageScopeKey ? prev.items : [],
+            nextCursor: cursorToFetch,
+            loading: false,
+            error: "Impossible de charger les missions suivantes.",
+          }));
+        },
+      );
+  }, [activeExtraMissions?.loading, missionsNextCursor, pageScopeKey, projectId, transport]);
+
+  const loadMoreDirectoryAgents = useCallback(() => {
+    if (!directoryNextCursor || activeExtraAgents?.loading) return;
+    const cursorToFetch = directoryNextCursor;
+    setExtraDirectoryAgents((prev) => ({
+      key: pageScopeKey,
+      items: prev.key === pageScopeKey ? prev.items : [],
+      nextCursor: prev.key === pageScopeKey ? prev.nextCursor : cursorToFetch,
+      loading: true,
+      error: null,
+    }));
+    void transport
+      .executeQuery("ListAgents", {
+        project_id: projectId,
+        payload: { opaque_cursor: cursorToFetch },
+      })
+      .then(
+        ({ result }) => {
+          const decoded = decodeAgentDirectoryPage(result);
+          setExtraDirectoryAgents((prev) => ({
+            key: pageScopeKey,
+            items: [...(prev.key === pageScopeKey ? prev.items : []), ...decoded.items],
+            nextCursor: decoded.nextCursor,
+            loading: false,
+            error: null,
+          }));
+        },
+        () => {
+          setExtraDirectoryAgents((prev) => ({
+            key: pageScopeKey,
+            items: prev.key === pageScopeKey ? prev.items : [],
+            nextCursor: cursorToFetch,
+            loading: false,
+            error: "Impossible de charger les agents suivants.",
+          }));
+        },
+      );
+  }, [activeExtraAgents?.loading, directoryNextCursor, pageScopeKey, projectId, transport]);
+
+  const loadMoreInvocations = useCallback(() => {
+    if (!projectId || !invocationsNextCursor || activeExtraInvocations?.loading) return;
+    const cursorToFetch = invocationsNextCursor;
+    setExtraInvocations((prev) => ({
+      key: pageScopeKey,
+      items: prev.key === pageScopeKey ? prev.items : [],
+      nextCursor: prev.key === pageScopeKey ? prev.nextCursor : cursorToFetch,
+      loading: true,
+      error: null,
+    }));
+    void transport
+      .executeQuery("ListInvocations", {
+        project_id: projectId,
+        payload: { opaque_cursor: cursorToFetch },
+      })
+      .then(
+        ({ result }) => {
+          const decoded = decodeInvocationsPage(result);
+          setExtraInvocations((prev) => ({
+            key: pageScopeKey,
+            items: [...(prev.key === pageScopeKey ? prev.items : []), ...decoded.items],
+            nextCursor: decoded.nextCursor,
+            loading: false,
+            error: null,
+          }));
+        },
+        () => {
+          setExtraInvocations((prev) => ({
+            key: pageScopeKey,
+            items: prev.key === pageScopeKey ? prev.items : [],
+            nextCursor: cursorToFetch,
+            loading: false,
+            error: "Impossible de charger les exécutions suivantes.",
+          }));
+        },
+      );
+  }, [activeExtraInvocations?.loading, invocationsNextCursor, pageScopeKey, projectId, transport]);
+
+  const missions = useMemo(() => {
+    if (missionsRead.state !== "ready") return [];
+    const seen = new Set<string>();
+    const combined: MissionRow[] = [];
+    for (const row of [...missionsRead.data.items, ...(activeExtraMissions?.items ?? [])]) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      combined.push(row);
+    }
+    return combined.map((item, index) => ({
+      ...item,
+      title: missionTitle(item, index, projectsDir.selectedProject?.name),
+    }));
+  }, [activeExtraMissions?.items, missionsRead, projectsDir.selectedProject?.name]);
+
   const mission = useMemo(
     () =>
       missions.find((item) => item.id === selectedMissionId) ??
       missions.find((item) => item.state === "active") ??
-      missions.find(
-        (item) =>
-          item.state !== "succeeded" && item.state !== "failed" && item.state !== "cancelled",
-      ) ??
+      missions.find((item) => item.state === "paused") ??
+      missions.find((item) => !TERMINAL_MISSION_STATES.has(item.state)) ??
       missions[0] ??
       null,
     [missions, selectedMissionId],
   );
-  const invocations = invocationsRead.state === "ready" ? invocationsRead.data : [];
-  const invocation =
-    invocations.find((item) => item.id === selectedInvocationId) ??
-    (invocations.length === 1 ? invocations[0] : null);
+
+  const invocations = useMemo(() => {
+    if (invocationsRead.state !== "ready") return [];
+    const seen = new Set<string>();
+    const combined: InvocationRow[] = [];
+    for (const row of [...invocationsRead.data.items, ...(activeExtraInvocations?.items ?? [])]) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      combined.push(row);
+    }
+    return combined;
+  }, [activeExtraInvocations?.items, invocationsRead]);
+
+  // AUI-3079: only apply single-entry default when no explicit target was requested
+  const matchedInvocation = selectedInvocationId
+    ? (invocations.find((item) => item.id === selectedInvocationId) ?? null)
+    : null;
+  const missingInvocationTarget = Boolean(
+    selectedInvocationId && invocationsRead.state === "ready" && !matchedInvocation,
+  );
+  const invocation = selectedInvocationId
+    ? matchedInvocation
+    : invocations.length === 1
+      ? (invocations[0] ?? null)
+      : null;
   const invocationId = invocation?.id ?? null;
+
+  const canPauseMission = mission?.state === "active";
+  const canResumeMission =
+    mission?.state === "paused" || mission?.state === "blocked" || mission?.state === "ready";
+  const isTerminalMission = mission ? TERMINAL_MISSION_STATES.has(mission.state) : false;
+
   const contextRequest = useMemo<GuiQueryInput | null>(
     () =>
       inspectionOpen && daemonReady && projectId && invocationId
@@ -193,8 +435,19 @@ export function AgentsSpace({
     attempt,
   );
 
-  const agents =
-    providedAgents ?? demoAgents ?? (agentsRead.state === "ready" ? agentsRead.data : []);
+  const directoryAgents = useMemo(() => {
+    if (agentsRead.state !== "ready") return [];
+    const seen = new Set<string>();
+    const combined: AgentNode[] = [];
+    for (const row of [...agentsRead.data.items, ...(activeExtraAgents?.items ?? [])]) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      combined.push(row);
+    }
+    return combined;
+  }, [activeExtraAgents?.items, agentsRead]);
+
+  const agents = providedAgents ?? demoAgents ?? directoryAgents;
   const effectivePool = pool !== undefined ? pool : demoMode ? M0_MISSION_SUMMARY.pool : null;
   const effectiveSelectedId = localSelectedId ?? selectedAgentId ?? agents[0]?.id ?? null;
   const refresh = useCallback(() => {
@@ -230,6 +483,75 @@ export function AgentsSpace({
       />
     );
 
+  const renderMissionSelector = (fieldLabel: string) => {
+    if (!projectId) {
+      return <p className="space-muted">Choisissez un projet pour afficher ses missions.</p>;
+    }
+    if (missionsRead.state === "loading") {
+      return (
+        <p className="space-muted" role="status">
+          Chargement des missions…
+        </p>
+      );
+    }
+    if (missionsRead.state === "error") {
+      return (
+        <div className="space-error-box" role="alert">
+          <span>Impossible de charger les missions du projet.</span>
+          <Button className="control-button" onPress={refresh}>
+            Réessayer
+          </Button>
+        </div>
+      );
+    }
+    if (missions.length === 0) {
+      return <p className="space-muted">Préparez une mission pour y rattacher un agent.</p>;
+    }
+    return (
+      <div className="space-stack">
+        {missions.length > 1 ? (
+          <SmartField
+            label={fieldLabel}
+            value={mission?.id ?? ""}
+            loading={activeExtraMissions?.loading === true}
+            options={missions.map((item) => ({
+              value: item.id,
+              label: item.title,
+              description: formatEnumLabel(item.state),
+              keywords: [item.id],
+            }))}
+            onValueChange={setSelectedMissionId}
+          />
+        ) : mission ? (
+          <p className="space-muted">
+            {mission.title} · {formatEnumLabel(mission.state)}
+          </p>
+        ) : null}
+        {missionsNextCursor ? (
+          <div className="space-actions">
+            <Button
+              className="control-button"
+              isDisabled={activeExtraMissions?.loading === true}
+              onPress={loadMoreMissions}
+            >
+              {activeExtraMissions?.loading === true
+                ? "Chargement des missions…"
+                : "Charger les missions suivantes"}
+            </Button>
+            <span className="space-muted">
+              {missions.length} missions chargées · d’autres pages sont disponibles.
+            </span>
+          </div>
+        ) : null}
+        {activeExtraMissions?.error ? (
+          <p className="space-muted" role="alert">
+            {activeExtraMissions.error}
+          </p>
+        ) : null}
+      </div>
+    );
+  };
+
   return (
     <section className="space-stack orchestration-space" aria-labelledby={headingId}>
       <section className="panel-card space-panel space-stack">
@@ -239,10 +561,10 @@ export function AgentsSpace({
           </h2>
           <Button
             className="control-button control-button-primary"
-            isDisabled={readOnlySession}
+            isDisabled={readOnlySession && !creationOpened}
             aria-expanded={creationOpened}
             onPress={() => {
-              if (readOnlySession) return;
+              if (readOnlySession && !creationOpened) return;
               setLocalCreation({
                 opened: !creationOpened,
                 mode: creationMode,
@@ -261,23 +583,7 @@ export function AgentsSpace({
             className="orchestration-section"
             aria-label="Mission de l’agent"
           >
-            {missions.length > 1 ? (
-              <SmartField
-                label="Mission"
-                value={mission?.id ?? ""}
-                options={missions.map((item) => ({
-                  value: item.id,
-                  label: item.title,
-                  description: formatEnumLabel(item.state),
-                  keywords: [item.id],
-                }))}
-                onValueChange={setSelectedMissionId}
-              />
-            ) : mission ? (
-              <p className="space-muted">{mission.title}</p>
-            ) : (
-              <p className="space-muted">Préparez une mission pour y rattacher un agent.</p>
-            )}
+            {renderMissionSelector("Mission")}
             <div className="space-actions">
               <Button
                 className="control-button"
@@ -342,14 +648,18 @@ export function AgentsSpace({
           selectedAgentId={selectedAgentId}
           {...(onOpenTerminal ? { onOpenTerminal } : {})}
           {...(onOpenRun ? { onOpenRun } : {})}
-          onCreateAgent={(level = "N") => {
-            setLocalCreation({
-              opened: true,
-              mode: "delegation",
-              level,
-              overriddenSeq: requestSeq,
-            });
-          }}
+          {...(!readOnlySession
+            ? {
+                onCreateAgent: (level: AgentNode["level"] = "N") => {
+                  setLocalCreation({
+                    opened: true,
+                    mode: "delegation",
+                    level,
+                    overriddenSeq: requestSeq,
+                  });
+                },
+              }
+            : {})}
           {...(demoAgents ? { demoAgents } : {})}
           {...(onNavigateSpace
             ? {
@@ -383,32 +693,157 @@ export function AgentsSpace({
 
         {inspectionOpen ? (
           <div className="space-stack space-mt-2">
-            <section className="space-subcard" aria-label="Exécutions d’agent">
+            <section className="space-subcard space-stack" aria-label="Commandes de mission">
+              <h3>Commandes de mission</h3>
+              {renderMissionSelector("Mission ciblée")}
+              {mission ? (
+                <p className="space-muted" data-testid="agents-mission-command-target">
+                  Cible explicite : <strong>{mission.title}</strong> ·{" "}
+                  {formatEnumLabel(mission.state)}
+                </p>
+              ) : null}
+              <div className="space-actions">
+                <Button
+                  className="control-button"
+                  isDisabled={
+                    readOnlySession || !projectId || !mission || !canPauseMission || commandLocked
+                  }
+                  onPress={() => {
+                    if (
+                      readOnlySession ||
+                      !projectId ||
+                      !mission ||
+                      !canPauseMission ||
+                      commandLocked
+                    )
+                      return;
+                    void command.submit("PauseMission", {
+                      projectId,
+                      aggregateId: mission.id,
+                      expectedRevision: mission.revision,
+                      payload: { reason: "Pause demandée depuis Agents" },
+                    });
+                  }}
+                >
+                  Pause mission
+                </Button>
+                <Button
+                  className="control-button"
+                  isDisabled={
+                    readOnlySession || !projectId || !mission || !canResumeMission || commandLocked
+                  }
+                  onPress={() => {
+                    if (
+                      readOnlySession ||
+                      !projectId ||
+                      !mission ||
+                      !canResumeMission ||
+                      commandLocked
+                    )
+                      return;
+                    void command.submit("ResumeMission", {
+                      projectId,
+                      aggregateId: mission.id,
+                      expectedRevision: mission.revision,
+                      payload: { reason: "Reprise demandée depuis Agents" },
+                    });
+                  }}
+                >
+                  Reprise mission
+                </Button>
+              </div>
+              {readOnlySession ? (
+                <p className="space-muted">
+                  Les commandes de mission sont désactivées en lecture seule.
+                </p>
+              ) : !projectId || !mission ? (
+                <p className="space-muted">
+                  Sélectionnez un projet et une mission pour piloter sa pause ou sa reprise.
+                </p>
+              ) : isTerminalMission ? (
+                <p className="space-muted">
+                  Mission terminée ({formatEnumLabel(mission.state)}) : pause et reprise
+                  indisponibles.
+                </p>
+              ) : !canPauseMission && !canResumeMission ? (
+                <p className="space-muted">
+                  Mission à l’état « {formatEnumLabel(mission.state)} » : aucune transition de pause
+                  ou de reprise applicable.
+                </p>
+              ) : null}
+            </section>
+
+            <section className="space-subcard space-stack" aria-label="Exécutions d’agent">
               <h3>Exécutions d’agent</h3>
               {projectId ? (
                 <QueryStateView
                   reading={invocationsRead}
-                  emptyCheck={(items) => items.length === 0}
+                  emptyCheck={() => invocations.length === 0}
                   emptyLabel="Aucune exécution enregistrée."
                   onRetry={refresh}
                 >
-                  {(items) => (
-                    <SmartField
-                      label="Exécution"
-                      value={invocation?.id ?? ""}
-                      options={items.map((item, index) => ({
-                        value: item.id,
-                        label: `Exécution ${String(index + 1)}`,
-                        description: formatEnumLabel(item.state),
-                        keywords: [item.id, item.agentId],
-                      }))}
-                      onValueChange={setSelectedInvocationId}
-                    />
+                  {() => (
+                    <div className="space-stack">
+                      <SmartField
+                        label="Exécution"
+                        value={invocation?.id ?? ""}
+                        loading={activeExtraInvocations?.loading === true}
+                        options={invocations.map((item, index) => ({
+                          value: item.id,
+                          label: `Exécution ${String(index + 1)}`,
+                          description: formatEnumLabel(item.state),
+                          keywords: [item.id, item.agentId],
+                        }))}
+                        onValueChange={setSelectedInvocationId}
+                      />
+                      {invocationsNextCursor ? (
+                        <div className="space-actions">
+                          <Button
+                            className="control-button"
+                            isDisabled={activeExtraInvocations?.loading === true}
+                            onPress={loadMoreInvocations}
+                          >
+                            {activeExtraInvocations?.loading === true
+                              ? "Chargement des exécutions…"
+                              : "Charger les exécutions suivantes"}
+                          </Button>
+                          <span className="space-muted">
+                            {invocations.length} exécutions chargées · d’autres pages sont
+                            disponibles.
+                          </span>
+                        </div>
+                      ) : null}
+                      {activeExtraInvocations?.error ? (
+                        <p className="space-muted" role="alert">
+                          {activeExtraInvocations.error}
+                        </p>
+                      ) : null}
+                    </div>
                   )}
                 </QueryStateView>
               ) : (
                 <p className="space-empty-note">Choisissez un projet pour voir ses exécutions.</p>
               )}
+              {missingInvocationTarget ? (
+                <div
+                  className="space-error-box"
+                  role="alert"
+                  data-testid="missing-invocation-alert"
+                >
+                  <span>
+                    L’exécution demandée ({selectedInvocationId}) est introuvable dans les résultats
+                    chargés. Sélectionnez une exécution valide avant toute commande.
+                  </span>
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setSelectedInvocationId("");
+                    }}
+                  >
+                    Effacer la cible introuvable
+                  </Button>
+                </div>
+              ) : null}
               {invocation ? (
                 <TechnicalDetails
                   title="Détails techniques · session et contexte"
@@ -459,65 +894,43 @@ export function AgentsSpace({
                   </QueryStateView>
                 </TechnicalDetails>
               ) : null}
-            </section>
-
-            <div className="space-actions">
-              {(["PauseMission", "ResumeMission"] as const).map((operation) => (
+              <div className="space-actions">
                 <Button
-                  key={operation}
                   className="control-button"
-                  isDisabled={readOnlySession || !projectId || !mission || commandLocked}
+                  isDisabled={
+                    readOnlySession || !projectId || invocation?.revision == null || commandLocked
+                  }
                   onPress={() => {
-                    if (readOnlySession || !projectId || !mission || commandLocked) return;
-                    void command.submit(operation, {
+                    if (
+                      readOnlySession ||
+                      !projectId ||
+                      invocation?.revision == null ||
+                      commandLocked
+                    )
+                      return;
+                    void command.submit("RequestInterruption", {
                       projectId,
-                      aggregateId: mission.id,
-                      expectedRevision: mission.revision,
-                      payload: {
-                        reason:
-                          operation === "PauseMission"
-                            ? "Pause demandée depuis Agents"
-                            : "Reprise demandée depuis Agents",
-                      },
+                      aggregateId: invocation.id,
+                      expectedRevision: invocation.revision,
+                      payload: { target_kind: "invocation", reason: "Arrêt explicite opérateur" },
                     });
                   }}
                 >
-                  {operation === "PauseMission" ? "Pause mission" : "Reprise mission"}
+                  Interrompre invocation
                 </Button>
-              ))}
-              <Button
-                className="control-button"
-                isDisabled={
-                  readOnlySession || !projectId || invocation?.revision == null || commandLocked
-                }
-                onPress={() => {
-                  if (
-                    readOnlySession ||
-                    !projectId ||
-                    invocation?.revision == null ||
-                    commandLocked
-                  )
-                    return;
-                  void command.submit("RequestInterruption", {
-                    projectId,
-                    aggregateId: invocation.id,
-                    expectedRevision: invocation.revision,
-                    payload: { target_kind: "invocation", reason: "Arrêt explicite opérateur" },
-                  });
-                }}
-              >
-                Interrompre invocation
-              </Button>
-            </div>
-            {readOnlySession || !projectId || !mission || invocation?.revision == null ? (
-              <p className="space-muted">
-                {readOnlySession
-                  ? "Les commandes de mission et d’interruption sont désactivées en lecture seule."
-                  : !projectId || !mission
-                    ? "Sélectionnez un projet et une mission active pour piloter les exécutions."
-                    : "Sélectionnez une exécution avec révision confirmée pour autoriser son interruption."}
-              </p>
-            ) : null}
+              </div>
+              {readOnlySession || !projectId || invocation?.revision == null ? (
+                <p className="space-muted">
+                  {readOnlySession
+                    ? "L’interruption d’exécution est désactivée en lecture seule."
+                    : !projectId
+                      ? "Sélectionnez un projet pour interrompre une exécution."
+                      : missingInvocationTarget
+                        ? "Choisissez une exécution présente dans le projet pour activer son interruption."
+                        : "Sélectionnez une exécution avec révision confirmée pour autoriser son interruption."}
+                </p>
+              ) : null}
+            </section>
           </div>
         ) : null}
 
@@ -531,21 +944,44 @@ export function AgentsSpace({
       </section>
 
       {showDirectory ? (
-        <AgentTreePanel
-          agents={agents}
-          pool={effectivePool}
-          loading={!providedAgents && !demoMode && daemonReady && agentsRead.state === "loading"}
-          errorMessage={
-            !providedAgents && !demoMode && agentsRead.state === "error"
-              ? "Agents indisponibles"
-              : null
-          }
-          selectedAgentId={effectiveSelectedId}
-          onSelectAgent={(agent) => {
-            setLocalSelectedId(agent.id);
-            onSelectAgent?.(agent);
-          }}
-        />
+        <div className="space-stack">
+          <AgentTreePanel
+            agents={agents}
+            pool={effectivePool}
+            loading={!providedAgents && !demoMode && daemonReady && agentsRead.state === "loading"}
+            errorMessage={
+              !providedAgents && !demoMode && agentsRead.state === "error"
+                ? "Agents indisponibles"
+                : null
+            }
+            selectedAgentId={effectiveSelectedId}
+            onSelectAgent={(agent) => {
+              setLocalSelectedId(agent.id);
+              onSelectAgent?.(agent);
+            }}
+          />
+          {!providedAgents && !demoMode && directoryNextCursor ? (
+            <div className="space-actions">
+              <Button
+                className="control-button"
+                isDisabled={activeExtraAgents?.loading === true}
+                onPress={loadMoreDirectoryAgents}
+              >
+                {activeExtraAgents?.loading === true
+                  ? "Chargement des agents suivants…"
+                  : "Charger les agents suivants"}
+              </Button>
+              <span className="space-muted">
+                {agents.length} agents chargés · d’autres pages sont disponibles.
+              </span>
+            </div>
+          ) : null}
+          {activeExtraAgents?.error ? (
+            <p className="space-muted" role="alert">
+              {activeExtraAgents.error}
+            </p>
+          ) : null}
+        </div>
       ) : null}
     </section>
   );

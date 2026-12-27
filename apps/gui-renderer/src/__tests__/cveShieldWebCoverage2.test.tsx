@@ -338,13 +338,12 @@ describe("CVE-Shield Web coverage #2 — ProviderSetupWizard validation & flows"
     await user.clear(endpointInput);
     await user.type(endpointInput, "http://remote-plain.example:8000");
 
-    // Advance to step 3 and attempt save -> rejected for non-HTTPS on self_hosted_private
+    // AUI-1122 : la validation des paramètres réseau bloque dès l'étape 2 avant le passage à l'étape 3
     await user.click(screen.getByTestId("provider-wizard-next"));
-    await user.click(screen.getByTestId("provider-wizard-save"));
+    expect(screen.getByTestId("provider-wizard-step-2")).toBeInTheDocument();
     expect(await screen.findByText(/exigent une adresse chiffrée en HTTPS/i)).toBeInTheDocument();
 
-    // Go back to step 2 -> set valid HTTPS, partial mTLS (cert without key)
-    await user.click(screen.getByTestId("provider-wizard-back"));
+    // Set valid HTTPS, partial mTLS (cert without key) -> blocked at step 2
     await user.clear(screen.getByTestId("provider-wizard-endpoint"));
     await user.type(
       screen.getByTestId("provider-wizard-endpoint"),
@@ -352,31 +351,28 @@ describe("CVE-Shield Web coverage #2 — ProviderSetupWizard validation & flows"
     );
     await user.type(screen.getByLabelText(/Certificat client/i), "/etc/ssl/client.pem");
     await user.click(screen.getByTestId("provider-wizard-next"));
-    await user.click(screen.getByTestId("provider-wizard-save"));
+    expect(screen.getByTestId("provider-wizard-step-2")).toBeInTheDocument();
     expect(await screen.findByText(/certificat client et sa clé privée/i)).toBeInTheDocument();
 
-    // Go back -> add key + forbidden Authorization header
-    await user.click(screen.getByTestId("provider-wizard-back"));
+    // Add key + forbidden Authorization header -> blocked at step 2
     await user.type(screen.getByLabelText(/Clé privée client/i), "/etc/ssl/client.key");
     const headersArea = screen.getByLabelText(/En-têtes HTTP personnalisés/i);
     await user.type(headersArea, "Authorization: Bearer leak");
     await user.click(screen.getByTestId("provider-wizard-next"));
-    await user.click(screen.getByTestId("provider-wizard-save"));
+    expect(screen.getByTestId("provider-wizard-step-2")).toBeInTheDocument();
     expect(await screen.findByText(/En-tête refusé/i)).toBeInTheDocument();
 
-    // Go back -> test invalid max_inflight (99)
-    await user.click(screen.getByTestId("provider-wizard-back"));
+    // Test invalid max_inflight (99) -> blocked at step 2
     await user.clear(screen.getByLabelText(/En-têtes HTTP personnalisés/i));
     await user.type(screen.getByLabelText(/En-têtes HTTP personnalisés/i), "X-Title: UnleashCI");
     const inflightInput = screen.getByLabelText(/Exécutions simultanées/i);
     await user.clear(inflightInput);
     await user.type(inflightInput, "99");
     await user.click(screen.getByTestId("provider-wizard-next"));
-    await user.click(screen.getByTestId("provider-wizard-save"));
+    expect(screen.getByTestId("provider-wizard-step-2")).toBeInTheDocument();
     expect(await screen.findByText(/entier entre 1 et 50/i)).toBeInTheDocument();
 
-    // Go back -> fix max_inflight to 4 -> save succeeds!
-    await user.click(screen.getByTestId("provider-wizard-back"));
+    // Fix max_inflight to 4 -> advances to step 3 and save succeeds!
     await user.clear(screen.getByLabelText(/Exécutions simultanées/i));
     await user.type(screen.getByLabelText(/Exécutions simultanées/i), "4");
     await user.click(screen.getByTestId("provider-wizard-next"));
@@ -389,11 +385,10 @@ describe("CVE-Shield Web coverage #2 — ProviderSetupWizard validation & flows"
     expect(transport.commands("SetProviderProfile")).toHaveLength(1);
   });
 
-  it("enforces localOnlyEnforced hiding cloud tab and rejects cloud secrets in web mode", async () => {
-    const user = userEvent.setup();
+  it("enforces localOnlyEnforced hiding cloud tab and rejects cloud secrets in web mode", () => {
     const transport = new FixtureTransport({});
 
-    const { rerender } = render(
+    const { unmount } = render(
       <RuntimeContext.Provider value={{ ...defaultRuntime, localOnlyEnforced: true }}>
         <ProviderSetupWizard
           isOpen
@@ -405,9 +400,28 @@ describe("CVE-Shield Web coverage #2 — ProviderSetupWizard validation & flows"
       </RuntimeContext.Provider>,
     );
     expect(screen.queryByRole("button", { name: "Cloud chiffré" })).not.toBeInTheDocument();
+    unmount();
 
-    // Cloud draft in web mode without completeNativeSecretImport shows secure web note & refuses save
-    rerender(
+    // AUI-1118 : en mode Web sans canal de secret natif, l'onglet Cloud chiffré et ses préréglages
+    // sont également masqués dès l'étape 1 même sans localOnlyEnforced.
+    const webStep1 = render(
+      <RuntimeContext.Provider value={defaultRuntime}>
+        <ProviderSetupWizard
+          isOpen
+          onClose={vi.fn()}
+          transport={transport}
+          scope={null}
+          onSaved={vi.fn()}
+        />
+      </RuntimeContext.Provider>,
+    );
+    expect(screen.queryByRole("button", { name: "Cloud chiffré" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("provider-preset-openai")).not.toBeInTheDocument();
+    webStep1.unmount();
+
+    // AUI-0729 + AUI-1118 : une duplication / brouillon Cloud ouvert en mode Web sans canal natif
+    // démarre en étape 2 avec la note de sécurité Web et refuse la sauvegarde côté navigateur.
+    render(
       <RuntimeContext.Provider value={defaultRuntime}>
         <ProviderSetupWizard
           isOpen
@@ -425,11 +439,9 @@ describe("CVE-Shield Web coverage #2 — ProviderSetupWizard validation & flows"
         />
       </RuntimeContext.Provider>,
     );
-    await user.click(screen.getByTestId("provider-preset-openai"));
-    await user.click(screen.getByTestId("provider-wizard-next"));
+    expect(screen.getByTestId("provider-wizard-step-2")).toBeInTheDocument();
     expect(screen.getByText(/Mode Web sécurisé actif/i)).toBeInTheDocument();
-    await user.click(screen.getByTestId("provider-wizard-next"));
-    await user.click(screen.getByTestId("provider-wizard-save"));
-    expect(await screen.findByText(/provisionnées côté hôte/i)).toBeInTheDocument();
+    // AUI-1118 : en mode Web sans canal de secret natif, Continuer est bloqué fail-closed dès l'étape 2
+    expect(screen.getByTestId("provider-wizard-next")).toBeDisabled();
   });
 });

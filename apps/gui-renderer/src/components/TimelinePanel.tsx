@@ -21,7 +21,7 @@ import { useIpcRead } from "../ipc/useIpcRead";
 import { ScrollText } from "lucide-react";
 import { EmptyState } from "./ui/EmptyState";
 import { StructuredDetailModal } from "./ui/StructuredDetailModal";
-import { eventLabel as sharedEventLabel } from "./hierarchyData";
+import { eventDescription, eventLabel as sharedEventLabel } from "./hierarchyData";
 import { formatEnumLabel, readUrlSearchParam, useUrlSearchParamSync } from "../spaces/shared";
 import "./VirtualRows.css";
 
@@ -51,7 +51,7 @@ const eventLabel = new Map([
   ["RunCompleted", "Exécution terminée"],
   ["WorkflowDraftCreated", "Brouillon créé"],
   ["WorkflowDraftValidated", "Brouillon vérifié"],
-  ["WorkflowVersionPublished", "Version publiée"],
+  ["WorkflowVersionPublished", "Version du workflow publiée"],
   ["MissionCreated", "Mission créée"],
   ["MissionAssigned", "Mission attribuée"],
   ["ProviderProfileConfigured", "Profil de modèle configuré"],
@@ -61,6 +61,53 @@ const eventLabel = new Map([
 
 const relativeTime = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
 const eventDate = new Intl.DateTimeFormat("fr", { dateStyle: "medium", timeStyle: "short" });
+
+const UUID_ONLY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function humanEventCaption(item: TimelineEventItem): string {
+  const { event_type: eventType, sequence } = item.envelope;
+  const translated = eventLabel.get(eventType) ?? sharedEventLabel(item);
+  const rawSummary = item.summary.trim();
+  const normalizedSummary = rawSummary.replace(/^#\d+\s+/, "");
+  const isRawTechnicalFallback =
+    normalizedSummary === "" ||
+    normalizedSummary === eventType ||
+    normalizedSummary.startsWith(`${eventType} (`) ||
+    normalizedSummary.startsWith(`${eventType}:`) ||
+    normalizedSummary.startsWith(`${eventType} —`) ||
+    normalizedSummary.startsWith(`${eventType} -`);
+  if (!isRawTechnicalFallback) {
+    return rawSummary;
+  }
+  const suffixDetail = (() => {
+    for (const sep of [`${eventType} — `, `${eventType} - `, `${eventType}: `]) {
+      if (normalizedSummary.startsWith(sep)) {
+        const rest = normalizedSummary.slice(sep.length).trim();
+        if (rest && !UUID_ONLY_RE.test(rest) && rest !== item.envelope.aggregate_id) {
+          return rest;
+        }
+      }
+    }
+    const payload = item.envelope.payload;
+    const rawDetail =
+      typeof payload.detail === "string"
+        ? payload.detail.trim()
+        : typeof payload.message === "string"
+          ? payload.message.trim()
+          : "";
+    if (rawDetail && !UUID_ONLY_RE.test(rawDetail) && rawDetail !== item.envelope.aggregate_id) {
+      return rawDetail;
+    }
+    return null;
+  })();
+  const detail = eventDescription(item) ?? suffixDetail;
+  const label = translated !== "Événement du projet" ? translated : (detail ?? translated);
+  const full =
+    detail && translated !== "Événement du projet" && detail !== label
+      ? `${label} · ${detail}`
+      : label;
+  return rawSummary.startsWith("#") ? `#${String(sequence)} ${full}` : full;
+}
 
 function TimelineEventCaption({ item, compact }: { item: TimelineEventItem; compact: boolean }) {
   const { event_type: eventType, occurred_at: date } = item.envelope;
@@ -73,7 +120,7 @@ function TimelineEventCaption({ item, compact }: { item: TimelineEventItem; comp
   if (!compact) {
     return (
       <>
-        <span className="workflow-timeline-caption">{item.summary}</span>
+        <span className="workflow-timeline-caption">{humanEventCaption(item)}</span>
         <span className={`badge ${badgeClass}`}>{formatEnumLabel(item.envelope.sensitivity)}</span>
       </>
     );
@@ -132,6 +179,14 @@ function DemoTimelinePanel({
   );
   useUrlSearchParamSync({ timelineFilter: committedFilter.trim() || null });
   const [isComposing, setIsComposing] = useState(false);
+  const [manualSelection, setManualSelection] = useState<{
+    propAtClick: string | null;
+    eventId: string;
+  } | null>(null);
+  const effectiveSelectedEventId =
+    manualSelection !== null && manualSelection.propAtClick === selectedEventId
+      ? manualSelection.eventId
+      : selectedEventId;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const pageSize = Math.min(200, Math.max(1, requestedSize));
@@ -201,7 +256,7 @@ function DemoTimelinePanel({
             {compact ? (
               <details className="ovpt-disclosure workflow-timeline-details">
                 <summary>État du journal</summary>
-                <span className="badge mono">Curseur : seq {page.cursor.sequence}</span>
+                <span className="badge mono">Curseur : séquence {page.cursor.sequence}</span>
                 <span className="badge">
                   Fenêtre : {totalEvents ? pageOffset + 1 : 0}..
                   {Math.min(totalEvents, pageOffset + pageSize)}
@@ -209,7 +264,7 @@ function DemoTimelinePanel({
               </details>
             ) : (
               <>
-                <span className="badge mono">Curseur : seq {page.cursor.sequence}</span>
+                <span className="badge mono">Curseur : séquence {page.cursor.sequence}</span>
                 <span className="badge">
                   Fenêtre : {totalEvents ? pageOffset + 1 : 0}..
                   {Math.min(totalEvents, pageOffset + pageSize)}
@@ -268,54 +323,93 @@ function DemoTimelinePanel({
         </div>
       </div>
 
-      <div
-        ref={scrollContainerRef}
-        className="virtual-scroll"
-        role="list"
-        aria-label="Journal d'événements paginé"
-        data-testid="timeline-scroll"
-      >
-        <div
-          style={{
-            height: `${String(virtualizer.getTotalSize())}px`,
-            width: "100%",
-            position: "relative",
-          }}
-        >
-          {virtualizer.getVirtualItems().map((virtualRow) => {
-            const item = page.items[virtualRow.index];
-            if (!item) {
-              return null;
+      {page.items.length === 0 ? (
+        <div role="status" data-testid="timeline-empty">
+          <EmptyState
+            compact
+            icon={<ScrollText size={18} strokeWidth={1.75} />}
+            title={
+              committedFilter.trim().length > 0
+                ? `Aucun événement ne correspond au filtre « ${committedFilter.trim()} ».`
+                : "Aucun événement enregistré pour le moment."
             }
-            const isSelected = item.envelope.event_id === selectedEventId;
-            return (
-              <div
-                key={item.envelope.event_id}
-                ref={virtualizer.measureElement}
-                data-index={virtualRow.index}
-                role="listitem"
-                className="virtual-row-slot"
-                style={{
-                  transform: `translateY(${String(virtualRow.start)}px)`,
-                }}
-              >
-                <button
-                  type="button"
-                  aria-pressed={isSelected}
-                  data-selected={isSelected}
-                  data-testid={`event-row-${String(item.envelope.sequence)}`}
-                  className="virtual-row timeline-measured-row"
-                  onClick={() => {
-                    onSelectEvent(item);
+            description={
+              committedFilter.trim().length > 0
+                ? "Essayez un autre mot-clé ou effacez le filtre."
+                : "Les actions et exécutions du projet apparaîtront ici en temps réel."
+            }
+            {...(committedFilter.trim().length > 0
+              ? {
+                  action: (
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        setFilterInput("");
+                        setCommittedFilter("");
+                        setPageOffset(0);
+                      }}
+                    >
+                      Effacer le filtre
+                    </Button>
+                  ),
+                }
+              : {})}
+          />
+        </div>
+      ) : (
+        <div
+          ref={scrollContainerRef}
+          className="virtual-scroll"
+          role="list"
+          aria-label="Journal d'événements paginé"
+          data-testid="timeline-scroll"
+        >
+          <div
+            style={{
+              height: `${String(virtualizer.getTotalSize())}px`,
+              width: "100%",
+              position: "relative",
+            }}
+          >
+            {virtualizer.getVirtualItems().map((virtualRow) => {
+              const item = page.items[virtualRow.index];
+              if (!item) {
+                return null;
+              }
+              const isSelected = item.envelope.event_id === effectiveSelectedEventId;
+              return (
+                <div
+                  key={item.envelope.event_id}
+                  ref={virtualizer.measureElement}
+                  data-index={virtualRow.index}
+                  role="listitem"
+                  className="virtual-row-slot"
+                  style={{
+                    transform: `translateY(${String(virtualRow.start)}px)`,
                   }}
                 >
-                  <TimelineEventCaption item={item} compact={compact} />
-                </button>
-              </div>
-            );
-          })}
+                  <button
+                    type="button"
+                    aria-pressed={isSelected}
+                    data-selected={isSelected}
+                    data-testid={`event-row-${String(item.envelope.sequence)}`}
+                    className="virtual-row timeline-measured-row"
+                    onClick={() => {
+                      setManualSelection({
+                        propAtClick: selectedEventId,
+                        eventId: item.envelope.event_id,
+                      });
+                      onSelectEvent(item);
+                    }}
+                  >
+                    <TimelineEventCaption item={item} compact={compact} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="timeline-pagination">
         <div className="timeline-pagination-actions">
@@ -389,8 +483,22 @@ function ConnectedTimelinePanel({
   const [committedFilter, setCommittedFilter] = useState<string>(
     () => readUrlSearchParam("timelineFilter") ?? "",
   );
-  useUrlSearchParamSync({ timelineFilter: committedFilter.trim() || null });
+  const [inspectedEventId, setInspectedEventId] = useState<string | null>(() =>
+    readUrlSearchParam("timelineEvent"),
+  );
+  useUrlSearchParamSync({
+    timelineFilter: committedFilter.trim() || null,
+    timelineEvent: inspectedEventId,
+  });
   const [isComposing, setIsComposing] = useState(false);
+  const [manualSelection, setManualSelection] = useState<{
+    propAtClick: string | null;
+    eventId: string;
+  } | null>(null);
+  const effectiveSelectedEventId =
+    manualSelection !== null && manualSelection.propAtClick === selectedEventId
+      ? manualSelection.eventId
+      : selectedEventId;
   const [activeCursor, setActiveCursor] = useState<TimelinePage | null>(null);
   const [cursorHistory, setCursorHistory] = useState<Array<TimelinePage | null>>([]);
   const [liveState, setLiveState] = useState<{
@@ -410,6 +518,38 @@ function ConnectedTimelinePanel({
 
   const [inspectedItem, setInspectedItem] = useState<TimelineEventItem | null>(null);
   const [readRevision, setReadRevision] = useState(0);
+
+  // AUI-1077: debounce free-text filter changes to avoid per-keystroke SearchEvents floods
+  useEffect(() => {
+    if (isComposing || filterInput === committedFilter) return;
+    const timer = window.setTimeout(() => {
+      setCommittedFilter(filterInput);
+      setActiveCursor(null);
+      setCursorHistory([]);
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [committedFilter, filterInput, isComposing]);
+
+  // AUI-1081: restore/close inspected event on Browser Back/Forward (popstate)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => {
+      const nextEventId = readUrlSearchParam("timelineEvent");
+      setInspectedEventId(nextEventId);
+      if (!nextEventId) {
+        setInspectedItem(null);
+      }
+      const nextFilter = readUrlSearchParam("timelineFilter") ?? "";
+      setFilterInput(nextFilter);
+      setCommittedFilter(nextFilter);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, []);
   const effectiveAttempt = attempt + refreshSignal;
   const shouldRead = Boolean(transport && enabled && connectionStatus === "connected");
   const streamKey = `${projectId ?? "all"}:${String(effectiveAttempt)}`;
@@ -486,6 +626,7 @@ function ConnectedTimelinePanel({
               setActiveCursor(null);
               setCursorHistory([]);
               setInspectedItem(null);
+              setInspectedEventId(null);
               setReadRevision((revision) => revision + 1);
             }
             lastCursor = notification.watermark;
@@ -572,9 +713,27 @@ function ConnectedTimelinePanel({
   const activeStreamStatus = liveState.key === streamKey ? liveState.streamStatus : "connecting";
   const activeDisconnectReason = liveState.key === streamKey ? liveState.disconnectReason : null;
 
-  const { items, nextCursor, isLoading, hasError } = useMemo(() => {
+  const {
+    items,
+    nextCursor,
+    isLoading,
+    isRefreshing,
+    hasError,
+    degradedRecent,
+    liveArrivalsCount,
+    pageItemCount,
+  } = useMemo(() => {
     if (!shouldRead) {
-      return { items: [], nextCursor: null as string | null, isLoading: false, hasError: false };
+      return {
+        items: [],
+        nextCursor: null as string | null,
+        isLoading: false,
+        isRefreshing: false,
+        hasError: false,
+        degradedRecent: false,
+        liveArrivalsCount: 0,
+        pageItemCount: 0,
+      };
     }
     const needle = committedFilter.trim().toLowerCase();
     // Match the fields searched by SearchEvents. JSON number spelling and integer
@@ -587,7 +746,9 @@ function ConnectedTimelinePanel({
         .includes(needle);
 
     // Both reads are newest first. A late reply can already cover the live arrivals.
-    const mergeFirstPage = (page: TimelineEventItem[]): TimelineEventItem[] => {
+    const mergeFirstPage = (
+      page: TimelineEventItem[],
+    ): { merged: TimelineEventItem[]; liveAdded: number } => {
       const first = page[0]?.envelope;
       const newer = activeLiveEvents.filter(
         (live) =>
@@ -597,35 +758,89 @@ function ConnectedTimelinePanel({
             live.envelope.sequence > first.sequence) &&
           !page.some((item) => item.envelope.event_id === live.envelope.event_id),
       );
-      return [...newer, ...page];
+      return { merged: [...newer, ...page], liveAdded: newer.length };
     };
     if (searchRead.state === "ready") {
       const serverItems = searchRead.data.items;
-      const merged = activeCursor === null ? mergeFirstPage(serverItems) : serverItems;
+      if (activeCursor === null) {
+        const { merged, liveAdded } = mergeFirstPage(serverItems);
+        return {
+          items: merged,
+          nextCursor: searchRead.data.nextCursor,
+          isLoading: false,
+          isRefreshing: false,
+          hasError: false,
+          degradedRecent: false,
+          liveArrivalsCount: liveAdded,
+          pageItemCount: serverItems.length,
+        };
+      }
       return {
-        items: merged,
+        items: serverItems,
         nextCursor: searchRead.data.nextCursor,
         isLoading: false,
+        isRefreshing: false,
         hasError: false,
+        degradedRecent: false,
+        liveArrivalsCount: 0,
+        pageItemCount: serverItems.length,
+      };
+    }
+
+    // AUI-1077: keep previous results visible while a new search query is in flight
+    if (searchRead.state === "loading" && searchRead.previousData) {
+      const prevItems = searchRead.previousData.items;
+      const merged = activeCursor === null ? mergeFirstPage(prevItems).merged : prevItems;
+      return {
+        items: merged,
+        nextCursor: searchRead.previousData.nextCursor,
+        isLoading: false,
+        isRefreshing: true,
+        hasError: false,
+        degradedRecent: false,
+        liveArrivalsCount: activeCursor === null ? mergeFirstPage(prevItems).liveAdded : 0,
+        pageItemCount: prevItems.length,
       };
     }
 
     const useRecent = activeCursor === null && needle === "";
     if (useRecent && activityRead.state === "ready") {
-      const merged = mergeFirstPage(activityRead.data.recentEvents);
+      const { merged, liveAdded } = mergeFirstPage(activityRead.data.recentEvents);
       return {
         items: merged,
         nextCursor: null as string | null,
         isLoading: false,
+        isRefreshing: searchRead.state === "loading",
         hasError: false,
+        degradedRecent: searchRead.state === "error",
+        liveArrivalsCount: liveAdded,
+        pageItemCount: activityRead.data.recentEvents.length,
       };
     }
 
     if (searchRead.state === "error" && (!useRecent || activityRead.state === "error")) {
-      return { items: [], nextCursor: null as string | null, isLoading: false, hasError: true };
+      return {
+        items: [],
+        nextCursor: null as string | null,
+        isLoading: false,
+        isRefreshing: false,
+        hasError: true,
+        degradedRecent: false,
+        liveArrivalsCount: 0,
+        pageItemCount: 0,
+      };
     }
 
-    return { items: [], nextCursor: null as string | null, isLoading: true, hasError: false };
+    return {
+      items: [],
+      nextCursor: null as string | null,
+      isLoading: true,
+      isRefreshing: false,
+      hasError: false,
+      degradedRecent: false,
+      liveArrivalsCount: 0,
+      pageItemCount: 0,
+    };
   }, [activeCursor, activeLiveEvents, activityRead, committedFilter, searchRead, shouldRead]);
 
   const virtualizer = useVirtualizer({
@@ -661,16 +876,52 @@ function ConnectedTimelinePanel({
   });
 
   const handleRetry = useCallback(() => {
+    if (filterInput !== committedFilter) {
+      setCommittedFilter(filterInput);
+      setActiveCursor(null);
+      setCursorHistory([]);
+    }
     setAttempt((n) => n + 1);
-  }, []);
+  }, [committedFilter, filterInput]);
 
   const activeInspectableItem = useMemo(
     () =>
-      selectedEventId === null
+      effectiveSelectedEventId === null
         ? (items[0] ?? null)
-        : (items.find((entry) => entry.envelope.event_id === selectedEventId) ?? null),
-    [items, selectedEventId],
+        : (items.find((entry) => entry.envelope.event_id === effectiveSelectedEventId) ?? null),
+    [effectiveSelectedEventId, items],
   );
+
+  const resolvedInspectedItem = useMemo(
+    () =>
+      inspectedItem ??
+      (inspectedEventId
+        ? (items.find((entry) => entry.envelope.event_id === inspectedEventId) ?? null)
+        : null),
+    [inspectedEventId, inspectedItem, items],
+  );
+
+  const openInspector = useCallback((item: TimelineEventItem) => {
+    setInspectedItem(item);
+    setInspectedEventId(item.envelope.event_id);
+    if (typeof window !== "undefined") {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        params.set("timelineEvent", item.envelope.event_id);
+        const nextUrl = `${window.location.pathname}?${params.toString()}`;
+        if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
+          window.history.pushState(window.history.state, "", nextUrl);
+        }
+      } catch {
+        // Ignore sandboxed history environments
+      }
+    }
+  }, []);
+
+  const closeInspector = useCallback(() => {
+    setInspectedItem(null);
+    setInspectedEventId(null);
+  }, []);
 
   const watermarkSeq =
     activeWatermark?.sequence ??
@@ -688,7 +939,7 @@ function ConnectedTimelinePanel({
   const metadata = (
     <>
       <span className="badge mono">
-        Curseur : seq {connectionStatus === "connected" ? String(watermarkSeq) : "—"}
+        Curseur : séquence {connectionStatus === "connected" ? String(watermarkSeq) : "—"}
       </span>
       {activityRead.state === "ready" ? (
         <span className="badge mono">
@@ -755,8 +1006,8 @@ function ConnectedTimelinePanel({
             value={filterInput}
             onChange={(nextValue) => {
               setFilterInput(nextValue);
-              if (!isComposing) {
-                setCommittedFilter(nextValue);
+              if (nextValue === "" && !isComposing) {
+                setCommittedFilter("");
                 setActiveCursor(null);
                 setCursorHistory([]);
               }
@@ -767,6 +1018,13 @@ function ConnectedTimelinePanel({
               className="control-input"
               placeholder="Type, acteur, contenu..."
               data-testid="timeline-filter-input"
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !isComposing) {
+                  setCommittedFilter(filterInput);
+                  setActiveCursor(null);
+                  setCursorHistory([]);
+                }
+              }}
               onCompositionStart={() => {
                 setIsComposing(true);
               }}
@@ -791,6 +1049,11 @@ function ConnectedTimelinePanel({
               Effacer
             </Button>
           ) : null}
+          {isRefreshing ? (
+            <span className="badge" role="status" data-testid="timeline-refreshing">
+              Actualisation…
+            </span>
+          ) : null}
           {shouldRead ? (
             <Button className="control-button" onPress={handleRetry}>
               Actualiser
@@ -801,18 +1064,30 @@ function ConnectedTimelinePanel({
               className="control-button"
               data-testid="structured-detail-open-event"
               onPress={() => {
-                setInspectedItem(activeInspectableItem);
+                openInspector(activeInspectableItem);
               }}
             >
               Inspecter
             </Button>
-          ) : selectedEventId && items.length > 0 ? (
+          ) : effectiveSelectedEventId && items.length > 0 ? (
             <span className="space-muted" role="status">
               Événement sélectionné hors de cette page.
             </span>
           ) : null}
         </div>
       </div>
+
+      {degradedRecent ? (
+        <div className="space-error-box" role="status" data-testid="timeline-degraded-recent">
+          <span>
+            Recherche complète indisponible : affichage des événements récents uniquement (la
+            pagination complète est temporairement indisponible).
+          </span>
+          <Button className="control-button" onPress={handleRetry}>
+            Réessayer la recherche complète
+          </Button>
+        </div>
+      ) : null}
 
       {connectionStatus === "disconnected" ? (
         <div className="space-error-box" role="alert" data-testid="timeline-disconnected">
@@ -875,7 +1150,7 @@ function ConnectedTimelinePanel({
               if (!item) {
                 return null;
               }
-              const isSelected = item.envelope.event_id === selectedEventId;
+              const isSelected = item.envelope.event_id === effectiveSelectedEventId;
               return (
                 <div
                   key={item.envelope.event_id}
@@ -894,6 +1169,10 @@ function ConnectedTimelinePanel({
                     data-testid={`event-row-${String(item.envelope.sequence)}`}
                     className="virtual-row timeline-measured-row"
                     onClick={() => {
+                      setManualSelection({
+                        propAtClick: selectedEventId,
+                        eventId: item.envelope.event_id,
+                      });
                       onSelectEvent(item);
                     }}
                   >
@@ -940,51 +1219,59 @@ function ConnectedTimelinePanel({
           </Button>
         </div>
         {compact ? null : (
-          <span className="mono">
-            Cache borné : {items.length} / {pageSize} max par page
+          <span className="mono" data-testid="timeline-cache-counter">
+            {liveArrivalsCount > 0
+              ? `Page : ${String(pageItemCount)} / ${String(pageSize)} max · +${String(liveArrivalsCount)} nouveauté${liveArrivalsCount > 1 ? "s" : ""} en direct`
+              : `Cache borné : ${String(items.length)} / ${String(pageSize)} max par page`}
           </span>
         )}
       </div>
-      {inspectedItem ? (
+      {resolvedInspectedItem ? (
         <StructuredDetailModal
           isOpen
-          onClose={() => {
-            setInspectedItem(null);
-          }}
+          onClose={closeInspector}
           title={
-            eventLabel.get(inspectedItem.envelope.event_type) ?? sharedEventLabel(inspectedItem)
+            eventLabel.get(resolvedInspectedItem.envelope.event_type) ??
+            sharedEventLabel(resolvedInspectedItem)
           }
-          subtitle={inspectedItem.summary}
+          subtitle={humanEventCaption(resolvedInspectedItem)}
           badges={[
             {
               label:
-                inspectedItem.severity === "danger"
+                resolvedInspectedItem.severity === "danger"
                   ? "Critique"
-                  : inspectedItem.severity === "attention"
+                  : resolvedInspectedItem.severity === "attention"
                     ? "Attention"
                     : "Information",
               tone:
-                inspectedItem.severity === "danger"
+                resolvedInspectedItem.severity === "danger"
                   ? "danger"
-                  : inspectedItem.severity === "attention"
+                  : resolvedInspectedItem.severity === "attention"
                     ? "attention"
                     : "info",
             },
             {
-              label: `Sensibilité : ${formatEnumLabel(inspectedItem.envelope.sensitivity)}`,
+              label: `Sensibilité : ${formatEnumLabel(resolvedInspectedItem.envelope.sensitivity)}`,
               tone: "default",
             },
           ]}
           fields={[
-            { label: "Séquence", value: `#${String(inspectedItem.envelope.sequence)}` },
-            { label: "Horodatage", value: null, timestamp: inspectedItem.envelope.occurred_at },
-            { label: "Résumé", value: inspectedItem.summary },
+            { label: "Séquence", value: `#${String(resolvedInspectedItem.envelope.sequence)}` },
+            {
+              label: "Horodatage",
+              value: null,
+              timestamp: resolvedInspectedItem.envelope.occurred_at,
+            },
+            { label: "Résumé", value: humanEventCaption(resolvedInspectedItem) },
             {
               label: "Type d’événement",
-              value: formatEnumLabel(inspectedItem.envelope.event_type),
+              value:
+                eventLabel.get(resolvedInspectedItem.envelope.event_type) ??
+                sharedEventLabel(resolvedInspectedItem),
             },
+            { label: "Type technique", value: resolvedInspectedItem.envelope.event_type },
           ]}
-          rawData={inspectedItem.envelope}
+          rawData={resolvedInspectedItem.envelope}
         />
       ) : null}
     </section>

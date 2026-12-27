@@ -1099,10 +1099,14 @@ describe("SettingsSpace, DisplaySettings, Guard, Budget, Maintenance, Secrets & 
     expect(screen.queryByText(FORBIDDEN_LOCAL_CLI_RE)).not.toBeInTheDocument();
     unmount();
 
-    // Local NativeSecretsSettings: requires <dialog> confirmation before RevokeSecretReference
+    // Local NativeSecretsSettings: requires explicit selection (AUI-1098) and <dialog> confirmation before RevokeSecretReference
     render(<NativeSecretsSettings transport={transport} />);
     expect(await screen.findByText("providers.openai")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Révoquer la référence" }));
+    const revokeBtn = screen.getByRole("button", { name: "Révoquer la référence" });
+    expect(revokeBtn).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Sélectionner" }));
+    expect(revokeBtn).toBeEnabled();
+    await user.click(revokeBtn);
     const confirmDialog = await screen.findByTestId("secret-revoke-confirm-dialog");
     expect(transport.commands("RevokeSecretReference")).toHaveLength(0);
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "Confirmer la révocation" }));

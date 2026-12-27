@@ -12,7 +12,7 @@ import { OverviewActivityChart } from "../components/charts/OverviewActivityChar
 import type { GuidedResumeTarget } from "../components/workflows/guidedSetupViews";
 import { navigationTargetFromEvent, type NavigationTarget } from "../ipc/navigationTarget";
 import { useRuntimeContext } from "../ipc/runtimeContext";
-import { decodeDaemonOverview } from "../ipc/connectedProjections";
+import { decodeDaemonOverview, type DaemonOverviewProjection } from "../ipc/connectedProjections";
 import {
   isProfileDetailQualified,
   profileDetail,
@@ -34,8 +34,10 @@ import {
 } from "./OverviewSignals";
 import {
   ParityOperationDrawer,
+  decodeRecordList,
   isConfinedEnterpriseSession,
   readUrlSearchParam,
+  syncUrlSearchParams,
   useProjectDirectory,
   useUrlSearchParamSync,
 } from "./shared";
@@ -47,13 +49,46 @@ export type { DaemonStatusSummary } from "./OverviewSignals";
 const GLOBAL_REQUEST: GuiQueryInput = { project_id: null, payload: {} };
 const EMPTY_QUALIFIED_REFS: ReadonlySet<string> = new Set();
 
-function decodeOverviewProfiles(value: unknown) {
-  return profilePage(value).profiles;
+function isUsableProfile(profile: ProviderProfileRow): boolean {
+  return profile.subjectStatus !== "revoked" && profile.subjectStatus !== "suspended";
+}
+
+function decodeAnyItemExists(value: unknown): boolean {
+  return decodeRecordList(value, ["items", "runs", "conversations"]).length > 0;
+}
+
+function pushGuidedSetupHistory(open: boolean, draftId: string | null): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (open) {
+      params.set("guidedSetup", "1");
+      if (draftId) {
+        params.set("guidedDraft", draftId);
+      } else {
+        params.delete("guidedDraft");
+      }
+    } else {
+      params.delete("guidedSetup");
+      params.delete("guidedDraft");
+    }
+    const search = params.toString();
+    window.history.pushState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${search ? `?${search}` : ""}`,
+    );
+  } catch {
+    // Environnement sans History API
+  }
 }
 
 export function OverviewSpace({
   transport,
   daemonStatus,
+  overview,
   onNavigateSpace,
   onConfigureModel,
   onOpenApprovals,
@@ -68,9 +103,11 @@ export function OverviewSpace({
 }: {
   transport: TransportAdapter;
   daemonStatus?: Reading<DaemonStatusSummary>;
+  /** AUI-1071 : lecture GetOverview partagée avec le shell pour éviter un appel dupliqué au montage. */
+  overview?: Reading<DaemonOverviewProjection>;
   onNavigateSpace: (spaceId: SpaceId | "chat") => void;
   onConfigureModel?: () => void;
-  onOpenApprovals?: () => void;
+  onOpenApprovals?: (approvalId?: string) => void;
   autoLoad?: boolean;
   focusRequest?: OverviewFocusRequest | null;
   refreshSignal?: number;
@@ -85,24 +122,89 @@ export function OverviewSpace({
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const [attempt, setAttempt] = useState(0);
   const [loadedExplicitly, setLoadedExplicitly] = useState(false);
+
+  // AUI-1072 : reprend la préparation guidée et le brouillon ciblé depuis l’URL.
   const [showGuidedSetup, setShowGuidedSetup] = useState(
-    () => readUrlSearchParam("guidedSetup") === "1",
+    () => readUrlSearchParam("guidedSetup") === "1" || Boolean(readUrlSearchParam("guidedDraft")),
   );
-  useUrlSearchParamSync({ guidedSetup: showGuidedSetup ? "1" : null });
-  const [resumeDraftTarget, setResumeDraftTarget] = useState<GuidedResumeTarget | null>(null);
+  const [resumeDraftTarget, setResumeDraftTarget] = useState<GuidedResumeTarget | null>(() => {
+    const draftId = readUrlSearchParam("guidedDraft");
+    return draftId
+      ? {
+          draftId,
+          name: "",
+          templateVersionId: "",
+          revision: 0,
+          state: "draft",
+          nonce: 1,
+        }
+      : null;
+  });
+  useUrlSearchParamSync({
+    guidedSetup: showGuidedSetup ? "1" : null,
+    guidedDraft: showGuidedSetup ? (resumeDraftTarget?.draftId ?? null) : null,
+  });
+
+  const [showResolvedAlerts, setShowResolvedAlerts] = useState(false);
+  const [alertPages, setAlertPages] = useState<{
+    readonly scopeKey: string;
+    readonly cursors: readonly string[];
+  }>({ scopeKey: "", cursors: [] });
+
   const [internalFocusReq, setInternalFocusReq] = useState<OverviewFocusRequest | null>(null);
   const guidedHeadingRef = useRef<HTMLHeadingElement | null>(null);
-  const resumeNonce = useRef(0);
+  const resumeNonce = useRef(1);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onPopState = (): void => {
+      const nextDraftId = readUrlSearchParam("guidedDraft");
+      const nextOpen = readUrlSearchParam("guidedSetup") === "1" || Boolean(nextDraftId);
+      setShowGuidedSetup(nextOpen);
+      if (nextOpen && nextDraftId) {
+        resumeNonce.current += 1;
+        setResumeDraftTarget({
+          draftId: nextDraftId,
+          name: "",
+          templateVersionId: "",
+          revision: 0,
+          state: "draft",
+          nonce: resumeNonce.current,
+        });
+      } else if (!nextOpen) {
+        setResumeDraftTarget(null);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, []);
 
   const isLoaded = loadedExplicitly || autoLoad;
   const effectiveAttempt = attempt + refreshSignal;
   const projectsDir = useProjectDirectory(transport, null, effectiveAttempt, isLoaded);
   const projectId = projectsDir.selectedProjectId;
-  // Global totals and the durable draft inbox remain visible across the project directory.
   const global = isLoaded ? GLOBAL_REQUEST : null;
-  const scopedRequest = useMemo<GuiQueryInput | null>(
-    () => (isLoaded ? { project_id: projectId, payload: {} } : null),
-    [isLoaded, projectId],
+
+  // AUI-0805 : filtre les alertes actives par défaut et gère la pagination par curseur.
+  const alertScopeKey = `${projectId ?? "all"}|${String(showResolvedAlerts)}|${String(effectiveAttempt)}`;
+  const activeAlertCursors = alertPages.scopeKey === alertScopeKey ? alertPages.cursors : [];
+  const alertCursor = activeAlertCursors.at(-1) ?? null;
+  const alertsRequest = useMemo<GuiQueryInput | null>(
+    () =>
+      isLoaded
+        ? {
+            project_id: projectId,
+            payload: {
+              ...(showResolvedAlerts ? {} : { state: "active" }),
+              ...(alertCursor ? { opaque_cursor: alertCursor } : {}),
+            },
+          }
+        : null,
+    [alertCursor, isLoaded, projectId, showResolvedAlerts],
   );
   const profilesRequest = useMemo<GuiQueryInput | null>(
     () => (isLoaded ? { project_id: null, payload: { limit: 50, after_profile_id: null } } : null),
@@ -122,31 +224,35 @@ export function OverviewSpace({
     decodeDaemonStatusSummary,
     effectiveAttempt,
   );
-  const overviewRead = useIpcRead(
+  // AUI-1071 : réutilise la lecture GetOverview fournie par le shell quand disponible.
+  const internalOverviewRead = useIpcRead(
     transport,
     "GetOverview",
-    global,
+    overview ? null : global,
     decodeDaemonOverview,
     effectiveAttempt,
   );
+  const overviewRead = overview ?? internalOverviewRead;
+
+  // AUI-1068 : décode la page complète (profiles + next) pour détecter la troncature.
   const profilesRead = useIpcRead(
     transport,
     "ListProviderProfiles",
     profilesRequest,
-    decodeOverviewProfiles,
+    profilePage,
     effectiveAttempt,
   );
   const projectProfilesRead = useIpcRead(
     transport,
     "ListProviderProfiles",
     projectProfilesRequest,
-    decodeOverviewProfiles,
+    profilePage,
     effectiveAttempt,
   );
   const alertsRead = useIpcRead(
     transport,
     "ListAlerts",
-    scopedRequest,
+    alertsRequest,
     decodeOverviewAlerts,
     effectiveAttempt,
   );
@@ -163,6 +269,7 @@ export function OverviewSpace({
     setAttempt((previous) => previous + 1);
     onRefresh?.();
   }, [onRefresh]);
+
   const displayedOverview =
     overviewRead.state === "ready" ? overviewRead.data : (overviewRead.previousData ?? null);
   const counterError = overviewRead.state === "error" || projectsDir.projectsRead.state === "error";
@@ -175,85 +282,112 @@ export function OverviewSpace({
   const projectsKnownEmpty =
     (projectsDir.projectsRead.state === "ready" && projectsDir.projects.length === 0) ||
     (displayedOverview !== null && displayedOverview.projectsCount === 0);
-  const userProfilesData =
+
+  const userProfilesPage =
     profilesRead.state === "ready" ? profilesRead.data : (profilesRead.previousData ?? null);
-  const projectProfilesData =
+  const projectProfilesPage =
     projectProfilesRead.state === "ready"
       ? projectProfilesRead.data
       : (projectProfilesRead.previousData ?? null);
+
+  // AUI-1068 : évalue la complétude des lectures de profils avant de conclure à l’absence de modèle.
+  const userProfilesComplete = profilesRead.state === "ready" && profilesRead.data.next === null;
+  const projectProfilesComplete =
+    projectId === null ||
+    (projectProfilesRead.state === "ready" && projectProfilesRead.data.next === null);
+  const anyProfileReadError =
+    profilesRead.state === "error" || (projectId !== null && projectProfilesRead.state === "error");
+
   const scopedProfiles = useMemo(() => {
-    if (userProfilesData === null && projectProfilesData === null) {
+    if (userProfilesPage === null && projectProfilesPage === null) {
       return null;
     }
     const merged = new Map<
       string,
       { readonly profile: ProviderProfileRow; readonly scope: string | null }
     >();
-    for (const profile of userProfilesData ?? []) {
+    for (const profile of userProfilesPage?.profiles ?? []) {
       merged.set(`${profile.id}@${String(profile.version)}`, { profile, scope: null });
     }
-    for (const profile of projectProfilesData ?? []) {
+    for (const profile of projectProfilesPage?.profiles ?? []) {
       merged.set(`${profile.id}@${String(profile.version)}`, { profile, scope: projectId });
     }
     return [...merged.values()];
-  }, [projectId, projectProfilesData, userProfilesData]);
-  const profilesData = useMemo(
-    () => (scopedProfiles ? scopedProfiles.map((entry) => entry.profile) : null),
+  }, [projectId, projectProfilesPage, userProfilesPage]);
+
+  // AUI-1069 : exclut les profils révoqués ou suspendus du calcul des modèles utilisables.
+  const usableScopedProfiles = useMemo(
+    () =>
+      scopedProfiles ? scopedProfiles.filter(({ profile }) => isUsableProfile(profile)) : null,
     [scopedProfiles],
   );
-  const [observedQualifiedRefs, setObservedQualifiedRefs] = useState<ReadonlySet<string>>(
-    () => new Set(),
+  const profilesData = useMemo(
+    () => (usableScopedProfiles ? usableScopedProfiles.map((entry) => entry.profile) : null),
+    [usableScopedProfiles],
   );
+
+  const [probeOutcome, setProbeOutcome] = useState<{
+    readonly signature: string;
+    readonly qualifiedRefs: ReadonlySet<string>;
+    readonly failedCount: number;
+  }>({
+    signature: "",
+    qualifiedRefs: EMPTY_QUALIFIED_REFS,
+    failedCount: 0,
+  });
+
+  // AUI-3102 : sépare gouvernance d’organisation, relais configuré et disponibilité réellement vérifiée.
   const enterpriseManaged =
     isConfinedEnterpriseSession(runtime) ||
     Boolean(runtime.persistentWorkspace?.c14_relay_configured) ||
     runtime.hasAifmConfigured ||
     !runtime.allowLocalApiKeys;
-  const hasEnterpriseModelReady =
-    enterpriseManaged &&
-    (Boolean(runtime.persistentWorkspace?.c14_relay_configured) ||
-      Boolean(runtime.persistentWorkspace?.model_profile_id) ||
-      runtime.hasAifmConfigured ||
-      !runtime.allowLocalApiKeys);
+  const enterpriseRelayConfigured =
+    Boolean(runtime.persistentWorkspace?.c14_relay_configured) || runtime.hasAifmConfigured;
+  const enterpriseModelLabel = runtime.persistentWorkspace?.model_profile_id?.trim() || null;
+
   const hasDirectlyQualifiedModel =
-    hasEnterpriseModelReady ||
-    (profilesData !== null &&
-      profilesData.some(
-        (profile) => profile.qualification === "qualified" || profile.qualification === "ready",
-      ));
+    profilesData !== null &&
+    profilesData.some(
+      (profile) =>
+        isUsableProfile(profile) &&
+        (profile.qualification === "qualified" || profile.qualification === "ready"),
+    );
+
+  const unverifiedCandidates = useMemo(
+    () =>
+      usableScopedProfiles && !hasDirectlyQualifiedModel
+        ? usableScopedProfiles.filter(
+            ({ profile }) =>
+              profile.qualification !== "qualified" && profile.qualification !== "ready",
+          )
+        : [],
+    [hasDirectlyQualifiedModel, usableScopedProfiles],
+  );
   const pendingProbeSignature = useMemo(
     () =>
-      scopedProfiles && !hasDirectlyQualifiedModel
-        ? scopedProfiles
-            .filter(
-              ({ profile }) =>
-                profile.qualification !== "qualified" && profile.qualification !== "ready",
-            )
-            .slice(0, 3)
-            .map(
-              ({ profile, scope }) =>
-                `${scope ?? "user"}:${profile.id}:${String(profile.version)}:${profile.reference}`,
-            )
-            .join("|")
-        : "",
-    [hasDirectlyQualifiedModel, scopedProfiles],
+      unverifiedCandidates
+        .slice(0, 3)
+        .map(
+          ({ profile, scope }) =>
+            `${scope ?? "user"}:${profile.id}:${String(profile.version)}:${profile.reference}`,
+        )
+        .join("|"),
+    [unverifiedCandidates],
   );
+  const probeTruncatedCount = Math.max(0, unverifiedCandidates.length - 3);
+
   useEffect(() => {
     if (
       !isLoaded ||
-      !scopedProfiles ||
+      !usableScopedProfiles ||
       hasDirectlyQualifiedModel ||
       pendingProbeSignature.length === 0
     ) {
       return;
     }
-    // AUD-P5-UNLEASH-023 : borner la vérification aux 3 premiers profils non qualifiés
-    // et ne déclencher aucun appel GetProviderProfile dès qu'un profil qualifié est déjà connu.
-    const pendingEntries = scopedProfiles
-      .filter(
-        ({ profile }) => profile.qualification !== "qualified" && profile.qualification !== "ready",
-      )
-      .slice(0, 3);
+    const pendingEntries = unverifiedCandidates.slice(0, 3);
+    const sig = pendingProbeSignature;
     let cancelled = false;
     void Promise.allSettled(
       pendingEntries.map(async ({ profile, scope }) => {
@@ -261,17 +395,25 @@ export function OverviewSpace({
           project_id: scope,
           payload: { profile_id: profile.id, profile_version: profile.version },
         });
-        return isProfileDetailQualified(profileDetail(response.result)) ? profile.reference : null;
+        const detail = profileDetail(response.result);
+        const usable =
+          detail.subjectStatus !== "revoked" &&
+          detail.subjectStatus !== "suspended" &&
+          isProfileDetailQualified(detail);
+        return usable ? profile.reference : null;
       }),
     ).then((results) => {
       if (cancelled) return;
       const next = new Set<string>();
+      let failedCount = 0;
       for (const item of results) {
         if (item.status === "fulfilled" && item.value !== null) {
           next.add(item.value);
+        } else if (item.status === "rejected") {
+          failedCount += 1;
         }
       }
-      setObservedQualifiedRefs(next);
+      setProbeOutcome({ signature: sig, qualifiedRefs: next, failedCount });
     });
     return () => {
       cancelled = true;
@@ -281,33 +423,86 @@ export function OverviewSpace({
     hasDirectlyQualifiedModel,
     isLoaded,
     pendingProbeSignature,
-    scopedProfiles,
     transport,
+    unverifiedCandidates,
+    usableScopedProfiles,
   ]);
+
+  const probeSettledForSignature =
+    pendingProbeSignature.length === 0 || probeOutcome.signature === pendingProbeSignature;
   const effectiveObservedRefs =
-    !isLoaded || !scopedProfiles || pendingProbeSignature.length === 0
+    !isLoaded ||
+    !usableScopedProfiles ||
+    !probeSettledForSignature ||
+    pendingProbeSignature.length === 0
       ? EMPTY_QUALIFIED_REFS
-      : observedQualifiedRefs;
+      : probeOutcome.qualifiedRefs;
+  const probeFailedCount = probeSettledForSignature ? probeOutcome.failedCount : 0;
+
   const isOverviewProfileQualified = useCallback(
     (profile: ProviderProfileRow) =>
-      profile.qualification === "qualified" ||
-      profile.qualification === "ready" ||
-      effectiveObservedRefs.has(profile.reference),
+      isUsableProfile(profile) &&
+      (profile.qualification === "qualified" ||
+        profile.qualification === "ready" ||
+        effectiveObservedRefs.has(profile.reference)),
     [effectiveObservedRefs],
   );
-  const hasQualifiedModel =
-    hasEnterpriseModelReady ||
-    (profilesData !== null && profilesData.some(isOverviewProfileQualified));
+  const hasVerifiedQualifiedModel =
+    profilesData !== null && profilesData.some(isOverviewProfileQualified);
+
+  // AUI-1068 : ne conclure à l’absence de modèle qu’après vérification complète de toutes les portées.
+  const modelVerificationComplete =
+    userProfilesComplete &&
+    projectProfilesComplete &&
+    probeSettledForSignature &&
+    probeFailedCount === 0 &&
+    probeTruncatedCount === 0;
   const modelsKnownUnconfigured =
-    !hasEnterpriseModelReady && profilesData !== null && !hasQualifiedModel;
+    !enterpriseManaged && !hasVerifiedQualifiedModel && modelVerificationComplete;
+  const modelVerificationUnknown =
+    !hasVerifiedQualifiedModel &&
+    !modelVerificationComplete &&
+    (anyProfileReadError ||
+      probeFailedCount > 0 ||
+      probeTruncatedCount > 0 ||
+      profilesRead.state === "ready" ||
+      projectProfilesRead.state === "ready");
+
   const showQuickstart = isLoaded && (projectsKnownEmpty || modelsKnownUnconfigured);
-  const hasFirstActionDone = Boolean(
+
+  // AUI-3103 : vérifie la première action à partir d’exécutions (actives ou terminées),
+  // d’une automatisation appliquée ou d’une conversation existante — jamais d’un simple objectif ou brouillon.
+  const hasFirstActionFromOverview = Boolean(
     displayedOverview &&
     (displayedOverview.activeRunsCount > 0 ||
-      displayedOverview.activeMissionsCount > 0 ||
-      displayedOverview.activeGoalsCount > 0 ||
-      displayedOverview.guidedSetupDrafts.length > 0),
+      displayedOverview.guidedSetupDrafts.some((draft) => draft.state === "applied")),
   );
+  const firstActionProbeReq = useMemo<GuiQueryInput | null>(
+    () =>
+      showQuickstart && !hasFirstActionFromOverview && projectId !== null
+        ? { project_id: projectId, payload: { page_size: 1 } }
+        : null,
+    [hasFirstActionFromOverview, projectId, showQuickstart],
+  );
+  const anyRunRead = useIpcRead(
+    transport,
+    "ListRuns",
+    firstActionProbeReq,
+    decodeAnyItemExists,
+    effectiveAttempt,
+  );
+  const anyConvRead = useIpcRead(
+    transport,
+    "ListConversations",
+    firstActionProbeReq,
+    decodeAnyItemExists,
+    effectiveAttempt,
+  );
+  const hasFirstActionDone =
+    hasFirstActionFromOverview ||
+    (anyRunRead.state === "ready" && anyRunRead.data) ||
+    (anyConvRead.state === "ready" && anyConvRead.data);
+
   const effectiveFocusRequest =
     internalFocusReq && (!focusRequest || internalFocusReq.nonce >= focusRequest.nonce)
       ? internalFocusReq
@@ -317,9 +512,24 @@ export function OverviewSpace({
     effectiveDaemon.state === "ready"
       ? effectiveDaemon.data
       : (effectiveDaemon.previousData ?? null);
+  const profilesLoading =
+    profilesRead.state === "loading" ||
+    (projectId !== null && projectProfilesRead.state === "loading");
   const qualifiedModelsCount =
-    profilesData !== null ? profilesData.filter(isOverviewProfileQualified).length : 0;
-  const totalModelsCount = profilesData?.length ?? 0;
+    profilesData !== null ? profilesData.filter(isOverviewProfileQualified).length : null;
+  const totalModelsCount = profilesData !== null ? profilesData.length : null;
+  const chartModelsStatus: "ready" | "loading" | "error" | "unknown" =
+    profilesData === null
+      ? anyProfileReadError
+        ? "error"
+        : profilesLoading
+          ? "loading"
+          : "unknown"
+      : anyProfileReadError
+        ? "error"
+        : !modelVerificationComplete && !hasVerifiedQualifiedModel
+          ? "unknown"
+          : "ready";
   const configuredPoolLimit =
     displayedOverview?.configuredLimit ?? effectiveDaemonData?.configuredLimit ?? 5;
   const hardPoolLimit = displayedOverview?.hardMaxLimit ?? effectiveDaemonData?.hardMaxLimit ?? 50;
@@ -356,6 +566,31 @@ export function OverviewSpace({
       ]
     : [];
 
+  const modelStepMessage = hasVerifiedQualifiedModel
+    ? enterpriseManaged
+      ? enterpriseModelLabel
+        ? `Modèle gouverné vérifié : ${enterpriseModelLabel}.`
+        : "Un modèle gouverné vérifié est prêt."
+      : "Un modèle prêt à l’emploi est disponible."
+    : enterpriseManaged && enterpriseRelayConfigured
+      ? enterpriseModelLabel
+        ? `Relais d’entreprise configuré (${enterpriseModelLabel}) — disponibilité non vérifiée.`
+        : "Relais d’entreprise configuré — disponibilité non vérifiée."
+      : enterpriseManaged
+        ? "Modèles gérés par l’organisation — aucun relais ni profil vérifié (disponibilité inconnue)."
+        : modelVerificationUnknown
+          ? "Disponibilité des modèles non vérifiée (lecture partielle ou indisponible)."
+          : "Ajoutez un modèle local ou cloud pour démarrer.";
+
+  const handleToggleGuidedSetup = useCallback(() => {
+    const nextOpen = !showGuidedSetup;
+    if (nextOpen) {
+      setResumeDraftTarget(null);
+    }
+    setShowGuidedSetup(nextOpen);
+    pushGuidedSetupHistory(nextOpen, null);
+  }, [showGuidedSetup]);
+
   return (
     <section
       className="panel-card space-panel space-stack orchestration-space overview-space"
@@ -376,37 +611,38 @@ export function OverviewSpace({
             <span className="space-muted">Mise en route guidée</span>
           </div>
           <ol className="overview-quickstart-steps">
-            <li className="overview-quickstart-step" data-done={hasQualifiedModel}>
+            <li className="overview-quickstart-step" data-done={hasVerifiedQualifiedModel}>
               <div>
                 <div className="overview-quickstart-step-head">
                   <span className="overview-quickstart-index" aria-hidden="true">
-                    {hasQualifiedModel ? <Icon name="check" /> : "1"}
+                    {hasVerifiedQualifiedModel ? <Icon name="check" /> : "1"}
                   </span>
                   <strong>Modèle IA</strong>
                 </div>
-                <p>
-                  {hasEnterpriseModelReady
-                    ? "Modèle entreprise actif via le relais IA gouverné (Astra 6.3 / AI-Guard)."
-                    : hasQualifiedModel
-                      ? "Un modèle prêt à l’emploi est disponible."
-                      : "Ajoutez un modèle local ou cloud pour démarrer."}
-                </p>
+                <p>{modelStepMessage}</p>
               </div>
               {enterpriseManaged ? (
                 <span className="badge badge-success">Gouverné par l’entreprise</span>
               ) : (
-                <Button
-                  className="control-button"
-                  onPress={() => {
-                    if (onConfigureModel) {
-                      onConfigureModel();
-                    } else {
-                      onNavigateSpace("settings");
-                    }
-                  }}
-                >
-                  Configurer un modèle IA
-                </Button>
+                <div className="space-actions">
+                  {modelVerificationUnknown ? (
+                    <Button className="control-button" onPress={refresh}>
+                      Revérifier les modèles
+                    </Button>
+                  ) : null}
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      if (onConfigureModel) {
+                        onConfigureModel();
+                      } else {
+                        onNavigateSpace("settings");
+                      }
+                    }}
+                  >
+                    Configurer un modèle IA
+                  </Button>
+                </div>
               )}
             </li>
             <li className="overview-quickstart-step" data-done={hasProjects}>
@@ -457,10 +693,7 @@ export function OverviewSpace({
                 <Button
                   className="control-button"
                   aria-expanded={showGuidedSetup}
-                  onPress={() => {
-                    if (!showGuidedSetup) setResumeDraftTarget(null);
-                    setShowGuidedSetup((open) => !open);
-                  }}
+                  onPress={handleToggleGuidedSetup}
                 >
                   {showGuidedSetup ? "Fermer la préparation" : "Préparer une automatisation"}
                 </Button>
@@ -498,10 +731,7 @@ export function OverviewSpace({
             <Button
               className="control-button"
               aria-expanded={showGuidedSetup}
-              onPress={() => {
-                if (!showGuidedSetup) setResumeDraftTarget(null);
-                setShowGuidedSetup((open) => !open);
-              }}
+              onPress={handleToggleGuidedSetup}
             >
               {showGuidedSetup ? "Fermer la préparation" : "Préparer une automatisation"}
             </Button>
@@ -522,6 +752,16 @@ export function OverviewSpace({
               Terminal
             </Button>
           </div>
+          {isLoaded && !enterpriseManaged && anyProfileReadError && !hasVerifiedQualifiedModel ? (
+            <div className="space-actions space-mt-2" role="status">
+              <span className="space-muted">
+                Vérification des modèles incomplète (une portée n’a pas pu être relue).
+              </span>
+              <Button className="control-button" onPress={refresh}>
+                Réessayer la vérification
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
 
@@ -535,7 +775,9 @@ export function OverviewSpace({
               <Skeleton variant="space" label="Chargement de l’assistant d’automatisation…" />
             }
           >
+            {/* AUI-1162 : isole l’état embarqué d’AutomationsSpace lors d’un changement de projet. */}
             <AutomationsSpace
+              key={projectId ?? "all"}
               transport={transport}
               projectId={projectId}
               showParityDrawer={false}
@@ -625,6 +867,7 @@ export function OverviewSpace({
                   ]}
                   qualifiedModels={qualifiedModelsCount}
                   totalModels={totalModelsCount}
+                  modelsStatus={chartModelsStatus}
                 />
                 <CapacityGaugeChart
                   activeSlots={activePoolSlots}
@@ -664,12 +907,35 @@ export function OverviewSpace({
             projects={projectsDir.projects}
             projectId={projectId}
             refresh={refresh}
-            onReviewApprovals={
-              onOpenApprovals ??
-              (() => {
+            showResolvedAlerts={showResolvedAlerts}
+            onToggleResolvedAlerts={(show) => {
+              setShowResolvedAlerts(show);
+              setAlertPages({ scopeKey: "", cursors: [] });
+            }}
+            hasPreviousAlertsPage={activeAlertCursors.length > 0}
+            onPreviousAlertsPage={() => {
+              setAlertPages({
+                scopeKey: alertScopeKey,
+                cursors: activeAlertCursors.slice(0, -1),
+              });
+            }}
+            onNextAlertsPage={(nextCursor) => {
+              setAlertPages({
+                scopeKey: alertScopeKey,
+                cursors: [...activeAlertCursors, nextCursor],
+              });
+            }}
+            onReviewApprovals={(approvalId) => {
+              // AUI-0806 : transmet l’approbation choisie et la synchronise dans ?approval= pour GuardSettings.
+              if (onOpenApprovals) {
+                onOpenApprovals(approvalId);
+              } else {
                 onNavigateSpace("settings");
-              })
-            }
+              }
+              if (approvalId) {
+                syncUrlSearchParams({ approval: approvalId });
+              }
+            }}
             onOpenActivity={() => {
               onNavigateSpace("activity");
             }}
@@ -685,6 +951,7 @@ export function OverviewSpace({
                 nonce: resumeNonce.current,
               });
               setShowGuidedSetup(true);
+              pushGuidedSetupHistory(true, draft.draftId);
             }}
           />
         </>

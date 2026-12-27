@@ -117,6 +117,8 @@ export function LocalProviderProfileForm({
 }) {
   const id = useId();
   const runtime = useRuntimeContext();
+  const isRemoteWebSession =
+    runtime.runtimeMode === "web" || runtime.remoteSession?.remote_mode === true;
   const k8sOrEnterpriseLocked =
     isEnterprisePolicyLocked(runtime.remoteSession) ||
     isK8sManagedWorkspace(runtime.remoteSession) ||
@@ -298,9 +300,13 @@ export function LocalProviderProfileForm({
         </label>
       </fieldset>
       <p className="provider-create-note" id={`${id}-hint`}>
-        {provider.kind === "ollama"
-          ? "Indiquez l’adresse locale sur votre poste (ex. http://127.0.0.1:11434, sans /api/chat). Exécution strictement locale, sans aucun envoi externe."
-          : "Indiquez l’adresse locale sur votre poste avec le chemin /v1. Exécution strictement locale, sans aucun envoi externe."}
+        {isRemoteWebSession
+          ? provider.kind === "ollama"
+            ? "Indiquez l’adresse locale accessible depuis la machine hôte qui exécute le service Unleash (et non votre poste navigateur, ex. http://127.0.0.1:11434 sans /api/chat). Exécution locale à l’hôte, sans envoi externe."
+            : "Indiquez l’adresse locale accessible depuis la machine hôte qui exécute le service Unleash (et non votre poste navigateur) avec le chemin /v1. Exécution locale à l’hôte, sans envoi externe."
+          : provider.kind === "ollama"
+            ? "Indiquez l’adresse locale sur votre poste (ex. http://127.0.0.1:11434, sans /api/chat). Exécution strictement locale, sans aucun envoi externe."
+            : "Indiquez l’adresse locale sur votre poste avec le chemin /v1. Exécution strictement locale, sans aucun envoi externe."}
       </p>
       <ProfileCreationFeedback creation={creation} />
     </form>

@@ -182,17 +182,17 @@ describe("UX-28 & UX-07 — Workflows, Agents, Espaces & Persistance URL", () =>
     expect(screen.getByTestId("workflow-run-cancel-confirm")).toBeVisible();
     expect(transport.commands("CancelRun")).toHaveLength(0);
 
-    // Annulation du dialogue : rien n'est envoyé
+    // Annulation du dialogue : rien n'est envoyé (AUI-3057 : boutons explicites)
     await user.click(
       within(screen.getByTestId("workflow-run-cancel-confirm")).getByRole("button", {
-        name: "Annuler",
+        name: "Continuer l’exécution",
       }),
     );
     expect(transport.commands("CancelRun")).toHaveLength(0);
 
     // Confirmation explicite : commande CancelRun émise
     await user.click(screen.getByRole("button", { name: "Annuler l’exécution" }));
-    await user.click(screen.getByRole("button", { name: "Confirmer l’annulation" }));
+    await user.click(screen.getByRole("button", { name: "Arrêter cette exécution" }));
     await waitFor(() => {
       expect(transport.commands("CancelRun")).toHaveLength(1);
     });
@@ -243,7 +243,8 @@ describe("UX-28 & UX-07 — Workflows, Agents, Espaces & Persistance URL", () =>
         onChange={onChange}
       />,
     );
-    await user.click(screen.getByRole("button", { name: "Supprimer l’entrée alpha" }));
+    // AUI-0765 : aria-label aligné sur le libellé visible « Retirer l’entrée … » (WCAG 2.5.3)
+    await user.click(screen.getByRole("button", { name: "Retirer l’entrée alpha" }));
     expect(onChange).toHaveBeenCalledWith({ beta: "v2" });
   });
 
@@ -269,9 +270,10 @@ describe("UX-28 & UX-07 — Workflows, Agents, Espaces & Persistance URL", () =>
         onImportWorkflowJson={vi.fn()}
       />,
     );
-    expect(screen.getByTestId("workflow-dry-run-button")).toHaveTextContent("Simulation à blanc");
+    // AUI-0770, AUI-0773 & AUI-0774 : « Simuler le workflow » et séparation validation structurelle vs garde observée
+    expect(screen.getByTestId("workflow-dry-run-button")).toHaveTextContent("Simuler le workflow");
     expect(screen.getByTestId("workflow-dry-run-card")).toHaveTextContent(
-      "Garde de sécurité active",
+      "Validation structurelle",
     );
     expect(screen.getByTestId("workflow-dry-run-card").textContent).not.toContain("GuardPort");
     expect(screen.getByTestId("workflow-collapse-all")).not.toHaveAttribute("aria-expanded");
@@ -307,8 +309,9 @@ describe("UX-28 & UX-07 — Workflows, Agents, Espaces & Persistance URL", () =>
       within(quickstart).queryByRole("button", { name: /Configurer un modèle IA/i }),
     ).toBeNull();
     const steps = quickstart.querySelectorAll("li.overview-quickstart-step");
-    expect(steps[0]).toHaveAttribute("data-done", "true");
-    expect(steps[2]).toHaveAttribute("data-done", "true");
+    // AUI-3102 & AUI-3103 : sans profil qualifié ni exécution/automatisation/conversation, les étapes 1 et 3 restent à faire
+    expect(steps[0]).toHaveAttribute("data-done", "false");
+    expect(steps[2]).toHaveAttribute("data-done", "false");
     expect(screen.queryByText("Raccourcis des espaces")).toBeNull();
   });
 

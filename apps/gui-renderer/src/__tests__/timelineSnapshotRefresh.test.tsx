@@ -124,7 +124,9 @@ it.each([
       });
       await Promise.resolve();
     });
-    expect(screen.getByText(/Curseur : seq/)).toHaveTextContent("seq " + String(sequence));
+    expect(screen.getByText(/Curseur : séquence/)).toHaveTextContent(
+      "séquence " + String(sequence),
+    );
     expect(
       screen.queryAllByTestId(/^event-row-/).map((b) => b.dataset.testid),
       "page alignée sur le nouveau curseur",

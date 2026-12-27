@@ -548,7 +548,9 @@ pub(super) async fn query_search_knowledge(
     let Some(project_id) = query.project_id else {
         return Err(invalid_projection());
     };
-    let (limit, _) = parse_pagination(input.page_size, input.opaque_cursor.as_deref())?;
+    // AUI-3061: `store.search_knowledge` émet et valide ses propres curseurs opaques `p_*` ;
+    // `parse_pagination` n'accepte que `off:*` et ne doit donc valider que `page_size`.
+    let (limit, _) = parse_pagination(input.page_size, None)?;
     let entity_kinds = map_knowledge_entity_kinds(input.kinds.as_deref())?;
     let required_freshness = match input.freshness.as_deref() {
         Some("fresh") => RequiredFreshness::Current,

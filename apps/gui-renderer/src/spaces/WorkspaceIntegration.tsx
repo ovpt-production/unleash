@@ -7,12 +7,13 @@ import { workflowStateLabel } from "../components/workflows/workflowGraphModel";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
-import { CatalogDetails, CatalogSteps, branchLabel } from "./catalogPresentation";
+import { CatalogDetails, CatalogSteps, branchLabel, dateLabel } from "./catalogPresentation";
 import {
   CommandFeedbackBox,
   asOptionalRecord,
   decodeRecordList,
   isValidUuid,
+  readOptionalNumber,
   readOptionalString,
   readString,
   useSpaceCommand,
@@ -43,6 +44,8 @@ function decodeRuns(value: unknown) {
     const id = readOptionalString(record, "run_id");
     const missionId = readOptionalString(record, "mission_id");
     if (!id || !missionId) return [];
+    const startedAtMs =
+      readOptionalNumber(record, "started_at_ms") ?? readOptionalNumber(record, "created_at_ms");
     return [
       {
         id,
@@ -50,6 +53,7 @@ function decodeRuns(value: unknown) {
         workflow: readString(record, "workflow_version_id", "Workflow"),
         state: readString(record, "state", "unknown"),
         purpose: readOptionalString(record, "purpose"),
+        startedAtMs,
       },
     ];
   });
@@ -100,18 +104,26 @@ export function WorkspaceIntegration({
 }) {
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
+  const [localReadAttempt, setLocalReadAttempt] = useState(0);
+  const effectiveAttempt = attempt + localReadAttempt;
   const request = useMemo<GuiQueryInput>(
     () => ({ project_id: activeProject, payload: {} }),
     [activeProject],
   );
-  const runsRead = useIpcRead(transport, "ListRuns", request, decodeRuns, attempt);
-  const missionsRead = useIpcRead(transport, "ListMissions", request, decodeMissions, attempt);
+  const runsRead = useIpcRead(transport, "ListRuns", request, decodeRuns, effectiveAttempt);
+  const missionsRead = useIpcRead(
+    transport,
+    "ListMissions",
+    request,
+    decodeMissions,
+    effectiveAttempt,
+  );
   const policyRead = useIpcRead(
     transport,
     "ReadPolicySummary",
     request,
     decodePolicyVersion,
-    attempt,
+    effectiveAttempt,
   );
   const missions =
     missionsRead.state === "ready" ? missionsRead.data : (missionsRead.previousData ?? []);
@@ -184,8 +196,14 @@ export function WorkspaceIntegration({
   const missionId = selectedRun?.missionId ?? advancedMissionId ?? missions[0]?.id ?? null;
   const policyVersion = observedPolicy ?? manualPolicy.trim();
   const busy = command.state.kind === "submitting";
+  // AUI-0826 : bloquer toute nouvelle préparation ou publication tant qu'une issue reste incertaine/réessayable.
+  const commandBlocked =
+    command.state.kind === "outcome_unknown" ||
+    command.state.kind === "retryable" ||
+    command.state.kind === "stale_lineage";
   const canPrepare = Boolean(
     !readOnlySession &&
+    !commandBlocked &&
     targetRef &&
     source.headOid &&
     hex.trim() &&
@@ -206,11 +224,46 @@ export function WorkspaceIntegration({
   const matchPrepared = prepared?.selection === selection;
   const missingRequirements: string[] = [];
   if (readOnlySession) missingRequirements.push("session en lecture seule");
+  if (command.state.kind === "outcome_unknown")
+    missingRequirements.push("réconciliation du reçu précédent requise");
+  if (command.state.kind === "retryable")
+    missingRequirements.push("reprise sécurisée de la demande précédente requise");
+  if (command.state.kind === "stale_lineage")
+    missingRequirements.push("actualisation de la session du service requise");
   if (!targetRef) missingRequirements.push("branche cible");
   if (!hex.trim()) missingRequirements.push("empreinte du commit cible");
   if (!isValidUuid(runId)) missingRequirements.push("exécution active (UUID)");
   if (!missionId) missingRequirements.push("mission associée");
   if (!policyVersion) missingRequirements.push("version de politique");
+
+  // AUI-0827 : compter les exécutions par mission pour distinguer deux exécutions concurrentes d'une même mission.
+  const missionRunCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const run of runs) {
+      counts.set(run.missionId, (counts.get(run.missionId) ?? 0) + 1);
+    }
+    return counts;
+  }, [runs]);
+
+  const runOptions = runs.map((run, index) => {
+    const missionTitle =
+      missions.find((mission) => mission.id === run.missionId)?.title ??
+      `Exécution ${String(index + 1)}`;
+    const hasDuplicateMission = (missionRunCounts.get(run.missionId) ?? 0) > 1;
+    const shortId = `#${run.id.slice(0, 8)}`;
+    const started = run.startedAtMs !== null ? dateLabel(run.startedAtMs) : null;
+    const descParts = [workflowStateLabel(run.state), run.workflow, shortId];
+    if (started) descParts.push(started);
+    return {
+      value: run.id,
+      label: hasDuplicateMission ? `${missionTitle} · ${run.workflow} (${shortId})` : missionTitle,
+      description: descParts.join(" · "),
+      keywords: [run.id, run.workflow, run.state, missionTitle],
+    };
+  });
+
+  const runsError = runsRead.state === "error";
+  const missionsError = missionsRead.state === "error";
 
   return (
     <CatalogDetails title="Préparer une intégration">
@@ -219,17 +272,39 @@ export function WorkspaceIntegration({
         label="Source, destination et publication"
         activeStep={matchPrepared ? 2 : 1}
       />
+      {/* AUI-0825 : distinguer explicitement une erreur de lecture ListRuns / ListMissions d'une liste vide */}
+      {runsError || missionsError ? (
+        <div className="space-error-box" role="alert" data-testid="integration-reads-error">
+          <div>
+            {runsError ? (
+              <p>
+                Impossible de lire les exécutions actives
+                {runsRead.previousData !== undefined ? " (données antérieures conservées)." : "."}
+              </p>
+            ) : null}
+            {missionsError ? (
+              <p>
+                Impossible de lire les missions du projet
+                {missionsRead.previousData !== undefined
+                  ? " (données antérieures conservées)."
+                  : "."}
+              </p>
+            ) : null}
+          </div>
+          <Button
+            className="control-button"
+            onPress={() => {
+              setLocalReadAttempt((value) => value + 1);
+            }}
+          >
+            Réessayer la lecture
+          </Button>
+        </div>
+      ) : null}
       <div className="catalog-fields">
         <SmartField
           label="Exécution du workflow"
-          options={runs.map((run, index) => ({
-            value: run.id,
-            label:
-              missions.find((mission) => mission.id === run.missionId)?.title ??
-              `Exécution ${String(index + 1)}`,
-            description: workflowStateLabel(run.state),
-            keywords: [run.id, run.workflow, run.state],
-          }))}
+          options={runOptions}
           value={selectedRun?.id ?? ""}
           onValueChange={(id) => {
             setSelectedRunId(id);
@@ -237,7 +312,11 @@ export function WorkspaceIntegration({
           }}
           clearable
           loading={runsRead.state === "loading"}
-          emptyMessage="Aucune exécution opérationnelle en cours observée pour ce projet."
+          emptyMessage={
+            runsError
+              ? "Lecture des exécutions en échec : réessayez ci-dessus."
+              : "Aucune exécution opérationnelle en cours observée pour ce projet."
+          }
         />
         <SmartField
           label="Branche cible"
@@ -369,9 +448,9 @@ export function WorkspaceIntegration({
         {prepared && matchPrepared ? (
           <Button
             className="control-button"
-            isDisabled={readOnlySession || busy}
+            isDisabled={readOnlySession || busy || commandBlocked}
             onPress={() => {
-              if (readOnlySession) return;
+              if (readOnlySession || commandBlocked) return;
               void command.submit("PublishIntegration", {
                 projectId: activeProject,
                 aggregateId: prepared.id,

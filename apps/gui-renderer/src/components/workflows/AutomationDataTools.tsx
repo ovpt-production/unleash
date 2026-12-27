@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useWorkflowCommand } from "./useWorkflowCommand";
 import {
@@ -10,9 +10,13 @@ import {
   parseCsvText,
   serializeCsvTable,
   validateCsvTable,
+  type CsvCellIssue,
+  type CsvColumnRule,
+  type CsvSchemaSpec,
+  type ParsedCsvTable,
 } from "../../ipc/csvEditor";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
-import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
+import type { GuiQueryInput, QueryResponse, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
 import { newUuid } from "../../ipc/uuid";
 import {
@@ -39,11 +43,39 @@ import { workflowLabel } from "./workflowGraphModel";
 import { modeBadge } from "./automationLabels";
 import "./automationDataTools.css";
 
+/** Aligné sur `crates/unleash-harness/src/engine/automation/csv.rs::MAX_CSV_COLUMNS`. */
+const MAX_CSV_COLUMNS = 64;
+const CSV_GRID_PAGE_SIZE = 50;
+const CSV_ISSUES_PAGE_SIZE = 25;
+const CSV_INLINE_SYNC_ROW_THRESHOLD = 200;
+const MAX_CATALOG_PAGES = 20;
+
 type AutomationRow = {
   readonly id: string;
   readonly version: number;
   readonly mode: string | null;
   readonly status: string;
+};
+
+type AutomationsPage = {
+  readonly items: readonly AutomationRow[];
+  readonly nextCursor: string | null;
+};
+
+type CatalogLoadState =
+  | { readonly state: "loading"; readonly items: readonly AutomationRow[] }
+  | {
+      readonly state: "ready";
+      readonly items: readonly AutomationRow[];
+      readonly truncated: boolean;
+    }
+  | { readonly state: "error"; readonly items: readonly AutomationRow[]; readonly message: string };
+
+type KnownAutomationDraft = {
+  readonly draftId: string;
+  readonly entryId: string;
+  readonly revision: number;
+  readonly state: string;
 };
 
 type CsvRevisionView = {
@@ -66,6 +98,96 @@ type AutomationEvaluationView = {
   readonly evaluationRunId: string | null;
   readonly limitations: readonly string[];
 };
+
+type EvaluationContext = {
+  readonly projectId: string | null;
+  readonly draftId: string;
+  readonly draftLabel: string;
+  readonly draftRevision: number;
+  readonly dataRevisionId: string | null;
+  readonly target: "fixture" | "test_service" | "live";
+};
+
+type ImportedOrigin =
+  | { readonly kind: "inline"; readonly snapshot: string }
+  | { readonly kind: "project_file"; readonly path: string; readonly snapshot: string };
+
+type LocalFileLoadState =
+  | { readonly kind: "idle" }
+  | { readonly kind: "reading"; readonly fileName: string }
+  | { readonly kind: "error"; readonly fileName: string; readonly message: string };
+
+const knownDraftsByTransport = new WeakMap<
+  TransportAdapter,
+  Map<string, readonly KnownAutomationDraft[]>
+>();
+
+function draftStorageKey(projectId: string | null): string {
+  return `unleash:m309:known-auto-drafts:${projectId ?? "__global__"}`;
+}
+
+function loadKnownDrafts(
+  transport: TransportAdapter,
+  projectId: string | null,
+): readonly KnownAutomationDraft[] {
+  const byProject = knownDraftsByTransport.get(transport);
+  const key = projectId ?? "__global__";
+  const inMem = byProject?.get(key);
+  if (inMem) {
+    return inMem;
+  }
+  if (typeof window === "undefined") {
+    return [];
+  }
+  try {
+    const raw = window.sessionStorage.getItem(draftStorageKey(projectId));
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const rows = parsed.flatMap((entry): KnownAutomationDraft[] => {
+      if (typeof entry !== "object" || entry === null) return [];
+      const rec = entry as Record<string, unknown>;
+      const draftId = readOptionalString(rec, "draftId");
+      const entryId = readOptionalString(rec, "entryId");
+      if (!draftId || !entryId) return [];
+      return [
+        {
+          draftId,
+          entryId,
+          revision: readNumber(rec, "revision", 1),
+          state: readString(rec, "state", "draft"),
+        },
+      ];
+    });
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+function saveKnownDraft(
+  transport: TransportAdapter,
+  projectId: string | null,
+  draft: KnownAutomationDraft,
+): readonly KnownAutomationDraft[] {
+  let byProject = knownDraftsByTransport.get(transport);
+  if (!byProject) {
+    byProject = new Map();
+    knownDraftsByTransport.set(transport, byProject);
+  }
+  const key = projectId ?? "__global__";
+  const existing = loadKnownDrafts(transport, projectId);
+  const next = [draft, ...existing.filter((item) => item.draftId !== draft.draftId)].slice(0, 30);
+  byProject.set(key, next);
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.setItem(draftStorageKey(projectId), JSON.stringify(next));
+    } catch {
+      // Ignore storage quota or sandbox restrictions
+    }
+  }
+  return next;
+}
 
 function decodeCsvRevisionView(value: unknown): CsvRevisionView {
   const rec = asRecord(value);
@@ -97,9 +219,13 @@ function decodeAutomationEvaluationView(value: unknown): AutomationEvaluationVie
   };
 }
 
-function decodeAutomations(value: unknown): AutomationRow[] {
+function decodeAutomationsPage(value: unknown): AutomationsPage {
   const rows = decodeRecordList(value, ["automations", "items"]);
-  return rows.map((row) => {
+  const nextCursor =
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? readOptionalString(value as Record<string, unknown>, "next_cursor")
+      : null;
+  const items = rows.map((row) => {
     const id = readOptionalString(row, "automation_id") ?? readOptionalString(row, "id");
     if (!id) {
       throw new Error("automation_id absent");
@@ -112,6 +238,7 @@ function decodeAutomations(value: unknown): AutomationRow[] {
       status: readString(row, "status", "draft"),
     };
   });
+  return { items, nextCursor };
 }
 
 function decodeCsvSources(value: unknown): string[] {
@@ -127,6 +254,13 @@ function decodeCsvSources(value: unknown): string[] {
     const root = roots.find((candidate) => path.startsWith(candidate));
     return root ? [path.slice(root.length)] : [];
   });
+}
+
+function evalTargetFrenchLabel(target: string): string {
+  if (target === "fixture" || target === "simulation") return "Simulation sans effet";
+  if (target === "test_service") return "Service de test";
+  if (target === "live") return "Cible réelle";
+  return formatEnumLabel(target);
 }
 
 // Le navigateur expose LF dans une zone de texte. Les parties inchangées de la cellule
@@ -156,6 +290,45 @@ function editedCsvCell(before: string, value: string): string {
   );
 }
 
+function deduplicateSchemaForValidation(schema: CsvSchemaSpec | null): {
+  readonly schema: CsvSchemaSpec | null;
+  readonly redundancyIssues: readonly CsvCellIssue[];
+} {
+  if (!schema) {
+    return { schema: null, redundancyIssues: [] };
+  }
+  const uniqueCounts = new Map<string, number>();
+  const duplicateUniqueNames = new Set<string>();
+  const dedupedColumns: CsvColumnRule[] = [];
+  for (const rule of schema.columns) {
+    if (rule.unique) {
+      const count = (uniqueCounts.get(rule.name) ?? 0) + 1;
+      uniqueCounts.set(rule.name, count);
+      if (count > 1) {
+        duplicateUniqueNames.add(rule.name);
+        // Garde la vérification de type mais évite la double insertion dans l'ensemble d'unicité
+        dedupedColumns.push({ ...rule, unique: false });
+        continue;
+      }
+    }
+    dedupedColumns.push(rule);
+  }
+  if (duplicateUniqueNames.size === 0) {
+    return { schema, redundancyIssues: [] };
+  }
+  const redundancyIssues: CsvCellIssue[] = Array.from(duplicateUniqueNames, (name) => ({
+    rowIndex: -1,
+    colIndex: -1,
+    columnName: name,
+    value: name,
+    reason: `Déclaration d’unicité redondante dans le schéma : la colonne « ${name} » comporte plusieurs règles unique=true. Supprimez la redondance dans le schéma JSON.`,
+  }));
+  return {
+    schema: { ...schema, columns: dedupedColumns },
+    redundancyIssues,
+  };
+}
+
 export function AutomationDataTools({
   transport,
   projectId,
@@ -164,6 +337,7 @@ export function AutomationDataTools({
   goal,
   parameters,
   modelPolicy,
+  active = true,
 }: {
   transport: TransportAdapter;
   projectId: string | null;
@@ -172,9 +346,11 @@ export function AutomationDataTools({
   goal: string;
   parameters: Record<string, unknown>;
   modelPolicy: string | null;
+  active?: boolean;
 }) {
   const { remoteSession } = useRuntimeContext();
   const readOnlySession = remoteSession?.read_only === true;
+  const maxRowsHintId = useId();
   const publishing = useRef<{ entry: string; version: number } | null>(null);
   const [sealedRevisionRef, setSealedRevisionRef] = useState("");
   const [restoredData, setRestoredData] = useState<{ context: string; revision: string } | null>(
@@ -195,15 +371,26 @@ export function AutomationDataTools({
     mode: string;
   } | null>(null);
   const validating = useRef<typeof validatedData>(null);
-  const [importedContent, setImportedContent] = useState<string | null>(null);
-  const importingContent = useRef<string | null>(null);
+  const [importedOrigin, setImportedOrigin] = useState<ImportedOrigin | null>(null);
+  const importingOrigin = useRef<ImportedOrigin | null>(null);
   const [consultedRun, setConsultedRun] = useState<string | null>(null);
   const [csvPath, setCsvPath] = useState("");
   const [knownPaths, setKnownPaths] = useState<readonly string[]>([]);
-  const [csvFileReadError, setCsvFileReadError] = useState<string | null>(null);
+  const [localFileLoadState, setLocalFileLoadState] = useState<LocalFileLoadState>({
+    kind: "idle",
+  });
   const localFileRead = useRef(0);
   const inlineImport = useRef(true);
   const [csvContent, setCsvContent] = useState("");
+  const [editedTable, setEditedTable] = useState<ParsedCsvTable | null>(null);
+  const [tableEditVersion, setTableEditVersion] = useState(0);
+  const [csvPage, setCsvPage] = useState(0);
+  const [showAllCsvIssues, setShowAllCsvIssues] = useState(false);
+  const [lastRemovedRow, setLastRemovedRow] = useState<{
+    readonly rowIndex: number;
+    readonly values: readonly string[];
+  } | null>(null);
+  const undoRemoveBtnRef = useRef<HTMLButtonElement | null>(null);
   const [csvParserProfile, setCsvParserProfile] = useState<"rfc4180" | "csv_semicolon">("rfc4180");
   const [csvMaxRowsText, setCsvMaxRowsText] = useState("1000");
   const [csvSchemaJson, setCsvSchemaJson] = useState(
@@ -231,44 +418,124 @@ export function AutomationDataTools({
     return fromUrl === "test_service" || fromUrl === "live" ? fromUrl : "fixture";
   });
   useUrlSearchParamSync({ evalTarget: evalTarget === "fixture" ? null : evalTarget });
-  const [confirmRealTarget, setConfirmRealTarget] = useState(false);
+  const [confirmedRealTargetKey, setConfirmedRealTargetKey] = useState<string | null>(null);
   const [automationEntryId, setAutomationEntryId] = useState("");
   const [catalogVersion, setCatalogVersion] = useState("");
   const [modeKey, setModeKey] = useState("");
-  const [automationDraftId, setAutomationDraftId] = useState<string | null>(null);
   const [automationDraftRef, setAutomationDraftRef] = useState("");
+  const [knownDrafts, setKnownDrafts] = useState<readonly KnownAutomationDraft[]>(() =>
+    loadKnownDrafts(transport, projectId),
+  );
   const [stepId, setStepId] = useState("");
   const [stepRevision, setStepRevision] = useState("");
   const [automationVersionId, setAutomationVersionId] = useState("");
   const evaluationReadSequence = useRef(0);
   const [evaluationView, setEvaluationView] = useState<AutomationEvaluationView | null>(null);
+  const [evaluationContext, setEvaluationContext] = useState<EvaluationContext | null>(null);
+  const pendingEvalContextRef = useRef<EvaluationContext | null>(null);
   const [evaluationQueryError, setEvaluationQueryError] = useState<string | null>(null);
 
   const [attempt, setAttempt] = useState(0);
-  const queryRequest = useMemo<GuiQueryInput>(
-    () => ({ project_id: projectId, payload: {} }),
-    [projectId],
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
+  const [workflowAttempt, setWorkflowAttempt] = useState(0);
+
+  // Réinitialise les contextes dépendants du projet lors d'un changement de projet
+  const previousProjectRef = useRef(projectId);
+  useEffect(() => {
+    if (previousProjectRef.current === projectId) {
+      return;
+    }
+    previousProjectRef.current = projectId;
+    setKnownDrafts(loadKnownDrafts(transport, projectId));
+    setConfirmedRealTargetKey(null);
+    setEvaluationView(null);
+    setEvaluationContext(null);
+    setEvaluationQueryError(null);
+    setRestoredData(null);
+    setRestoreError(null);
+    setValidatedData(null);
+    setImportedOrigin(null);
+    setDataRevisionId("");
+    setCsvRevisionView(null);
+    setCatalogVersion("");
+    setModeKey("");
+    setAutomationVersionId("");
+    setAutomationDraftRef("");
+  }, [projectId, transport]);
+
+  // AUI-1145 & AUI-1146 : lecture paginée du catalogue SearchAutomations avec gestion d'erreur dédiée
+  const [catalogLoad, setCatalogLoad] = useState<CatalogLoadState>({
+    state: "loading",
+    items: [],
+  });
+  useEffect(() => {
+    if (!active) {
+      return;
+    }
+    let cancelled = false;
+    setCatalogLoad((prev) => ({ state: "loading", items: prev.items }));
+    async function loadAllPages() {
+      const merged = new Map<string, AutomationRow>();
+      let cursor: string | null = null;
+      let pages = 0;
+      let truncated = false;
+      try {
+        while (pages < MAX_CATALOG_PAGES) {
+          const payload: Record<string, unknown> = cursor ? { opaque_cursor: cursor } : {};
+          const response = await transport.executeQuery("SearchAutomations", {
+            project_id: projectId,
+            payload,
+          });
+          if (cancelled) return;
+          const page = decodeAutomationsPage(response.result);
+          for (const item of page.items) {
+            merged.set(`${item.id}@${String(item.version)}`, item);
+          }
+          pages += 1;
+          if (!page.nextCursor || page.nextCursor === cursor) {
+            cursor = null;
+            break;
+          }
+          cursor = page.nextCursor;
+        }
+        if (cursor !== null) {
+          truncated = true;
+        }
+        if (!cancelled) {
+          setCatalogLoad({ state: "ready", items: Array.from(merged.values()), truncated });
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setCatalogLoad({
+            state: "error",
+            items: [],
+            message: extractErrorDetails(error).message,
+          });
+        }
+      }
+    }
+    void loadAllPages();
+    return () => {
+      cancelled = true;
+    };
+  }, [active, attempt, catalogAttempt, projectId, transport]);
+
+  const catalog = useMemo(
+    () => (catalogLoad.state === "ready" ? catalogLoad.items : []),
+    [catalogLoad],
   );
-  const automationsRead = useIpcRead(
-    transport,
-    "SearchAutomations",
-    queryRequest,
-    decodeAutomations,
-    attempt,
-  );
-  const catalog = automationsRead.state === "ready" ? automationsRead.data : [];
   const selectedVersion = catalog.find(
     (item) => `${item.id}@${String(item.version)}` === catalogVersion,
   );
   const versionRequest = useMemo<GuiQueryInput | null>(
     () =>
-      selectedVersion && projectId
+      active && selectedVersion && projectId
         ? {
             project_id: projectId,
             payload: { entry_id: selectedVersion.id, version: selectedVersion.version },
           }
         : null,
-    [projectId, selectedVersion],
+    [active, projectId, selectedVersion],
   );
   const versionRead = useIpcRead(
     transport,
@@ -292,22 +559,81 @@ export function AutomationDataTools({
         ? "supervised"
         : "replay";
 
+  // AUI-1148 : mutualise GetWorkflowVersion entre AutomationDataTools et PublishedWorkflowGraph
+  const workflowQueryCacheRef = useRef<Map<string, Promise<QueryResponse>>>(new Map());
+  const workflowCacheEpochRef = useRef(0);
+  const sharedWorkflowTransport = useMemo<TransportAdapter>(() => {
+    const cache = workflowQueryCacheRef.current;
+    const base: TransportAdapter = {
+      executeQuery: (operation, request) => {
+        if (operation === "GetWorkflowVersion") {
+          const wfId =
+            typeof request.payload.workflow_version_id === "string"
+              ? request.payload.workflow_version_id
+              : "";
+          if (wfId) {
+            const key = `${String(workflowCacheEpochRef.current)}::${request.project_id ?? ""}::${wfId}`;
+            const cached = cache.get(key);
+            if (cached) {
+              return cached;
+            }
+            const pending = transport.executeQuery(operation, request);
+            cache.set(key, pending);
+            return pending;
+          }
+        }
+        return transport.executeQuery(operation, request);
+      },
+      submitCommand: (operation, request) => transport.submitCommand(operation, request),
+      subscribeEvents: (request, onNotification) =>
+        transport.subscribeEvents(request, onNotification),
+      renderMarkdownAst: (markdown) => transport.renderMarkdownAst(markdown),
+      listExposedOperations: () => transport.listExposedOperations(),
+      ...(transport.completeNativeSecretImport
+        ? {
+            completeNativeSecretImport: (spec) =>
+              transport.completeNativeSecretImport
+                ? transport.completeNativeSecretImport(spec)
+                : Promise.reject(new Error("Import de secret natif indisponible")),
+          }
+        : {}),
+    };
+    return base;
+  }, [transport]);
+
+  const retryWorkflowVersion = useCallback(() => {
+    workflowCacheEpochRef.current += 1;
+    workflowQueryCacheRef.current.clear();
+    setWorkflowAttempt((n) => n + 1);
+  }, []);
+
   const workflowRequest = useMemo<GuiQueryInput | null>(
     () =>
-      workflowVersionId && projectId
+      active && workflowVersionId && projectId
         ? { project_id: projectId, payload: { workflow_version_id: workflowVersionId } }
         : null,
-    [projectId, workflowVersionId],
+    [active, projectId, workflowVersionId],
   );
-  const workflowRead = useIpcRead(transport, "GetWorkflowVersion", workflowRequest, asRecord);
+  const workflowRead = useIpcRead(
+    sharedWorkflowTransport,
+    "GetWorkflowVersion",
+    workflowRequest,
+    asRecord,
+    workflowAttempt,
+  );
   const workflowDigest =
     workflowRead.state === "ready" ? readString(workflowRead.data, "content_hash") : "";
-  const editorSnapshot = JSON.stringify([
-    csvContent,
-    csvSchemaJson,
-    csvParserProfile,
-    csvMaxRowsText,
-  ]);
+
+  const editorSnapshot = useMemo(
+    () =>
+      JSON.stringify([
+        editedTable ? `table-v${String(tableEditVersion)}` : csvContent,
+        csvSchemaJson,
+        csvParserProfile,
+        csvMaxRowsText,
+      ]),
+    [csvContent, csvMaxRowsText, csvParserProfile, csvSchemaJson, editedTable, tableEditVersion],
+  );
   const pristineEditor = useRef(editorSnapshot);
   const restoreContext = JSON.stringify([
     projectId,
@@ -323,13 +649,25 @@ export function AutomationDataTools({
   const latestRestoreContext = useRef(restoreContext);
   latestRestoreContext.current = restoreContext;
   const restoredReady = restoredData?.context === restoreContext;
+
+  // AUI-1193 : associe le chemin project_file à l'origine importée
+  const originMatchesCurrentInput =
+    importedOrigin !== null &&
+    importedOrigin.snapshot === editorSnapshot &&
+    (importedOrigin.kind === "inline" || importedOrigin.path === csvPath.trim());
+  const projectFilePathChanged =
+    importedOrigin?.kind === "project_file" && importedOrigin.path !== csvPath.trim();
+  const inlineEditsUnsavedSinceImport =
+    importedOrigin?.kind === "inline" && importedOrigin.snapshot !== editorSnapshot;
+
   const dataReady =
     restoredReady ||
     (validatedData?.revision === dataRevisionId &&
       validatedData.version === targetVersionId &&
       validatedData.mode === targetMode &&
-      importedContent === editorSnapshot);
+      originMatchesCurrentInput);
   const runSource: AutomationRunSource | null =
+    !readOnlySession &&
     dataReady &&
     version &&
     selectedVersion &&
@@ -442,38 +780,71 @@ export function AutomationDataTools({
 
   const draftRequest = useMemo<GuiQueryInput | null>(
     () =>
-      projectId && isValidUuid(automationDraftRef)
+      active && projectId && isValidUuid(automationDraftRef)
         ? {
             project_id: projectId,
-            payload: { draft_id: automationDraftRef },
+            payload: { draft_id: automationDraftRef.trim() },
           }
         : null,
-    [projectId, automationDraftRef],
+    [active, projectId, automationDraftRef],
   );
   const draftRead = useIpcRead(transport, "GetAutomationDraft", draftRequest, asRecord, attempt);
   const evalDraft =
     draftRead.state === "ready" &&
     draftRead.data.project_id === projectId &&
-    draftRead.data.draft_id === automationDraftRef
+    draftRead.data.draft_id === automationDraftRef.trim()
       ? draftRead.data
       : null;
   const evalId = evalDraft ? readString(evalDraft, "draft_id") : "";
   const evalRevision = evalDraft ? readNumber(evalDraft, "revision") : 0;
-  const canEvaluateDraft = Boolean(
-    evalId && evalRevision && evalDraft?.state !== "published" && evalDraft?.state !== "discarded",
+  const evalDraftEntryId = evalDraft ? readString(evalDraft, "entry_id", "") : "";
+  const evalDraftState = evalDraft ? readString(evalDraft, "state", "draft") : "";
+  const evalDraftDiscoveryReceipt = evalDraft
+    ? readOptionalString(evalDraft, "discovery_receipt_id")
+    : null;
+  const evalDraftValidationReportId = evalDraft
+    ? readOptionalString(evalDraft, "validation_report_id")
+    : null;
+  const isDraftTerminal =
+    evalDraftState === "published" ||
+    evalDraftState === "archived" ||
+    evalDraftState === "discarded";
+
+  // AUI-1149 : mémorise tout brouillon relu avec succès pour sélection nommée ultérieure
+  useEffect(() => {
+    if (!evalId || !evalDraftEntryId) {
+      return;
+    }
+    const updated = saveKnownDraft(transport, projectId, {
+      draftId: evalId,
+      entryId: evalDraftEntryId,
+      revision: evalRevision || 1,
+      state: evalDraftState || "draft",
+    });
+    setKnownDrafts(updated);
+  }, [evalDraftEntryId, evalDraftState, evalId, evalRevision, projectId, transport]);
+
+  const canEvaluateDraft = Boolean(evalId && evalRevision > 0 && !isDraftTerminal);
+  const canPublishDraft = Boolean(
+    !readOnlySession &&
+    projectId &&
+    evalId &&
+    evalRevision > 0 &&
+    !isDraftTerminal &&
+    evalDraftDiscoveryReceipt,
   );
   const stepRev = Number(stepRevision);
   const hasStep = isValidUuid(stepId) && Number.isSafeInteger(stepRev) && stepRev > 0;
-  const projectRead = useIpcRead(
-    transport,
-    "GetProject",
-    projectId ? queryRequest : null,
-    decodeCsvSources,
+  const projectQueryRequest = useMemo<GuiQueryInput | null>(
+    () => (active && projectId ? { project_id: projectId, payload: {} } : null),
+    [active, projectId],
   );
+  const projectRead = useIpcRead(transport, "GetProject", projectQueryRequest, decodeCsvSources);
   const projectPaths = projectRead.state === "ready" ? projectRead.data : [];
   const refresh = useCallback(() => {
     setAttempt((n) => n + 1);
   }, []);
+
   const cmd = useWorkflowCommand(projectId, transport, (operation, receipt) => {
     if (!isSuccessReceiptState(receipt.state)) return;
     if (operation === "ImportAutomationData" || operation === "ValidateAutomationData") {
@@ -482,9 +853,16 @@ export function AutomationDataTools({
       ++restoreSequence.current;
     }
     if (operation === "CreateAutomationDraft" && receipt.aggregate_id) {
-      setAutomationDraftId(receipt.aggregate_id);
       setAutomationDraftRef(receipt.aggregate_id);
       setAutomationId(receipt.aggregate_id);
+      const createdEntry = automationEntryId.trim() || evalDraftEntryId || "automatisation";
+      const updated = saveKnownDraft(transport, projectId, {
+        draftId: receipt.aggregate_id,
+        entryId: createdEntry,
+        revision: receipt.new_revision > 0 ? receipt.new_revision : 1,
+        state: "draft",
+      });
+      setKnownDrafts(updated);
     } else if (operation === "PublishAutomationVersion" && publishing.current) {
       setCatalogVersion(`${publishing.current.entry}@${String(publishing.current.version)}`);
       setAutomationVersionId("");
@@ -499,7 +877,7 @@ export function AutomationDataTools({
         if (!wasInline && imported) setKnownPaths((paths) => [...new Set([...paths, imported])]);
         setCsvRevisionView(null);
         setDataRevisionId(drId);
-        setImportedContent(importingContent.current);
+        setImportedOrigin(importingOrigin.current);
         setValidatedData(null);
         if (wasInline) setParentDataRevisionId(drId);
         setCsvRevisionQueryError(null);
@@ -539,21 +917,24 @@ export function AutomationDataTools({
           // Relecture silencieuse optionnelle
         });
     } else if (operation === "EvaluateAutomationDraft") {
-      const evalId = receipt.result_ref?.startsWith("automation-evaluation:")
+      const evaluationId = receipt.result_ref?.startsWith("automation-evaluation:")
         ? receipt.result_ref.slice("automation-evaluation:".length).trim()
         : "";
-      if (evalId) {
+      const capturedContext = pendingEvalContextRef.current;
+      if (evaluationId) {
         const sequence = ++evaluationReadSequence.current;
         setEvaluationView(null);
+        setEvaluationContext(null);
         setEvaluationQueryError(null);
         void transport
           .executeQuery("GetAutomationEvaluation", {
             project_id: projectId,
-            payload: { evaluation_id: evalId },
+            payload: { evaluation_id: evaluationId },
           })
           .then((resp) => {
             if (sequence !== evaluationReadSequence.current) return;
             setEvaluationView(decodeAutomationEvaluationView(resp.result));
+            setEvaluationContext(capturedContext);
           })
           .catch((err: unknown) => {
             if (sequence !== evaluationReadSequence.current) return;
@@ -563,9 +944,26 @@ export function AutomationDataTools({
     }
     refresh();
   });
+
   const isRealEvalTarget = evalTarget === "live" || evalTarget === "test_service";
+  // AUI-1139 : lie la confirmation cible réelle au contexte exact (projet, brouillon, révision, données, catégorie)
+  const evalConfirmationKey = useMemo(
+    () =>
+      JSON.stringify([projectId ?? "", evalId, evalRevision, dataRevisionId.trim(), evalTarget]),
+    [dataRevisionId, evalId, evalRevision, evalTarget, projectId],
+  );
+  const confirmRealTarget =
+    isRealEvalTarget && canEvaluateDraft && confirmedRealTargetKey === evalConfirmationKey;
+
   const csvSeparator = csvParserProfile === "csv_semicolon" ? ";" : ",";
   const parsedCsv = useMemo(() => {
+    if (editedTable !== null) {
+      return {
+        ok: true as const,
+        table: editedTable,
+        error: null,
+      };
+    }
     try {
       return {
         ok: true as const,
@@ -575,7 +973,7 @@ export function AutomationDataTools({
     } catch (err) {
       return { ok: false as const, table: null, error: extractErrorDetails(err).message };
     }
-  }, [csvContent, csvSeparator]);
+  }, [csvContent, csvSeparator, editedTable]);
 
   const parsedCsvSchema = useMemo(() => {
     try {
@@ -620,19 +1018,37 @@ export function AutomationDataTools({
     if (!parsedCsv.ok) {
       return [];
     }
-    if (!parsedCsvMaxRows.ok) {
-      return [
-        {
-          rowIndex: -1,
-          colIndex: -1,
-          columnName: "max_rows",
-          value: csvMaxRowsText,
-          reason: parsedCsvMaxRows.error ?? "max_rows invalide.",
-        },
-        ...validateCsvTable(parsedCsv.table, parsedCsvSchema.schema, null),
-      ];
+    const extraIssues: CsvCellIssue[] = [];
+    // AUI-2951 : borne de 64 colonnes alignée sur le moteur Rust
+    if (parsedCsv.table.headers.length > MAX_CSV_COLUMNS) {
+      extraIssues.push({
+        rowIndex: -1,
+        colIndex: -1,
+        columnName: "columns",
+        value: String(parsedCsv.table.headers.length),
+        reason: `Nombre de colonnes (${String(parsedCsv.table.headers.length)}) supérieur à la limite du service (${String(MAX_CSV_COLUMNS)}) — réduisez d’au moins ${String(parsedCsv.table.headers.length - MAX_CSV_COLUMNS)} colonne(s).`,
+      });
     }
-    return validateCsvTable(parsedCsv.table, parsedCsvSchema.schema, parsedCsvMaxRows.value);
+    if (!parsedCsvMaxRows.ok) {
+      extraIssues.push({
+        rowIndex: -1,
+        colIndex: -1,
+        columnName: "max_rows",
+        value: csvMaxRowsText,
+        reason: parsedCsvMaxRows.error ?? "max_rows invalide.",
+      });
+    }
+    // AUI-2948 : détecte les règles de colonne redondantes avant la validation d'unicité
+    const { schema: dedupedSchema, redundancyIssues } = deduplicateSchemaForValidation(
+      parsedCsvSchema.schema,
+    );
+    extraIssues.push(...redundancyIssues);
+    const tableIssues = validateCsvTable(
+      parsedCsv.table,
+      dedupedSchema,
+      parsedCsvMaxRows.ok ? parsedCsvMaxRows.value : null,
+    );
+    return [...extraIssues, ...tableIssues];
   }, [
     csvMaxRowsText,
     parsedCsv,
@@ -650,62 +1066,132 @@ export function AutomationDataTools({
     return map;
   }, [csvIssues]);
 
+  // AUI-2947 : détecte les en-têtes qui se ressemblent ou comportent des espaces significatifs
+  const whitespaceSensitiveHeaders = useMemo(() => {
+    if (!parsedCsv.ok) return new Set<number>();
+    const counts = new Map<string, number>();
+    for (const h of parsedCsv.table.headers) {
+      const normalized = h.trim().replace(/\s+/g, " ");
+      counts.set(normalized, (counts.get(normalized) ?? 0) + 1);
+    }
+    const sensitive = new Set<number>();
+    parsedCsv.table.headers.forEach((h, idx) => {
+      const normalized = h.trim().replace(/\s+/g, " ");
+      if ((counts.get(normalized) ?? 0) > 1 || h !== h.trim() || /\s{2,}/.test(h)) {
+        sensitive.add(idx);
+      }
+    });
+    return sensitive;
+  }, [parsedCsv]);
+
+  const commitTableMutation = useCallback(
+    (nextTable: ParsedCsvTable) => {
+      ++localFileRead.current;
+      setLocalFileLoadState({ kind: "idle" });
+      if (nextTable.rows.length <= CSV_INLINE_SYNC_ROW_THRESHOLD) {
+        setEditedTable(null);
+        setCsvContent(serializeCsvTable(nextTable, csvSeparator));
+      } else {
+        // AUI-1141 : évite de re-sérialiser + re-parser des milliers de lignes à chaque frappe
+        setEditedTable(nextTable);
+        setTableEditVersion((v) => v + 1);
+      }
+    },
+    [csvSeparator],
+  );
+
+  const getEffectiveCsvContent = useCallback((): string => {
+    if (editedTable !== null) {
+      return serializeCsvTable(editedTable, csvSeparator);
+    }
+    return csvContent;
+  }, [csvContent, csvSeparator, editedTable]);
+
   const updateCsvCell = useCallback(
     (rowIdx: number, colIdx: number, nextValue: string) => {
       if (!parsedCsv.ok) {
         return;
       }
-      ++localFileRead.current;
-      const nextRows = parsedCsv.table.rows.map((row, rIdx) =>
-        rIdx === rowIdx
-          ? row.map((cell, cIdx) => (cIdx === colIdx ? editedCsvCell(cell, nextValue) : cell))
-          : row,
+      const targetRow = parsedCsv.table.rows[rowIdx];
+      if (!targetRow) return;
+      const updatedRow = targetRow.map((cell, cIdx) =>
+        cIdx === colIdx ? editedCsvCell(cell, nextValue) : cell,
       );
-      setCsvContent(
-        serializeCsvTable({ headers: parsedCsv.table.headers, rows: nextRows }, csvSeparator),
-      );
+      const nextRows = parsedCsv.table.rows.slice();
+      nextRows[rowIdx] = updatedRow;
+      commitTableMutation({ headers: parsedCsv.table.headers, rows: nextRows });
     },
-    [csvSeparator, parsedCsv],
+    [commitTableMutation, parsedCsv],
   );
 
   const addCsvRow = useCallback(() => {
     if (!parsedCsv.ok) {
       return;
     }
-    ++localFileRead.current;
     const blankRow = parsedCsv.table.headers.map(() => "");
-    setCsvContent(
-      serializeCsvTable(
-        { headers: parsedCsv.table.headers, rows: [...parsedCsv.table.rows, blankRow] },
-        csvSeparator,
-      ),
-    );
-  }, [csvSeparator, parsedCsv]);
+    const nextRows = [...parsedCsv.table.rows, blankRow];
+    commitTableMutation({ headers: parsedCsv.table.headers, rows: nextRows });
+    const lastPage = Math.max(0, Math.ceil(nextRows.length / CSV_GRID_PAGE_SIZE) - 1);
+    setCsvPage(lastPage);
+  }, [commitTableMutation, parsedCsv]);
 
   const removeCsvRow = useCallback(
     (rowIdx: number) => {
       if (!parsedCsv.ok) {
         return;
       }
-      ++localFileRead.current;
+      const removed = parsedCsv.table.rows[rowIdx];
+      if (!removed) return;
+      setLastRemovedRow({ rowIndex: rowIdx, values: [...removed] });
       const nextRows = parsedCsv.table.rows.filter((_, idx) => idx !== rowIdx);
-      setCsvContent(
-        serializeCsvTable({ headers: parsedCsv.table.headers, rows: nextRows }, csvSeparator),
-      );
+      commitTableMutation({ headers: parsedCsv.table.headers, rows: nextRows });
+      const maxPage = Math.max(0, Math.ceil(nextRows.length / CSV_GRID_PAGE_SIZE) - 1);
+      setCsvPage((prev) => Math.min(prev, maxPage));
+      window.setTimeout(() => {
+        undoRemoveBtnRef.current?.focus();
+      }, 0);
     },
-    [csvSeparator, parsedCsv],
+    [commitTableMutation, parsedCsv],
   );
 
+  const undoRemoveCsvRow = useCallback(() => {
+    if (!parsedCsv.ok || !lastRemovedRow) {
+      return;
+    }
+    const nextRows = parsedCsv.table.rows.slice();
+    const insertAt = Math.min(lastRemovedRow.rowIndex, nextRows.length);
+    const paddedValues = parsedCsv.table.headers.map((_, idx) => lastRemovedRow.values[idx] ?? "");
+    nextRows.splice(insertAt, 0, paddedValues);
+    setLastRemovedRow(null);
+    commitTableMutation({ headers: parsedCsv.table.headers, rows: nextRows });
+    setCsvPage(Math.floor(insertAt / CSV_GRID_PAGE_SIZE));
+  }, [commitTableMutation, lastRemovedRow, parsedCsv]);
+
+  const totalCsvRows = parsedCsv.ok ? parsedCsv.table.rows.length : 0;
+  const totalCsvPages = Math.max(1, Math.ceil(totalCsvRows / CSV_GRID_PAGE_SIZE));
+  const clampedCsvPage = Math.min(csvPage, totalCsvPages - 1);
+  const pageRowStart = clampedCsvPage * CSV_GRID_PAGE_SIZE;
+  const visibleCsvRows = parsedCsv.ok
+    ? parsedCsv.table.rows.slice(pageRowStart, pageRowStart + CSV_GRID_PAGE_SIZE)
+    : [];
+  const visibleCsvIssues = showAllCsvIssues ? csvIssues : csvIssues.slice(0, CSV_ISSUES_PAGE_SIZE);
+
+  const hasCsvPayload = editedTable !== null || csvContent.trim().length > 0;
+  const localFileBlockingImport = localFileLoadState.kind !== "idle";
   const canImportInlineCsv = Boolean(
     projectId &&
+    !localFileBlockingImport &&
     parsedCsv.ok &&
     parsedCsvSchema.ok &&
     parsedCsvMaxRows.ok &&
     csvIssues.length === 0 &&
-    csvContent.trim().length > 0,
+    hasCsvPayload,
   );
   const canValidateCsvRevision = Boolean(
-    projectId && dataRevisionId.trim().length > 0 && targetVersionId,
+    projectId &&
+    dataRevisionId.trim().length > 0 &&
+    targetVersionId &&
+    !inlineEditsUnsavedSinceImport,
   );
   const commandBusy =
     restoreBusy ||
@@ -713,6 +1199,161 @@ export function AutomationDataTools({
     cmd.state.kind === "outcome_unknown" ||
     cmd.state.kind === "stale_lineage" ||
     cmd.state.kind === "retryable";
+
+  // AUI-1154 : vérifie la cohérence des deux sources CSV de rapprochement
+  const hasLeftReconcile = leftSource.trim().length > 0;
+  const hasRightReconcile = rightSource.trim().length > 0;
+  const partialReconcileSources =
+    template === "template.reconcile-csv" && hasLeftReconcile !== hasRightReconcile;
+  const effectiveReconcileParams = useMemo(
+    () =>
+      template === "template.reconcile-csv" && hasLeftReconcile && hasRightReconcile
+        ? {
+            ...parameters,
+            left_source: leftSource.trim(),
+            right_source: rightSource.trim(),
+            join_key: joinKey,
+            compare_columns: compareColumns
+              .split(",")
+              .map((column) => column.trim())
+              .filter(Boolean),
+            amount_columns: parameters.amount_columns ?? [],
+            separator: parameters.separator ?? "comma",
+            duplicate_policy: parameters.duplicate_policy ?? "block",
+            max_items: parameters.max_items ?? 100,
+            max_bytes: parameters.max_bytes ?? 1048576,
+          }
+        : parameters,
+    [
+      compareColumns,
+      hasLeftReconcile,
+      hasRightReconcile,
+      joinKey,
+      leftSource,
+      parameters,
+      rightSource,
+      template,
+    ],
+  );
+
+  // AUI-1151 : détecte si le bilan d'évaluation affiché concerne un autre contexte
+  const evaluationStale =
+    evaluationContext !== null &&
+    (evaluationContext.projectId !== projectId ||
+      evaluationContext.draftId !== evalId ||
+      evaluationContext.draftRevision !== evalRevision ||
+      evaluationContext.target !== evalTarget ||
+      (evaluationContext.dataRevisionId ?? "") !== dataRevisionId.trim());
+
+  const schemaMaxRows: number | null = parsedCsvSchema.ok
+    ? (parsedCsvSchema.schema?.max_rows ?? null)
+    : null;
+  const maxRowsOverridesSchema =
+    csvMaxRowsText.trim().length > 0 &&
+    schemaMaxRows !== null &&
+    parsedCsvMaxRows.ok &&
+    parsedCsvMaxRows.value !== schemaMaxRows;
+
+  const submitCreateDraft = useCallback(
+    (entryIdOverride?: string, receiptOverride?: string) => {
+      const targetEntry = (entryIdOverride ?? automationEntryId).trim();
+      const targetReceipt = (receiptOverride ?? discoveryReceipt).trim();
+      if (!projectId || !targetEntry || partialReconcileSources) {
+        return;
+      }
+      void cmd.submit("CreateAutomationDraft", {
+        projectId,
+        aggregateId: newUuid(),
+        expectedRevision: 0,
+        payload: {
+          entry_id: targetEntry,
+          origin_kind: "manual",
+          ...(targetReceipt ? { discovery_receipt_id: targetReceipt } : {}),
+          supported_modes: ["replay"],
+          content: JSON.stringify({
+            template_id: template,
+            goal,
+            parameters: effectiveReconcileParams,
+          }),
+        },
+      });
+    },
+    [
+      automationEntryId,
+      cmd,
+      discoveryReceipt,
+      effectiveReconcileParams,
+      goal,
+      partialReconcileSources,
+      projectId,
+      template,
+    ],
+  );
+
+  // AUI-1146 : résout la version précédente maximale sur toutes les pages avant publication
+  const handlePublishVersion = useCallback(async () => {
+    if (!projectId || !evalId || !evalRevision || !canPublishDraft) return;
+    const entry = readString(evalDraft ?? {}, "entry_id");
+    let previousVersion = Math.max(
+      0,
+      ...catalog.filter((row) => row.id === entry).map((row) => row.version),
+    );
+    if (catalogLoad.state === "ready" && catalogLoad.truncated && entry) {
+      let cursor: string | null = null;
+      let pages = 0;
+      try {
+        while (pages < MAX_CATALOG_PAGES) {
+          const response = await transport.executeQuery("SearchAutomations", {
+            project_id: projectId,
+            payload: cursor ? { query: entry, opaque_cursor: cursor } : { query: entry },
+          });
+          const page = decodeAutomationsPage(response.result);
+          for (const row of page.items) {
+            if (row.id === entry && row.version > previousVersion) {
+              previousVersion = row.version;
+            }
+          }
+          pages += 1;
+          if (!page.nextCursor || page.nextCursor === cursor) break;
+          cursor = page.nextCursor;
+        }
+      } catch {
+        // Repli sur le catalogue déjà chargé
+      }
+    }
+    publishing.current = { entry, version: previousVersion + 1 };
+    void cmd.submit("PublishAutomationVersion", {
+      projectId,
+      aggregateId: evalId,
+      expectedRevision: evalRevision,
+      payload: { expected_previous_version: previousVersion },
+    });
+  }, [
+    canPublishDraft,
+    catalog,
+    catalogLoad,
+    cmd,
+    evalDraft,
+    evalId,
+    evalRevision,
+    projectId,
+    transport,
+  ]);
+
+  const draftPickerOptions = useMemo(
+    () =>
+      knownDrafts.map((item) => ({
+        value: item.draftId,
+        label: `${workflowLabel(item.entryId)} · rév ${String(item.revision)} (${formatEnumLabel(item.state)})`,
+        description: item.entryId,
+        keywords: [item.draftId, item.entryId, workflowLabel(item.entryId)],
+      })),
+    [knownDrafts],
+  );
+
+  const selectedDraftHumanLabel = evalDraftEntryId
+    ? `${workflowLabel(evalDraftEntryId)} · rév ${String(evalRevision)}`
+    : "";
 
   return (
     <section className="space-subcard" aria-label="Automatisations, données CSV et supervision">
@@ -730,13 +1371,17 @@ export function AutomationDataTools({
             .filter((item) => item.status !== "draft")
             .map((item) => ({
               value: `${item.id}@${String(item.version)}`,
-              label: workflowLabel(item.id),
+              label: `${workflowLabel(item.id)} · v${String(item.version)}`,
               description: `Version ${String(item.version)} · ${modeBadge(item.mode).label}`,
-              keywords: [item.id],
+              keywords: [item.id, workflowLabel(item.id), `v${String(item.version)}`],
             }))}
           value={catalogVersion}
-          loading={automationsRead.state === "loading"}
-          emptyMessage="Aucune automatisation publiée disponible."
+          loading={catalogLoad.state === "loading"}
+          emptyMessage={
+            catalogLoad.state === "error"
+              ? "Catalogue indisponible (erreur de lecture)."
+              : "Aucune automatisation publiée disponible."
+          }
           clearable
           onValueChange={(value) => {
             setCatalogVersion(value);
@@ -756,10 +1401,44 @@ export function AutomationDataTools({
           />
         ) : null}
       </div>
+      {catalogLoad.state === "error" ? (
+        <div
+          className="space-error-box space-actions space-mt-2"
+          role="alert"
+          data-testid="automation-catalog-error"
+        >
+          <span>
+            Impossible de charger le catalogue des automatisations : {catalogLoad.message}
+          </span>
+          <Button
+            className="control-button"
+            onPress={() => {
+              setCatalogAttempt((n) => n + 1);
+            }}
+          >
+            Réessayer le catalogue
+          </Button>
+        </div>
+      ) : null}
       {versionRead.state === "error" ? (
         <p className="space-empty-note" role="status">
           Impossible de lire la définition de cette automatisation.
         </p>
+      ) : null}
+      {workflowRequest !== null && workflowRead.state === "error" ? (
+        <div
+          className="space-error-box space-actions space-mt-2"
+          role="alert"
+          data-testid="workflow-version-error"
+        >
+          <span>
+            Impossible de lire la version du workflow associée ({workflowRead.message}) — la
+            vérification de révision CSV reste indisponible tant que son empreinte n’est pas relue.
+          </span>
+          <Button className="control-button" onPress={retryWorkflowVersion}>
+            Relire la version du workflow
+          </Button>
+        </div>
       ) : null}
       <details className="ovpt-disclosure q20-tech-details">
         <summary>Reprendre une révision CSV enregistrée</summary>
@@ -792,6 +1471,19 @@ export function AutomationDataTools({
         >
           {restoreBusy ? "Relecture de la révision…" : "Relire et vérifier la révision"}
         </Button>
+        {!projectId || !selectedVersion || !sealedRevisionRef.trim() || !workflowDigest ? (
+          <p className="space-muted space-mt-1">
+            {!projectId
+              ? "Sélectionnez un projet actif."
+              : !selectedVersion
+                ? "Choisissez d’abord une version publiée ci-dessus."
+                : !sealedRevisionRef.trim()
+                  ? "Renseignez la référence de la révision CSV enregistrée."
+                  : workflowRead.state === "error"
+                    ? "La version du workflow associée n’a pas pu être relue ; relancez sa lecture ci-dessus."
+                    : "Lecture de l’empreinte du workflow associé en cours…"}
+          </p>
+        ) : null}
         {restoreError ? (
           <p role="alert" data-testid="csv-restore-error">
             {restoreError}
@@ -799,14 +1491,16 @@ export function AutomationDataTools({
         ) : null}
         {restoredReady ? (
           <p role="status" data-testid="csv-restored-revision">
-            Révision enregistrée vérifiée pour cette version et ce mode. Vous pouvez préparer
-            l’exécution avec la mission et la portée relues.
+            {readOnlySession
+              ? "Révision enregistrée vérifiée pour cette version et ce mode (consultation seule — la préparation d’exécution nécessite un rôle opérateur)."
+              : "Révision enregistrée vérifiée pour cette version et ce mode. Vous pouvez préparer l’exécution avec la mission et la portée relues."}
           </p>
         ) : null}
       </details>
       {workflowVersionId && projectId ? (
         <PublishedWorkflowGraph
-          transport={transport}
+          key={`${workflowVersionId}-${String(workflowAttempt)}`}
+          transport={sharedWorkflowTransport}
           projectId={projectId}
           versionId={workflowVersionId}
           title="Étapes de l’automatisation"
@@ -829,18 +1523,32 @@ export function AutomationDataTools({
                   return;
                 }
                 const request = ++localFileRead.current;
-                setCsvFileReadError(null);
+                setLocalFileLoadState({ kind: "reading", fileName: file.name });
                 void file
                   .text()
                   .then((text) => {
                     if (request !== localFileRead.current) return;
+                    setEditedTable(null);
                     setCsvContent(text);
+                    setCsvPage(0);
+                    setLastRemovedRow(null);
                     setSourceBindingId("");
                     setParentDataRevisionId("");
+                    // AUI-1194 : le nouveau fichier invalide l'ancienne révision active
+                    setDataRevisionId("");
+                    setCsvRevisionView(null);
+                    setValidatedData(null);
+                    setImportedOrigin(null);
+                    setLocalFileLoadState({ kind: "idle" });
                   })
                   .catch((error: unknown) => {
-                    if (request === localFileRead.current)
-                      setCsvFileReadError(extractErrorDetails(error).message);
+                    if (request === localFileRead.current) {
+                      setLocalFileLoadState({
+                        kind: "error",
+                        fileName: file.name,
+                        message: extractErrorDetails(error).message,
+                      });
+                    }
                   });
               }}
             />
@@ -853,6 +1561,10 @@ export function AutomationDataTools({
               onChange={(e) => {
                 const v = e.currentTarget.value;
                 if (v === "rfc4180" || v === "csv_semicolon") {
+                  if (editedTable !== null) {
+                    setCsvContent(serializeCsvTable(editedTable, csvSeparator));
+                    setEditedTable(null);
+                  }
                   setCsvParserProfile(v);
                 }
               }}
@@ -861,26 +1573,71 @@ export function AutomationDataTools({
               <option value="csv_semicolon">CSV point-virgule (;)</option>
             </select>
           </label>
-          <label className="space-field">
-            <span>Nombre maximal de lignes</span>
-            <input
-              type="number"
-              min={1}
-              max={MAX_CSV_EDITOR_ROWS}
-              aria-label="Limite de lignes CSV (max_rows)"
-              className="control-input mono"
-              value={csvMaxRowsText}
-              onChange={(e) => {
-                setCsvMaxRowsText(e.currentTarget.value);
-              }}
-            />
-          </label>
+          <div className="space-field">
+            <label className="space-field">
+              <span>Nombre maximal de lignes</span>
+              <input
+                type="number"
+                min={1}
+                max={MAX_CSV_EDITOR_ROWS}
+                aria-describedby={maxRowsHintId}
+                className="control-input mono"
+                value={csvMaxRowsText}
+                onChange={(e) => {
+                  setCsvMaxRowsText(e.currentTarget.value);
+                }}
+              />
+            </label>
+            <span id={maxRowsHintId} className="space-muted" data-testid="csv-max-rows-source">
+              {!parsedCsvMaxRows.ok
+                ? `Bornes autorisées : 1 à ${String(MAX_CSV_EDITOR_ROWS)} lignes.`
+                : maxRowsOverridesSchema
+                  ? `Plafond appliqué : ${String(parsedCsvMaxRows.value)} lignes (remplace la limite du schéma de ${String(schemaMaxRows)} lignes ; videz ce champ pour appliquer celle du schéma).`
+                  : csvMaxRowsText.trim()
+                    ? `Plafond appliqué : ${String(parsedCsvMaxRows.value)} lignes (saisie locale ; videz le champ pour utiliser celle du schéma, borne max ${String(MAX_CSV_EDITOR_ROWS)}).`
+                    : schemaMaxRows !== null
+                      ? `Plafond appliqué : ${String(schemaMaxRows)} lignes (issu du schéma CSV).`
+                      : `Aucun plafond local (borne du service : ${String(MAX_CSV_EDITOR_ROWS)} lignes).`}
+            </span>
+            {maxRowsOverridesSchema ? (
+              <Button
+                className="control-button space-mt-1"
+                onPress={() => {
+                  setCsvMaxRowsText("");
+                }}
+              >
+                Utiliser la limite du schéma ({String(schemaMaxRows)})
+              </Button>
+            ) : null}
+          </div>
         </div>
 
-        {csvFileReadError ? (
-          <p className="space-error-box" role="alert">
-            {csvFileReadError}
+        {localFileLoadState.kind === "reading" ? (
+          <p className="badge space-mt-2" role="status" data-testid="csv-file-reading-status">
+            Lecture du fichier « {localFileLoadState.fileName} » en cours… L’enregistrement du
+            contenu précédent est suspendu.
           </p>
+        ) : null}
+        {localFileLoadState.kind === "error" ? (
+          <div
+            className="space-error-box space-actions space-mt-2"
+            role="alert"
+            data-testid="csv-file-read-error"
+          >
+            <span>
+              Échec de lecture de « {localFileLoadState.fileName} » : {localFileLoadState.message}
+            </span>
+            {hasCsvPayload ? (
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setLocalFileLoadState({ kind: "idle" });
+                }}
+              >
+                Conserver le contenu précédent
+              </Button>
+            ) : null}
+          </div>
         ) : null}
         <label className="space-field space-mt-2">
           <span>Contenu CSV à éditer</span>
@@ -888,15 +1645,24 @@ export function AutomationDataTools({
             className="control-input mono"
             rows={4}
             placeholder={"id,qty,currency\narticle-1,2,EUR"}
-            value={csvContent.replace(/\r\n?/g, "\n")}
+            value={
+              editedTable !== null
+                ? serializeCsvTable(editedTable, csvSeparator).replace(/\r\n?/g, "\n")
+                : csvContent.replace(/\r\n?/g, "\n")
+            }
             onChange={(e) => {
               ++localFileRead.current;
-              setCsvContent(editedCsvCell(csvContent, e.currentTarget.value));
+              setLocalFileLoadState({ kind: "idle" });
+              const baseText =
+                editedTable !== null ? serializeCsvTable(editedTable, csvSeparator) : csvContent;
+              setEditedTable(null);
+              setCsvContent(editedCsvCell(baseText, e.currentTarget.value));
+              setCsvPage(0);
             }}
           />
         </label>
 
-        {!csvContent.trim() ? (
+        {!hasCsvPayload ? (
           <p className="space-empty-note">
             Charger un fichier ou coller son contenu pour afficher le tableau.
           </p>
@@ -910,11 +1676,24 @@ export function AutomationDataTools({
           </div>
         ) : !parsedCsvSchema.ok ? (
           <div
-            className="space-error-box space-mt-2"
+            className="space-error-box space-stack space-mt-2"
             role="alert"
             data-testid="csv-validation-issues"
           >
             <span>Schéma CSV invalide : {parsedCsvSchema.error}</span>
+            <div className="space-actions">
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setCsvSchemaJson(JSON.stringify(buildSchemaFromTable(parsedCsv.table), null, 2));
+                }}
+              >
+                Déduire les colonnes du fichier
+              </Button>
+              <span className="space-muted">
+                Remplace le schéma actuel à partir des en-têtes lus pour rouvrir le tableau.
+              </span>
+            </div>
           </div>
         ) : (
           <>
@@ -927,7 +1706,7 @@ export function AutomationDataTools({
                 <div>
                   <strong>{String(csvIssues.length)} anomalie(s) CSV détectée(s) :</strong>
                   <ul className="space-list space-mt-1">
-                    {csvIssues.map((issue, idx) => (
+                    {visibleCsvIssues.map((issue, idx) => (
                       <li
                         key={`${String(issue.rowIndex)}-${String(issue.colIndex)}-${String(idx)}`}
                       >
@@ -944,6 +1723,18 @@ export function AutomationDataTools({
                       </li>
                     ))}
                   </ul>
+                  {csvIssues.length > CSV_ISSUES_PAGE_SIZE ? (
+                    <Button
+                      className="control-button space-mt-1"
+                      onPress={() => {
+                        setShowAllCsvIssues((prev) => !prev);
+                      }}
+                    >
+                      {showAllCsvIssues
+                        ? `Réduire aux ${String(CSV_ISSUES_PAGE_SIZE)} premières anomalies`
+                        : `Afficher toutes les anomalies (${String(csvIssues.length)})`}
+                    </Button>
+                  ) : null}
                 </div>
               </div>
             ) : (
@@ -952,57 +1743,127 @@ export function AutomationDataTools({
               </p>
             )}
 
+            {totalCsvRows > CSV_GRID_PAGE_SIZE ? (
+              <div className="csv-grid-pagination space-mt-2" data-testid="csv-grid-pagination">
+                <span className="space-muted">
+                  Lignes {String(pageRowStart + 1)}–
+                  {String(Math.min(pageRowStart + CSV_GRID_PAGE_SIZE, totalCsvRows))} sur{" "}
+                  {totalCsvRows.toLocaleString("fr-FR")} (page {String(clampedCsvPage + 1)}/
+                  {String(totalCsvPages)})
+                </span>
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    isDisabled={clampedCsvPage === 0}
+                    onPress={() => {
+                      setCsvPage((p) => Math.max(0, p - 1));
+                    }}
+                  >
+                    Page précédente
+                  </Button>
+                  <Button
+                    className="control-button"
+                    isDisabled={clampedCsvPage >= totalCsvPages - 1}
+                    onPress={() => {
+                      setCsvPage((p) => Math.min(totalCsvPages - 1, p + 1));
+                    }}
+                  >
+                    Page suivante
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
             <div className="csv-grid-wrap space-mt-2">
               <table className="csv-grid-table" aria-label="Tableau interactif des lignes CSV">
                 <thead>
                   <tr>
                     <th>#</th>
-                    {parsedCsv.table.headers.map((header, colIdx) => (
-                      <th key={`${header}-${String(colIdx)}`}>{header}</th>
-                    ))}
+                    {parsedCsv.table.headers.map((header, colIdx) => {
+                      const sensitive = whitespaceSensitiveHeaders.has(colIdx);
+                      return (
+                        <th key={`${header}-${String(colIdx)}`}>
+                          <span className="csv-header-literal">
+                            {sensitive ? `« ${header.replace(/ /g, "·")} »` : header}
+                          </span>
+                          {sensitive ? (
+                            <span className="csv-header-col-badge">
+                              (col. {String(colIdx + 1)})
+                            </span>
+                          ) : null}
+                        </th>
+                      );
+                    })}
                     <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {parsedCsv.table.rows.map((row, rowIdx) => (
-                    <tr key={rowIdx}>
-                      <td className="mono">{String(rowIdx + 1)}</td>
-                      {parsedCsv.table.headers.map((header, colIdx) => {
-                        const value = (row[colIdx] ?? "").replace(/\r\n?/g, "\n");
-                        const cellError = csvIssueByCell.get(`${String(rowIdx)}:${String(colIdx)}`);
-                        return (
-                          <td key={`${header}-${String(colIdx)}`}>
-                            <textarea
-                              rows={value.includes("\n") ? 3 : 1}
-                              aria-label={`Cellule L${String(rowIdx + 1)} ${header}`}
-                              className={`control-input mono csv-grid-input${
-                                cellError ? " csv-grid-cell-invalid" : ""
-                              }`}
-                              aria-invalid={cellError ? "true" : undefined}
-                              title={cellError}
-                              value={value}
-                              onChange={(e) => {
-                                updateCsvCell(rowIdx, colIdx, e.currentTarget.value);
-                              }}
-                            />
-                          </td>
-                        );
-                      })}
-                      <td>
-                        <Button
-                          className="control-button"
-                          onPress={() => {
-                            removeCsvRow(rowIdx);
-                          }}
-                        >
-                          Retirer
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
+                  {visibleCsvRows.map((row, localIdx) => {
+                    const rowIdx = pageRowStart + localIdx;
+                    return (
+                      <tr key={rowIdx}>
+                        <td className="mono">{String(rowIdx + 1)}</td>
+                        {parsedCsv.table.headers.map((header, colIdx) => {
+                          const value = (row[colIdx] ?? "").replace(/\r\n?/g, "\n");
+                          const cellError = csvIssueByCell.get(
+                            `${String(rowIdx)}:${String(colIdx)}`,
+                          );
+                          const sensitive = whitespaceSensitiveHeaders.has(colIdx);
+                          const ariaLabel = sensitive
+                            ? `Cellule L${String(rowIdx + 1)} colonne ${String(colIdx + 1)} « ${header.replace(/ /g, "␣")} »`
+                            : `Cellule L${String(rowIdx + 1)} ${header}`;
+                          return (
+                            <td key={`${header}-${String(colIdx)}`}>
+                              <textarea
+                                rows={value.includes("\n") ? 3 : 1}
+                                aria-label={ariaLabel}
+                                className={`control-input mono csv-grid-input${
+                                  cellError ? " csv-grid-cell-invalid" : ""
+                                }`}
+                                aria-invalid={cellError ? "true" : undefined}
+                                title={cellError}
+                                value={value}
+                                onChange={(e) => {
+                                  updateCsvCell(rowIdx, colIdx, e.currentTarget.value);
+                                }}
+                              />
+                            </td>
+                          );
+                        })}
+                        <td>
+                          <Button
+                            className="control-button"
+                            aria-label={`Retirer la ligne ${String(rowIdx + 1)}`}
+                            onPress={() => {
+                              removeCsvRow(rowIdx);
+                            }}
+                          >
+                            Retirer
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
+
+            {lastRemovedRow ? (
+              <div
+                className="space-receipt-card space-actions space-mt-2"
+                role="status"
+                data-testid="csv-row-undo-banner"
+              >
+                <span>Ligne {String(lastRemovedRow.rowIndex + 1)} retirée.</span>
+                <Button
+                  ref={undoRemoveBtnRef}
+                  className="control-button"
+                  onPress={undoRemoveCsvRow}
+                >
+                  Annuler le retrait
+                </Button>
+              </div>
+            ) : null}
 
             <div className="space-actions space-mt-2">
               <Button className="control-button" onPress={addCsvRow}>
@@ -1023,8 +1884,9 @@ export function AutomationDataTools({
                   if (!projectId || !canImportInlineCsv) {
                     return;
                   }
+                  const serializedCsv = getEffectiveCsvContent();
                   const importPayload: Record<string, unknown> = {
-                    source: { kind: "client_upload_inline", csv_utf8: csvContent },
+                    source: { kind: "client_upload_inline", csv_utf8: serializedCsv },
                     parser_profile: csvParserProfile,
                   };
                   if (parsedCsvMaxRows.ok && parsedCsvMaxRows.value !== null) {
@@ -1049,7 +1911,7 @@ export function AutomationDataTools({
                   setRestoreBusy(false);
                   ++restoreSequence.current;
                   inlineImport.current = true;
-                  importingContent.current = editorSnapshot;
+                  importingOrigin.current = { kind: "inline", snapshot: editorSnapshot };
                   void cmd.submit("ImportAutomationData", {
                     projectId,
                     aggregateId: newUuid(),
@@ -1115,6 +1977,7 @@ export function AutomationDataTools({
                 value={dataRevisionId}
                 onChange={(e) => {
                   setDataRevisionId(e.currentTarget.value);
+                  setImportedOrigin(null);
                 }}
               />
             </label>
@@ -1191,39 +2054,54 @@ export function AutomationDataTools({
               const v = e.currentTarget.value;
               if (v === "fixture" || v === "test_service" || v === "live") {
                 setEvalTarget(v);
-                setConfirmRealTarget(false);
+                setConfirmedRealTargetKey(null);
               }
             }}
           >
             <option value="fixture">Simulation sans effet (données d’essai)</option>
-            <option value="test_service">Environnement de test (effets de test)</option>
-            <option value="live">Exécution réelle (effets externes explicites)</option>
+            <option value="test_service">Service de test (effets de test)</option>
+            <option value="live">Cible réelle (effets externes explicites)</option>
           </select>
         </label>
       </div>
+      {projectFilePathChanged ? (
+        <p className="badge badge-attention space-mt-2" role="status">
+          Le chemin affiché diffère du fichier importé (« {importedOrigin.path} ») — importez et
+          validez le nouveau fichier avant de préparer l’exécution.
+        </p>
+      ) : null}
+      {inlineEditsUnsavedSinceImport ? (
+        <p className="badge badge-attention space-mt-2" role="status">
+          Le tableau CSV a été modifié depuis le dernier enregistrement — enregistrez une nouvelle
+          révision avant de valider.
+        </p>
+      ) : null}
 
       {evalId ? (
         <p className="space-muted">
-          Brouillon sélectionné ·{" "}
-          {workflowLabel(readString(evalDraft ?? {}, "entry_id", "Automatisation"))}
+          Brouillon sélectionné · {selectedDraftHumanLabel} ({formatEnumLabel(evalDraftState)})
+          {dataRevisionId.trim() ? " · révision CSV associée" : ""}
         </p>
       ) : (
         <p className="space-muted">
-          Pour évaluer, choisissez un brouillon dans les options avancées.
+          Pour évaluer, choisissez d’abord un brouillon dans le volet « Brouillon, publication et
+          références avancées ».
         </p>
       )}
-      {isRealEvalTarget ? (
+      {isRealEvalTarget && canEvaluateDraft ? (
         <div className="space-warning-box space-mt-2" role="alert">
           <span>
-            Attention : la cible <code>{evalTarget}</code> peut exécuter de véritables effets
-            externes ; elle n&apos;est pas une simulation sans effet.
+            Attention : la cible « {evalTargetFrenchLabel(evalTarget)} » peut exécuter de véritables
+            effets externes ; elle n&apos;est pas une simulation sans effet. Cible confirmée :{" "}
+            {selectedDraftHumanLabel}
+            {dataRevisionId.trim() ? " avec la révision CSV active" : " sans révision CSV"}.
           </span>
           <label className="space-checkbox">
             <input
               type="checkbox"
               checked={confirmRealTarget}
               onChange={(e) => {
-                setConfirmRealTarget(e.currentTarget.checked);
+                setConfirmedRealTargetKey(e.currentTarget.checked ? evalConfirmationKey : null);
               }}
             />
             <span>Confirmer l&apos;évaluation sur cible réelle</span>
@@ -1248,16 +2126,21 @@ export function AutomationDataTools({
             if (!projectId) {
               return;
             }
+            const trimmedPath = csvPath.trim();
             setRestoredData(null);
             setRestoreBusy(false);
             ++restoreSequence.current;
             inlineImport.current = false;
-            importingContent.current = editorSnapshot;
+            importingOrigin.current = {
+              kind: "project_file",
+              path: trimmedPath,
+              snapshot: editorSnapshot,
+            };
             void cmd.submit("ImportAutomationData", {
               projectId,
               aggregateId: newUuid(),
               expectedRevision: 0,
-              payload: { source: { kind: "project_file", path: csvPath.trim() } },
+              payload: { source: { kind: "project_file", path: trimmedPath } },
             });
           }}
         >
@@ -1268,7 +2151,7 @@ export function AutomationDataTools({
           isDisabled={readOnlySession || !canValidateCsvRevision || commandBusy}
           onPress={() => {
             const targetVer = targetVersionId;
-            if (!projectId || !dataRevisionId.trim() || !targetVer) {
+            if (!projectId || !dataRevisionId.trim() || !targetVer || !canValidateCsvRevision) {
               return;
             }
             setRestoredData(null);
@@ -1304,6 +2187,17 @@ export function AutomationDataTools({
           }
           onPress={() => {
             if (!projectId || !canEvaluateDraft) return;
+            const confirmedNow = isRealEvalTarget ? confirmRealTarget : false;
+            pendingEvalContextRef.current = {
+              projectId,
+              draftId: evalId,
+              draftLabel: selectedDraftHumanLabel,
+              draftRevision: evalRevision,
+              dataRevisionId: dataRevisionId.trim() || null,
+              target: evalTarget,
+            };
+            // AUI-1139 : invalide la confirmation dès la tentative d'évaluation
+            setConfirmedRealTargetKey(null);
             void cmd.submit("EvaluateAutomationDraft", {
               projectId,
               aggregateId: evalId,
@@ -1312,34 +2206,38 @@ export function AutomationDataTools({
                 ...(dataRevisionId.trim() ? { data_revision_id: dataRevisionId.trim() } : {}),
                 target: evalTarget,
                 dry_run: !isRealEvalTarget,
-                explicit_real_target_confirmed: isRealEvalTarget ? confirmRealTarget : false,
+                explicit_real_target_confirmed: confirmedNow,
               },
             });
           }}
         >
           {isRealEvalTarget
-            ? "Lancer l'évaluation sur cible réelle (effets explicites)"
-            : "Lancer l'évaluation dry-run"}
+            ? "Lancer l’évaluation sur cible réelle (effets explicites)"
+            : "Lancer la simulation sans effet"}
         </Button>
       </div>
       {readOnlySession ||
       !projectId ||
-      !csvPath.trim() ||
-      !canValidateCsvRevision ||
       !canEvaluateDraft ||
-      (isRealEvalTarget && !confirmRealTarget) ? (
+      (isRealEvalTarget && !confirmRealTarget) ||
+      !csvPath.trim() ||
+      !canValidateCsvRevision ? (
         <p className="space-muted space-mt-1">
           {readOnlySession
             ? "Import, validation et évaluation sont désactivés en session lecture seule."
             : !projectId
               ? "Sélectionnez un projet actif pour importer ou évaluer des données CSV."
-              : isRealEvalTarget && !confirmRealTarget
-                ? "Cochez la confirmation explicite pour autoriser une évaluation sur cible réelle."
-                : !csvPath.trim()
-                  ? "Renseignez un chemin de fichier CSV pour activer l’importation."
-                  : !canValidateCsvRevision
-                    ? "Importez une révision CSV et choisissez une version publiée pour activer la validation."
-                    : "Sélectionnez un brouillon d’automatisation pour activer l’évaluation."}
+              : !canEvaluateDraft
+                ? isDraftTerminal
+                  ? "Le brouillon sélectionné est déjà publié ou archivé : créez ou choisissez un brouillon modifiable."
+                  : "Sélectionnez d’abord un brouillon d’automatisation évaluable avant de confirmer une cible ou lancer l’évaluation."
+                : isRealEvalTarget && !confirmRealTarget
+                  ? "Cochez la confirmation explicite ci-dessus pour autoriser une évaluation sur cible réelle."
+                  : !csvPath.trim()
+                    ? "Renseignez un chemin de fichier CSV pour activer l’importation depuis le projet."
+                    : inlineEditsUnsavedSinceImport
+                      ? "Enregistrez vos dernières corrections CSV avant de valider la révision."
+                      : "Importez une révision CSV et choisissez une version publiée pour activer la validation."}
         </p>
       ) : null}
 
@@ -1366,11 +2264,11 @@ export function AutomationDataTools({
       <details className="ovpt-disclosure q20-tech-details">
         <summary>Brouillon, publication et références avancées</summary>
         <p>
-          La publication exige une découverte préalable, une validation et une évaluation réussie du
-          brouillon.
+          La référence de découverte est facultative pour créer et évaluer un brouillon, mais
+          obligatoire avant toute publication (avec validation et évaluation réussie).
         </p>
         <label className="space-field">
-          Référence de découverte (optionnel / avancé)
+          Référence de découverte (facultatif pour un brouillon, obligatoire pour publier)
           <input
             className="control-input"
             value={discoveryReceipt}
@@ -1379,6 +2277,42 @@ export function AutomationDataTools({
             }}
           />
         </label>
+        {evalDraft ? (
+          <div className="space-receipt-card space-mt-2" data-testid="draft-discovery-status">
+            <p>
+              État du brouillon : <strong>{formatEnumLabel(evalDraftState)}</strong> · Reçu de
+              découverte :{" "}
+              <strong>
+                {evalDraftDiscoveryReceipt
+                  ? `présent (${evalDraftDiscoveryReceipt})`
+                  : "absent — requis pour publier"}
+              </strong>
+              {" · "}Validation :{" "}
+              <strong>{evalDraftValidationReportId ? "présente" : "à lancer"}</strong>
+            </p>
+            {!evalDraftDiscoveryReceipt && !isDraftTerminal ? (
+              <div className="space-actions space-mt-1">
+                <Button
+                  className="control-button"
+                  isDisabled={
+                    readOnlySession || !projectId || !discoveryReceipt.trim() || commandBusy
+                  }
+                  onPress={() => {
+                    submitCreateDraft(evalDraftEntryId, discoveryReceipt.trim());
+                  }}
+                >
+                  Créer un brouillon avec ce reçu de découverte
+                </Button>
+                {!discoveryReceipt.trim() ? (
+                  <span className="space-muted">
+                    Renseignez la référence de découverte ci-dessus pour créer un brouillon
+                    publiable.
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {template === "template.reconcile-csv" ? (
           <div className="space-form-grid">
             <label className="space-field">
@@ -1425,6 +2359,22 @@ export function AutomationDataTools({
             </label>
           </div>
         ) : null}
+        {partialReconcileSources ? (
+          <p
+            className="space-error-box space-mt-2"
+            role="alert"
+            data-testid="reconcile-sources-warning"
+          >
+            Renseignez les deux sources CSV (gauche et droite) pour le rapprochement, ou laissez les
+            deux vides pour utiliser les paramètres structurés par défaut.
+          </p>
+        ) : template === "template.reconcile-csv" && hasLeftReconcile && hasRightReconcile ? (
+          <p className="space-muted space-mt-1">
+            Paramètres retenus : gauche=<code>{leftSource.trim()}</code> · droite=
+            <code>{rightSource.trim()}</code> · clé=<code>{joinKey}</code> · colonnes=
+            <code>{compareColumns}</code>
+          </p>
+        ) : null}
         <div className="space-form-grid">
           <SmartField
             label="Identifiant du brouillon"
@@ -1440,21 +2390,11 @@ export function AutomationDataTools({
           />
           <SmartField
             label="Brouillon à évaluer ou publier"
-            options={
-              automationDraftId
-                ? [
-                    {
-                      value: automationDraftId,
-                      label: "Brouillon créé ici",
-                      keywords: [automationDraftId],
-                    },
-                  ]
-                : []
-            }
+            options={draftPickerOptions}
             value={automationDraftRef}
             onValueChange={setAutomationDraftRef}
             allowCustomValue
-            placeholder="Identifiant d’un brouillon existant"
+            placeholder="Choisir un brouillon ou saisir sa référence"
           />
           {draftRead.state === "error" && draftRequest ? (
             <p className="space-muted" role="status">
@@ -1497,46 +2437,15 @@ export function AutomationDataTools({
         <div className="space-actions space-mt-3">
           <Button
             className="control-button"
-            isDisabled={readOnlySession || !projectId || !automationEntryId.trim() || commandBusy}
+            isDisabled={
+              readOnlySession ||
+              !projectId ||
+              !automationEntryId.trim() ||
+              partialReconcileSources ||
+              commandBusy
+            }
             onPress={() => {
-              if (!projectId || !automationEntryId.trim()) {
-                return;
-              }
-              void cmd.submit("CreateAutomationDraft", {
-                projectId,
-                aggregateId: newUuid(),
-                expectedRevision: 0,
-                payload: {
-                  entry_id: automationEntryId.trim(),
-                  origin_kind: "manual",
-                  ...(discoveryReceipt.trim()
-                    ? { discovery_receipt_id: discoveryReceipt.trim() }
-                    : {}),
-                  supported_modes: ["replay"],
-                  content: JSON.stringify({
-                    template_id: template,
-                    goal,
-                    parameters:
-                      template === "template.reconcile-csv" && leftSource && rightSource
-                        ? {
-                            ...parameters,
-                            left_source: leftSource,
-                            right_source: rightSource,
-                            join_key: joinKey,
-                            compare_columns: compareColumns
-                              .split(",")
-                              .map((column) => column.trim())
-                              .filter(Boolean),
-                            amount_columns: parameters.amount_columns ?? [],
-                            separator: parameters.separator ?? "comma",
-                            duplicate_policy: parameters.duplicate_policy ?? "block",
-                            max_items: parameters.max_items ?? 100,
-                            max_bytes: parameters.max_bytes ?? 1048576,
-                          }
-                        : parameters,
-                  }),
-                },
-              });
+              submitCreateDraft();
             }}
           >
             Créer brouillon d&apos;automatisation
@@ -1558,21 +2467,9 @@ export function AutomationDataTools({
           </Button>
           <Button
             className="control-button"
-            isDisabled={readOnlySession || !projectId || !evalId || !evalRevision || commandBusy}
+            isDisabled={!canPublishDraft || commandBusy}
             onPress={() => {
-              if (!projectId || !evalId || !evalRevision) return;
-              const entry = readString(evalDraft ?? {}, "entry_id");
-              const previousVersion = Math.max(
-                0,
-                ...catalog.filter((row) => row.id === entry).map((row) => row.version),
-              );
-              publishing.current = { entry, version: previousVersion + 1 };
-              void cmd.submit("PublishAutomationVersion", {
-                projectId,
-                aggregateId: evalId,
-                expectedRevision: evalRevision,
-                payload: { expected_previous_version: previousVersion },
-              });
+              void handlePublishVersion();
             }}
           >
             Publier la version
@@ -1606,21 +2503,51 @@ export function AutomationDataTools({
           role={evaluationView.state === "failed" ? "alert" : "status"}
           data-testid="automation-evaluation-summary"
         >
-          <strong>
-            {evaluationView.targetCategory === "fixture"
-              ? `Évaluation à blanc (${formatEnumLabel(evaluationView.targetCategory)})`
-              : `Évaluation sur cible réelle (${formatEnumLabel(evaluationView.targetCategory)} · dry_run=false)`}{" "}
-            : {formatEnumLabel(evaluationView.state)}
-          </strong>
-          <div className="mono space-muted">
-            eval={evaluationView.evaluationId} · appels modèle=
-            {String(evaluationView.modelDispatchCount)} · refus modèle=
-            {String(evaluationView.modelDeniedAttemptCount)}
-            {evaluationView.dataRevisionId ? ` · données=${evaluationView.dataRevisionId}` : ""}
+          <div className="space-actions">
+            <strong>
+              {evaluationView.targetCategory === "fixture"
+                ? "Simulation sans effet"
+                : `Évaluation sur ${evalTargetFrenchLabel(evaluationView.targetCategory)} (effets réels)`}{" "}
+              : {formatEnumLabel(evaluationView.state)}
+            </strong>
+            {evaluationStale ? (
+              <span className="badge badge-attention" data-testid="evaluation-stale-badge">
+                Résultat antérieur (contexte modifié)
+              </span>
+            ) : null}
           </div>
+          {evaluationContext ? (
+            <p className="space-muted space-mt-1">
+              Brouillon évalué : {evaluationContext.draftLabel}
+              {evaluationContext.dataRevisionId ? " · avec révision CSV" : " · sans révision CSV"}
+            </p>
+          ) : null}
+          <p className="space-muted space-mt-1">
+            Appels modèle : {String(evaluationView.modelDispatchCount)} · Refus modèle :{" "}
+            {String(evaluationView.modelDeniedAttemptCount)}
+          </p>
           {evaluationView.limitations.length > 0 ? (
             <div className="space-muted">{evaluationView.limitations.join(" · ")}</div>
           ) : null}
+          {evaluationStale ? (
+            <Button
+              className="control-button space-mt-1"
+              onPress={() => {
+                setEvaluationView(null);
+                setEvaluationContext(null);
+              }}
+            >
+              Masquer ce bilan antérieur
+            </Button>
+          ) : null}
+          <details className="ovpt-disclosure q20-tech-details space-mt-1">
+            <summary>Détails techniques de l’évaluation</summary>
+            <div className="mono space-muted">
+              eval={evaluationView.evaluationId} · cible={evaluationView.targetCategory}
+              {evaluationView.dataRevisionId ? ` · données=${evaluationView.dataRevisionId}` : ""}
+              {evaluationView.evaluationRunId ? ` · run=${evaluationView.evaluationRunId}` : ""}
+            </div>
+          </details>
         </div>
       ) : null}
       <CommandFeedbackBox

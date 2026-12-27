@@ -40,13 +40,82 @@ const categories = [
   ["fail", "Arrêt explicite", "Terminer ce chemin avec un motif visible."],
 ] as const;
 
-function registryRows(value: unknown) {
-  return decodeRecordList(value, ["items", "roles", "skills"]).flatMap((row) => {
+type RoleRegistryEntry = {
+  readonly id: string;
+  readonly version: number;
+  readonly status: string;
+  readonly namespace: string;
+  readonly scopeKind: string;
+  readonly versionId: string;
+  readonly choiceKey: string;
+};
+
+const SCOPE_LABELS: Readonly<Record<string, string>> = {
+  global: "Global",
+  project: "Projet",
+  repository: "Dépôt",
+};
+
+function decodeRoleSearchPage(value: unknown): {
+  readonly items: readonly RoleRegistryEntry[];
+  readonly nextCursor: string | null;
+} {
+  const page = asOptionalRecord(value);
+  const nextCursor =
+    typeof page?.next_cursor === "string" && page.next_cursor.length > 0 ? page.next_cursor : null;
+  const items = decodeRecordList(value, ["items", "roles", "skills"]).flatMap((row) => {
     const id = readString(row, "id", readString(row, "role_id", readString(row, "skill_id")));
-    return id
-      ? [{ id, version: readNumber(row, "version", 0), status: readString(row, "status") }]
-      : [];
+    if (!id) return [];
+    const version = readNumber(row, "version", 0);
+    const status = readString(row, "status");
+    const namespace = readString(row, "namespace");
+    const scopeKind = readString(row, "scope_kind");
+    const versionId = readString(row, "version_id");
+    const choiceKey =
+      versionId ||
+      (scopeKind || namespace
+        ? `${scopeKind}:${namespace}:${id}@${String(version)}`
+        : `${id}@${String(version)}`);
+    return [{ id, version, status, namespace, scopeKind, versionId, choiceKey }];
   });
+  return { items, nextCursor };
+}
+
+function collectOtherStepIds(
+  document: WorkflowDocument | null,
+  excludedPath: string | null,
+): Set<string> {
+  const ids = new Set<string>();
+  function visit(value: unknown, currentPath: string) {
+    if (Array.isArray(value)) {
+      value.forEach((child, index) => {
+        visit(child, `${currentPath}/${String(index)}`);
+      });
+      return;
+    }
+    const rec = asOptionalRecord(value);
+    if (!rec) return;
+    if (
+      typeof rec.id === "string" &&
+      typeof rec.kind === "string" &&
+      currentPath !== excludedPath
+    ) {
+      ids.add(rec.id);
+    }
+    if (Array.isArray(rec.steps)) visit(rec.steps, `${currentPath}/steps`);
+    if (Array.isArray(rec.branches)) visit(rec.branches, `${currentPath}/branches`);
+    if (Array.isArray(rec.cases)) {
+      rec.cases.forEach((entry, index) => {
+        const item = asOptionalRecord(entry);
+        if (item?.then) visit(item.then, `${currentPath}/cases/${String(index)}/then`);
+      });
+    }
+    if (rec.otherwise) visit(rec.otherwise, `${currentPath}/otherwise`);
+    if (rec.body) visit(rec.body, `${currentPath}/body`);
+    if (rec.after_batch) visit(rec.after_batch, `${currentPath}/after_batch`);
+  }
+  if (document?.body) visit(document.body, "/body");
+  return ids;
 }
 
 export function VisualWorkflowEditor({
@@ -80,8 +149,13 @@ export function VisualWorkflowEditor({
     () => buildWorkflowGraph(document, validated ? "valid" : "draft", selectedPath),
     [document, validated, selectedPath],
   );
+  const [confirmRemoveTarget, setConfirmRemoveTarget] = useState<{
+    readonly path: string;
+    readonly nodeId: string;
+  } | null>(null);
   const setSelectedPath = useCallback(
     (next: string | null) => {
+      setConfirmRemoveTarget(null);
       if (onSelectedPathChange) onSelectedPathChange(next);
       else setUncontrolledPath(next);
     },
@@ -89,6 +163,7 @@ export function VisualWorkflowEditor({
   );
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState("");
+  const editorRef = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLElement>(null);
   const pickerTrigger = useRef<HTMLElement | null>(null);
@@ -119,32 +194,65 @@ export function VisualWorkflowEditor({
     }
   }, [adding, selectedPath]);
   useEffect(() => {
-    if (!adding && !selectedPath) return;
+    const root = editorRef.current;
+    if ((!adding && !selectedPath) || !root) return;
     const close = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (!(event.target instanceof Node) || !root.contains(event.target)) return;
+      if (
+        event.target instanceof Element &&
+        (event.target.getAttribute("aria-expanded") === "true" ||
+          event.target.closest('[role="listbox"]'))
+      ) {
+        return;
+      }
       event.stopPropagation();
       if (adding) {
         closePicker();
         return;
       }
+      setConfirmRemoveTarget(null);
       setSelectedPath(null);
       restoreNodeFocus();
     };
-    window.addEventListener("keydown", close);
+    root.addEventListener("keydown", close);
     return () => {
-      window.removeEventListener("keydown", close);
+      root.removeEventListener("keydown", close);
     };
   }, [adding, closePicker, selectedPath, setSelectedPath, restoreNodeFocus]);
+  const [roleSearch, setRoleSearch] = useState("");
+  const [roleCursors, setRoleCursors] = useState<readonly string[]>([]);
+  const [rolesAttempt, setRolesAttempt] = useState(0);
+  const [selectedRoleChoice, setSelectedRoleChoice] = useState<{
+    readonly bindingKey: string;
+    readonly entry: RoleRegistryEntry;
+  } | null>(null);
+  const activeRoleCursor = roleCursors.at(-1) ?? null;
   const query = useMemo<GuiQueryInput | null>(
     () =>
       projectId
-        ? { project_id: projectId, payload: { query: "", status: "published", page_size: 100 } }
+        ? {
+            project_id: projectId,
+            payload: {
+              query: roleSearch.trim(),
+              status: "published",
+              page_size: 100,
+              ...(activeRoleCursor ? { opaque_cursor: activeRoleCursor } : {}),
+            },
+          }
         : null,
-    [projectId],
+    [projectId, roleSearch, activeRoleCursor],
   );
-  const rolesRead = useIpcRead(transport, "SearchRoles", query, registryRows);
-  const roles = rolesRead.state === "ready" ? rolesRead.data : [];
+  const rolesRead = useIpcRead(transport, "SearchRoles", query, decodeRoleSearchPage, rolesAttempt);
+  const rolePage = rolesRead.state === "ready" ? rolesRead.data : null;
+  const roles = rolePage?.items ?? [];
+  const nextRoleCursor = rolePage?.nextCursor ?? null;
   const node = document && selectedPath ? workflowNodeAt(document, selectedPath) : null;
+  const currentNodeId = readString(node ?? {}, "id");
+  const otherStepIds = useMemo(
+    () => collectOtherStepIds(document, selectedPath),
+    [document, selectedPath],
+  );
   const isPlaceholder = isWorkflowDraftPlaceholder(node);
   const operations = actionCatalogue.map((entry) => ({
     value: `${entry.id}@${String(entry.version)}`,
@@ -167,7 +275,53 @@ export function VisualWorkflowEditor({
   const role = asOptionalRecord(asOptionalRecord(bindings[binding])?.role);
   const roleId = readString(role ?? {}, "id");
   const roleVersion = readNumber(role ?? {}, "version", 0);
-  const [confirmRemovePath, setConfirmRemovePath] = useState<string | null>(null);
+  const roleKeyCounts = new Map<string, number>();
+  for (const entry of roles) {
+    const pairKey = `${entry.id}@${String(entry.version)}`;
+    roleKeyCounts.set(pairKey, (roleKeyCounts.get(pairKey) ?? 0) + 1);
+  }
+  const visibleRoles: readonly RoleRegistryEntry[] = (() => {
+    const base = [...roles];
+    if (
+      selectedRoleChoice &&
+      selectedRoleChoice.bindingKey === binding &&
+      selectedRoleChoice.entry.id === roleId &&
+      selectedRoleChoice.entry.version === roleVersion &&
+      !base.some((entry) => entry.choiceKey === selectedRoleChoice.entry.choiceKey)
+    ) {
+      base.unshift(selectedRoleChoice.entry);
+    } else if (
+      roleId &&
+      roleVersion > 0 &&
+      !base.some((entry) => entry.id === roleId && entry.version === roleVersion)
+    ) {
+      base.unshift({
+        id: roleId,
+        version: roleVersion,
+        status: "published",
+        namespace: "",
+        scopeKind: "",
+        versionId: "",
+        choiceKey: `${roleId}@${String(roleVersion)}`,
+      });
+    }
+    return base;
+  })();
+  const matchingSelectedRoles =
+    roleId && roleVersion > 0
+      ? visibleRoles.filter((entry) => entry.id === roleId && entry.version === roleVersion)
+      : [];
+  const selectedRoleEntry =
+    selectedRoleChoice &&
+    selectedRoleChoice.bindingKey === binding &&
+    selectedRoleChoice.entry.id === roleId &&
+    selectedRoleChoice.entry.version === roleVersion
+      ? selectedRoleChoice.entry
+      : (matchingSelectedRoles[0] ?? null);
+  const roleSelectionAmbiguous =
+    roleId !== "" &&
+    roleVersion > 0 &&
+    (roleKeyCounts.get(`${roleId}@${String(roleVersion)}`) ?? 0) > 1;
   const guard = asOptionalRecord(document?.completion)?.success_when;
 
   if (!document || !graph)
@@ -186,7 +340,11 @@ export function VisualWorkflowEditor({
     onSourceChange(JSON.stringify(updated, null, 2));
   }
   function edit(patch: WorkflowDocument) {
-    if (selectedPath) write(editWorkflowNode(definition, selectedPath, patch));
+    if (!selectedPath) return;
+    if (typeof patch.id === "string" && patch.id !== currentNodeId && otherStepIds.has(patch.id)) {
+      return;
+    }
+    write(editWorkflowNode(definition, selectedPath, patch));
   }
   function add(kind: string) {
     const id = nextWorkflowNodeId(definition);
@@ -246,7 +404,7 @@ export function VisualWorkflowEditor({
   const canRemove =
     node && selectedPath && removeWorkflowNode(definition, selectedPath) !== definition;
   return (
-    <div className="visual-workflow-editor" data-inspecting={Boolean(node)}>
+    <div className="visual-workflow-editor" ref={editorRef} data-inspecting={Boolean(node)}>
       <WorkflowGraph
         graph={graph}
         title="Étapes du brouillon"
@@ -349,6 +507,11 @@ export function VisualWorkflowEditor({
               label="Identifiant de l’étape"
               commitOnBlur
               value={readString(node, "id")}
+              validate={(candidate) =>
+                candidate !== currentNodeId && otherStepIds.has(candidate)
+                  ? `Une autre étape utilise déjà l’identifiant « ${candidate} ».`
+                  : null
+              }
               onChange={(id) => {
                 edit({ id });
               }}
@@ -401,6 +564,8 @@ export function VisualWorkflowEditor({
                 <WorkflowTextField
                   label="Version de l’opération"
                   type="number"
+                  min={1}
+                  integer
                   value={operationVersion}
                   onChange={(version) => {
                     edit({ operation: { ...currentOperation, version: Number(version) } });
@@ -419,6 +584,8 @@ export function VisualWorkflowEditor({
                 <WorkflowTextField
                   label="Version du contrat"
                   type="number"
+                  min={1}
+                  integer
                   value={readNumber(asOptionalRecord(node.contract_profile) ?? {}, "version", 1)}
                   onChange={(version) => {
                     edit({
@@ -435,16 +602,38 @@ export function VisualWorkflowEditor({
               <>
                 <SmartField
                   label="Rôle de l’étape"
-                  options={roles.map((entry) => ({
-                    value: `${entry.id}@${String(entry.version)}`,
-                    label: workflowLabel(entry.id),
-                    description: `Version ${String(entry.version)}`,
-                  }))}
-                  value={roleId && roleVersion ? `${roleId}@${String(roleVersion)}` : ""}
+                  options={visibleRoles.map((entry) => {
+                    const pairKey = `${entry.id}@${String(entry.version)}`;
+                    const ambiguous = (roleKeyCounts.get(pairKey) ?? 0) > 1;
+                    const scopePart = [
+                      entry.scopeKind ? (SCOPE_LABELS[entry.scopeKind] ?? entry.scopeKind) : "",
+                      entry.namespace,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return {
+                      value: entry.choiceKey,
+                      label: scopePart
+                        ? `${workflowLabel(entry.id)} · ${scopePart}`
+                        : workflowLabel(entry.id),
+                      description: `Version ${String(entry.version)}${scopePart ? ` · ${scopePart}` : ""}${entry.versionId ? ` · ${entry.versionId.slice(0, 8)}` : ""}${ambiguous ? " · identifiant partagé entre espaces" : ""}`,
+                      keywords: [
+                        entry.id,
+                        entry.namespace,
+                        entry.scopeKind,
+                        entry.versionId,
+                      ].filter(Boolean),
+                    };
+                  })}
+                  value={selectedRoleEntry?.choiceKey ?? ""}
+                  onInputChange={(nextQuery) => {
+                    if (nextQuery !== roleSearch) {
+                      setRoleSearch(nextQuery);
+                      setRoleCursors([]);
+                    }
+                  }}
                   onValueChange={(value) => {
-                    const selected = roles.find(
-                      (entry) => `${entry.id}@${String(entry.version)}` === value,
-                    );
+                    const selected = visibleRoles.find((entry) => entry.choiceKey === value);
                     if (!selected) return;
                     const shared = graph.nodes.some(
                       (entry) => entry.id !== selectedPath && entry.technical?.binding === binding,
@@ -456,6 +645,7 @@ export function VisualWorkflowEditor({
                       let suffix = 1;
                       while (Object.hasOwn(bindings, key)) key = `${base}.${String(suffix++)}`;
                     }
+                    setSelectedRoleChoice({ bindingKey: key, entry: selected });
                     write({
                       ...editWorkflowNode(definition, selectedPath, { binding: key }),
                       bindings: {
@@ -468,8 +658,56 @@ export function VisualWorkflowEditor({
                     });
                   }}
                   loading={rolesRead.state === "loading"}
-                  emptyMessage="Aucun rôle publié disponible dans ce projet."
+                  emptyMessage={
+                    rolesRead.state === "error"
+                      ? "Lecture des rôles indisponible."
+                      : "Aucun rôle publié disponible dans ce projet."
+                  }
                 />
+                {rolesRead.state === "error" ? (
+                  <div className="space-error-box space-actions" role="alert">
+                    <span>Impossible de charger la liste des rôles publiés.</span>
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        setRolesAttempt((n) => n + 1);
+                      }}
+                    >
+                      Relire les rôles
+                    </Button>
+                  </div>
+                ) : null}
+                {roleCursors.length > 0 || nextRoleCursor !== null ? (
+                  <div className="space-actions">
+                    {roleCursors.length > 0 ? (
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setRoleCursors((prev) => prev.slice(0, -1));
+                        }}
+                      >
+                        Page précédente · rôles
+                      </Button>
+                    ) : null}
+                    {nextRoleCursor !== null ? (
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setRoleCursors((prev) => [...prev, nextRoleCursor]);
+                        }}
+                      >
+                        Page suivante · rôles
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {roleSelectionAmbiguous ? (
+                  <p className="space-muted" role="status">
+                    Plusieurs espaces de noms publient « {roleId} » v{String(roleVersion)} : le
+                    format de liaison de workflow ne distingue pas l’espace de noms et résoudra la
+                    portée prioritaire du projet.
+                  </p>
+                ) : null}
                 <p className="space-muted">
                   Le rôle choisi détermine la compétence et la politique modèle de cette étape.
                 </p>
@@ -511,6 +749,8 @@ export function VisualWorkflowEditor({
                   <WorkflowTextField
                     label="Délai maximal en secondes"
                     type="number"
+                    min={1}
+                    integer
                     value={readNumber(node, "timeout_seconds", 60)}
                     onChange={(value) => {
                       edit({ timeout_seconds: Number(value) });
@@ -519,6 +759,8 @@ export function VisualWorkflowEditor({
                   <WorkflowTextField
                     label="Nombre maximal de tentatives"
                     type="number"
+                    min={1}
+                    integer
                     value={readNumber(node, "max_attempts", 1)}
                     onChange={(value) => {
                       edit({ max_attempts: Number(value) });
@@ -586,6 +828,8 @@ export function VisualWorkflowEditor({
                 <WorkflowTextField
                   label="Nombre maximal de répétitions"
                   type="number"
+                  min={1}
+                  integer
                   value={readNumber(node, "max_iterations", 10)}
                   onChange={(value) => {
                     edit({ max_iterations: Number(value) });
@@ -608,6 +852,8 @@ export function VisualWorkflowEditor({
                   <WorkflowTextField
                     label="Nombre maximal d’éléments"
                     type="number"
+                    min={1}
+                    integer
                     value={readNumber(node, "max_items", 100)}
                     onChange={(value) => {
                       edit({ max_items: Number(value) });
@@ -616,6 +862,8 @@ export function VisualWorkflowEditor({
                   <WorkflowTextField
                     label="Éléments par lot"
                     type="number"
+                    min={1}
+                    integer
                     value={readNumber(node, "batch_size", 10)}
                     onChange={(value) => {
                       edit({ batch_size: Number(value) });
@@ -652,6 +900,9 @@ export function VisualWorkflowEditor({
               <WorkflowTextField
                 label="Nombre de réussites requis"
                 type="number"
+                min={1}
+                max={Array.isArray(node.branches) ? node.branches.length : undefined}
+                integer
                 value={readNumber(node, "required_successes", 1)}
                 onChange={(value) => {
                   edit({ required_successes: Number(value) });
@@ -701,8 +952,12 @@ export function VisualWorkflowEditor({
                   const updated = moveWorkflowNode(definition, selectedPath, -1);
                   write(updated);
                   const keys = selectedPath.split("/");
-                  keys[keys.length - 1] = String(Number(keys.at(-1)) - 1);
+                  const nextIndex = Number(keys.at(-1)) - 1;
+                  keys[keys.length - 1] = String(nextIndex);
                   setSelectedPath(keys.join("/"));
+                  if (moveWorkflowNode(updated, keys.join("/"), -1) === updated) {
+                    panel.current?.focus({ preventScroll: true });
+                  }
                 }}
               >
                 Déplacer avant
@@ -716,8 +971,12 @@ export function VisualWorkflowEditor({
                   const updated = moveWorkflowNode(definition, selectedPath, 1);
                   write(updated);
                   const keys = selectedPath.split("/");
-                  keys[keys.length - 1] = String(Number(keys.at(-1)) + 1);
+                  const nextIndex = Number(keys.at(-1)) + 1;
+                  keys[keys.length - 1] = String(nextIndex);
                   setSelectedPath(keys.join("/"));
+                  if (moveWorkflowNode(updated, keys.join("/"), 1) === updated) {
+                    panel.current?.focus({ preventScroll: true });
+                  }
                 }}
               >
                 Déplacer après
@@ -726,7 +985,7 @@ export function VisualWorkflowEditor({
                 className="control-button control-button-danger"
                 isDisabled={disabled || !canRemove}
                 onPress={() => {
-                  setConfirmRemovePath(selectedPath);
+                  setConfirmRemoveTarget({ path: selectedPath, nodeId: currentNodeId });
                 }}
               >
                 Supprimer l’étape
@@ -734,18 +993,28 @@ export function VisualWorkflowEditor({
             </div>
           ) : null}
           <InlineConfirmDialog
-            open={confirmRemovePath === selectedPath && Boolean(canRemove)}
+            open={
+              confirmRemoveTarget !== null &&
+              confirmRemoveTarget.path === selectedPath &&
+              confirmRemoveTarget.nodeId === currentNodeId &&
+              Boolean(canRemove)
+            }
             title="Confirmer la suppression de l’étape ?"
             description={`L’étape « ${workflowLabel(readString(node, "id", "Étape"))} » et ses sous-étapes éventuelles seront retirées du brouillon.`}
             confirmLabel="Confirmer la suppression"
             testId="visual-workflow-confirm-remove"
             onConfirm={() => {
-              write(removeWorkflowNode(definition, selectedPath));
-              setConfirmRemovePath(null);
+              if (
+                confirmRemoveTarget !== null &&
+                workflowNodeAt(definition, selectedPath)?.id === confirmRemoveTarget.nodeId
+              ) {
+                write(removeWorkflowNode(definition, selectedPath));
+              }
+              setConfirmRemoveTarget(null);
               setSelectedPath(null);
             }}
             onCancel={() => {
-              setConfirmRemovePath(null);
+              setConfirmRemoveTarget(null);
             }}
           />
           <Button

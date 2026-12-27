@@ -1,17 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import type { MissionRow } from "../components/hierarchyData";
 import {
+  asOptionalRecord,
   asRecord,
   decodeRecordList,
   formatEnumLabel,
+  isValidUuid,
   readOptionalString,
   readString,
+  readUrlSearchParam,
+  useUrlSearchParamSync,
 } from "./shared";
+
+type CursorPair = {
+  readonly from: string | null;
+  readonly to: string | null;
+};
 
 function decodeDependencies(value: unknown) {
   const rows = decodeRecordList(value, ["items"]).flatMap((record) => {
@@ -34,10 +43,34 @@ function decodeDependencies(value: unknown) {
   return { rows, nextCursor: readOptionalString(asRecord(value), "next_cursor") };
 }
 
+function pushDependencyHistoryParam(depId: string | null): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (depId) {
+      params.set("missionDependency", depId);
+      params.set("missionDependencies", "1");
+    } else {
+      params.delete("missionDependency");
+    }
+    const search = params.toString();
+    window.history.pushState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${search ? `?${search}` : ""}`,
+    );
+  } catch {
+    // Environnement sans History API
+  }
+}
+
 export function MissionDependencies({
   transport,
   mission,
   missions,
+  allMissions,
   attempt,
   refresh,
   onSelectMission,
@@ -45,44 +78,79 @@ export function MissionDependencies({
   transport: TransportAdapter;
   mission: MissionRow;
   missions: readonly MissionRow[];
+  allMissions?: readonly MissionRow[];
   attempt: number;
   refresh: () => void;
   onSelectMission: (missionId: string) => void;
 }) {
-  const [opened, setOpened] = useState(false);
-  const [selectedId, setSelectedId] = useState("");
-  const [cursors, setCursors] = useState<{ from: string | null; to: string | null; page: number }>({
-    from: null,
-    to: null,
-    page: 0,
+  // AUI-1040 : reprend l’ouverture et la dépendance ciblée depuis l’URL.
+  const [selectedId, setSelectedId] = useState(() => readUrlSearchParam("missionDependency") ?? "");
+  const [opened, setOpened] = useState(
+    () =>
+      Boolean(readUrlSearchParam("missionDependency")) ||
+      readUrlSearchParam("missionDependencies") === "1",
+  );
+  // AUI-1039 : conserve l’historique des paires de curseurs pour revenir page par page.
+  const [cursorHistory, setCursorHistory] = useState<readonly CursorPair[]>([
+    { from: null, to: null },
+  ]);
+  const [resolvedPeers, setResolvedPeers] = useState<
+    Readonly<Record<string, { readonly title: string; readonly state: string }>>
+  >({});
+  const fetchedPeersRef = useRef<Set<string>>(new Set());
+
+  useUrlSearchParamSync({
+    missionDependency: selectedId || null,
+    missionDependencies: opened ? "1" : null,
   });
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onPopState = (): void => {
+      const nextDep = readUrlSearchParam("missionDependency") ?? "";
+      setSelectedId(nextDep);
+      if (nextDep || readUrlSearchParam("missionDependencies") === "1") {
+        setOpened(true);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, []);
+
+  const page = cursorHistory.length - 1;
+  const currentCursors = cursorHistory[page] ?? { from: null, to: null };
+
   const from = useMemo<GuiQueryInput | null>(
     () =>
-      opened && (cursors.page === 0 || cursors.from)
+      opened && (page === 0 || currentCursors.from)
         ? {
             project_id: mission.projectId,
             payload: {
               producer_mission_id: mission.id,
               page_size: 30,
-              ...(cursors.from ? { opaque_cursor: cursors.from } : {}),
+              ...(currentCursors.from ? { opaque_cursor: currentCursors.from } : {}),
             },
           }
         : null,
-    [cursors.from, cursors.page, mission.id, mission.projectId, opened],
+    [currentCursors.from, mission.id, mission.projectId, opened, page],
   );
   const to = useMemo<GuiQueryInput | null>(
     () =>
-      opened && (cursors.page === 0 || cursors.to)
+      opened && (page === 0 || currentCursors.to)
         ? {
             project_id: mission.projectId,
             payload: {
               consumer_mission_id: mission.id,
               page_size: 30,
-              ...(cursors.to ? { opaque_cursor: cursors.to } : {}),
+              ...(currentCursors.to ? { opaque_cursor: currentCursors.to } : {}),
             },
           }
         : null,
-    [cursors.page, cursors.to, mission.id, mission.projectId, opened],
+    [currentCursors.to, mission.id, mission.projectId, opened, page],
   );
   const outgoing = useIpcRead(transport, "ListDependencies", from, decodeDependencies, attempt);
   const incoming = useIpcRead(transport, "ListDependencies", to, decodeDependencies, attempt);
@@ -94,24 +162,104 @@ export function MissionDependencies({
   );
   const fromData = from && outgoing.state === "ready" ? outgoing.data : null;
   const toData = to && incoming.state === "ready" ? incoming.data : null;
-  const rows = [
-    ...new Map(
-      [...(fromData?.rows ?? []), ...(toData?.rows ?? [])].map((row) => [row.id, row]),
-    ).values(),
-  ].filter((row) => row.source === mission.id || row.destination === mission.id);
+  const rows = useMemo(
+    () =>
+      [
+        ...new Map(
+          [...(fromData?.rows ?? []), ...(toData?.rows ?? [])].map((row) => [row.id, row]),
+        ).values(),
+      ].filter((row) => row.source === mission.id || row.destination === mission.id),
+    [fromData, mission.id, toData],
+  );
+
+  const knownMissions = useMemo(() => {
+    const map = new Map<string, MissionRow>();
+    for (const item of allMissions ?? []) {
+      map.set(item.id, item);
+    }
+    for (const item of missions) {
+      map.set(item.id, item);
+    }
+    map.set(mission.id, mission);
+    return map;
+  }, [allMissions, mission, missions]);
+
+  // AUI-1038 : résout les missions liées absentes de la liste filtrée (ex. inactives) via GetMission.
+  const missingPeerIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const row of rows) {
+      for (const peerId of [row.source, row.destination]) {
+        if (
+          peerId !== mission.id &&
+          !knownMissions.has(peerId) &&
+          !(peerId in resolvedPeers) &&
+          !fetchedPeersRef.current.has(peerId)
+        ) {
+          ids.add(peerId);
+        }
+      }
+    }
+    return [...ids];
+  }, [knownMissions, mission.id, resolvedPeers, rows]);
+
+  useEffect(() => {
+    if (!opened || missingPeerIds.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    for (const peerId of missingPeerIds) {
+      fetchedPeersRef.current.add(peerId);
+    }
+    void Promise.allSettled(
+      missingPeerIds.map(async (peerId) => {
+        const response = await transport.executeQuery("GetMission", {
+          project_id: mission.projectId,
+          payload: { mission_id: peerId },
+        });
+        const rec = asOptionalRecord(response.result);
+        const rawTitle = rec ? readString(rec, "title", "").trim() : "";
+        const title =
+          rawTitle && rawTitle !== peerId && !isValidUuid(rawTitle) ? rawTitle : "Mission liée";
+        const state = rec ? readString(rec, "state", "unknown") : "unknown";
+        return { peerId, title, state };
+      }),
+    ).then((results) => {
+      if (cancelled) {
+        return;
+      }
+      const additions: Record<string, { readonly title: string; readonly state: string }> = {};
+      for (const outcome of results) {
+        if (outcome.status === "fulfilled") {
+          additions[outcome.value.peerId] = {
+            title: outcome.value.title,
+            state: outcome.value.state,
+          };
+        }
+      }
+      if (Object.keys(additions).length > 0) {
+        setResolvedPeers((prev) => ({ ...prev, ...additions }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mission.projectId, missingPeerIds, opened, transport]);
+
   const selected = rows.find((row) => row.id === selectedId);
-  const otherMission =
-    selected &&
-    missions.find(
-      (item) =>
-        item.id === (selected.source === mission.id ? selected.destination : selected.source),
-    );
-  function title(id: string) {
-    return missions.find((item) => item.id === id)?.title ?? "Mission liée";
+  const otherMissionId = selected
+    ? selected.source === mission.id
+      ? selected.destination
+      : selected.source
+    : null;
+  function title(id: string): string {
+    return knownMissions.get(id)?.title ?? resolvedPeers[id]?.title ?? "Mission liée";
   }
+  const otherTitle = otherMissionId ? title(otherMissionId) : null;
+
   return (
     <details
       className="orchestration-disclosure"
+      open={opened}
       onToggle={(event) => {
         setOpened(event.currentTarget.open);
       }}
@@ -141,7 +289,9 @@ export function MissionDependencies({
                     aria-label={`Dépendance de ${title(row.source)} à ${title(row.destination)}`}
                     aria-pressed={selectedId === row.id}
                     onPress={() => {
-                      setSelectedId((id) => (id === row.id ? "" : row.id));
+                      const nextId = selectedId === row.id ? "" : row.id;
+                      setSelectedId(nextId);
+                      pushDependencyHistoryParam(nextId || null);
                     }}
                   >
                     <svg width="26" height="16" viewBox="0 0 26 16" aria-hidden="true">
@@ -166,14 +316,14 @@ export function MissionDependencies({
                 {title(selected.source)} → {title(selected.destination)}
               </h4>
               <p>État · {formatEnumLabel(selected.state)}</p>
-              {otherMission ? (
+              {otherMissionId && otherMissionId !== mission.id ? (
                 <Button
                   className="control-button"
                   onPress={() => {
-                    onSelectMission(otherMission.id);
+                    onSelectMission(otherMissionId);
                   }}
                 >
-                  Voir {otherMission.title}
+                  Voir {otherTitle ?? "la mission liée"}
                 </Button>
               ) : null}
               <details className="space-muted">
@@ -207,29 +357,44 @@ export function MissionDependencies({
               </details>
             </section>
           ) : null}
-          {cursors.page > 0 || fromData?.nextCursor || toData?.nextCursor ? (
+          {page > 0 || fromData?.nextCursor || toData?.nextCursor ? (
             <div className="space-actions">
-              {cursors.page > 0 ? (
-                <Button
-                  className="control-button"
-                  onPress={() => {
-                    setSelectedId("");
-                    setCursors({ from: null, to: null, page: 0 });
-                  }}
-                >
-                  Première page
-                </Button>
+              {page > 0 ? (
+                <>
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setSelectedId("");
+                      setCursorHistory([{ from: null, to: null }]);
+                    }}
+                  >
+                    Première page
+                  </Button>
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setSelectedId("");
+                      setCursorHistory((previous) =>
+                        previous.length > 1 ? previous.slice(0, -1) : previous,
+                      );
+                    }}
+                  >
+                    Page précédente
+                  </Button>
+                </>
               ) : null}
               <Button
                 className="control-button"
                 isDisabled={loading || failed || !(fromData?.nextCursor || toData?.nextCursor)}
                 onPress={() => {
                   setSelectedId("");
-                  setCursors((previous) => ({
-                    from: fromData?.nextCursor ?? null,
-                    to: toData?.nextCursor ?? null,
-                    page: previous.page + 1,
-                  }));
+                  setCursorHistory((previous) => [
+                    ...previous,
+                    {
+                      from: fromData?.nextCursor ?? null,
+                      to: toData?.nextCursor ?? null,
+                    },
+                  ]);
                 }}
               >
                 Dépendances suivantes

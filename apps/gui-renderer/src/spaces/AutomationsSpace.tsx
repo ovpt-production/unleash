@@ -45,12 +45,14 @@ import { useIpcRead } from "../ipc/useIpcRead";
 import { newUuid } from "../ipc/uuid";
 import {
   CommandFeedbackBox,
+  InlineConfirmDialog,
   ParityOperationDrawer,
   asOptionalRecord,
   asRecord,
   extractErrorDetails,
   formatEnumLabel,
   isSuccessReceiptState,
+  isValidUuid,
   readOptionalNumber,
   readOptionalString,
   readString,
@@ -81,7 +83,107 @@ type GuidedReceiptRejection = {
   readonly resultRef: string | null;
 };
 
+type HydrationStatus =
+  | { readonly kind: "idle" }
+  | { readonly kind: "loading"; readonly draftId: string }
+  | {
+      readonly kind: "error";
+      readonly draftId: string;
+      readonly message: string;
+      readonly fallbackMeta: GuidedResumeTarget | null;
+      readonly usingLocalCache: boolean;
+    };
+
+type LocalFormValues = {
+  readonly templateChoice: string | null;
+  readonly draftName: string;
+  readonly goalText: string;
+  readonly completionCriteriaText: string;
+  readonly sourcesText: string;
+  readonly parametersJson: string;
+  readonly policyMode: GuidedPolicyModeChoice;
+  readonly providerProfileRef: string;
+  readonly budgetMicrosText: string;
+  readonly policyRefsText: string;
+};
+
+type SavedProjectDraftState = LocalFormValues & {
+  readonly draftId: string;
+  readonly setupDraftRevision: number;
+  readonly draftState: GuidedDraftLifecycleState;
+  readonly hasUnsavedEdits: boolean;
+  readonly draftContentHash: string | null;
+  readonly validationId: string | null;
+  readonly validationReport: ValidationReportSummary | null;
+  readonly previewDigest: string | null;
+  readonly lastSavedSnapshot: GuidedDraftFormSnapshot | null;
+  readonly step: StepNumber;
+};
+
 type StepNumber = 1 | 2 | 3 | 4 | 5;
+
+function parseStepParam(raw: string | null): StepNumber {
+  const num = Number(raw);
+  return num === 2 || num === 3 || num === 4 || num === 5 ? num : 1;
+}
+
+function formatBudgetMicrosUsd(micros: number): string {
+  if (micros === 0) {
+    return "0,00 $ USD";
+  }
+  const dollars = micros / 1_000_000;
+  if (micros < 10_000) {
+    const exact = dollars.toFixed(6).replace(/0+$/u, "").replace(/\.$/u, "").replace(".", ",");
+    return `${exact} $ USD (< 0,01 $)`;
+  }
+  const formatted = dollars
+    .toFixed(6)
+    .replace(/(\.\d{2}\d*?)0+$/u, "$1")
+    .replace(".", ",");
+  return `${formatted} $ USD`;
+}
+
+function formatValidationStatusFr(status: ValidationReportSummary["status"]): string {
+  if (status === "valid") return "Valide";
+  if (status === "invalid") return "Invalide";
+  if (status === "needs_prerequisites") return "Prérequis manquants";
+  return "Statut inconnu";
+}
+
+function formatSeverityFr(severity: string): string {
+  if (severity === "error") return "Bloquant";
+  if (severity === "warning") return "Avertissement";
+  if (severity === "info") return "Information";
+  return formatEnumLabel(severity);
+}
+
+function formatGuidedOperationFr(operation: string): string {
+  switch (operation) {
+    case "CreateGuidedSetupDraft":
+      return "Création du brouillon";
+    case "SaveGuidedSetupDraft":
+      return "Enregistrement du brouillon";
+    case "ValidateGuidedSetup":
+      return "Validation de la préparation";
+    case "ApplyGuidedSetup":
+      return "Application de la préparation";
+    default:
+      return operation;
+  }
+}
+
+function formatPrerequisiteFr(prereq: string): string {
+  const map: Readonly<Record<string, string>> = {
+    provider_profile: "Profil fournisseur actif (étape 3)",
+    active_provider_profile: "Profil fournisseur actif (étape 3)",
+    registered_repository: "Dépôt Git enregistré",
+    browser_runtime: "Runtime navigateur configuré",
+    published_workflow: "Workflow publié",
+    sources: "Sources de données (étape 2)",
+    goal: "Objectif de la préparation (étape 1)",
+  };
+  return map[prereq] ?? formatEnumLabel(prereq);
+}
 
 function isGuidedStaleError(details: {
   code: string | null;
@@ -149,44 +251,52 @@ export function AutomationsSpace({
   const internalHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const headingElRef = externalHeadingRef ?? internalHeadingRef;
   const templateStepRef = useRef<HTMLFieldSetElement>(null);
+  const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
+
+  const initialUrlTemplate = useMemo(() => readUrlSearchParam("autoTemplate"), []);
+  const initialUrlDraftId = useMemo(() => {
+    const raw = readUrlSearchParam("autoDraft");
+    return raw && isValidUuid(raw) ? raw.trim() : null;
+  }, []);
+  const initialUrlStep = useMemo(() => parseStepParam(readUrlSearchParam("autoStep")), []);
+  const initialDefaults = useMemo(
+    () => defaultFieldsForTemplate(initialUrlTemplate ?? "template.reconcile-csv"),
+    [initialUrlTemplate],
+  );
 
   const [attempt, setAttempt] = useState(0);
+  const [sourcesAttempt, setSourcesAttempt] = useState(0);
   const proofVersion = useRef(0);
   const scopeRef = useRef(projectId);
   scopeRef.current = projectId;
-  const [step, setStep] = useState<StepNumber>(() => {
-    const raw = Number(readUrlSearchParam("autoStep"));
-    return raw === 2 || raw === 3 || raw === 4 || raw === 5 ? raw : 1;
-  });
-  const [templateChoice, setSelectedTemplate] = useState<string | null>(() =>
-    readUrlSearchParam("autoTemplate"),
-  );
+  const [step, setStep] = useState<StepNumber>(initialUrlStep);
+  const [templateChoice, setSelectedTemplate] = useState<string | null>(initialUrlTemplate);
   const [showDataTools, setShowDataTools] = useState(
     () => readUrlSearchParam("autoTools") === "csv",
   );
-  const [draftName, setDraftName] = useState("");
-  const [goalText, setGoalText] = useState("Rapprocher deux fichiers CSV sans appel modèle");
-  const [completionCriteriaText, setCompletionCriteriaText] = useState(
-    "Écarts rapprochés sans anomalie bloquante",
+  // AUI-3104 & AUI-1170 : charge à la première ouverture puis préserve l'instance après repli
+  const [hasOpenedDataTools, setHasOpenedDataTools] = useState(
+    () => readUrlSearchParam("autoTools") === "csv",
   );
-  const [sourcesText, setSourcesText] = useState("");
+  const [draftName, setDraftName] = useState("");
+  // AUI-3106 : initialise à partir du gabarit réellement résolu (pas en dur sur CSV)
+  const [goalText, setGoalText] = useState(initialDefaults.goalText);
+  const [completionCriteriaText, setCompletionCriteriaText] = useState(
+    initialDefaults.completionCriteriaText,
+  );
+  const [sourcesText, setSourcesText] = useState(initialDefaults.sourcesText);
   const [pickedSource, setPickedSource] = useState("");
   const [templateSearch, setTemplateSearch] = useState(
     () => readUrlSearchParam("autoSearch") ?? "",
   );
-  useUrlSearchParamSync({
-    autoStep: step === 1 ? null : String(step),
-    autoTemplate: templateChoice,
-    autoSearch: templateSearch.trim() || null,
-    autoTools: showDataTools ? "csv" : null,
-  });
-  const [parametersJson, setParametersJson] = useState("{}");
-  const [policyMode, setPolicyMode] = useState<GuidedPolicyModeChoice>("");
-  const [providerProfileRef, setProviderProfileRef] = useState("");
-  const [budgetMicrosText, setBudgetMicrosText] = useState("");
-  const [policyRefsText, setPolicyRefsText] = useState("");
+  const [parametersJson, setParametersJson] = useState(initialDefaults.parametersJson);
+  const [policyMode, setPolicyMode] = useState<GuidedPolicyModeChoice>(initialDefaults.policyMode);
+  const [providerProfileRef, setProviderProfileRef] = useState(initialDefaults.providerProfileRef);
+  const [profileClearedNotice, setProfileClearedNotice] = useState<string | null>(null);
+  const [budgetMicrosText, setBudgetMicrosText] = useState(initialDefaults.budgetMicrosText);
+  const [policyRefsText, setPolicyRefsText] = useState(initialDefaults.policyRefsText);
 
-  const [draftId, setDraftId] = useState(() => newUuid());
+  const [draftId, setDraftId] = useState(() => initialUrlDraftId ?? newUuid());
   const activeDraftIdRef = useRef(draftId);
   activeDraftIdRef.current = draftId;
   const [setupDraftRevision, setSetupDraftRevision] = useState<number>(0);
@@ -202,9 +312,16 @@ export function AutomationsSpace({
   const [receiptRejection, setReceiptRejection] = useState<GuidedReceiptRejection | null>(null);
   const [staleRecoveryError, setStaleRecoveryError] = useState<StaleRecoveryError | null>(null);
   const [resumeNotice, setResumeNotice] = useState<string | null>(null);
+  const [hydrationStatus, setHydrationStatus] = useState<HydrationStatus>({ kind: "idle" });
+  const [confirmReloadOpen, setConfirmReloadOpen] = useState(false);
+  const [discardedLocalEdits, setDiscardedLocalEdits] = useState<LocalFormValues | null>(null);
+  const [projectSwitchNotice, setProjectSwitchNotice] = useState<string | null>(null);
   const [lastSavedSnapshot, setLastSavedSnapshot] = useState<GuidedDraftFormSnapshot | null>(null);
   const [recovering, setRecovering] = useState(false);
   const [automationId, setAutomationId] = useState<string | null>(null);
+
+  const isValidationPassing = validationReport?.status === "valid" && validationQueryError === null;
+  const hydrationBlocking = hydrationStatus.kind !== "idle";
 
   const queryRequest = useMemo<GuiQueryInput>(
     () => ({ project_id: projectId, payload: {} }),
@@ -227,6 +344,85 @@ export function AutomationsSpace({
     setAttempt((n) => n + 1);
   }, []);
 
+  const parsedParameters = parseParametersObject(parametersJson);
+  const parsedBudget = parseOptionalMicros(budgetMicrosText);
+  const formValidationError = !parsedParameters.ok
+    ? parsedParameters.error
+    : !parsedBudget.ok
+      ? parsedBudget.error
+      : null;
+
+  // AUI-1156 & AUI-3105 : détermine les étapes réellement atteignables
+  const canReachStep = useCallback(
+    (target: StepNumber): boolean => {
+      if (target === 1) return true;
+      if (draftState === "uncreated") return false;
+      if (target === 5) {
+        return (
+          draftState === "applied" ||
+          (setupDraftRevision > 0 &&
+            !hasUnsavedEdits &&
+            validationId !== null &&
+            isValidationPassing &&
+            previewDigest !== null)
+        );
+      }
+      return true;
+    },
+    [
+      draftState,
+      hasUnsavedEdits,
+      isValidationPassing,
+      previewDigest,
+      setupDraftRevision,
+      validationId,
+    ],
+  );
+
+  const effectiveStep: StepNumber = draftState === "uncreated" ? 1 : step;
+
+  // AUI-1167 : synchronise autoDraft + étape effective dans l'URL
+  useUrlSearchParamSync({
+    autoStep: effectiveStep === 1 ? null : String(effectiveStep),
+    autoDraft: draftState !== "uncreated" ? draftId : null,
+    autoTemplate: templateChoice,
+    autoSearch: templateSearch.trim() || null,
+    autoTools: showDataTools ? "csv" : null,
+  });
+
+  const navigateToStep = useCallback((nextStep: StepNumber, pushHistory = true) => {
+    setStep(nextStep);
+    if (pushHistory && typeof window !== "undefined") {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        if (nextStep === 1) {
+          params.delete("autoStep");
+        } else {
+          params.set("autoStep", String(nextStep));
+        }
+        const search = params.toString();
+        const url = `${window.location.pathname}${search ? `?${search}` : ""}`;
+        window.history.pushState(window.history.state, "", url);
+      } catch {
+        // Ignore environments without History API
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const handlePopState = () => {
+      const target = parseStepParam(readUrlSearchParam("autoStep"));
+      setStep(target);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, []);
+
   useEffect(() => {
     if (!autoFocusHeading) {
       return;
@@ -239,6 +435,17 @@ export function AutomationsSpace({
       }
     }
   }, [autoFocusHeading, headingElRef, resumeDraft?.nonce]);
+
+  // AUI-1168 : déplace le focus vers le titre de la nouvelle étape lors d'un changement d'étape
+  const previousEffectiveStepRef = useRef<StepNumber>(effectiveStep);
+  useEffect(() => {
+    if (previousEffectiveStepRef.current === effectiveStep) {
+      return;
+    }
+    previousEffectiveStepRef.current = effectiveStep;
+    const target = stepHeadingRef.current ?? templateStepRef.current;
+    target?.focus();
+  }, [effectiveStep]);
 
   const applySnapshotToForm = useCallback(
     (snap: GuidedDraftFormSnapshot, verifiedValidation: ValidationReportSummary | null) => {
@@ -256,6 +463,7 @@ export function AutomationsSpace({
       setParametersJson(snap.parametersJson);
       setPolicyMode(snap.policyMode);
       setProviderProfileRef(snap.providerProfileRef);
+      setProfileClearedNotice(null);
       setBudgetMicrosText(snap.budgetMicrosText);
       setPolicyRefsText(snap.policyRefsText);
       setSetupDraftRevision(snap.revision);
@@ -280,6 +488,7 @@ export function AutomationsSpace({
       const switchingDraft = activeDraftIdRef.current !== targetDraftId;
       activeDraftIdRef.current = targetDraftId;
       const cached = loadGuidedDraftSnapshot(transport, targetDraftId);
+      setHydrationStatus({ kind: "loading", draftId: targetDraftId });
       if (switchingDraft) {
         ++proofVersion.current;
         setValidationId(null);
@@ -315,13 +524,9 @@ export function AutomationsSpace({
           setBudgetMicrosText(defaults.budgetMicrosText);
           setPolicyRefsText(defaults.policyRefsText);
           setDraftContentHash(null);
-          if (fallbackMeta.revision && fallbackMeta.revision > 0) {
-            setSetupDraftRevision(fallbackMeta.revision);
-            setDraftState(fallbackMeta.state === "applied" ? "applied" : "draft");
-          } else {
-            setSetupDraftRevision(0);
-            setDraftState("draft");
-          }
+          // AUI-1161 : ne pas confirmer une révision de secours tant que la lecture distante n'a pas réussi
+          setSetupDraftRevision(0);
+          setDraftState(fallbackMeta.state === "applied" ? "applied" : "draft");
           setLastSavedSnapshot(null);
         }
       }
@@ -337,12 +542,14 @@ export function AutomationsSpace({
         const rec = asRecord(resp.result);
         const rawServerRev = readOptionalNumber(rec, "revision");
         if (!fallbackMeta && (rawServerRev === null || rawServerRev <= 0)) {
+          setHydrationStatus({ kind: "idle" });
           return;
         }
         const rev = rawServerRev ?? cached?.revision ?? 1;
         const stateRaw = readString(rec, "state", cached?.state ?? "draft");
         const nextState: "draft" | "applied" = stateRaw === "applied" ? "applied" : "draft";
         if (!fallbackMeta && nextState === "applied") {
+          setHydrationStatus({ kind: "idle" });
           return;
         }
         const serverHash = readOptionalString(rec, "content_hash") ?? cached?.contentHash ?? null;
@@ -491,6 +698,7 @@ export function AutomationsSpace({
         };
         saveGuidedDraftSnapshot(transport, nextSnapshot);
         applySnapshotToForm(nextSnapshot, resolvedValidationReport);
+        setHydrationStatus({ kind: "idle" });
         if (
           (cached !== null && (!sameRevision || !sameHash)) ||
           (validationMismatch && cached?.validationId)
@@ -502,20 +710,182 @@ export function AutomationsSpace({
           setResumeNotice(null);
         }
         return rev;
-      } catch {
-        if (activeDraftIdRef.current === targetDraftId && cached && fallbackMeta) {
-          applySnapshotToForm({ ...cached, validationId: null, previewDigest: null }, null);
+      } catch (error) {
+        if (activeDraftIdRef.current === targetDraftId) {
+          const details = extractErrorDetails(error);
+          if (cached && fallbackMeta) {
+            applySnapshotToForm({ ...cached, validationId: null, previewDigest: null }, null);
+          }
+          // AUI-1161 : signale explicitement l'échec et suspend les sauvegardes
+          setHydrationStatus({
+            kind: "error",
+            draftId: targetDraftId,
+            message: details.message,
+            fallbackMeta: fallbackMeta ?? null,
+            usingLocalCache: Boolean(cached),
+          });
         }
       }
     },
     [applySnapshotToForm, projectId, selectedTemplate, transport],
   );
 
+  // AUI-1162 : isole l'état du formulaire par projet sans fuite lors d'une bascule A -> B sans démontage
+  const savedProjectStatesRef = useRef<Map<string, SavedProjectDraftState>>(new Map());
+  const previousProjectIdRef = useRef<string | null>(projectId);
+  const currentProjectSnapshotRef = useRef<SavedProjectDraftState>({
+    draftId,
+    setupDraftRevision,
+    draftState,
+    hasUnsavedEdits,
+    draftContentHash,
+    validationId,
+    validationReport,
+    previewDigest,
+    lastSavedSnapshot,
+    step,
+    templateChoice,
+    draftName,
+    goalText,
+    completionCriteriaText,
+    sourcesText,
+    parametersJson,
+    policyMode,
+    providerProfileRef,
+    budgetMicrosText,
+    policyRefsText,
+  });
+  currentProjectSnapshotRef.current = {
+    draftId,
+    setupDraftRevision,
+    draftState,
+    hasUnsavedEdits,
+    draftContentHash,
+    validationId,
+    validationReport,
+    previewDigest,
+    lastSavedSnapshot,
+    step,
+    templateChoice,
+    draftName,
+    goalText,
+    completionCriteriaText,
+    sourcesText,
+    parametersJson,
+    policyMode,
+    providerProfileRef,
+    budgetMicrosText,
+    policyRefsText,
+  };
+
   const hydratedNonceRef = useRef<number | null>(null);
+  const urlDraftHydratedRef = useRef(false);
+
+  useEffect(() => {
+    if (previousProjectIdRef.current === projectId) {
+      return;
+    }
+    const prevKey = previousProjectIdRef.current ?? "__global__";
+    const nextKey = projectId ?? "__global__";
+    const prevState = currentProjectSnapshotRef.current;
+    const prevDefaults = defaultFieldsForTemplate(
+      prevState.templateChoice ?? "template.reconcile-csv",
+    );
+    const hadLocalProgress =
+      prevState.draftState !== "uncreated" ||
+      prevState.hasUnsavedEdits ||
+      prevState.draftName.trim().length > 0 ||
+      prevState.goalText !== prevDefaults.goalText ||
+      prevState.sourcesText.trim().length > 0;
+
+    if (hadLocalProgress) {
+      savedProjectStatesRef.current.set(prevKey, prevState);
+      setProjectSwitchNotice(
+        "Contexte de projet changé : le brouillon précédent reste isolé sous son projet d’origine.",
+      );
+    } else {
+      savedProjectStatesRef.current.delete(prevKey);
+      setProjectSwitchNotice(null);
+    }
+
+    previousProjectIdRef.current = projectId;
+    hydratedNonceRef.current = null;
+    ++proofVersion.current;
+    setSetupPreview({ status: "idle" });
+    setAppliedReceipt(null);
+    setReceiptRejection(null);
+    setStaleRecoveryError(null);
+    setResumeNotice(null);
+    setHydrationStatus({ kind: "idle" });
+    setConfirmReloadOpen(false);
+    setDiscardedLocalEdits(null);
+    setAutomationId(null);
+
+    const restored = savedProjectStatesRef.current.get(nextKey);
+    if (restored) {
+      activeDraftIdRef.current = restored.draftId;
+      setDraftId(restored.draftId);
+      setSetupDraftRevision(restored.setupDraftRevision);
+      setDraftState(restored.draftState);
+      setHasUnsavedEdits(restored.hasUnsavedEdits);
+      setDraftContentHash(restored.draftContentHash);
+      setValidationId(restored.validationId);
+      setValidationReport(restored.validationReport);
+      setValidationQueryError(null);
+      setPreviewDigest(restored.previewDigest);
+      setLastSavedSnapshot(restored.lastSavedSnapshot);
+      setSelectedTemplate(restored.templateChoice);
+      setDraftName(restored.draftName);
+      setGoalText(restored.goalText);
+      setCompletionCriteriaText(restored.completionCriteriaText);
+      setSourcesText(restored.sourcesText);
+      setParametersJson(restored.parametersJson);
+      setPolicyMode(restored.policyMode);
+      setProviderProfileRef(restored.providerProfileRef);
+      setBudgetMicrosText(restored.budgetMicrosText);
+      setPolicyRefsText(restored.policyRefsText);
+      setStep(restored.step);
+      return;
+    }
+
+    const freshId = newUuid();
+    const freshDefaults = defaultFieldsForTemplate("template.reconcile-csv");
+    activeDraftIdRef.current = freshId;
+    setDraftId(freshId);
+    setSetupDraftRevision(0);
+    setDraftState("uncreated");
+    setHasUnsavedEdits(false);
+    setDraftContentHash(null);
+    setValidationId(null);
+    setValidationReport(null);
+    setValidationQueryError(null);
+    setPreviewDigest(null);
+    setLastSavedSnapshot(null);
+    setSelectedTemplate(null);
+    setDraftName("");
+    setGoalText(freshDefaults.goalText);
+    setCompletionCriteriaText(freshDefaults.completionCriteriaText);
+    setSourcesText(freshDefaults.sourcesText);
+    setPickedSource("");
+    setParametersJson(freshDefaults.parametersJson);
+    setPolicyMode(freshDefaults.policyMode);
+    setProviderProfileRef(freshDefaults.providerProfileRef);
+    setProfileClearedNotice(null);
+    setBudgetMicrosText(freshDefaults.budgetMicrosText);
+    setPolicyRefsText(freshDefaults.policyRefsText);
+    setStep(1);
+  }, [projectId]);
+
   useEffect(() => {
     if (resumeDraft && hydratedNonceRef.current !== resumeDraft.nonce) {
       hydratedNonceRef.current = resumeDraft.nonce;
       void hydrateDraftFromDaemon(resumeDraft.draftId, resumeDraft);
+      return;
+    }
+    if (!resumeDraft && initialUrlDraftId && !urlDraftHydratedRef.current) {
+      urlDraftHydratedRef.current = true;
+      hydratedNonceRef.current = -2;
+      void hydrateDraftFromDaemon(initialUrlDraftId, null);
       return;
     }
     if (!resumeDraft && embeddedInOverview && hydratedNonceRef.current === null) {
@@ -525,7 +895,14 @@ export function AutomationsSpace({
         void hydrateDraftFromDaemon(lastId, null);
       }
     }
-  }, [embeddedInOverview, hydrateDraftFromDaemon, projectId, resumeDraft, transport]);
+  }, [
+    embeddedInOverview,
+    hydrateDraftFromDaemon,
+    initialUrlDraftId,
+    projectId,
+    resumeDraft,
+    transport,
+  ]);
 
   const buildLocalDraftSnapshot = useCallback(
     (
@@ -582,6 +959,7 @@ export function AutomationsSpace({
         setSetupDraftRevision(nextRev);
         setDraftState("draft");
         setHasUnsavedEdits(false);
+        setDiscardedLocalEdits(null);
         setValidationId(null);
         setValidationReport(null);
         setValidationQueryError(null);
@@ -599,6 +977,7 @@ export function AutomationsSpace({
         const nextRev = receipt.new_revision > 0 ? receipt.new_revision : setupDraftRevision + 1;
         setSetupDraftRevision(nextRev);
         setHasUnsavedEdits(false);
+        setDiscardedLocalEdits(null);
         setDraftContentHash(null);
         setValidationId(null);
         setValidationReport(null);
@@ -675,19 +1054,25 @@ export function AutomationsSpace({
   );
 
   const sourcesRequest = useMemo<GuiQueryInput | null>(
-    () => (step === 2 && projectId ? { project_id: projectId, payload: {} } : null),
-    [step, projectId],
+    () => (effectiveStep === 2 && projectId ? { project_id: projectId, payload: {} } : null),
+    [effectiveStep, projectId],
   );
-  const projectSources = useIpcRead(transport, "GetProject", sourcesRequest, decodeSourceOptions);
+  const projectSources = useIpcRead(
+    transport,
+    "GetProject",
+    sourcesRequest,
+    decodeSourceOptions,
+    sourcesAttempt,
+  );
   const knownSources = projectSources.state === "ready" ? projectSources.data : [];
   const effectiveMode = policyMode || selectedTemplateRow?.mode || null;
   const effectiveModelPolicy = mapModeToModelPolicy(effectiveMode);
   const profileRequest = useMemo<GuiQueryInput | null>(
     () =>
-      step === 3 && effectiveModelPolicy === "allowed_bounded"
+      effectiveStep === 3 && effectiveModelPolicy === "allowed_bounded"
         ? { project_id: null, payload: { limit: 50 } }
         : null,
-    [step, effectiveModelPolicy],
+    [effectiveStep, effectiveModelPolicy],
   );
   const projectProfileRequest = useMemo<GuiQueryInput | null>(
     () => (profileRequest && projectId ? { ...profileRequest, project_id: projectId } : null),
@@ -705,13 +1090,24 @@ export function AutomationsSpace({
     projectProfileRequest,
     profilePage,
   );
-  const profiles = [
+  const rawProfiles = [
     ...(projectProfiles.state === "ready" ? projectProfiles.data.profiles : []),
     ...(personalProfiles.state === "ready" ? personalProfiles.data.profiles : []),
   ];
+  // AUI-1165 : exclut les profils révoqués ou suspendus du sélecteur de supervision
+  const eligibleProfiles = rawProfiles.filter(
+    (profile) => profile.subjectStatus !== "revoked" && profile.subjectStatus !== "suspended",
+  );
+  const selectedProfileIneligible =
+    providerProfileRef.trim().length > 0 &&
+    rawProfiles.some(
+      (profile) =>
+        profile.reference === providerProfileRef.trim() &&
+        (profile.subjectStatus === "revoked" || profile.subjectStatus === "suspended"),
+    );
   const profileOptions = Array.from(
     new Map(
-      profiles.map((profile) => [
+      eligibleProfiles.map((profile) => [
         profile.reference,
         {
           value: profile.reference,
@@ -722,16 +1118,17 @@ export function AutomationsSpace({
       ]),
     ).values(),
   );
-  const parsedParameters = parseParametersObject(parametersJson);
-  const parsedBudget = parseOptionalMicros(budgetMicrosText);
-  const formValidationError = !parsedParameters.ok
-    ? parsedParameters.error
-    : !parsedBudget.ok
-      ? parsedBudget.error
-      : null;
+  // AUI-1164 : n'inclut que les requêtes réellement demandées dans l'état de chargement
+  const profilesLoading =
+    (profileRequest !== null && personalProfiles.state === "loading") ||
+    (projectProfileRequest !== null && projectProfiles.state === "loading");
 
   const invalidateValidationAndPreview = useCallback(
     (markUnsaved: boolean) => {
+      // AUI-2890 : en lecture seule, aucune interaction locale ne doit détruire les preuves vérifiées
+      if (readOnlySession) {
+        return;
+      }
       ++proofVersion.current;
       setValidationId(null);
       setValidationReport(null);
@@ -740,16 +1137,17 @@ export function AutomationsSpace({
       setSetupPreview({ status: "idle" });
       setReceiptRejection(null);
       setStaleRecoveryError(null);
+      setDiscardedLocalEdits(null);
       if (markUnsaved && draftState === "draft") {
         setHasUnsavedEdits(true);
       }
     },
-    [draftState],
+    [draftState, readOnlySession],
   );
 
   const handleSelectTemplate = useCallback(
     (nextTemplateId: string) => {
-      if (nextTemplateId === selectedTemplate) return;
+      if (readOnlySession || nextTemplateId === selectedTemplate) return;
       ++proofVersion.current;
       const previousDefaults = defaultFieldsForTemplate(selectedTemplate);
       const nextDefaults = defaultFieldsForTemplate(nextTemplateId);
@@ -768,6 +1166,11 @@ export function AutomationsSpace({
           : value,
       );
       setSelectedTemplate(nextTemplateId);
+      const nextPolicy = mapModeToModelPolicy(policyMode || nextTemplate?.mode || null);
+      if (nextPolicy !== "allowed_bounded" && providerProfileRef.trim()) {
+        setProviderProfileRef("");
+        setProfileClearedNotice("Profil fournisseur retiré car ce modèle s’exécute sans modèle.");
+      }
       if (draftState !== "uncreated" || setupDraftRevision > 0) {
         setDraftId(newUuid());
         setSetupDraftRevision(0);
@@ -785,7 +1188,15 @@ export function AutomationsSpace({
       setReceiptRejection(null);
       setStaleRecoveryError(null);
     },
-    [draftState, setupDraftRevision, selectedTemplate, templatesRead],
+    [
+      draftState,
+      policyMode,
+      providerProfileRef,
+      readOnlySession,
+      selectedTemplate,
+      setupDraftRevision,
+      templatesRead,
+    ],
   );
 
   const buildDraftPayload = useCallback(
@@ -815,8 +1226,11 @@ export function AutomationsSpace({
       if (effectiveModelPolicy) {
         payload.model_policy = effectiveModelPolicy;
       }
-      if (providerProfileRef.trim().length > 0 || !includeTemplate) {
-        payload.provider_profile_ref = providerProfileRef.trim() ? providerProfileRef.trim() : null;
+      // AUI-1163 : ne transmet provider_profile_ref que pour une politique allowed_bounded
+      const applicableProvider =
+        effectiveModelPolicy === "allowed_bounded" ? providerProfileRef.trim() : "";
+      if (applicableProvider.length > 0 || !includeTemplate) {
+        payload.provider_profile_ref = applicableProvider.length > 0 ? applicableProvider : null;
       }
       if (parsedBudget.ok && (parsedBudget.value !== null || !includeTemplate)) {
         payload.budget_micros = parsedBudget.value;
@@ -971,6 +1385,9 @@ export function AutomationsSpace({
     ): Promise<string | null> => {
       const targetDraftId = overrideDraftId ?? draftId;
       const targetRevision = overrideDraftRevision ?? setupDraftRevision;
+      if (targetRevision <= 0 && !overrideDraftId) {
+        return null;
+      }
       const proofRequest = ++proofVersion.current;
       const current = () =>
         proofRequest === proofVersion.current &&
@@ -1030,7 +1447,7 @@ export function AutomationsSpace({
   );
 
   const handleCreateDraft = useCallback(async (): Promise<boolean> => {
-    if (formValidationError) {
+    if (formValidationError || hydrationBlocking || readOnlySession) {
       return false;
     }
     const targetId = draftState === "applied" ? newUuid() : draftId;
@@ -1053,12 +1470,20 @@ export function AutomationsSpace({
     draftId,
     draftState,
     formValidationError,
+    hydrationBlocking,
     projectId,
+    readOnlySession,
     syncDraftProjection,
   ]);
 
   const handleSaveDraft = useCallback(async (): Promise<boolean> => {
-    if (draftState !== "draft" || setupDraftRevision <= 0 || formValidationError) {
+    if (
+      draftState !== "draft" ||
+      setupDraftRevision <= 0 ||
+      formValidationError ||
+      hydrationBlocking ||
+      readOnlySession
+    ) {
       return false;
     }
     const ok = await cmd.submit("SaveGuidedSetupDraft", {
@@ -1077,37 +1502,48 @@ export function AutomationsSpace({
     draftId,
     draftState,
     formValidationError,
+    hydrationBlocking,
     projectId,
+    readOnlySession,
     setupDraftRevision,
     syncDraftProjection,
   ]);
 
   const handleStepSaveAndContinue = useCallback(
     async (nextStep: StepNumber) => {
-      if (formValidationError) {
+      if (formValidationError || hydrationBlocking || readOnlySession) {
         return;
       }
       if (draftState === "uncreated") {
         const created = await handleCreateDraft();
         if (created) {
-          setStep(nextStep);
+          navigateToStep(nextStep);
         }
         return;
       }
       if (hasUnsavedEdits) {
         const saved = await handleSaveDraft();
         if (saved) {
-          setStep(nextStep);
+          navigateToStep(nextStep);
         }
         return;
       }
-      setStep(nextStep);
+      navigateToStep(nextStep);
     },
-    [draftState, formValidationError, handleCreateDraft, handleSaveDraft, hasUnsavedEdits],
+    [
+      draftState,
+      formValidationError,
+      handleCreateDraft,
+      handleSaveDraft,
+      hasUnsavedEdits,
+      hydrationBlocking,
+      navigateToStep,
+      readOnlySession,
+    ],
   );
 
   const handleRecoverStaleSetup = useCallback(async () => {
-    if (recovering || draftState === "uncreated") {
+    if (recovering || draftState === "uncreated" || hydrationBlocking) {
       return;
     }
     setRecovering(true);
@@ -1198,6 +1634,7 @@ export function AutomationsSpace({
     formValidationError,
     hasUnsavedEdits,
     hydrateDraftFromDaemon,
+    hydrationBlocking,
     inspectSetupPreview,
     projectId,
     recovering,
@@ -1207,14 +1644,33 @@ export function AutomationsSpace({
     transport,
   ]);
 
+  // AUI-1159 : Nouvelle préparation réinitialise TOUS les champs (objectif, sources, budget, politique, options)
   const handleResetNewDraft = useCallback(() => {
     ++proofVersion.current;
     clearLastGuidedDraftId(transport, projectId);
-    setDraftId(newUuid());
+    const defaultTplId = defaultTemplate?.id ?? "template.reconcile-csv";
+    const defaults = defaultFieldsForTemplate(defaultTplId);
+    const freshId = newUuid();
+    activeDraftIdRef.current = freshId;
+    setDraftId(freshId);
+    setSelectedTemplate(null);
     setSetupDraftRevision(0);
     setDraftState("uncreated");
     setDraftName("");
+    setGoalText(defaults.goalText);
+    setCompletionCriteriaText(defaults.completionCriteriaText);
+    setSourcesText(defaults.sourcesText);
+    setPickedSource("");
+    setParametersJson(defaults.parametersJson);
+    setPolicyMode(defaults.policyMode);
+    setProviderProfileRef(defaults.providerProfileRef);
+    setProfileClearedNotice(null);
+    setBudgetMicrosText(defaults.budgetMicrosText);
+    setPolicyRefsText(defaults.policyRefsText);
     setHasUnsavedEdits(false);
+    setDiscardedLocalEdits(null);
+    setConfirmReloadOpen(false);
+    setHydrationStatus({ kind: "idle" });
     setDraftContentHash(null);
     setValidationId(null);
     setValidationReport(null);
@@ -1226,10 +1682,96 @@ export function AutomationsSpace({
     setStaleRecoveryError(null);
     setResumeNotice(null);
     setLastSavedSnapshot(null);
-    setStep(1);
-  }, [projectId, transport]);
+    setAutomationId(null);
+    navigateToStep(1);
+  }, [defaultTemplate?.id, navigateToStep, projectId, transport]);
 
-  const isValidationPassing = validationReport?.status === "valid" && validationQueryError === null;
+  // AUI-1159 : action distincte et explicite de duplication d'une préparation
+  const handleDuplicateDraft = useCallback(() => {
+    ++proofVersion.current;
+    const freshId = newUuid();
+    activeDraftIdRef.current = freshId;
+    setDraftId(freshId);
+    setSetupDraftRevision(0);
+    setDraftState("uncreated");
+    setDraftName((prev) => (prev.trim() ? `${prev.trim()} (copie)` : ""));
+    setHasUnsavedEdits(false);
+    setDiscardedLocalEdits(null);
+    setConfirmReloadOpen(false);
+    setHydrationStatus({ kind: "idle" });
+    setDraftContentHash(null);
+    setValidationId(null);
+    setValidationReport(null);
+    setValidationQueryError(null);
+    setPreviewDigest(null);
+    setSetupPreview({ status: "idle" });
+    setAppliedReceipt(null);
+    setReceiptRejection(null);
+    setStaleRecoveryError(null);
+    setResumeNotice("Préparation dupliquée dans un nouveau brouillon non enregistré.");
+    setLastSavedSnapshot(null);
+    navigateToStep(1);
+  }, [navigateToStep]);
+
+  const handleConfirmReloadSaved = useCallback(() => {
+    if (!lastSavedSnapshot) {
+      setConfirmReloadOpen(false);
+      return;
+    }
+    // AUI-1160 : conserve une copie locale réversible avant rechargement serveur
+    setDiscardedLocalEdits({
+      templateChoice,
+      draftName,
+      goalText,
+      completionCriteriaText,
+      sourcesText,
+      parametersJson,
+      policyMode,
+      providerProfileRef,
+      budgetMicrosText,
+      policyRefsText,
+    });
+    setConfirmReloadOpen(false);
+    void hydrateDraftFromDaemon(lastSavedSnapshot.draftId, {
+      draftId: lastSavedSnapshot.draftId,
+      name: lastSavedSnapshot.name,
+      revision: lastSavedSnapshot.revision,
+      state: lastSavedSnapshot.state,
+      nonce: Date.now(),
+    });
+  }, [
+    budgetMicrosText,
+    completionCriteriaText,
+    draftName,
+    goalText,
+    hydrateDraftFromDaemon,
+    lastSavedSnapshot,
+    parametersJson,
+    policyMode,
+    policyRefsText,
+    providerProfileRef,
+    sourcesText,
+    templateChoice,
+  ]);
+
+  const handleRestoreLocalEdits = useCallback(() => {
+    if (!discardedLocalEdits || readOnlySession) {
+      return;
+    }
+    setSelectedTemplate(discardedLocalEdits.templateChoice);
+    setDraftName(discardedLocalEdits.draftName);
+    setGoalText(discardedLocalEdits.goalText);
+    setCompletionCriteriaText(discardedLocalEdits.completionCriteriaText);
+    setSourcesText(discardedLocalEdits.sourcesText);
+    setParametersJson(discardedLocalEdits.parametersJson);
+    setPolicyMode(discardedLocalEdits.policyMode);
+    setProviderProfileRef(discardedLocalEdits.providerProfileRef);
+    setBudgetMicrosText(discardedLocalEdits.budgetMicrosText);
+    setPolicyRefsText(discardedLocalEdits.policyRefsText);
+    setDiscardedLocalEdits(null);
+    invalidateValidationAndPreview(true);
+  }, [discardedLocalEdits, invalidateValidationAndPreview, readOnlySession]);
+
   const commandBusy =
     cmd.state.kind === "submitting" ||
     cmd.state.kind === "outcome_unknown" ||
@@ -1237,12 +1779,14 @@ export function AutomationsSpace({
     cmd.state.kind === "retryable";
   const canSaveDraft =
     !readOnlySession &&
+    !hydrationBlocking &&
     draftState === "draft" &&
     setupDraftRevision > 0 &&
     !formValidationError &&
     !commandBusy;
   const canValidate =
     !readOnlySession &&
+    !hydrationBlocking &&
     draftState === "draft" &&
     setupDraftRevision > 0 &&
     !hasUnsavedEdits &&
@@ -1250,6 +1794,7 @@ export function AutomationsSpace({
     !commandBusy;
   const canApply =
     !readOnlySession &&
+    !hydrationBlocking &&
     draftState === "draft" &&
     setupDraftRevision > 0 &&
     !hasUnsavedEdits &&
@@ -1293,7 +1838,7 @@ export function AutomationsSpace({
   ) : null;
 
   const visiblePreviewPanel =
-    setupPreview.status !== "idle" || step >= 4 ? (
+    setupPreview.status !== "idle" || effectiveStep >= 4 ? (
       <div className="space-mt-3" data-testid="setup-preview-panel" aria-live="polite">
         {setupPreview.status === "loading" ? (
           <p role="status" className="badge">
@@ -1359,8 +1904,10 @@ export function AutomationsSpace({
           <textarea
             className="control-input mono"
             rows={2}
+            readOnly={readOnlySession}
             value={parametersJson}
             onChange={(e) => {
+              if (readOnlySession) return;
               setParametersJson(e.currentTarget.value);
               invalidateValidationAndPreview(true);
             }}
@@ -1371,8 +1918,10 @@ export function AutomationsSpace({
           <textarea
             className="control-input mono"
             rows={2}
+            readOnly={readOnlySession}
             value={policyRefsText}
             onChange={(e) => {
+              if (readOnlySession) return;
               setPolicyRefsText(e.currentTarget.value);
               invalidateValidationAndPreview(true);
             }}
@@ -1382,16 +1931,18 @@ export function AutomationsSpace({
           <span>Budget maximal (optionnel, en micro-USD · 1 000 000 = 1,00 $)</span>
           <input
             className="control-input mono"
+            readOnly={readOnlySession}
             value={budgetMicrosText}
             placeholder="ex : 1000000 (= 1,00 $)"
             onChange={(e) => {
+              if (readOnlySession) return;
               setBudgetMicrosText(e.currentTarget.value);
               invalidateValidationAndPreview(true);
             }}
           />
-          {budgetMicrosText.trim() && Number.isFinite(Number(budgetMicrosText.trim())) ? (
-            <span className="space-muted">
-              Équivalent : {(Number(budgetMicrosText.trim()) / 1_000_000).toFixed(2)} $ USD
+          {budgetMicrosText.trim() && parsedBudget.ok && parsedBudget.value !== null ? (
+            <span className="space-muted" data-testid="budget-usd-equivalent">
+              Équivalent : {formatBudgetMicrosUsd(parsedBudget.value)}
             </span>
           ) : null}
         </label>
@@ -1418,41 +1969,44 @@ export function AutomationsSpace({
           >
             Préparer une automatisation
           </h2>
-          <p className="space-subtitle">
+          <p className="space-subtitle" aria-live="polite">
             {draftName.trim() ? `${draftName.trim()} · ` : ""}
             {draftState === "applied"
               ? "Préparation appliquée"
-              : step === 5
+              : canApply
                 ? "Prêt à appliquer"
-                : `Étape ${String(step)} sur 4`}
+                : `Étape ${String(effectiveStep)} sur 5`}
           </p>
         </div>
         <div className="header-meta">
-          {hasUnsavedEdits && lastSavedSnapshot !== null ? (
+          {hasUnsavedEdits && lastSavedSnapshot !== null && !readOnlySession ? (
             <Button
               className="control-button"
-              isDisabled={recovering || commandBusy}
+              isDisabled={recovering || commandBusy || hydrationBlocking}
               onPress={() => {
-                void hydrateDraftFromDaemon(lastSavedSnapshot.draftId, {
-                  draftId: lastSavedSnapshot.draftId,
-                  name: lastSavedSnapshot.name,
-                  revision: lastSavedSnapshot.revision,
-                  state: lastSavedSnapshot.state,
-                  nonce: Date.now(),
-                });
+                setConfirmReloadOpen(true);
               }}
             >
               Recharger la version enregistrée
             </Button>
           ) : null}
           {draftState !== "uncreated" ? (
-            <Button
-              className="control-button"
-              isDisabled={readOnlySession || recovering || commandBusy}
-              onPress={handleResetNewDraft}
-            >
-              Nouvelle préparation
-            </Button>
+            <>
+              <Button
+                className="control-button"
+                isDisabled={readOnlySession || recovering || commandBusy}
+                onPress={handleDuplicateDraft}
+              >
+                Dupliquer cette préparation
+              </Button>
+              <Button
+                className="control-button"
+                isDisabled={readOnlySession || recovering || commandBusy}
+                onPress={handleResetNewDraft}
+              >
+                Nouvelle préparation
+              </Button>
+            </>
           ) : null}
           <Button className="control-button" onPress={refresh}>
             Actualiser les modèles
@@ -1460,13 +2014,88 @@ export function AutomationsSpace({
         </div>
       </div>
 
+      <InlineConfirmDialog
+        open={confirmReloadOpen}
+        title="Recharger la version enregistrée ?"
+        description="Vos modifications locales non enregistrées seront remplacées par la dernière version serveur. Vous pourrez toutefois les rétablir localement juste après."
+        confirmLabel="Confirmer le rechargement"
+        tone="warning"
+        testId="guided-reload-confirm-dialog"
+        onConfirm={handleConfirmReloadSaved}
+        onCancel={() => {
+          setConfirmReloadOpen(false);
+        }}
+      />
+
+      {discardedLocalEdits ? (
+        <div
+          className="space-receipt-card space-actions space-mt-2"
+          role="status"
+          data-testid="guided-local-edits-undo"
+        >
+          <span>
+            Version enregistrée rechargée. Vos modifications précédentes restent récupérables.
+          </span>
+          <Button className="control-button" onPress={handleRestoreLocalEdits}>
+            Rétablir mes modifications locales
+          </Button>
+        </div>
+      ) : null}
+
+      {readOnlySession ? (
+        <p
+          className="badge badge-attention space-mt-2"
+          role="status"
+          data-testid="guided-readonly-banner"
+        >
+          Session en lecture seule : consultation de la préparation sans modification ni sauvegarde.
+        </p>
+      ) : null}
+
+      {projectSwitchNotice ? (
+        <p className="badge space-mt-2" role="status" data-testid="guided-project-switch-notice">
+          {projectSwitchNotice}
+        </p>
+      ) : null}
+
+      {hydrationStatus.kind === "loading" ? (
+        <p className="badge space-mt-2" role="status" data-testid="guided-resume-loading">
+          Lecture de la version enregistrée du brouillon en cours… Les sauvegardes sont suspendues
+          jusqu’à confirmation.
+        </p>
+      ) : null}
+
+      {hydrationStatus.kind === "error" ? (
+        <div
+          className="space-error-box space-actions space-mt-2"
+          role="alert"
+          data-testid="guided-resume-error"
+        >
+          <span>
+            Reprise distante impossible ({hydrationStatus.message}).{" "}
+            {hydrationStatus.usingLocalCache
+              ? "Une copie locale en cache est affichée mais n’est pas confirmée par le service."
+              : "Les valeurs affichées sont des valeurs par défaut non confirmées par le service."}{" "}
+            Les sauvegardes restent bloquées jusqu’à relecture réussie.
+          </span>
+          <Button
+            className="control-button"
+            onPress={() => {
+              void hydrateDraftFromDaemon(hydrationStatus.draftId, hydrationStatus.fallbackMeta);
+            }}
+          >
+            Réessayer la lecture
+          </Button>
+        </div>
+      ) : null}
+
       {resumeNotice ? (
         <p className="badge badge-attention space-mt-2" role="status">
           {resumeNotice}
         </p>
       ) : null}
 
-      {onDescribeWorkflow && step === 1 && draftState === "uncreated" ? (
+      {onDescribeWorkflow && effectiveStep === 1 && draftState === "uncreated" ? (
         <WorkflowStartChoices
           onIntent={onDescribeWorkflow}
           onTemplate={() => {
@@ -1479,35 +2108,52 @@ export function AutomationsSpace({
       <div className="q20-step-nav" role="group" aria-label="Étapes de préparation">
         {(
           [
-            [1, "Étape 1 · Objectif et données"],
-            [2, "Étape 2 · Étapes sur le graphe"],
-            [3, "Étape 3 · Vérification"],
-            [4, "Étape 4 · Lancer"],
+            [1, "Étape 1 · Modèle et objectif"],
+            [2, "Étape 2 · Sources et critères"],
+            [3, "Étape 3 · Vérifier"],
+            [4, "Étape 4 · Aperçu"],
+            [5, "Étape 5 · Appliquer"],
           ] as const
-        ).map(([stepNum, stepLabel]) => (
-          <button
-            key={stepNum}
-            type="button"
-            className="q20-step-pill"
-            aria-current={Math.min(step, 4) === stepNum ? "step" : undefined}
-            onClick={() => {
-              setStep(stepNum === 4 && previewDigest ? 5 : stepNum);
-            }}
-          >
-            {stepLabel}
-          </button>
-        ))}
+        ).map(([stepNum, stepLabel]) => {
+          const reachable = canReachStep(stepNum);
+          return (
+            <button
+              key={stepNum}
+              type="button"
+              className="q20-step-pill"
+              disabled={!reachable}
+              aria-disabled={!reachable ? "true" : undefined}
+              aria-current={effectiveStep === stepNum ? "step" : undefined}
+              onClick={() => {
+                if (reachable) {
+                  navigateToStep(stepNum);
+                }
+              }}
+            >
+              {stepLabel}
+            </button>
+          );
+        })}
       </div>
+      {draftState === "uncreated" ? (
+        <p className="space-muted space-mt-1">
+          Enregistrez l’étape 1 pour débloquer les étapes suivantes (vérification, aperçu et
+          application).
+        </p>
+      ) : null}
 
       <fieldset
         className="space-subcard q20-recovery-fieldset"
         ref={templateStepRef}
         tabIndex={-1}
-        aria-label={`Préparation guidée étape ${String(step)}`}
+        aria-label={`Préparation guidée étape ${String(effectiveStep)}`}
         disabled={recovering || commandBusy}
       >
-        {step === 1 ? (
+        {effectiveStep === 1 ? (
           <>
+            <h3 ref={stepHeadingRef} tabIndex={-1}>
+              Choisir un modèle et l’objectif
+            </h3>
             <GuidedTemplatePicker
               reading={templatesRead}
               selectedId={selectedTemplate}
@@ -1522,9 +2168,11 @@ export function AutomationsSpace({
                 <span>Nom du brouillon (optionnel)</span>
                 <input
                   className="control-input"
+                  readOnly={readOnlySession}
                   value={draftName}
                   placeholder="Ex : Rapprochement factures Q4"
                   onChange={(e) => {
+                    if (readOnlySession) return;
                     setDraftName(e.currentTarget.value);
                     invalidateValidationAndPreview(true);
                   }}
@@ -1534,8 +2182,10 @@ export function AutomationsSpace({
                 <span>Objectif du setup guidé</span>
                 <input
                   className="control-input"
+                  readOnly={readOnlySession}
                   value={goalText}
                   onChange={(e) => {
+                    if (readOnlySession) return;
                     setGoalText(e.currentTarget.value);
                     invalidateValidationAndPreview(true);
                   }}
@@ -1546,7 +2196,12 @@ export function AutomationsSpace({
             <div className="space-actions space-mt-3">
               <Button
                 className="control-button control-button-primary"
-                isDisabled={readOnlySession || Boolean(formValidationError) || !selectedTemplateRow}
+                isDisabled={
+                  readOnlySession ||
+                  hydrationBlocking ||
+                  Boolean(formValidationError) ||
+                  !selectedTemplateRow
+                }
                 onPress={() => {
                   void handleStepSaveAndContinue(2);
                 }}
@@ -1557,14 +2212,41 @@ export function AutomationsSpace({
           </>
         ) : null}
 
-        {step === 2 ? (
+        {effectiveStep === 2 ? (
           <>
-            <h3>Préparer les données et le résultat</h3>
+            <h3 ref={stepHeadingRef} tabIndex={-1}>
+              Préparer les données et le résultat
+            </h3>
             {selectedTemplateRow?.requiredSources.length ? (
               <p className="space-muted">
                 Sources attendues ·{" "}
                 {selectedTemplateRow.requiredSources.map(formatEnumLabel).join(", ")}
               </p>
+            ) : null}
+            {sourcesRequest !== null && projectSources.state === "loading" ? (
+              <p className="space-muted" role="status">
+                Chargement des sources du projet…
+              </p>
+            ) : null}
+            {sourcesRequest !== null && projectSources.state === "error" ? (
+              <div
+                className="space-error-box space-actions space-mb-2"
+                role="alert"
+                data-testid="project-sources-error"
+              >
+                <span>
+                  Impossible de lire les sources du projet ({projectSources.message}). Vous pouvez
+                  réessayer ou saisir les chemins manuellement ci-dessous.
+                </span>
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    setSourcesAttempt((n) => n + 1);
+                  }}
+                >
+                  Réessayer
+                </Button>
+              </div>
             ) : null}
             {knownSources.length > 0 ? (
               <div className="space-actions space-mb-2">
@@ -1572,15 +2254,19 @@ export function AutomationsSpace({
                   label="Source enregistrée"
                   value={pickedSource}
                   options={knownSources}
+                  disabled={readOnlySession}
                   onValueChange={setPickedSource}
                   clearable
                 />
                 <Button
                   className="control-button"
                   isDisabled={
-                    !pickedSource || splitNonEmptyLines(sourcesText).includes(pickedSource)
+                    readOnlySession ||
+                    !pickedSource ||
+                    splitNonEmptyLines(sourcesText).includes(pickedSource)
                   }
                   onPress={() => {
+                    if (readOnlySession) return;
                     setSourcesText((previous) =>
                       [...splitNonEmptyLines(previous), pickedSource].join("\n"),
                     );
@@ -1598,9 +2284,11 @@ export function AutomationsSpace({
                 <textarea
                   className="control-input mono"
                   rows={3}
+                  readOnly={readOnlySession}
                   value={sourcesText}
                   placeholder="ventes.csv"
                   onChange={(e) => {
+                    if (readOnlySession) return;
                     setSourcesText(e.currentTarget.value);
                     invalidateValidationAndPreview(true);
                   }}
@@ -1611,8 +2299,10 @@ export function AutomationsSpace({
                 <textarea
                   className="control-input"
                   rows={3}
+                  readOnly={readOnlySession}
                   value={completionCriteriaText}
                   onChange={(e) => {
+                    if (readOnlySession) return;
                     setCompletionCriteriaText(e.currentTarget.value);
                     invalidateValidationAndPreview(true);
                   }}
@@ -1626,14 +2316,14 @@ export function AutomationsSpace({
               <Button
                 className="control-button"
                 onPress={() => {
-                  setStep(1);
+                  navigateToStep(1);
                 }}
               >
                 Retour
               </Button>
               <Button
                 className="control-button control-button-primary"
-                isDisabled={readOnlySession || Boolean(formValidationError)}
+                isDisabled={readOnlySession || hydrationBlocking || Boolean(formValidationError)}
                 onPress={() => {
                   void handleStepSaveAndContinue(3);
                 }}
@@ -1644,16 +2334,20 @@ export function AutomationsSpace({
           </>
         ) : null}
 
-        {step === 3 ? (
+        {effectiveStep === 3 ? (
           <>
-            <h3>Contrôle de la procédure et vérification</h3>
+            <h3 ref={stepHeadingRef} tabIndex={-1}>
+              Contrôle de la procédure et vérification
+            </h3>
             <div className="space-form-grid">
               <label className="space-field">
                 <span>Mode / Politique modèle</span>
                 <select
                   className="control-input"
+                  disabled={readOnlySession}
                   value={policyMode}
                   onChange={(e) => {
+                    if (readOnlySession) return;
                     const val = e.currentTarget.value;
                     if (
                       val === "" ||
@@ -1662,6 +2356,18 @@ export function AutomationsSpace({
                       val === "dev_workflow"
                     ) {
                       setPolicyMode(val);
+                      const nextEffectivePolicy = mapModeToModelPolicy(
+                        val || selectedTemplateRow?.mode || null,
+                      );
+                      // AUI-1163 : retire le profil fournisseur lors du passage au mode sans modèle
+                      if (nextEffectivePolicy !== "allowed_bounded" && providerProfileRef.trim()) {
+                        setProviderProfileRef("");
+                        setProfileClearedNotice(
+                          "Profil fournisseur retiré en mode sans modèle (non transmis).",
+                        );
+                      } else {
+                        setProfileClearedNotice(null);
+                      }
                       invalidateValidationAndPreview(true);
                     }
                   }}
@@ -1685,23 +2391,35 @@ export function AutomationsSpace({
                   options={profileOptions}
                   allowCustomValue
                   clearable
-                  loading={
-                    personalProfiles.state === "loading" || projectProfiles.state === "loading"
-                  }
+                  disabled={readOnlySession}
+                  loading={profilesLoading}
                   emptyMessage="Aucun profil fournisseur dans cette portée. Les modèles se configurent dans les Paramètres."
                   onValueChange={(value) => {
+                    if (readOnlySession) return;
                     setProviderProfileRef(value);
+                    setProfileClearedNotice(null);
                     invalidateValidationAndPreview(true);
                   }}
                 />
               ) : null}
             </div>
+            {profileClearedNotice ? (
+              <p className="space-muted space-mt-1" role="status">
+                {profileClearedNotice}
+              </p>
+            ) : null}
+            {selectedProfileIneligible ? (
+              <p className="space-warning-box space-mt-2" role="alert">
+                Le profil fournisseur actuellement référencé est retiré ou suspendu. Choisissez un
+                profil actif avant de valider.
+              </p>
+            ) : null}
 
             <div className="space-actions space-mt-3">
               <Button
                 className="control-button"
                 onPress={() => {
-                  setStep(2);
+                  navigateToStep(2);
                 }}
               >
                 Retour
@@ -1722,7 +2440,7 @@ export function AutomationsSpace({
                 onPress={() => {
                   void runValidateStep(draftId, setupDraftRevision).then((res) => {
                     if (res) {
-                      setStep(4);
+                      navigateToStep(4);
                     }
                   });
                 }}
@@ -1734,17 +2452,21 @@ export function AutomationsSpace({
               <p className="space-muted space-mt-1">
                 {readOnlySession
                   ? "Validation désactivée en session lecture seule."
-                  : hasUnsavedEdits
-                    ? "Enregistrez d’abord vos modifications de brouillon avant de valider."
-                    : "Complétez les champs obligatoires pour activer la validation."}
+                  : hydrationBlocking
+                    ? "En attente de confirmation de la version distante du brouillon."
+                    : hasUnsavedEdits
+                      ? "Enregistrez d’abord vos modifications de brouillon avant de valider."
+                      : "Complétez les champs obligatoires pour activer la validation."}
               </p>
             ) : null}
           </>
         ) : null}
 
-        {step === 4 ? (
+        {effectiveStep === 4 ? (
           <>
-            <h3>Aperçu avant application</h3>
+            <h3 ref={stepHeadingRef} tabIndex={-1}>
+              Aperçu avant application
+            </h3>
             {previewData ? (
               <div className="space-receipt-card space-mt-2">
                 <strong>Créations prévues · sources lues · incertitudes</strong>
@@ -1776,17 +2498,24 @@ export function AutomationsSpace({
               <Button
                 className="control-button"
                 onPress={() => {
-                  setStep(3);
+                  navigateToStep(3);
                 }}
               >
                 Retour
               </Button>
               <Button
                 className="control-button control-button-primary"
+                isDisabled={
+                  draftState === "uncreated" ||
+                  setupDraftRevision <= 0 ||
+                  hydrationBlocking ||
+                  recovering ||
+                  commandBusy
+                }
                 onPress={() => {
                   void inspectSetupPreview().then((digest) => {
                     if (digest && isValidationPassing && !hasUnsavedEdits) {
-                      setStep(5);
+                      navigateToStep(5);
                     }
                   });
                 }}
@@ -1797,9 +2526,9 @@ export function AutomationsSpace({
           </>
         ) : null}
 
-        {step === 5 ? (
+        {effectiveStep === 5 ? (
           <>
-            <h3>
+            <h3 ref={stepHeadingRef} tabIndex={-1}>
               {draftState === "applied"
                 ? "Récapitulatif de la préparation"
                 : "Appliquer la préparation"}
@@ -1821,16 +2550,25 @@ export function AutomationsSpace({
                 <dt>Procédure</dt>
                 <dd>{modeBadge(effectiveMode).label}</dd>
               </div>
+              <div>
+                <dt>Profil fournisseur</dt>
+                <dd>
+                  {effectiveModelPolicy === "allowed_bounded"
+                    ? providerProfileRef.trim() || "Défaut du projet"
+                    : "Aucun (mode sans modèle)"}
+                </dd>
+              </div>
             </dl>
             <p className="q20-helper-text">
               Le run restera à démarrer : appliquer crée l&apos;automatisation préparée sans
-              exécuter ni lancer d&apos;agent.
+              exécuter ni lancer d&apos;agent. Vous pourrez ensuite démarrer l&apos;exécution depuis
+              l&apos;espace Exécutions.
             </p>
             <div className="space-actions space-mt-3">
               <Button
                 className="control-button"
                 onPress={() => {
-                  setStep(4);
+                  navigateToStep(4);
                 }}
               >
                 Retour
@@ -1901,24 +2639,34 @@ export function AutomationsSpace({
             data-testid="guided-validation-diagnostics"
           >
             <div>
-              <strong>Validation : {validationReport.status}</strong>
+              <strong>Validation : {formatValidationStatusFr(validationReport.status)}</strong>
               {validationReport.missingPrerequisites.length > 0 ? (
-                <p className="mono space-mt-1">
-                  Prérequis manquants : {validationReport.missingPrerequisites.join(", ")}
+                <p className="space-mt-1">
+                  Prérequis à compléter :{" "}
+                  {validationReport.missingPrerequisites.map(formatPrerequisiteFr).join(", ")}
                 </p>
               ) : null}
               {validationReport.diagnostics.length > 0 ? (
                 <ul className="space-list space-mt-1">
                   {validationReport.diagnostics.map((diag, idx) => (
                     <li key={`${diag.code}-${String(idx)}`}>
-                      <span className="mono">
-                        [{diag.severity}] {diag.code}
-                      </span>{" "}
-                      : {diag.message}
+                      <strong>{formatSeverityFr(diag.severity)}</strong> : {diag.message}
                     </li>
                   ))}
                 </ul>
               ) : null}
+              <details className="ovpt-disclosure q20-tech-details space-mt-1">
+                <summary>Références techniques de validation</summary>
+                <div className="mono space-muted">
+                  statut={validationReport.status}
+                  {validationReport.missingPrerequisites.length > 0
+                    ? ` · prérequis=${validationReport.missingPrerequisites.join(",")}`
+                    : ""}
+                  {validationReport.diagnostics.length > 0
+                    ? ` · codes=${validationReport.diagnostics.map((d) => `[${d.severity}] ${d.code}`).join("; ")}`
+                    : ""}
+                </div>
+              </details>
             </div>
           </div>
         ) : null}
@@ -1930,9 +2678,16 @@ export function AutomationsSpace({
             data-testid="guided-setup-recovery-alert"
           >
             <div>
-              <strong>Aperçu ou validation obsolète</strong> ({staleRecoveryError.code ?? "Refus"}
-              {staleRecoveryError.reasonCode ? `/${staleRecoveryError.reasonCode}` : ""}) :{" "}
-              {staleRecoveryError.message}
+              <strong>Aperçu ou validation obsolète</strong> : {staleRecoveryError.message}
+              {staleRecoveryError.code || staleRecoveryError.reasonCode ? (
+                <details className="ovpt-disclosure q20-tech-details space-mt-1">
+                  <summary>Références techniques</summary>
+                  <code className="mono">
+                    {staleRecoveryError.code ?? "Refus"}
+                    {staleRecoveryError.reasonCode ? `/${staleRecoveryError.reasonCode}` : ""}
+                  </code>
+                </details>
+              ) : null}
             </div>
             <Button
               className="control-button control-button-primary"
@@ -1954,11 +2709,16 @@ export function AutomationsSpace({
           >
             <div>
               <strong>
-                Commande {receiptRejection.operation} non appliquée ({receiptRejection.state})
-              </strong>{" "}
-              <span className="mono">
-                {receiptRejection.resultRef ?? receiptRejection.receiptId}
-              </span>
+                {formatGuidedOperationFr(receiptRejection.operation)} non appliquée (
+                {formatEnumLabel(receiptRejection.state)})
+              </strong>
+              <details className="ovpt-disclosure q20-tech-details space-mt-1">
+                <summary>Références techniques du reçu</summary>
+                <code className="mono">
+                  {receiptRejection.operation} · {receiptRejection.state} ·{" "}
+                  {receiptRejection.resultRef ?? receiptRejection.receiptId}
+                </code>
+              </details>
             </div>
           </div>
         ) : null}
@@ -2001,14 +2761,15 @@ export function AutomationsSpace({
             className="control-button"
             aria-expanded={showDataTools}
             onPress={() => {
+              setHasOpenedDataTools(true);
               setShowDataTools((open) => !open);
             }}
           >
             Préparer les données CSV et évaluer une automatisation
           </Button>
         </div>
-        {showDataTools ? (
-          <div className="space-mt-2">
+        {hasOpenedDataTools ? (
+          <div className="space-mt-2" hidden={!showDataTools}>
             <AutomationDataTools
               transport={transport}
               projectId={projectId}
@@ -2017,6 +2778,7 @@ export function AutomationsSpace({
               goal={goalText}
               parameters={parsedParameters.ok ? parsedParameters.value : {}}
               modelPolicy={effectiveModelPolicy}
+              active={showDataTools}
             />
           </div>
         ) : null}

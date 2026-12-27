@@ -71,7 +71,7 @@ function runtimeWithScribe(scribePublicUrl: string | null): RuntimeContextValue 
   };
 }
 
-describe("KnowledgeSpace — raccourci documentaire OVPT Scribe (#doc/<doc_id>)", () => {
+describe("KnowledgeSpace — raccourci documentaire OVPT Scribe (/doc/<doc_id>)", () => {
   it("parse scribe_public_url HTTPS/loopback et rejette les schémas dangereux", () => {
     const valid = parseWebAuthStatus({
       auth_mode: "oidc",
@@ -100,7 +100,7 @@ describe("KnowledgeSpace — raccourci documentaire OVPT Scribe (#doc/<doc_id>)"
     expect(unsafe?.scribe_public_url).toBeUndefined();
   });
 
-  it("affiche un lien #doc/<doc_id> uniquement si OVPT_SCRIBE_PUBLIC_URL et aifm_doc_id existent", async () => {
+  it("affiche un lien canonique /doc/<doc_id> uniquement si OVPT_SCRIBE_PUBLIC_URL et aifm_doc_id existent (AUI-0790)", async () => {
     const entries = [
       {
         entry_id: "entry-aifm",
@@ -135,7 +135,7 @@ describe("KnowledgeSpace — raccourci documentaire OVPT Scribe (#doc/<doc_id>)"
 
     const links = await screen.findAllByTestId("knowledge-scribe-link");
     expect(links).toHaveLength(1);
-    expect(links[0]).toHaveAttribute("href", "https://scribe.ovpt.test#doc/doc-finops-2026-q4");
+    expect(links[0]).toHaveAttribute("href", "https://scribe.ovpt.test/doc/doc-finops-2026-q4");
     expect(links[0]).toHaveAttribute("rel", "noopener noreferrer");
     unmount();
 

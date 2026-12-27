@@ -110,7 +110,7 @@
 }
 .workspace-grid.redesigned-grid[data-space] {
   flex: 1;
-  min-height: calc(100vh - 60px);
+  min-height: 0;
   display: grid;
   align-items: start;
   align-content: start;
@@ -305,7 +305,7 @@
   }
   .workspace-grid.redesigned-grid[data-space] {
     display: block;
-    min-height: calc(100vh - 52px);
+    min-height: 0;
   }
   .redesigned-grid .main-column {
     padding: clamp(10px, 2.3vw, 18px);
@@ -590,18 +590,23 @@ html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] > .project-topbar 
   html[data-ui-scale="200"] .project-topbar .shell-context-choice .smart-field-label {
     display: flex;
     align-items: center;
-    min-block-size: 36px;
-    padding-inline-end: calc(44px + 1.4rem);
+    min-block-size: 44px;
+    padding-inline-end: calc(44px + 44px + 8px);
   }
   html[data-ui-scale="200"] .project-topbar .shell-context-choice .smart-field-button {
     position: absolute;
     inset-block-start: 0;
-    inset-inline-end: 34px;
-    min-block-size: 34px;
+    inset-inline-end: calc(44px + 8px);
+    min-inline-size: 44px;
+    min-block-size: 44px;
   }
   html[data-ui-scale="200"] .project-topbar .shell-context-choice > .shell-icon-button {
     position: absolute;
     inset-block-start: 0;
     inset-inline-end: 0;
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
   }
 }
