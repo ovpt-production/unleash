@@ -96,6 +96,13 @@ fn write_guard_identity(dir: &Path) {
     }
 }
 
+fn write_c14_relay_token(dir: &Path, token: &str) -> PathBuf {
+    let p = dir.join("c14-relay.token");
+    std::fs::write(&p, token).expect("write c14 relay token");
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o400)).expect("chmod 400");
+    p
+}
+
 fn make_dist_dir(root: &Path) -> PathBuf {
     let dist = root.join("dist");
     std::fs::create_dir_all(dist.join("assets")).expect("mkdir assets");
@@ -243,6 +250,7 @@ async fn t_m42_persistent_ui_zero_secret_guard_required_and_start_pause_resume_l
     let key_file = write_hmac_key_file(&secrets_dir, &hmac_key);
     write_mtls_files(&secrets_dir);
     write_guard_identity(&secrets_dir);
+    let c14_token_file = write_c14_relay_token(&secrets_dir, "c14-atelier-secret-token-fixture\n");
     let dist_dir = make_dist_dir(sandbox.path());
     let tenant_id = Uuid::from_u128(0x2222_3333_4444_5555_6666_7777_8888_9999);
     let workspace_id = Uuid::from_u128(0x0042_0042_0042_0042_0042_0042_0042_0042);
@@ -301,6 +309,7 @@ async fn t_m42_persistent_ui_zero_secret_guard_required_and_start_pause_resume_l
         workspace_id,
         &base_path,
     )
+    .env("UNLEASH_C14_RELAY_TOKEN_FILE", &c14_token_file)
     .stdout(Stdio::null())
     .stderr(Stdio::inherit())
     .spawn()
@@ -500,6 +509,7 @@ async fn t_m42_persistent_ui_zero_secret_guard_required_and_start_pause_resume_l
         workspace_id,
         &base_path,
     )
+    .env("UNLEASH_C14_RELAY_TOKEN_FILE", &c14_token_file)
     .stdout(Stdio::null())
     .stderr(Stdio::inherit())
     .spawn()
@@ -674,4 +684,135 @@ async fn cldb_114_atelier_sans_identite_guardport_ne_s_ouvre_pas_et_dit_pourquoi
         send_sigterm(opened.id());
         assert!(opened.wait().expect("wait opened").success());
     }
+}
+
+#[tokio::test]
+async fn cldb_194_atelier_sans_jeton_c14_ne_declare_aucun_relais_anonyme() {
+    let sandbox = local_test_dir("cldb194-notok").expect("sandbox");
+    let workspace_dir = sandbox.path().join("workspace");
+    let secrets_dir = sandbox.path().join("secrets");
+    std::fs::create_dir_all(&workspace_dir).expect("mkdir workspace");
+    std::fs::create_dir_all(&secrets_dir).expect("mkdir secrets");
+
+    let hmac_key = [0x44u8; 32];
+    let key_file = write_hmac_key_file(&secrets_dir, &hmac_key);
+    write_mtls_files(&secrets_dir);
+    write_guard_identity(&secrets_dir);
+    let dist_dir = make_dist_dir(sandbox.path());
+    let tenant_id = Uuid::from_u128(0x2222_3333_4444_5555_6666_7777_8888_9999);
+    let workspace_id = Uuid::from_u128(0x0194_0194_0194_0194_0194_0194_0194_0194);
+    let base_path = format!("/ui-proxy/workspaces/{workspace_id}");
+
+    let port = free_loopback_port();
+    let mut child = base_persistent_ui_cmd(
+        &workspace_dir,
+        &key_file,
+        &dist_dir,
+        port,
+        tenant_id,
+        workspace_id,
+        &base_path,
+    )
+    .stdout(Stdio::null())
+    .stderr(Stdio::inherit())
+    .spawn()
+    .expect("spawn persistent-ui without c14 token");
+
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .expect("reqwest client");
+    wait_healthz_ready(&http, port).await;
+
+    let status_val = recv_json(
+        signed_client_req(
+            http.get(format!(
+                "http://127.0.0.1:{port}{base_path}/api/v1/auth/status"
+            )),
+            &hmac_key,
+            tenant_id,
+            "alice-ent-a",
+            "Alice Martin",
+            workspace_id,
+            1,
+        )
+        .send()
+        .await
+        .expect("auth status"),
+    )
+    .await;
+    let csrf = status_val
+        .get("csrf_token")
+        .and_then(Value::as_str)
+        .expect("csrf")
+        .to_owned();
+    let c14_configured = status_val
+        .get("persistent_workspace")
+        .and_then(|w| w.get("c14_relay_configured"))
+        .and_then(Value::as_bool);
+
+    let providers_val = recv_json(
+        signed_client_req(
+            http.post(format!(
+                "http://127.0.0.1:{port}{base_path}/api/v1/query/ListProviderProfiles"
+            ))
+            .header("Origin", "https://ai-guard.qa.k8s.home.arpa")
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("X-Unleash-CSRF", &csrf)
+            .header("Content-Type", "application/json")
+            .body(json!({ "project_id": null, "payload": {} }).to_string()),
+            &hmac_key,
+            tenant_id,
+            "alice-ent-a",
+            "Alice Martin",
+            workspace_id,
+            1,
+        )
+        .send()
+        .await
+        .expect("ListProviderProfiles"),
+    )
+    .await;
+
+    #[cfg(unix)]
+    send_sigterm(child.id());
+    assert!(child.wait().expect("wait child").success());
+
+    assert_eq!(
+        c14_configured,
+        Some(false),
+        "CLDB-194: sans jeton C14 monté, c14_relay_configured doit valoir false"
+    );
+    let profiles = providers_val
+        .get("result")
+        .and_then(|r| r.get("profiles").or_else(|| r.get("items")))
+        .and_then(Value::as_array)
+        .expect("profiles array");
+    assert!(
+        !profiles
+            .iter()
+            .any(|p| p.get("provider_kind").and_then(Value::as_str) == Some("aifm_relay")),
+        "CLDB-194: aucun profil aifm_relay anonyme ne doit être enregistré sans jeton C14 : {profiles:?}"
+    );
+
+    // Un fichier jeton C14 explicitement configuré mais vide doit échouer fail-closed au démarrage.
+    let empty_token = secrets_dir.join("empty-c14.token");
+    std::fs::write(&empty_token, "   \n").expect("write empty c14 token");
+    let bad_tok_out = base_persistent_ui_cmd(
+        &workspace_dir,
+        &key_file,
+        &dist_dir,
+        free_loopback_port(),
+        tenant_id,
+        workspace_id,
+        &base_path,
+    )
+    .env("UNLEASH_C14_RELAY_TOKEN_FILE", &empty_token)
+    .output()
+    .expect("run empty c14 token check");
+    assert!(
+        !bad_tok_out.status.success(),
+        "CLDB-194: UNLEASH_C14_RELAY_TOKEN_FILE vide doit échouer fail-closed au démarrage"
+    );
 }

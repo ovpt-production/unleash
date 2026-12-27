@@ -70,10 +70,10 @@ export function PersistentWorkspaceBanner({
     ? workspace.model_profile_id
       ? `Relais IA entreprise · ${workspace.model_profile_id}`
       : "Relais IA entreprise actif"
-    : "Modèles gérés par votre organisation";
+    : "Modèle non raccordé — relais C14 sans jeton d’atelier";
   const modelsVisibleLabel = workspace.c14_relay_configured
     ? "Modèles entreprise actifs"
-    : "Modèles entreprise";
+    : "Modèle non raccordé";
 
   return (
     <div

@@ -978,6 +978,10 @@ impl UnleashDaemon {
             recovery_row.daemon_instance_id,
             config.pinned_guard_mtls_dir.clone(),
         );
+        crate::guard_runtime::register_pinned_c14_relay_token_file(
+            recovery_row.daemon_instance_id,
+            config.pinned_c14_relay_token_file.clone(),
+        );
 
         let state = Arc::new(DaemonRuntimeState {
             rendezvous_dir: rdv_dir.clone(),

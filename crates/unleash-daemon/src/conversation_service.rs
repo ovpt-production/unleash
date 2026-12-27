@@ -429,7 +429,13 @@ async fn prepare_request(
     if payload.locality() == DataLocality::LocalOnly {
         return prepare_local_request(state, admitted, profile, &history, limits).await;
     }
-    prepare_remote_request(payload, profile, &history, limits)
+    prepare_remote_request_with_pinned_token(
+        payload,
+        profile,
+        &history,
+        limits,
+        crate::guard_runtime::pinned_c14_relay_token_file(state),
+    )
 }
 
 async fn prepare_local_request(
@@ -535,11 +541,22 @@ fn enforce_remote_env_policies(
     Ok(())
 }
 
+#[cfg(test)]
 fn prepare_remote_request(
     payload: &unleash_protocol::SetProviderProfilePayload,
     profile: ProfileRef,
     history: &ConversationHistory,
     limits: ConversationLimits,
+) -> Result<Request, StoreError> {
+    prepare_remote_request_with_pinned_token(payload, profile, history, limits, None)
+}
+
+fn prepare_remote_request_with_pinned_token(
+    payload: &unleash_protocol::SetProviderProfilePayload,
+    profile: ProfileRef,
+    history: &ConversationHistory,
+    limits: ConversationLimits,
+    pinned_c14_relay_token_file: Option<std::path::PathBuf>,
 ) -> Result<Request, StoreError> {
     let destination = payload
         .endpoint_destination()
@@ -563,13 +580,20 @@ fn prepare_remote_request(
         ),
         _ => return Err(invalid("conversation_dialect_unsupported")),
     };
-    let (secret, custom_header) = match payload.auth() {
-        ProviderAuthentication::None => (None, None),
-        ProviderAuthentication::SecretRef { secret_ref } => (Some(secret_ref.clone()), None),
+    let (secret, custom_header, pinned_header) = match payload.auth() {
+        ProviderAuthentication::None => (None, None, None),
+        ProviderAuthentication::SecretRef { secret_ref } => (Some(secret_ref.clone()), None, None),
         ProviderAuthentication::CustomHeader {
             header_name,
             secret_ref,
-        } => (Some(secret_ref.clone()), Some(header_name.clone())),
+        } => (Some(secret_ref.clone()), Some(header_name.clone()), None),
+        ProviderAuthentication::PinnedTokenFile { header_name } => {
+            let token_path = pinned_c14_relay_token_file
+                .ok_or_else(|| invalid("c14_relay_token_file_unconfigured"))?;
+            unleash_model_router::conversation_transport::read_pinned_auth_token_file(&token_path)
+                .map_err(|_| invalid("c14_relay_token_file_unreadable"))?;
+            (None, None, Some((header_name.clone(), token_path)))
+        }
         _ => return Err(invalid("conversation_auth_unsupported")),
     };
     let endpoint = match dialect {
@@ -608,7 +632,11 @@ fn prepare_remote_request(
             .with_enable_thinking(enable_thinking)
             .map_err(|_| invalid("conversation_remote_request_invalid"))?;
     }
-    if let Some(header_name) = custom_header {
+    if let Some((header_name, token_path)) = pinned_header {
+        request = request
+            .with_pinned_auth_header_file(header_name, token_path)
+            .map_err(|_| invalid("conversation_remote_request_invalid"))?;
+    } else if let Some(header_name) = custom_header {
         request = request
             .with_custom_auth_header(header_name)
             .map_err(|_| invalid("conversation_remote_request_invalid"))?;

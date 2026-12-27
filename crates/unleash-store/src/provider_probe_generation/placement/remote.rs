@@ -298,6 +298,12 @@ pub(crate) fn qualification(
         {
             (None, None, false)
         }
+        ProviderAuthentication::PinnedTokenFile { header_name }
+            if placement == PlacementClass::SelfHostedPrivate
+                && payload.provider_kind() == ProviderKind::AifmRelay =>
+        {
+            (None, Some(header_name.clone()), false)
+        }
         ProviderAuthentication::SecretRef { secret_ref } => (
             Some(secret_ref.clone()),
             None,

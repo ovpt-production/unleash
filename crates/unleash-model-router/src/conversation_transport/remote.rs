@@ -238,6 +238,7 @@ impl RemoteExecutor<'_> {
             .checked_add(Duration::from_millis(budget))
             .ok_or_else(unknown)?;
         let mut credential = None;
+        let mut pinned_token_for_redaction: Option<Zeroizing<String>> = None;
         if let Some(secret) = secrets.first() {
             if secret.expose_for_transport().is_empty() {
                 return Err(denied());
@@ -269,6 +270,17 @@ impl RemoteExecutor<'_> {
                 reqwest::header::HeaderValue::from_str(value.as_str()).map_err(|_| denied())?;
             header.set_sensitive(true);
             credential = Some(header);
+        } else if let Some((ref header_name, ref token_path)) = self.request.pinned_auth_header_file
+        {
+            if reqwest::header::HeaderName::from_bytes(header_name.as_bytes()).is_err() {
+                return Err(denied());
+            }
+            let token = super::read_pinned_auth_token_file(token_path).map_err(|_| denied())?;
+            let mut header =
+                reqwest::header::HeaderValue::from_str(token.as_str()).map_err(|_| denied())?;
+            header.set_sensitive(true);
+            credential = Some(header);
+            pinned_token_for_redaction = Some(token);
         }
         let client = self.build_http_client(budget).map_err(|()| denied())?;
         // Reqwest exposes no connect-complete or load-complete event here. The
@@ -285,6 +297,7 @@ impl RemoteExecutor<'_> {
                     secrets,
                     client,
                     credential,
+                    pinned_token_for_redaction.as_ref(),
                     started,
                     &phase,
                     &persisted,
@@ -309,6 +322,7 @@ impl RemoteExecutor<'_> {
         secrets: &[ResolvedSecret],
         client: reqwest::Client,
         credential: Option<reqwest::header::HeaderValue>,
+        pinned_token_for_redaction: Option<&Zeroizing<String>>,
         started: Instant,
         phase: &PhaseClock,
         persisted: &AtomicBool,
@@ -336,7 +350,12 @@ impl RemoteExecutor<'_> {
             );
         }
         if let Some(credential) = credential {
-            if let Some(ref custom_header) = self.request.custom_auth_header {
+            if let Some(custom_header) = self.request.custom_auth_header.as_deref().or_else(|| {
+                self.request
+                    .pinned_auth_header_file
+                    .as_ref()
+                    .map(|(header, _)| header.as_str())
+            }) {
                 let name = reqwest::header::HeaderName::from_bytes(custom_header.as_bytes())
                     .map_err(|_| unknown())?;
                 request = request.header(name, credential);
@@ -407,6 +426,7 @@ impl RemoteExecutor<'_> {
                     && v.bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
                     && !secrets.iter().any(|s| v.contains(s.expose_for_transport()))
+                    && pinned_token_for_redaction.is_none_or(|tok| !v.contains(tok.as_str()))
             })
             .map(str::to_owned);
         let mut received = Vec::new();

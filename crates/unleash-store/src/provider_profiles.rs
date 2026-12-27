@@ -443,7 +443,9 @@ pub(crate) fn verify_secret(
     config: &ProviderProfileConfiguration,
 ) -> Result<(), StoreError> {
     match (config.payload.auth(), &config.secret_binding) {
-        (ProviderAuthentication::None, None) => Ok(()),
+        (ProviderAuthentication::None | ProviderAuthentication::PinnedTokenFile { .. }, None) => {
+            Ok(())
+        }
         (
             ProviderAuthentication::SecretRef { secret_ref }
             | ProviderAuthentication::CustomHeader { secret_ref, .. },
@@ -880,7 +882,7 @@ pub(crate) fn validate_probe_use(
         .ok_or_else(|| invalid("version exacte du profil absente"))?;
     let doc = &record.configuration;
     let secret_refs = match doc.payload.auth() {
-        ProviderAuthentication::None => vec![],
+        ProviderAuthentication::None | ProviderAuthentication::PinnedTokenFile { .. } => vec![],
         ProviderAuthentication::SecretRef { secret_ref }
         | ProviderAuthentication::CustomHeader { secret_ref, .. } => vec![secret_ref.clone()],
         _ => return Err(invalid("authentification inconnue")),

@@ -12,6 +12,7 @@ mod exchange;
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -91,6 +92,7 @@ pub struct FrozenProbeRequest {
     dialect: RemoteProbeDialect,
     secret_ref: Option<SecretRef>,
     custom_auth_header: Option<String>,
+    pinned_auth_header_file: Option<(String, PathBuf)>,
     use_bearer_auth: bool,
     tls: Option<ProviderTlsConfig>,
     extra_headers: BTreeMap<String, String>,
@@ -188,6 +190,7 @@ impl FrozenProbeRequest {
             dialect,
             secret_ref,
             custom_auth_header: None,
+            pinned_auth_header_file: None,
             use_bearer_auth: false,
             tls: None,
             extra_headers: BTreeMap::new(),
@@ -216,6 +219,31 @@ impl FrozenProbeRequest {
             return Err(TransportError::InvalidRequest);
         }
         self.custom_auth_header = Some(trimmed.to_owned());
+        Ok(self)
+    }
+
+    /// Configure a startup-pinned authentication token file read freshly per attempt into `header_name`
+    /// (`ProviderAuthentication::PinnedTokenFile`, `CLDB-194`).
+    ///
+    /// # Errors
+    /// Rejects invalid header names, empty file paths, or requests that already bind a keyring secret.
+    pub fn with_pinned_auth_header_file(
+        mut self,
+        header_name: impl Into<String>,
+        path: impl Into<PathBuf>,
+    ) -> Result<Self, TransportError> {
+        let name = header_name.into();
+        let trimmed = name.trim();
+        let path = path.into();
+        if self.secret_ref.is_some()
+            || trimmed.is_empty()
+            || trimmed.len() > 128
+            || reqwest::header::HeaderName::from_bytes(trimmed.as_bytes()).is_err()
+            || path.as_os_str().is_empty()
+        {
+            return Err(TransportError::InvalidRequest);
+        }
+        self.pinned_auth_header_file = Some((trimmed.to_owned(), path));
         Ok(self)
     }
 
@@ -716,8 +744,30 @@ impl ProbeExecutor<'_> {
             }
             let credential = match secret {
                 Some(resolved) => Some(self.credential(resolved).ok_or_else(denied)?),
-                None => None,
+                None => match self.request.pinned_auth_header_file {
+                    Some((ref header_name, ref token_path)) => {
+                        if reqwest::header::HeaderName::from_bytes(header_name.as_bytes()).is_err()
+                        {
+                            return Err(denied());
+                        }
+                        let token =
+                            crate::conversation_transport::read_pinned_auth_token_file(token_path)
+                                .map_err(|_| denied())?;
+                        let mut header = reqwest::header::HeaderValue::from_str(token.as_str())
+                            .map_err(|_| denied())?;
+                        header.set_sensitive(true);
+                        Some(header)
+                    }
+                    None => None,
+                },
             };
+            let effective_custom_header =
+                self.request.custom_auth_header.as_deref().or_else(|| {
+                    self.request
+                        .pinned_auth_header_file
+                        .as_ref()
+                        .map(|(header, _)| header.as_str())
+                });
             let remaining_ms = self.remaining_ms(intent, decision).ok_or_else(unknown)?;
             match exchange(
                 FrozenExchange {
@@ -725,7 +775,7 @@ impl ProbeExecutor<'_> {
                     dialect: self.request.dialect,
                     body: &self.request.body,
                     credential,
-                    custom_auth_header: self.request.custom_auth_header.as_deref(),
+                    custom_auth_header: effective_custom_header,
                     use_bearer_auth: self.request.use_bearer_auth,
                     tls: self.request.tls.as_ref(),
                     extra_headers: &self.request.extra_headers,

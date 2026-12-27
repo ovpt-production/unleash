@@ -50,6 +50,7 @@ struct DaemonGuardState {
     allow_loopback_http_guard: bool,
     pinned_guard_endpoint: Option<String>,
     pinned_guard_mtls_dir: Option<PathBuf>,
+    pinned_c14_relay_token_file: Option<PathBuf>,
     terminal_canary_secrets: Vec<SecretString>,
     keyring: Option<Arc<dyn KeyringPort>>,
     raw_terminal_args: BTreeMap<TerminalId, Zeroizing<Vec<String>>>,
@@ -118,6 +119,46 @@ pub(crate) fn lookup_pinned_guard_mtls_dir_for_store(store: &UnleashStore) -> Op
     states_lock()
         .get(&daemon_id)
         .and_then(|s| s.pinned_guard_mtls_dir.clone())
+}
+
+/// Registers the optional read-only C14 relay token file pinned at startup
+/// (`--pinned-c14-relay-token-file`, `CLDB-194`).
+pub(crate) fn register_pinned_c14_relay_token_file(
+    daemon_id: DaemonInstanceId,
+    token_file: Option<PathBuf>,
+) {
+    let mut map = states_lock();
+    let entry = map.entry(daemon_id).or_default();
+    entry.pinned_c14_relay_token_file = token_file;
+}
+
+/// Returns the optional read-only C14 relay token file pinned at startup for `state` (`CLDB-194`).
+#[must_use]
+pub(crate) fn pinned_c14_relay_token_file(state: &DaemonRuntimeState) -> Option<PathBuf> {
+    states_lock()
+        .get(&state.daemon_instance_id)
+        .and_then(|s| s.pinned_c14_relay_token_file.clone())
+}
+
+/// Resolves the startup-pinned C14 relay token file associated with `store`'s active `daemon_state` (`CLDB-194`).
+pub(crate) fn lookup_pinned_c14_relay_token_file_for_store(
+    store: &UnleashStore,
+) -> Option<PathBuf> {
+    let raw_id = store
+        .read_snapshot(|conn, _| {
+            conn.query_row(
+                "SELECT daemon_instance_id FROM daemon_state WHERE singleton = 1",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(unleash_store::StoreError::from_rusqlite)
+        })
+        .ok()??;
+    let daemon_id = raw_id.parse::<DaemonInstanceId>().ok()?;
+    states_lock()
+        .get(&daemon_id)
+        .and_then(|s| s.pinned_c14_relay_token_file.clone())
 }
 
 /// Resolves trusted daemon runtime Guard options (`allow_loopback_http_guard`, active [`KeyringPort`],

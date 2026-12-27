@@ -69,6 +69,15 @@ const DEFAULT_OCI_DIST_DIR: &str = "/usr/share/unleash-web/dist";
 /// Répertoire par défaut des certificats mTLS injectés par `ai-guard` (K8s ou Docker).
 const DEFAULT_MTLS_DIRS: &[&str] = &["/run/secrets/mtls", "/run/secrets/guardport"];
 
+/// Chemin par défaut du jeton relais C14 monté en lecture seule (`0400`) par `ai-guard` (`CLDB-194`).
+const DEFAULT_C14_RELAY_TOKEN_FILE: &str = "/run/secrets/c14-relay.token";
+
+/// En-tête HTTP authentifiant les appels vers le relais C14 AIFM (`CLDB-194`).
+const C14_RELAY_TOKEN_HEADER: &str = "X-OVPT-C14-Relay-Token";
+
+/// Taille maximale acceptée (octets) pour un fichier de jeton relais C14 (`CLDB-194`).
+const MAX_C14_RELAY_TOKEN_BYTES: usize = 4096;
+
 /// Variables d'environnement secrètes strictement interdites en mode Zero-Secret.
 const FORBIDDEN_SECRET_ENV_NAMES: &[&str] = &[
     "OPENAI_API_KEY",
@@ -131,6 +140,7 @@ struct PersistentUiRuntimeConfig {
     allow_public_workspace_read: bool,
     proxy_auth_key_file: PathBuf,
     mtls_dir: Option<PathBuf>,
+    c14_relay_token_file: Option<PathBuf>,
 }
 
 /// Vérifie que l'environnement du processus ne contient aucune clé API LLM/OAuth (`Zero-Secret`).
@@ -218,12 +228,15 @@ pub async fn run_persistent_ui(
     };
 
     // Bootstrap idempotent GuardPort v1.1 (`guard_required`) + Relais LLM C14 via IPC réel.
-    if let Err(err) = bootstrap_guard_and_c14(&socket_path, &cfg, timeout).await {
-        stop_daemon_gracefully(&socket_path, &mut daemon_child).await;
-        let _ = std::fs::remove_dir_all(&rdv_dir);
-        storage_plan.cleanup_ephemeral();
-        return Err(err);
-    }
+    let c14_relay_configured = match bootstrap_guard_and_c14(&socket_path, &cfg, timeout).await {
+        Ok(configured) => configured,
+        Err(err) => {
+            stop_daemon_gracefully(&socket_path, &mut daemon_child).await;
+            let _ = std::fs::remove_dir_all(&rdv_dir);
+            storage_plan.cleanup_ephemeral();
+            return Err(err);
+        }
+    };
 
     // AUD-P5-UNLEASH-008 : épingle `public_origin` depuis `UNLEASH_WEB_PUBLIC_ORIGIN` (injecté
     // par AI-Guard `build_zero_secret_worker_env`) ou `UNLEASH_UI_PROXY_ORIGIN` /
@@ -253,7 +266,7 @@ pub async fn run_persistent_ui(
                 workspace_label: cfg.workspace_label.clone(),
                 return_url: cfg.return_url.clone(),
                 model_profile_id: Some(cfg.model_profile_id.clone()),
-                c14_relay_configured: true,
+                c14_relay_configured,
                 allow_local_api_keys: false,
                 max_clock_skew_secs: unleash_web::DEFAULT_AIGUARD_PROXY_MAX_CLOCK_SKEW_SECS,
                 data_workspace_id: cfg.data_workspace_id,
@@ -489,6 +502,22 @@ fn resolve_runtime_config(
                 .find(|p| p.is_dir())
         });
 
+    let c14_relay_token_file = if let Some(raw) = read_env_trimmed("UNLEASH_C14_RELAY_TOKEN_FILE") {
+        let path = PathBuf::from(raw);
+        assert_not_under_claude(&path)?;
+        validate_c14_relay_token_file(&path)?;
+        Some(path)
+    } else {
+        let default_path = PathBuf::from(DEFAULT_C14_RELAY_TOKEN_FILE);
+        if default_path.is_file() {
+            assert_not_under_claude(&default_path)?;
+            validate_c14_relay_token_file(&default_path)?;
+            Some(default_path)
+        } else {
+            None
+        }
+    };
+
     Ok(PersistentUiRuntimeConfig {
         state_dir,
         listen_addr,
@@ -510,7 +539,59 @@ fn resolve_runtime_config(
         allow_public_workspace_read,
         proxy_auth_key_file,
         mtls_dir,
+        c14_relay_token_file,
     })
+}
+
+fn validate_c14_relay_token_file(path: &Path) -> Result<(), CliError> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).map_err(|err| {
+        CliError::InvalidArgument(format!(
+            "UNLEASH_C14_RELAY_TOKEN_FILE illisible ({}) : {err}",
+            path.display()
+        ))
+    })?;
+    let meta = file.metadata().map_err(|err| {
+        CliError::InvalidArgument(format!(
+            "métadonnées UNLEASH_C14_RELAY_TOKEN_FILE illisibles ({}) : {err}",
+            path.display()
+        ))
+    })?;
+    if !meta.is_file() {
+        return Err(CliError::InvalidArgument(format!(
+            "UNLEASH_C14_RELAY_TOKEN_FILE doit désigner un fichier régulier : {}",
+            path.display()
+        )));
+    }
+    let mut raw = Vec::new();
+    file.take((MAX_C14_RELAY_TOKEN_BYTES as u64) + 1)
+        .read_to_end(&mut raw)
+        .map_err(|err| {
+            CliError::InvalidArgument(format!(
+                "lecture UNLEASH_C14_RELAY_TOKEN_FILE impossible ({}) : {err}",
+                path.display()
+            ))
+        })?;
+    if raw.len() > MAX_C14_RELAY_TOKEN_BYTES {
+        return Err(CliError::InvalidArgument(format!(
+            "UNLEASH_C14_RELAY_TOKEN_FILE dépasse {MAX_C14_RELAY_TOKEN_BYTES} octets"
+        )));
+    }
+    let text = std::str::from_utf8(&raw).map_err(|_| {
+        CliError::InvalidArgument(String::from(
+            "UNLEASH_C14_RELAY_TOKEN_FILE doit contenir de l'UTF-8 valide",
+        ))
+    })?;
+    let trimmed = text.trim_end_matches(['\r', '\n']);
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_C14_RELAY_TOKEN_BYTES
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(CliError::InvalidArgument(String::from(
+            "UNLEASH_C14_RELAY_TOKEN_FILE est vide ou contient des caractères invalides",
+        )));
+    }
+    Ok(())
 }
 
 fn read_env_trimmed(name: &str) -> Option<String> {
@@ -874,6 +955,10 @@ fn build_confined_daemon_args(
         args.push("--pinned-guard-mtls-dir".into());
         args.push(mtls_dir.as_os_str().to_os_string());
     }
+    if let Some(ref token_file) = cfg.c14_relay_token_file {
+        args.push("--pinned-c14-relay-token-file".into());
+        args.push(token_file.as_os_str().to_os_string());
+    }
     args
 }
 
@@ -963,7 +1048,7 @@ async fn bootstrap_guard_and_c14(
     socket_path: &Path,
     cfg: &PersistentUiRuntimeConfig,
     timeout: Duration,
-) -> Result<(), CliError> {
+) -> Result<bool, CliError> {
     let client_cfg = ClientConfig::new(
         socket_path.to_path_buf(),
         ClientKind::Cli,
@@ -972,8 +1057,7 @@ async fn bootstrap_guard_and_c14(
     .with_timeouts(timeout, timeout);
     let mut client = UnleashClient::connect(client_cfg).await?;
     ensure_guard_required(&mut client, cfg).await?;
-    ensure_c14_relay_profile(&mut client, cfg).await?;
-    Ok(())
+    ensure_c14_relay_profile(&mut client, cfg).await
 }
 
 async fn ensure_guard_required(
@@ -1078,7 +1162,13 @@ fn build_c14_relay_profile_payload(cfg: &PersistentUiRuntimeConfig) -> Map<Strin
     payload.insert("model".into(), json!(cfg.model_profile_id));
     payload.insert("locality".into(), json!("approved_remote"));
     payload.insert("server_management".into(), json!("user_managed"));
-    payload.insert("auth".into(), json!({ "kind": "none" }));
+    payload.insert(
+        "auth".into(),
+        json!({
+            "kind": "pinned_token_file",
+            "header_name": C14_RELAY_TOKEN_HEADER,
+        }),
+    );
     payload.insert(
         "limits".into(),
         json!({
@@ -1114,7 +1204,14 @@ fn build_c14_relay_profile_payload(cfg: &PersistentUiRuntimeConfig) -> Map<Strin
 async fn ensure_c14_relay_profile(
     client: &mut UnleashClient,
     cfg: &PersistentUiRuntimeConfig,
-) -> Result<(), CliError> {
+) -> Result<bool, CliError> {
+    if cfg.c14_relay_token_file.is_none() {
+        tracing::warn!(
+            workspace_id = %cfg.workspace_id,
+            "persistent-ui.c14_relay_unconfigured: aucun jeton relais C14 monté (CLDB-194)"
+        );
+        return Ok(false);
+    }
     let auth_gen = client.hello().authority_generation;
     let list_resp = client
         .query(&QueryEnvelope {
@@ -1138,7 +1235,7 @@ async fn ensure_c14_relay_profile(
         })
     });
     if c14_already_present {
-        return Ok(());
+        return Ok(true);
     }
 
     let payload = build_c14_relay_profile_payload(cfg);
@@ -1165,7 +1262,7 @@ async fn ensure_c14_relay_profile(
             receipt.state
         )));
     }
-    Ok(())
+    Ok(true)
 }
 
 pub(crate) async fn stop_daemon_gracefully(socket_path: &Path, child: &mut Child) {
@@ -1328,6 +1425,7 @@ mod tests {
             allow_public_workspace_read: false,
             proxy_auth_key_file: PathBuf::from("/run/secrets/hmac.key"),
             mtls_dir: None,
+            c14_relay_token_file: None,
         }
     }
 
@@ -1386,6 +1484,10 @@ mod tests {
             (
                 "AIGUARD_PROXY_AUTH_KEY_FILE",
                 "/run/secrets/ui-proxy-hmac.key",
+            ),
+            (
+                "UNLEASH_C14_RELAY_TOKEN_FILE",
+                "/run/secrets/c14-relay.token",
             ),
             ("OPENAI_API_KEY", ""),
         ];
@@ -1485,6 +1587,7 @@ mod tests {
 
         let mut cfg = sample_runtime_cfg(Uuid::from_u128(0x5678), None);
         cfg.mtls_dir = Some(mtls_dir.path().to_path_buf());
+        cfg.c14_relay_token_file = Some(PathBuf::from("/run/secrets/c14-relay.token"));
         let args = build_confined_daemon_args(&cfg, &gvisor_plan, Path::new("/dev/shm/rdv"));
         let joined: Vec<String> = args
             .iter()
@@ -1494,6 +1597,8 @@ mod tests {
         assert!(joined.contains(&String::from("--backups-dir")));
         assert!(joined.contains(&String::from("--pinned-guard-mtls-dir")));
         assert!(joined.contains(&mtls_dir.path().to_string_lossy().into_owned()));
+        assert!(joined.contains(&String::from("--pinned-c14-relay-token-file")));
+        assert!(joined.contains(&String::from("/run/secrets/c14-relay.token")));
 
         gvisor_plan.cleanup_ephemeral();
         assert!(!gvisor_plan.data_root().exists());

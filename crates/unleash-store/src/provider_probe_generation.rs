@@ -283,7 +283,7 @@ fn build_preparation(
             .ok_or_else(|| unavailable("pièce de génération absente"))
     };
     let secret_refs = match profile.auth() {
-        ProviderAuthentication::None => vec![],
+        ProviderAuthentication::None | ProviderAuthentication::PinnedTokenFile { .. } => vec![],
         ProviderAuthentication::SecretRef { secret_ref }
         | ProviderAuthentication::CustomHeader { secret_ref, .. } => vec![secret_ref.clone()],
         _ => return Err(unavailable("authentification du profil non reconnue")),

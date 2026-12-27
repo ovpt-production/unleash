@@ -10,12 +10,52 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
 use unleash_action_broker::{ActionBrokerError, ActionReceipt, BoxFuture, NormalizedResourceRef};
 use unleash_domain::{ActionId, DataLocality, DispatchId, SecretRef, Sha256Digest, TimestampMs};
 use unleash_protocol::{PlacementClass, ProviderTlsConfig, canonical_sha256, canonicalize_to_vec};
+use zeroize::Zeroizing;
 
 /// Exact broker verb for every remote conversational dialect.
 pub const REMOTE_CONVERSATION_VERB: &str = "model.conversation.remote";
+/// Maximum byte length accepted for a startup-pinned authentication token file (`CLDB-194`).
+pub const MAX_PINNED_AUTH_TOKEN_BYTES: usize = 4096;
+/// Exact Chat Completions suffix of the per-workspace AIFM C14 relay route (`CLDB-194`).
+const C14_RELAY_CHAT_SUFFIX: &str = "/c14-relay/chat/completions";
+
+/// Reads and validates a startup-pinned authentication token file freshly for one HTTP request (`CLDB-194`).
+///
+/// Trims trailing `\r`/`\n` and rejects non-regular files, empty values, values exceeding 4096 bytes,
+/// or values containing whitespace/control characters.
+///
+/// # Errors
+/// Returns [`TransportError::InvalidRequest`] if the file cannot be read or contains an invalid token.
+pub fn read_pinned_auth_token_file(path: &Path) -> Result<Zeroizing<String>, TransportError> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).map_err(|_| TransportError::InvalidRequest)?;
+    let meta = file
+        .metadata()
+        .map_err(|_| TransportError::InvalidRequest)?;
+    if !meta.is_file() {
+        return Err(TransportError::InvalidRequest);
+    }
+    let mut raw = Zeroizing::new(Vec::new());
+    file.take((MAX_PINNED_AUTH_TOKEN_BYTES as u64) + 1)
+        .read_to_end(&mut raw)
+        .map_err(|_| TransportError::InvalidRequest)?;
+    if raw.len() > MAX_PINNED_AUTH_TOKEN_BYTES {
+        return Err(TransportError::InvalidRequest);
+    }
+    let text = std::str::from_utf8(&raw).map_err(|_| TransportError::InvalidRequest)?;
+    let trimmed = text.trim_end_matches(['\r', '\n']);
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_PINNED_AUTH_TOKEN_BYTES
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(TransportError::InvalidRequest);
+    }
+    Ok(Zeroizing::new(trimmed.to_owned()))
+}
 /// Aggregate UTF-8 content budget before native JSON encoding.
 pub const MAX_CONVERSATION_BYTES: usize = 65_536;
 /// Per-attempt response body ceiling.
@@ -162,6 +202,7 @@ pub struct FrozenRemoteConversationRequest {
     profile: ProfileRef,
     secret_ref: Option<SecretRef>,
     custom_auth_header: Option<String>,
+    pinned_auth_header_file: Option<(String, PathBuf)>,
     use_bearer_auth: Option<bool>,
     tls: Option<ProviderTlsConfig>,
     extra_headers: BTreeMap<String, String>,
@@ -197,10 +238,13 @@ impl FrozenRemoteConversationRequest {
         limits.validate()?;
         let endpoint = match dialect {
             ConversationDialect::GoogleGeminiNative => parse_https_gemini_route(endpoint, model)?,
-            ConversationDialect::OpenaiResponses
-            | ConversationDialect::AnthropicMessages
-            | ConversationDialect::OpenaiChatCompletions => {
+            ConversationDialect::OpenaiResponses | ConversationDialect::AnthropicMessages => {
                 parse_https_route(endpoint, dialect.path(), model)?
+            }
+            // Route AIFM du relais C14 par atelier (`…/c14-relay/chat/completions`, `CLDB-194`).
+            ConversationDialect::OpenaiChatCompletions => {
+                parse_https_route(endpoint, dialect.path(), model)
+                    .or_else(|_| parse_https_route(endpoint, C14_RELAY_CHAT_SUFFIX, model))?
             }
         };
         let valid_model = match dialect {
@@ -270,6 +314,7 @@ impl FrozenRemoteConversationRequest {
             profile,
             secret_ref,
             custom_auth_header: None,
+            pinned_auth_header_file: None,
             use_bearer_auth: None,
             tls: None,
             extra_headers: BTreeMap::new(),
@@ -296,6 +341,31 @@ impl FrozenRemoteConversationRequest {
             return Err(TransportError::InvalidRequest);
         }
         self.custom_auth_header = Some(trimmed.to_owned());
+        Ok(self)
+    }
+
+    /// Configure a startup-pinned authentication token file read freshly per request into `header_name`
+    /// (`ProviderAuthentication::PinnedTokenFile`, `CLDB-194`). No credential bytes are retained here.
+    ///
+    /// # Errors
+    /// Rejects invalid header names, empty file paths, or requests that already bind a keyring secret.
+    pub fn with_pinned_auth_header_file(
+        mut self,
+        header_name: impl Into<String>,
+        path: impl Into<PathBuf>,
+    ) -> Result<Self, TransportError> {
+        let name = header_name.into();
+        let trimmed = name.trim();
+        let path = path.into();
+        if self.secret_ref.is_some()
+            || trimmed.is_empty()
+            || trimmed.len() > 128
+            || reqwest::header::HeaderName::from_bytes(trimmed.as_bytes()).is_err()
+            || path.as_os_str().is_empty()
+        {
+            return Err(TransportError::InvalidRequest);
+        }
+        self.pinned_auth_header_file = Some((trimmed.to_owned(), path));
         Ok(self)
     }
 
@@ -410,12 +480,18 @@ impl FrozenRemoteConversationRequest {
     }
     /// Manifest binding route, profile, auth mode, limits and complete native payload.
     pub fn action_manifest(&self) -> Value {
-        json!({
+        let mut manifest = json!({
             "schema":"unleash.conversation_transport.v1","endpoint":self.endpoint.as_str(),"provider":self.provider,
             "dialect":self.dialect,"model":self.model,"profile_id":self.profile.id,"profile_version":self.profile.version,"profile_digest":self.profile.digest,
             "locality":"approved_remote","secret_ref_digest":self.secret_ref.as_ref().map(|r|Sha256Digest::from_bytes(r.as_opaque_str().as_bytes())),
             "limits":self.limits,"max_response_bytes":MAX_CONVERSATION_RESPONSE_BYTES,"body":self.body,
-        })
+        });
+        if let Some((ref header, _)) = self.pinned_auth_header_file
+            && let Some(obj) = manifest.as_object_mut()
+        {
+            obj.insert("pinned_auth_header".into(), json!(header));
+        }
+        manifest
     }
     /// Digest for the exact broker intent and decision.
     /// # Errors

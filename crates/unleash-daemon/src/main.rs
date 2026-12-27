@@ -85,6 +85,9 @@ struct Args {
     /// with the workspace's own `workspace-guard.token` and `workspace-guard-hmac.key`.
     #[arg(long)]
     pinned_guard_mtls_dir: Option<PathBuf>,
+    /// Pin read-only C14 relay token file (`0400`) for `ProviderAuthentication::PinnedTokenFile` (`CLDB-194`).
+    #[arg(long)]
+    pinned_c14_relay_token_file: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -305,6 +308,7 @@ async fn main() -> ExitCode {
         attach_if_running: args.attach,
         pinned_guard_endpoint: args.pinned_guard_endpoint,
         pinned_guard_mtls_dir: args.pinned_guard_mtls_dir,
+        pinned_c14_relay_token_file: args.pinned_c14_relay_token_file,
         provider_keyring: unleash_platform::keyring::OsNativeKeyring::detect_default(),
         allow_loopback_http_guard: parse_allow_loopback_http_guard(
             std::env::var_os("UNLEASH_ALLOW_LOOPBACK_HTTP_GUARD").as_deref(),
