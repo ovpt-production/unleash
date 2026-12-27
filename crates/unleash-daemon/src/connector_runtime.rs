@@ -1760,9 +1760,12 @@ fn evaluate_observed_against_account(
     let Ok((_, observed_binding, computed_digest)) = to_store_binding(&obs.binding) else {
         return degraded_unverified_or_mismatch(acc.state, "échec de canonisation d'identité");
     };
-    if observed_binding != acc.principal_binding
-        || computed_digest.as_prefixed_str() != acc.binding_digest
-    {
+    if !observed_binding.matches_stored_binding(
+        acc.provider_kind,
+        &acc.principal_binding,
+        &acc.binding_digest,
+        &computed_digest.as_prefixed_str(),
+    ) {
         return verdict_only(
             ConnectorAccountTestOutcome::IdentityMismatch,
             "identité fournisseur divergente de la liaison enregistrée",

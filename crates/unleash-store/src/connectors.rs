@@ -194,6 +194,40 @@ impl ProviderPrincipalBinding {
         });
         Ok(canonical_sha256(&payload)?)
     }
+
+    /// Vérifie la liaison observée face au compte stocké, avec repli borné pour un compte Notion
+    /// hérité (ancien libellé non-UUID), sous contrôle d'intégrité des empreintes.
+    #[must_use]
+    pub fn matches_stored_binding(
+        &self,
+        provider_kind: ConnectorProviderKind,
+        existing: &Self,
+        existing_digest: &str,
+        observed_digest: &str,
+    ) -> bool {
+        if self == existing && observed_digest == existing_digest {
+            return true;
+        }
+        if provider_kind != ConnectorProviderKind::Notion
+            || self.principal_issuer != existing.principal_issuer
+            || self.principal_subject_type != existing.principal_subject_type
+            || self.principal_subject_id != existing.principal_subject_id
+            || self.tenant_or_workspace_id == existing.tenant_or_workspace_id
+        {
+            return false;
+        }
+        let digests_ok = existing
+            .compute_binding_digest(provider_kind)
+            .is_ok_and(|d| d.as_prefixed_str() == existing_digest)
+            && self
+                .compute_binding_digest(provider_kind)
+                .is_ok_and(|d| d.as_prefixed_str() == observed_digest);
+        let existing_is_uuid = existing
+            .tenant_or_workspace_id
+            .as_deref()
+            .is_some_and(|w| uuid::Uuid::parse_str(w).is_ok());
+        digests_ok && !existing_is_uuid
+    }
 }
 
 /// État durable d'un compte connecteur dans `connector_accounts`.
@@ -3239,8 +3273,12 @@ fn apply_attributed_active_proof_tx(
         });
     }
     let computed_str = computed_digest.as_prefixed_str();
-    if verif.observed_binding != current.principal_binding || computed_str != current.binding_digest
-    {
+    if !verif.observed_binding.matches_stored_binding(
+        current.provider_kind,
+        &current.principal_binding,
+        &current.binding_digest,
+        &computed_str,
+    ) {
         return Err(StoreError::CapabilityDenied {
             reason: ReasonCode::AccountIdentityMismatch,
             message: String::from("identité distante divergente de la liaison enregistrée"),

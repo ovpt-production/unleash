@@ -1197,8 +1197,12 @@ async fn cmd_connect_account_secret_ref(
 
             if let Some(ref existing) = existing_account
                 && (existing.provider_kind != store_provider
-                    || resolved.principal_binding != existing.principal_binding
-                    || resolved.binding_digest != existing.binding_digest)
+                    || !resolved.principal_binding.matches_stored_binding(
+                        existing.provider_kind,
+                        &existing.principal_binding,
+                        &existing.binding_digest,
+                        &resolved.binding_digest,
+                    ))
             {
                 return commit_secret_ref_identity_mismatch_tx(
                     tx,
