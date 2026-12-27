@@ -278,7 +278,12 @@ pub(crate) fn start(
         let observer: Arc<dyn LoopbackPeerObserver> = Arc::new(SystemLoopbackPeerObserver);
         let job =
             run_start_job_with_local_ollama_observer(&state, &command, &caller, activity, observer);
-        let _ = Box::pin(job).await;
+        if let Err(err) = Box::pin(job).await {
+            tracing::warn!(
+                error = ?err,
+                "Échec du job d'exécution de sonde de génération fournisseur"
+            );
+        }
     });
 }
 

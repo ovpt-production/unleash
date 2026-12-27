@@ -39,7 +39,8 @@ use unleash_platform::{KeyringPort, UnavailableOsKeyring};
 use unleash_protocol::provider_probe::{
     ProbeDurationUnit, ProbeNativeDurations, ProbeTerminalKind, ProbeUsage,
     REMOTE_PROBE_OUTCOME_UNKNOWN, REMOTE_PROBE_PERMIT_UNAVAILABLE,
-    REMOTE_PROBE_RATE_LIMITED_UNMAPPED, is_remote_probe_terminal_failure_reason,
+    REMOTE_PROBE_RATE_LIMITED_UNMAPPED, is_ollama_probe_terminal_failure_reason,
+    is_remote_probe_terminal_failure_reason,
 };
 use unleash_protocol::{CommandEnvelope, EventCursor, canonical_sha256};
 use unleash_store::{
@@ -981,7 +982,8 @@ fn project_generation_entry(
             OLLAMA_CHAT_PERMIT_UNAVAILABLE | REMOTE_PROBE_PERMIT_UNAVAILABLE
         )
     ) || (receipt.state == ActionState::ObservedFailure
-        && is_remote_probe_terminal_failure_reason(reason.as_str()));
+        && (is_remote_probe_terminal_failure_reason(reason.as_str())
+            || is_ollama_probe_terminal_failure_reason(reason.as_str())));
     let closed_reason = closed_reason
         && receipt.output_digest.is_none()
         && receipt.remote_audit_ref.is_none()
@@ -1114,7 +1116,9 @@ impl GenerationDispatch {
             reason,
             Some(OLLAMA_CHAT_PERMIT_UNAVAILABLE | REMOTE_PROBE_PERMIT_UNAVAILABLE)
         );
-        let remote_http_refusal = reason.is_some_and(is_remote_probe_terminal_failure_reason);
+        let terminal_failure_reason = reason.is_some_and(|r| {
+            is_remote_probe_terminal_failure_reason(r) || is_ollama_probe_terminal_failure_reason(r)
+        });
         match (self, state) {
             (
                 Self::Claimed {
@@ -1128,7 +1132,9 @@ impl GenerationDispatch {
             (Self::Claimed { permit, .. }, ActionState::OutcomeUnknown) if unknown_reason => {
                 Ok((permit, None))
             }
-            (Self::Claimed { permit, .. }, ActionState::ObservedFailure) if remote_http_refusal => {
+            (Self::Claimed { permit, .. }, ActionState::ObservedFailure)
+                if terminal_failure_reason =>
+            {
                 Ok((permit, None))
             }
             (Self::Committed(permit), ActionState::ObservedFailure) if refused_reason => {

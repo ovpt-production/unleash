@@ -2283,3 +2283,95 @@ fn bug_p1_6_managed_generation_retries_placement_on_change_wakeup() -> TestResul
     assert_eq!(completed.state, ActionState::ObservedSuccess);
     Ok(())
 }
+
+#[test]
+fn cldb_450_local_ollama_http_500_and_400_record_failure_and_release_slot() -> TestResult {
+    let (show_wire, _) = q09_show_and_chat_wires();
+    for (status_line, expected_reason) in [
+        ("500 Internal Server Error", "ollama_http_error_500"),
+        ("400 Bad Request", "ollama_http_error_400"),
+    ] {
+        let body = r#"{"error":"model cannot run"}"#;
+        let chat_wire = format!(
+            "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        let (addr, show_calls, chat_calls, srv) =
+            spawn_q09_http_server(&runtime, show_wire.clone(), chat_wire)?;
+        let directory = tempfile::Builder::new()
+            .prefix("c450")
+            .rand_bytes(3)
+            .tempdir()?;
+        let store = open_q09_attested_store(directory.path())?;
+        let caller = CallerAuthority {
+            actor_id: ActorId::new("user:cldb-450-fixture")?,
+            role: CallerRole::HumanOperator,
+        };
+        let endpoint = format!("http://{addr}/");
+        setup_q09_user_managed_profile(&runtime, &store, &caller, &endpoint)?;
+        let command = generation_command(&store, &caller)?;
+        let accepted = store
+            .commit_provider_generation_preparation(&command, &caller)?
+            .receipt()
+            .clone();
+        let probe = ProviderProbeId::from_uuid(command.aggregate_id);
+        let action = store
+            .inspect_provider_probe(probe)?
+            .ok_or("generation preparation missing")?
+            .context
+            .action_id;
+        let state = build_runtime_state_for_q09(&store, &directory, accepted.event_cursor)?;
+        let observer: Arc<dyn super::LoopbackPeerObserver> = Arc::new(InjectedLoopbackObserver {
+            basename: "ollama".to_owned(),
+            identity: None,
+        });
+        let activity = GenerationActivity {
+            broker_activity: Arc::new(state.broker_activity.admit().ok_or("broker closed")?),
+        };
+        let job_res = runtime.block_on(super::run_start_job_with_local_ollama_observer(
+            &state, &command, &caller, activity, observer,
+        ));
+        srv.abort();
+        assert_eq!(show_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(chat_calls.load(Ordering::SeqCst), 1);
+        let err_dbg = format!("{job_res:?}");
+        assert!(
+            err_dbg.contains("ContractViolation") && err_dbg.contains(expected_reason),
+            "CLDB-450: un échec franc Ollama ({expected_reason}) doit être journalisé en ObservedFailure, obtenu {err_dbg}"
+        );
+        let completed = store
+            .inspect_broker_action(action)?
+            .ok_or("generation action missing")?;
+        assert_eq!(
+            completed.state,
+            ActionState::ObservedFailure,
+            "CLDB-450: l'action Ollama en échec franc doit passer à ObservedFailure"
+        );
+        let pool = store.global_execution_pool_id()?;
+        assert_eq!(
+            store.execution_pool_state(pool)?.current_occupation,
+            0,
+            "CLDB-450: la place du serveur local doit être libérée après {expected_reason}"
+        );
+        assert_probe_reservation_released(&store, probe)?;
+        let view = store
+            .get_provider_profile_snapshot(PROFILE_ID, 1, None)?
+            .value
+            .ok_or("profile snapshot missing")?;
+        let outcome = view
+            .latest_probe_outcome
+            .ok_or("CLDB-450: latest_probe_outcome absent après échec franc Ollama")?;
+        assert_eq!(outcome.probe_id, probe);
+        assert_eq!(outcome.state, "ended");
+        assert_eq!(outcome.outcome, "refused");
+        let events = generation_start_events(&store, accepted.event_cursor)?;
+        let (_, observed) = generation_admission_and_observation(&events, probe, &completed)?;
+        assert_generation_without_output(&store, &completed, observed, expected_reason)?;
+    }
+    Ok(())
+}
