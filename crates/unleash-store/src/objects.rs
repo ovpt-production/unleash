@@ -239,6 +239,20 @@ fn parse_object_state(raw: &str) -> Result<ObjectState, StoreError> {
     }
 }
 
+fn owner_retention_class(k: &str) -> &'static str {
+    match k {
+        "connector_snapshot" => "document_copies",
+        "automation_data_revision" => "automation_data",
+        "conversation_turn" | "provider_probe" | "context_manifest" => "model_payloads",
+        "terminal_renewal_observation" | "terminal_input_observation" => "tool_terminal_logs",
+        "dirty_capture" => "dirty_captures",
+        "browser_artifact" => "browser_artifacts",
+        "export_artifact" | "report_export" => "export_artifacts",
+        "logs_telemetry" => "logs_telemetry",
+        _ => "general",
+    }
+}
+
 /// Prépare atomiquement un enregistrement d'objet et son pin de préparation.
 #[expect(
     clippy::too_many_lines,
@@ -297,7 +311,7 @@ pub(crate) fn tx_prepare_object(
                     "UPDATE object_records
                              SET object_generation = ?1, relative_path = ?2, byte_length = ?3,
                                  media_type = ?4, state = 'prepared', delete_operation_id = NULL,
-                                 created_at_ms = ?5
+                                 created_at_ms = ?5, retention_class = ?7
                              WHERE object_hash = ?6",
                     rusqlite::params![
                         next_gen,
@@ -305,7 +319,8 @@ pub(crate) fn tx_prepare_object(
                         byte_len_i64,
                         req.media_type,
                         now_ms.as_i64(),
-                        hash_str
+                        hash_str,
+                        owner_retention_class(&req.owner_kind)
                     ],
                 )
                 .map_err(StoreError::from_rusqlite)?;
@@ -317,15 +332,16 @@ pub(crate) fn tx_prepare_object(
         let rel_path = object_relative_path(&req.object_hash, first_gen);
         tx.execute(
                 "INSERT INTO object_records
-                 (object_hash, object_generation, relative_path, byte_length, media_type, state, delete_operation_id, created_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'prepared', NULL, ?6)",
+                 (object_hash, object_generation, relative_path, byte_length, media_type, state, delete_operation_id, created_at_ms, retention_class)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'prepared', NULL, ?6, ?7)",
                 rusqlite::params![
                     hash_str,
                     first_gen,
                     rel_path,
                     byte_len_i64,
                     req.media_type,
-                    now_ms.as_i64()
+                    now_ms.as_i64(),
+                    owner_retention_class(&req.owner_kind)
                 ],
             )
             .map_err(StoreError::from_rusqlite)?;

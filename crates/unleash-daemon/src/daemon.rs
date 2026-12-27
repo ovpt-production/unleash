@@ -2203,6 +2203,9 @@ fn spawn_wal_maintenance_scheduler(
                 }
                 Err(_) => return,
             }
+            let s = Arc::clone(&store);
+            let _ =
+                tokio::task::spawn_blocking(move || s.run_due_automatic_retention_sweep()).await;
         }
     })
 }
@@ -2918,3 +2921,6 @@ mod shutdown_ownership_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod cldb_397_tests;
