@@ -8,6 +8,7 @@ import {
   asOptionalRecord,
   decodeRecordList,
   readNumber,
+  readOptionalNumber,
   readString,
 } from "../../spaces/shared";
 import { SmartField } from "../SmartField";
@@ -830,7 +831,7 @@ export function VisualWorkflowEditor({
                   type="number"
                   min={1}
                   integer
-                  value={readNumber(node, "max_iterations", 10)}
+                  value={readOptionalNumber(node, "max_iterations") ?? ""}
                   onChange={(value) => {
                     edit({ max_iterations: Number(value) });
                   }}
@@ -854,7 +855,7 @@ export function VisualWorkflowEditor({
                     type="number"
                     min={1}
                     integer
-                    value={readNumber(node, "max_items", 100)}
+                    value={readOptionalNumber(node, "max_items") ?? ""}
                     onChange={(value) => {
                       edit({ max_items: Number(value) });
                     }}
@@ -864,7 +865,7 @@ export function VisualWorkflowEditor({
                     type="number"
                     min={1}
                     integer
-                    value={readNumber(node, "batch_size", 10)}
+                    value={readOptionalNumber(node, "batch_size") ?? ""}
                     onChange={(value) => {
                       edit({ batch_size: Number(value) });
                     }}
