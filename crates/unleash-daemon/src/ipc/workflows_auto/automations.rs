@@ -22,7 +22,7 @@ use unleash_harness::engine::automation::evaluator::{
 };
 use unleash_harness::engine::automation::replay::{
     BatchSummary, EffectBarrierRegistry, EffectStatus, ReplayActionPort, ReplayExecutionBudget,
-    TargetObservation, execute_mechanical_replay_with_capabilities,
+    ReplayExecutionContext, TargetObservation, execute_mechanical_replay_with_context,
 };
 use unleash_harness::engine::automation::{
     AutomationError, ExecutionMode, ModelDispatchGate, NullModelPort, builtin_replay_capabilities,
@@ -2989,9 +2989,14 @@ fn execute_v1_2_replay_dry_run(
             items
         };
     let caps = builtin_replay_capabilities();
-    let res = execute_mechanical_replay_with_capabilities(
+    let context = ReplayExecutionContext {
+        has_automation_rows: has_explicit_sample,
+        ..Default::default()
+    };
+    let res = execute_mechanical_replay_with_context(
         def,
         effective_items,
+        &context,
         &budget,
         &mut port,
         &mut gate,
@@ -4540,6 +4545,50 @@ fn t_f019_m16_empty_sample_is_not_a_synthetic_row() {
         assert!(steps.is_empty());
         assert_eq!(qualified, expected == 0);
     }
+}
+
+// T-F019-005. Une qualification sur CSV seul n'apporte pas de liste de destinations.
+#[test]
+fn t_f019_005_sample_only_populates_rows() -> Result<(), Box<dyn std::error::Error>> {
+    let sample = LoadedEvalDataSample {
+        schema: None,
+        bytes: b"id,status\nA12,CHECK\n".to_vec(),
+        profile: CsvParseProfile::default(),
+    };
+    let (items, valid) = extract_v1_2_sample_items(Some(&sample), &mut vec![]);
+    assert!(valid);
+    for (path, expected) in [("/input/rows", true), ("/input/destinations", false)] {
+        let mut body = super::workflows::m16_batch_body();
+        let Some(slot) = body.pointer_mut("/items/path") else {
+            return Err("chemin de fixture absent".into());
+        };
+        *slot = json!(path);
+        let def = super::workflows::m16_definition(
+            &body,
+            &json!({"op":"eq","path":"/results/rows/outputs/completed_count","value":1}),
+        );
+        let mut steps = Vec::new();
+        let mut checks = vec![];
+        let passed =
+            execute_v1_2_replay_dry_run(&def, &items, true, &mut checks, &mut 0, &mut steps);
+        assert_eq!(
+            passed, expected,
+            "R8/collection {path} {steps:?} {checks:?}"
+        );
+        if expected {
+            assert!(steps.contains(&("row".to_owned(), true)));
+        } else {
+            assert!(
+                steps.is_empty()
+                    && checks
+                        .first()
+                        .and_then(|c| c.get("detail"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| s.contains(path))
+            );
+        }
+    }
+    Ok(())
 }
 
 #[test]

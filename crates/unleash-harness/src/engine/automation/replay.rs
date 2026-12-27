@@ -1234,7 +1234,9 @@ fn resolve_input_collection_for_preflight<'a>(
             None => None,
         };
     }
-    Some(Ok(items))
+    // Les données CSV décrivent rows uniquement. Les autres listes restent facultatives
+    // tant que leur branche n'a pas été choisie.
+    (!has_automation_rows).then_some(Ok(items))
 }
 
 fn estimate_for_each_steps(
@@ -2207,7 +2209,7 @@ impl<A: ReplayActionPort> ReplayAstContext<'_, A> {
                 );
                 return Ok((arr, self.item_scopes.is_empty(), rev_ref, digest));
             }
-            if self.pinned_inputs_value.is_some() {
+            if self.pinned_inputs_value.is_some() || self.has_automation_rows {
                 match self.read_projection(path) {
                     ProjectionRead::Present(Value::Array(arr)) => {
                         let cloned = arr.clone();
