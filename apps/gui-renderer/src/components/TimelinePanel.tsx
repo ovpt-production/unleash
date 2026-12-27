@@ -747,7 +747,7 @@ function ConnectedTimelinePanel({
         .toLowerCase()
         .includes(needle);
 
-    // Both reads are newest first. A late reply can already cover the live arrivals.
+    // A late reply can already cover the live arrivals.
     const mergeFirstPage = (
       page: TimelineEventItem[],
     ): { merged: TimelineEventItem[]; liveAdded: number } => {
@@ -807,7 +807,11 @@ function ConnectedTimelinePanel({
 
     const useRecent = activeCursor === null && needle === "";
     if (useRecent && activityRead.state === "ready") {
-      const { merged, liveAdded } = mergeFirstPage(activityRead.data.recentEvents);
+      // Le résumé est parfois chronologique. Comme SearchEvents, inspecter d’abord la dernière séquence.
+      const newest = [...activityRead.data.recentEvents].sort(
+        (a, b) => b.envelope.sequence - a.envelope.sequence,
+      );
+      const { merged, liveAdded } = mergeFirstPage(newest);
       return {
         items: merged,
         nextCursor: null as string | null,
