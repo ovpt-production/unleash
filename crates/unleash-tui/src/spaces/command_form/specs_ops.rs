@@ -1176,6 +1176,17 @@ fn spec_connect_account(
                 false,
                 "Requis si auth_mode=secret_ref",
             ),
+            txt(
+                "requested_scopes",
+                "Scopes OAuth",
+                match provider {
+                    "microsoft_graph" => "Files.Read",
+                    "google_drive" => "drive.readonly",
+                    _ => "",
+                },
+                false,
+                "Scopes séparés par virgules",
+            ),
         ],
     }
 }

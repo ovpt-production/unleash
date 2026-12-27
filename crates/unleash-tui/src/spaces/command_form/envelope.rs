@@ -1713,6 +1713,18 @@ fn payload_connectors(
                     payload.insert(String::from("profile_ref"), Value::String(pref));
                 }
                 payload.insert(String::from("pkce"), Value::Bool(true));
+                let scopes: Vec<Value> = opt_str(map, "requested_scopes")
+                    .map(|raw| {
+                        raw.split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| Value::String(s.to_owned()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !scopes.is_empty() {
+                    payload.insert(String::from("requested_scopes"), Value::Array(scopes));
+                }
             }
         }
         OperationName::CancelAccountConnection => {

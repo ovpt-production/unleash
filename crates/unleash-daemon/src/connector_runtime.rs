@@ -772,11 +772,19 @@ pub(crate) fn resolve_pkce_oauth_setup(
         }
     };
 
-    if requested_scopes.is_empty() || requested_scopes.iter().any(|s| s.trim().is_empty()) {
+    if requested_scopes.iter().any(|s| s.trim().is_empty()) {
         return Err(invalid_rule_err(
-            "ConnectAccount PKCE exige au moins un scope non vide dans requested_scopes",
+            "ConnectAccount PKCE exige des scopes non vides dans requested_scopes",
         ));
     }
+    let effective_scopes: Vec<String> = if requested_scopes.is_empty() {
+        default_minimal_scopes(connectors_provider)
+    } else {
+        requested_scopes
+            .iter()
+            .map(|s| s.trim().to_owned())
+            .collect()
+    };
 
     let (resolved_profile, effective_profile_ref, client_cfg) = resolve_pkce_client_config(
         config,
@@ -788,10 +796,7 @@ pub(crate) fn resolve_pkce_oauth_setup(
 
     validate_oauth_client_endpoints(&client_cfg)?;
 
-    let mut auth_scopes: Vec<String> = requested_scopes
-        .iter()
-        .map(|s| s.trim().to_owned())
-        .collect();
+    let mut auth_scopes: Vec<String> = effective_scopes.clone();
     if !auth_scopes.iter().any(|s| s == "openid") {
         auth_scopes.insert(0, "openid".to_owned());
     }
@@ -807,11 +812,16 @@ pub(crate) fn resolve_pkce_oauth_setup(
         effective_profile_ref,
         client: client_cfg,
         auth_scopes,
-        required_scopes: requested_scopes
-            .iter()
-            .map(|s| s.trim().to_owned())
-            .collect(),
+        required_scopes: effective_scopes,
     })
+}
+
+fn default_minimal_scopes(provider: ConnectorProvider) -> Vec<String> {
+    vec![match provider {
+        ConnectorProvider::GoogleDrive => "drive.readonly".to_owned(),
+        ConnectorProvider::OneDrive => "Files.Read".to_owned(),
+        ConnectorProvider::Notion => "read_content".to_owned(),
+    }]
 }
 
 fn validate_oauth_client_endpoints(client: &ConnectorOAuthClientConfig) -> Result<(), StoreError> {
@@ -1973,11 +1983,7 @@ async fn verify_oauth_provider_account(
     };
 
     let required_scopes: Vec<String> = if acc.consented_scopes.is_empty() {
-        vec![match provider {
-            ConnectorProvider::GoogleDrive => "drive.readonly".to_owned(),
-            ConnectorProvider::OneDrive => "Files.Read".to_owned(),
-            ConnectorProvider::Notion => "read_content".to_owned(),
-        }]
+        default_minimal_scopes(provider)
     } else {
         acc.consented_scopes.clone()
     };

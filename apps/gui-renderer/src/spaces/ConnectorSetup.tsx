@@ -230,7 +230,17 @@ export function ConnectorSetup({
       .map((scope) => scope.trim())
       .filter(Boolean);
     const requestedScopes = [...new Set([...scopes, ...additionalScopes])];
-    const requested = requestedScopes.length > 0 ? { requested_scopes: requestedScopes } : {};
+    const effectiveScopes =
+      requestedScopes.length > 0
+        ? requestedScopes
+        : secretFlow
+          ? []
+          : provider === "google_drive"
+            ? ["drive.readonly"]
+            : provider === "onedrive"
+              ? ["Files.Read"]
+              : [];
+    const requested = effectiveScopes.length > 0 ? { requested_scopes: effectiveScopes } : {};
 
     if (secretFlow && secretRef && target) {
       void command.submit("ConnectAccount", {
