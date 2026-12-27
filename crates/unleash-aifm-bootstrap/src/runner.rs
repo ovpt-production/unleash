@@ -2473,8 +2473,8 @@ where
                     100,
                     None,
                     Some(counters_map(&[
-                        ("steps_completed", 0),
-                        ("steps_total", 1),
+                        ("steps_completed", claim_start.dag_actions_completed),
+                        ("steps_total", claim_start.dag_actions_total),
                         ("llm_calls", 0),
                         ("artifacts_deposited", 0),
                         ("tool_calls", 0),
