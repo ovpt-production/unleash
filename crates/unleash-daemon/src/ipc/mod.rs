@@ -1562,7 +1562,19 @@ async fn handle_query_frame(
                     "ipc.query.completed"
                 );
             }
-            write_json_frame_timeout(stream, &resp, RESPONSE_WRITE_TIMEOUT).await
+            if let Err(err) = write_json_frame_timeout(stream, &resp, RESPONSE_WRITE_TIMEOUT).await
+            {
+                if err.kind() != std::io::ErrorKind::InvalidInput {
+                    return Err(err);
+                }
+                let msg = format!(
+                    "Réponse '{}' trop volumineuse (> 8 MiB) : paginez",
+                    query.query_type
+                );
+                let ipc = IpcError::new(ErrorCode::InvalidArgument, None, msg, RetryClass::Never);
+                return write_json_frame_timeout(stream, &ipc, RESPONSE_WRITE_TIMEOUT).await;
+            }
+            Ok(())
         }
         Err(ipc) => {
             let error_code = ipc_error_code_label(ipc.code);
@@ -1981,6 +1993,23 @@ async fn handle_command_frame(
         state.current_mode(),
         &cmd,
     ) {
+        log_ipc_command_error(&cmd.command_type, actor_type, started, ipc.code);
+        let _ = write_json_frame_timeout(stream, &ipc, RESPONSE_WRITE_TIMEOUT).await;
+        return false;
+    }
+
+    if let Some(r) = cmd
+        .payload
+        .get("reason")
+        .and_then(Value::as_str)
+        .filter(|s| s.len() > 16_384)
+    {
+        let msg = format!(
+            "Champ 'reason' trop volumineux ({} > 16384 octets)",
+            r.len()
+        );
+        let ipc = IpcError::new(ErrorCode::InvalidArgument, None, msg, RetryClass::Never)
+            .with_command_id(cmd.command_id);
         log_ipc_command_error(&cmd.command_type, actor_type, started, ipc.code);
         let _ = write_json_frame_timeout(stream, &ipc, RESPONSE_WRITE_TIMEOUT).await;
         return false;
