@@ -32,6 +32,7 @@ it("agrège les sorties de rejeu de la seule feuille observée et garde le termi
     observation: { workers: 1, actions: 2, instances: 0 },
     technical: { workers: [worker], actions, instances: [] },
   });
+  expect(nodes[0]?.technical, "terminal d'une autre étape").not.toHaveProperty("terminal_observation");
   expect(nodes[1]).toMatchObject({
     state: "blocked",
     technical: { terminal_observation: terminal },
