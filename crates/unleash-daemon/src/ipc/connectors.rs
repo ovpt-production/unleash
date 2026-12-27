@@ -1524,8 +1524,20 @@ async fn cmd_connect_account_pkce(
 
     // 2. Résolution stricte fail-closed du client OAuth (jamais client_id="" ni port 0).
     let registry = runtime_for_state(state);
+    let mut cfg = registry.config.clone();
+    if requested_profile == StoreClientProfile::BringYourOwn {
+        let st = Arc::clone(&state.store);
+        if let Ok(Ok(s)) = tokio::task::spawn_blocking(move || {
+            st.read_settings(unleash_store::SettingsScopeKind::User, "default")
+        })
+        .await
+            && let Some(raw) = s.extra_typed.get("connector_oauth_clients")
+        {
+            let _ = crate::connector_runtime::apply_byo_oauth_clients(Some(&mut cfg), raw);
+        }
+    }
     let oauth_setup = resolve_pkce_oauth_setup(
-        &registry.config,
+        &cfg,
         store_provider,
         requested_profile,
         payload.profile_ref.as_deref(),

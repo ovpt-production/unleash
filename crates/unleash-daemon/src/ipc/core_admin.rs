@@ -877,6 +877,7 @@ fn validate_settings_patch_keys(value: &Value) -> Option<()> {
             "terminal_runtime",
             "budget_account",
             "chat_default_profile",
+            "connector_oauth_clients",
         ],
     ) {
         return None;
@@ -949,7 +950,16 @@ fn strict_settings_patch(
         .map(serde_json::from_value::<unleash_protocol::dto::ChatDefaultProfileChange>)
         .transpose()
         .ok()?;
+    let oauth = value
+        .as_object_mut()?
+        .remove("connector_oauth_clients")
+        .filter(|v| !v.is_null());
     if terminal.is_some() || budget_account.is_some() || chat_default_profile.is_some() {
+        value
+            .as_object_mut()?
+            .entry("confirm_retention_shortening")
+            .or_insert(Value::Bool(false));
+    } else if oauth.is_some() {
         value
             .as_object_mut()?
             .entry("confirm_retention_shortening")
@@ -974,6 +984,11 @@ fn strict_settings_patch(
             "chat_default_profile".into(),
             serde_json::to_value(change).ok()?,
         );
+    }
+    if let Some(raw) = oauth {
+        (scope_kind == unleash_store::SettingsScopeKind::User
+            && crate::connector_runtime::apply_byo_oauth_clients(None, &raw).is_some())
+        .then(|| extra.insert("connector_oauth_clients".into(), raw))?;
     }
     if !extra.is_empty() {
         patch.extra_typed = Some(extra);

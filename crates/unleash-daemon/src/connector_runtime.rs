@@ -297,6 +297,51 @@ fn compile_time_official_microsoft_client() -> Option<ConnectorOAuthClientConfig
     })
 }
 
+pub(crate) fn apply_byo_oauth_clients(
+    mut cfg: Option<&mut ConnectorRuntimeConfig>,
+    raw: &serde_json::Value,
+) -> Option<()> {
+    for it in raw.as_array().filter(|xs| xs.len() <= 32)? {
+        let o = it.as_object().filter(|o| o.len() == 3)?;
+        let p = o.get("provider")?.as_str()?.trim();
+        let pr = o.get("profile_ref")?.as_str()?.trim();
+        let cid = o.get("client_id")?.as_str()?.trim();
+        let g = p == "google_drive";
+        let ok = (g || matches!(p, "onedrive" | "microsoft_graph"))
+            && (1..=128).contains(&pr.len())
+            && (1..=512).contains(&cid.len());
+        ok.then_some(())?;
+        if let Some(target) = cfg.as_deref_mut() {
+            let spec = if g {
+                "https://accounts.google.com/o/oauth2/v2/auth https://oauth2.googleapis.com/token https://www.googleapis.com/oauth2/v3/certs https://openidconnect.googleapis.com/v1/userinfo https://www.googleapis.com/drive/v3"
+            } else {
+                "https://login.microsoftonline.com/common/oauth2/v2.0/authorize https://login.microsoftonline.com/common/oauth2/v2.0/token https://login.microsoftonline.com/common/discovery/v2.0/keys https://graph.microsoft.com/oidc/userinfo https://graph.microsoft.com/v1.0"
+            };
+            let mut u = spec.split(' ');
+            let map = if g {
+                &mut target.byo_google
+            } else {
+                &mut target.byo_microsoft
+            };
+            map.entry(pr.into())
+                .or_insert_with(|| ConnectorOAuthClientConfig {
+                    client_id: cid.into(),
+                    public_client_credential: None,
+                    authorization_endpoint: u.next().unwrap_or_default().into(),
+                    token_endpoint: u.next().unwrap_or_default().into(),
+                    jwks_endpoint: u.next().map(str::to_owned),
+                    static_jwks: None,
+                    userinfo_endpoint: u.next().map(str::to_owned),
+                    api_base_url: u.next().unwrap_or_default().into(),
+                    expected_issuer: None,
+                    security_policy: EndpointSecurityPolicy::StrictHttps,
+                    timeouts: HttpTimeouts::default(),
+                });
+        }
+    }
+    Some(())
+}
+
 type RuntimeKey = (DaemonInstanceId, AuthorityGeneration);
 
 static RUNTIME_REGISTRIES: LazyLock<StdMutex<HashMap<RuntimeKey, Arc<ConnectorRuntimeRegistry>>>> =
