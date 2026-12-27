@@ -309,6 +309,13 @@ pub fn verify_executable_post_swap(
         match child.try_wait() {
             Ok(Some(status)) => {
                 if status.success() {
+                    if installed_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| matches!(n, "unleashd" | "unleashd.exe"))
+                    {
+                        return verify_daemon_ready_probe(installed_path, bounded);
+                    }
                     return Ok(());
                 }
                 return Err(format!(
@@ -337,6 +344,48 @@ pub fn verify_executable_post_swap(
             }
         }
     }
+}
+
+fn verify_daemon_ready_probe(installed_path: &Path, bounded: Duration) -> Result<(), String> {
+    let probe = tempfile::tempdir().map_err(|e| format!("sonde démon : {e}"))?;
+    let mut child = Command::new(installed_path)
+        .args(["--foreground", "--ready-json", "--data-root"])
+        .arg(probe.path())
+        .arg("--rendezvous-dir")
+        .arg(probe.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("démarrage sonde unleashd : {e}"))?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Some(out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            use std::io::BufRead as _;
+            let _ = std::io::BufReader::new(out)
+                .lines()
+                .map_while(Result::ok)
+                .try_for_each(|line| tx.send(line));
+        });
+    }
+    let deadline = Instant::now() + bounded;
+    let outcome = loop {
+        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(line) => {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim())
+                    && let Some(status) = v.get("status").and_then(serde_json::Value::as_str)
+                {
+                    break (status == "ready")
+                        .then_some(())
+                        .ok_or_else(|| format!("démon en état non prêt : {status}"));
+                }
+            }
+            Err(err) => break Err(format!("sonde ready unleashd échouée : {err}")),
+        }
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    outcome
 }
 
 /// Applique un échange atomique de `staged_path` vers `target_path` avec sauvegarde préalable,
