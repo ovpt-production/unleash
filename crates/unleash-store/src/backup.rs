@@ -85,7 +85,7 @@ pub struct BackupObjectEntry {
     pub byte_length: u64,
 }
 
-/// Manifeste durable et signé d'une sauvegarde complète (`<backup_dir>/manifest.json`).
+/// Manifeste durable d'une sauvegarde complète (`<backup_dir>/manifest.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupManifest {
     /// Identifiant du job de sauvegarde.
@@ -116,6 +116,12 @@ pub struct BackupManifest {
     pub retention_tier: BackupRetentionTier,
     /// Horodatage de création.
     pub created_at_ms: TimestampMs,
+    /// Empreinte SHA-256 de `db.sqlite` calculée après fermeture du snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub db_sha256: Option<Sha256Digest>,
+    /// Taille exacte en octets de `db.sqlite` au snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub db_byte_length: Option<u64>,
 }
 
 /// Demande de création d'une sauvegarde complète (`PrepareBackup`).
@@ -1712,6 +1718,8 @@ fn continue_backup_from_barrier(
         let _ = verify_sqlite_integrity_and_fks(&verify_conn)?;
     }
 
+    let db_sha256 = Some(file_digest(&snapshot_db_path)?);
+    let db_byte_length = Some(fs::metadata(&snapshot_db_path)?.len());
     let manifest_path = req.destination_dir.join("manifest.json");
     let mut manifest = BackupManifest {
         backup_id,
@@ -1728,6 +1736,8 @@ fn continue_backup_from_barrier(
         coverage: req.coverage.clone(),
         retention_tier: req.retention_tier,
         created_at_ms,
+        db_sha256,
+        db_byte_length,
     };
 
     let verifying_json = serde_json::to_vec_pretty(&manifest)?;
@@ -1899,6 +1909,28 @@ pub(crate) fn validate_backup_dir(
     }
 
     ensure_standalone_snapshot(backup_dir)?;
+    if manifest.db_sha256.is_some() != manifest.db_byte_length.is_some() {
+        return Err(StoreError::RestoreIncomplete(
+            "manifeste incomplet : db_sha256 et db_byte_length doivent être fournis ensemble"
+                .to_owned(),
+        ));
+    }
+    if let Some(expected_len) = manifest.db_byte_length {
+        let actual_len = fs::metadata(&db_path)?.len();
+        if actual_len != expected_len {
+            return Err(StoreError::StorageCorrupt(format!(
+                "taille de db.sqlite divergente dans la sauvegarde ({actual_len} != {expected_len})"
+            )));
+        }
+    }
+    if let Some(ref expected_hash) = manifest.db_sha256 {
+        let actual_hash = file_digest(&db_path)?;
+        if actual_hash != *expected_hash {
+            return Err(StoreError::StorageCorrupt(format!(
+                "empreinte SHA-256 de db.sqlite corrompue dans la sauvegarde ({actual_hash} != {expected_hash})"
+            )));
+        }
+    }
     let conn = Connection::open_with_flags(
         &db_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -1934,6 +1966,9 @@ pub(crate) fn validate_backup_dir(
         foreign_key_violations,
     })
 }
+
+#[cfg(test)]
+mod cldb_392_tests;
 
 pub(crate) fn hydrate_snapshot_file(
     local: &StoreConfig,
