@@ -2811,6 +2811,74 @@ fn t_f006_008_for_each_projects_closed_counts_before_completion() {
     }
 }
 
+// T-F006-008. Seule la référence du bilan est fournie par la fixture.
+#[test]
+fn t_f006_008_current_batches_keep_only_the_supplied_reference() {
+    for (rows, count, batches) in [
+        (json!([]), 0, 0),
+        (json!([1, 2]), 2, 1),
+        (json!([1, 2, 3]), 3, 2),
+    ] {
+        let guard = json!({"op":"all","terms":[
+            {"op":"eq","path":"/results/rows/outputs/item_count","value":count},
+            {"op":"eq","path":"/results/rows/outputs/completed_count","value":count},
+            {"op":"eq","path":"/results/rows/outputs/batch_count","value":batches},
+            {"op":"eq","path":"/results/rows/outputs/all_items_completed","value":true},
+            {"op":"eq","path":"/results/rows/outputs/item_results_ref","value":"lot-fictif-3"}
+        ]});
+        let def = m16_definition(&m16_batch_body(), &guard);
+        for (reference, expected) in [
+            (Some("lot-fictif-3"), true),
+            (Some("lot-fictif-2"), false),
+            (None, false),
+        ] {
+            let mut fixtures = Map::from_iter([("input".into(), json!({"rows":rows}))]);
+            if let Some(id) = reference {
+                fixtures.insert(
+                    "results".into(),
+                    json!({"rows":{"outputs":{
+                        "item_count":99,"completed_count":98,"batch_count":50,
+                        "all_items_completed":false,"item_results_ref":id
+                    }}}),
+                );
+            }
+            let out = simulate_ast_paths(&def, &fixtures, 0, 8);
+            assert_eq!(out.status, StoreSimStatus::Completed);
+            assert_eq!(
+                out.trace.get("completion_satisfied"),
+                Some(&json!(expected)),
+                "R8/bilan {rows} {reference:?}"
+            );
+            assert_eq!(
+                out.trace
+                    .get("steps")
+                    .and_then(Value::as_array)
+                    .map(Vec::len),
+                Some(count + batches)
+            );
+        }
+    }
+}
+
+#[test]
+fn t_f006_008_missing_items_do_not_close_as_an_empty_list() {
+    let def = m16_definition(
+        &m16_batch_body(),
+        &json!({"op":"eq","path":"/results/rows/outputs/batch_count","value":0}),
+    );
+    for input in [json!({}), json!({"rows":null}), json!({"rows":1})] {
+        let out = simulate_ast_paths(&def, &Map::from_iter([("input".into(), input)]), 0, 8);
+        assert_eq!(
+            out.status,
+            StoreSimStatus::BoundedPartial,
+            "R8/indisponible"
+        );
+        assert_eq!(out.unexplored_branches, ["rows:items_unknown"]);
+        assert_eq!(out.trace.get("steps"), Some(&json!([])));
+        assert_eq!(out.trace.get("completion_satisfied"), Some(&json!(false)));
+    }
+}
+
 #[test]
 fn t_f006_008_inner_counts_expire_between_rows() {
     let action = |id: &str| {
