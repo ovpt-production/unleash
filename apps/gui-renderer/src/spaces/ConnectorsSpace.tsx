@@ -926,19 +926,28 @@ export function ConnectorsSpace({
                   <>
                     {activeAssignments.length > 0 ? (
                       <ul className="catalog-list" aria-label="Affectations actives">
-                        {activeAssignments.map((item) => (
-                          <li key={item.id} className="catalog-row">
-                            <div className="catalog-row-name">
-                              <strong>{item.root}</strong>
-                              <span className="catalog-caption">
-                                {item.targetKind === "resource"
-                                  ? "Ressource individuelle"
-                                  : "Dossier autorisé"}
-                              </span>
-                            </div>
-                            <CatalogStatus label={accessModeLabel(item.mode)} tone="success" />
-                          </li>
-                        ))}
+                        {activeAssignments.map((item) => {
+                          const linkedAccount = item.connectorAccountId
+                            ? allKnownAccounts.find((acc) => acc.id === item.connectorAccountId)
+                            : undefined;
+                          const accountCaption = linkedAccount
+                            ? connectorAccountDisplayName(linkedAccount, allKnownAccounts)
+                            : item.connectorAccountId;
+                          return (
+                            <li key={item.id} className="catalog-row">
+                              <div className="catalog-row-name">
+                                <strong>{item.root}</strong>
+                                <span className="catalog-caption">
+                                  {item.targetKind === "resource"
+                                    ? "Ressource individuelle"
+                                    : "Dossier autorisé"}
+                                  {accountCaption ? ` · ${accountCaption}` : ""}
+                                </span>
+                              </div>
+                              <CatalogStatus label={accessModeLabel(item.mode)} tone="success" />
+                            </li>
+                          );
+                        })}
                       </ul>
                     ) : (
                       <p className="space-empty-note">Aucun dossier actif pour ce projet.</p>
@@ -1051,7 +1060,7 @@ export function ConnectorsSpace({
                     value={allowedRoot}
                     onValueChange={setAllowedRoot}
                     allowCustomValue
-                    disabled={!selectedActiveAccount || busy || commandBlocked}
+                    disabled={busy || commandBlocked}
                   />
                   {!selectedActiveAccount ? (
                     <p

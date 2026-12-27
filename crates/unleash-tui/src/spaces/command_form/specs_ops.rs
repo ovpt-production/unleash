@@ -535,6 +535,18 @@ pub(super) fn spec_knowledge_index_assign(
             requires_confirmation: false,
             fields: vec![
                 txt(
+                    "connector_account_id",
+                    "Compte connecteur",
+                    state
+                        .spaces
+                        .settings
+                        .connectors
+                        .get(state.spaces.settings.selected_connector)
+                        .map_or("acc-default", |c| c.account_id.as_str()),
+                    true,
+                    "Compte source",
+                ),
+                txt(
                     "root",
                     "Racine documentaire",
                     "/Specs",

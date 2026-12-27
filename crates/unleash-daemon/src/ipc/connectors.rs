@@ -4034,24 +4034,28 @@ fn is_repository_owner_visible_to_scope(
 
 fn resolve_single_active_account_conn(conn: &Connection) -> Result<String, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT connector_account_id FROM connector_accounts
-          WHERE state = 'active'
+        "SELECT connector_account_id, state FROM connector_accounts
+          WHERE state != 'disconnected'
           ORDER BY created_at_ms ASC, connector_account_id ASC
           LIMIT 2",
     )?;
-    let ids = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
-    match ids.as_slice() {
+    match rows.as_slice() {
         [] => Err(StoreError::CapabilityDenied {
             reason: ReasonCode::ConnectorAuthRequired,
             message: String::from("aucun compte connecteur actif disponible"),
         }),
-        [only] => Ok(only.clone()),
+        [(only, state)] if state == "active" => Ok(only.clone()),
+        [_] => Err(StoreError::CapabilityDenied {
+            reason: ReasonCode::ConnectorAuthRequired,
+            message: String::from("le compte connecteur sélectionné doit être actif"),
+        }),
         _ => Err(StoreError::InvalidArgument {
             reason: None,
             message: String::from(
-                "plusieurs comptes connecteurs actifs : préciser connector_account_id",
+                "plusieurs comptes connecteurs présents : préciser connector_account_id",
             ),
         }),
     }

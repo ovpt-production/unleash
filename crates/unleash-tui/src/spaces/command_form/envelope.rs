@@ -1379,6 +1379,9 @@ fn payload_knowledge_sources(
             );
         }
         OperationName::AssignDocumentScope => {
+            if let Some(cid) = opt_str(map, "connector_account_id") {
+                payload.insert(String::from("connector_account_id"), Value::String(cid));
+            }
             payload.insert(
                 String::from("root"),
                 Value::String(str_or(map, "root", "/Specs")),
