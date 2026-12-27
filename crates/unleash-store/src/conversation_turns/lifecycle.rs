@@ -64,6 +64,47 @@ pub(crate) fn release_execution(
     Ok(())
 }
 
+fn settle_conversation_budget_tx(
+    tx: &Transaction<'_>,
+    config: &StoreConfig,
+    context: &ConversationTurnContext,
+    observed: Option<&ConversationResponseObservation>,
+    settle: bool,
+) -> Result<(), StoreError> {
+    if !settle {
+        crate::budgets::tx_release_action_budget_if_open(tx, context.action_id)?;
+        return Ok(());
+    }
+    let maximum: Option<i64> = tx.query_row(
+        "SELECT MAX(reserved_micros) FROM budget_reservations WHERE action_id=?1 AND state IN ('held','unknown')",
+        [context.action_id.to_string()],
+        |r| r.get(0),
+    )?;
+    let Some(maximum) = maximum else {
+        return Ok(());
+    };
+    let max_u64 = u64::try_from(maximum).map_err(|_| invalid("negative_budget"))?;
+    let actual = if let Some(obs) = observed
+        && obs.input_tokens.is_some()
+        && obs.output_tokens.is_some()
+        && let Some((entry, _)) =
+            crate::provider_profiles::resolve_effective_price(tx, config, &context.profile)?
+    {
+        let usage = unleash_protocol::provider_probe::ProbeUsage {
+            input: obs.input_tokens,
+            cached_input: Some(0),
+            cache_write: Some(0),
+            output: obs.output_tokens,
+            reasoning: None,
+        };
+        crate::budgets::priced_probe_cost(&usage, &entry)
+            .map_or(max_u64, |c| c.as_u64().min(max_u64))
+    } else {
+        max_u64
+    };
+    crate::budgets::tx_settle_action_budget(tx, context.action_id, MicrosAmount::new(actual))
+}
+
 fn settle_or_release_action_budget_tx(
     tx: &Transaction<'_>,
     action_id: ActionId,
@@ -378,7 +419,8 @@ pub(crate) fn finish_tx(
     } else {
         release_execution(tx, now, &context)?;
         if dispatched {
-            settle_or_release_action_budget_tx(tx, context.action_id, true)?;
+            let billable = action.as_deref() != Some("observed_failure");
+            settle_conversation_budget_tx(tx, config, &context, observed.as_ref(), billable)?;
         } else {
             tx.execute("UPDATE actions SET state='denied',revision=revision+1,updated_at_ms=?2 WHERE action_id=?1 AND state IN ('prepared','authorizing','authorized','approval_required')",params![context.action_id.to_string(),now.as_i64()])?;
             settle_or_release_action_budget_tx(tx, context.action_id, false)?;
@@ -577,3 +619,7 @@ impl UnleashStore {
         result
     }
 }
+
+#[cfg(test)]
+#[path = "cldb_442_tests.rs"]
+mod cldb_442_tests;
