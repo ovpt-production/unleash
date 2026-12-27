@@ -17,7 +17,7 @@ use crate::error::WebError;
 const SEALED_PREFIX: &str = "t1.";
 const HKDF_SALT: &[u8] = b"unleash.web.oidc_tx";
 const HKDF_INFO: &[u8] = b"unleash-oidc-tx-v1";
-const MAX_SEALED_BYTES: usize = 1_024;
+const MAX_SEALED_BYTES: usize = 2_048;
 
 /// Contenu chiffré du cookie de liaison (jamais journalisé).
 #[derive(Serialize, Deserialize)]
@@ -29,6 +29,10 @@ pub(crate) struct SealedOidcTx {
     pub(crate) code_verifier: String,
     pub(crate) redirect_uri: String,
     pub(crate) iat: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) return_to: Option<String>,
+    #[serde(default)]
+    pub(crate) silent: bool,
 }
 
 /// Clé AEAD dérivée et données associées liées à `issuer` + `client_id`.
@@ -127,6 +131,8 @@ mod tests {
             code_verifier: "V".repeat(43),
             redirect_uri: String::from("https://unleash.example.test/api/v1/auth/oidc/callback"),
             iat,
+            return_to: None,
+            silent: false,
         }
     }
 
@@ -230,5 +236,22 @@ mod tests {
         let cookie = pod_a.seal(&tx(NOW)).expect("seal");
         assert!(pod_a.open(&cookie, NOW, 300, 30).is_some());
         assert!(pod_b.open(&cookie, NOW, 300, 30).is_none());
+    }
+
+    #[test]
+    fn ux02_sealed_oidc_tx_roundtrips_return_to_and_silent_encrypted() {
+        let shared = [0x42u8; 32];
+        let (pod_a, pod_b) = (
+            sealer(Some(&shared), "unleash-web"),
+            sealer(Some(&shared), "unleash-web"),
+        );
+        let mut t = tx(NOW);
+        t.return_to = Some(String::from("/settings/models"));
+        t.silent = true;
+        let cookie = pod_a.seal(&t).expect("seal");
+        assert!(!cookie.contains("settings"));
+        let opened = pod_b.open(&cookie, NOW + 2, 300, 30).expect("open");
+        assert_eq!(opened.return_to.as_deref(), Some("/settings/models"));
+        assert!(opened.silent);
     }
 }

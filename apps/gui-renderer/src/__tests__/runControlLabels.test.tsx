@@ -102,6 +102,9 @@ it.each(controls)("utilise « $label » sur l’exécution affichée", async (co
     command.focus();
   });
   await user.keyboard("{Enter}");
+  if (control.operation === "CancelRun") {
+    await user.click(await detail.findByRole("button", { name: "Confirmer l’annulation" }));
+  }
 
   expect(transport.commands(control.operation)).toHaveLength(1);
   expect(transport.commands(control.operation)[0]?.request).toMatchObject({

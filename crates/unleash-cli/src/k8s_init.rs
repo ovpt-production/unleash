@@ -34,6 +34,9 @@ pub enum RuntimeCommand {
     /// Prépare les répertoires locaux/NFS, hydrate `SQLite` en fail-closed, fusionne le bundle CA et
     /// retire tout bit `S_ISGID` (`0700` exact, `BUG-M91-01`).
     InitDirs(RuntimeInitDirsArgs),
+    /// Initialise de façon idempotente le dossier de travail persistant (`WORKSPACE_DIR`),
+    /// l'état (`UNLEASH_STATE_DIR`) et le dossier compétences (`UNLEASH_SKILLS_DIR`) en distroless (`UX-27`).
+    InitWorkspace(RuntimeInitWorkspaceArgs),
     /// Copie des fichiers secrets montés en lecture seule vers un tmpfs privé en mode strict (`0400`).
     StageSecrets(RuntimeStageSecretsArgs),
     /// Amorce de façon idempotente le fournisseur IA local Airgap et les réglages initiaux sur UDS.
@@ -97,6 +100,26 @@ pub struct RuntimeInitDirsArgs {
     /// en retirant tout bit `S_ISGID`, sans toucher `--local-root` ni `--persist-sync-dir` (`RBH-010`).
     #[arg(long = "dir")]
     pub dirs: Vec<String>,
+}
+
+/// Options de `unleash runtime init-workspace` (`UX-27`, distroless sans shell).
+#[derive(Debug, Clone, Args)]
+pub struct RuntimeInitWorkspaceArgs {
+    /// Répertoire de travail persistant (env `WORKSPACE_DIR` / `UNLEASH_WORKSPACE_DIR`, défaut `/workspace/work`).
+    #[arg(long)]
+    pub workspace_dir: Option<PathBuf>,
+
+    /// Répertoire d'état persistant optionnel (env `UNLEASH_STATE_DIR`).
+    #[arg(long)]
+    pub state_dir: Option<PathBuf>,
+
+    /// Répertoire des compétences synchronisées AIFM optionnel (env `UNLEASH_SKILLS_DIR`).
+    #[arg(long)]
+    pub skills_dir: Option<PathBuf>,
+
+    /// Mode octal Unix appliqué aux répertoires (défaut `0750`, jamais accessible world).
+    #[arg(long, default_value = "0750")]
+    pub mode: String,
 }
 
 /// Options de `unleash runtime stage-secrets`.
@@ -299,6 +322,14 @@ pub async fn run_runtime_command(
 ) -> Result<Value, CliError> {
     match action {
         RuntimeCommand::InitDirs(args) => run_init_dirs(args).await,
+        RuntimeCommand::InitWorkspace(args) => {
+            let owned = args.clone();
+            tokio::task::spawn_blocking(move || run_init_workspace(&owned))
+                .await
+                .map_err(|err| {
+                    CliError::InvalidArgument(format!("Join error init-workspace: {err}"))
+                })?
+        }
         RuntimeCommand::StageSecrets(args) => {
             let owned = args.clone();
             tokio::task::spawn_blocking(move || run_stage_secrets(&owned))
@@ -726,6 +757,162 @@ fn run_stage_secrets(args: &RuntimeStageSecretsArgs) -> Result<Value, CliError> 
         "status": "staged",
         "staged_count": pairs.len(),
         "mode": format!("{mode:04o}"),
+    }))
+}
+
+fn parse_workspace_mode(raw: &str) -> Result<u32, CliError> {
+    let trimmed = raw.trim().trim_start_matches("0o").trim_start_matches("0O");
+    let mode = u32::from_str_radix(trimmed, 8).map_err(|_| {
+        CliError::InvalidArgument(format!("mode octal invalide pour --mode : {raw:?}"))
+    })?;
+    if mode > 0o777 || (mode & 0o007) != 0 || (mode & 0o700) != 0o700 {
+        return Err(CliError::InvalidArgument(format!(
+            "mode workspace invalide (attendu 0700..=0770 sans accès world) : {raw:?}"
+        )));
+    }
+    Ok(mode)
+}
+
+fn resolve_env_path(var_name: &str) -> Option<PathBuf> {
+    std::env::var(var_name)
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+fn prepare_workspace_directory(path: &Path, label: &str, mode: u32) -> Result<Value, CliError> {
+    reject_parent_traversal(path, label)?;
+    unleash_platform::assert_not_under_claude(path)?;
+
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(CliError::InvalidArgument(format!(
+            "lien symbolique interdit pour {label} : {}",
+            path.display()
+        )));
+    }
+
+    fs::create_dir_all(path)?;
+
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(CliError::InvalidArgument(format!(
+            "{label} n'est pas un répertoire valide : {}",
+            path.display()
+        )));
+    }
+
+    // Pose les permissions Unix ; tolère proprement EPERM / PermissionDenied sur montages NFS
+    // `mapall` à condition que la lecture et l'écriture effectives réussissent ci-dessous.
+    let chmod_applied = apply_mode_tolerating_nfs_eperm(path, mode)?;
+
+    // Vérification lecture (listing du répertoire).
+    let _ = fs::read_dir(path)?;
+
+    // Sonde d'écriture réelle créée, synchronisée puis immédiatement supprimée.
+    let probe_name = format!(
+        ".unleash-init-probe-{}-{}",
+        std::process::id(),
+        Uuid::new_v4().simple()
+    );
+    let probe_path = path.join(probe_name);
+    let write_res = (|| -> Result<(), std::io::Error> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&probe_path)?;
+        file.write_all(b"ok\n")?;
+        file.sync_all()?;
+        drop(file);
+        fs::remove_file(&probe_path)?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&probe_path);
+        return Err(CliError::Io(std::io::Error::new(
+            err.kind(),
+            format!(
+                "répertoire {label} non accessible en écriture ({}) : {err}",
+                path.display()
+            ),
+        )));
+    }
+
+    Ok(json!({
+        "role": label,
+        "path": path.display().to_string(),
+        "mode_requested": format!("{mode:04o}"),
+        "chmod_applied": chmod_applied,
+        "writable": true,
+    }))
+}
+
+#[cfg(unix)]
+fn apply_mode_tolerating_nfs_eperm(path: &Path, mode: u32) -> Result<bool, CliError> {
+    match fs::set_permissions(path, fs::Permissions::from_mode(mode)) {
+        Ok(()) => Ok(true),
+        Err(err)
+            if err.kind() == std::io::ErrorKind::PermissionDenied
+                || err.raw_os_error() == Some(1) =>
+        {
+            tracing::debug!(
+                path = %path.display(),
+                mode = format!("{mode:04o}"),
+                "chmod ignoré sur montage de type NFS mapall (EPERM) ; vérification sonde d'écriture active"
+            );
+            Ok(false)
+        }
+        Err(err) => Err(CliError::Io(err)),
+    }
+}
+
+#[cfg(not(unix))]
+fn apply_mode_tolerating_nfs_eperm(_path: &Path, _mode: u32) -> Result<bool, CliError> {
+    Ok(true)
+}
+
+fn run_init_workspace(args: &RuntimeInitWorkspaceArgs) -> Result<Value, CliError> {
+    let mode = parse_workspace_mode(&args.mode)?;
+    let workspace_dir = args
+        .workspace_dir
+        .clone()
+        .or_else(|| resolve_env_path("WORKSPACE_DIR"))
+        .or_else(|| resolve_env_path("UNLEASH_WORKSPACE_DIR"))
+        .unwrap_or_else(|| PathBuf::from("/workspace/work"));
+    let state_dir = args
+        .state_dir
+        .clone()
+        .or_else(|| resolve_env_path("UNLEASH_STATE_DIR"));
+    let skills_dir = args
+        .skills_dir
+        .clone()
+        .or_else(|| resolve_env_path("UNLEASH_SKILLS_DIR"));
+
+    let mut prepared = Vec::new();
+    prepared.push(prepare_workspace_directory(
+        &workspace_dir,
+        "workspace_dir",
+        mode,
+    )?);
+    if let Some(ref sd) = state_dir {
+        prepared.push(prepare_workspace_directory(sd, "state_dir", mode)?);
+    }
+    if let Some(ref sk) = skills_dir {
+        prepared.push(prepare_workspace_directory(sk, "skills_dir", mode)?);
+    }
+
+    Ok(json!({
+        "status": "ok",
+        "mode": format!("{mode:04o}"),
+        "workspace_dir": workspace_dir.display().to_string(),
+        "state_dir": state_dir.as_ref().map(|p| p.display().to_string()),
+        "skills_dir": skills_dir.as_ref().map(|p| p.display().to_string()),
+        "directories": prepared,
     }))
 }
 

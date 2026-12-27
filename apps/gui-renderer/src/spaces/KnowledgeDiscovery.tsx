@@ -111,7 +111,7 @@ export function KnowledgeDiscovery({
               onValueChange={(value) => {
                 setCategory(value || "technical_resource");
               }}
-              disabled={busy}
+              disabled={locked}
             />
             <label className="space-field">
               <span>Objectif</span>
@@ -119,13 +119,20 @@ export function KnowledgeDiscovery({
                 className="control-input"
                 placeholder="Ex. trouver un modèle de rapport"
                 value={objective}
-                disabled={busy}
+                disabled={locked}
                 onChange={(event) => {
                   setObjectiveInput(event.currentTarget.value);
                 }}
               />
             </label>
           </div>
+          {readOnlySession || !objective.trim() ? (
+            <p className="space-muted">
+              {readOnlySession
+                ? "La découverte et la création de ressources sont désactivées en session lecture seule."
+                : "Renseignez un objectif pour enregistrer votre demande de découverte."}
+            </p>
+          ) : null}
           <div className="space-actions">
             <Button
               className={intent ? "control-button" : "control-button control-button-primary"}
@@ -180,6 +187,7 @@ export function KnowledgeDiscovery({
                 <input
                   className="control-input"
                   value={justification}
+                  disabled={locked}
                   placeholder="Expliquez pourquoi une nouvelle ressource est nécessaire"
                   onChange={(event) => {
                     setJustification(event.currentTarget.value);
@@ -215,6 +223,17 @@ export function KnowledgeDiscovery({
                   Consigner la création d’une ressource
                 </Button>
               </div>
+              {locked || loadingCatalogRevision || !justification.trim() ? (
+                <p className="space-muted">
+                  {readOnlySession
+                    ? "Consignation désactivée en session lecture seule."
+                    : loadingCatalogRevision
+                      ? "Synchronisation de la révision du catalogue en cours…"
+                      : !justification.trim()
+                        ? "Renseignez un motif de création pour consigner cette décision."
+                        : "Enregistrement en cours…"}
+                </p>
+              ) : null}
             </div>
           ) : null}
         </CatalogDetails>

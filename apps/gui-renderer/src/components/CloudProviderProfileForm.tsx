@@ -2,6 +2,12 @@
 
 import { useId, useRef, useState, type SubmitEvent } from "react";
 import { Button } from "react-aria-components";
+import { ExternalLink, ShieldCheck } from "lucide-react";
+import {
+  isEnterprisePolicyLocked,
+  isK8sManagedWorkspace,
+  resolveAiGuardProvidersUrl,
+} from "../ipc/enterpriseCatalog";
 import type { GuiCommandInput, NativeSecretImportState, TransportAdapter } from "../ipc/types";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import { usdToMicros } from "../ipc/usdAmount";
@@ -39,7 +45,7 @@ const PROVIDERS: readonly RemoteProviderPreset[] = [
     defaultPlacement: "external_cloud",
     supportsSelfHosted: false,
     defaultMaxInflight: 4,
-    suggestedModels: ["gpt-6.1-sol", "gpt-6-luna", "gpt-5.4", "gpt-5-mini"],
+    suggestedModels: ["gpt-6.1-sol", "gpt-5.4", "gpt-5-mini"],
   },
   {
     kind: "anthropic",
@@ -149,7 +155,7 @@ const PROVIDERS: readonly RemoteProviderPreset[] = [
     defaultPlacement: "self_hosted_private",
     supportsSelfHosted: true,
     defaultMaxInflight: 4,
-    suggestedModels: ["gemini-2.5-flash", "gpt-6-luna"],
+    suggestedModels: ["gemini-2.5-flash", "qwen3-32b"],
   },
   {
     kind: "openai_compatible",
@@ -179,7 +185,7 @@ const PROVIDERS: readonly RemoteProviderPreset[] = [
     defaultPlacement: "self_hosted_private",
     supportsSelfHosted: true,
     defaultMaxInflight: 2,
-    suggestedModels: ["managed-default"],
+    suggestedModels: ["astra-6.3"],
   },
 ];
 
@@ -247,7 +253,8 @@ function parseExtraHeadersInput(raw: string): { headers: Record<string, string>;
 
 const IMPORT_ERRORS: Record<Exclude<NativeSecretImportState, "completed">, string> = {
   cancelled: "Import de la clé annulé.",
-  no_interactive_channel: "Ouvrez Unleash sur le bureau pour importer la clé API.",
+  no_interactive_channel:
+    "Les clés API cloud ne sont pas saisies dans le navigateur. Utilisez un fournisseur auto-hébergé sans clé ou gérez vos fournisseurs dans AI-Guard.",
   empty_rejected: "La clé saisie est vide.",
   too_long: "La clé saisie dépasse la taille acceptée.",
 };
@@ -286,17 +293,44 @@ export function CloudProviderProfileForm({
   suggestedModels: ReadonlyArray<{ provider: string; model: string }>;
 }) {
   const titleId = useId();
+  const runtime = useRuntimeContext();
+  const enterpriseLocked =
+    isEnterprisePolicyLocked(runtime.remoteSession) ||
+    isK8sManagedWorkspace(runtime.remoteSession) ||
+    runtime.persistentWorkspace !== null ||
+    !runtime.allowLocalApiKeys;
+  const aiGuardProvidersUrl = resolveAiGuardProvidersUrl(runtime.remoteSession);
+  const isRemoteWebSession =
+    runtime.remoteSession?.remote_mode === true || isK8sManagedWorkspace(runtime.remoteSession);
+  const visibleProviders = PROVIDERS.filter((item) => {
+    if (!runtime.hasAifmConfigured && item.kind === "aifm_relay") {
+      return false;
+    }
+    if (runtime.localOnlyEnforced && item.defaultPlacement === "external_cloud") {
+      return false;
+    }
+    return true;
+  });
+  const firstVisibleProvider = visibleProviders[0] ?? INITIAL_PROVIDER;
   const [profileId] = useState(newUuid);
-  const [provider, setProvider] = useState<RemoteProviderPreset>(INITIAL_PROVIDER);
-  const [endpoint, setEndpoint] = useState<string>(INITIAL_PROVIDER.endpoint);
+  const [provider, setProvider] = useState<RemoteProviderPreset>(firstVisibleProvider);
+  const [endpoint, setEndpoint] = useState<string>(firstVisibleProvider.endpoint);
   const [placementClass, setPlacementClass] = useState<RemotePlacement>(
-    INITIAL_PROVIDER.defaultPlacement,
+    firstVisibleProvider.defaultPlacement,
   );
-  const [authMode, setAuthMode] = useState<AuthMode>("secret_ref");
-  const [pricingMode, setPricingMode] = useState<PricingMode>("user_declared");
+  const [authMode, setAuthMode] = useState<AuthMode>(
+    firstVisibleProvider.defaultPlacement === "self_hosted_private" ? "none" : "secret_ref",
+  );
+  const [pricingMode, setPricingMode] = useState<PricingMode>(
+    firstVisibleProvider.defaultPlacement === "self_hosted_private"
+      ? "none_local"
+      : "user_declared",
+  );
   const [maxInflightInput, setMaxInflightInput] = useState<string>(
-    String(INITIAL_PROVIDER.defaultMaxInflight),
+    String(firstVisibleProvider.defaultMaxInflight),
   );
+  const activeProvider =
+    visibleProviders.find((item) => item.kind === provider.kind) ?? firstVisibleProvider;
   const [caCertFile, setCaCertFile] = useState("");
   const [clientCertFile, setClientCertFile] = useState("");
   const [clientKeyFile, setClientKeyFile] = useState("");
@@ -535,8 +569,8 @@ export function CloudProviderProfileForm({
       }
 
       const payload: Record<string, unknown> = {
-        provider_kind: provider.kind,
-        dialect: { kind: provider.dialect, version: 1 },
+        provider_kind: activeProvider.kind,
+        dialect: { kind: activeProvider.dialect, version: 1 },
         endpoint: trimmedEndpoint,
         model: model.trim(),
         locality: "approved_remote",
@@ -564,39 +598,66 @@ export function CloudProviderProfileForm({
     });
   }
 
-  const runtime = useRuntimeContext();
-  const visibleProviders = PROVIDERS.filter((item) => {
-    if (!runtime.hasAifmConfigured && item.kind === "aifm_relay") {
-      return false;
-    }
-    if (runtime.localOnlyEnforced && item.defaultPlacement === "external_cloud") {
-      return false;
-    }
-    return true;
-  });
-
   const isFreeOpenRouterModel = (id: string): boolean => {
     const trimmed = id.trim();
     return trimmed.endsWith(":free") || trimmed.toLowerCase() === "openrouter/free";
   };
   const openrouterFreeEnforced =
-    runtime.openrouterFreeOnly === true && provider.kind === "openrouter";
+    runtime.openrouterFreeOnly === true && activeProvider.kind === "openrouter";
 
   const baseSuggestedModels = openrouterFreeEnforced
-    ? provider.suggestedModels.filter(isFreeOpenRouterModel)
-    : provider.suggestedModels;
+    ? activeProvider.suggestedModels.filter(isFreeOpenRouterModel)
+    : activeProvider.suggestedModels;
   const mergedModelOptions = [
     ...new Set([
       ...baseSuggestedModels,
       ...suggestedModels
         .filter(
           (item) =>
-            item.provider === provider.kind &&
+            item.provider === activeProvider.kind &&
             (!openrouterFreeEnforced || isFreeOpenRouterModel(item.model)),
         )
         .map((item) => item.model),
     ]),
   ].map((name) => ({ value: name, label: name }));
+
+  if (enterpriseLocked) {
+    return (
+      <section
+        className="panel-card space-panel space-stack"
+        aria-labelledby={titleId}
+        data-testid="cloud-provider-enterprise-locked"
+      >
+        <div className="panel-header">
+          <div className="ui-remote-card-head">
+            <ShieldCheck size={18} strokeWidth={1.85} aria-hidden="true" />
+            <h3 id={titleId} className="panel-title">
+              Fournisseurs gouvernés par votre entreprise (AI-Guard)
+            </h3>
+          </div>
+          <span className="badge badge-success">Politique entreprise active</span>
+        </div>
+        <p className="space-subtitle">
+          Les modèles et clés API de votre organisation sont configurés et découverts dynamiquement
+          depuis AI-Guard. Aucune saisie manuelle de clé n’est nécessaire dans Unleash.
+        </p>
+        {aiGuardProvidersUrl ? (
+          <div className="space-actions">
+            <a
+              href={aiGuardProvidersUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="control-button control-button-primary"
+              data-testid="cloud-provider-aiguard-link"
+            >
+              <span>Gérer les fournisseurs dans AI-Guard</span>
+              <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
+            </a>
+          </div>
+        ) : null}
+      </section>
+    );
+  }
 
   const requiresSecret = authMode === "secret_ref" || placementClass === "external_cloud";
   const submitLabel = requiresSecret
@@ -618,7 +679,7 @@ export function CloudProviderProfileForm({
           <select
             className="control-input"
             disabled={capture.current !== "not_started"}
-            value={provider.kind}
+            value={activeProvider.kind}
             onChange={(event) => {
               const next = PROVIDERS.find(({ kind }) => kind === event.currentTarget.value);
               if (next) selectProvider(next);
@@ -653,9 +714,9 @@ export function CloudProviderProfileForm({
           disabled={submission.state !== "editing"}
           onValueChange={setModel}
         />
-        {provider.suggestedModels.length > 0 ? (
+        {baseSuggestedModels.length > 0 ? (
           <div className="provider-model-chips" role="group" aria-label="Modèles suggérés">
-            {provider.suggestedModels.map((suggested) => (
+            {baseSuggestedModels.map((suggested) => (
               <Button
                 key={suggested}
                 className="control-button provider-chip"
@@ -783,45 +844,49 @@ export function CloudProviderProfileForm({
               }}
             />
           </label>
-          <label>
-            Certificat d’autorité privée (PEM)
-            <input
-              className="control-input mono"
-              type="text"
-              autoComplete="off"
-              placeholder="/etc/ssl/certs/internal-ca.pem"
-              value={caCertFile}
-              onChange={(event) => {
-                setCaCertFile(event.currentTarget.value);
-              }}
-            />
-          </label>
-          <label>
-            Certificat client (TLS mutuel)
-            <input
-              className="control-input mono"
-              type="text"
-              autoComplete="off"
-              placeholder="/etc/ssl/certs/client.pem"
-              value={clientCertFile}
-              onChange={(event) => {
-                setClientCertFile(event.currentTarget.value);
-              }}
-            />
-          </label>
-          <label>
-            Clé privée client (TLS mutuel)
-            <input
-              className="control-input mono"
-              type="text"
-              autoComplete="off"
-              placeholder="/etc/ssl/private/client.key"
-              value={clientKeyFile}
-              onChange={(event) => {
-                setClientKeyFile(event.currentTarget.value);
-              }}
-            />
-          </label>
+          {!isRemoteWebSession ? (
+            <>
+              <label>
+                Certificat d’autorité privée (PEM)
+                <input
+                  className="control-input mono"
+                  type="text"
+                  autoComplete="off"
+                  placeholder="/etc/ssl/certs/internal-ca.pem"
+                  value={caCertFile}
+                  onChange={(event) => {
+                    setCaCertFile(event.currentTarget.value);
+                  }}
+                />
+              </label>
+              <label>
+                Certificat client (TLS mutuel)
+                <input
+                  className="control-input mono"
+                  type="text"
+                  autoComplete="off"
+                  placeholder="/etc/ssl/certs/client.pem"
+                  value={clientCertFile}
+                  onChange={(event) => {
+                    setClientCertFile(event.currentTarget.value);
+                  }}
+                />
+              </label>
+              <label>
+                Clé privée client (TLS mutuel)
+                <input
+                  className="control-input mono"
+                  type="text"
+                  autoComplete="off"
+                  placeholder="/etc/ssl/private/client.key"
+                  value={clientKeyFile}
+                  onChange={(event) => {
+                    setClientKeyFile(event.currentTarget.value);
+                  }}
+                />
+              </label>
+            </>
+          ) : null}
           <label>
             En-têtes HTTP personnalisés (non secrets)
             <textarea
@@ -840,8 +905,8 @@ export function CloudProviderProfileForm({
         {requiresSecret
           ? transport.completeNativeSecretImport
             ? "Votre clé API sera demandée dans la fenêtre sécurisée du système (jamais dans l’URL ni dans le navigateur)."
-            : "En mode Web sécurisé, les clés API sont provisionnées côté hôte (jamais saisies dans le navigateur)."
-          : "Profil auto-hébergé privé sans clé API : connexion HTTPS chiffrée obligatoire, certificats vérifiés côté service local."}
+            : "En mode Web sécurisé, les clés API cloud sont gérées côté serveur ou dans AI-Guard (jamais saisies dans le navigateur). Choisissez un fournisseur auto-hébergé sans clé navigateur."
+          : "Profil auto-hébergé privé sans clé API : connexion HTTPS chiffrée obligatoire, certificats vérifiés côté serveur."}
       </p>
       <ProfileCreationFeedback
         creation={creation}

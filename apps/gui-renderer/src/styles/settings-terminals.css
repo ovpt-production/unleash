@@ -58,13 +58,17 @@
   outline-offset: 2px;
 }
 
-.settings-tabs:focus,
+.settings-tabs:focus:not(:focus-visible),
+.settings-tabpanel:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .settings-tabs:focus-visible,
 .settings-tabs[data-focus-visible],
-.settings-tabpanel:focus,
 .settings-tabpanel:focus-visible,
 .settings-tabpanel[data-focus-visible] {
-  outline: none;
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
 }
 
 .settings-tabpanel .space-subnav {
@@ -259,7 +263,15 @@
 }
 
 @media (max-width: 640px) {
+  .settings-tablist {
+    flex-wrap: nowrap;
+    gap: 2px;
+  }
+
   .settings-tab {
-    flex: 1 1 8rem;
+    flex: 0 0 auto;
+    padding: var(--space-2) 6px;
+    font-size: 0.78rem;
+    white-space: nowrap;
   }
 }

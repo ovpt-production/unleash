@@ -2,6 +2,7 @@
 
 import { useId } from "react";
 import { Button } from "react-aria-components";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import {
@@ -10,6 +11,7 @@ import {
   formatEnumLabel,
   readOptionalString,
 } from "../spaces/shared";
+import { TechnicalDetails, type TechnicalDetailEntry } from "./ui/TechnicalDetails";
 
 export type ConnectionNoticeState = "connected" | "daemon non prêt" | "disconnected" | "connecting";
 
@@ -52,7 +54,13 @@ type NoticeProps = {
   onOpenActivity: () => void;
 };
 
-function describeDisconnectHint(reason: string | null | undefined): string {
+function describeDisconnectHint(
+  reason: string | null | undefined,
+  isRemoteOrConfined: boolean,
+): string {
+  if (isRemoteOrConfined) {
+    return "La connexion à votre espace distant Unleash a été interrompue. Les données et actions reprendront dès reconnexion.";
+  }
   if (!reason) {
     return "Impossible de joindre le service local. Vérifiez qu’Unleash est démarré sur votre session.";
   }
@@ -78,6 +86,11 @@ export function HomeConnectionNotice({
   onOpenActivity,
 }: NoticeProps) {
   const headingId = useId();
+  const runtime = useRuntimeContext();
+  const isRemoteOrConfined =
+    runtime.runtimeMode === "web" ||
+    runtime.remoteSession?.remote_mode === true ||
+    runtime.persistentWorkspace !== null;
   const isRecovery = status === "daemon non prêt" && mode === "read_only_recovery";
   const recovery = useIpcRead(
     transport,
@@ -100,6 +113,7 @@ export function HomeConnectionNotice({
       {isRecovery ? (
         <RecoveryNotice
           headingId={headingId}
+          isRemoteOrConfined={isRemoteOrConfined}
           data={recovery.state === "ready" ? recovery.data : (recovery.previousData ?? null)}
           onOpenActivity={onOpenActivity}
           onRefresh={onRefresh}
@@ -110,18 +124,23 @@ export function HomeConnectionNotice({
             <h2 id={headingId} className="mission-title">
               Service Unleash déconnecté
             </h2>
-            <p className="mission-objective">{describeDisconnectHint(disconnectReason)}</p>
+            <p className="mission-objective">
+              {describeDisconnectHint(disconnectReason, isRemoteOrConfined)}
+            </p>
           </div>
           <div className="home-connection-guide">
             <p>
-              Démarrez le service local Unleash sur votre poste puis cliquez sur « Réessayer la
-              connexion ».
+              {isRemoteOrConfined
+                ? runtime.persistentWorkspace
+                  ? "Votre espace confiné AI-Guard est peut-être en veille ou en cours de redémarrage. Cliquez sur « Réessayer la connexion » ou rouvrez-le depuis AI-Guard."
+                  : "Le service distant Unleash est momentanément injoignable. Patientez quelques instants puis cliquez sur « Réessayer la connexion »."
+                : "Démarrez le service local Unleash sur votre poste puis cliquez sur « Réessayer la connexion »."}
             </p>
             {disconnectReason ? (
-              <details className="space-muted">
-                <summary>Cause détaillée</summary>
-                <code className="mono">{disconnectReason}</code>
-              </details>
+              <TechnicalDetails
+                title="Cause détaillée"
+                entries={[{ label: "Détail technique", value: disconnectReason }]}
+              />
             ) : null}
           </div>
           <div className="space-actions">
@@ -141,10 +160,10 @@ export function HomeConnectionNotice({
               : "Les données seront chargées dès que le service sera prêt."}
           </p>
           {status === "daemon non prêt" && mode ? (
-            <details className="space-muted">
-              <summary>Détails techniques</summary>
-              <p>Mode du service · {formatEnumLabel(mode)}</p>
-            </details>
+            <TechnicalDetails
+              title="Détails techniques"
+              entries={[{ label: "Mode du service", value: formatEnumLabel(mode), mono: false }]}
+            />
           ) : null}
         </div>
       )}
@@ -154,15 +173,44 @@ export function HomeConnectionNotice({
 
 function RecoveryNotice({
   headingId,
+  isRemoteOrConfined,
   data,
   onOpenActivity,
   onRefresh,
 }: Pick<NoticeProps, "onOpenActivity" | "onRefresh"> & {
   headingId: string;
+  isRemoteOrConfined: boolean;
   data: ReturnType<typeof decodeRecovery> | null;
 }) {
   const handedOver = data?.state === "handed_over";
   const restorePath = data?.manifestCommandId ? `data/restored/${data.manifestCommandId}/` : null;
+
+  const recoveryEntries: TechnicalDetailEntry[] = data
+    ? [
+        {
+          label: "Mode",
+          value: formatEnumLabel("read_only_recovery"),
+          mono: false,
+        },
+        ...(data.state ? [{ label: "État", value: formatEnumLabel(data.state), mono: false }] : []),
+        ...(data.reason ? [{ label: "Motif", value: data.reason, mono: false }] : []),
+        ...(data.restoreId
+          ? [{ label: "Identifiant de restauration", value: data.restoreId, copyable: true }]
+          : []),
+        ...(data.backupId
+          ? [{ label: "Identifiant de sauvegarde", value: data.backupId, copyable: true }]
+          : []),
+        ...(data.targetAuthorityGeneration
+          ? [
+              {
+                label: "Génération cible",
+                value: data.targetAuthorityGeneration,
+                copyable: true,
+              },
+            ]
+          : []),
+      ]
+    : [];
 
   return (
     <div data-testid="read-only-recovery-card">
@@ -179,7 +227,10 @@ function RecoveryNotice({
                 dans <code>{restorePath}</code>
               </>
             ) : null}
-            . Pour poursuivre, arrêtez ce daemon et redémarrez-le sur la base restaurée.
+            .{" "}
+            {isRemoteOrConfined
+              ? "Pour poursuivre, redémarrez votre espace sur la base restaurée."
+              : "Pour poursuivre, arrêtez ce service et redémarrez-le sur la base restaurée."}
           </p>
         ) : data?.state === "blocked" ? (
           <p className="mission-objective">
@@ -203,46 +254,12 @@ function RecoveryNotice({
           Actualiser l’état
         </Button>
       </div>
-      {data ? (
-        <details className="space-muted space-mt-2">
-          <summary>Détails techniques</summary>
-          <dl className="mono">
-            <div>
-              <dt>mode</dt>
-              <dd>{formatEnumLabel("read_only_recovery")} (mode=read_only_recovery)</dd>
-            </div>
-            {data.state ? (
-              <div>
-                <dt>state</dt>
-                <dd>{data.state}</dd>
-              </div>
-            ) : null}
-            {data.reason ? (
-              <div>
-                <dt>reason</dt>
-                <dd>{`reason=${data.reason}`}</dd>
-              </div>
-            ) : null}
-            {data.restoreId ? (
-              <div>
-                <dt>restore_id</dt>
-                <dd>{data.restoreId}</dd>
-              </div>
-            ) : null}
-            {data.backupId ? (
-              <div>
-                <dt>backup_id</dt>
-                <dd>{data.backupId}</dd>
-              </div>
-            ) : null}
-            {data.targetAuthorityGeneration ? (
-              <div>
-                <dt>target_lineage</dt>
-                <dd>{data.targetAuthorityGeneration}</dd>
-              </div>
-            ) : null}
-          </dl>
-        </details>
+      {recoveryEntries.length > 0 ? (
+        <TechnicalDetails
+          className="space-mt-2"
+          title="Détails techniques"
+          entries={recoveryEntries}
+        />
       ) : null}
     </div>
   );

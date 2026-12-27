@@ -177,6 +177,7 @@ it("T-F014-012 (renderer) — annule un run en pause avec le contrat IPC v2", as
 
   await consultRun(user);
   await user.click(await screen.findByRole("button", { name: "Annuler l’exécution" }));
+  await user.click(await screen.findByRole("button", { name: "Confirmer l’annulation" }));
 
   await waitFor(() => {
     expect(cancel).toHaveBeenCalledTimes(1);
@@ -401,7 +402,7 @@ it("T-F005-008 (renderer) — transmet le prédécesseur et rend le refus explic
   await user.click(screen.getByRole("button", { name: "Préparer le run" }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Le run prédécesseur doit être terminé.",
+    "L’exécution précédente doit être terminée.",
   );
   expect(predecessor).toHaveValue(runId);
   expect(screen.getByRole("button", { name: "Préparer le run" })).toBeEnabled();

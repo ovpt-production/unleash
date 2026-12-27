@@ -102,7 +102,7 @@ describe("FUN-003 — Accueil et Timeline alimentés par le daemon réel (m0Fixt
     expect(await screen.findByText(/Aucun projet ni mission active/i)).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId("connected-home-summary")).toHaveTextContent(
-        /Pool global : 0\/5 \(max 50\)/i,
+        /Capacité globale : 0\/5 \(max 50\)/i,
       );
     });
 
@@ -111,7 +111,7 @@ describe("FUN-003 — Accueil et Timeline alimentés par le daemon réel (m0Fixt
     expect(screen.getByTestId("agents-empty-state")).toHaveTextContent(
       /Aucun agent logique enregistré pour le moment/i,
     );
-    expect(screen.getByText(/Timeline des événements \(0\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Journal d’activité \(0\)/)).toBeInTheDocument();
     expect(screen.getByTestId("timeline-empty")).toHaveTextContent(
       /Aucun événement enregistré pour le moment/i,
     );
@@ -324,7 +324,7 @@ describe("FUN-003 — Accueil et Timeline alimentés par le daemon réel (m0Fixt
     ).toBeInTheDocument();
     expect(within(screen.getByTestId("agent-row-agent-worker")).getByText("N")).toBeInTheDocument();
 
-    expect(await screen.findByText(/Timeline des événements \(3\)/)).toBeInTheDocument();
+    expect(await screen.findByText(/Journal d’activité \(3\)/)).toBeInTheDocument();
     expect(screen.getByTestId("event-row-11")).toHaveTextContent(/Mission Atlas initialisée/);
     expect(screen.getByTestId("event-row-12")).toHaveTextContent(/Agent orchestrateur créé/);
     expect(screen.getByTestId("event-row-13")).toHaveTextContent(/Modifications sur src\/lib\.rs/);
@@ -362,7 +362,7 @@ describe("FUN-003 — Accueil et Timeline alimentés par le daemon réel (m0Fixt
     expect(screen.getByTestId("connected-home-summary")).toBeVisible();
     await openHomeDiagnostics();
     expect(await screen.findByTestId("timeline-disconnected")).toHaveTextContent(
-      /Journal indisponible : service local déconnecté/i,
+      /Journal indisponible : service déconnecté/i,
     );
     expect(screen.queryByText(/Qualification M0/)).not.toBeInTheDocument();
   });
@@ -389,7 +389,7 @@ describe("FUN-003 — Accueil et Timeline alimentés par le daemon réel (m0Fixt
     const entry = await within(journal).findByRole("button", { name: /Exécution préparée/ });
     expect(entry).not.toHaveTextContent("RunCreated");
     await user.click(entry);
-    await user.click(screen.getByText("Inspecter la sélection", { selector: "summary" }));
+    await user.click(screen.getByRole("button", { name: "Inspecter la sélection" }));
     expect(await screen.findByText("Type : Exécution préparée")).toBeVisible();
     expect(screen.getByText("Sensibilité : Projet")).toBeVisible();
     expect(screen.getByText("Séquence : 11")).toBeVisible();

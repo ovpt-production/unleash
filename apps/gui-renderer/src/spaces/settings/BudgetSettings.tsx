@@ -2,10 +2,16 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { Button } from "react-aria-components";
+import { ExternalLink, ShieldCheck } from "lucide-react";
 import { BudgetAllocationChart } from "../../components/charts/BudgetAllocationChart";
 import { CapacityGaugeChart } from "../../components/charts/CapacityGaugeChart";
 import { ModelCostComparisonChart } from "../../components/charts/ModelCostComparisonChart";
 import { TechnicalDetails } from "../../components/ui/TechnicalDetails";
+import {
+  isEnterprisePolicyLocked,
+  isK8sManagedWorkspace,
+  resolveAiGuardConsoleUrl,
+} from "../../ipc/enterpriseCatalog";
 import { profilePage } from "../../ipc/providerProfileViews";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
@@ -31,6 +37,11 @@ export function BudgetSettings({
 }) {
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
+  const isEnterpriseMode =
+    isEnterprisePolicyLocked(runtime.remoteSession) ||
+    isK8sManagedWorkspace(runtime.remoteSession) ||
+    runtime.persistentWorkspace !== null;
+  const aiGuardUrl = resolveAiGuardConsoleUrl(runtime.remoteSession);
   const [attempt, setAttempt] = useState(0);
   const [poolText, setPoolText] = useState<string | null>(null);
   const [budgetText, setBudgetText] = useState("");
@@ -40,23 +51,23 @@ export function BudgetSettings({
   const daemon = useIpcRead(
     transport,
     "GetDaemonStatus",
-    STATUS_REQUEST,
+    isEnterpriseMode ? null : STATUS_REQUEST,
     decodeDaemonMeta,
     attempt,
   );
   const settingsRead = useIpcRead(
     transport,
     "ReadSettings",
-    SETTINGS_REQUEST,
+    isEnterpriseMode ? null : SETTINGS_REQUEST,
     decodeSettings,
     attempt,
   );
   const projectSettingsReq = useMemo<GuiQueryInput | null>(
     () =>
-      projectId && projectId.trim().length > 0
+      !isEnterpriseMode && projectId && projectId.trim().length > 0
         ? { project_id: projectId, payload: { scope_kind: "project", scope_id: projectId } }
         : null,
-    [projectId],
+    [isEnterpriseMode, projectId],
   );
   const projectSettingsRead = useIpcRead(
     transport,
@@ -68,7 +79,7 @@ export function BudgetSettings({
   const profilesRead = useIpcRead(
     transport,
     "ListProviderProfiles",
-    PROFILES_REQUEST,
+    isEnterpriseMode ? null : PROFILES_REQUEST,
     decodeProfiles,
     attempt,
   );
@@ -83,6 +94,41 @@ export function BudgetSettings({
   const canSaveLimit = Number.isInteger(limit) && limit >= 1 && limit <= 50;
   const budgetMicros = usdToMicros(budgetText);
   const command = useSpaceCommand(transport, refresh);
+
+  if (isEnterpriseMode) {
+    return (
+      <section
+        className="panel-card space-panel space-stack"
+        aria-label="Quotas et capacité gouvernés par AI-Guard"
+        data-testid="enterprise-budget-summary"
+      >
+        <div className="panel-header">
+          <div className="ui-remote-card-head">
+            <ShieldCheck size={18} strokeWidth={1.85} aria-hidden="true" />
+            <h3 className="panel-title">Capacité et quotas entreprise</h3>
+          </div>
+          <span className="badge badge-success">Gouverné par AI-Guard</span>
+        </div>
+        <p className="space-subtitle">
+          Les plafonds d’exécution, budgets modèles et quotas de cet espace confiné sont gérés de
+          manière centralisée par votre organisation dans AI-Guard.
+        </p>
+        {aiGuardUrl ? (
+          <div className="space-actions">
+            <a
+              href={`${aiGuardUrl}/usage`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="control-button control-button-primary"
+            >
+              <span>Consulter les quotas dans AI-Guard</span>
+              <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
+            </a>
+          </div>
+        ) : null}
+      </section>
+    );
+  }
 
   return (
     <>
@@ -174,6 +220,19 @@ export function BudgetSettings({
                     Enregistrer la capacité
                   </Button>
                 </div>
+                {limitText.trim() !== "" && !canSaveLimit ? (
+                  <p role="status" className="space-subtitle">
+                    Saisissez un entier compris entre 1 et 50.
+                  </p>
+                ) : readOnlySession ? (
+                  <p className="space-subtitle">
+                    Modification désactivée en session lecture seule.
+                  </p>
+                ) : !authorityReady && daemon.state !== "loading" ? (
+                  <p className="space-subtitle">
+                    Service en cours d’initialisation : enregistrement temporairement indisponible.
+                  </p>
+                ) : null}
                 <TechnicalDetails
                   title="Détails techniques"
                   entries={[

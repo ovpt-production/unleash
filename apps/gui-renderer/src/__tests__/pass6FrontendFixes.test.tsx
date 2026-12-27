@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { TimelinePanel } from "../components/TimelinePanel";
 import { ProviderSetupWizard } from "../components/wizards/ProviderSetupWizard";
@@ -362,6 +362,9 @@ describe("UXP6-02 / UXP6-03 / UXP6-08 / UXP6-15 — Jetons CSS, contraste et cib
 });
 
 describe("UXP6-04 — Synchronisation dynamique de initialSubView dans SettingsSpace", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
   it("met à jour la catégorie et sous-section quand initialSubView ou subViewRequest change après montage", async () => {
     const user = userEvent.setup();
     const transport = new FixtureTransport({
@@ -437,6 +440,7 @@ describe("UXP6-04 — Synchronisation dynamique de initialSubView dans SettingsS
   });
 
   it("navigue vers Sécurité & Garde via la palette de commandes même déjà sur Paramètres > Modèles IA", async () => {
+    window.history.replaceState(null, "", "/");
     const user = userEvent.setup();
     const transport = new FixtureTransport({
       queries: {
@@ -524,27 +528,26 @@ describe("UXP6-05 — Fermeture Escape et clic extérieur du tiroir Inspecter la
     render(<App transport={transport} />);
     await user.click(screen.getByRole("tab", { name: "Activité et terminaux" }));
 
-    const summary = await screen.findByText("Inspecter la sélection", { selector: "summary" });
-    const details = summary.closest("details") as HTMLDetailsElement;
-    expect(details.open).toBe(false);
+    const toggle = await screen.findByRole("button", { name: "Inspecter la sélection" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
 
-    await user.click(summary);
-    expect(details.open).toBe(true);
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
 
     // Clic à l'intérieur : reste ouvert
     fireEvent.pointerDown(screen.getByRole("heading", { name: "Inspecteur de détail" }));
-    expect(details.open).toBe(true);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
 
-    // Touche Escape : ferme et rend le focus au summary
+    // Touche Escape : ferme et rend le focus au bouton déclencheur
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(details.open).toBe(false);
-    expect(summary).toHaveFocus();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveFocus();
 
     // Rouverture puis pointerdown extérieur : ferme
-    await user.click(summary);
-    expect(details.open).toBe(true);
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     fireEvent.pointerDown(document.body);
-    expect(details.open).toBe(false);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 });
 

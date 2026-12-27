@@ -7,6 +7,7 @@ import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { newUuid } from "../ipc/uuid";
 import { extractErrorDetails } from "../spaces/shared";
+import { TechnicalDetails } from "./ui/TechnicalDetails";
 import {
   type Preparation,
   type AutomationRunSource,
@@ -30,10 +31,10 @@ function refusalMessage(error: unknown) {
   const code = "code" in error ? error.code : null;
   const reason = "reason_code" in error ? error.reason_code : null;
   if (code === "ResourceBusy" && reason === "PREDECESSOR_NOT_TERMINAL") {
-    return "Le run prédécesseur doit être terminé.";
+    return "L’exécution précédente doit être terminée.";
   }
   if (code === "InvalidArgument" && reason === "SUCCESSOR_EXISTS") {
-    return "Ce run prédécesseur a déjà un successeur.";
+    return "Cette exécution précédente a déjà une suite.";
   }
   if (
     "retry_class" in error &&
@@ -47,7 +48,7 @@ function refusalMessage(error: unknown) {
   }
   if ("retry_class" in error && error.retry_class === "never") {
     const details = extractErrorDetails(error);
-    return `${details.code ? `[${details.code}] ` : ""}${details.message}`;
+    return details.message;
   }
   return null;
 }
@@ -228,7 +229,7 @@ export function WorkflowRunCreateForm({
 
   return (
     <details
-      className="workflow-run-create"
+      className="ovpt-disclosure workflow-run-create"
       onToggle={(event) => {
         if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
       }}
@@ -261,12 +262,10 @@ export function WorkflowRunCreateForm({
             >
               Relire le run demandé
             </Button>
-            <details>
-              <summary>Référence de l’exécution</summary>
-              <p>
-                Identifiant <code>{target.runId}</code>
-              </p>
-            </details>
+            <TechnicalDetails
+              title="Référence de l’exécution"
+              entries={[{ label: "Identifiant", value: target.runId, copyable: true }]}
+            />
           </div>
         ) : null}
         {target !== null && read.state === "ready" ? (
@@ -295,22 +294,16 @@ export function WorkflowRunCreateForm({
                   recordSubmission(null);
                 }}
               >
-                Préparer un autre run
+                Préparer une autre exécution
               </Button>
             </div>
-            <details>
-              <summary>Informations techniques de la préparation</summary>
-              <dl>
-                <dt>Identifiant</dt>
-                <dd>
-                  <code>{target.runId}</code>
-                </dd>
-                <dt>Version engagée</dt>
-                <dd>
-                  <code>{read.data}</code>
-                </dd>
-              </dl>
-            </details>
+            <TechnicalDetails
+              title="Informations techniques de la préparation"
+              entries={[
+                { label: "Identifiant", value: target.runId, copyable: true },
+                { label: "Version engagée", value: read.data },
+              ]}
+            />
           </section>
         ) : null}
       </div>

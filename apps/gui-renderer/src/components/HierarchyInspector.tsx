@@ -29,11 +29,13 @@ import {
   type HierarchyAgent,
 } from "./hierarchyData";
 import { rolePolicyLabel, useRoleModelPolicy, type RolePolicyReader } from "./useRoleModelPolicy";
+import { TechnicalDetails } from "./ui/TechnicalDetails";
 
 export type HierarchyMission = {
   id: string;
   projectId: string;
   title: string;
+  state?: string;
   revision: number;
   leaderAgentId: string | null;
   ownerAgentId: string | null;
@@ -237,33 +239,23 @@ export function HierarchyInspector({
           {eventText ? <p>{eventText}</p> : null}
           {agent ? <p>Agent lié · {agent.name}</p> : null}
           {eventMission ? <p>Mission liée · {eventMission.title}</p> : null}
-          <details className="space-muted">
-            <summary>Détails techniques de l’événement</summary>
-            <dl className="space-kv-list">
-              <div>
-                <dt>Type</dt>
-                <dd>{event.envelope.event_type}</dd>
-              </div>
-              <div>
-                <dt>Horodatage</dt>
-                <dd>{selectedEventDate?.exact ?? "Non renseigné"}</dd>
-              </div>
-              <div>
-                <dt>Identifiant</dt>
-                <dd className="mono">{event.envelope.event_id}</dd>
-              </div>
-              <div>
-                <dt>Agrégat</dt>
-                <dd className="mono">{event.envelope.aggregate_id}</dd>
-              </div>
-              <div>
-                <dt>Cause</dt>
-                <dd className="mono">
-                  {event.envelope.causation.kind} · {event.envelope.causation.id}
-                </dd>
-              </div>
-            </dl>
-          </details>
+          <TechnicalDetails
+            title="Détails techniques de l’événement"
+            entries={[
+              { label: "Type", value: event.envelope.event_type },
+              {
+                label: "Horodatage",
+                value: selectedEventDate?.exact ?? "Non renseigné",
+                mono: false,
+              },
+              { label: "Identifiant", value: event.envelope.event_id, copyable: true },
+              { label: "Agrégat", value: event.envelope.aggregate_id, copyable: true },
+              {
+                label: "Cause",
+                value: `${event.envelope.causation.kind} · ${event.envelope.causation.id}`,
+              },
+            ]}
+          />
         </>
       ) : parent ? (
         <p>Rattachement organisationnel enregistré</p>
@@ -297,7 +289,7 @@ export function HierarchyInspector({
           </div>
           {linkedMission ? (
             <div>
-              <dt>Mandat</dt>
+              <dt>Mission</dt>
               <dd>{linkedMission.title}</dd>
             </div>
           ) : null}
@@ -436,41 +428,31 @@ export function HierarchyInspector({
       ) : null}
 
       {agent ? (
-        <details className="space-muted">
-          <summary>Détails techniques de l’agent</summary>
-          <dl className="space-kv-list">
-            <div>
-              <dt>Identifiant</dt>
-              <dd className="mono">{agent.node.id}</dd>
-            </div>
-            <div>
-              <dt>Révision</dt>
-              <dd>{revision ?? agent.revision ?? "Non renseignée"}</dd>
-            </div>
-            <div>
-              <dt>Session</dt>
-              <dd className="mono">{sessionId ?? "Non renseignée"}</dd>
-            </div>
-            {roleVersionId ? (
-              <div>
-                <dt>Version du rôle publié</dt>
-                <dd className="mono">{roleVersionId}</dd>
-              </div>
-            ) : null}
-            {agent.node.parentId ? (
-              <div>
-                <dt>Parent</dt>
-                <dd className="mono">{agent.node.parentId}</dd>
-              </div>
-            ) : null}
-          </dl>
-        </details>
+        <TechnicalDetails
+          title="Détails techniques de l’agent"
+          entries={[
+            { label: "Identifiant", value: agent.node.id, copyable: true },
+            {
+              label: "Révision",
+              value: revision ?? agent.revision ?? "Non renseignée",
+              mono: false,
+            },
+            { label: "Session", value: sessionId ?? "Non renseignée" },
+            { label: "Version du rôle publié", value: roleVersionId },
+            { label: "Parent", value: agent.node.parentId },
+          ]}
+        />
       ) : null}
 
       <div className="space-actions">
         {actionMission ? (
           <>
-            {(["PauseMission", "ResumeMission"] as const).map((operation) => (
+            {(actionMission.state === "paused"
+              ? (["ResumeMission"] as const)
+              : actionMission.state && actionMission.state !== "unknown"
+                ? (["PauseMission"] as const)
+                : (["PauseMission", "ResumeMission"] as const)
+            ).map((operation) => (
               <Button
                 className="control-button"
                 key={operation}
@@ -503,6 +485,13 @@ export function HierarchyInspector({
           </>
         ) : null}
       </div>
+      {mutationBlocked || !freshAgents ? (
+        <p className="space-muted">
+          {mutationBlocked
+            ? "Commandes de pilotage temporairement verrouillées (session lecture seule ou action en cours)."
+            : "Actualisation de la hiérarchie en cours avant d’autoriser une commande."}
+        </p>
+      ) : null}
       {agentId && projectId ? (
         <AgentReassignmentForm
           transport={transport}

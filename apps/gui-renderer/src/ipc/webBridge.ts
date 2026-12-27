@@ -35,6 +35,12 @@ export type DataWorkspaceScopeStatus = {
   readonly authorized_workspaces: readonly string[];
 };
 
+export type SkillsSyncStatusSummary = {
+  readonly count: number;
+  readonly synced_at?: string | null;
+  readonly aifm_skills_url?: string | null;
+};
+
 export type PersistentWorkspaceStatus = {
   readonly workspace_id: string;
   readonly tenant_id: string;
@@ -48,6 +54,11 @@ export type PersistentWorkspaceStatus = {
   readonly data_workspace_slug?: string | null;
   readonly data_workspace_label?: string | null;
   readonly allow_public_workspace_read?: boolean;
+  readonly workspace_dir?: string | null;
+  readonly storage_limit_mib?: number | null;
+  readonly storage_used_bytes?: number | null;
+  readonly skills_dir?: string | null;
+  readonly skills_sync_status?: SkillsSyncStatusSummary | null;
 };
 
 export type WebAuthStatus = {
@@ -64,6 +75,14 @@ export type WebAuthStatus = {
   readonly persistent_workspace?: PersistentWorkspaceStatus | null;
   readonly scribe_public_url?: string | null;
   readonly data_workspace_scope?: DataWorkspaceScopeStatus | null;
+  readonly workspace_dir?: string | null;
+  readonly storage_limit_mib?: number | null;
+  readonly storage_used_bytes?: number | null;
+  readonly skills_dir?: string | null;
+  readonly aifm_skills_url?: string | null;
+  readonly ai_guard_providers_url?: string | null;
+  readonly enterprise_policy_locked?: boolean;
+  readonly k8s_managed_workspace?: boolean;
 };
 
 export type WebLogoutRevocationPropagation =
@@ -371,6 +390,42 @@ export function parseWebAuthStatus(value: unknown): WebAuthStatus | null {
         typeof pw.data_workspace_label === "string" && pw.data_workspace_label.trim().length > 0
           ? pw.data_workspace_label.trim()
           : null;
+      const pwWorkspaceDir =
+        typeof pw.workspace_dir === "string" && pw.workspace_dir.trim().length > 0
+          ? pw.workspace_dir.trim()
+          : null;
+      const pwSkillsDir =
+        typeof pw.skills_dir === "string" && pw.skills_dir.trim().length > 0
+          ? pw.skills_dir.trim()
+          : null;
+      const pwStorageLimitMib =
+        typeof pw.storage_limit_mib === "number" &&
+        Number.isFinite(pw.storage_limit_mib) &&
+        pw.storage_limit_mib >= 0
+          ? pw.storage_limit_mib
+          : null;
+      const pwStorageUsedBytes =
+        typeof pw.storage_used_bytes === "number" &&
+        Number.isFinite(pw.storage_used_bytes) &&
+        pw.storage_used_bytes >= 0
+          ? pw.storage_used_bytes
+          : null;
+      const rawSyncStatus = asPlainObject(pw.skills_sync_status);
+      const pwSkillsSyncStatus: SkillsSyncStatusSummary | null =
+        rawSyncStatus && typeof rawSyncStatus.count === "number"
+          ? {
+              count: rawSyncStatus.count,
+              ...(typeof rawSyncStatus.synced_at === "string" &&
+              rawSyncStatus.synced_at.trim().length > 0
+                ? { synced_at: rawSyncStatus.synced_at.trim() }
+                : {}),
+              ...(typeof rawSyncStatus.aifm_skills_url === "string"
+                ? {
+                    aifm_skills_url: sanitizeScribePublicUrl(rawSyncStatus.aifm_skills_url) ?? null,
+                  }
+                : {}),
+            }
+          : null;
       persistentWorkspace = {
         workspace_id: pw.workspace_id.trim(),
         tenant_id: pw.tenant_id.trim(),
@@ -386,6 +441,11 @@ export function parseWebAuthStatus(value: unknown): WebAuthStatus | null {
         ...(typeof pw.allow_public_workspace_read === "boolean"
           ? { allow_public_workspace_read: pw.allow_public_workspace_read }
           : {}),
+        ...(pwWorkspaceDir !== null ? { workspace_dir: pwWorkspaceDir } : {}),
+        ...(pwStorageLimitMib !== null ? { storage_limit_mib: pwStorageLimitMib } : {}),
+        ...(pwStorageUsedBytes !== null ? { storage_used_bytes: pwStorageUsedBytes } : {}),
+        ...(pwSkillsDir !== null ? { skills_dir: pwSkillsDir } : {}),
+        ...(pwSkillsSyncStatus !== null ? { skills_sync_status: pwSkillsSyncStatus } : {}),
       };
     }
   }
@@ -430,6 +490,32 @@ export function parseWebAuthStatus(value: unknown): WebAuthStatus | null {
     typeof rec.scribe_public_url === "string"
       ? sanitizeScribePublicUrl(rec.scribe_public_url)
       : null;
+  const workspaceDir =
+    typeof rec.workspace_dir === "string" && rec.workspace_dir.trim().length > 0
+      ? rec.workspace_dir.trim()
+      : null;
+  const skillsDir =
+    typeof rec.skills_dir === "string" && rec.skills_dir.trim().length > 0
+      ? rec.skills_dir.trim()
+      : null;
+  const storageLimitMib =
+    typeof rec.storage_limit_mib === "number" &&
+    Number.isFinite(rec.storage_limit_mib) &&
+    rec.storage_limit_mib >= 0
+      ? rec.storage_limit_mib
+      : null;
+  const storageUsedBytes =
+    typeof rec.storage_used_bytes === "number" &&
+    Number.isFinite(rec.storage_used_bytes) &&
+    rec.storage_used_bytes >= 0
+      ? rec.storage_used_bytes
+      : null;
+  const aifmSkillsUrl =
+    typeof rec.aifm_skills_url === "string" ? sanitizeScribePublicUrl(rec.aifm_skills_url) : null;
+  const aiGuardProvidersUrl =
+    typeof rec.ai_guard_providers_url === "string"
+      ? sanitizeScribePublicUrl(rec.ai_guard_providers_url)
+      : null;
 
   return {
     auth_mode: authMode as WebAuthMode,
@@ -454,6 +540,18 @@ export function parseWebAuthStatus(value: unknown): WebAuthStatus | null {
     ...(persistentWorkspace !== undefined ? { persistent_workspace: persistentWorkspace } : {}),
     ...(scribePublicUrl !== null ? { scribe_public_url: scribePublicUrl } : {}),
     ...(dataWorkspaceScope !== undefined ? { data_workspace_scope: dataWorkspaceScope } : {}),
+    ...(workspaceDir !== null ? { workspace_dir: workspaceDir } : {}),
+    ...(storageLimitMib !== null ? { storage_limit_mib: storageLimitMib } : {}),
+    ...(storageUsedBytes !== null ? { storage_used_bytes: storageUsedBytes } : {}),
+    ...(skillsDir !== null ? { skills_dir: skillsDir } : {}),
+    ...(aifmSkillsUrl !== null ? { aifm_skills_url: aifmSkillsUrl } : {}),
+    ...(aiGuardProvidersUrl !== null ? { ai_guard_providers_url: aiGuardProvidersUrl } : {}),
+    ...(typeof rec.enterprise_policy_locked === "boolean"
+      ? { enterprise_policy_locked: rec.enterprise_policy_locked }
+      : {}),
+    ...(typeof rec.k8s_managed_workspace === "boolean"
+      ? { k8s_managed_workspace: rec.k8s_managed_workspace }
+      : {}),
   };
 }
 

@@ -7,6 +7,7 @@ import {
   readWorkflowExportRef,
   VERSION_DIGEST,
 } from "../components/workflows/workflowVersionExport";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { CatalogDetails, CatalogMeta } from "./catalogPresentation";
@@ -228,6 +229,7 @@ function RegistryPublishedPreview({
   digest,
   scope,
   registryVersionKey,
+  readOnlySession,
 }: {
   transport: TransportAdapter;
   projectId: string | null;
@@ -236,6 +238,7 @@ function RegistryPublishedPreview({
   digest: string;
   scope: string | null;
   registryVersionKey: string;
+  readOnlySession: boolean;
 }) {
   const command = useSpaceCommand(transport);
   const reference = readWorkflowExportRef(command.state);
@@ -283,13 +286,16 @@ function RegistryPublishedPreview({
   return (
     <div className="exploration-contract">
       <p className="catalog-caption">
-        L’aperçu enregistre un export local de cette version, filtré par le service local.
+        {readOnlySession
+          ? "La génération d’un aperçu par export est désactivée en session lecture seule."
+          : "L’aperçu consulte un export filtré de cette version depuis le service Unleash."}
       </p>
       {!reference ? (
         <Button
           className="control-button"
-          isDisabled={blocked || command.state.kind === "submitting"}
+          isDisabled={readOnlySession || blocked || command.state.kind === "submitting"}
           onPress={() => {
+            if (readOnlySession) return;
             void command.submit("ExportBundle", {
               projectId,
               payload: {
@@ -300,7 +306,7 @@ function RegistryPublishedPreview({
             });
           }}
         >
-          Créer l’aperçu local
+          Charger l’aperçu
         </Button>
       ) : null}
       {reference && !current ? <p role="status">Lecture du document…</p> : null}
@@ -332,6 +338,8 @@ export function RegistryPreview({
   aggregateId: string;
   draft: boolean;
 }) {
+  const runtime = useRuntimeContext();
+  const readOnlySession = runtime.remoteSession?.read_only === true;
   const request = useMemo<GuiQueryInput>(
     () => ({
       project_id: projectId,
@@ -395,6 +403,9 @@ export function RegistryPreview({
           version.entry_kind === kind
             ? `${kind}:${scope}:${owner}:${entryId}@${String(number)}`
             : null;
+        const inlineDocument =
+          asOptionalRecord(version.document) ??
+          (readOptionalString(version, "instructions_markdown") !== null ? version : null);
         return (
           <div className="exploration-contract">
             <CatalogMeta
@@ -403,10 +414,12 @@ export function RegistryPreview({
                 ["Version", typeof version.version === "number" ? version.version : null],
               ]}
             />
-            {version.version_id === aggregateId &&
-            versionKey &&
-            digest &&
-            VERSION_DIGEST.test(digest) ? (
+            {inlineDocument ? (
+              <RegistryDocumentPreview document={inlineDocument} />
+            ) : version.version_id === aggregateId &&
+              versionKey &&
+              digest &&
+              VERSION_DIGEST.test(digest) ? (
               <RegistryPublishedPreview
                 transport={transport}
                 projectId={projectId}
@@ -415,6 +428,7 @@ export function RegistryPreview({
                 digest={digest}
                 scope={scope}
                 registryVersionKey={versionKey}
+                readOnlySession={readOnlySession}
               />
             ) : (
               <p role="alert">La version relue ne correspond pas à la sélection.</p>

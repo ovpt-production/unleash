@@ -146,6 +146,8 @@ pub struct OidcAuthenticatedUser {
     /// Slugs canoniques de workspaces métier résolus depuis `workspace_claim_paths`
     /// (`["groups", "affectation"]` par défaut, `ovpt.workspaces.v1`, Mandat 55).
     pub authorized_workspaces: Vec<String>,
+    /// Chemin relatif validé de redirection post-connexion (`UX-02`, anti Open-Redirect, défaut `"/"`).
+    pub return_to: String,
 }
 
 impl fmt::Debug for OidcAuthenticatedUser {
@@ -156,7 +158,126 @@ impl fmt::Debug for OidcAuthenticatedUser {
             .field("read_only", &self.read_only)
             .field("authorized_workspaces", &self.authorized_workspaces)
             .field("end_session_endpoint", &self.end_session_endpoint)
+            .field("return_to", &self.return_to)
             .finish()
+    }
+}
+
+/// Options extraites de la query string de `GET /api/v1/auth/oidc/login` (`UX-02`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct OidcLoginOptions {
+    /// Chemin relatif SPA validé vers lequel rediriger après callback.
+    pub(crate) return_to: Option<String>,
+    /// `true` pour demander un contrôle SSO silencieux (`prompt=none`).
+    pub(crate) silent: bool,
+}
+
+/// Issue du callback OIDC (`GET /api/v1/auth/oidc/callback`, `UX-02`).
+#[derive(Debug)]
+pub(crate) enum OidcCallbackOutcome {
+    /// Authentification SSO complète réussie.
+    Authenticated(OidcAuthenticatedUser),
+    /// Flux silencieux (`?silent=1` / `prompt=none`) refusé par l'`IdP` faute de session active :
+    /// rediriger proprement vers `<return_to>?sso=required` sans boucle.
+    SilentSsoRequired {
+        /// Destination relative validée incluant `sso=required`.
+        redirect_to: String,
+    },
+}
+
+/// Valide strictement le paramètre `return_to` contre toute attaque Open-Redirect ou injection CRLF (`UX-02`).
+///
+/// Exige un chemin relatif interne commençant par `/` (jamais `//`, `/\`, `\`, `://`, contrôle,
+/// espace, encodage CRLF/backslash ou boucle sur `/api/*`), longueur bornée `<= 256`.
+#[must_use]
+pub fn sanitize_oidc_return_to(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.len() > 256 {
+        return None;
+    }
+    if !raw.starts_with('/') || raw.starts_with("//") || raw.starts_with("/\\") {
+        return None;
+    }
+    if raw.contains('\\')
+        || raw.contains("://")
+        || raw.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return None;
+    }
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("%0d")
+        || lower.contains("%0a")
+        || lower.contains("%00")
+        || lower.contains("%5c")
+        || lower.contains("%2f%2f")
+        || lower.starts_with("/%2f")
+    {
+        return None;
+    }
+    let path_only = raw.split(['?', '#']).next().unwrap_or(raw);
+    if path_only == "/api" || path_only.starts_with("/api/") {
+        return None;
+    }
+    Some(raw.to_owned())
+}
+
+/// Parse et valide les options query (`return_to`, `silent`) de `GET /api/v1/auth/oidc/login` (`UX-02`).
+///
+/// # Errors
+/// Retourne `400 Bad Request` si `return_to` est présent mais viole la politique anti Open-Redirect.
+pub(crate) fn parse_oidc_login_query(
+    query: Option<&str>,
+) -> Result<OidcLoginOptions, HttpApiError> {
+    let mut opts = OidcLoginOptions::default();
+    let Some(q) = query.filter(|s| !s.is_empty()) else {
+        return Ok(opts);
+    };
+    for (k, v) in url::form_urlencoded::parse(q.as_bytes()) {
+        match k.as_ref() {
+            "return_to" => {
+                if v.is_empty() {
+                    continue;
+                }
+                let safe = sanitize_oidc_return_to(v.as_ref()).ok_or_else(|| {
+                    HttpApiError::bad_request(
+                        "Paramètre return_to invalide : seul un chemin relatif interne est autorisé.",
+                    )
+                })?;
+                opts.return_to = Some(safe);
+            }
+            "silent" => {
+                let norm = v.trim().to_ascii_lowercase();
+                opts.silent = matches!(norm.as_str(), "1" | "true" | "yes");
+            }
+            _ => {}
+        }
+    }
+    Ok(opts)
+}
+
+/// Ajoute proprement `sso=required` à un `return_to` validé sans créer de doublon ni de boucle (`UX-02`).
+#[must_use]
+pub fn append_sso_required_query(return_to: &str) -> String {
+    let base = sanitize_oidc_return_to(return_to).unwrap_or_else(|| String::from("/"));
+    let (path_and_query, fragment) = match base.split_once('#') {
+        Some((pq, frag)) => (pq, Some(frag)),
+        None => (base.as_str(), None),
+    };
+    let updated = if let Some((path, existing_q)) = path_and_query.split_once('?') {
+        let already_present = url::form_urlencoded::parse(existing_q.as_bytes())
+            .any(|(k, v)| k == "sso" && v == "required");
+        if already_present {
+            path_and_query.to_owned()
+        } else if existing_q.is_empty() {
+            format!("{path}?sso=required")
+        } else {
+            format!("{path_and_query}&sso=required")
+        }
+    } else {
+        format!("{path_and_query}?sso=required")
+    };
+    match fragment {
+        Some(frag) => format!("{updated}#{frag}"),
+        None => updated,
     }
 }
 
@@ -279,13 +400,16 @@ impl OidcAuthenticator {
 
     /// Amorce le flux OIDC Authorization Code + PKCE S256 (`GET /api/v1/auth/oidc/login`).
     ///
-    /// La transaction est scellée dans le cookie de liaison : aucun état serveur (`OPUS-025`).
+    /// La transaction (`state`, `nonce`, `code_verifier`, `return_to`, `silent`) est scellée
+    /// dans le cookie de liaison : aucun état serveur (`OPUS-025`, `UX-02`).
+    /// N'émet jamais `prompt=login` afin de préserver le SSO transparent sur `ovpt-cloud`.
     ///
     /// # Errors
     /// Retourne [`HttpApiError`] si la découverte OIDC ou le scellement échoue.
     pub(crate) async fn begin_login(
         &self,
         callback_origin: &str,
+        options: OidcLoginOptions,
     ) -> Result<OidcLoginRedirect, HttpApiError> {
         let discovery = self.get_discovery().await?;
 
@@ -301,6 +425,10 @@ impl OidcAuthenticator {
             "{}/api/v1/auth/oidc/callback",
             callback_origin.trim_end_matches('/')
         );
+        let safe_return_to = options
+            .return_to
+            .as_deref()
+            .and_then(sanitize_oidc_return_to);
 
         let mut auth_url = Url::parse(&discovery.authorization_endpoint)
             .map_err(|_| HttpApiError::internal("authorization_endpoint OIDC invalide."))?;
@@ -315,6 +443,9 @@ impl OidcAuthenticator {
             pairs.append_pair("nonce", nonce.as_str());
             pairs.append_pair("code_challenge", &code_challenge);
             pairs.append_pair("code_challenge_method", "S256");
+            if options.silent {
+                pairs.append_pair("prompt", "none");
+            }
         }
 
         let binding_cookie_value = self
@@ -326,6 +457,8 @@ impl OidcAuthenticator {
                 code_verifier: code_verifier.as_str().to_owned(),
                 redirect_uri,
                 iat: current_unix_secs(),
+                return_to: safe_return_to,
+                silent: options.silent,
             })
             .map_err(|_| HttpApiError::internal("Échec du scellement de la transaction OIDC."))?;
 
@@ -339,6 +472,10 @@ impl OidcAuthenticator {
     /// Finalise le callback OIDC (`GET /api/v1/auth/oidc/callback`), vérifie `state` + cookie de
     /// liaison + PKCE + signature JWKS + claims + `allowed_roles` / `allowed_subjects`.
     ///
+    /// En flux silencieux (`?silent=1` / `prompt=none`), si l'`IdP` répond
+    /// `login_required` / `interaction_required` / `consent_required` pour une transaction valide,
+    /// retourne [`OidcCallbackOutcome::SilentSsoRequired`] vers `<return_to>?sso=required`.
+    ///
     /// # Errors
     /// Retourne `401 Unauthorized` sur erreur protocole/signature/claims ou `403 Forbidden` sur
     /// refus `allowed_roles` / `allowed_subjects`.
@@ -346,18 +483,10 @@ impl OidcAuthenticator {
         &self,
         query_str: Option<&str>,
         binding_cookie: Option<&str>,
-    ) -> Result<OidcAuthenticatedUser, HttpApiError> {
+    ) -> Result<OidcCallbackOutcome, HttpApiError> {
         let params = parse_query_params(query_str.unwrap_or(""))?;
         if let Some(idp_err) = params.get("error") {
-            let safe_code: String = idp_err
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-                .take(64)
-                .collect();
-            tracing::warn!(error_code = "OIDC_IDP_ERROR", oidc_error = %safe_code, "Callback OIDC refusé par l'IdP");
-            return Err(HttpApiError::unauthorized(
-                "Authentification SSO refusée par le fournisseur d'identité.",
-            ));
+            return self.handle_callback_idp_error(idp_err, &params, binding_cookie);
         }
 
         let Some(state) = params.get("state").filter(|s| !s.is_empty()) else {
@@ -390,6 +519,11 @@ impl OidcAuthenticator {
                 "Liaison cookie/state OIDC invalide.",
             ));
         }
+        let safe_return_to = tx
+            .return_to
+            .as_deref()
+            .and_then(sanitize_oidc_return_to)
+            .unwrap_or_else(|| String::from("/"));
         let code_verifier = Zeroizing::new(tx.code_verifier);
         let tx_nonce = Zeroizing::new(tx.nonce);
 
@@ -448,13 +582,58 @@ impl OidcAuthenticator {
         self.enforce_allowlists(&sub, email_for_allowlist.as_deref(), &roles)?;
         let read_only = is_oidc_session_read_only(&roles, &self.config);
 
-        Ok(OidcAuthenticatedUser {
+        Ok(OidcCallbackOutcome::Authenticated(OidcAuthenticatedUser {
             actor_label: format!("oidc:{sub}"),
             display_name,
             read_only,
             end_session_endpoint: discovery.end_session_endpoint,
             authorized_workspaces: workspaces,
-        })
+            return_to: safe_return_to,
+        }))
+    }
+
+    fn handle_callback_idp_error(
+        &self,
+        idp_err: &str,
+        params: &HashMap<String, String>,
+        binding_cookie: Option<&str>,
+    ) -> Result<OidcCallbackOutcome, HttpApiError> {
+        let safe_code: String = idp_err
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .take(64)
+            .collect();
+        if matches!(
+            safe_code.as_str(),
+            "login_required" | "interaction_required" | "consent_required"
+        ) && let Some(cookie_val) = binding_cookie.filter(|c| !c.is_empty())
+            && let Some(state) = params.get("state").filter(|s| !s.is_empty())
+            && let Some(tx) = self.tx_sealer.open(
+                cookie_val,
+                current_unix_secs(),
+                OIDC_TX_TTL_SECS,
+                MAX_CLOCK_SKEW_SECS,
+            )
+            && tx.silent
+            && constant_time_eq_str(state, &tx.state)
+        {
+            let target = tx
+                .return_to
+                .as_deref()
+                .and_then(sanitize_oidc_return_to)
+                .unwrap_or_else(|| String::from("/"));
+            tracing::info!(
+                oidc_error = %safe_code,
+                "SSO OIDC silencieux non authentifié : redirection vers la vue avec ?sso=required"
+            );
+            return Ok(OidcCallbackOutcome::SilentSsoRequired {
+                redirect_to: append_sso_required_query(&target),
+            });
+        }
+        tracing::warn!(error_code = "OIDC_IDP_ERROR", oidc_error = %safe_code, "Callback OIDC refusé par l'IdP");
+        Err(HttpApiError::unauthorized(
+            "Authentification SSO refusée par le fournisseur d'identité.",
+        ))
     }
 
     #[expect(
@@ -1595,5 +1774,62 @@ mod tests {
         let ok = parse_query_params("code=abc&state=xyz").expect("unique params");
         assert_eq!(ok.get("code").map(String::as_str), Some("abc"));
         assert_eq!(ok.get("state").map(String::as_str), Some("xyz"));
+    }
+
+    #[test]
+    fn ux02_sanitize_oidc_return_to_blocks_open_redirect_and_crlf() {
+        for good in [
+            "/",
+            "/chat",
+            "/chat/thread-42",
+            "/settings/models",
+            "/skills?filter=compta",
+            "/workspaces",
+        ] {
+            assert_eq!(
+                sanitize_oidc_return_to(good).as_deref(),
+                Some(good),
+                "should accept safe internal path {good}"
+            );
+        }
+
+        for evil in [
+            "",
+            "https://evil.example/phish",
+            "http://evil.example/",
+            "//evil.example/phish",
+            "/\\evil.example",
+            "/chat\\evil",
+            "/chat://evil",
+            "/chat\r\nSet-Cookie: sid=evil",
+            "/chat\nLocation: https://evil.example",
+            "/chat%0d%0aSet-Cookie:x=1",
+            "/chat%5cevil",
+            "/%2f/evil.example",
+            "/api/v1/auth/oidc/login",
+            "/api",
+            "relative/no-leading-slash",
+            "javascript:alert(1)",
+        ] {
+            assert_eq!(
+                sanitize_oidc_return_to(evil),
+                None,
+                "must reject open-redirect / CRLF / loop return_to: {evil:?}"
+            );
+        }
+
+        assert_eq!(append_sso_required_query("/chat"), "/chat?sso=required");
+        assert_eq!(
+            append_sso_required_query("/skills?tab=synced"),
+            "/skills?tab=synced&sso=required"
+        );
+        assert_eq!(
+            append_sso_required_query("/chat?sso=required"),
+            "/chat?sso=required"
+        );
+        assert_eq!(
+            append_sso_required_query("https://evil.example"),
+            "/?sso=required"
+        );
     }
 }

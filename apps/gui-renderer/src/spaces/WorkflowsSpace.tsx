@@ -15,9 +15,28 @@ import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { CommandReceipt, TimelineEventItem, TransportAdapter } from "../ipc/types";
 import { AutomationsSpace } from "./lazySpaces";
 import { WorkflowDraftsSection } from "./WorkflowDraftsSection";
-import { SpaceSubNav, useProjectDirectory } from "./shared";
+import {
+  SpaceSubNav,
+  readUrlSearchParam,
+  useProjectDirectory,
+  useUrlSearchParamSync,
+} from "./shared";
 
 type WorkflowView = "runs" | "drafts" | "automations" | "timeline";
+
+function readInitialWorkflowView(initialView: WorkflowView, initialIntent?: string): WorkflowView {
+  if (initialIntent) return "drafts";
+  const fromUrl = readUrlSearchParam("tab");
+  if (
+    fromUrl === "runs" ||
+    fromUrl === "drafts" ||
+    fromUrl === "automations" ||
+    fromUrl === "timeline"
+  ) {
+    return fromUrl;
+  }
+  return initialView;
+}
 
 export function WorkflowsSpace({
   transport,
@@ -57,8 +76,14 @@ export function WorkflowsSpace({
   const headingId = useId();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
-  const [subView, setSubView] = useState<WorkflowView>(initialIntent ? "drafts" : initialView);
-  const [wizardOpen, setWizardOpen] = useState(false);
+  const [subView, setSubView] = useState<WorkflowView>(() =>
+    readInitialWorkflowView(initialView, initialIntent),
+  );
+  const [wizardOpen, setWizardOpen] = useState(() => readUrlSearchParam("wizard") === "new");
+  useUrlSearchParamSync({
+    tab: subView === "runs" ? null : subView,
+    wizard: wizardOpen ? "new" : null,
+  });
   const [createdDraft, setCreatedDraft] = useState<{
     id: string;
     source: string;
@@ -135,9 +160,15 @@ export function WorkflowsSpace({
         </div>
       ) : (
         <div className="panel-header">
-          <h2 id={headingId} className="sr-only">
-            Workflows et procédures
-          </h2>
+          <div>
+            <h2 id={headingId} className="panel-title">
+              {subView === "drafts"
+                ? "Workflows · Brouillons & Validation"
+                : subView === "automations"
+                  ? "Workflows · Automatisations"
+                  : "Workflows · Journal"}
+            </h2>
+          </div>
           <Button
             className="control-button control-button-primary"
             data-testid="workflow-wizard-open"

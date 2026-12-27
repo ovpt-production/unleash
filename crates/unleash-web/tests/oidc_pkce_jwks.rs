@@ -3844,3 +3844,193 @@ async fn t_m189_oidc_client_secret_file_hot_reload_via_k8s_dotdot_data_and_fail_
 
     server.shutdown().await;
 }
+
+// UX-02 : Préservation `return_to`, garde anti Open-Redirect / CRLF, et SSO silencieux `?silent=1`
+// (`prompt=none`, zéro `prompt=login`, gestion `login_required` sans boucle de redirection).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn t_ux02_oidc_return_to_open_redirect_guard_and_silent_sso() {
+    let daemon = FixtureDaemon::start(StreamId::from_u128(0x2700_0306));
+    let pki = TestPki::generate();
+    let client_id = "unleash-web-ux02";
+    let client_secret = "CANARY_OIDC_UX02_SECRET_9911"; // gitleaks:allow
+
+    let idp = LocalHttpsIdp::start(&pki, client_id, client_secret).await;
+    let secret_dir = local_test_dir("oidc-ux02-secret").expect("secret dir");
+    let secret_path = secret_dir.path().join("client_secret");
+    std::fs::write(&secret_path, format!("{client_secret}\n")).expect("write secret");
+    std::fs::set_permissions(&secret_path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+
+    let cfg = WebConfig {
+        listen_addr: "127.0.0.1:0".parse().expect("addr"),
+        auth_mode: AuthMode::Oidc,
+        tls: Some(WebTlsConfig {
+            cert_file: pki.server_cert_path.clone(),
+            key_file: pki.server_key_path.clone(),
+        }),
+        auth: WebAuthConfig {
+            oidc: Some(OidcAuthConfig {
+                issuer_url: idp.issuer.clone(),
+                client_id: client_id.to_owned(),
+                client_secret_file: Some(secret_path),
+                ca_cert_file: Some(pki.ca_cert_path.clone()),
+                scopes: vec![
+                    String::from("openid"),
+                    String::from("profile"),
+                    String::from("email"),
+                ],
+                allowed_roles: vec![String::from("unleash-operator")],
+                read_only_roles: Vec::new(),
+                allowed_subjects: Vec::new(),
+                ..OidcAuthConfig::default()
+            }),
+            ..WebAuthConfig::default()
+        },
+        ..WebConfig::default()
+    };
+
+    let server =
+        RunningWebServer::start(cfg, daemon.client_config(), WebServerOptions::default()).await;
+    let web_base = format!("https://{}", server.addr);
+    let client = pki.https_client();
+
+    // 1. Open-redirect, CRLF et boucle `/api/` STRICTEMENT rejetés en 400 Bad Request sans cookie.
+    for malicious in [
+        "https://evil.example/steal",
+        "//evil.example/steal",
+        "/chat%0d%0aSet-Cookie:a=b",
+        "/\\evil.example",
+        "/api/v1/auth/oidc/login",
+    ] {
+        let resp = client
+            .get(format!(
+                "{web_base}/api/v1/auth/oidc/login?return_to={malicious}"
+            ))
+            .send()
+            .await
+            .expect("malicious return_to");
+        assert_eq!(
+            resp.status().as_u16(),
+            400,
+            "malicious return_to `{malicious}` MUST be rejected with 400"
+        );
+        assert!(
+            extract_set_cookie_pair(&resp, SECURE_OIDC_TX_COOKIE_NAME).is_none(),
+            "rejected return_to MUST NOT set tx cookie"
+        );
+    }
+
+    // 2. Parcours nominal avec `?return_to=/settings/models` : aucun `prompt=login` émis,
+    //    redirection finale `302` vers `/settings/models` avec cookie de session.
+    let login_resp = client
+        .get(format!(
+            "{web_base}/api/v1/auth/oidc/login?return_to=%2Fsettings%2Fmodels"
+        ))
+        .send()
+        .await
+        .expect("oidc login return_to");
+    assert_eq!(login_resp.status().as_u16(), 302);
+    let auth_loc = login_resp
+        .headers()
+        .get("location")
+        .expect("authorize location")
+        .to_str()
+        .expect("str")
+        .to_owned();
+    let parsed_auth = Url::parse(&auth_loc).expect("parse auth url");
+    let auth_params: HashMap<String, String> = parsed_auth.query_pairs().into_owned().collect();
+    assert_ne!(
+        auth_params.get("prompt").map(String::as_str),
+        Some("login"),
+        "normal login MUST NOT force prompt=login (breaks transparent SSO)"
+    );
+    let (tx_cookie_val, _) =
+        extract_set_cookie_pair(&login_resp, SECURE_OIDC_TX_COOKIE_NAME).expect("tx cookie");
+    let (code, state) = idp.mint_authorization_code(&auth_loc);
+
+    let cb_resp = client
+        .get(format!(
+            "{web_base}/api/v1/auth/oidc/callback?code={code}&state={state}"
+        ))
+        .header(
+            "cookie",
+            format!("{SECURE_OIDC_TX_COOKIE_NAME}={tx_cookie_val}"),
+        )
+        .send()
+        .await
+        .expect("oidc callback return_to");
+    assert_eq!(cb_resp.status().as_u16(), 302);
+    assert_eq!(
+        cb_resp
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok()),
+        Some("/settings/models"),
+        "callback MUST redirect to sealed return_to path"
+    );
+    assert!(
+        extract_set_cookie_pair(&cb_resp, SECURE_SESSION_COOKIE_NAME).is_some(),
+        "callback MUST issue session cookie"
+    );
+
+    // 3. SSO silencieux `?silent=1&return_to=/chat` : émet `prompt=none`, et si l'IdP renvoie
+    //    `error=login_required` avec le `state` valide, redirige proprement vers `/chat?sso=required`
+    //    sans boucle ni cookie de session.
+    let silent_login = client
+        .get(format!(
+            "{web_base}/api/v1/auth/oidc/login?silent=1&return_to=%2Fchat"
+        ))
+        .send()
+        .await
+        .expect("silent login");
+    assert_eq!(silent_login.status().as_u16(), 302);
+    let silent_loc = silent_login
+        .headers()
+        .get("location")
+        .expect("silent location")
+        .to_str()
+        .expect("str")
+        .to_owned();
+    let silent_parsed = Url::parse(&silent_loc).expect("parse silent auth url");
+    let silent_params: HashMap<String, String> = silent_parsed.query_pairs().into_owned().collect();
+    assert_eq!(
+        silent_params.get("prompt").map(String::as_str),
+        Some("none"),
+        "silent=1 MUST emit prompt=none"
+    );
+    let silent_state = silent_params.get("state").expect("silent state").clone();
+    let (silent_tx, _) =
+        extract_set_cookie_pair(&silent_login, SECURE_OIDC_TX_COOKIE_NAME).expect("silent tx");
+
+    let silent_cb = client
+        .get(format!(
+            "{web_base}/api/v1/auth/oidc/callback?error=login_required&state={silent_state}"
+        ))
+        .header(
+            "cookie",
+            format!("{SECURE_OIDC_TX_COOKIE_NAME}={silent_tx}"),
+        )
+        .send()
+        .await
+        .expect("silent callback");
+    assert_eq!(silent_cb.status().as_u16(), 302);
+    assert_eq!(
+        silent_cb
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok()),
+        Some("/chat?sso=required"),
+        "silent login_required MUST redirect to <return_to>?sso=required"
+    );
+    assert!(
+        extract_set_cookie_pair(&silent_cb, SECURE_SESSION_COOKIE_NAME).is_none(),
+        "silent login_required MUST NOT issue session cookie"
+    );
+    let (_, cleared_tx) =
+        extract_set_cookie_pair(&silent_cb, SECURE_OIDC_TX_COOKIE_NAME).expect("clear tx cookie");
+    assert!(
+        cleared_tx.contains("Max-Age=0"),
+        "silent callback MUST clear tx cookie"
+    );
+
+    server.shutdown().await;
+}

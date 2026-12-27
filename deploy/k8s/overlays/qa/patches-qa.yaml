@@ -135,6 +135,7 @@ spec:
       kind: Rule
       middlewares:
         - name: unleash-web-headers
+        - name: unleash-web-redirect-to-aiguard
       services:
         - name: unleash-web
           port: 7432

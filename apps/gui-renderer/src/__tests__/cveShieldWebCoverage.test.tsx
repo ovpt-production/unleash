@@ -392,7 +392,7 @@ describe("CVE-Shield Web coverage — AiLogicAssistModal & Button", () => {
         onConfigureModel={onConfigureModel}
       />,
     );
-    expect(screen.getByText(/La sonde fournisseur a échoué/i)).toBeInTheDocument();
+    expect(screen.getByText(/La vérification du fournisseur a échoué/i)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Configurer un modèle IA/i }));
     expect(onConfigureModel).toHaveBeenCalledTimes(1);
 

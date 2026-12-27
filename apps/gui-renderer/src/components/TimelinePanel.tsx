@@ -22,7 +22,7 @@ import { ScrollText } from "lucide-react";
 import { EmptyState } from "./ui/EmptyState";
 import { StructuredDetailModal } from "./ui/StructuredDetailModal";
 import { eventLabel as sharedEventLabel } from "./hierarchyData";
-import { formatEnumLabel } from "../spaces/shared";
+import { formatEnumLabel, readUrlSearchParam, useUrlSearchParamSync } from "../spaces/shared";
 import "./VirtualRows.css";
 
 type ConnectionStatusLabel = "connected" | "daemon non prêt" | "disconnected" | "connecting";
@@ -124,8 +124,13 @@ function DemoTimelinePanel({
 }) {
   const titleId = useId();
   const [requestedOffset, setPageOffset] = useState(0);
-  const [filterInput, setFilterInput] = useState("");
-  const [committedFilter, setCommittedFilter] = useState("");
+  const [filterInput, setFilterInput] = useState<string>(
+    () => readUrlSearchParam("timelineFilter") ?? "",
+  );
+  const [committedFilter, setCommittedFilter] = useState<string>(
+    () => readUrlSearchParam("timelineFilter") ?? "",
+  );
+  useUrlSearchParamSync({ timelineFilter: committedFilter.trim() || null });
   const [isComposing, setIsComposing] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -190,11 +195,11 @@ function DemoTimelinePanel({
           <h2 id={titleId} className="panel-title">
             {compact
               ? "Journal du projet"
-              : `Timeline des événements (${totalEvents.toLocaleString("fr-FR")} total, page de ${String(page.items.length)})`}
+              : `Journal d’activité (${totalEvents.toLocaleString("fr-FR")} total, page de ${String(page.items.length)})`}
           </h2>
           <div className="header-meta panel-meta-offset">
             {compact ? (
-              <details className="workflow-timeline-details">
+              <details className="ovpt-disclosure workflow-timeline-details">
                 <summary>État du journal</summary>
                 <span className="badge mono">Curseur : seq {page.cursor.sequence}</span>
                 <span className="badge">
@@ -216,37 +221,51 @@ function DemoTimelinePanel({
                 Flux retardé : {laggingCount} en attente
               </span>
             ) : (
-              <span className="badge badge-success">Flux à jour (backpressure 0)</span>
+              <span className="badge badge-success">Flux à jour</span>
             )}
           </div>
         </div>
 
-        <SearchField
-          aria-label="Filtrer les événements de la timeline"
-          value={filterInput}
-          onChange={(nextValue) => {
-            setFilterInput(nextValue);
-            if (!isComposing) {
-              setCommittedFilter(nextValue);
-              setPageOffset(0);
-            }
-          }}
-        >
-          <Label className="filter-label">Filtrer</Label>
-          <Input
-            className="control-input"
-            placeholder="Type, lot, séquence..."
-            data-testid="timeline-filter-input"
-            onCompositionStart={() => {
-              setIsComposing(true);
+        <div className="header-meta">
+          <SearchField
+            aria-label="Filtrer les événements du journal d’activité"
+            value={filterInput}
+            onChange={(nextValue) => {
+              setFilterInput(nextValue);
+              if (!isComposing) {
+                setCommittedFilter(nextValue);
+                setPageOffset(0);
+              }
             }}
-            onCompositionEnd={(event) => {
-              setIsComposing(false);
-              setCommittedFilter(event.currentTarget.value);
-              setPageOffset(0);
-            }}
-          />
-        </SearchField>
+          >
+            <Label className="filter-label">Filtrer</Label>
+            <Input
+              className="control-input"
+              placeholder="Type, lot, séquence..."
+              data-testid="timeline-filter-input"
+              onCompositionStart={() => {
+                setIsComposing(true);
+              }}
+              onCompositionEnd={(event) => {
+                setIsComposing(false);
+                setCommittedFilter(event.currentTarget.value);
+                setPageOffset(0);
+              }}
+            />
+          </SearchField>
+          {filterInput.length > 0 ? (
+            <Button
+              className="control-button"
+              onPress={() => {
+                setFilterInput("");
+                setCommittedFilter("");
+                setPageOffset(0);
+              }}
+            >
+              Effacer
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       <div
@@ -364,8 +383,13 @@ function ConnectedTimelinePanel({
 }) {
   const titleId = useId();
   const [attempt, setAttempt] = useState(0);
-  const [filterInput, setFilterInput] = useState("");
-  const [committedFilter, setCommittedFilter] = useState("");
+  const [filterInput, setFilterInput] = useState<string>(
+    () => readUrlSearchParam("timelineFilter") ?? "",
+  );
+  const [committedFilter, setCommittedFilter] = useState<string>(
+    () => readUrlSearchParam("timelineFilter") ?? "",
+  );
+  useUrlSearchParamSync({ timelineFilter: committedFilter.trim() || null });
   const [isComposing, setIsComposing] = useState(false);
   const [activeCursor, setActiveCursor] = useState<TimelinePage | null>(null);
   const [cursorHistory, setCursorHistory] = useState<Array<TimelinePage | null>>([]);
@@ -686,11 +710,11 @@ function ConnectedTimelinePanel({
       <div className="panel-header">
         <div>
           <h2 id={titleId} className="panel-title">
-            {compact ? "Journal du projet" : `Timeline des événements (${countLabel})`}
+            {compact ? "Journal du projet" : `Journal d’activité (${countLabel})`}
           </h2>
           <div className="header-meta panel-meta-offset">
             {compact ? (
-              <details className="workflow-timeline-details">
+              <details className="ovpt-disclosure workflow-timeline-details">
                 <summary>État du journal</summary>
                 <span className="badge">{compactEventCountLabel}</span>
                 {metadata}
@@ -727,7 +751,7 @@ function ConnectedTimelinePanel({
 
         <div className="header-meta">
           <SearchField
-            aria-label="Filtrer les événements de la timeline"
+            aria-label="Filtrer les événements du journal d’activité"
             value={filterInput}
             onChange={(nextValue) => {
               setFilterInput(nextValue);
@@ -754,6 +778,19 @@ function ConnectedTimelinePanel({
               }}
             />
           </SearchField>
+          {filterInput.length > 0 ? (
+            <Button
+              className="control-button"
+              onPress={() => {
+                setFilterInput("");
+                setCommittedFilter("");
+                setActiveCursor(null);
+                setCursorHistory([]);
+              }}
+            >
+              Effacer
+            </Button>
+          ) : null}
           {shouldRead ? (
             <Button className="control-button" onPress={handleRetry}>
               Actualiser
@@ -779,13 +816,13 @@ function ConnectedTimelinePanel({
 
       {connectionStatus === "disconnected" ? (
         <div className="space-error-box" role="alert" data-testid="timeline-disconnected">
-          <span>Journal indisponible : service local déconnecté.</span>
+          <span>Journal indisponible : service déconnecté.</span>
         </div>
       ) : connectionStatus !== "connected" ? (
         <p className="space-empty-note" role="status" data-testid="timeline-waiting">
           {connectionStatus === "connecting"
-            ? "Connexion au service local en cours pour charger les événements…"
-            : "Service local en cours de préparation — lecture des événements en attente."}
+            ? "Connexion au service en cours pour charger les événements…"
+            : "Service en cours de préparation — lecture des événements en attente."}
         </p>
       ) : isLoading ? (
         <Skeleton variant="list" label="Chargement des événements…" testId="timeline-loading" />

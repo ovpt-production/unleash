@@ -182,7 +182,7 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     supportsInventoryProbe: true,
     models: [
       { id: "gemini-2.5-flash", capabilities: ["tools", "vision"] },
-      { id: "gpt-6-luna", capabilities: ["tools", "vision"] },
+      { id: "qwen3-32b", capabilities: ["tools", "reasoning"] },
     ],
   },
   {
@@ -214,9 +214,12 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     defaultAuth: "none",
     defaultMaxInflight: 2,
     supportsSelfHosted: true,
-    supportsInventoryProbe: false,
+    supportsInventoryProbe: true,
     enterpriseOnly: true,
-    models: [{ id: "managed-default", capabilities: ["tools", "reasoning"] }],
+    // Métadonnées d'enrichissement uniquement — le catalogue actif provient de GET /api/v1/models (UX-26).
+    models: [
+      { id: "astra-6.3", label: "Astra 6.3", capabilities: ["tools", "reasoning", "vision"] },
+    ],
   },
   // Cloud (API externe chiffrée)
   {
@@ -298,12 +301,6 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
         capabilities: ["tools", "vision", "reasoning"],
         inputUsdPerMillion: 2.5,
         outputUsdPerMillion: 10.0,
-      },
-      {
-        id: "gpt-6-luna",
-        capabilities: ["tools", "vision"],
-        inputUsdPerMillion: 0.4,
-        outputUsdPerMillion: 1.6,
       },
       {
         id: "gpt-5.4",
@@ -405,12 +402,6 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
         inputUsdPerMillion: 3.0,
         outputUsdPerMillion: 15.0,
       },
-      {
-        id: "openai/gpt-6-luna",
-        capabilities: ["tools", "vision"],
-        inputUsdPerMillion: 0.4,
-        outputUsdPerMillion: 1.6,
-      },
     ],
   },
   {
@@ -493,13 +484,13 @@ export function inferModelCapabilities(
   }
 
   if (found.size === 0) {
-    if (/(?:r1|o1|o3|o4|reason|think|pro|sol|fable|sonnet|neon|carbon|qwen3)/i.test(lower)) {
+    if (/(?:astra|r1|o1|o3|o4|reason|think|pro|sol|fable|sonnet|neon|carbon|qwen3)/i.test(lower)) {
       found.add("reasoning");
     }
-    if (/(?:vision|vl\b|gemma|gemini|claude|gpt-5|gpt-6|pixtral|llava|4o)/i.test(lower)) {
+    if (/(?:astra|vision|vl\b|gemma|gemini|claude|gpt-5|gpt-6|pixtral|llava|4o)/i.test(lower)) {
       found.add("vision");
     }
-    if (/(?:qwen|llama|mistral|devstral|gpt|claude|gemini|coder|instruct)/i.test(lower)) {
+    if (/(?:astra|qwen|llama|mistral|devstral|gpt|claude|gemini|coder|instruct)/i.test(lower)) {
       found.add("tools");
     }
   }
@@ -538,7 +529,7 @@ export function estimateModelUsdPerMillion(
   if (/claude-haiku/i.test(lower)) {
     return { input: 0.8, output: 4.0, estimated: true };
   }
-  if (/mini|lite|flash|haiku|luna|small/i.test(lower)) {
+  if (/mini|lite|flash|haiku|small/i.test(lower)) {
     return { input: 0.3, output: 1.2, estimated: true };
   }
   return { input: 2.0, output: 8.0, estimated: true };

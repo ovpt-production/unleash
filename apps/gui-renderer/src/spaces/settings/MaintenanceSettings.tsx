@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { Button } from "react-aria-components";
+import { isEnterprisePolicyLocked, isK8sManagedWorkspace } from "../../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import type { TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
@@ -28,6 +29,10 @@ export function MaintenanceSettings({
 }) {
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
+  const k8sManaged =
+    isEnterprisePolicyLocked(runtime.remoteSession) ||
+    isK8sManagedWorkspace(runtime.remoteSession) ||
+    runtime.persistentWorkspace !== null;
   const [attempt, setAttempt] = useState(0);
   const [confirmPurgeHistory, setConfirmPurgeHistory] = useState(false);
   const [confirmStopDaemon, setConfirmStopDaemon] = useState(false);
@@ -63,7 +68,7 @@ export function MaintenanceSettings({
   return (
     <section
       className="panel-card space-panel"
-      aria-label="Maintenance, rétention et service local"
+      aria-label="Maintenance, rétention et état du service"
     >
       <div className="panel-header">
         <div>
@@ -110,84 +115,96 @@ export function MaintenanceSettings({
         </p>
       ) : null}
 
-      <details className="local-disclosure">
-        <summary>Entretien avancé</summary>
-        <div className="space-warning-box space-mt-3">
-          <label className="space-checkbox">
-            <input
-              type="checkbox"
-              checked={confirmPurgeHistory}
-              onChange={(e) => {
-                setConfirmPurgeHistory(e.currentTarget.checked);
-              }}
-            />
-            <span>Confirmer la purge irréversible selon la politique de rétention</span>
-          </label>
-          <Button
-            className="control-button"
-            isPending={submitting}
-            isDisabled={readOnlySession || submitting || !confirmPurgeHistory}
-            onPress={() => {
-              if (readOnlySession || submitting || !confirmPurgeHistory) {
-                return;
-              }
-              void cmd.submit("PurgeHistory", {
-                projectId: null,
-                aggregateId: newUuid(),
-                expectedRevision: 0,
-                payload: {
-                  scope_kind: "user",
-                  scope_id: "default",
-                  reason: "Purge manuelle sous politique unleash.retention.default.v1",
-                },
-              });
-            }}
-          >
-            Purger l’historique
-          </Button>
+      {k8sManaged ? (
+        <div
+          className="ui-wizard-info-box space-mt-3"
+          role="note"
+          data-testid="maintenance-k8s-managed-notice"
+        >
+          <span>
+            Le cycle de vie, la rétention et le redémarrage de cet espace confiné sont gérés
+            automatiquement par AI-Guard. L’arrêt manuel du service et la purge destructive sont
+            désactivés.
+          </span>
         </div>
-
-        <div className="space-warning-box space-mt-3">
-          <label className="space-checkbox">
-            <input
-              type="checkbox"
-              checked={confirmStopDaemon}
-              onChange={(e) => {
-                setConfirmStopDaemon(e.currentTarget.checked);
+      ) : (
+        <details className="local-disclosure">
+          <summary>Entretien avancé</summary>
+          <div className="space-warning-box space-mt-3">
+            <label className="space-checkbox">
+              <input
+                type="checkbox"
+                checked={confirmPurgeHistory}
+                onChange={(e) => {
+                  setConfirmPurgeHistory(e.currentTarget.checked);
+                }}
+              />
+              <span>Confirmer la purge irréversible selon la politique de rétention</span>
+            </label>
+            <Button
+              className="control-button"
+              isPending={submitting}
+              isDisabled={readOnlySession || submitting || !confirmPurgeHistory}
+              onPress={() => {
+                if (readOnlySession || submitting || !confirmPurgeHistory) {
+                  return;
+                }
+                void cmd.submit("PurgeHistory", {
+                  projectId: null,
+                  aggregateId: newUuid(),
+                  expectedRevision: 0,
+                  payload: {
+                    scope_kind: "user",
+                    scope_id: "default",
+                    reason: "Purge manuelle selon la politique de rétention standard",
+                  },
+                });
               }}
-            />
-            <span>Confirmer l’arrêt contrôlé du service local</span>
-          </label>
-          <Button
-            className="control-button"
-            isPending={submitting}
-            isDisabled={!canStopDaemon}
-            onPress={() => {
-              if (!canStopDaemon || !generation || daemonRev === null) {
-                return;
-              }
-              void cmd.submit("StopDaemon", {
-                projectId: null,
-                aggregateId: generation,
-                expectedRevision: daemonRev,
-                payload: {
-                  reason: "Arrêt explicite demandé depuis Settings",
-                  drain_timeout_ms: 5000,
-                },
-              });
-            }}
-          >
-            Arrêter le service
-          </Button>
-        </div>
+            >
+              Purger l’historique
+            </Button>
+          </div>
 
-        <details className="local-disclosure space-mt-2">
-          <summary>Détails techniques de rétention</summary>
-          <p className="space-muted">
-            Politique de purge active : <code>unleash.retention.default.v1</code>.
-          </p>
+          <div className="space-warning-box space-mt-3">
+            <label className="space-checkbox">
+              <input
+                type="checkbox"
+                checked={confirmStopDaemon}
+                onChange={(e) => {
+                  setConfirmStopDaemon(e.currentTarget.checked);
+                }}
+              />
+              <span>Confirmer l’arrêt contrôlé du service Unleash</span>
+            </label>
+            <Button
+              className="control-button"
+              isPending={submitting}
+              isDisabled={!canStopDaemon}
+              onPress={() => {
+                if (!canStopDaemon || !generation || daemonRev === null) {
+                  return;
+                }
+                void cmd.submit("StopDaemon", {
+                  projectId: null,
+                  aggregateId: generation,
+                  expectedRevision: daemonRev,
+                  payload: {
+                    reason: "Arrêt explicite demandé depuis Settings",
+                    drain_timeout_ms: 5000,
+                  },
+                });
+              }}
+            >
+              Arrêter le service
+            </Button>
+          </div>
+
+          <details className="local-disclosure space-mt-2">
+            <summary>Détails techniques de rétention</summary>
+            <p className="space-muted">Politique de rétention active : standard par défaut.</p>
+          </details>
         </details>
-      </details>
+      )}
 
       <CommandFeedbackBox
         state={cmd.state}

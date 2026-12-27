@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Button, Dialog, Modal, ModalOverlay } from "react-aria-components";
 import {
   ArrowRight,
@@ -10,75 +10,96 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import { type Destination, destinations, destinationLabel } from "./ShellNavigation";
-import { ShellIcon } from "./ShellIcon";
-import { TechnicalDetails } from "./ui/TechnicalDetails";
-import { getSpaceDefinition, PARITY_GROUPS } from "../spaces/registry";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { ThemeMode } from "../ipc/types";
+import { getSpaceDefinition, PARITY_GROUPS } from "../spaces/registry";
+import { ShellIcon } from "./ShellIcon";
+import { type Destination, destinations, destinationLabel } from "./ShellNavigation";
+import { TechnicalDetails } from "./ui/TechnicalDetails";
+
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .trim()
+    .toLowerCase();
+}
 
 export function CommandPalette({
   theme,
   readOnly = false,
+  allowAddProvider,
   selectSpace,
   closePalette,
   onCreate,
   onSwitchModel,
   onAddProvider,
+  onOpenEnterpriseModels,
   onCreateWorkflow,
   onOpenSecurityGuard,
   onOpenDiffTerminal,
 }: {
   theme: ThemeMode;
   readOnly?: boolean;
+  allowAddProvider?: boolean;
   selectSpace: (id: Destination) => void;
   closePalette: () => void;
   onCreate: () => void;
   onSwitchModel?: () => void;
   onAddProvider?: () => void;
+  onOpenEnterpriseModels?: () => void;
   onCreateWorkflow?: () => void;
   onOpenSecurityGuard?: () => void;
   onOpenDiffTerminal?: () => void;
 }) {
+  const runtime = useRuntimeContext();
+  const listboxId = useId();
   const focusSearch = useCallback((input: HTMLInputElement | null) => {
     input?.focus();
   }, []);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
 
+  const isEnterpriseLocked =
+    runtime.remoteSession?.enterprise_policy_locked === true ||
+    runtime.remoteSession?.auth_mode === "persistent_confined_ui" ||
+    !runtime.allowLocalApiKeys;
+  const canAddProvider =
+    (allowAddProvider ?? !isEnterpriseLocked) && !readOnly && Boolean(onAddProvider);
+
   const filteredPaletteGroups = useMemo(() => {
-    const needle = paletteQuery.trim().toLowerCase().replace(/[éèê]/g, "e");
+    const needle = normalizeSearchText(paletteQuery);
     if (!needle) {
       return [];
     }
     return PARITY_GROUPS.filter((group) => {
-      const normalizedTitle = group.title.toLowerCase().replace(/[éèê]/g, "e");
+      const normalizedTitle = normalizeSearchText(group.title);
       return (
-        group.id.toLowerCase().includes(needle) ||
+        normalizeSearchText(group.id).includes(needle) ||
         normalizedTitle.includes(needle) ||
-        group.spaceId.toLowerCase().includes(needle) ||
-        group.operations.some((op) => op.operation.toLowerCase().includes(needle)) ||
+        normalizeSearchText(group.spaceId).includes(needle) ||
+        group.operations.some((op) => normalizeSearchText(op.operation).includes(needle)) ||
         (group.id === "PAR-OVERVIEW-01" &&
           (needle.includes("creer projet") || needle.includes("nouveau projet")))
       );
     }).slice(0, 12);
   }, [paletteQuery]);
 
-  const visibleDestinations = useMemo(
-    () =>
-      destinations.filter((id) => {
-        if (id === "chat" || id === "automations" || id === "connectors")
-          return destinationLabel(id).toLowerCase().includes(paletteQuery.trim().toLowerCase());
-        const s = getSpaceDefinition(id);
-        const q = paletteQuery.trim().toLowerCase();
-        return (
-          !q ||
-          destinationLabel(id).toLowerCase().includes(q) ||
-          s.description.toLowerCase().includes(q) ||
-          s.parityGroupIds.some((pid) => pid.toLowerCase().includes(q))
-        );
-      }),
-    [paletteQuery],
-  );
+  const visibleDestinations = useMemo(() => {
+    const query = normalizeSearchText(paletteQuery);
+    return destinations.filter((id) => {
+      if (!query) return true;
+      if (id === "chat" || id === "automations" || id === "connectors") {
+        return normalizeSearchText(destinationLabel(id)).includes(query);
+      }
+      const space = getSpaceDefinition(id);
+      return (
+        normalizeSearchText(destinationLabel(id)).includes(query) ||
+        normalizeSearchText(space.description).includes(query) ||
+        space.parityGroupIds.some((pid) => normalizeSearchText(pid).includes(query))
+      );
+    });
+  }, [paletteQuery]);
 
   const quickActions = useMemo(() => {
     const items: Array<{
@@ -104,13 +125,32 @@ export function CommandPalette({
         },
       });
     }
-    if (!readOnly && onAddProvider) {
+    if (canAddProvider && onAddProvider) {
       items.push({
         id: "add-provider",
         label: "Ajouter un fournisseur IA",
         icon: "plus",
         run: () => {
           onAddProvider();
+          closePalette();
+        },
+      });
+    } else if (
+      !readOnly &&
+      isEnterpriseLocked &&
+      (onOpenEnterpriseModels || runtime.openProviderSettings)
+    ) {
+      items.push({
+        id: "enterprise-models",
+        label: "Modèles IA de votre entreprise",
+        testId: "command-palette-enterprise-models",
+        icon: "cpu",
+        run: () => {
+          if (onOpenEnterpriseModels) {
+            onOpenEnterpriseModels();
+          } else {
+            runtime.openProviderSettings?.();
+          }
           closePalette();
         },
       });
@@ -150,34 +190,48 @@ export function CommandPalette({
     }
     return items;
   }, [
+    canAddProvider,
     closePalette,
+    isEnterpriseLocked,
     onAddProvider,
     onCreateWorkflow,
     onOpenDiffTerminal,
+    onOpenEnterpriseModels,
     onOpenSecurityGuard,
     onSwitchModel,
     readOnly,
+    runtime,
     selectSpace,
   ]);
 
-  // AUD-P5-UNLEASH-026 : les actions rapides sont déclaratives et incluses en tête de navigation
-  // clavier même lorsque la recherche est vide (plus aucune mutation DOM impérative).
   const visibleQuickActions = useMemo(() => {
-    const normalize = (value: string) =>
-      value
-        .normalize("NFD")
-        .replace(/\p{Diacritic}/gu, "")
-        .trim()
-        .toLowerCase();
-    const query = normalize(paletteQuery);
+    const query = normalizeSearchText(paletteQuery);
     if (!query) return quickActions;
-    return quickActions.filter((action) => normalize(action.label).includes(query));
+    return quickActions.filter((action) => normalizeSearchText(action.label).includes(query));
   }, [paletteQuery, quickActions]);
 
   const destStart = visibleQuickActions.length;
   const groupStart = destStart + visibleDestinations.length;
   const resultCount = groupStart + filteredPaletteGroups.length;
   const clampedIndex = resultCount > 0 ? Math.min(selectedIndex, resultCount - 1) : 0;
+
+  const optionIds = useMemo(
+    () => [
+      ...visibleQuickActions.map((action) => `${listboxId}-action-${action.id}`),
+      ...visibleDestinations.map((id) => `${listboxId}-dest-${id}`),
+      ...filteredPaletteGroups.map((group) => `${listboxId}-group-${group.id}`),
+    ],
+    [filteredPaletteGroups, listboxId, visibleDestinations, visibleQuickActions],
+  );
+  const activeOptionId = resultCount > 0 ? optionIds[clampedIndex] : undefined;
+
+  useEffect(() => {
+    if (!activeOptionId || typeof document === "undefined") {
+      return;
+    }
+    const activeEl = document.getElementById(activeOptionId);
+    activeEl?.scrollIntoView({ block: "nearest" });
+  }, [activeOptionId]);
 
   function openGroup(group: (typeof filteredPaletteGroups)[number]) {
     selectSpace(group.spaceId);
@@ -198,7 +252,7 @@ export function CommandPalette({
       isDismissable
     >
       <Modal className="palette-modal" data-theme={theme}>
-        <Dialog aria-label="Palette de commandes OVPT Unleash">
+        <Dialog aria-label="Palette de commandes OVPT · Unleash">
           <div
             data-theme={theme}
             className="palette-dialog panel-card ui-palette-2026"
@@ -218,6 +272,11 @@ export function CommandPalette({
                 id="palette-search-input"
                 ref={focusSearch}
                 type="search"
+                role="combobox"
+                aria-expanded={resultCount > 0}
+                aria-controls={listboxId}
+                aria-autocomplete="list"
+                aria-activedescendant={activeOptionId}
                 className="ui-palette-input"
                 placeholder="Aller à un espace ou lancer une action…"
                 value={paletteQuery}
@@ -255,62 +314,91 @@ export function CommandPalette({
               </Button>
             </div>
 
-            <div className="ui-palette-body">
+            <div
+              id={listboxId}
+              role="listbox"
+              aria-label="Résultats de la palette de commandes"
+              className="ui-palette-body"
+            >
               <h2 className="sr-only">Palette de commandes et espaces</h2>
               {visibleQuickActions.length > 0 ? (
                 <div className="palette-section">
                   <h3 className="ui-palette-section-title">Actions rapides</h3>
                   <div className="space-shortcuts quick-actions">
-                    {visibleQuickActions.map((action, idx) => (
-                      <Button
-                        key={action.id}
-                        className={
-                          idx === clampedIndex
-                            ? "control-button ui-palette-dest ui-palette-dest-active"
-                            : "control-button ui-palette-dest"
-                        }
-                        {...(action.testId ? { "data-testid": action.testId } : {})}
-                        onPress={action.run}
-                      >
-                        {action.icon === "cpu" ? (
-                          <Cpu size={15} strokeWidth={1.85} aria-hidden="true" />
-                        ) : action.icon === "plus" ? (
-                          <PlusCircle size={15} strokeWidth={1.85} aria-hidden="true" />
-                        ) : action.icon === "sparkles" ? (
-                          <Sparkles size={15} strokeWidth={1.85} aria-hidden="true" />
-                        ) : action.icon === "diff" ? (
-                          <GitCompare size={15} strokeWidth={1.85} aria-hidden="true" />
-                        ) : (
-                          <ShieldCheck size={15} strokeWidth={1.85} aria-hidden="true" />
-                        )}
-                        <span>{action.label}</span>
-                      </Button>
-                    ))}
+                    {visibleQuickActions.map((action, idx) => {
+                      const optId = `${listboxId}-action-${action.id}`;
+                      const isActive = idx === clampedIndex;
+                      return (
+                        <div
+                          key={action.id}
+                          id={optId}
+                          role="option"
+                          aria-selected={isActive}
+                          aria-label={action.label}
+                        >
+                          <Button
+                            className={
+                              isActive
+                                ? "control-button ui-palette-dest ui-palette-dest-active"
+                                : "control-button ui-palette-dest"
+                            }
+                            {...(action.testId ? { "data-testid": action.testId } : {})}
+                            onPress={action.run}
+                          >
+                            {action.icon === "cpu" ? (
+                              <Cpu size={15} strokeWidth={1.85} aria-hidden="true" />
+                            ) : action.icon === "plus" ? (
+                              <PlusCircle size={15} strokeWidth={1.85} aria-hidden="true" />
+                            ) : action.icon === "sparkles" ? (
+                              <Sparkles size={15} strokeWidth={1.85} aria-hidden="true" />
+                            ) : action.icon === "diff" ? (
+                              <GitCompare size={15} strokeWidth={1.85} aria-hidden="true" />
+                            ) : (
+                              <ShieldCheck size={15} strokeWidth={1.85} aria-hidden="true" />
+                            )}
+                            <span>{action.label}</span>
+                          </Button>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               ) : null}
+
               <div className="palette-section">
                 {visibleDestinations.length > 0 && (
                   <h3 className="ui-palette-section-title">Destinations</h3>
                 )}
                 <div className="space-shortcuts">
-                  {visibleDestinations.map((id, idx) => (
-                    <Button
-                      key={id}
-                      className={
-                        idx + destStart === clampedIndex
-                          ? "control-button ui-palette-dest ui-palette-dest-active"
-                          : "control-button ui-palette-dest"
-                      }
-                      onPress={() => {
-                        selectSpace(id);
-                        closePalette();
-                      }}
-                    >
-                      <ShellIcon name={id} />
-                      <span>{destinationLabel(id)}</span>
-                    </Button>
-                  ))}
+                  {visibleDestinations.map((id, idx) => {
+                    const optId = `${listboxId}-dest-${id}`;
+                    const isActive = idx + destStart === clampedIndex;
+                    const label = destinationLabel(id);
+                    return (
+                      <div
+                        key={id}
+                        id={optId}
+                        role="option"
+                        aria-selected={isActive}
+                        aria-label={label}
+                      >
+                        <Button
+                          className={
+                            isActive
+                              ? "control-button ui-palette-dest ui-palette-dest-active"
+                              : "control-button ui-palette-dest"
+                          }
+                          onPress={() => {
+                            selectSpace(id);
+                            closePalette();
+                          }}
+                        >
+                          <ShellIcon name={id} />
+                          <span>{label}</span>
+                        </Button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -325,36 +413,45 @@ export function CommandPalette({
                 )}
                 {filteredPaletteGroups.length > 0 ? (
                   <ul className="space-list">
-                    {filteredPaletteGroups.map((group, index) => (
-                      <li key={group.id} className="space-list-row ui-palette-command-row">
-                        <div className="ui-palette-command-info">
-                          <strong>{group.title}</strong>
-                          <TechnicalDetails
-                            title="Détails techniques"
-                            entries={[
-                              { label: "Groupe", value: group.id, copyable: true },
-                              {
-                                label: "Opérations",
-                                value: group.operations.map((op) => op.operation).join(", "),
-                              },
-                            ]}
-                          />
-                        </div>
-                        <Button
-                          className={
-                            index + groupStart === clampedIndex
-                              ? "control-button ui-palette-dest-active"
-                              : "control-button"
-                          }
-                          onPress={() => {
-                            openGroup(group);
-                          }}
+                    {filteredPaletteGroups.map((group, index) => {
+                      const optId = `${listboxId}-group-${group.id}`;
+                      const isActive = index + groupStart === clampedIndex;
+                      return (
+                        <li
+                          key={group.id}
+                          id={optId}
+                          role="option"
+                          aria-selected={isActive}
+                          aria-label={group.title}
+                          className="space-list-row ui-palette-command-row"
                         >
-                          <span>Aller à {getSpaceDefinition(group.spaceId).label}</span>
-                          <ArrowRight size={14} strokeWidth={1.85} aria-hidden="true" />
-                        </Button>
-                      </li>
-                    ))}
+                          <div className="ui-palette-command-info">
+                            <strong>{group.title}</strong>
+                            <TechnicalDetails
+                              title="Détails techniques"
+                              entries={[
+                                { label: "Groupe", value: group.id, copyable: true },
+                                {
+                                  label: "Opérations",
+                                  value: group.operations.map((op) => op.operation).join(", "),
+                                },
+                              ]}
+                            />
+                          </div>
+                          <Button
+                            className={
+                              isActive ? "control-button ui-palette-dest-active" : "control-button"
+                            }
+                            onPress={() => {
+                              openGroup(group);
+                            }}
+                          >
+                            <span>Aller à {getSpaceDefinition(group.spaceId).label}</span>
+                            <ArrowRight size={14} strokeWidth={1.85} aria-hidden="true" />
+                          </Button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : null}
               </div>

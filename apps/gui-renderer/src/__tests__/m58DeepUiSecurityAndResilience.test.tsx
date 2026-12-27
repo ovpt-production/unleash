@@ -106,7 +106,7 @@ describe("M58 — Sécurité UI, Zéro-UUID, FinOps & Résilience CSV", () => {
     );
     expect(screen.getByText(/Atelier Astérive Finance/i)).toBeTruthy();
     expect(screen.getByTestId("data-workspace-scope-badge").textContent).toContain(
-      "Workspace : Direction Financière",
+      "Espace : Direction Financière",
     );
     expect(container.textContent).not.toContain(RAW_UUID_A);
     expect(container.textContent).not.toContain(RAW_UUID_B);

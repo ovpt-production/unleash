@@ -72,32 +72,16 @@ export function ChatMessageView({
           ) : null}
         </div>
       ) : null}
-      <details className="chat-technical">
-        <summary>
-          {item.attachments.length > 0 ? "Références et détails" : "Détails du message"}
-        </summary>
-        <dl>
-          <dt>Auteur</dt>
-          <dd>{item.author}</dd>
-          {item.invocationId ? (
-            <>
-              <dt>Invocation</dt>
-              <dd>{item.invocationId}</dd>
-            </>
-          ) : null}
-        </dl>
-        {item.attachments.length > 0 ? (
-          <ul className="chat-attachment-list">
-            {item.attachments.map((attachment, index) => (
-              <li key={referenceKey(attachment) + "-" + String(index)}>
-                <span>{attachmentLabel(attachment.kind)}</span>
-                <code>{attachment.id}</code>
-                {attachment.digest ? <code>{attachment.digest}</code> : null}
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </details>
+      {item.attachments.length > 0 ? (
+        <ul className="chat-attachment-list" aria-label="Pièces jointes du message">
+          {item.attachments.map((attachment, index) => (
+            <li key={referenceKey(attachment) + "-" + String(index)}>
+              <span>{attachmentLabel(attachment.kind)}</span>
+              <code>{attachment.id}</code>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </article>
   );
 }

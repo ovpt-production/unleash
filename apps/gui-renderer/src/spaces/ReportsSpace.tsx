@@ -30,17 +30,25 @@ import {
   type ReportSection,
 } from "./reportPresentation";
 import {
+  downloadJsonFile,
+  downloadMarkdownFile,
+  sanitizeFilenameSegment,
+} from "../utils/markdownExport";
+import {
   CommandFeedbackBox,
   ParityOperationDrawer,
   QueryStateView,
   asRecord,
   decodeRecordList,
+  isRemoteRuntimeSession,
   useProjectDirectory,
   useSpaceCommand,
   formatEnumLabel,
   readNumber,
   readOptionalString,
   readString,
+  readUrlSearchParam,
+  useUrlSearchParamSync,
 } from "./shared";
 
 type RepairAutomationOption = {
@@ -173,13 +181,15 @@ export function ReportsSpace({
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const [attempt, setAttempt] = useState(0);
   const target = useContext(NavigationTargetContext);
-  const [selection, setSelection] = useState<{ id: string | null; nonce: number | null }>({
-    id: null,
+  const [selection, setSelection] = useState<{ id: string | null; nonce: number | null }>(() => ({
+    id: readUrlSearchParam("report"),
     nonce: null,
-  });
-  const [exportFormat, setExportFormat] = useState<"markdown" | "json">("markdown");
+  }));
+  const [exportFormat, setExportFormat] = useState<"markdown" | "json">(() =>
+    readUrlSearchParam("reportFormat") === "json" ? "json" : "markdown",
+  );
   const [selectedRepairAutomationKey, setSelectedRepairAutomationKey] = useState<string | null>(
-    null,
+    () => readUrlSearchParam("repairAuto"),
   );
   const demoDiff = useMemo(() => (demoMode ? buildTenThousandLineDiff(40) : null), [demoMode]);
   const demoAst = useMemo(() => (demoMode ? buildInitialReportAst() : null), [demoMode]);
@@ -195,6 +205,11 @@ export function ReportsSpace({
     target.nonce !== selection.nonce
       ? (target.id ?? null)
       : selection.id;
+  useUrlSearchParamSync({
+    report: selectedReportId,
+    reportFormat: exportFormat === "json" ? "json" : null,
+    repairAuto: selectedRepairAutomationKey,
+  });
   const [continuation, setContinuation] = useState<{
     project: string;
     cursor: string;
@@ -264,9 +279,9 @@ export function ReportsSpace({
   const repairTargets =
     automationsRead.state === "ready" ? automationsRead.data : (automationsRead.previousData ?? []);
   const selectedRepairTarget =
-    repairTargets.find((item) => item.key === selectedRepairAutomationKey) ??
-    repairTargets[0] ??
-    null;
+    selectedRepairAutomationKey === null
+      ? (repairTargets[0] ?? null)
+      : (repairTargets.find((item) => item.key === selectedRepairAutomationKey) ?? null);
   const repairVersionReq = useMemo<GuiQueryInput | null>(
     () =>
       daemonReady && activeProject && selectedRepairTarget
@@ -318,9 +333,7 @@ export function ReportsSpace({
     !readOnlySession && activeProject && selectedReport && reportsRead.state === "ready" && !busy,
   );
   const canRequestRepair =
-    actionsEnabled &&
-    !noPublishedAutomation &&
-    (repairTargets.length === 0 || repairAutomationVersionId !== null);
+    actionsEnabled && automationsRead.state === "ready" && repairAutomationVersionId !== null;
 
   return (
     <section className="catalog-page reports-space" aria-labelledby={headingId}>
@@ -486,11 +499,53 @@ export function ReportsSpace({
                         expectedRevision: selectedReport.revision,
                         payload: { format: exportFormat },
                       });
+                      if (isRemoteRuntimeSession(runtime)) {
+                        const baseName = sanitizeFilenameSegment(
+                          selectedReport.title || selectedReport.reportId,
+                          "rapport",
+                        );
+                        if (exportFormat === "json") {
+                          downloadJsonFile(
+                            `${baseName}.json`,
+                            JSON.stringify(
+                              {
+                                report_id: selectedReport.reportId,
+                                title: selectedReport.title,
+                                status: selectedReport.status,
+                                revision: selectedReport.revision,
+                                snapshot: snapshot ?? null,
+                              },
+                              null,
+                              2,
+                            ),
+                          );
+                        } else {
+                          const lines = [
+                            `# ${selectedReport.title || "Rapport"}`,
+                            "",
+                            ...(snapshot?.sections.flatMap((section) => [
+                              `## ${section.label || reportSectionLabel(section.key)}`,
+                              ...section.measures.map(
+                                (m) => `- **${m.label}** : ${String(m.value)}`,
+                              ),
+                              "",
+                            ]) ?? []),
+                          ];
+                          downloadMarkdownFile(`${baseName}.md`, lines.join("\n"));
+                        }
+                      }
                     }}
                   >
                     Exporter
                   </Button>
                 </div>
+                {!actionsEnabled ? (
+                  <p className="space-muted">
+                    {readOnlySession
+                      ? "Export désactivé en session lecture seule."
+                      : "Sélectionnez un rapport dans un projet actif pour l’exporter."}
+                  </p>
+                ) : null}
                 {activeProject && reports.length > 1 ? (
                   <ReportComparison
                     key={selectedReport.reportId}
@@ -507,6 +562,20 @@ export function ReportsSpace({
                   <p className="catalog-caption">
                     La demande ouvre une tâche séparée pour le rapport sélectionné.
                   </p>
+                  {automationsRead.state === "loading" ? (
+                    <p role="status">Lecture du catalogue…</p>
+                  ) : automationsRead.state === "error" ? (
+                    <p role="alert">Lecture du catalogue impossible. Actualisez les rapports.</p>
+                  ) : !noPublishedAutomation && !selectedRepairTarget ? (
+                    <p role="alert">
+                      La version choisie ne figure plus dans le catalogue. Choisissez une autre
+                      version.
+                    </p>
+                  ) : selectedRepairTarget && repairVersionRead.state === "loading" ? (
+                    <p role="status">Lecture de la version source…</p>
+                  ) : selectedRepairTarget && !repairAutomationVersionId ? (
+                    <p role="alert">Version source indisponible. Actualisez les rapports.</p>
+                  ) : null}
                   {repairTargets.length > 0 ? (
                     <SmartField
                       label="Automatisation à réparer"
@@ -532,12 +601,11 @@ export function ReportsSpace({
                       className="control-button"
                       isDisabled={!canRequestRepair}
                       onPress={() => {
+                        if (!repairAutomationVersionId) return;
                         void cmd.submit("RepairAutomation", {
                           projectId: activeProject,
                           payload: {
-                            ...(repairAutomationVersionId
-                              ? { source_automation_version_id: repairAutomationVersionId }
-                              : {}),
+                            source_automation_version_id: repairAutomationVersionId,
                             source_report_id: selectedReport.reportId,
                             reason: "Réparation séparée après dérive observée",
                           },

@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from "react";
 import {
+  DEFAULT_THEME_PREFERENCE,
   readShortcutModePreference,
   readThemePreference,
   readUiScalePreference,
+  subscribeOvptThemeBridge,
   UI_PREFERENCES_CHANGED_EVENT,
   writeShortcutModePreference,
   writeThemePreference,
@@ -16,7 +18,7 @@ import {
 
 export function DisplaySettings() {
   const [themePref, setThemePref] = useState<ThemePreference>(
-    () => readThemePreference() ?? "system",
+    () => readThemePreference() ?? DEFAULT_THEME_PREFERENCE,
   );
   const [shortcutMode, setShortcutMode] = useState<SpaceShortcutMode>(() =>
     readShortcutModePreference(),
@@ -25,13 +27,17 @@ export function DisplaySettings() {
 
   useEffect(() => {
     const syncPreferences = (): void => {
-      setThemePref(readThemePreference() ?? "system");
+      setThemePref(readThemePreference() ?? DEFAULT_THEME_PREFERENCE);
       setShortcutMode(readShortcutModePreference());
       setUiScale(readUiScalePreference());
     };
+    const unsubscribeBridge = subscribeOvptThemeBridge((snapshot) => {
+      setThemePref(snapshot.preference);
+    });
     window.addEventListener(UI_PREFERENCES_CHANGED_EVENT, syncPreferences);
     window.addEventListener("storage", syncPreferences);
     return () => {
+      unsubscribeBridge();
       window.removeEventListener(UI_PREFERENCES_CHANGED_EVENT, syncPreferences);
       window.removeEventListener("storage", syncPreferences);
     };
@@ -66,9 +72,9 @@ export function DisplaySettings() {
               }
             }}
           >
-            <option value="system">Système (automatique)</option>
-            <option value="light">Clair</option>
+            <option value="light">Clair (par défaut)</option>
             <option value="dark">Sombre</option>
+            <option value="system">Système (automatique)</option>
           </select>
         </label>
 

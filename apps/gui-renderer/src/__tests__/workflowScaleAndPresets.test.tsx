@@ -49,7 +49,7 @@ function okReceipt(command: GuiCommandInput, revision = 1, resultRef?: string): 
 }
 
 describe("Mission C — Galerie 4 paliers, outils grande échelle (26 étapes) & Dry-Run", () => {
-  it("construit les 4 paliers valides jusqu'à la Config de l'Enfer à 26 actions", () => {
+  it("construit les 4 paliers valides jusqu'à l'Audit complet multi-équipes à 26 actions", () => {
     expect(WORKFLOW_TIER_PRESETS).toHaveLength(4);
     const tier4Preset = WORKFLOW_TIER_PRESETS[3];
     expect(tier4Preset).toBeDefined();
@@ -112,7 +112,7 @@ describe("Mission C — Galerie 4 paliers, outils grande échelle (26 étapes) &
     const gallery = screen.getByTestId("workflow-tier-gallery");
     expect(gallery).toBeVisible();
 
-    await user.click(screen.getByTestId("tier-preset-load-tier-4-enfer-26"));
+    await user.click(screen.getByTestId("tier-preset-load-tier-4-audit-26"));
 
     const summary = await screen.findByTestId("workflow-scale-summary");
     expect(summary).toHaveTextContent("26 actions");
@@ -228,7 +228,7 @@ describe("Mission C — Galerie 4 paliers, outils grande échelle (26 étapes) &
     // Simulation Dry-Run pré-exécution (auto-sauvegarde + ValidateWorkflowDraft sans StartWorkflowRun)
     await user.click(screen.getByTestId("workflow-dry-run-button"));
     const dryRunCard = await screen.findByTestId("workflow-dry-run-card");
-    expect(dryRunCard).toHaveTextContent("Prêt pour exécution (aucun run réel consommé)");
+    expect(dryRunCard).toHaveTextContent("Prêt pour exécution (aucune exécution réelle consommée)");
     expect(dryRunCard).toHaveTextContent("27 actions");
     expect(transport.commands("ValidateWorkflowDraft").length).toBeGreaterThanOrEqual(1);
     const validation = transport.commands("ValidateWorkflowDraft").at(-1)?.request.payload;

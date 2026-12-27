@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef, useState, type SyntheticEvent } from "react";
-import { Eye, EyeOff, KeyRound, Lock, LogIn, RefreshCw, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import { Eye, EyeOff, KeyRound, LogIn, RefreshCw, ShieldCheck } from "lucide-react";
 import type { ThemeMode } from "../ipc/types";
 import {
   readWebBasePath,
@@ -12,9 +12,12 @@ import {
   type WebLogoutRevocationPropagation,
 } from "../ipc/webBridge";
 import { extractErrorDetails } from "../spaces/shared";
+import { BrandLogo } from "./BrandLogo";
 import { Icon } from "./Icons";
 import { ShellIcon } from "./ShellIcon";
 import "./remoteAuth.css";
+
+export const SSO_SILENT_TRIED_STORAGE_KEY = "ovpt-unleash-sso-tried";
 
 export type RemoteAuthGateProps = {
   readonly authStatus: WebAuthStatus;
@@ -30,6 +33,7 @@ export type RemoteAuthGateProps = {
 };
 
 type InvalidField = "username" | "password" | "code" | null;
+type AuthGateVisualState = "unauthenticated" | "session-expired" | "loading" | "error";
 
 const USERNAME_INPUT_ID = "remote-auth-username";
 const PASSWORD_INPUT_ID = "remote-auth-password";
@@ -52,9 +56,9 @@ function describeAuthModeHeading(mode: WebAuthMode): { title: string; subtitle: 
       };
     case "oidc":
       return {
-        title: "Connexion unique SSO",
+        title: "Connexion requise",
         subtitle:
-          "Cette instance Unleash requiert une authentification auprès de votre service de connexion unique (SSO).",
+          "Authentifiez-vous avec votre compte unique OVPT SSO pour accéder à OVPT · Unleash.",
       };
     case "trusted_proxy":
       return {
@@ -64,9 +68,9 @@ function describeAuthModeHeading(mode: WebAuthMode): { title: string; subtitle: 
       };
     case "persistent_confined_ui":
       return {
-        title: "Accès réservé au propriétaire du workspace",
+        title: "Accès réservé au propriétaire de l’espace",
         subtitle:
-          "Ce workspace persistant est confiné par AI-Guard. Si la session a été révoquée ou arrêtée, rouvrez-le depuis Hector ou AIFM avec une identité signée valide.",
+          "Cet espace persistant est confiné par AI-Guard. Si la session a été fermée ou interrompue, rouvrez votre espace depuis AI-Guard.",
       };
     case "none":
       return {
@@ -111,6 +115,57 @@ function describeLogoutPropagationNotice(
   }
 }
 
+function readCurrentRelativeReturnTo(): string {
+  if (typeof window === "undefined") {
+    return "/";
+  }
+  const rawPathname = window.location.pathname || "/";
+  const safePath =
+    rawPathname.startsWith("/") &&
+    !rawPathname.startsWith("//") &&
+    !rawPathname.includes("/api/v1/auth/oidc/")
+      ? rawPathname
+      : "/";
+  const params = new URLSearchParams(window.location.search);
+  params.delete("sso");
+  const queryString = params.toString();
+  return queryString.length > 0 ? `${safePath}?${queryString}` : safePath;
+}
+
+function buildOidcLoginTarget(
+  baseLoginUrl: string,
+  options: { readonly silent: boolean; readonly returnTo: string },
+): string {
+  const separator = baseLoginUrl.includes("?") ? "&" : "?";
+  const encodedReturnTo = encodeURIComponent(options.returnTo);
+  if (options.silent) {
+    return `${baseLoginUrl}${separator}silent=1&return_to=${encodedReturnTo}`;
+  }
+  return `${baseLoginUrl}${separator}return_to=${encodedReturnTo}`;
+}
+
+function readSilentSsoTriedFlag(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  try {
+    return window.sessionStorage.getItem(SSO_SILENT_TRIED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeSilentSsoTriedFlag(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.sessionStorage.setItem(SSO_SILENT_TRIED_STORAGE_KEY, "1");
+  } catch {
+    // Stockage de session indisponible
+  }
+}
+
 export function RemoteAuthGate({
   authStatus,
   theme,
@@ -131,23 +186,67 @@ export function RemoteAuthGate({
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [invalidField, setInvalidField] = useState<InvalidField>(null);
+  const [silentSsoRedirecting, setSilentSsoRedirecting] = useState(false);
 
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
+  const silentRedirectTriggeredRef = useRef(false);
 
   const heading = describeAuthModeHeading(authStatus.auth_mode);
   const safeEndSessionUrl =
     postLogoutEndSessionUrl !== null ? sanitizeHttpsUrl(postLogoutEndSessionUrl) : null;
   const logoutPropagationNotice = describeLogoutPropagationNotice(postLogoutPropagation);
+  const safeWorkspaceReturnUrl = authStatus.persistent_workspace?.return_url
+    ? sanitizeHttpsUrl(authStatus.persistent_workspace.return_url)
+    : null;
 
-  const navigateTo = (url: string): void => {
-    if (onNavigateUrl) {
-      onNavigateUrl(url);
+  const urlQueryState = useMemo(() => {
+    if (typeof window === "undefined") {
+      return { ssoRequired: false, hasAuthError: false, currentRelPath: "/" };
+    }
+    const params = new URLSearchParams(window.location.search);
+    return {
+      ssoRequired: params.get("sso") === "required",
+      hasAuthError: Boolean(params.get("error")) || Boolean(params.get("auth_error")),
+      currentRelPath: readCurrentRelativeReturnTo(),
+    };
+  }, []);
+
+  const navigateTo = useCallback(
+    (url: string): void => {
+      if (onNavigateUrl) {
+        onNavigateUrl(url);
+        return;
+      }
+      window.location.assign(url);
+    },
+    [onNavigateUrl],
+  );
+
+  const shouldAutoSilentSso =
+    authStatus.auth_mode === "oidc" &&
+    !authStatus.authenticated &&
+    !urlQueryState.ssoRequired &&
+    !urlQueryState.hasAuthError &&
+    postLogoutEndSessionUrl === null &&
+    postLogoutPropagation === null &&
+    errorMessage === null &&
+    !readSilentSsoTriedFlag();
+
+  useEffect(() => {
+    if (!shouldAutoSilentSso || silentRedirectTriggeredRef.current) {
       return;
     }
-    window.location.assign(url);
-  };
+    silentRedirectTriggeredRef.current = true;
+    writeSilentSsoTriedFlag();
+    setSilentSsoRedirecting(true);
+    const silentUrl = buildOidcLoginTarget(effectiveOidcLoginUrl, {
+      silent: true,
+      returnTo: urlQueryState.currentRelPath,
+    });
+    navigateTo(silentUrl);
+  }, [effectiveOidcLoginUrl, navigateTo, shouldAutoSilentSso, urlQueryState.currentRelPath]);
 
   const handlePasswordSubmit = async (event: SyntheticEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -218,7 +317,11 @@ export function RemoteAuthGate({
   };
 
   const handleOidcLogin = (): void => {
-    navigateTo(effectiveOidcLoginUrl);
+    const manualUrl = buildOidcLoginTarget(effectiveOidcLoginUrl, {
+      silent: false,
+      returnTo: readCurrentRelativeReturnTo(),
+    });
+    navigateTo(manualUrl);
   };
 
   const usernameHasError = errorMessage !== null && invalidField === "username";
@@ -226,16 +329,27 @@ export function RemoteAuthGate({
   const codeHasError = errorMessage !== null && invalidField === "code";
   const otpDescribedBy = codeHasError ? `${OTP_HINT_ID} ${ERROR_ALERT_ID}` : OTP_HINT_ID;
 
+  const isOidcLoading =
+    authStatus.auth_mode === "oidc" && (shouldAutoSilentSso || silentSsoRedirecting);
+  const visualState: AuthGateVisualState = isOidcLoading
+    ? "loading"
+    : errorMessage !== null
+      ? "error"
+      : postLogoutPropagation !== null || authStatus.auth_mode === "persistent_confined_ui"
+        ? "session-expired"
+        : "unauthenticated";
+
   return (
-    <div className="remote-auth-gate" data-theme={theme} data-testid="remote-auth-gate">
-      <div className="remote-auth-shell">
+    <div
+      className="ovpt-auth-gate"
+      data-theme={theme}
+      data-testid="remote-auth-gate"
+      data-ovpt-auth-gate={visualState}
+    >
+      <div className="ovpt-auth-gate__container">
         <header className="remote-auth-topbar">
-          <div className="remote-auth-brand">
-            <span className="remote-auth-brand-prefix">OVPT</span>
-            <span>Unleash</span>
-            <span className="badge">
-              {authStatus.remote_mode ? "Accès Web distant" : "Accès Web local"}
-            </span>
+          <div className="ovpt-auth-gate__brand">
+            <BrandLogo theme={theme} size="md" />
           </div>
           {onToggleTheme ? (
             <button
@@ -243,6 +357,7 @@ export function RemoteAuthGate({
               className="shell-icon-button"
               data-testid="remote-auth-theme-toggle"
               aria-label={theme === "light" ? "Activer le thème sombre" : "Activer le thème clair"}
+              title={theme === "light" ? "Activer le thème sombre" : "Activer le thème clair"}
               onClick={onToggleTheme}
             >
               <ShellIcon name={theme === "light" ? "moon" : "sun"} />
@@ -250,286 +365,286 @@ export function RemoteAuthGate({
           ) : null}
         </header>
 
-        <main className="remote-auth-card" aria-labelledby="remote-auth-heading">
-          <div className="remote-auth-header">
-            <div className="remote-auth-emblem" aria-hidden="true">
-              {authStatus.auth_mode === "one_time_code" ? (
-                <KeyRound size={20} strokeWidth={1.85} />
-              ) : authStatus.auth_mode === "oidc" ? (
-                <ShieldCheck size={20} strokeWidth={1.85} />
-              ) : (
-                <Lock size={20} strokeWidth={1.85} />
-              )}
+        <main className="ovpt-auth-gate__card" aria-labelledby="remote-auth-heading">
+          <div className="ovpt-auth-gate__body">
+            <div className="remote-auth-header">
+              <h1 id="remote-auth-heading" className="ovpt-auth-gate__title">
+                {isOidcLoading ? "Vérification de votre session" : heading.title}
+              </h1>
+              {!isOidcLoading ? (
+                <p className="ovpt-auth-gate__message">{heading.subtitle}</p>
+              ) : null}
             </div>
-            <h1 id="remote-auth-heading" className="remote-auth-title">
-              {heading.title}
-            </h1>
-            <p className="remote-auth-subtitle">{heading.subtitle}</p>
-          </div>
 
-          {logoutPropagationNotice !== null ? (
-            <div
-              className={
-                logoutPropagationNotice.severity === "warning"
-                  ? "remote-auth-alert"
-                  : "remote-auth-notice"
-              }
-              role={logoutPropagationNotice.severity === "warning" ? "alert" : "status"}
-              data-testid="logout-propagation-notice"
-              data-propagation={postLogoutPropagation ?? undefined}
-            >
-              {logoutPropagationNotice.severity === "warning" ? <Icon name="alert" /> : null}
-              <span>{logoutPropagationNotice.text}</span>
-            </div>
-          ) : null}
-
-          {safeEndSessionUrl !== null ? (
-            <div className="remote-auth-notice" role="status" data-testid="oidc-end-session-notice">
-              <p>
-                Votre session Unleash a été fermée. Vous pouvez également fermer la session auprès
-                du fournisseur d’identité SSO.
-              </p>
-              <a
-                href={safeEndSessionUrl}
-                rel="noopener noreferrer"
-                className="remote-auth-secondary-action"
-                data-testid="oidc-end-session-link"
+            {logoutPropagationNotice !== null ? (
+              <div
+                className={
+                  logoutPropagationNotice.severity === "warning"
+                    ? "ovpt-auth-gate__alert ovpt-auth-gate__alert--danger"
+                    : "ovpt-auth-gate__alert ovpt-auth-gate__alert--warn"
+                }
+                role={logoutPropagationNotice.severity === "warning" ? "alert" : "status"}
+                data-testid="logout-propagation-notice"
+                data-propagation={postLogoutPropagation ?? undefined}
               >
-                Fermer aussi la session SSO
-              </a>
-            </div>
-          ) : null}
-
-          {errorMessage !== null ? (
-            <div
-              id={ERROR_ALERT_ID}
-              className="remote-auth-alert"
-              role="alert"
-              data-testid="remote-auth-error"
-            >
-              <Icon name="alert" />
-              <span>{errorMessage}</span>
-            </div>
-          ) : null}
-
-          {authStatus.auth_mode === "password" ? (
-            <form
-              className="remote-auth-form"
-              onSubmit={(event) => {
-                void handlePasswordSubmit(event);
-              }}
-              noValidate
-              data-testid="remote-auth-password-form"
-            >
-              <div className="remote-auth-field">
-                <label htmlFor={USERNAME_INPUT_ID} className="remote-auth-label">
-                  Identifiant
-                </label>
-                <input
-                  ref={usernameRef}
-                  id={USERNAME_INPUT_ID}
-                  name="username"
-                  type="text"
-                  className="remote-auth-input"
-                  autoComplete="username"
-                  spellCheck={false}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  enterKeyHint="next"
-                  required
-                  value={username}
-                  aria-invalid={usernameHasError ? "true" : "false"}
-                  aria-describedby={usernameHasError ? ERROR_ALERT_ID : undefined}
-                  onChange={(event) => {
-                    setUsername(event.currentTarget.value);
-                    if (invalidField === "username") {
-                      setInvalidField(null);
-                      setErrorMessage(null);
-                    }
-                  }}
-                />
+                {logoutPropagationNotice.severity === "warning" ? <Icon name="alert" /> : null}
+                <span>{logoutPropagationNotice.text}</span>
               </div>
+            ) : null}
 
-              <div className="remote-auth-field">
-                <label htmlFor={PASSWORD_INPUT_ID} className="remote-auth-label">
-                  Mot de passe
-                </label>
-                <div className="remote-auth-password-row">
+            {safeEndSessionUrl !== null ? (
+              <div
+                className="ovpt-auth-gate__alert ovpt-auth-gate__alert--warn"
+                role="status"
+                data-testid="oidc-end-session-notice"
+              >
+                <p>
+                  Votre session Unleash a été fermée. Vous pouvez également fermer la session auprès
+                  du fournisseur d’identité SSO.
+                </p>
+                <a
+                  href={safeEndSessionUrl}
+                  rel="noopener noreferrer"
+                  className="remote-auth-secondary-action"
+                  data-testid="oidc-end-session-link"
+                >
+                  Fermer aussi la session SSO
+                </a>
+              </div>
+            ) : null}
+
+            {errorMessage !== null ? (
+              <div
+                id={ERROR_ALERT_ID}
+                className="ovpt-auth-gate__alert ovpt-auth-gate__alert--danger"
+                role="alert"
+                data-testid="remote-auth-error"
+              >
+                <Icon name="alert" />
+                <span>{errorMessage}</span>
+              </div>
+            ) : null}
+
+            {authStatus.auth_mode === "password" ? (
+              <form
+                className="remote-auth-form"
+                onSubmit={(event) => {
+                  void handlePasswordSubmit(event);
+                }}
+                noValidate
+                data-testid="remote-auth-password-form"
+              >
+                <div className="remote-auth-field">
+                  <label htmlFor={USERNAME_INPUT_ID} className="remote-auth-label">
+                    Identifiant
+                  </label>
                   <input
-                    ref={passwordRef}
-                    id={PASSWORD_INPUT_ID}
-                    name="password"
-                    type={showPassword ? "text" : "password"}
+                    ref={usernameRef}
+                    id={USERNAME_INPUT_ID}
+                    name="username"
+                    type="text"
                     className="remote-auth-input"
-                    autoComplete="current-password"
+                    autoComplete="username"
                     spellCheck={false}
                     autoCapitalize="none"
                     autoCorrect="off"
-                    enterKeyHint="done"
+                    enterKeyHint="next"
                     required
-                    value={password}
-                    aria-invalid={passwordHasError ? "true" : "false"}
-                    aria-describedby={passwordHasError ? ERROR_ALERT_ID : undefined}
+                    value={username}
+                    aria-invalid={usernameHasError ? "true" : "false"}
+                    aria-describedby={usernameHasError ? ERROR_ALERT_ID : undefined}
                     onChange={(event) => {
-                      setPassword(event.currentTarget.value);
-                      if (invalidField === "password") {
+                      setUsername(event.currentTarget.value);
+                      if (invalidField === "username") {
                         setInvalidField(null);
                         setErrorMessage(null);
                       }
                     }}
                   />
+                </div>
+
+                <div className="remote-auth-field">
+                  <label htmlFor={PASSWORD_INPUT_ID} className="remote-auth-label">
+                    Mot de passe
+                  </label>
+                  <div className="remote-auth-password-row">
+                    <input
+                      ref={passwordRef}
+                      id={PASSWORD_INPUT_ID}
+                      name="password"
+                      type={showPassword ? "text" : "password"}
+                      className="remote-auth-input"
+                      autoComplete="current-password"
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      enterKeyHint="done"
+                      required
+                      value={password}
+                      aria-invalid={passwordHasError ? "true" : "false"}
+                      aria-describedby={passwordHasError ? ERROR_ALERT_ID : undefined}
+                      onChange={(event) => {
+                        setPassword(event.currentTarget.value);
+                        if (invalidField === "password") {
+                          setInvalidField(null);
+                          setErrorMessage(null);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="remote-auth-toggle"
+                      aria-pressed={showPassword}
+                      aria-controls={PASSWORD_INPUT_ID}
+                      aria-label={
+                        showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"
+                      }
+                      data-testid="remote-auth-password-toggle"
+                      onClick={() => {
+                        setShowPassword((current) => !current);
+                      }}
+                    >
+                      {showPassword ? (
+                        <EyeOff size={15} strokeWidth={1.85} aria-hidden="true" />
+                      ) : (
+                        <Eye size={15} strokeWidth={1.85} aria-hidden="true" />
+                      )}
+                      <span>{showPassword ? "Masquer" : "Afficher"}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="ovpt-auth-gate__actions">
                   <button
-                    type="button"
-                    className="remote-auth-toggle"
-                    aria-pressed={showPassword}
-                    aria-controls={PASSWORD_INPUT_ID}
-                    aria-label={
-                      showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"
-                    }
-                    data-testid="remote-auth-password-toggle"
-                    onClick={() => {
-                      setShowPassword((current) => !current);
-                    }}
+                    type="submit"
+                    className="ovpt-auth-gate__cta"
+                    disabled={submitting}
+                    aria-busy={submitting}
+                    data-testid="remote-auth-submit"
                   >
-                    {showPassword ? (
-                      <EyeOff size={15} strokeWidth={1.85} aria-hidden="true" />
-                    ) : (
-                      <Eye size={15} strokeWidth={1.85} aria-hidden="true" />
-                    )}
-                    <span>{showPassword ? "Masquer" : "Afficher"}</span>
+                    <LogIn size={16} strokeWidth={2} aria-hidden="true" />
+                    <span>{submitting ? "Connexion en cours…" : "Se connecter"}</span>
                   </button>
                 </div>
-              </div>
-
-              <button
-                type="submit"
-                className="remote-auth-submit"
-                disabled={submitting}
-                aria-busy={submitting}
-                data-testid="remote-auth-submit"
-              >
-                <LogIn size={16} strokeWidth={2} aria-hidden="true" />
-                <span>{submitting ? "Connexion en cours…" : "Se connecter"}</span>
-              </button>
-            </form>
-          ) : authStatus.auth_mode === "one_time_code" ? (
-            <form
-              className="remote-auth-form"
-              onSubmit={(event) => {
-                void handleOtpSubmit(event);
-              }}
-              noValidate
-              data-testid="remote-auth-otp-form"
-            >
-              <div className="remote-auth-field">
-                <label htmlFor={OTP_INPUT_ID} className="remote-auth-label">
-                  Code à usage unique
-                </label>
-                <p id={OTP_HINT_ID} className="remote-auth-hint">
-                  Copiez-collez le code affiché par l’hôte distant. Il expire automatiquement après
-                  son délai de validité.
-                </p>
-                <input
-                  ref={codeRef}
-                  id={OTP_INPUT_ID}
-                  name="one-time-code"
-                  type="text"
-                  inputMode="text"
-                  className="remote-auth-input remote-auth-otp-input"
-                  autoComplete="one-time-code"
-                  spellCheck={false}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  enterKeyHint="done"
-                  required
-                  value={oneTimeCode}
-                  aria-invalid={codeHasError ? "true" : "false"}
-                  aria-describedby={otpDescribedBy}
-                  onChange={(event) => {
-                    setOneTimeCode(event.currentTarget.value);
-                    if (invalidField === "code") {
-                      setInvalidField(null);
-                      setErrorMessage(null);
-                    }
-                  }}
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="remote-auth-submit"
-                disabled={submitting}
-                aria-busy={submitting}
-                data-testid="remote-auth-submit"
-              >
-                <KeyRound size={16} strokeWidth={2} aria-hidden="true" />
-                <span>{submitting ? "Vérification en cours…" : "Valider le code"}</span>
-              </button>
-            </form>
-          ) : authStatus.auth_mode === "oidc" ? (
-            <div className="remote-auth-form" data-testid="remote-auth-oidc-panel">
-              <button
-                type="button"
-                className="remote-auth-submit"
-                onClick={handleOidcLogin}
-                data-testid="remote-auth-oidc-button"
-              >
-                <ShieldCheck size={17} strokeWidth={2} aria-hidden="true" />
-                <span>Se connecter avec SSO</span>
-              </button>
-            </div>
-          ) : (
-            <div className="remote-auth-form" data-testid="remote-auth-proxy-panel">
-              <button
-                type="button"
-                className="remote-auth-submit"
-                onClick={() => {
-                  void onRetryStatus();
+              </form>
+            ) : authStatus.auth_mode === "one_time_code" ? (
+              <form
+                className="remote-auth-form"
+                onSubmit={(event) => {
+                  void handleOtpSubmit(event);
                 }}
-                data-testid="remote-auth-retry-button"
+                noValidate
+                data-testid="remote-auth-otp-form"
               >
-                <RefreshCw size={16} strokeWidth={2} aria-hidden="true" />
-                <span>Vérifier la session</span>
-              </button>
-              {authStatus.auth_mode === "persistent_confined_ui" &&
-              authStatus.persistent_workspace?.return_url ? (
-                <a
-                  href={sanitizeHttpsUrl(authStatus.persistent_workspace.return_url) ?? undefined}
-                  rel="noopener noreferrer"
-                  className="remote-auth-secondary-action"
-                  data-testid="remote-auth-workspace-return-link"
-                >
-                  Retour vers Hector / AIFM
-                </a>
-              ) : null}
-            </div>
-          )}
+                <div className="remote-auth-field">
+                  <label htmlFor={OTP_INPUT_ID} className="remote-auth-label">
+                    Code à usage unique
+                  </label>
+                  <p id={OTP_HINT_ID} className="remote-auth-hint">
+                    Copiez-collez le code affiché par l’hôte distant. Il expire automatiquement
+                    après son délai de validité.
+                  </p>
+                  <input
+                    ref={codeRef}
+                    id={OTP_INPUT_ID}
+                    name="one-time-code"
+                    type="text"
+                    inputMode="text"
+                    className="remote-auth-input remote-auth-otp-input"
+                    autoComplete="one-time-code"
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    enterKeyHint="done"
+                    required
+                    value={oneTimeCode}
+                    aria-invalid={codeHasError ? "true" : "false"}
+                    aria-describedby={otpDescribedBy}
+                    onChange={(event) => {
+                      setOneTimeCode(event.currentTarget.value);
+                      if (invalidField === "code") {
+                        setInvalidField(null);
+                        setErrorMessage(null);
+                      }
+                    }}
+                  />
+                </div>
 
-          <footer className="remote-auth-footer">
-            <div className="remote-auth-pillars" aria-label="Garanties de sécurité">
-              <span className="remote-auth-pillar">
-                <Lock size={12} strokeWidth={2} aria-hidden="true" />
-                Cookie HttpOnly
-              </span>
-              <span className="remote-auth-pillar">
-                <ShieldCheck size={12} strokeWidth={2} aria-hidden="true" />
-                Zéro secret navigateur
-              </span>
-            </div>
-            <p>
-              Session protégée par cookie HttpOnly côté serveur — aucun jeton ni mot de passe n’est
-              enregistré dans le navigateur.
-            </p>
-            {!authStatus.capabilities.secret_write_only ? (
-              <p>
-                Les secrets fournisseurs restent gérés côté hôte/sandbox et sont désactivés dans le
-                navigateur par défaut.
-              </p>
-            ) : null}
+                <div className="ovpt-auth-gate__actions">
+                  <button
+                    type="submit"
+                    className="ovpt-auth-gate__cta"
+                    disabled={submitting}
+                    aria-busy={submitting}
+                    data-testid="remote-auth-submit"
+                  >
+                    <KeyRound size={16} strokeWidth={2} aria-hidden="true" />
+                    <span>{submitting ? "Vérification en cours…" : "Valider le code"}</span>
+                  </button>
+                </div>
+              </form>
+            ) : authStatus.auth_mode === "oidc" ? (
+              <div className="ovpt-auth-gate__actions" data-testid="remote-auth-oidc-panel">
+                {isOidcLoading ? (
+                  <div
+                    className="ovpt-auth-gate__loading"
+                    role="status"
+                    aria-live="polite"
+                    data-testid="remote-auth-sso-loading"
+                  >
+                    <span className="ovpt-auth-gate__spinner" aria-hidden="true" />
+                    <span>Vérification de votre session OVPT SSO…</span>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="ovpt-auth-gate__cta"
+                    onClick={handleOidcLogin}
+                    data-testid="remote-auth-oidc-button"
+                  >
+                    <ShieldCheck size={17} strokeWidth={2} aria-hidden="true" />
+                    <span>Se connecter avec OVPT SSO</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="ovpt-auth-gate__actions" data-testid="remote-auth-proxy-panel">
+                {authStatus.auth_mode === "persistent_confined_ui" &&
+                safeWorkspaceReturnUrl !== null ? (
+                  <a
+                    href={safeWorkspaceReturnUrl}
+                    rel="noopener noreferrer"
+                    className="ovpt-auth-gate__cta"
+                    data-testid="remote-auth-workspace-return-link"
+                  >
+                    Rouvrir mon espace dans AI-Guard
+                  </a>
+                ) : null}
+                <button
+                  type="button"
+                  className={
+                    authStatus.auth_mode === "persistent_confined_ui" &&
+                    safeWorkspaceReturnUrl !== null
+                      ? "remote-auth-secondary-action"
+                      : "ovpt-auth-gate__cta"
+                  }
+                  onClick={() => {
+                    void onRetryStatus();
+                  }}
+                  data-testid="remote-auth-retry-button"
+                >
+                  <RefreshCw size={16} strokeWidth={2} aria-hidden="true" />
+                  <span>Vérifier la session</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <footer className="ovpt-auth-gate__footer">
+            Authentification unique souveraine · OVPT Identity — aucun identifiant stocké dans le
+            navigateur.
           </footer>
         </main>
-
-        <p className="remote-auth-motto">Omnia Vincit Progressus Technologicus</p>
       </div>
     </div>
   );

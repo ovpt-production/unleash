@@ -3,7 +3,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Button } from "react-aria-components";
 import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
-import { asOptionalRecord, decodeRecordList, readNumber, readString } from "../../spaces/shared";
+import {
+  InlineConfirmDialog,
+  asOptionalRecord,
+  decodeRecordList,
+  readNumber,
+  readString,
+} from "../../spaces/shared";
 import { SmartField } from "../SmartField";
 import { WorkflowGraph } from "./WorkflowGraph";
 import { buildWorkflowGraph, parseWorkflowSource, workflowLabel } from "./workflowGraphModel";
@@ -83,7 +89,7 @@ export function VisualWorkflowEditor({
   );
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState("");
-  const panel = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLElement>(null);
   const pickerTrigger = useRef<HTMLElement | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -161,6 +167,7 @@ export function VisualWorkflowEditor({
   const role = asOptionalRecord(asOptionalRecord(bindings[binding])?.role);
   const roleId = readString(role ?? {}, "id");
   const roleVersion = readNumber(role ?? {}, "version", 0);
+  const [confirmRemovePath, setConfirmRemovePath] = useState<string | null>(null);
   const guard = asOptionalRecord(document?.completion)?.success_when;
 
   if (!document || !graph)
@@ -314,7 +321,7 @@ export function VisualWorkflowEditor({
         </section>
       ) : null}
       {node && selectedPath ? (
-        <aside
+        <div
           className="visual-workflow-inspector"
           role="dialog"
           aria-modal="false"
@@ -719,14 +726,28 @@ export function VisualWorkflowEditor({
                 className="control-button control-button-danger"
                 isDisabled={disabled || !canRemove}
                 onPress={() => {
-                  write(removeWorkflowNode(definition, selectedPath));
-                  setSelectedPath(null);
+                  setConfirmRemovePath(selectedPath);
                 }}
               >
                 Supprimer l’étape
               </Button>
             </div>
           ) : null}
+          <InlineConfirmDialog
+            open={confirmRemovePath === selectedPath && Boolean(canRemove)}
+            title="Confirmer la suppression de l’étape ?"
+            description={`L’étape « ${workflowLabel(readString(node, "id", "Étape"))} » et ses sous-étapes éventuelles seront retirées du brouillon.`}
+            confirmLabel="Confirmer la suppression"
+            testId="visual-workflow-confirm-remove"
+            onConfirm={() => {
+              write(removeWorkflowNode(definition, selectedPath));
+              setConfirmRemovePath(null);
+              setSelectedPath(null);
+            }}
+            onCancel={() => {
+              setConfirmRemovePath(null);
+            }}
+          />
           <Button
             className="control-button"
             isDisabled={disabled}
@@ -741,9 +762,9 @@ export function VisualWorkflowEditor({
                 ? "Insérer une étape avant l’arrêt"
                 : "Insérer une étape après"}
           </Button>
-        </aside>
+        </div>
       ) : null}
-      <details className="visual-workflow-settings">
+      <details className="ovpt-disclosure visual-workflow-settings">
         <summary>Résultat attendu et politique du workflow</summary>
         <fieldset disabled={disabled} className="visual-workflow-fields">
           <label className="space-field">

@@ -10,8 +10,15 @@ import {
   type KeyboardEvent,
 } from "react";
 import { Button } from "react-aria-components";
-import { Download, PanelLeft } from "lucide-react";
+import { Download, PanelLeft, Sparkles } from "lucide-react";
 import { Icon } from "../components/Icons";
+import {
+  fetchSyncedSkills,
+  isEnterprisePolicyLocked,
+  isK8sManagedWorkspace,
+  type SyncedSkillEntry,
+} from "../ipc/enterpriseCatalog";
+import { parseUnleashRoute, pushUnleashRoute, replaceUnleashRoute } from "../ipc/router";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { TransportAdapter } from "../ipc/types";
 import { newUuid } from "../ipc/uuid";
@@ -20,7 +27,7 @@ import {
   downloadMarkdownFile,
   sanitizeFilenameSegment,
 } from "../utils/markdownExport";
-import { QueryStateView } from "./shared";
+import { isRemoteRuntimeSession, QueryStateView } from "./shared";
 import { ChatHistory } from "./chat/ChatHistory";
 import { ChatMessageView } from "./chat/ChatMessageView";
 import { ChatModelPicker } from "./chat/ChatModelPicker";
@@ -89,9 +96,33 @@ function savedThread(projectId: string | null) {
   }
 }
 
+function readUrlThreadId(): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const parsed = parseUnleashRoute();
+  if (parsed.destination === "chat" && parsed.itemId && isValidUuid(parsed.itemId)) {
+    return parsed.itemId;
+  }
+  return null;
+}
+
+function readUrlSkillParam(): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const value = new URLSearchParams(window.location.search).get("skill");
+    return value && value.trim().length > 0 ? value.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 const MAX_OPEN_PROJECTS = 4;
 
 export function ChatSpace({ active = true, composeRequest, ...props }: ChatSpaceProps) {
+  const initialMountedProjectRef = useRef<string | null>(props.projectId);
   const [openedProjects, setOpenedProjects] = useState<(string | null)[]>(() =>
     active ? [props.projectId] : [],
   );
@@ -138,6 +169,7 @@ export function ChatSpace({ active = true, composeRequest, ...props }: ChatSpace
       key={projectId ?? "personal"}
       projectId={projectId}
       active={active && projectId === props.projectId}
+      useUrlThread={projectId === initialMountedProjectRef.current}
       {...(requestScope?.projectId === projectId ? { composeRequest: requestScope.id } : {})}
     />
   ));
@@ -154,14 +186,26 @@ function ScopedChat({
   active = true,
   daemonReady = true,
   demoMode = false,
-}: ChatSpaceProps) {
+  useUrlThread = true,
+}: ChatSpaceProps & { useUrlThread?: boolean }) {
   const [historyOpen, setHistoryOpen] = useState(
     () => window.matchMedia("(min-width: 1000px)").matches,
   );
   const [referencesOpen, setReferencesOpen] = useState(false);
   const [threadId, setThreadId] = useState<string | null>(() =>
-    demoMode ? null : savedThread(projectId),
+    demoMode
+      ? null
+      : useUrlThread
+        ? (readUrlThreadId() ?? savedThread(projectId))
+        : savedThread(projectId),
   );
+  const [activeSkill, setActiveSkill] = useState<{
+    readonly id: string;
+    readonly name: string;
+    readonly description: string;
+    readonly version: string;
+  } | null>(null);
+  const appliedSkillParamRef = useRef<string | null>(null);
   const [selectedModel, setSelectedModel] = useState<AssistantRequest | null>(null);
   const [drafts, setDrafts] = useState<Map<string | null, Draft>>(() => new Map());
   const [shownCount, setShownCount] = useState(CHAT_PAGE_SIZE);
@@ -189,6 +233,11 @@ function ScopedChat({
     detail && reading.state !== "ready" ? { state: "ready" as const, data: detail } : reading;
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
+  const isEnterpriseMode =
+    isEnterprisePolicyLocked(runtime.remoteSession) ||
+    isK8sManagedWorkspace(runtime.remoteSession) ||
+    runtime.persistentWorkspace !== null;
+  const isRemoteMode = isRemoteRuntimeSession(runtime);
   const generating = detail?.turns.some(isGenerating) ?? false;
   const conversation = detail?.conversation ?? null;
   const readOnlyThread =
@@ -243,6 +292,111 @@ function ScopedChat({
     }
   }, [demoMode, projectId, threadId]);
 
+  useEffect(() => {
+    if (!active || demoMode || typeof window === "undefined") {
+      return;
+    }
+    const handlePopState = (): void => {
+      const parsed = parseUnleashRoute();
+      if (parsed.destination === "chat") {
+        const nextThread = parsed.itemId && isValidUuid(parsed.itemId) ? parsed.itemId : null;
+        setThreadId((current) => (current === nextThread ? current : nextThread));
+      }
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [active, demoMode]);
+
+  useEffect(() => {
+    if (!active || demoMode || typeof window === "undefined") {
+      return;
+    }
+    const parsed = parseUnleashRoute();
+    if (parsed.destination === "chat" && threadId !== null && parsed.itemId !== threadId) {
+      replaceUnleashRoute({
+        destination: "chat",
+        itemId: threadId,
+        query: parsed.query,
+      });
+    }
+  }, [active, demoMode, threadId]);
+
+  useEffect(() => {
+    if (!active || typeof window === "undefined") {
+      return;
+    }
+    const controller = new AbortController();
+    const applySkillFromLocation = (): void => {
+      const skillParam = readUrlSkillParam();
+      if (!skillParam || skillParam === appliedSkillParamRef.current) {
+        return;
+      }
+      appliedSkillParamRef.current = skillParam;
+      const attachSkillChoice = (entry: {
+        readonly id: string;
+        readonly name: string;
+        readonly description: string;
+        readonly version: string;
+      }): void => {
+        setActiveSkill(entry);
+        const ref: ChatReference = {
+          label: entry.name,
+          description: entry.description || "Compétence synchronisée AIFM",
+          attachment: {
+            kind: "skill_version",
+            id: entry.id,
+            ...(entry.version ? { version: entry.version } : {}),
+          },
+        };
+        const refKey = referenceKey(ref.attachment);
+        setDrafts((previous) => {
+          const updated = new Map(previous);
+          const current = previous.get(threadId) ?? EMPTY_DRAFT;
+          if (!current.references.some((item) => referenceKey(item.attachment) === refKey)) {
+            updated.set(threadId, {
+              ...current,
+              references: [...current.references, ref],
+            });
+          }
+          return updated;
+        });
+        textbox.current?.focus();
+      };
+
+      void fetchSyncedSkills({ signal: controller.signal })
+        .then((catalog) => {
+          if (controller.signal.aborted) return;
+          const found: SyncedSkillEntry | undefined = catalog.skills.find(
+            (item) => item.id === skillParam,
+          );
+          attachSkillChoice({
+            id: found?.id ?? skillParam,
+            name: found?.name ?? skillParam,
+            description: found?.description ?? "Compétence sélectionnée depuis AIFM",
+            version: found?.version ?? "1.0.0",
+          });
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          attachSkillChoice({
+            id: skillParam,
+            name: skillParam,
+            description: "Compétence sélectionnée depuis l’Atelier",
+            version: "1.0.0",
+          });
+        });
+    };
+
+    applySkillFromLocation();
+    window.addEventListener("popstate", applySkillFromLocation);
+    return () => {
+      controller.abort();
+      window.removeEventListener("popstate", applySkillFromLocation);
+    };
+  }, [active, threadId]);
+
   const sender = useChatSend(
     transport,
     (commit) => {
@@ -252,6 +406,14 @@ function ScopedChat({
         return updated;
       });
       setThreadId(commit.conversationId);
+      if (active && !demoMode && typeof window !== "undefined") {
+        const parsed = parseUnleashRoute();
+        pushUnleashRoute({
+          destination: "chat",
+          itemId: commit.conversationId,
+          query: parsed.query,
+        });
+      }
       setSentReceipts((previous) => new Set(previous).add(commit.receiptId));
       setLastCommit(commit);
       refresh();
@@ -286,6 +448,14 @@ function ScopedChat({
 
   function changeThread(next: string | null) {
     setThreadId(next);
+    if (active && !demoMode && typeof window !== "undefined") {
+      const parsed = parseUnleashRoute();
+      pushUnleashRoute({
+        destination: "chat",
+        itemId: next,
+        query: parsed.query,
+      });
+    }
     setShownCount(CHAT_PAGE_SIZE);
     openedTail.current = null;
     followedMessage.current = null;
@@ -415,10 +585,18 @@ function ScopedChat({
 
   let notice =
     selectedModel === null
-      ? "Choisissez un modèle pour recevoir une réponse."
+      ? isEnterpriseMode
+        ? "Chargement du modèle entreprise…"
+        : "Choisissez un modèle pour recevoir une réponse."
       : "Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne";
-  if (demoMode) notice = "Aperçu démo. Connectez le service local pour envoyer un message.";
-  else if (!enabled) notice = "Connectez le service local pour envoyer un message.";
+  if (demoMode)
+    notice = isRemoteMode
+      ? "Aperçu démo. Connectez le service Unleash pour envoyer un message."
+      : "Aperçu démo. Connectez le service local pour envoyer un message.";
+  else if (!enabled)
+    notice = isRemoteMode
+      ? "Connexion au service de l’espace en cours…"
+      : "Connectez le service local pour envoyer un message.";
   else if (conversation?.missionId) notice = "Poursuivez ce fil depuis Missions.";
   else if (readOnlySession)
     notice = "Session en lecture seule — l'envoi de messages est désactivé.";
@@ -532,7 +710,7 @@ function ScopedChat({
                 </Button>
               ))}
             </div>
-            {enabled && selectedModel === null ? (
+            {enabled && selectedModel === null && !isEnterpriseMode ? (
               <div className="chat-welcome-model-tip">
                 <span>Sélectionnez ou configurez un modèle prêt pour démarrer.</span>
                 <Button className="control-button" onPress={onConfigureModel}>
@@ -654,6 +832,38 @@ function ScopedChat({
           </div>
         )}
         <div className="chat-compose" hidden={readOnlyThread}>
+          {activeSkill ? (
+            <div
+              className="ui-wizard-info-box space-mb-2"
+              role="status"
+              data-testid="chat-active-skill-banner"
+            >
+              <Sparkles size={15} strokeWidth={1.85} aria-hidden="true" />
+              <span>
+                <strong>Compétence active : {activeSkill.name}</strong>
+                {activeSkill.description ? ` — ${activeSkill.description}` : ""}
+              </span>
+              <Button
+                className="chat-text-button"
+                aria-label={`Retirer la compétence ${activeSkill.name}`}
+                onPress={() => {
+                  const removedId = activeSkill.id;
+                  setActiveSkill(null);
+                  setDraft((previous) => ({
+                    ...previous,
+                    references: previous.references.filter(
+                      (ref) =>
+                        !(
+                          ref.attachment.kind === "skill_version" && ref.attachment.id === removedId
+                        ),
+                    ),
+                  }));
+                }}
+              >
+                Retirer
+              </Button>
+            </div>
+          ) : null}
           <form
             className="chat-compose-form"
             onSubmit={(event) => {
@@ -669,7 +879,11 @@ function ScopedChat({
               {...(active ? { "data-testid": "chat-composer-input" } : {})}
               aria-describedby={noticeId}
               ref={textbox}
-              placeholder="Écrivez votre question…"
+              placeholder={
+                activeSkill
+                  ? `Posez votre question avec la compétence « ${activeSkill.name} »…`
+                  : "Écrivez votre question…"
+              }
               value={draft.body}
               readOnly={sender.locked || readOnlyThread}
               onChange={(event) => {
@@ -721,24 +935,26 @@ function ScopedChat({
                   />
                 </div>
               ) : null}
-              <Button
-                className="chat-text-button"
-                aria-label="Ajouter une référence"
-                isDisabled={!enabled || sender.locked}
-                onPress={() => {
-                  setReferencesOpen(true);
-                }}
-              >
-                Référence <span aria-hidden="true">@</span>
-              </Button>
-              <Button
-                type="submit"
-                className="control-button control-button-primary"
-                {...(active ? { "data-testid": "chat-composer-send" } : {})}
-                isDisabled={!canSend}
-              >
-                Envoyer <Icon name="arrow-up" />
-              </Button>
+              <div className="chat-compose-submit-group">
+                <Button
+                  className="chat-text-button"
+                  aria-label="Ajouter une référence"
+                  isDisabled={!enabled || sender.locked}
+                  onPress={() => {
+                    setReferencesOpen(true);
+                  }}
+                >
+                  Référence <span aria-hidden="true">@</span>
+                </Button>
+                <Button
+                  type="submit"
+                  className="control-button control-button-primary"
+                  {...(active ? { "data-testid": "chat-composer-send" } : {})}
+                  isDisabled={!canSend}
+                >
+                  Envoyer <Icon name="arrow-up" />
+                </Button>
+              </div>
             </div>
           </form>
         </div>

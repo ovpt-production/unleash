@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { Button } from "react-aria-components";
 import { number, record } from "../../ipc/projections";
+import { useRuntimeContext } from "../../ipc/runtimeContext";
 import type { TransportAdapter } from "../../ipc/types";
-import { CommandFeedbackBox, useSpaceCommand } from "../shared";
+import { CommandFeedbackBox, isRemoteRuntimeSession, useSpaceCommand } from "../shared";
 import type { AssistantTurn } from "./chatViews";
 
 const TURN_LABELS = new Map([
@@ -34,16 +35,20 @@ const TURN_REASONS = new Map([
 ]);
 
 export function ChatProvenance({ turn }: { turn: AssistantTurn }) {
+  const runtime = useRuntimeContext();
+  const isRemote = isRemoteRuntimeSession(runtime);
+  const localityBadge =
+    turn.observedLocality === "local" || turn.observedLocality === "local_only"
+      ? "Local observé"
+      : !isRemote &&
+          (turn.observedLocality === "remote" || turn.observedLocality === "approved_remote")
+        ? "Distant approuvé"
+        : null;
+
   return (
     <div className="chat-provenance" aria-label="Provenance de la réponse">
       <span>{turn.model}</span>
-      <span>
-        {turn.observedLocality === "local" || turn.observedLocality === "local_only"
-          ? "Local observé"
-          : turn.observedLocality === "remote" || turn.observedLocality === "approved_remote"
-            ? "Distant observé"
-            : "Localité observée inconnue"}
-      </span>
+      {localityBadge ? <span>{localityBadge}</span> : null}
       {turn.latencyMs === null ? null : (
         <span>
           {turn.latencyMs > 0 && turn.latencyMs < 1000
@@ -57,31 +62,6 @@ export function ChatProvenance({ turn }: { turn: AssistantTurn }) {
           sortie
         </span>
       )}
-      <details className="chat-technical">
-        <summary>Provenance complète</summary>
-        <dl>
-          <dt>Profil</dt>
-          <dd>
-            {turn.profileId} · version {turn.profileVersion}
-          </dd>
-          <dt>Politique de localité</dt>
-          <dd>{turn.dataLocality === "local_only" ? "Local uniquement" : "Distant autorisé"}</dd>
-          <dt>Invocation</dt>
-          <dd>{turn.invocationId}</dd>
-          {turn.attemptId ? (
-            <>
-              <dt>Tentative</dt>
-              <dd>{turn.attemptId}</dd>
-            </>
-          ) : null}
-          {turn.inputTokens === null ? null : (
-            <>
-              <dt>Jetons en entrée</dt>
-              <dd>{turn.inputTokens.toLocaleString("fr-FR")}</dd>
-            </>
-          )}
-        </dl>
-      </details>
     </div>
   );
 }
@@ -99,6 +79,8 @@ export function ChatTurnStatus({
   onRefresh: () => void;
   onRetry: () => void;
 }) {
+  const runtime = useRuntimeContext();
+  const isRemote = isRemoteRuntimeSession(runtime);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [requested, setRequested] = useState(false);
@@ -156,7 +138,9 @@ export function ChatTurnStatus({
         <>
           <p>
             {TURN_REASONS.get(turn.reason) ??
-              "Le service local n’a pas terminé cette génération. Consultez le motif technique."}
+              (isRemote
+                ? "Le service Unleash n’a pas terminé cette génération. Consultez le motif technique."
+                : "Le service local n’a pas terminé cette génération. Consultez le motif technique.")}
           </p>
           <details className="chat-technical">
             <summary>Motif technique</summary>
@@ -165,7 +149,11 @@ export function ChatTurnStatus({
         </>
       ) : null}
       {requested && active ? (
-        <p role="status">Arrêt demandé. En attente de confirmation du service local.</p>
+        <p role="status">
+          {isRemote
+            ? "Arrêt demandé. En attente de confirmation du service."
+            : "Arrêt demandé. En attente de confirmation du service local."}
+        </p>
       ) : null}
       {turn.state === "outcome_unknown" ? (
         <p>Vérifiez le résultat avant tout nouvel envoi.</p>

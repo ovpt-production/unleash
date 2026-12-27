@@ -2,15 +2,17 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { Button } from "react-aria-components";
-import { Lock } from "lucide-react";
+import { ExternalLink, Lock } from "lucide-react";
 import { SmartField } from "../../components/SmartField";
 import { FilterableSelect } from "../../components/ui/FilterableSelect";
+import { isEnterprisePolicyLocked, resolveAiGuardProvidersUrl } from "../../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
 import { newUuid } from "../../ipc/uuid";
 import {
   CommandFeedbackBox,
+  InlineConfirmDialog,
   QueryStateView,
   decodeSecretRefs,
   decodeRecordList,
@@ -41,10 +43,15 @@ function decodeConnectorTargets(value: unknown) {
 export function NativeSecretsSettings({ transport }: { transport: TransportAdapter }) {
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
-  const managedModelsOnly = !runtime.allowLocalApiKeys;
+  const managedModelsOnly =
+    !runtime.allowLocalApiKeys ||
+    isEnterprisePolicyLocked(runtime.remoteSession) ||
+    runtime.persistentWorkspace !== null;
+  const aiGuardProvidersUrl = resolveAiGuardProvidersUrl(runtime.remoteSession);
   const isRemoteWebWithoutNativeVault =
     managedModelsOnly || (runtime.runtimeMode === "web" && !transport.completeNativeSecretImport);
   const [attempt, setAttempt] = useState(0);
+  const [confirmRevokeOpen, setConfirmRevokeOpen] = useState(false);
   const [targetPreset, setTargetPreset] = useState<"native_os_prompt" | "connector">(
     "native_os_prompt",
   );
@@ -109,9 +116,9 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
           <h3 className="panel-title">Coffre de secrets</h3>
           <p className="space-subtitle">
             {managedModelsOnly
-              ? "Modèles gérés par votre organisation via AIFM : aucune clé API locale n’est stockée ni requise dans ce workspace confiné."
+              ? "Modèles gérés par votre organisation via AIFM : aucune clé API locale n’est stockée ni requise dans cet espace de travail confiné."
               : isRemoteWebWithoutNativeVault
-                ? "Mode Web sécurisé : vos clés API et jetons restent isolés côté hôte et ne transitent jamais par le navigateur."
+                ? "Mode Web sécurisé : vos clés API et jetons restent isolés côté serveur et ne transitent jamais par le navigateur."
                 : "Les imports utilisateur passent par la fenêtre sécurisée du système."}
           </p>
         </div>
@@ -187,9 +194,21 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
           <Lock size={15} strokeWidth={2} aria-hidden="true" />
           <span>
             {managedModelsOnly
-              ? "Modèles gérés par votre organisation via AIFM — l’ajout de clés API brutes est désactivé dans ce workspace persistant confiné."
-              : "L’import interactif de nouveaux secrets est désactivé dans le navigateur pour protéger vos clés. Vous pouvez consulter l’état des références ci-dessus ou en révoquer une en un clic."}
+              ? "Modèles gérés par votre organisation via AIFM — l’ajout et la révocation de clés API locales sont désactivés dans cet espace de travail persistant confiné."
+              : "L’import interactif de nouveaux secrets est désactivé dans le navigateur pour protéger vos clés. Vous pouvez consulter l’état des références ci-dessus ou en révoquer une après confirmation."}
           </span>
+          {managedModelsOnly && aiGuardProvidersUrl ? (
+            <a
+              href={aiGuardProvidersUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="control-button control-button-primary"
+              data-testid="secrets-aiguard-providers-link"
+            >
+              <span>Gérer les clés dans AI-Guard</span>
+              <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
+            </a>
+          ) : null}
         </div>
       ) : (
         <>
@@ -371,7 +390,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                       outcome.state === "cancelled"
                         ? "Import annulé par l'opérateur : aucun secret enregistré."
                         : outcome.state === "no_interactive_channel"
-                          ? "Aucun canal interactif système disponible. Utilisez la ligne de commande locale pour importer ce secret."
+                          ? "Aucun canal interactif système disponible dans cet environnement. Ouvrez l’application bureau Unleash ou gérez vos fournisseurs dans AI-Guard."
                           : outcome.state === "empty_rejected"
                             ? "Entrée vide rejetée : aucun secret enregistré."
                             : "Secret trop volumineux (> 64 Kio) : rejeté et effacé.";
@@ -423,33 +442,69 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
             Importer un secret
           </Button>
         ) : null}
-        <Button
-          className="control-button"
-          isPending={submitting}
-          isDisabled={
-            readOnlySession || submitting || !revocableUuid || !selectedRef || !knownRevocationScope
-          }
-          onPress={() => {
-            if (
+        {!managedModelsOnly ? (
+          <Button
+            className="control-button"
+            isPending={submitting}
+            isDisabled={
               readOnlySession ||
               submitting ||
               !revocableUuid ||
               !selectedRef ||
               !knownRevocationScope
-            ) {
-              return;
             }
-            void cmd.submit("RevokeSecretReference", {
-              projectId: revocationProjectId,
-              aggregateId: revocableUuid,
-              expectedRevision: selectedRef.revision,
-              payload: { secret_ref_id: selectedRef.refId, revocation: "local_only" },
-            });
-          }}
-        >
-          Révoquer la référence
-        </Button>
+            onPress={() => {
+              if (
+                readOnlySession ||
+                submitting ||
+                !revocableUuid ||
+                !selectedRef ||
+                !knownRevocationScope
+              ) {
+                return;
+              }
+              setConfirmRevokeOpen(true);
+            }}
+          >
+            Révoquer la référence
+          </Button>
+        ) : null}
       </div>
+
+      <InlineConfirmDialog
+        open={confirmRevokeOpen && !managedModelsOnly && selectedRef !== null}
+        title="Révoquer cette référence de secret ?"
+        description={
+          selectedRef
+            ? `La référence « ${selectedRef.namespace} » sera révoquée localement et ne pourra plus être utilisée par les profils ou connecteurs associés.`
+            : ""
+        }
+        confirmLabel="Confirmer la révocation"
+        isPending={submitting}
+        testId="secret-revoke-confirm-dialog"
+        onConfirm={() => {
+          setConfirmRevokeOpen(false);
+          if (
+            readOnlySession ||
+            managedModelsOnly ||
+            submitting ||
+            !revocableUuid ||
+            !selectedRef ||
+            !knownRevocationScope
+          ) {
+            return;
+          }
+          void cmd.submit("RevokeSecretReference", {
+            projectId: revocationProjectId,
+            aggregateId: revocableUuid,
+            expectedRevision: selectedRef.revision,
+            payload: { secret_ref_id: selectedRef.refId, revocation: "local_only" },
+          });
+        }}
+        onCancel={() => {
+          setConfirmRevokeOpen(false);
+        }}
+      />
 
       {nativeSecretStatus ? (
         <div

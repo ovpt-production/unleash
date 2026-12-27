@@ -258,10 +258,10 @@ describe("REQ-UI-007/014 — aperçu des consignes et contrats", () => {
           draft={false}
         />,
       );
-      expect(await screen.findByRole("button", { name: "Créer l’aperçu local" })).toBeVisible();
+      expect(await screen.findByRole("button", { name: "Charger l’aperçu" })).toBeVisible();
       expect(screen.getByText("Publiée")).toBeVisible();
       expect(transport.queries("ReadArtifact")).toHaveLength(0);
-      await user.click(screen.getByRole("button", { name: "Créer l’aperçu local" }));
+      await user.click(screen.getByRole("button", { name: "Charger l’aperçu" }));
       if (foreignKey) {
         expect(
           await screen.findByText("L’export ne correspond pas à la version demandée."),

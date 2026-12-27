@@ -39,6 +39,18 @@ pub const SCHEMA_LLM_RELAY_RESPONSE_V2: &str = "aifm.worker.llm-relay.response.v
 /// HTTP path appended to the AIFM base URL for C14 LLM relay requests.
 pub const LLM_RELAY_PATH: &str = "/internal/v1/worker-missions/llm-relay";
 
+/// HTTP path appended to the AIFM base URL for dynamic C14 model catalog discovery (`UX-26`).
+pub const MODELS_CATALOG_PATH: &str = "/internal/v1/worker-missions/models";
+
+/// Standard OpenAI-compatible dynamic model listing path (`UX-26`).
+pub const OPENAI_MODELS_PATH: &str = "/v1/models";
+
+/// Default timeout for dynamic model catalog discovery requests (`UX-26`).
+pub const DEFAULT_MODELS_CATALOG_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Maximum number of model entries retained from a dynamic model catalog response.
+pub const MAX_MODELS_CATALOG_ENTRIES: usize = 512;
+
 /// Mandatory v2 request/response correlation UUID header.
 pub const HEADER_CORRELATION_ID: &str = "X-Correlation-Id";
 
@@ -1210,6 +1222,575 @@ impl AifmC14RelayTransport {
         }
         Ok(token)
     }
+
+    /// Discover the dynamic list of enterprise-authorized models from the configured AIFM C14
+    /// relay (`GET <base_url>/internal/v1/worker-missions/models`, `UX-26`).
+    ///
+    /// Supports both OpenAI-compatible `{ "data": [...] }` and OVPT `{ "models": [...] }`
+    /// payloads, enforces bounded `<= 1 MiB` responses and strict mTLS + fresh bearer auth without
+    /// ever logging or echoing token material.
+    ///
+    /// # Errors
+    /// Returns [`AifmRelayError`] on URL/TLS/token/HTTP/schema failure.
+    pub async fn list_models(
+        &self,
+        policy_locked: bool,
+    ) -> Result<DynamicModelCatalogResponse, AifmRelayError> {
+        let target = resolve_models_catalog_url(self.relay_url.as_str())?;
+        self.list_models_at_url(target, policy_locked).await
+    }
+
+    /// Discover the dynamic list of models from an explicit HTTPS catalog URL (such as
+    /// `$UNLEASH_MODELS_CATALOG_URL` or an OpenAI-compatible `/v1/models` endpoint, `UX-26`).
+    ///
+    /// # Errors
+    /// Returns [`AifmRelayError`] if `explicit_url` is not a valid HTTPS URL, if bearer token
+    /// retrieval fails, or if the upstream response is invalid or exceeds `1 MiB`.
+    pub async fn list_models_from_url(
+        &self,
+        explicit_url: &str,
+        policy_locked: bool,
+    ) -> Result<DynamicModelCatalogResponse, AifmRelayError> {
+        let target = resolve_models_catalog_url(explicit_url)?;
+        if target.scheme() != "https" {
+            return Err(AifmRelayError::InvalidConfig {
+                reason: String::from("mTLS relay list_models_from_url requires HTTPS"),
+            });
+        }
+        self.list_models_at_url(target, policy_locked).await
+    }
+
+    async fn list_models_at_url(
+        &self,
+        target: Url,
+        policy_locked: bool,
+    ) -> Result<DynamicModelCatalogResponse, AifmRelayError> {
+        let token = self.read_fresh_token().await?;
+        let auth_header = build_sensitive_bearer_header(&token)?;
+        let correlation_str = Uuid::new_v4().hyphenated().to_string();
+        let redacted_url = redact_url_for_audit(target.as_str());
+        let max_bytes = self.config.max_response_bytes;
+
+        let fut = async {
+            let mut req_builder = self
+                .client
+                .get(target)
+                .header(ACCEPT, "application/json")
+                .header(AUTHORIZATION, auth_header)
+                .header(HEADER_CORRELATION_ID, correlation_str.as_str());
+            if let Some(trace_ctx) = unleash_platform::logging::current_trace_context() {
+                req_builder = req_builder
+                    .header("x-request-id", trace_ctx.request_id.as_str())
+                    .header("traceparent", trace_ctx.traceparent());
+            }
+            let mut response = req_builder
+                .send()
+                .await
+                .map_err(|err| map_send_error(&err, &redacted_url))?;
+            let status = response.status();
+            if status.is_redirection() {
+                return Err(AifmRelayError::MalformedResponse {
+                    reason: format!("unexpected HTTP redirection {}", status.as_u16()),
+                });
+            }
+            let headers = response.headers().clone();
+            if status == StatusCode::OK {
+                validate_json_content_type(&headers)?;
+                let raw = read_bounded_bytes(&mut response, max_bytes, false).await?;
+                return parse_dynamic_models_catalog_json(
+                    &raw,
+                    "c14_gateway_live",
+                    format_utc_iso8601_now(),
+                    policy_locked,
+                );
+            }
+            let err_bytes = read_bounded_bytes(&mut response, MAX_RELAY_ERROR_BYTES, true)
+                .await
+                .unwrap_or_default();
+            let err_text = String::from_utf8(err_bytes).unwrap_or_default();
+            Err(classify_error_reply(status, &headers, &err_text))
+        };
+
+        tokio::time::timeout(self.config.request_timeout, fut)
+            .await
+            .map_err(|_| AifmRelayError::OutcomeUnknown {
+                reason: format!("models catalog request timed out talking to {redacted_url}"),
+            })?
+    }
+}
+
+/// Normalized model entry returned by dynamic C14 / OpenAI-compatible model discovery (`UX-26`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DynamicModelEntry {
+    /// Canonical model identifier (e.g. `astra-6.3`).
+    pub id: String,
+    /// Human-readable display label (e.g. `Astra 6.3`).
+    pub display_name: String,
+    /// Provider or gateway display label (e.g. `OVPT Cloud (C14)`).
+    pub provider: String,
+    /// Normalized capability tags (`text`, `streaming`, `tools`, `reasoning`, `vision`, ...).
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    /// Context window limit in tokens, when reported by the catalog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    /// Operational lifecycle status (`active`, `degraded`, `deprecated`, ...).
+    pub status: String,
+    /// Whether this model is selected as default by the enterprise policy.
+    pub is_default: bool,
+}
+
+/// Normalized dynamic model catalog response (`UX-26`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DynamicModelCatalogResponse {
+    /// Catalog provenance (`c14_gateway_live`, `active_profiles_fallback`, `empty_unconfigured`).
+    pub source: String,
+    /// UTC ISO-8601 fetch timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
+    pub fetched_at: String,
+    /// `true` when enterprise policy locks provider/API-key changes for end users.
+    pub policy_locked: bool,
+    /// Default model identifier recommended by the catalog, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model_id: Option<String>,
+    /// Normalized dynamic models list.
+    pub models: Vec<DynamicModelEntry>,
+}
+
+/// Validate a dynamic model catalog URL (`UX-26`).
+///
+/// Requires strict `https://` for all non-loopback hosts, permits `http://` only on explicit
+/// loopback (`127.0.0.1`, `localhost`, `[::1]`), and rejects userinfo, fragments, control
+/// characters, and forbidden SSRF IPs (IMDS, link-local, unspecified, broadcast, multicast).
+///
+/// # Errors
+/// Returns [`AifmRelayError::InvalidConfig`] when the URL violates transport security rules.
+pub fn validate_models_catalog_url(raw: &str) -> Result<Url, AifmRelayError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2_048 || trimmed.bytes().any(|b| b.is_ascii_control())
+    {
+        return Err(AifmRelayError::InvalidConfig {
+            reason: String::from("models catalog URL empty, oversized, or contains control chars"),
+        });
+    }
+    let url = Url::parse(trimmed).map_err(|_| AifmRelayError::InvalidConfig {
+        reason: String::from("invalid models catalog URL syntax"),
+    })?;
+    if url.cannot_be_a_base()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(AifmRelayError::InvalidConfig {
+            reason: String::from("models catalog URL forbids userinfo or fragment"),
+        });
+    }
+    let Some(host) = url.host_str() else {
+        return Err(AifmRelayError::InvalidConfig {
+            reason: String::from("models catalog URL missing host"),
+        });
+    };
+    if host.is_empty()
+        || url.port() == Some(0)
+        || url.port_or_known_default().is_none_or(|p| p == 0)
+    {
+        return Err(AifmRelayError::InvalidConfig {
+            reason: String::from("models catalog URL host or port invalid"),
+        });
+    }
+    let bare_host = host.trim_start_matches('[').trim_end_matches(']');
+    let is_loopback = bare_host.eq_ignore_ascii_case("localhost")
+        || bare_host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.to_canonical().is_loopback());
+    let scheme_ok = url.scheme() == "https" || (url.scheme() == "http" && is_loopback);
+    if !scheme_ok {
+        return Err(AifmRelayError::InvalidConfig {
+            reason: String::from("models catalog URL must use HTTPS outside loopback"),
+        });
+    }
+    if let Ok(ip) = bare_host.parse::<std::net::IpAddr>()
+        && unleash_protocol::is_forbidden_remote_ip(ip)
+    {
+        return Err(AifmRelayError::InvalidConfig {
+            reason: String::from(
+                "models catalog URL forbids IMDS/link-local, unspecified, broadcast, or multicast IPs",
+            ),
+        });
+    }
+    Ok(url)
+}
+
+/// Resolve a base relay URL or explicit catalog URL into the concrete models discovery endpoint
+/// (`GET $UNLEASH_MODELS_CATALOG_URL`, `<base>/v1/models`, or `<base>/internal/v1/worker-missions/models`).
+///
+/// # Errors
+/// Returns [`AifmRelayError::InvalidConfig`] if the URL is invalid or insecure.
+pub fn resolve_models_catalog_url(base_or_explicit: &str) -> Result<Url, AifmRelayError> {
+    let mut url = validate_models_catalog_url(base_or_explicit)?;
+    let trimmed_path = url.path().trim_end_matches('/');
+    if trimmed_path.ends_with("/models") {
+        return Ok(url);
+    }
+    if let Some(prefix) = trimmed_path.strip_suffix("/internal/v1/worker-missions/llm-relay") {
+        url.set_path(&format!("{prefix}{MODELS_CATALOG_PATH}"));
+        return Ok(url);
+    }
+    if trimmed_path.ends_with("/v1") {
+        url.set_path(&format!("{trimmed_path}/models"));
+        return Ok(url);
+    }
+    let base_prefix = if trimmed_path.is_empty() || trimmed_path == "/" {
+        ""
+    } else {
+        trimmed_path
+    };
+    url.set_path(&format!("{base_prefix}{MODELS_CATALOG_PATH}"));
+    Ok(url)
+}
+
+fn parse_dynamic_model_entry(
+    entry_obj: &serde_json::Map<String, serde_json::Value>,
+) -> Option<DynamicModelEntry> {
+    let id = entry_obj
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| is_valid_catalog_model_id(s))?;
+    let display_name = entry_obj
+        .get("display_name")
+        .or_else(|| entry_obj.get("name"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 160 && !s.chars().any(char::is_control))
+        .map_or_else(|| humanize_dynamic_model_id(id), str::to_owned);
+    let provider = entry_obj
+        .get("provider")
+        .or_else(|| entry_obj.get("owned_by"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))
+        .unwrap_or("OVPT Cloud (C14)")
+        .to_owned();
+    let capabilities = extract_catalog_capabilities(entry_obj.get("capabilities"));
+    let context_window = entry_obj
+        .get("context_window")
+        .or_else(|| entry_obj.get("max_context_tokens"))
+        .or_else(|| entry_obj.get("context_length"))
+        .and_then(serde_json::Value::as_u64)
+        .filter(|&v| v > 0);
+    let status = entry_obj
+        .get("status")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 32 && !s.chars().any(char::is_control))
+        .unwrap_or("active")
+        .to_owned();
+    let is_default = entry_obj
+        .get("is_default")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    Some(DynamicModelEntry {
+        id: id.to_owned(),
+        display_name,
+        provider,
+        capabilities,
+        context_window,
+        status,
+        is_default,
+    })
+}
+
+/// Parse and normalize an OpenAI-compatible (`{ "data": [...] }`) or OVPT (`{ "models": [...] }`)
+/// model catalog JSON payload into [`DynamicModelCatalogResponse`] (`UX-26`).
+///
+/// # Errors
+/// Returns [`AifmRelayError::MalformedResponse`] if the payload exceeds `1 MiB`, is invalid JSON,
+/// or matches neither supported catalog shape.
+pub fn parse_dynamic_models_catalog_json(
+    raw: &[u8],
+    default_source: &str,
+    fetched_at: String,
+    policy_locked: bool,
+) -> Result<DynamicModelCatalogResponse, AifmRelayError> {
+    if raw.len() > MAX_RELAY_RESPONSE_BYTES {
+        return Err(AifmRelayError::MalformedResponse {
+            reason: format!("models catalog payload exceeds {MAX_RELAY_RESPONSE_BYTES} bytes"),
+        });
+    }
+    let doc: serde_json::Value =
+        serde_json::from_slice(raw).map_err(|_| AifmRelayError::MalformedResponse {
+            reason: String::from("models catalog body is not valid JSON"),
+        })?;
+    let Some(obj) = doc.as_object() else {
+        return Err(AifmRelayError::MalformedResponse {
+            reason: String::from("models catalog root JSON must be an object"),
+        });
+    };
+
+    let raw_items = if let Some(arr) = obj.get("models").and_then(serde_json::Value::as_array) {
+        arr
+    } else if let Some(arr) = obj.get("data").and_then(serde_json::Value::as_array) {
+        arr
+    } else {
+        return Err(AifmRelayError::MalformedResponse {
+            reason: String::from(
+                "models catalog JSON must contain either a `models` or `data` array",
+            ),
+        });
+    };
+
+    let source = obj
+        .get("source")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 64 && !s.chars().any(char::is_control))
+        .unwrap_or(default_source)
+        .to_owned();
+    let effective_policy_locked = policy_locked
+        || obj
+            .get("policy_locked")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+    let mut default_model_id = obj
+        .get("default_model_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| is_valid_catalog_model_id(s))
+        .map(str::to_owned);
+
+    let mut models: Vec<DynamicModelEntry> = Vec::new();
+    let mut seen_ids = std::collections::HashSet::new();
+    for item in raw_items.iter().take(MAX_MODELS_CATALOG_ENTRIES) {
+        let Some(entry) = item.as_object().and_then(parse_dynamic_model_entry) else {
+            continue;
+        };
+        if !seen_ids.insert(entry.id.clone()) {
+            continue;
+        }
+        if entry.is_default && default_model_id.is_none() {
+            default_model_id = Some(entry.id.clone());
+        }
+        models.push(entry);
+    }
+
+    if default_model_id.is_none() {
+        default_model_id = models
+            .iter()
+            .find(|m| m.status.eq_ignore_ascii_case("active"))
+            .or_else(|| models.first())
+            .map(|m| m.id.clone());
+    }
+    if let Some(ref def_id) = default_model_id {
+        for model in &mut models {
+            model.is_default = &model.id == def_id;
+        }
+    }
+
+    Ok(DynamicModelCatalogResponse {
+        source,
+        fetched_at,
+        policy_locked: effective_policy_locked,
+        default_model_id,
+        models,
+    })
+}
+
+/// Fetch and normalize a dynamic model catalog over HTTPS (or loopback HTTP) with optional pinned
+/// CA, optional mTLS client identity, and optional bearer token (`UX-26`).
+///
+/// Enforces URL validation, anti-SSRF DNS resolution, no proxies, no redirects, bounded timeout,
+/// bounded `<= 1 MiB` response body, and zero secret exposure in errors or logs.
+///
+/// # Errors
+/// Returns [`AifmRelayError`] on invalid URL/TLS config, transport failure, non-200 status, or
+/// malformed JSON payload.
+pub async fn fetch_models_catalog_http(
+    base_or_explicit_url: &str,
+    ca_pem: Option<&[u8]>,
+    client_identity_pem: Option<&Zeroizing<Vec<u8>>>,
+    bearer_token: Option<&Zeroizing<String>>,
+    timeout: Duration,
+    policy_locked: bool,
+) -> Result<DynamicModelCatalogResponse, AifmRelayError> {
+    if timeout.is_zero() {
+        return Err(AifmRelayError::InvalidConfig {
+            reason: String::from("models catalog timeout must be positive"),
+        });
+    }
+    let target = resolve_models_catalog_url(base_or_explicit_url)?;
+    let is_https = target.scheme() == "https";
+    let mut builder = Client::builder()
+        .tls_backend_rustls()
+        .https_only(is_https)
+        .min_tls_version(reqwest::tls::Version::TLS_1_2)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .retry(reqwest::retry::never())
+        .dns_resolver(Arc::new(AifmRelayDnsResolver))
+        .connect_timeout(timeout.min(DEFAULT_RELAY_CONNECT_TIMEOUT))
+        .read_timeout(timeout)
+        .timeout(timeout);
+    if let Some(ca_bytes) = ca_pem {
+        let certs =
+            Certificate::from_pem_bundle(ca_bytes).map_err(|_| AifmRelayError::InvalidConfig {
+                reason: String::from("invalid CA PEM bundle for models catalog"),
+            })?;
+        if certs.is_empty() {
+            return Err(AifmRelayError::InvalidConfig {
+                reason: String::from("empty CA PEM bundle for models catalog"),
+            });
+        }
+        builder = builder.tls_certs_only(certs);
+    }
+    if let Some(id_pem) = client_identity_pem {
+        let identity = Identity::from_pem(id_pem).map_err(|_| AifmRelayError::InvalidConfig {
+            reason: String::from("invalid mTLS client identity PEM for models catalog"),
+        })?;
+        builder = builder.identity(identity);
+    }
+    let client = builder.build().map_err(|_| AifmRelayError::InvalidConfig {
+        reason: String::from("failed to build HTTP client for models catalog"),
+    })?;
+    let auth_header = match bearer_token {
+        Some(tok) if !tok.trim().is_empty() => Some(build_sensitive_bearer_header(tok)?),
+        _ => None,
+    };
+    let redacted_url = redact_url_for_audit(target.as_str());
+    let correlation_str = Uuid::new_v4().hyphenated().to_string();
+
+    let fut = async {
+        let mut req_builder = client
+            .get(target)
+            .header(ACCEPT, "application/json")
+            .header(HEADER_CORRELATION_ID, correlation_str.as_str());
+        if let Some(hdr) = auth_header {
+            req_builder = req_builder.header(AUTHORIZATION, hdr);
+        }
+        let mut response = req_builder
+            .send()
+            .await
+            .map_err(|err| map_send_error(&err, &redacted_url))?;
+        let status = response.status();
+        if status.is_redirection() {
+            return Err(AifmRelayError::MalformedResponse {
+                reason: format!("unexpected HTTP redirection {}", status.as_u16()),
+            });
+        }
+        let headers = response.headers().clone();
+        if status == StatusCode::OK {
+            validate_json_content_type(&headers)?;
+            let raw = read_bounded_bytes(&mut response, MAX_RELAY_RESPONSE_BYTES, false).await?;
+            return parse_dynamic_models_catalog_json(
+                &raw,
+                "c14_gateway_live",
+                format_utc_iso8601_now(),
+                policy_locked,
+            );
+        }
+        let err_bytes = read_bounded_bytes(&mut response, MAX_RELAY_ERROR_BYTES, true)
+            .await
+            .unwrap_or_default();
+        let err_text = String::from_utf8(err_bytes).unwrap_or_default();
+        Err(classify_error_reply(status, &headers, &err_text))
+    };
+
+    tokio::time::timeout(timeout, fut)
+        .await
+        .map_err(|_| AifmRelayError::OutcomeUnknown {
+            reason: format!("models catalog request timed out talking to {redacted_url}"),
+        })?
+}
+
+fn is_valid_catalog_model_id(raw: &str) -> bool {
+    !raw.is_empty() && raw.len() <= 256 && !raw.chars().any(char::is_control)
+}
+
+fn extract_catalog_capabilities(val: Option<&serde_json::Value>) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(val) = val else {
+        return vec![String::from("text"), String::from("streaming")];
+    };
+    match val {
+        serde_json::Value::Array(items) => {
+            for item in items.iter().take(32) {
+                if let Some(cap) = item.as_str().map(str::trim)
+                    && !cap.is_empty()
+                    && cap.len() <= 48
+                    && !cap.chars().any(char::is_control)
+                    && !out.iter().any(|existing: &String| existing == cap)
+                {
+                    out.push(cap.to_owned());
+                }
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (k, v) in map.iter().take(32) {
+                if v.as_bool() == Some(true)
+                    && !k.is_empty()
+                    && k.len() <= 48
+                    && !k.chars().any(char::is_control)
+                {
+                    out.push(k.clone());
+                }
+            }
+        }
+        _ => {}
+    }
+    if out.is_empty() {
+        out.push(String::from("text"));
+    }
+    out
+}
+
+fn humanize_dynamic_model_id(id: &str) -> String {
+    let tail = id.rsplit('/').next().unwrap_or(id);
+    let words: Vec<String> = tail
+        .split(['-', '_'])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) if first.is_ascii_alphabetic() => {
+                    let mut out = first.to_ascii_uppercase().to_string();
+                    out.push_str(chars.as_str());
+                    out
+                }
+                _ => part.to_owned(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        id.to_owned()
+    } else {
+        words.join(" ")
+    }
+}
+
+fn format_utc_iso8601_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    format_utc_iso8601_secs(secs)
+}
+
+fn format_utc_iso8601_secs(secs_since_epoch: u64) -> String {
+    let days = i64::try_from(secs_since_epoch / 86_400).unwrap_or(0);
+    let rem = secs_since_epoch % 86_400;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+    // Howard Hinnant's civil_from_days algorithm (proleptic Gregorian calendar).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = u64::try_from(z - era * 146_097).unwrap_or(0);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = i64::try_from(yoe).unwrap_or(0) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 /// Validate `Idempotency-Key` header value against `OpenAPI` grammar `^[!-~]{1,128}$`.
@@ -1979,5 +2560,214 @@ mod tests {
         }
         assert!(validate_relay_base_url("https://aifm-c14.internal:8443").is_ok());
         assert!(validate_relay_base_url("https://127.0.0.1:8443").is_ok());
+    }
+
+    #[test]
+    fn ux26_models_catalog_url_validation_and_resolution() {
+        assert_eq!(
+            resolve_models_catalog_url("https://engine-v1.ovpt-aifm.svc.cluster.local:8447")
+                .expect("base aifm")
+                .as_str(),
+            "https://engine-v1.ovpt-aifm.svc.cluster.local:8447/internal/v1/worker-missions/models"
+        );
+        assert_eq!(
+            resolve_models_catalog_url(
+                "https://engine-v1.ovpt-aifm.svc.cluster.local:8447/internal/v1/worker-missions/llm-relay"
+            )
+            .expect("llm-relay")
+            .as_str(),
+            "https://engine-v1.ovpt-aifm.svc.cluster.local:8447/internal/v1/worker-missions/models"
+        );
+        assert_eq!(
+            resolve_models_catalog_url("https://c14-gateway.internal/v1")
+                .expect("openai v1")
+                .as_str(),
+            "https://c14-gateway.internal/v1/models"
+        );
+        assert_eq!(
+            resolve_models_catalog_url("https://c14-gateway.internal/v1/models")
+                .expect("explicit models")
+                .as_str(),
+            "https://c14-gateway.internal/v1/models"
+        );
+        assert!(resolve_models_catalog_url("http://127.0.0.1:18080/v1/models").is_ok());
+
+        for bad in [
+            "http://c14-gateway.internal/v1/models",
+            "https://user:pass@c14-gateway.internal/v1/models",
+            "https://c14-gateway.internal/v1/models#frag",
+            "https://169.254.169.254/v1/models",
+            "https://0.0.0.0:8443/v1/models",
+            "https://[fe80::1]/v1/models",
+            "ftp://c14-gateway.internal/v1/models",
+        ] {
+            assert!(
+                resolve_models_catalog_url(bad).is_err(),
+                "must reject insecure/SSRF catalog URL {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn ux26_parse_dynamic_models_catalog_supports_openai_and_ovpt_formats() {
+        let openai_json = br#"{
+            "object": "list",
+            "data": [
+                {
+                    "id": "astra-6.3",
+                    "owned_by": "OVPT Cloud (C14)",
+                    "capabilities": ["text", "streaming", "tools", "reasoning", "vision"],
+                    "context_window": 200000
+                },
+                {
+                    "id": "mistral-large-latest",
+                    "display_name": "Mistral Large",
+                    "owned_by": "Mistral",
+                    "context_window": 131072
+                }
+            ]
+        }"#;
+        let parsed_oai = parse_dynamic_models_catalog_json(
+            openai_json,
+            "c14_gateway_live",
+            String::from("2026-12-26T17:00:00Z"),
+            true,
+        )
+        .expect("parse openai");
+        assert_eq!(parsed_oai.source, "c14_gateway_live");
+        assert!(parsed_oai.policy_locked);
+        assert_eq!(parsed_oai.default_model_id.as_deref(), Some("astra-6.3"));
+        assert_eq!(parsed_oai.models.len(), 2);
+        assert_eq!(
+            parsed_oai.models.first().map(|m| m.display_name.as_str()),
+            Some("Astra 6.3")
+        );
+        assert!(parsed_oai.models.first().is_some_and(|m| m.is_default));
+        assert!(parsed_oai.models.get(1).is_some_and(|m| !m.is_default));
+
+        let ovpt_json = br#"{
+            "source": "c14_gateway_live",
+            "policy_locked": true,
+            "default_model_id": "astra-6.3",
+            "models": [
+                {
+                    "id": "qwen3-32b",
+                    "display_name": "Qwen 3 32B",
+                    "provider": "OVPT Local",
+                    "capabilities": ["text", "tools"],
+                    "context_window": 131072,
+                    "status": "active"
+                },
+                {
+                    "id": "astra-6.3",
+                    "display_name": "Astra 6.3",
+                    "provider": "OVPT Cloud (C14)",
+                    "capabilities": ["text", "streaming", "tools", "reasoning", "vision"],
+                    "context_window": 200000,
+                    "status": "active",
+                    "is_default": true
+                }
+            ]
+        }"#;
+        let parsed_ovpt = parse_dynamic_models_catalog_json(
+            ovpt_json,
+            "fallback",
+            String::from("2026-12-26T17:00:00Z"),
+            false,
+        )
+        .expect("parse ovpt");
+        assert!(parsed_ovpt.policy_locked);
+        assert_eq!(parsed_ovpt.default_model_id.as_deref(), Some("astra-6.3"));
+        assert!(parsed_ovpt.models.first().is_some_and(|m| !m.is_default));
+        assert!(parsed_ovpt.models.get(1).is_some_and(|m| m.is_default));
+
+        // Oversized payload > 1 MiB rejected fail-closed.
+        let oversized = vec![b' '; MAX_RELAY_RESPONSE_BYTES + 1];
+        assert!(matches!(
+            parse_dynamic_models_catalog_json(
+                &oversized,
+                "c14_gateway_live",
+                String::from("2026-12-26T17:00:00Z"),
+                true,
+            ),
+            Err(AifmRelayError::MalformedResponse { .. })
+        ));
+    }
+
+    #[test]
+    fn ux26_utc_iso8601_formatter_is_exact() {
+        assert_eq!(format_utc_iso8601_secs(0), "1970-01-01T00:00:00Z");
+        assert_eq!(
+            format_utc_iso8601_secs(1_796_601_600),
+            "2026-12-07T00:00:00Z"
+        );
+    }
+
+    #[tokio::test]
+    async fn ux26_fetch_models_catalog_http_discovers_astra_and_redacts_bearer_secret() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let canary_token = Zeroizing::new(String::from("SUPER_SECRET_RELAY_BEARER_CANARY_9988"));
+        let expected_auth = format!("authorization: bearer {}", canary_token.as_str());
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.expect("accept");
+            let mut buf = vec![0u8; 4096];
+            let n = sock.read(&mut buf).await.expect("read");
+            let req = String::from_utf8_lossy(buf.get(..n).unwrap_or(&[])).to_ascii_lowercase();
+            assert!(req.contains("get /v1/models http/1.1"));
+            assert!(req.contains(&expected_auth.to_ascii_lowercase()));
+            let body = r#"{"data":[{"id":"astra-6.3","display_name":"Astra 6.3","owned_by":"OVPT Cloud (C14)","capabilities":["text","streaming","tools","reasoning","vision"],"context_window":200000,"status":"active","is_default":true}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.expect("write");
+        });
+
+        let url = format!("http://{addr}/v1");
+        let catalog = fetch_models_catalog_http(
+            &url,
+            None,
+            None,
+            Some(&canary_token),
+            Duration::from_secs(5),
+            true,
+        )
+        .await
+        .expect("fetch catalog");
+        server.await.expect("server join");
+
+        assert_eq!(catalog.source, "c14_gateway_live");
+        assert!(catalog.policy_locked);
+        assert_eq!(catalog.default_model_id.as_deref(), Some("astra-6.3"));
+        assert_eq!(catalog.models.len(), 1);
+        assert_eq!(
+            catalog.models.first().map(|m| m.id.as_str()),
+            Some("astra-6.3")
+        );
+        assert_eq!(
+            catalog.models.first().map(|m| m.display_name.as_str()),
+            Some("Astra 6.3")
+        );
+
+        // Error path must never leak bearer secret in Display or Debug.
+        let closed_err = fetch_models_catalog_http(
+            "http://127.0.0.1:1/v1/models",
+            None,
+            None,
+            Some(&canary_token),
+            Duration::from_secs(2),
+            true,
+        )
+        .await
+        .expect_err("unreachable");
+        assert!(!format!("{closed_err}").contains(canary_token.as_str()));
+        assert!(!format!("{closed_err:?}").contains(canary_token.as_str()));
     }
 }

@@ -19,6 +19,7 @@ import { FixtureTransport } from "../test/fixtureTransport";
 describe("T-F014-014 · réponse IA V2", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
+    window.history.replaceState(null, "", "/");
   });
   it("rend le Markdown analysé par Rust et permet de copier le code", async () => {
     const user = userEvent.setup();
@@ -156,6 +157,7 @@ function profileQueries() {
 describe("T-F014-004 · conversation IA réelle projetée", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
+    window.history.replaceState(null, "", "/");
   });
 
   it("engage la version exacte, attend la réponse du daemon puis restaure le fil et sa provenance", async () => {

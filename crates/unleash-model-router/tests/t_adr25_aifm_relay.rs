@@ -1213,3 +1213,84 @@ async fn t_m55_c14_relay_enforces_workspace_least_privilege_before_network_io() 
 
     Ok(())
 }
+
+#[tokio::test]
+async fn t_ux26_aifm_relay_list_models_mtls_and_zero_secret() -> TestResult {
+    let mat = generate_mtls_test_material()?;
+    let server = LoopbackMtlsRelayServer::start(Arc::clone(&mat.server_config)).await?;
+    let canary_secret = "UX26_MTLS_BEARER_SECRET_CANARY_4242"; // gitleaks:allow
+    let tokens = Arc::new(RotatingTokenProvider::new([
+        canary_secret,
+        canary_secret,
+        canary_secret,
+    ]));
+    let cfg = AifmC14RelayConfig::new(server.base_url(), mat.ca_pem, mat.client_identity_pem);
+    let transport = AifmC14RelayTransport::new(cfg, tokens)?;
+
+    // 1. OVPT format on /internal/v1/worker-missions/models via mTLS.
+    let ovpt_body = r#"{
+        "source": "c14_gateway_live",
+        "policy_locked": true,
+        "default_model_id": "astra-6.3",
+        "models": [
+            {
+                "id": "astra-6.3",
+                "display_name": "Astra 6.3",
+                "provider": "OVPT Cloud (C14)",
+                "capabilities": ["text", "streaming", "tools", "reasoning", "vision"],
+                "context_window": 200000,
+                "status": "active",
+                "is_default": true
+            }
+        ]
+    }"#;
+    server.push_reply(ScriptedReply::Raw(http_json("200 OK", "", ovpt_body)));
+    let catalog = transport.list_models(true).await?;
+    assert_eq!(catalog.source, "c14_gateway_live");
+    assert!(catalog.policy_locked);
+    assert_eq!(catalog.default_model_id.as_deref(), Some("astra-6.3"));
+    assert_eq!(catalog.models.len(), 1);
+    assert_eq!(catalog.models[0].id, "astra-6.3");
+    assert_eq!(catalog.models[0].display_name, "Astra 6.3");
+
+    // 2. OpenAI-compatible format on explicit /v1/models URL via mTLS.
+    let openai_body = r#"{
+        "object": "list",
+        "data": [
+            { "id": "astra-6.3", "owned_by": "ovpt-c14", "context_window": 200000 },
+            { "id": "gemini-2.5-pro", "owned_by": "google", "context_window": 1048576 }
+        ]
+    }"#;
+    server.push_reply(ScriptedReply::Raw(http_json("200 OK", "", openai_body)));
+    let explicit_url = format!("{}/v1/models", server.base_url());
+    let oai_catalog = transport.list_models_from_url(&explicit_url, true).await?;
+    assert_eq!(oai_catalog.models.len(), 2);
+    assert_eq!(oai_catalog.default_model_id.as_deref(), Some("astra-6.3"));
+
+    let captured = server.captured();
+    assert_eq!(captured.len(), 2);
+    assert!(captured[0].had_client_cert, "mTLS client cert required");
+    assert_eq!(captured[0].method, "GET");
+    assert_eq!(captured[0].path, "/internal/v1/worker-missions/models");
+    assert_eq!(captured[1].method, "GET");
+    assert_eq!(captured[1].path, "/v1/models");
+
+    // 3. HTTP redirect rejected fail-closed and never leaks bearer secret in error/Debug.
+    server.push_reply(ScriptedReply::Raw(
+        b"HTTP/1.1 302 Found\r\nLocation: https://evil.example/v1/models\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            .to_vec(),
+    ));
+    let redirect_err = transport
+        .list_models(true)
+        .await
+        .expect_err("302 redirect must fail closed");
+    assert!(matches!(
+        redirect_err,
+        AifmRelayError::MalformedResponse { .. }
+    ));
+    assert!(!format!("{redirect_err}").contains(canary_secret));
+    assert!(!format!("{redirect_err:?}").contains(canary_secret));
+    assert!(!format!("{transport:?}").contains(canary_secret));
+
+    Ok(())
+}

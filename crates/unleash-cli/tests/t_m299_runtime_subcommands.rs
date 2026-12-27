@@ -794,3 +794,99 @@ fn t_m299_rbh011_runtime_subcommand_emits_single_line_ndjson_under_k8s_log_env()
         assert!(parsed.get("message").and_then(Value::as_str).is_some());
     }
 }
+
+#[tokio::test]
+async fn t_ux27_runtime_init_workspace_creates_verifies_writable_and_rejects_traversal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws_dir = tmp.path().join("work/persistent");
+    let state_dir = tmp.path().join("state");
+    let skills_dir = tmp.path().join("skills");
+
+    let cli = Cli::try_parse_from([
+        "unleash",
+        "runtime",
+        "init-workspace",
+        "--workspace-dir",
+        ws_dir.to_str().unwrap(),
+        "--state-dir",
+        state_dir.to_str().unwrap(),
+        "--skills-dir",
+        skills_dir.to_str().unwrap(),
+        "--mode",
+        "0750",
+    ])
+    .unwrap();
+    let out = run_cli(&cli).await.unwrap();
+    assert_eq!(out["status"], json!("ok"));
+    assert_eq!(out["mode"], json!("0750"));
+    assert!(ws_dir.is_dir());
+    assert!(state_dir.is_dir());
+    assert!(skills_dir.is_dir());
+    let dirs = out["directories"].as_array().unwrap();
+    assert_eq!(dirs.len(), 3);
+    assert!(dirs.iter().all(|d| d["writable"] == json!(true)));
+    // Aucun fichier sonde résiduel ne doit subsister après vérification.
+    for dir in [&ws_dir, &state_dir, &skills_dir] {
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+        #[cfg(unix)]
+        {
+            let mode = fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o750);
+        }
+    }
+
+    // Rejeu strictement idempotent.
+    let second = run_cli(&cli).await.unwrap();
+    assert_eq!(second["status"], json!("ok"));
+
+    // Cas négatifs sécurité : mode world (0755), traversée `..`, `.claude/`.
+    for bad_argv in [
+        vec![
+            "unleash",
+            "runtime",
+            "init-workspace",
+            "--workspace-dir",
+            ws_dir.to_str().unwrap(),
+            "--mode",
+            "0755",
+        ],
+        vec![
+            "unleash",
+            "runtime",
+            "init-workspace",
+            "--workspace-dir",
+            "/tmp/evil/../escape",
+        ],
+    ] {
+        let bad_cli = Cli::try_parse_from(bad_argv).unwrap();
+        assert!(run_cli(&bad_cli).await.is_err());
+    }
+
+    let claude_path = tmp.path().join(".claude/work");
+    let claude_cli = Cli::try_parse_from([
+        "unleash",
+        "runtime",
+        "init-workspace",
+        "--workspace-dir",
+        claude_path.to_str().unwrap(),
+    ])
+    .unwrap();
+    assert!(run_cli(&claude_cli).await.is_err());
+
+    // Env fallback via binaire CLI réel (`WORKSPACE_DIR` + `UNLEASH_SKILLS_DIR`).
+    let env_ws = tmp.path().join("env-work");
+    let env_skills = tmp.path().join("env-skills");
+    let bin_out = std::process::Command::new(env!("CARGO_BIN_EXE_unleash"))
+        .env("WORKSPACE_DIR", &env_ws)
+        .env("UNLEASH_SKILLS_DIR", &env_skills)
+        .args(["--json", "runtime", "init-workspace"])
+        .output()
+        .unwrap();
+    assert!(
+        bin_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&bin_out.stderr)
+    );
+    assert!(env_ws.is_dir());
+    assert!(env_skills.is_dir());
+}

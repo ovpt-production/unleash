@@ -147,16 +147,24 @@ export function AgentCreationForm({
             : "Aucune tâche proposée pour cette mission."
         }
       />
-      {task && taskRevision === undefined && taskEvents.state !== "loading" ? (
-        <p className="space-muted">
-          La révision de la tâche est requise dans les détails techniques.
-        </p>
-      ) : null}
-      <details className="space-muted">
+      <label className="space-field">
+        <span>Révision de tâche *</span>
+        <input
+          type="number"
+          min={1}
+          required
+          className="control-input mono"
+          value={technicalRevision || taskRevision || ""}
+          onChange={(event) => {
+            setTechnicalRevision(event.currentTarget.value);
+          }}
+        />
+      </label>
+      <details className="ovpt-disclosure space-muted">
         <summary>Détails techniques de la tâche</summary>
         <div className="space-form-grid">
           <label className="space-field">
-            <span>Identifiant de tâche (task_id)</span>
+            <span>Tâche associée (identifiant technique)</span>
             <input
               className="control-input mono"
               value={technicalTaskId || task?.id || ""}
@@ -167,20 +175,17 @@ export function AgentCreationForm({
               }}
             />
           </label>
-          <label className="space-field">
-            <span>Révision de tâche</span>
-            <input
-              type="number"
-              min={1}
-              className="control-input mono"
-              value={technicalRevision || taskRevision || ""}
-              onChange={(event) => {
-                setTechnicalRevision(event.currentTarget.value);
-              }}
-            />
-          </label>
         </div>
       </details>
+      {!canCreate ? (
+        <p className="space-muted">
+          {!projectId || mission?.projectId !== projectId
+            ? "Sélectionnez un projet et une mission active avant de créer un agent."
+            : !isValidUuid(taskId)
+              ? "Choisissez une tâche associée pour activer la création."
+              : "Renseignez la révision de tâche (>= 1) pour activer la création."}
+        </p>
+      ) : null}
       <div className="space-actions">
         <Button
           type="submit"

@@ -16,8 +16,10 @@ import {
   formatApprovalReason,
   formatEnumLabel,
   isValidUuid,
+  readUrlSearchParam,
   useProjectDirectory,
   useSpaceCommand,
+  useUrlSearchParamSync,
 } from "./shared";
 import { BackupsPanel } from "./terminals/BackupsPanel";
 import {
@@ -62,22 +64,39 @@ export function TerminalsSpace({
     uuid: string;
     forId: string | null;
     forRequest: number;
-  } | null>(null);
+  } | null>(() => {
+    const fromUrl = readUrlSearchParam("terminal");
+    return fromUrl
+      ? { uuid: fromUrl, forId: requestedTerminalId, forRequest: selectionRequest }
+      : null;
+  });
   const clearedExternal =
     manualSelection !== null &&
     manualSelection.forId === requestedTerminalId &&
     manualSelection.forRequest === selectionRequest;
   const externalTarget = clearedExternal ? null : requestedTerminalId;
   const selectedProcessUuid = clearedExternal ? manualSelection.uuid : null;
-  const [selectedActionId, setSelectedActionId] = useState<string | null>(null);
+  const [selectedActionId, setSelectedActionId] = useState<string | null>(() =>
+    readUrlSearchParam("action"),
+  );
   const [logs, setLogs] = useState<{ key: string; offset: number } | null>(null);
   const [tail, setTail] = useState<{ key: string; head: number } | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [inputSeqs, setInputSeqs] = useState<Record<string, number>>({});
-  const [backupsOpened, setBackupsOpened] = useState(false);
+  const [backupsOpened, setBackupsOpened] = useState(
+    () => readUrlSearchParam("activityTab") === "backups",
+  );
   const [rows, setRows] = useState(24);
   const [cols, setCols] = useState(100);
-  const [recoveryFilter, setRecoveryFilter] = useState("");
+  const [recoveryFilter, setRecoveryFilter] = useState(
+    () => readUrlSearchParam("recoveryFilter") ?? "",
+  );
+  useUrlSearchParamSync({
+    terminal: selectedProcessUuid,
+    action: selectedActionId,
+    recoveryFilter: recoveryFilter.trim() || null,
+    activityTab: backupsOpened ? "backups" : null,
+  });
   const ptyInputRef = useRef<HTMLInputElement | null>(null);
   const [reconcileOutcome, setReconcileOutcome] = useState<ReconcileOutcomeChoice | "">("");
   const [reconcileReason, setReconcileReason] = useState(
@@ -468,6 +487,20 @@ export function TerminalsSpace({
                 Arrêter le processus
               </Button>
             </div>
+            {readOnlySession ||
+            !hasTerminalTarget ||
+            !isProcessActive ||
+            actionRevision === null ? (
+              <p className="space-muted space-mt-1">
+                {readOnlySession
+                  ? "Les actions de contrôle terminal sont désactivées en session lecture seule."
+                  : !hasTerminalTarget
+                    ? "Sélectionnez un terminal actif dans un projet."
+                    : !isProcessActive
+                      ? "Le processus sélectionné n’est plus actif."
+                      : "Révision de contrôle non confirmée."}
+              </p>
+            ) : null}
             {isProcessActive && !hasControlLease ? (
               <p className="space-muted">Prenez le contrôle pour écrire dans ce terminal.</p>
             ) : null}
@@ -640,7 +673,7 @@ export function TerminalsSpace({
                       </Button>
                     </div>
                     <p className="mono space-muted">
-                      Offset {String(page.offset)} · séquence d’entrée {String(effectiveInputSeq)}
+                      Position du journal {String(page.offset)} · entrée {String(effectiveInputSeq)}
                     </p>
                   </>
                 )}
@@ -661,7 +694,7 @@ export function TerminalsSpace({
         />
       </section>
 
-      <details className="panel-card space-panel local-disclosure terminal-support">
+      <details className="ovpt-disclosure panel-card space-panel local-disclosure terminal-support">
         <summary>
           Actions à réconcilier{" "}
           {recoveryItems.length > 0 ? `(${String(recoveryItems.length)})` : ""}
@@ -706,14 +739,14 @@ export function TerminalsSpace({
                       <div>
                         <strong>{formatApprovalReason(item.reason)}</strong>
                         <p className="space-subtitle">{formatEnumLabel(item.classification)}</p>
-                        <details className="local-disclosure">
+                        <details className="ovpt-disclosure local-disclosure">
                           <summary>Détails techniques</summary>
                           <p className="mono">
                             {item.actionId} · {formatEnumLabel(item.reconcileStrategy)} · rév{" "}
                             {String(item.revision)}
                           </p>
                           {item.lastDispatchId ? (
-                            <p className="mono">Dispatch {item.lastDispatchId}</p>
+                            <p className="mono">Envoi {item.lastDispatchId}</p>
                           ) : null}
                         </details>
                       </div>
@@ -828,6 +861,21 @@ export function TerminalsSpace({
               Réconcilier processus
             </Button>
           </div>
+          {readOnlySession ||
+          !selectedRecoveryItem ||
+          !reconcileOutcome ||
+          !reconcileReason.trim() ||
+          !canReconcileProcess ? (
+            <p className="space-muted space-mt-1">
+              {readOnlySession
+                ? "La réconciliation est désactivée en session lecture seule."
+                : !selectedRecoveryItem
+                  ? "Sélectionnez une action en issue inconnue dans la liste."
+                  : !reconcileOutcome || !reconcileReason.trim()
+                    ? "Choisissez une issue constatée et renseignez le motif pour enregistrer le constat."
+                    : "La réconciliation de processus requiert un terminal actif et un identifiant d’envoi."}
+            </p>
+          ) : null}
 
           <div className="space-form-grid">
             <label className="space-field">
@@ -900,13 +948,27 @@ export function TerminalsSpace({
               Enregistrer la décision
             </Button>
           </div>
+          {!canResolveOutcome ? (
+            <p className="space-muted space-mt-1">
+              {readOnlySession
+                ? "Action désactivée en session lecture seule."
+                : !selectedRecoveryItem
+                  ? "Sélectionnez d’abord une action à réconcilier."
+                  : humanDisposition === ""
+                    ? "Choisissez une décision humaine."
+                    : !confirmResolveOutcome
+                      ? "Cochez la confirmation explicite avant d’enregistrer la décision."
+                      : "Renseignez un motif pour enregistrer la décision."}
+            </p>
+          ) : null}
         </section>
       </details>
 
       <details
-        className="panel-card space-panel local-disclosure terminal-support"
+        className="ovpt-disclosure panel-card space-panel local-disclosure terminal-support"
+        open={backupsOpened}
         onToggle={(event) => {
-          if (event.currentTarget.open) setBackupsOpened(true);
+          setBackupsOpened(event.currentTarget.open);
         }}
       >
         <summary>Sauvegardes et restauration</summary>

@@ -2,11 +2,17 @@
 
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
+import { ExternalLink, ShieldCheck } from "lucide-react";
 import { HumanTime } from "../../components/ui/HumanTime";
 import { AiLogicAssistButton } from "../../components/ui/AiLogicAssistModal";
 import { StructuredDetailModal } from "../../components/ui/StructuredDetailModal";
 import { TechnicalDetails } from "../../components/ui/TechnicalDetails";
 import { SmartField } from "../../components/SmartField";
+import {
+  isEnterprisePolicyLocked,
+  isK8sManagedWorkspace,
+  resolveAiGuardConsoleUrl,
+} from "../../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import { formatReadableWorkspaceLabel, formatWorkspaceScopeTooltip } from "../../ipc/webBridge";
 import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
@@ -26,8 +32,10 @@ import {
   readOptionalNumber,
   readOptionalString,
   readString,
+  readUrlSearchParam,
   useProjectDirectory,
   useSpaceCommand,
+  useUrlSearchParamSync,
 } from "../shared";
 import { decodeDaemonMeta } from "./settingsReads";
 
@@ -177,8 +185,13 @@ function decodePolicySummary(value: unknown): PolicySummaryView {
 }
 
 export function GuardSettings({ transport }: { transport: TransportAdapter }) {
-  const { dataWorkspaceScope, remoteSession } = useRuntimeContext();
+  const { dataWorkspaceScope, persistentWorkspace, remoteSession } = useRuntimeContext();
   const readOnlySession = remoteSession?.read_only === true;
+  const isEnterpriseMode =
+    isEnterprisePolicyLocked(remoteSession) ||
+    isK8sManagedWorkspace(remoteSession) ||
+    persistentWorkspace !== null;
+  const aiGuardConsoleUrl = resolveAiGuardConsoleUrl(remoteSession);
   const activeWorkspaceLabel = dataWorkspaceScope
     ? formatReadableWorkspaceLabel(dataWorkspaceScope.label, dataWorkspaceScope.slug)
     : null;
@@ -186,7 +199,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
     ? formatWorkspaceScopeTooltip(dataWorkspaceScope)
     : null;
   const [attempt, setAttempt] = useState(0);
-  const [policyScopeKind, setPolicyScopeKind] = useState<"project" | "global">("project");
+  const [policyScopeKind, setPolicyScopeKind] = useState<"project" | "global">(() =>
+    readUrlSearchParam("guardScope") === "global" ? "global" : "project",
+  );
   const [targetIsolationEdit, setTargetIsolation] = useState<{
     scope: string;
     mode: "strict" | "standard";
@@ -203,7 +218,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
     | "workflow"
   >("agent");
   const [suspendReason, setSuspendReason] = useState("Suspension préventive");
-  const [examinedApprovalId, setExaminedApprovalId] = useState<string | null>(null);
+  const [examinedApprovalId, setExaminedApprovalId] = useState<string | null>(() =>
+    readUrlSearchParam("approval"),
+  );
   const [inspectGuardOpen, setInspectGuardOpen] = useState(false);
   const lastSubmittedApprovalIdRef = useRef<string | null>(null);
   const [approvalReason, setApprovalReason] = useState("");
@@ -252,10 +269,15 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
   const secretRefsRead = useIpcRead(
     transport,
     "GetSecretReferenceStatus",
-    guardSecretsReq,
+    isEnterpriseMode ? null : guardSecretsReq,
     decodeSecretRefs,
     attempt,
   );
+
+  useUrlSearchParamSync({
+    guardScope: policyScopeKind === "global" ? "global" : null,
+    approval: examinedApprovalId,
+  });
 
   const refresh = useCallback(() => {
     setAttempt((n) => n + 1);
@@ -416,7 +438,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                           data-testid="guard-approval-workspace-badge"
                           title={activeWorkspaceTooltip}
                         >
-                          <span className="badge">Workspace : {activeWorkspaceLabel}</span>
+                          <span className="badge">Espace de travail : {activeWorkspaceLabel}</span>
                         </p>
                       ) : null}
                       {expiresAtLabel ? (
@@ -496,7 +518,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               </div>
               {activeWorkspaceLabel && activeWorkspaceTooltip ? (
                 <div data-testid="approval-examine-workspace" title={activeWorkspaceTooltip}>
-                  <dt>Workspace</dt>
+                  <dt>Espace de travail</dt>
                   <dd>
                     <span className="badge">{activeWorkspaceLabel}</span>
                   </dd>
@@ -687,275 +709,330 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
         </section>
       </div>
 
-      <div className="space-form-grid">
-        <SmartField
-          label="Projet cible"
-          value={activeProject ?? ""}
-          options={projectsDir.projects.map((project) => ({
-            value: project.id,
-            label: project.name,
-            keywords: [project.id],
-          }))}
-          disabled={policyScopeKind === "global"}
-          onValueChange={(id) => {
-            projectsDir.setSelectedProjectId(id || null);
-          }}
-        />
-        <label className="space-field">
-          <span>Portée de l’isolation</span>
-          <select
-            className="control-input"
-            value={policyScopeKind}
-            onChange={(event) => {
-              const value = event.currentTarget.value;
-              if (value === "project" || value === "global") {
-                setPolicyScopeKind(value);
-                setTargetIsolation(null);
-              }
-            }}
-          >
-            <option value="project">Projet sélectionné</option>
-            <option value="global">Tous les projets</option>
-          </select>
-        </label>
-        <label className="space-field">
-          <span>Mode d&apos;isolation cible</span>
-          <select
-            className="control-input mono"
-            value={targetIsolation}
-            onChange={(e) => {
-              const v = e.currentTarget.value;
-              if (policyTarget && (v === "strict" || v === "standard")) {
-                setTargetIsolation({ scope: policyTarget, mode: v });
-              }
-            }}
-          >
-            <option value="strict">Strict · confinement OS</option>
-            <option value="standard">Standard</option>
-          </select>
-        </label>
-      </div>
-
-      <div className="space-actions space-mt-2">
-        <Button
-          className="control-button control-button-primary"
-          isDisabled={!canSubmitPolicy}
-          onPress={() => {
-            if (!canSubmitPolicy) {
-              return;
-            }
-            const policyState = policyRead.data;
-            if (policyScopeKind === "global" && authorityGeneration) {
-              void cmd.submit("SetPolicy", {
-                projectId: null,
-                aggregateId: authorityGeneration,
-                expectedRevision: policyState.globalPolicyRevision ?? 0,
-                payload: {
-                  scope_kind: "global",
-                  scope_id: "global",
-                  isolation_mode: targetIsolation,
-                  policy_version: "v1",
-                  reason: `Application isolation ${targetIsolation}`,
-                },
-              });
-            } else if (activeProject) {
-              void cmd.submit("SetPolicy", {
-                projectId: activeProject,
-                aggregateId: activeProject,
-                expectedRevision: policyState.projectPolicyRevision ?? 0,
-                payload: {
-                  scope_kind: "project",
-                  scope_id: activeProject,
-                  isolation_mode: targetIsolation,
-                  policy_version: "v1",
-                  reason: `Application isolation ${targetIsolation}`,
-                },
-              });
-            }
-          }}
+      {isEnterpriseMode ? (
+        <section
+          className="space-subcard space-mt-3 space-stack"
+          aria-label="Gouvernance AI-Guard"
+          data-testid="enterprise-guard-summary"
         >
-          Appliquer le mode {targetIsolation}
-        </Button>
-      </div>
+          <div className="ui-remote-card-head">
+            <ShieldCheck size={17} strokeWidth={1.85} aria-hidden="true" />
+            <strong>Gouvernance et isolation gérées par AI-Guard</strong>
+          </div>
+          <p className="space-subtitle">
+            Le transport mTLS, les règles d’isolation et la révocation de sujets sont verrouillés
+            par votre organisation dans cet espace confiné. Consultez la console AI-Guard pour
+            administrer les politiques.
+          </p>
+          {aiGuardConsoleUrl ? (
+            <div className="space-actions">
+              <a
+                href={aiGuardConsoleUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="control-button control-button-primary"
+                data-testid="enterprise-guard-aiguard-link"
+              >
+                <span>Ouvrir la console AI-Guard</span>
+                <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
+              </a>
+            </div>
+          ) : null}
+        </section>
+      ) : (
+        <>
+          <div className="space-form-grid">
+            <SmartField
+              label="Projet cible"
+              value={activeProject ?? ""}
+              options={projectsDir.projects.map((project) => ({
+                value: project.id,
+                label: project.name,
+                keywords: [project.id],
+              }))}
+              disabled={policyScopeKind === "global"}
+              onValueChange={(id) => {
+                projectsDir.setSelectedProjectId(id || null);
+              }}
+            />
+            <label className="space-field">
+              <span>Portée de l’isolation</span>
+              <select
+                className="control-input"
+                value={policyScopeKind}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  if (value === "project" || value === "global") {
+                    setPolicyScopeKind(value);
+                    setTargetIsolation(null);
+                  }
+                }}
+              >
+                <option value="project">Projet sélectionné</option>
+                <option value="global">Tous les projets</option>
+              </select>
+            </label>
+            <label className="space-field">
+              <span>Mode d&apos;isolation cible</span>
+              <select
+                className="control-input mono"
+                value={targetIsolation}
+                onChange={(e) => {
+                  const v = e.currentTarget.value;
+                  if (policyTarget && (v === "strict" || v === "standard")) {
+                    setTargetIsolation({ scope: policyTarget, mode: v });
+                  }
+                }}
+              >
+                <option value="strict">Strict · confinement OS</option>
+                <option value="standard">Standard</option>
+              </select>
+            </label>
+          </div>
 
-      <details className="space-subcard local-disclosure space-mt-3">
-        <summary>Configuration AI-Guard</summary>
-        <div className="space-form-grid">
-          <label className="space-field">
-            <span>Mode AI-Guard</span>
-            <select
-              aria-label="Mode AI-Guard"
-              className="control-input mono"
-              value={effectiveGuardMode}
-              onChange={(e) => {
-                const nextMode = normalizeGuardMode(e.currentTarget.value);
-                setGuardModeEdit(nextMode);
-                if (nextMode !== "broker_only" && effectiveGuardTransport === "none") {
-                  setGuardTransportEdit("https_tls");
+          <div className="space-actions space-mt-2">
+            <Button
+              className="control-button control-button-primary"
+              isDisabled={!canSubmitPolicy}
+              onPress={() => {
+                if (!canSubmitPolicy) {
+                  return;
+                }
+                const policyState = policyRead.data;
+                if (policyScopeKind === "global" && authorityGeneration) {
+                  void cmd.submit("SetPolicy", {
+                    projectId: null,
+                    aggregateId: authorityGeneration,
+                    expectedRevision: policyState.globalPolicyRevision ?? 0,
+                    payload: {
+                      scope_kind: "global",
+                      scope_id: "global",
+                      isolation_mode: targetIsolation,
+                      policy_version: "v1",
+                      reason: `Application isolation ${targetIsolation}`,
+                    },
+                  });
+                } else if (activeProject) {
+                  void cmd.submit("SetPolicy", {
+                    projectId: activeProject,
+                    aggregateId: activeProject,
+                    expectedRevision: policyState.projectPolicyRevision ?? 0,
+                    payload: {
+                      scope_kind: "project",
+                      scope_id: activeProject,
+                      isolation_mode: targetIsolation,
+                      policy_version: "v1",
+                      reason: `Application isolation ${targetIsolation}`,
+                    },
+                  });
                 }
               }}
             >
-              <option value="broker_only">Courtier seul</option>
-              <option value="guard_optional">Guard facultatif · repli local</option>
-              <option value="guard_required">Guard obligatoire</option>
-            </select>
-          </label>
-          <label className="space-field">
-            <span>Transport AI-Guard</span>
-            <select
-              aria-label="Transport AI-Guard"
-              className="control-input"
-              value={effectiveGuardMode === "broker_only" ? "none" : effectiveGuardTransport}
-              disabled={effectiveGuardMode === "broker_only"}
-              onChange={(e) => {
-                setGuardTransportEdit(normalizeGuardTransport(e.currentTarget.value));
-              }}
-            >
-              <option value="none">Aucun transport externe</option>
-              <option value="https_tls">HTTPS chiffré (TLS)</option>
-              <option value="https_mtls">HTTPS authentifié mutuellement (mTLS)</option>
-              <option value="http">HTTP local uniquement</option>
-            </select>
-          </label>
-          <label className="space-field">
-            <span>Traitement des approbations AI-Guard</span>
-            <select
-              aria-label="Traitement des approbations AI-Guard"
-              className="control-input mono"
-              value={
-                effectiveGuardMode === "broker_only"
-                  ? "none_accepted"
-                  : effectiveGuardMappingProfile
-              }
-              disabled={effectiveGuardMode === "broker_only"}
-              onChange={(e) => {
-                setGuardMappingEdit(normalizeGuardMappingProfile(e.currentTarget.value));
-              }}
-            >
-              <option value="none_accepted">Aucun profil externe</option>
-              <option value="unleash.guard_mapping.approval_v1">Approbation humaine v1</option>
-            </select>
-          </label>
-          <label className="space-field">
-            <span>Adresse AI-Guard</span>
-            <input
-              aria-label="Adresse AI-Guard"
-              className="control-input mono"
-              value={effectiveGuardEndpoint}
-              placeholder="https://guard.local:8443 ou http://127.0.0.1:8080"
-              disabled={effectiveGuardMode === "broker_only"}
-              onChange={(e) => {
-                setGuardEndpointEdit(e.currentTarget.value);
-              }}
-            />
-          </label>
-          <SmartField
-            label="Référence secret AI-Guard"
-            value={effectiveGuardSecretRef}
-            options={[
-              { value: "", label: "Aucune référence" },
-              ...secretRefs.map((ref) => ({
-                value: ref.refId,
-                label: ref.purpose || ref.namespace,
-                description: formatEnumLabel(ref.status),
-                keywords: [ref.refId],
-              })),
-            ]}
-            disabled={effectiveGuardMode === "broker_only"}
-            onValueChange={setGuardSecretRefEdit}
-          />
-          {effectiveGuardMode === "guard_optional" ? (
-            <SmartField
-              label="Politique de repli AI-Guard"
-              value={effectiveGuardFallback}
-              options={[
-                {
-                  value: LOCAL_FALLBACK_POLICY,
-                  label: "Repli local préautorisé",
-                  keywords: [LOCAL_FALLBACK_POLICY],
-                },
-              ]}
-              placeholder="Choisir le repli"
-              onValueChange={setGuardFallbackEdit}
-            />
+              Appliquer le mode {targetIsolation}
+            </Button>
+          </div>
+          {!canSubmitPolicy && !submittingCmd ? (
+            <p className="space-muted">
+              {readOnlySession
+                ? "Modification désactivée en session lecture seule."
+                : policyScopeKind === "project" && !activeProject
+                  ? "Sélectionnez un projet cible ou passez sur la portée globale pour appliquer ce mode."
+                  : "Lecture de la politique active requise avant application."}
+            </p>
           ) : null}
-          <label className="space-field">
-            <span>Motif configuration AI-Guard</span>
-            <input
-              aria-label="Motif configuration AI-Guard"
-              className="control-input"
-              value={guardConfigReason}
-              onChange={(e) => {
-                setGuardConfigReason(e.currentTarget.value);
-              }}
-            />
-          </label>
-        </div>
-        <div className="space-actions space-mt-2">
-          <Button
-            className="control-button"
-            isDisabled={!canSubmitGuardConfig}
-            onPress={() => {
-              if (
-                !canSubmitGuardConfig ||
-                !authorityGeneration ||
-                !isValidUuid(authorityGeneration)
-              ) {
-                return;
-              }
-              const isBrokerOnly = effectiveGuardMode === "broker_only";
-              void cmd.submit("ConfigureGuard", {
-                projectId: null,
-                aggregateId: authorityGeneration,
-                expectedRevision: loadedGuardCfg?.revision ?? 0,
-                payload: {
-                  config: {
-                    config_id: "default",
-                    guard_mode: effectiveGuardMode,
-                    endpoint:
-                      isBrokerOnly || effectiveGuardEndpoint.trim().length === 0
-                        ? null
-                        : effectiveGuardEndpoint.trim(),
-                    transport: isBrokerOnly ? "none" : effectiveGuardTransport,
-                    secret_ref_id:
-                      isBrokerOnly || effectiveGuardSecretRef.trim().length === 0
-                        ? null
-                        : effectiveGuardSecretRef.trim(),
-                    evaluate_timeout_ms: 2000,
-                    health_check_interval_s: 30,
-                    decision_cache_max_age_s: 300,
-                    fallback_policy_ref:
-                      effectiveGuardMode === "guard_optional" &&
-                      effectiveGuardFallback.trim().length > 0
-                        ? effectiveGuardFallback.trim()
-                        : null,
-                    guard_mapping_profile: isBrokerOnly
+
+          <details className="space-subcard local-disclosure space-mt-3">
+            <summary>Configuration AI-Guard</summary>
+            <div className="space-form-grid">
+              <label className="space-field">
+                <span>Mode AI-Guard</span>
+                <select
+                  aria-label="Mode AI-Guard"
+                  className="control-input mono"
+                  value={effectiveGuardMode}
+                  onChange={(e) => {
+                    const nextMode = normalizeGuardMode(e.currentTarget.value);
+                    setGuardModeEdit(nextMode);
+                    if (nextMode !== "broker_only" && effectiveGuardTransport === "none") {
+                      setGuardTransportEdit("https_tls");
+                    }
+                  }}
+                >
+                  <option value="broker_only">Courtier seul</option>
+                  <option value="guard_optional">Guard facultatif · repli local</option>
+                  <option value="guard_required">Guard obligatoire</option>
+                </select>
+              </label>
+              <label className="space-field">
+                <span>Transport AI-Guard</span>
+                <select
+                  aria-label="Transport AI-Guard"
+                  className="control-input"
+                  value={effectiveGuardMode === "broker_only" ? "none" : effectiveGuardTransport}
+                  disabled={effectiveGuardMode === "broker_only"}
+                  onChange={(e) => {
+                    setGuardTransportEdit(normalizeGuardTransport(e.currentTarget.value));
+                  }}
+                >
+                  <option value="none">Aucun transport externe</option>
+                  <option value="https_tls">HTTPS chiffré (TLS)</option>
+                  <option value="https_mtls">HTTPS authentifié mutuellement (mTLS)</option>
+                  <option value="http">HTTP local uniquement</option>
+                </select>
+              </label>
+              <label className="space-field">
+                <span>Traitement des approbations AI-Guard</span>
+                <select
+                  aria-label="Traitement des approbations AI-Guard"
+                  className="control-input mono"
+                  value={
+                    effectiveGuardMode === "broker_only"
                       ? "none_accepted"
-                      : effectiveGuardMappingProfile,
-                    reason: guardConfigReason.trim(),
-                  },
-                },
-              });
-            }}
-          >
-            Enregistrer la configuration de garde
-          </Button>
-          {effectiveGuardMode === "guard_optional" &&
-          effectiveGuardFallback !== LOCAL_FALLBACK_POLICY ? (
-            <AiLogicAssistButton
-              transport={transport}
-              projectId={activeProject}
-              domain="guard"
-              errorSummary="Le mode garde facultative nécessite une politique de repli local préautorisée."
-              currentValue={`mode=${effectiveGuardMode}, fallback=${effectiveGuardFallback || "aucun"}`}
-              compact
-              onApplyProposal={() => {
-                setGuardFallbackEdit(LOCAL_FALLBACK_POLICY);
-              }}
-            />
-          ) : null}
-        </div>
-      </details>
+                      : effectiveGuardMappingProfile
+                  }
+                  disabled={effectiveGuardMode === "broker_only"}
+                  onChange={(e) => {
+                    setGuardMappingEdit(normalizeGuardMappingProfile(e.currentTarget.value));
+                  }}
+                >
+                  <option value="none_accepted">Aucun profil externe</option>
+                  <option value="unleash.guard_mapping.approval_v1">Approbation humaine v1</option>
+                </select>
+              </label>
+              <label className="space-field">
+                <span>Adresse AI-Guard</span>
+                <input
+                  aria-label="Adresse AI-Guard"
+                  className="control-input mono"
+                  value={effectiveGuardEndpoint}
+                  placeholder="https://guard.local:8443 ou http://127.0.0.1:8080"
+                  disabled={effectiveGuardMode === "broker_only"}
+                  onChange={(e) => {
+                    setGuardEndpointEdit(e.currentTarget.value);
+                  }}
+                />
+              </label>
+              <SmartField
+                label="Référence secret AI-Guard"
+                value={effectiveGuardSecretRef}
+                options={[
+                  { value: "", label: "Aucune référence" },
+                  ...secretRefs.map((ref) => ({
+                    value: ref.refId,
+                    label: ref.purpose || ref.namespace,
+                    description: formatEnumLabel(ref.status),
+                    keywords: [ref.refId],
+                  })),
+                ]}
+                disabled={effectiveGuardMode === "broker_only"}
+                onValueChange={setGuardSecretRefEdit}
+              />
+              {effectiveGuardMode === "guard_optional" ? (
+                <SmartField
+                  label="Politique de repli AI-Guard"
+                  value={effectiveGuardFallback}
+                  options={[
+                    {
+                      value: LOCAL_FALLBACK_POLICY,
+                      label: "Repli local préautorisé",
+                      keywords: [LOCAL_FALLBACK_POLICY],
+                    },
+                  ]}
+                  placeholder="Choisir le repli"
+                  onValueChange={setGuardFallbackEdit}
+                />
+              ) : null}
+              <label className="space-field">
+                <span>Motif configuration AI-Guard</span>
+                <input
+                  aria-label="Motif configuration AI-Guard"
+                  className="control-input"
+                  value={guardConfigReason}
+                  onChange={(e) => {
+                    setGuardConfigReason(e.currentTarget.value);
+                  }}
+                />
+              </label>
+            </div>
+            <div className="space-actions space-mt-2">
+              <Button
+                className="control-button"
+                isDisabled={!canSubmitGuardConfig}
+                onPress={() => {
+                  if (
+                    !canSubmitGuardConfig ||
+                    !authorityGeneration ||
+                    !isValidUuid(authorityGeneration)
+                  ) {
+                    return;
+                  }
+                  const isBrokerOnly = effectiveGuardMode === "broker_only";
+                  void cmd.submit("ConfigureGuard", {
+                    projectId: null,
+                    aggregateId: authorityGeneration,
+                    expectedRevision: loadedGuardCfg?.revision ?? 0,
+                    payload: {
+                      config: {
+                        config_id: "default",
+                        guard_mode: effectiveGuardMode,
+                        endpoint:
+                          isBrokerOnly || effectiveGuardEndpoint.trim().length === 0
+                            ? null
+                            : effectiveGuardEndpoint.trim(),
+                        transport: isBrokerOnly ? "none" : effectiveGuardTransport,
+                        secret_ref_id:
+                          isBrokerOnly || effectiveGuardSecretRef.trim().length === 0
+                            ? null
+                            : effectiveGuardSecretRef.trim(),
+                        evaluate_timeout_ms: 2000,
+                        health_check_interval_s: 30,
+                        decision_cache_max_age_s: 300,
+                        fallback_policy_ref:
+                          effectiveGuardMode === "guard_optional" &&
+                          effectiveGuardFallback.trim().length > 0
+                            ? effectiveGuardFallback.trim()
+                            : null,
+                        guard_mapping_profile: isBrokerOnly
+                          ? "none_accepted"
+                          : effectiveGuardMappingProfile,
+                        reason: guardConfigReason.trim(),
+                      },
+                    },
+                  });
+                }}
+              >
+                Enregistrer la configuration de garde
+              </Button>
+              {effectiveGuardMode === "guard_optional" &&
+              effectiveGuardFallback !== LOCAL_FALLBACK_POLICY ? (
+                <AiLogicAssistButton
+                  transport={transport}
+                  projectId={activeProject}
+                  domain="guard"
+                  errorSummary="Le mode garde facultative nécessite une politique de repli local préautorisée."
+                  currentValue={`mode=${effectiveGuardMode}, fallback=${effectiveGuardFallback || "aucun"}`}
+                  compact
+                  onApplyProposal={() => {
+                    setGuardFallbackEdit(LOCAL_FALLBACK_POLICY);
+                  }}
+                />
+              ) : null}
+            </div>
+            {!canSubmitGuardConfig && !submittingCmd ? (
+              <p className="space-muted">
+                {readOnlySession
+                  ? "Configuration verrouillée en session lecture seule."
+                  : !guardConfigReason.trim()
+                    ? "Renseignez un motif pour enregistrer la configuration."
+                    : effectiveGuardMode === "guard_optional" &&
+                        effectiveGuardFallback !== LOCAL_FALLBACK_POLICY
+                      ? "Choisissez la politique de repli local préautorisée pour ce mode."
+                      : "Attendez la lecture complète de la politique active."}
+              </p>
+            ) : null}
+          </details>
+        </>
+      )}
 
       <StructuredDetailModal
         isOpen={inspectGuardOpen}
@@ -1016,95 +1093,104 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
         }}
       />
 
-      <details className="space-subcard local-disclosure space-mt-3">
-        <summary>Suspension d’un sujet</summary>
-        <div className="space-form-grid">
-          <label className="space-field">
-            <span>Type de sujet</span>
-            <select
-              aria-label="Type de sujet à suspendre"
-              className="control-input"
-              value={subjectKind}
-              disabled={readOnlySession || submittingCmd}
-              onChange={(event) => {
-                const v = event.currentTarget.value;
-                if (
-                  v === "agent" ||
-                  v === "actor" ||
-                  v === "provider_account" ||
-                  v === "connector_account" ||
-                  v === "skill" ||
-                  v === "automation" ||
-                  v === "client" ||
-                  v === "workflow"
-                ) {
-                  setSubjectKind(v);
-                }
-              }}
-            >
-              <option value="agent">Agent</option>
-              <option value="actor">Acteur</option>
-              <option value="provider_account">Compte fournisseur IA</option>
-              <option value="connector_account">Compte connecteur</option>
-              <option value="skill">Compétence</option>
-              <option value="automation">Automatisation</option>
-              <option value="client">Client</option>
-              <option value="workflow">Workflow</option>
-            </select>
-          </label>
-          <label className="space-field">
-            <span>Identifiant UUID du sujet</span>
-            <input
-              aria-label="Identifiant du sujet"
-              className="control-input mono"
-              value={subjectId}
-              disabled={readOnlySession || submittingCmd}
-              placeholder="00000000-0000-4000-8000-000000000000"
-              onChange={(event) => {
-                setSubjectId(event.currentTarget.value);
-              }}
-            />
-          </label>
-          <label className="space-field">
-            <span>Motif de suspension</span>
-            <input
-              aria-label="Motif de suspension"
-              className="control-input"
-              value={suspendReason}
-              disabled={readOnlySession || submittingCmd}
-              onChange={(event) => {
-                setSuspendReason(event.currentTarget.value);
-              }}
-            />
-          </label>
-        </div>
-        <Button
-          className="control-button space-mt-2"
-          isPending={submittingCmd}
-          isDisabled={
-            readOnlySession || submittingCmd || !isValidUuid(subjectId) || !suspendReason.trim()
-          }
-          onPress={() => {
-            if (readOnlySession || submittingCmd || !isValidUuid(subjectId)) return;
-            // AUD-P5-UNLEASH-009 : transmettre `subject_kind` obligatoire + `expectedRevision: 0`
-            // pour une nouvelle suspension (au lieu de 1 codé en dur sans subject_kind).
-            void cmd.submit("SuspendSubject", {
-              projectId: null,
-              aggregateId: subjectId.trim(),
-              expectedRevision: 0,
-              payload: {
-                subject_kind: subjectKind,
-                subject_id: subjectId.trim(),
-                scope_kind: "global",
-                scope_id: "global",
-                reason: suspendReason.trim(),
-              },
-            });
-          }}
-        >
-          Suspendre le sujet
-        </Button>
-      </details>
+      {!isEnterpriseMode ? (
+        <details className="space-subcard local-disclosure space-mt-3">
+          <summary>Suspension d’un sujet</summary>
+          <div className="space-form-grid">
+            <label className="space-field">
+              <span>Type de sujet</span>
+              <select
+                aria-label="Type de sujet à suspendre"
+                className="control-input"
+                value={subjectKind}
+                disabled={readOnlySession || submittingCmd}
+                onChange={(event) => {
+                  const v = event.currentTarget.value;
+                  if (
+                    v === "agent" ||
+                    v === "actor" ||
+                    v === "provider_account" ||
+                    v === "connector_account" ||
+                    v === "skill" ||
+                    v === "automation" ||
+                    v === "client" ||
+                    v === "workflow"
+                  ) {
+                    setSubjectKind(v);
+                  }
+                }}
+              >
+                <option value="agent">Agent</option>
+                <option value="actor">Acteur</option>
+                <option value="provider_account">Compte fournisseur IA</option>
+                <option value="connector_account">Compte connecteur</option>
+                <option value="skill">Compétence</option>
+                <option value="automation">Automatisation</option>
+                <option value="client">Client</option>
+                <option value="workflow">Workflow</option>
+              </select>
+            </label>
+            <label className="space-field">
+              <span>Identifiant UUID du sujet</span>
+              <input
+                aria-label="Identifiant du sujet"
+                className="control-input mono"
+                value={subjectId}
+                disabled={readOnlySession || submittingCmd}
+                placeholder="00000000-0000-4000-8000-000000000000"
+                onChange={(event) => {
+                  setSubjectId(event.currentTarget.value);
+                }}
+              />
+            </label>
+            <label className="space-field">
+              <span>Motif de suspension</span>
+              <input
+                aria-label="Motif de suspension"
+                className="control-input"
+                value={suspendReason}
+                disabled={readOnlySession || submittingCmd}
+                onChange={(event) => {
+                  setSuspendReason(event.currentTarget.value);
+                }}
+              />
+            </label>
+          </div>
+          <Button
+            className="control-button space-mt-2"
+            isPending={submittingCmd}
+            isDisabled={
+              readOnlySession || submittingCmd || !isValidUuid(subjectId) || !suspendReason.trim()
+            }
+            onPress={() => {
+              if (readOnlySession || submittingCmd || !isValidUuid(subjectId)) return;
+              // AUD-P5-UNLEASH-009 : transmettre `subject_kind` obligatoire + `expectedRevision: 0`
+              // pour une nouvelle suspension (au lieu de 1 codé en dur sans subject_kind).
+              void cmd.submit("SuspendSubject", {
+                projectId: null,
+                aggregateId: subjectId.trim(),
+                expectedRevision: 0,
+                payload: {
+                  subject_kind: subjectKind,
+                  subject_id: subjectId.trim(),
+                  scope_kind: "global",
+                  scope_id: "global",
+                  reason: suspendReason.trim(),
+                },
+              });
+            }}
+          >
+            Suspendre le sujet
+          </Button>
+          {!readOnlySession && (!isValidUuid(subjectId) || !suspendReason.trim()) ? (
+            <p className="space-muted">
+              {!isValidUuid(subjectId)
+                ? "Saisissez un identifiant UUID valide pour activer la suspension."
+                : "Renseignez un motif de suspension."}
+            </p>
+          ) : null}
+        </details>
+      ) : null}
 
       <CommandFeedbackBox
         state={cmd.state}

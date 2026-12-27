@@ -84,42 +84,45 @@ export function ToastProvider({ children }: { readonly children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      {items.length > 0 ? (
-        <div
-          className="ui-toast-viewport"
-          aria-live="polite"
-          aria-atomic="false"
-          data-testid="toast-viewport"
-        >
-          {items.map((item) => (
-            <div key={item.id} className="ui-toast" data-tone={item.tone} role="status">
-              <span className="ui-toast-icon" aria-hidden="true">
-                {item.tone === "success" ? (
-                  <CheckCircle2 size={16} strokeWidth={1.85} />
-                ) : item.tone === "danger" || item.tone === "attention" ? (
-                  <AlertCircle size={16} strokeWidth={1.85} />
-                ) : (
-                  <Info size={16} strokeWidth={1.85} />
-                )}
-              </span>
-              <div className="ui-toast-body">
-                <strong>{item.title}</strong>
-                {item.description ? <span>{item.description}</span> : null}
-              </div>
-              <button
-                type="button"
-                className="ui-toast-close"
-                aria-label="Fermer la notification"
-                onClick={() => {
-                  dismiss(item.id);
-                }}
-              >
-                <X size={14} strokeWidth={1.85} aria-hidden="true" />
-              </button>
+      <div
+        className="ui-toast-viewport"
+        aria-live="polite"
+        aria-atomic="false"
+        data-testid="toast-viewport"
+      >
+        {items.map((item) => (
+          <div
+            key={item.id}
+            className="ui-toast"
+            data-tone={item.tone}
+            role={item.tone === "danger" ? "alert" : "status"}
+          >
+            <span className="ui-toast-icon" aria-hidden="true">
+              {item.tone === "success" ? (
+                <CheckCircle2 size={16} strokeWidth={1.85} />
+              ) : item.tone === "danger" || item.tone === "attention" ? (
+                <AlertCircle size={16} strokeWidth={1.85} />
+              ) : (
+                <Info size={16} strokeWidth={1.85} />
+              )}
+            </span>
+            <div className="ui-toast-body">
+              <strong>{item.title}</strong>
+              {item.description ? <span>{item.description}</span> : null}
             </div>
-          ))}
-        </div>
-      ) : null}
+            <button
+              type="button"
+              className="ui-toast-close"
+              aria-label="Fermer la notification"
+              onClick={() => {
+                dismiss(item.id);
+              }}
+            >
+              <X size={14} strokeWidth={1.85} aria-hidden="true" />
+            </button>
+          </div>
+        ))}
+      </div>
     </ToastContext.Provider>
   );
 }

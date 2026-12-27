@@ -70,6 +70,7 @@ function completedReceipt(input: GuiCommandInput): CommandReceipt {
 }
 
 function fixture(handler: Invoke) {
+  window.history.replaceState(null, "", "/");
   const invoke = vi.fn(handler);
   vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
   const user = userEvent.setup();

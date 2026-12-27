@@ -19,8 +19,8 @@ max_concurrent_sse_per_session = 8
 max_concurrent_sse_global = 64
 
 [web.auth.oidc]
-# Parité stricte d'issuer entre navigateur et pod K8s DEV.
-issuer_url = "https://sso.dev.k8s.home.arpa/realms/unleash"
+# Parité stricte d'issuer entre navigateur et pod K8s DEV (realm mutualisé ovpt-cloud, UX-02).
+issuer_url = "https://sso.dev.k8s.home.arpa/realms/ovpt-cloud"
 client_id = "unleash-web"
 client_secret_file = "/run/unleash/secrets/unleash_oidc_client_secret"
 ca_cert_file = "/etc/ovtp-pki/ca.crt"

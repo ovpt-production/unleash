@@ -188,19 +188,21 @@ describe("Mandat 42 — Mode Workspace Persistant Confiné (AI-Guard / AIFM)", (
 
     expect(screen.getByTestId("persistent-workspace-banner")).toBeInTheDocument();
     expect(screen.getByTestId("persistent-workspace-badge")).toHaveTextContent(
-      "Workspace persistant · Confiné par AI-Guard · Modèles via AIFM",
+      "Confiné par AI-Guard",
     );
     expect(screen.getByTestId("persistent-workspace-label")).toHaveTextContent(
       "Atelier Persistant X",
     );
-    expect(screen.getByTestId("persistent-workspace-guard-pill")).toHaveTextContent(
-      "GuardPort v1.1 actif",
-    );
-    expect(screen.getByTestId("persistent-workspace-c14-pill")).toHaveTextContent("Relais IA AIFM");
+    const guardPill = screen.getByTestId("persistent-workspace-guard-pill");
+    expect(guardPill).toHaveTextContent("Protection active");
+    expect(guardPill).toHaveAttribute("title", expect.stringContaining("GuardPort v1.1"));
+    const modelsPill = screen.getByTestId("persistent-workspace-c14-pill");
+    expect(modelsPill).toHaveTextContent("Modèles entreprise actifs");
+    expect(modelsPill).toHaveAttribute("title", expect.stringContaining("sovereign-c14-mistral"));
     const link = screen.getByTestId("persistent-workspace-return-link");
     expect(link).toHaveAttribute("href", "https://hector.qa.k8s.home.arpa/workspaces");
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
-    expect(link).toHaveTextContent("Retour vers Hector / AIFM");
+    expect(link).toHaveTextContent("Retour AI-Guard");
   });
 
   it("monte App sous UNLEASH_WEB_BASE_PATH sans aucun appel racine /api/v1/ ni bouton logout", async () => {

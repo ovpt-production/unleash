@@ -10,11 +10,13 @@ import {
   type MissionRow,
 } from "../components/hierarchyData";
 import type { AgentNode, GuiQueryInput, TransportAdapter } from "../ipc/types";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { newUuid } from "../ipc/uuid";
 import {
   asRecord,
   decodeRecordList,
+  isConfinedEnterpriseSession,
   readOptionalString,
   readOptionalNumber,
   type useSpaceCommand,
@@ -63,6 +65,8 @@ export function AgentDelegationForm({
   attempt: number;
   initialLevel: AgentNode["level"];
 }) {
+  const runtime = useRuntimeContext();
+  const confinedEnterprise = isConfinedEnterpriseSession(runtime);
   const [level, setLevel] = useState(initialLevel);
   const [bootstrap, setBootstrap] = useState(initialLevel === "N+2");
   const [parent, setParent] = useState("");
@@ -134,6 +138,14 @@ export function AgentDelegationForm({
     objective.trim() &&
     (bootstrap || (mission && parent && effectiveOwner && effectiveScope)),
   );
+  const missingFields = [
+    !role ? "un rôle publié" : null,
+    !objective.trim() ? "le résultat attendu" : null,
+    !bootstrap && !mission ? "une mission active" : null,
+    !bootstrap && !parent ? "l’agent de rattachement" : null,
+    !bootstrap && !effectiveOwner ? "le responsable de mission" : null,
+    !bootstrap && !effectiveScope ? "le périmètre autorisé" : null,
+  ].filter((item): item is string => item !== null);
   const locked = isOrchestrationCommandLocked(command.state);
 
   return (
@@ -171,7 +183,7 @@ export function AgentDelegationForm({
         });
       }}
     >
-      <h3>{bootstrap ? "Organiser ce projet" : "Donner un mandat"}</h3>
+      <h3>{bootstrap ? "Organiser ce projet" : "Déléguer une mission"}</h3>
       <div className="space-form-grid">
         <label className="space-field">
           <span>Niveau de responsabilité</span>
@@ -201,7 +213,7 @@ export function AgentDelegationForm({
         ) : null}
         {!bootstrap ? (
           <SmartField
-            label="Responsable du mandat"
+            label="Responsable de mission"
             value={effectiveOwner}
             options={agentOptions}
             onValueChange={setOwner}
@@ -212,7 +224,11 @@ export function AgentDelegationForm({
           value={role}
           options={roles}
           onValueChange={setRole}
-          emptyMessage="Publiez un rôle dans l’Atelier Compétences."
+          emptyMessage={
+            confinedEnterprise
+              ? "Sélectionnez un rôle synchronisé depuis le catalogue Compétences AIFM."
+              : "Publiez un rôle dans l’Atelier Compétences."
+          }
         />
       </div>
       {level === "N+2" ? (
@@ -233,6 +249,7 @@ export function AgentDelegationForm({
         <span>Résultat attendu</span>
         <textarea
           className="control-input"
+          required
           value={objective}
           onChange={(event) => {
             setObjective(event.currentTarget.value);
@@ -255,6 +272,9 @@ export function AgentDelegationForm({
           ? "Le service vérifie votre autorisation et le rôle publié avant de créer le responsable du projet."
           : "Votre décision de délégation est enregistrée. Le service vérifie le rattachement, le rôle publié et le périmètre avant de créer l’agent."}
       </p>
+      {missingFields.length > 0 ? (
+        <p className="space-muted">Champs requis manquants : {missingFields.join(", ")}.</p>
+      ) : null}
       <Button
         type="submit"
         className="control-button control-button-primary"

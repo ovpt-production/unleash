@@ -204,6 +204,13 @@ export function WorkspaceIntegration({
     policyVersion,
   ]);
   const matchPrepared = prepared?.selection === selection;
+  const missingRequirements: string[] = [];
+  if (readOnlySession) missingRequirements.push("session en lecture seule");
+  if (!targetRef) missingRequirements.push("branche cible");
+  if (!hex.trim()) missingRequirements.push("empreinte du commit cible");
+  if (!isValidUuid(runId)) missingRequirements.push("exécution active (UUID)");
+  if (!missionId) missingRequirements.push("mission associée");
+  if (!policyVersion) missingRequirements.push("version de politique");
 
   return (
     <CatalogDetails title="Préparer une intégration">
@@ -246,72 +253,91 @@ export function WorkspaceIntegration({
           value={strategy}
           onValueChange={setStrategy}
         />
-      </div>
-      {targetRef && !targetOid ? (
-        <p className="catalog-caption">
-          Le commit de cette branche n’a pas été observé. Vous pouvez renseigner la valeur attendue
-          dans les détails techniques.
-        </p>
-      ) : null}
-      {targetWorktree && targetWorktree.path !== source.path ? (
-        <p className="catalog-caption">
-          La branche cible est ouverte dans une autre copie de travail.
-        </p>
-      ) : null}
-      {!observedPolicy && policyRead.state !== "loading" ? (
-        <p className="catalog-caption">
-          Version de politique indisponible. Vous pouvez renseigner la version attendue dans les
-          détails techniques.
-        </p>
-      ) : null}
-      <CatalogDetails title="Détails techniques de l’intégration">
-        <div className="catalog-fields">
+        {targetRef && !targetOid ? (
           <label className="space-field">
             <span>OID cible attendu</span>
             <input
               className="control-input mono"
+              placeholder="Empreinte SHA du commit cible"
               value={hex}
               onChange={(event) => {
                 setManualTarget({ ref: targetRef, hex: event.currentTarget.value });
               }}
             />
           </label>
-          {!selectedRun ? (
-            <label className="space-field">
-              <span>ID Run workflow</span>
-              <input
-                className="control-input mono"
-                value={advancedRunId}
-                onChange={(event) => {
-                  setAdvancedRunId(event.currentTarget.value);
-                }}
-              />
-            </label>
-          ) : null}
-          {!selectedRun && missions.length > 1 ? (
-            <SmartField
-              label="Mission de l’exécution"
-              options={missions.map((mission) => ({ value: mission.id, label: mission.title }))}
-              value={missionId ?? ""}
-              onValueChange={(value) => {
-                setAdvancedMissionId(value || null);
+        ) : null}
+        {!selectedRun && runs.length === 0 ? (
+          <label className="space-field">
+            <span>Identifiant de l’exécution (UUID)</span>
+            <input
+              className="control-input mono"
+              placeholder="00000000-0000-4000-8000-000000000000"
+              value={advancedRunId}
+              onChange={(event) => {
+                setAdvancedRunId(event.currentTarget.value);
               }}
             />
-          ) : null}
-          {!observedPolicy ? (
-            <label className="space-field">
-              <span>Version de politique attendue</span>
-              <input
-                className="control-input"
-                value={manualPolicy}
-                onChange={(event) => {
-                  setManualPolicy(event.currentTarget.value);
-                }}
-              />
-            </label>
-          ) : null}
-        </div>
-      </CatalogDetails>
+          </label>
+        ) : null}
+        {!selectedRun && missions.length > 1 ? (
+          <SmartField
+            label="Mission de l’exécution"
+            options={missions.map((mission) => ({ value: mission.id, label: mission.title }))}
+            value={missionId ?? ""}
+            onValueChange={(value) => {
+              setAdvancedMissionId(value || null);
+            }}
+          />
+        ) : null}
+        {!observedPolicy && policyRead.state !== "loading" ? (
+          <label className="space-field">
+            <span>Version de politique attendue</span>
+            <input
+              className="control-input"
+              placeholder="Ex. v1"
+              value={manualPolicy}
+              onChange={(event) => {
+                setManualPolicy(event.currentTarget.value);
+              }}
+            />
+          </label>
+        ) : null}
+      </div>
+      {targetWorktree && targetWorktree.path !== source.path ? (
+        <p className="catalog-caption">
+          La branche cible est ouverte dans une autre copie de travail.
+        </p>
+      ) : null}
+      {targetOid || selectedRun ? (
+        <CatalogDetails title="Détails techniques de l’intégration">
+          <div className="catalog-fields">
+            {targetOid ? (
+              <label className="space-field">
+                <span>OID cible attendu</span>
+                <input
+                  className="control-input mono"
+                  value={hex}
+                  onChange={(event) => {
+                    setManualTarget({ ref: targetRef, hex: event.currentTarget.value });
+                  }}
+                />
+              </label>
+            ) : null}
+            {!selectedRun && runs.length > 0 ? (
+              <label className="space-field">
+                <span>Identifiant de l’exécution (UUID)</span>
+                <input
+                  className="control-input mono"
+                  value={advancedRunId}
+                  onChange={(event) => {
+                    setAdvancedRunId(event.currentTarget.value);
+                  }}
+                />
+              </label>
+            ) : null}
+          </div>
+        </CatalogDetails>
+      ) : null}
       <div className="space-actions">
         <Button
           className="control-button control-button-primary"
@@ -358,6 +384,9 @@ export function WorkspaceIntegration({
           </Button>
         ) : null}
       </div>
+      {!canPrepare && !busy && missingRequirements.length > 0 ? (
+        <p className="catalog-caption">Prérequis manquants : {missingRequirements.join(", ")}.</p>
+      ) : null}
       <CommandFeedbackBox
         state={command.state}
         testId="workspaces-command-feedback"

@@ -52,7 +52,14 @@ const icons: Record<WorkflowNodeKind, string> = {
 
 export function WorkflowIcon({ kind }: { kind: WorkflowNodeKind }) {
   return (
-    <svg viewBox="0 0 18 18" width={18} height={18} aria-hidden="true">
+    <svg
+      viewBox="0 0 18 18"
+      width={18}
+      height={18}
+      fill="none"
+      stroke="currentColor"
+      aria-hidden="true"
+    >
       <path
         d={icons[kind]}
         fill="none"
@@ -108,19 +115,29 @@ function edgePlacement(from: WorkflowGraphNode, to: WorkflowGraphNode, edge: Wor
 function valueLabel(value: unknown): string {
   if (typeof value === "string") return value;
   if (value === undefined || value === null) return "—";
-  if (typeof value === "object" && !Array.isArray(value)) {
-    const source = value as Record<string, unknown>;
-    if (source.source === "path" && typeof source.path === "string") {
-      return source.path.startsWith("/input/")
-        ? "Données fournies au lancement"
-        : "Résultat d’une étape précédente";
-    }
-    if (source.source === "literal") return valueLabel(source.value);
-  }
   if (Array.isArray(value) && value.every((item: unknown) => typeof item === "string")) {
     return value.join(", ") || "Aucune";
   }
   return JSON.stringify(value);
+}
+
+// Les entrées de tâche et les objets à l’intérieur d’un littéral sont des données.
+function inputBindingLabel(value: unknown): string {
+  const binding = asOptionalRecord(value);
+  if (binding?.source === "literal") return valueLabel(binding.value);
+  if (binding?.source === "path" && typeof binding.path === "string") {
+    switch (binding.path.split("/", 2)[1]) {
+      case "input":
+        return "Données fournies au lancement";
+      case "items":
+        return "Données de l’itération";
+      case "facts":
+        return "Faits de l’exécution";
+      case "results":
+        return "Résultat d’une étape précédente";
+    }
+  }
+  return valueLabel(value);
 }
 
 function observedValueLabel(value: unknown): string {
@@ -990,6 +1007,11 @@ export function WorkflowGraph({
                 <NodeValues
                   title={graph.fromDefinition ? "Entrées déclarées" : "Entrées"}
                   values={selectedNode.inputs ?? {}}
+                  formatValue={
+                    selectedNode.kind === "action" || selectedNode.kind === "loop"
+                      ? inputBindingLabel
+                      : valueLabel
+                  }
                 />
                 <NodeValues
                   title={graph.fromDefinition ? "Sorties déclarées" : "Sorties"}

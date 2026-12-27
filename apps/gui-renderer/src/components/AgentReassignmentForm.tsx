@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Button } from "react-aria-components";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
@@ -27,6 +27,7 @@ export function AgentReassignmentForm({
   command: ReturnType<typeof useSpaceCommand>;
   refresh: () => void;
 }) {
+  const panelId = useId();
   const [expanded, setExpanded] = useState(false);
   const [destinationId, setDestinationId] = useState("");
   const request = useMemo<GuiQueryInput | null>(
@@ -47,16 +48,34 @@ export function AgentReassignmentForm({
   const unavailable =
     disabled || read.state !== "ready" || revision === null || !target || alreadyRequested;
 
+  const unavailableReason = disabled
+    ? "Réaffectation indisponible en mode lecture seule ou pendant une actualisation."
+    : read.state !== "ready"
+      ? "Chargement des missions de destination en cours."
+      : revision === null
+        ? "Révision de l’agent non encore confirmée."
+        : !target
+          ? "Sélectionnez une mission de destination pour activer la réaffectation."
+          : alreadyRequested
+            ? "Une réaffectation vers cette mission a déjà été demandée."
+            : null;
+
   return (
-    <details
-      className="hierarchy-reassignment space-stack"
-      onToggle={(event) => {
-        setExpanded(event.currentTarget.open);
-      }}
-    >
-      <summary>Préparer une réaffectation</summary>
+    <div className="hierarchy-reassignment space-stack">
+      <div>
+        <Button
+          className="control-button"
+          aria-expanded={expanded}
+          aria-controls={panelId}
+          onPress={() => {
+            setExpanded((prev) => !prev);
+          }}
+        >
+          Préparer une réaffectation
+        </Button>
+      </div>
       {expanded ? (
-        <>
+        <div id={panelId} className="space-stack">
           <QueryStateView
             reading={read}
             emptyCheck={() => missions.length === 0}
@@ -99,10 +118,11 @@ export function AgentReassignmentForm({
               >
                 Réaffecter au point sûr
               </Button>
+              {unavailableReason ? <p className="space-muted">{unavailableReason}</p> : null}
             </div>
           ) : null}
-        </>
+        </div>
       ) : null}
-    </details>
+    </div>
   );
 }

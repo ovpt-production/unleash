@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { MergeView } from "@codemirror/merge";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -10,6 +10,7 @@ import type {
   MarkdownDocumentAst,
   MarkdownInlineNode,
 } from "../ipc/types";
+import { TechnicalDetails } from "./ui/TechnicalDetails";
 
 type DiffAndReportPanelProps = {
   diff: DiffDocument | null;
@@ -112,28 +113,30 @@ function renderBlockNodes(blocks: readonly MarkdownBlockNode[], keyPrefix: strin
         return <hr key={key} />;
       case "table":
         return (
-          <table key={key} className="markdown-table">
-            <thead>
-              <tr>
-                {block.headers.map((cell, cIdx) => (
-                  <th key={`${key}-th-${String(cIdx)}`} className="markdown-th">
-                    {renderInlineNodes(cell, `${key}-th-${String(cIdx)}`)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {block.rows.map((row, rIdx) => (
-                <tr key={`${key}-tr-${String(rIdx)}`}>
-                  {row.map((cell, cIdx) => (
-                    <td key={`${key}-td-${String(rIdx)}-${String(cIdx)}`} className="markdown-td">
-                      {renderInlineNodes(cell, `${key}-td-${String(rIdx)}-${String(cIdx)}`)}
-                    </td>
+          <div key={key} className="markdown-table-scroll" style={{ overflowX: "auto" }}>
+            <table className="markdown-table">
+              <thead>
+                <tr>
+                  {block.headers.map((cell, cIdx) => (
+                    <th key={`${key}-th-${String(cIdx)}`} className="markdown-th">
+                      {renderInlineNodes(cell, `${key}-th-${String(cIdx)}`)}
+                    </th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {block.rows.map((row, rIdx) => (
+                  <tr key={`${key}-tr-${String(rIdx)}`}>
+                    {row.map((cell, cIdx) => (
+                      <td key={`${key}-td-${String(rIdx)}-${String(cIdx)}`} className="markdown-td">
+                        {renderInlineNodes(cell, `${key}-td-${String(rIdx)}-${String(cIdx)}`)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         );
     }
   });
@@ -153,12 +156,49 @@ export function DiffAndReportPanel({
   const diffTitleId = useId();
   const reportTitleId = useId();
   const mergeHostRef = useRef<HTMLDivElement | null>(null);
+  const [themeRevision, setThemeRevision] = useState(0);
+
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") {
+      return;
+    }
+    const observer = new MutationObserver(() => {
+      setThemeRevision((rev) => rev + 1);
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "class"],
+    });
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
 
   useEffect(() => {
     const container = mergeHostRef.current;
     if (!container || !diff) {
       return;
     }
+
+    const isDark = container.ownerDocument.documentElement.dataset.theme === "dark";
+    const ovptEditorTheme = EditorView.theme(
+      {
+        "&": {
+          backgroundColor: "var(--ovpt-surface, transparent)",
+          color: "var(--ovpt-text-primary, inherit)",
+          borderColor: "var(--ovpt-border, currentColor)",
+        },
+        ".cm-gutters": {
+          backgroundColor: "var(--ovpt-surface-elevated, var(--ovpt-canvas, transparent))",
+          color: "var(--ovpt-text-muted, inherit)",
+          borderRightColor: "var(--ovpt-border, currentColor)",
+        },
+        ".cm-activeLine": {
+          backgroundColor: "var(--ovpt-surface-elevated, transparent)",
+        },
+      },
+      { dark: isDark },
+    );
 
     const supportsConstructableShadow =
       typeof container.attachShadow === "function" &&
@@ -178,6 +218,7 @@ export function DiffAndReportPanel({
       a: {
         doc: diff.originalText,
         extensions: [
+          ovptEditorTheme,
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
           EditorView.contentAttributes.of({ "aria-label": "Révision de base du diff" }),
@@ -186,6 +227,7 @@ export function DiffAndReportPanel({
       b: {
         doc: diff.modifiedText,
         extensions: [
+          ovptEditorTheme,
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
           EditorView.contentAttributes.of({ "aria-label": "Révision cible du diff" }),
@@ -201,7 +243,7 @@ export function DiffAndReportPanel({
         hostRoot.replaceChildren();
       }
     };
-  }, [diff, mode]);
+  }, [diff, mode, themeRevision]);
 
   return (
     <div className={mode === "both" ? "split-grid" : undefined}>
@@ -215,12 +257,16 @@ export function DiffAndReportPanel({
                   : "Modifications Git"}
               </h2>
               {diff ? (
-                <details className="space-mt-2">
-                  <summary>Détails techniques</summary>
-                  <p className="mono">
-                    {diff.path} ({diff.baseRevision} → {diff.targetRevision})
-                  </p>
-                </details>
+                <TechnicalDetails
+                  title="Détails techniques"
+                  className="space-mt-2"
+                  entries={[
+                    {
+                      label: "Comparaison",
+                      value: `${diff.path} (${diff.baseRevision} → ${diff.targetRevision})`,
+                    },
+                  ]}
+                />
               ) : diffSubtitle ? (
                 <p className="space-subtitle">{diffSubtitle}</p>
               ) : null}
@@ -260,14 +306,15 @@ export function DiffAndReportPanel({
                 Lecture du rapport
               </h2>
               {reportAst ? (
-                <details className="space-mt-2">
-                  <summary>Détails techniques</summary>
-                  <p className="mono">
-                    Nœuds : {reportAst.total_nodes} · HTML bloqué :{" "}
-                    {reportAst.blocked_raw_html_count} · URLs bloquées :{" "}
-                    {reportAst.blocked_url_count}
-                  </p>
-                </details>
+                <TechnicalDetails
+                  title="Détails techniques"
+                  className="space-mt-2"
+                  entries={[
+                    { label: "Nœuds", value: reportAst.total_nodes, mono: false },
+                    { label: "HTML bloqué", value: reportAst.blocked_raw_html_count, mono: false },
+                    { label: "URLs bloquées", value: reportAst.blocked_url_count, mono: false },
+                  ]}
+                />
               ) : null}
             </div>
             {reportAst ? (

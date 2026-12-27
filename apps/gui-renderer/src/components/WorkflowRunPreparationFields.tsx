@@ -87,7 +87,6 @@ const referenceFields = [
     pattern: UUID_PATTERN,
     optional: true,
   },
-  { name: "reason", label: "Motif de sélection" },
 ];
 
 function workflowRow(item: Record<string, unknown>): Workflow | null {
@@ -304,11 +303,15 @@ function useMissionScope(transport: TransportAdapter, projectId: string, mission
 
 function ExpertFields({
   defaults,
+  reason,
+  onReasonChange,
   inputsDraft,
   onInputsChange,
   submit,
 }: {
   defaults: Readonly<Record<string, string>>;
+  reason: string;
+  onReasonChange: (value: string) => void;
   inputsDraft: string;
   onInputsChange: (text: string) => void;
   submit: (preparation: Preparation) => void;
@@ -353,6 +356,19 @@ function ExpertFields({
             />
           </label>
         ))}
+        <label className="workflow-run-field">
+          Motif de sélection
+          <textarea
+            className="control-input"
+            name="reason"
+            rows={2}
+            required
+            value={reason}
+            onChange={(event) => {
+              onReasonChange(event.currentTarget.value);
+            }}
+          />
+        </label>
         <label className="workflow-run-field">
           Données d’entrée (JSON)
           <textarea
@@ -496,6 +512,8 @@ export function WorkflowRunPreparationFields({
         <ExpertFields
           key={projectId}
           defaults={expertDefaults}
+          reason={reasonDraft ?? expertDefaults.reason ?? ""}
+          onReasonChange={setReasonDraft}
           inputsDraft={inputsDraft}
           onInputsChange={setInputsDraft}
           submit={submit}
@@ -617,6 +635,7 @@ export function WorkflowRunPreparationFields({
           </label>
           {workflow ? (
             <details
+              className="ovpt-disclosure"
               onToggle={(event) => {
                 setShowGraph(event.currentTarget.open);
               }}
@@ -635,6 +654,7 @@ export function WorkflowRunPreparationFields({
           {mission && scope ? (
             <details
               key={mission.value}
+              className="ovpt-disclosure"
               onToggle={(event) => {
                 setChoosePredecessor(event.currentTarget.open);
               }}
@@ -667,6 +687,7 @@ export function WorkflowRunPreparationFields({
           ) : null}
           {!automationSource ? (
             <details
+              className="ovpt-disclosure"
               data-testid="workflow-run-inputs-disclosure"
               open={showInputs}
               onToggle={(event) => {
@@ -690,6 +711,20 @@ export function WorkflowRunPreparationFields({
               </label>
               {inputsError ? <p role="alert">{inputsError}</p> : null}
             </details>
+          ) : null}
+          {inputsError && !showInputs ? (
+            <p className="space-error-box" role="alert">
+              {inputsError}
+            </p>
+          ) : null}
+          {!ready || !catalogsReady || !reason.trim() ? (
+            <p className="space-muted">
+              {!catalogsReady
+                ? "Chargement des workflows et missions requis avant préparation."
+                : !ready
+                  ? "Sélectionnez une version publiée et une mission dotée d’un périmètre."
+                  : "Renseignez le motif de sélection pour activer la préparation."}
+            </p>
           ) : null}
           <div className="space-actions">
             <Button
