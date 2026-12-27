@@ -1543,7 +1543,13 @@ fn broker_subject_sql_candidates(canonical_key: &str) -> Vec<(&str, &str)> {
     } else if let Some(rest) = canonical_key.strip_prefix("role:") {
         vec![("role", rest), ("role_version", rest)]
     } else if let Some(rest) = canonical_key.strip_prefix("skill:") {
-        vec![("skill", rest), ("skill_version", rest)]
+        let mut out = vec![("skill", rest), ("skill_version", rest)];
+        if let Some((base, _)) = rest.split_once('@')
+            && !base.is_empty()
+        {
+            out.push(("skill", base));
+        }
+        out
     } else if let Some(id) = canonical_key.strip_prefix("agent:") {
         vec![("agent", id)]
     } else if let Some(id) = canonical_key.strip_prefix("invocation:") {
@@ -1763,7 +1769,8 @@ pub(crate) fn read_subject_governance_status_conn(
     .map_err(StoreError::from_rusqlite)
 }
 
-pub(crate) fn ensure_subject_not_blocked_tx(
+/// Vérifie qu'un sujet n'est ni suspendu ni révoqué dans `subject_suspensions`.
+pub fn ensure_subject_not_blocked_tx(
     tx: &Connection,
     kind: SubjectKind,
     subject_id: &str,
@@ -1775,7 +1782,7 @@ pub(crate) fn ensure_subject_not_blocked_tx(
             "SELECT status, reason FROM subject_suspensions
              WHERE subject_kind = ?1 AND subject_id = ?2
                AND status IN ('suspended', 'revoked')
-               AND (scope_kind = 'global' OR (scope_kind = 'project' AND scope_id = ?3))
+               AND (scope_kind = 'global' OR (scope_kind = 'project' AND (scope_id = ?3 OR (?1 = 'connector_account' AND ?3 = ''))))
              ORDER BY CASE status WHEN 'revoked' THEN 0 ELSE 1 END
              LIMIT 1",
             rusqlite::params![kind.as_str(), subject_id, proj_str],

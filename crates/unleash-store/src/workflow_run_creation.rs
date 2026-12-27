@@ -349,6 +349,12 @@ impl UnleashStore {
             )?;
             let (inputs, automation) =
                 request.normalize(conn, self.config(), project, mission_revision)?;
+            ensure_subject_not_blocked_tx(
+                conn,
+                SubjectKind::Workflow,
+                &inputs.workflow_version_id,
+                Some(project),
+            )?;
             let source_provenance = workflow_publication::read_run_provenance(
                 conn,
                 project,
@@ -543,6 +549,12 @@ pub(crate) fn commit_tx(
         });
     }
     require_run_access(tx, project, &publication.caller)?;
+    ensure_subject_not_blocked_tx(
+        tx,
+        SubjectKind::Workflow,
+        &inputs.workflow_version_id,
+        Some(project),
+    )?;
     if !publication.plan.reconciliation_sources.is_empty() {
         source_project(tx, project, &publication.plan, envelope)?;
     }

@@ -1938,6 +1938,12 @@ impl UnleashStore {
                    JOIN connector_accounts a ON a.connector_account_id = w.connector_account_id
                   WHERE w.state = 'active'
                     AND a.state = 'active'
+                    AND NOT EXISTS (
+                        SELECT 1 FROM subject_suspensions s
+                         WHERE s.subject_kind = 'connector_account'
+                           AND s.subject_id = a.connector_account_id
+                           AND s.status IN ('suspended', 'revoked')
+                    )
                     AND (w.last_poll_at_ms IS NULL
                          OR (w.last_poll_at_ms + (w.poll_interval_s * 1000)) <= ?1)
                   ORDER BY COALESCE(w.last_poll_at_ms, 0) ASC, w.watch_id ASC",
@@ -5173,7 +5179,15 @@ fn ensure_active_account_conn(
     let account = read_connector_account_conn(conn, account_id)?
         .ok_or_else(|| StoreError::NotFound("compte connecteur".to_owned()))?;
     match account.state {
-        ConnectorAccountState::Active => Ok(account),
+        ConnectorAccountState::Active => {
+            crate::policies_secrets::ensure_subject_not_blocked_tx(
+                conn,
+                crate::policies_secrets::SubjectKind::ConnectorAccount,
+                account_id,
+                None,
+            )?;
+            Ok(account)
+        }
         ConnectorAccountState::AccessRevoked => Err(StoreError::CapabilityDenied {
             reason: ReasonCode::ConnectorAccessRevoked,
             message: format!("accès révoqué sur le compte '{account_id}'"),

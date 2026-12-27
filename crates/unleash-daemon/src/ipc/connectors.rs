@@ -3985,7 +3985,15 @@ fn ensure_active_account_sql(
     let account = read_connector_account_sql(conn, account_id)?
         .ok_or_else(|| StoreError::NotFound(String::from("compte connecteur introuvable")))?;
     match account.state {
-        StoreAccountState::Active => Ok(account),
+        StoreAccountState::Active => {
+            unleash_store::policies_secrets::ensure_subject_not_blocked_tx(
+                conn,
+                unleash_store::policies_secrets::SubjectKind::ConnectorAccount,
+                account_id,
+                None,
+            )?;
+            Ok(account)
+        }
         StoreAccountState::AccessRevoked => Err(StoreError::CapabilityDenied {
             reason: ReasonCode::ConnectorAccessRevoked,
             message: String::from("accès révoqué sur le compte connecteur"),
@@ -5001,3 +5009,6 @@ fn check_refresh_resource_replay_conn(
     let digest = compute_store_request_digest("RefreshResource", &req, true)?;
     finalize_verified_replay_receipt(cmd.command_id, meta, digest).map(Some)
 }
+
+#[cfg(test)]
+mod cldb_385_tests;

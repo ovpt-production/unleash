@@ -4997,8 +4997,10 @@ fn parse_subject_kind(raw: &str, command_id: CommandId) -> Result<SubjectKind, I
         "provider_account" | "provider_profile" => Ok(SubjectKind::ProviderAccount),
         "connector_account" => Ok(SubjectKind::ConnectorAccount),
         "skill" => Ok(SubjectKind::Skill),
-        "automation" => Ok(SubjectKind::Automation),
-        "client" => Ok(SubjectKind::Client),
+        "automation" | "client" => Err(invalid_command_arg(
+            command_id,
+            "subject_kind non pris en charge pour suspension directe (utiliser RevokeAutomationVersion pour une automatisation)",
+        )),
         "workflow" => Ok(SubjectKind::Workflow),
         _ => Err(invalid_command_arg(
             command_id,
