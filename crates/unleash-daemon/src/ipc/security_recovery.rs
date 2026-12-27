@@ -5214,30 +5214,6 @@ fn check_subject_entity_project_conn(
         }
     }
 
-    if expected_pid.is_some() {
-        let has_in_scope: bool = conn.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM subject_suspensions
-                WHERE subject_kind = ?1 AND subject_id = ?2
-                  AND scope_kind = ?3 AND scope_id = ?4
-            )",
-            params![kind.as_str(), subject_id, eff_scope_kind, eff_scope_id],
-            |r| r.get(0),
-        )?;
-        let has_foreign_only: bool = !has_in_scope
-            && conn.query_row(
-                "SELECT EXISTS(
-                    SELECT 1 FROM subject_suspensions
-                    WHERE subject_kind = ?1 AND subject_id = ?2
-                      AND (scope_kind != ?3 OR scope_id != ?4)
-                )",
-                params![kind.as_str(), subject_id, eff_scope_kind, eff_scope_id],
-                |r| r.get(0),
-            )?;
-        if has_foreign_only {
-            return Ok(false);
-        }
-    }
     Ok(true)
 }
 
