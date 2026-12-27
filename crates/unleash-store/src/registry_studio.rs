@@ -1997,6 +1997,17 @@ fn tx_publish_studio_version(
             command_id: Some(req.command_id),
         });
     }
+    let expected_proj = (draft.scope_kind.as_str() == "project")
+        .then(|| draft.scope_owner_key.parse::<ProjectId>().ok())
+        .flatten()
+        .or(req.project_id);
+    crate::knowledge_index::verify_publish_discovery_receipt_details_tx(
+        tx,
+        req.discovery_receipt_id,
+        expected_proj,
+        now_ms,
+        false,
+    )?;
 
     let eval_row: Option<(String, String)> = tx
         .query_row(

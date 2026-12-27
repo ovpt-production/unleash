@@ -782,6 +782,13 @@ pub(super) async fn cmd_publish_studio_version(
                     command_id: Some(cmd_clone.command_id),
                 });
             }
+            let expected_proj = (draft.scope_kind.as_str() == "project")
+                .then(|| draft.scope_owner_key.parse::<ProjectId>().ok())
+                .flatten()
+                .or(cmd_clone.project_id);
+            unleash_store::knowledge_index::verify_publish_discovery_receipt_details_tx(
+                tx, discovery_receipt_id, expected_proj, now, true,
+            )?;
 
             let eval_row: Option<(String, String)> = tx
                 .query_row(
