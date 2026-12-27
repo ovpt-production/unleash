@@ -140,7 +140,10 @@ pub enum UpdateError {
     InvalidTargetPath(String),
 
     /// Une ou plusieurs sauvegardes de rollback orphelines existent déjà avant l'échange.
-    #[error("sauvegarde de rollback orpheline détectée ; réconciliation requise")]
+    #[error(
+        "sauvegarde de rollback orpheline détectée ({}) ; réconciliation requise",
+        format_backup_paths(backup_paths)
+    )]
     OrphanRollbackPresent {
         /// Chemins des sauvegardes orphelines détectées.
         backup_paths: Vec<PathBuf>,
@@ -187,4 +190,12 @@ impl UpdateError {
     pub const fn is_critical_rollback_failure(&self) -> bool {
         matches!(self, Self::PostSwapRollbackFailed { .. })
     }
+}
+
+fn format_backup_paths(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
 }

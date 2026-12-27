@@ -361,7 +361,10 @@ struct TargetInspection {
     was_executable: bool,
 }
 
-fn inspect_target_bin(target_path: &Path) -> Result<TargetInspection, UpdateError> {
+fn inspect_target_bin(
+    target_path: &Path,
+    reconcile_orphans: bool,
+) -> Result<TargetInspection, UpdateError> {
     let parent = target_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -370,6 +373,9 @@ fn inspect_target_bin(target_path: &Path) -> Result<TargetInspection, UpdateErro
                 "le chemin --target-bin doit contenir un répertoire parent explicite",
             ))
         })?;
+    if reconcile_orphans {
+        let _ = unleash_update::reconcile_orphan_rollbacks(target_path, None)?;
+    }
     let meta = match fs::symlink_metadata(target_path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -481,13 +487,16 @@ pub async fn run_update_apply(
     let platform = resolve_platform(args.platform.as_deref())?;
 
     let target_for_check = args.target_bin.clone();
-    let inspection = tokio::task::spawn_blocking(move || inspect_target_bin(&target_for_check))
-        .await
-        .map_err(|err| {
-            CliError::Update(UpdateError::Transport(format!(
-                "tâche de validation cible interrompue : {err}"
-            )))
-        })??;
+    let reconcile_orphans = !args.dry_run;
+    let inspection = tokio::task::spawn_blocking(move || {
+        inspect_target_bin(&target_for_check, reconcile_orphans)
+    })
+    .await
+    .map_err(|err| {
+        CliError::Update(UpdateError::Transport(format!(
+            "tâche de validation cible interrompue : {err}"
+        )))
+    })??;
 
     let signed = fetch_signed_manifest(parsed_manifest_url, timeout).await?;
     let trusted_key = build_trusted_key(args.key_id.as_deref(), &signed, pub_bytes)?;
