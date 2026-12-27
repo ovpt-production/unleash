@@ -768,9 +768,12 @@ export function ConnectorsSpace({
                         </p>
                       ) : null}
                       {data.failureReasonCode ? (
-                        <CatalogDetails title="Détails techniques de la tentative">
-                          <CatalogMeta rows={[["Code d’échec", data.failureReasonCode]]} />
-                        </CatalogDetails>
+                        <p
+                          className="catalog-caption mono"
+                          data-testid="connector-failure-reason-code"
+                        >
+                          Code d’échec : {data.failureReasonCode}
+                        </p>
                       ) : null}
                       {isTerminal ? (
                         <div className="space-actions">
