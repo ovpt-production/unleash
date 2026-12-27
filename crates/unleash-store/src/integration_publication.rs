@@ -554,6 +554,7 @@ impl UnleashStore {
     pub fn check_retire_worktree_preconditions(
         &self,
         request: &RetireWorktreeRequest,
+        allow_reconcile: bool,
     ) -> Result<WorktreeRecord, StoreError> {
         validate_non_empty(&request.reason, "reason")?;
         validate_non_empty(&request.retention_policy, "retention_policy")?;
@@ -567,7 +568,7 @@ impl UnleashStore {
                     command_id: Some(req_owned.command.command_id),
                 });
             }
-            ensure_retire_guards_conn(conn, &req_owned)
+            ensure_retire_guards_conn(conn, &req_owned, allow_reconcile)
         })
     }
 
@@ -580,6 +581,16 @@ impl UnleashStore {
         &self,
         request: RetireWorktreeRequest,
         principal_id: String,
+    ) -> Result<PreparedRetireWorktreeIntent, StoreError> {
+        self.prepare_retire_intent_mode(request, principal_id, false)
+    }
+
+    /// Prépare une intention de retrait en autorisant ou non les états de réconciliation.
+    pub fn prepare_retire_intent_mode(
+        &self,
+        request: RetireWorktreeRequest,
+        principal_id: String,
+        allow: bool,
     ) -> Result<PreparedRetireWorktreeIntent, StoreError> {
         validate_non_empty(&request.reason, "reason")?;
         validate_non_empty(&request.retention_policy, "retention_policy")?;
@@ -596,7 +607,7 @@ impl UnleashStore {
                     replayed: Some(res),
                 });
             }
-            tx_prepare_retire_worktree_intent(tx, &config, now, &request, &principal_id)
+            tx_prepare_retire_worktree_intent(tx, &config, now, &request, &principal_id, allow)
         })
     }
 
@@ -947,6 +958,7 @@ fn tx_publish_integration(
 fn ensure_retire_guards_conn(
     conn: &Connection,
     req: &RetireWorktreeRequest,
+    allow_reconcile: bool,
 ) -> Result<WorktreeRecord, StoreError> {
     let worktree = read_worktree_conn(conn, req.project_id, req.worktree_id)?;
     ensure_revision(
@@ -960,7 +972,7 @@ fn ensure_retire_guards_conn(
             message: format!("worktree '{}' déjà retiré", req.worktree_id),
         });
     }
-    if matches!(worktree.state.as_str(), "needs_reconciliation" | "retiring") {
+    if !allow_reconcile && matches!(worktree.state.as_str(), "needs_reconciliation" | "retiring") {
         return Err(StoreError::ContractViolation {
             reason: Some(ReasonCode::GitOutcomeUnknown),
             message: format!(
@@ -1089,7 +1101,7 @@ fn tx_retire_worktree(
     req: &RetireWorktreeRequest,
     digest: Sha256Digest,
 ) -> Result<RetireWorktreeResult, StoreError> {
-    let worktree = ensure_retire_guards_conn(tx, req)?;
+    let worktree = ensure_retire_guards_conn(tx, req, false)?;
     commit_worktree_retired_tx(tx, config, now, req, digest, worktree, None)
 }
 
@@ -1099,8 +1111,9 @@ fn tx_prepare_retire_worktree_intent(
     now: TimestampMs,
     req: &RetireWorktreeRequest,
     principal_id: &str,
+    allow_reconcile: bool,
 ) -> Result<PreparedRetireWorktreeIntent, StoreError> {
-    let mut worktree = ensure_retire_guards_conn(tx, req)?;
+    let mut worktree = ensure_retire_guards_conn(tx, req, allow_reconcile)?;
     let daemon = read_daemon_state_tx(tx)?;
     let action_id = ActionId::from_uuid(config.id_generator.new_uuid());
     let wt_str = req.worktree_id.to_string();

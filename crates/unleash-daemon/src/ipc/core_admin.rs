@@ -7323,17 +7323,23 @@ async fn handle_retire_worktree_command(
         return Ok(receipt);
     }
 
+    let reconciling = matches!(wt_state.as_str(), "needs_reconciliation" | "retiring");
     let store_pre = Arc::clone(&state.store);
     let req_pre = RetireWorktreeRequest {
         is_dirty: wt_state == "dirty",
         ..req.clone()
     };
-    tokio::task::spawn_blocking(move || store_pre.check_retire_worktree_preconditions(&req_pre))
-        .await
-        .map_err(|_| internal_ipc_error("Précontrôle RetireWorktree interrompu", Some(cid)))?
-        .map_err(|e| store_error_to_ipc_error(&e, Some(cid)))?;
+    let repo_hint = tokio::task::spawn_blocking(move || -> Result<_, StoreError> {
+        let wt = store_pre.check_retire_worktree_preconditions(&req_pre, reconciling)?;
+        let pr = store_pre.get_project(cmd_project).ok();
+        Ok(pr.and_then(|p| p.repositories.into_iter().find(|r| r.repo_id == wt.repo_id)))
+    })
+    .await
+    .map_err(|_| internal_ipc_error("Précontrôle RetireWorktree interrompu", Some(cid)))?
+    .map_err(|e| store_error_to_ipc_error(&e, Some(cid)))?;
 
     let wt_path = PathBuf::from(&wt_canonical_path);
+    let missing = reconciling && matches!(tokio::fs::try_exists(&wt_path).await, Ok(false));
     let (branch_ref, head_oid) = match observe_worktree_git_state(&wt_path).await {
         WorktreeGitObservation::Observed {
             branch_ref,
@@ -7353,6 +7359,7 @@ async fn handle_retire_worktree_command(
             }
             (branch_ref, head_oid)
         }
+        WorktreeGitObservation::Unavailable { .. } if missing => (None, None),
         WorktreeGitObservation::Unavailable { reason } => {
             return Err(fail_retire_worktree_unknown(
                 state,
@@ -7367,7 +7374,14 @@ async fn handle_retire_worktree_command(
         }
     };
 
-    let repo_root = match resolve_git_common_repo_root(&wt_path).await {
+    let repo_root = match if missing {
+        repo_hint
+            .map(|r| PathBuf::from(r.root_path))
+            .filter(|p| p.is_dir())
+            .ok_or_else(|| String::from("dépôt parent introuvable"))
+    } else {
+        resolve_git_common_repo_root(&wt_path).await
+    } {
         Ok(root) => root,
         Err(reason) => {
             return Err(fail_retire_worktree_unknown(
@@ -7433,7 +7447,7 @@ async fn handle_retire_worktree_command(
                 )
             },
         )?;
-        store_intent.prepare_retire_worktree_intent(req_intent, actor_ref)
+        store_intent.prepare_retire_intent_mode(req_intent, actor_ref, reconciling)
     })
     .await
     .map_err(|_| internal_ipc_error("Intention RetireWorktree interrompue", Some(cid)))?
@@ -7512,22 +7526,10 @@ async fn fail_retire_worktree_unknown(
     command: &IntegrationCommandContext,
     reason: &str,
 ) -> IpcError {
-    let store_rec = Arc::clone(&state.store);
-    let cmd_rec = command.clone();
-    let reason_cp = reason.to_owned();
-    let _ = tokio::task::spawn_blocking(move || {
-        store_rec.mark_worktree_needs_reconciliation(
-            project_id,
-            worktree_id,
-            expected_revision,
-            &cmd_rec,
-            &reason_cp,
-        )
-    })
-    .await;
+    let _ = (state, project_id, worktree_id, expected_revision, command);
     IpcError::from_reason(
         ReasonCode::GitOutcomeUnknown,
-        format!("Retrait du worktree bloqué : {reason} ; réconciliation requise"),
+        format!("Retrait du worktree bloqué : {reason}"),
     )
     .with_command_id(cid)
 }
