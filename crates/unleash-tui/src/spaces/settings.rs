@@ -443,6 +443,8 @@ pub struct SettingsState {
     pub secret_refs: Vec<SecretRefMetadata>,
     /// Index du preset cible sélectionné pour `BeginSecretImport`.
     pub secret_target_index: usize,
+    /// UUID brouillon stable pour un premier secret connecteur.
+    pub connector_secret_draft_target: String,
     /// Prompt actif pour saisie masquée `BeginSecretImport`.
     pub secret_prompt: Option<SecretImportPrompt>,
     /// Tampon secret masqué rédigé en `Debug` et remis à zéro immédiatement après écriture coffre (`TUI-010`).
@@ -490,6 +492,7 @@ impl Default for SettingsState {
             requested_settings_scopes: VecDeque::new(),
             secret_refs: Vec::new(),
             secret_target_index: 0,
+            connector_secret_draft_target: crate::backend::fresh_uuid().to_string(),
             secret_prompt: None,
             secret_buffer: RedactedSecretBuffer::default(),
             pending_secret_import: None,
@@ -534,10 +537,10 @@ impl SettingsState {
             .providers
             .get(self.selected_provider)
             .map_or_else(|| String::from("default"), |p| p.profile_id.clone());
-        let connector_target = self
-            .connectors
-            .get(self.selected_connector)
-            .map_or_else(|| String::from("notion"), |c| c.account_id.clone());
+        let connector_target = self.connectors.get(self.selected_connector).map_or_else(
+            || self.connector_secret_draft_target.clone(),
+            |c| c.account_id.clone(),
+        );
         match self.secret_target_index % 3 {
             0 => (
                 "provider",
@@ -547,10 +550,10 @@ impl SettingsState {
                 provider_target,
             ),
             1 => (
+                "connectors",
+                "connector_auth",
+                "bearer_token",
                 "connector",
-                "integration_token",
-                "internal_token",
-                "connector_account",
                 connector_target,
             ),
             _ => (
@@ -2191,7 +2194,10 @@ fn build_connect_account_parts(
                     .settings
                     .secret_refs
                     .iter()
-                    .find(|s| s.scope.starts_with("connector/") && s.status == "configured")
+                    .find(|s| {
+                        s.scope == format!("connectors/{}", acc.account_id)
+                            && matches!(s.status.as_str(), "active" | "configured")
+                    })
                     .map(|s| s.ref_id.clone())
             })
             .ok_or(
