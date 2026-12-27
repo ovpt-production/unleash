@@ -441,14 +441,22 @@ impl LoopbackCallbackListener {
         let mut invalid_attempts = 0_usize;
 
         loop {
-            let (mut stream, _) = tokio::time::timeout_at(deadline, self.listener.accept())
-                .await
-                .map_err(|_| ConnectorError::Unauthorized {
-                    reason: "délai expiré en attente du callback OAuth loopback".to_owned(),
-                })?
-                .map_err(|err| ConnectorError::TransportUnavailable {
-                    reason: format!("échec d'acceptation loopback : {err}"),
-                })?;
+            let mut stream = match tokio::time::timeout_at(deadline, self.listener.accept()).await {
+                Err(_) => {
+                    return Err(ConnectorError::Unauthorized {
+                        reason: "délai expiré en attente du callback OAuth loopback".to_owned(),
+                    });
+                }
+                Ok(Ok((stream, _))) => stream,
+                Ok(Err(err)) if err.kind() == std::io::ErrorKind::ConnectionAborted => {
+                    continue;
+                }
+                Ok(Err(err)) => {
+                    return Err(ConnectorError::TransportUnavailable {
+                        reason: format!("échec d'acceptation loopback : {err}"),
+                    });
+                }
+            };
 
             let conn_deadline = deadline.min(tokio::time::Instant::now() + self.conn_read_timeout);
             let Some(request_line) =
@@ -558,12 +566,10 @@ async fn read_request_line_until(
             let _ = stream.shutdown().await;
             return Ok(None);
         };
-        let n = inner.map_err(|err| ConnectorError::TransportUnavailable {
-            reason: format!("lecture callback loopback impossible : {err}"),
-        })?;
-        if n == 0 {
+        let Ok(n @ 1..) = inner else {
+            let _ = stream.shutdown().await;
             return Ok(None);
-        }
+        };
         buffer.extend_from_slice(chunk.get(..n).unwrap_or(&[]));
         if let Some(pos) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
             break pos;
