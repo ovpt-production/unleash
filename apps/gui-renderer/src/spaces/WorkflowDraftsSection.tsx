@@ -671,8 +671,8 @@ export function WorkflowDraftsSection({
   >({});
   const [loopFixtureError, setLoopFixtureError] = useState<string | null>(null);
   const [runControlFeedbackByRun, setRunControlFeedbackByRun] = useState<
-    Readonly<Record<string, RunControlFeedbackState>>
-  >({});
+    ReadonlyMap<string, RunControlFeedbackState>
+  >(() => new Map());
   const [runControlBusy, setRunControlBusy] = useState(false);
 
   // Confirmations AUI-0779 (remplacement par modèle) et AUI-1180 (Nouveau brouillon sur modifications locales)
@@ -1125,10 +1125,13 @@ export function WorkflowDraftsSection({
   }, [confirmCancelRunId, selectedRun]);
 
   const activeRunFeedback = selectedRun
-    ? (runControlFeedbackByRun[selectedRun.runId] ?? null)
+    ? (runControlFeedbackByRun.get(selectedRun.runId) ?? null)
     : null;
   const unresolvedUnknownRuns = useMemo(
-    () => Object.entries(runControlFeedbackByRun).filter(([, fb]) => fb.kind === "outcome_unknown"),
+    () =>
+      Array.from(runControlFeedbackByRun.entries()).filter(
+        ([, fb]) => fb.kind === "outcome_unknown",
+      ),
     [runControlFeedbackByRun],
   );
   const displayedRunFeedback: {
@@ -1143,7 +1146,7 @@ export function WorkflowDraftsSection({
   const sendRunControlWithRetry = useCallback(
     async (op: "PauseRun" | "ResumeRun" | "CancelRun", targetRun: RunSummaryRow) => {
       if (!activeProject || runControlLockRef.current) return;
-      if (runControlFeedbackByRun[targetRun.runId]?.kind === "outcome_unknown") return;
+      if (runControlFeedbackByRun.get(targetRun.runId)?.kind === "outcome_unknown") return;
       runControlLockRef.current = true;
       setRunControlBusy(true);
       const setTargetFeedback = (
@@ -1152,14 +1155,15 @@ export function WorkflowDraftsSection({
           | ((prev: RunControlFeedbackState | null) => RunControlFeedbackState | null),
       ) => {
         setRunControlFeedbackByRun((prev) => {
-          const currentFb = prev[targetRun.runId] ?? null;
+          const currentFb = prev.get(targetRun.runId) ?? null;
           const resolved = typeof next === "function" ? next(currentFb) : next;
+          const updated = new Map(prev);
           if (resolved === null) {
-            return Object.fromEntries(
-              Object.entries(prev).filter(([key]) => key !== targetRun.runId),
-            );
+            updated.delete(targetRun.runId);
+          } else {
+            updated.set(targetRun.runId, resolved);
           }
-          return { ...prev, [targetRun.runId]: resolved };
+          return updated;
         });
       };
       try {
@@ -3174,14 +3178,15 @@ export function WorkflowDraftsSection({
             const targetRunId = displayedRunFeedback.runId;
             void inspectRunControlReceipt(transport, displayedRunFeedback.feedback, (next) => {
               setRunControlFeedbackByRun((prev) => {
-                const currentFb = prev[targetRunId] ?? null;
+                const currentFb = prev.get(targetRunId) ?? null;
                 const resolved = typeof next === "function" ? next(currentFb) : next;
+                const updated = new Map(prev);
                 if (resolved === null) {
-                  return Object.fromEntries(
-                    Object.entries(prev).filter(([key]) => key !== targetRunId),
-                  );
+                  updated.delete(targetRunId);
+                } else {
+                  updated.set(targetRunId, resolved);
                 }
-                return { ...prev, [targetRunId]: resolved };
+                return updated;
               });
             });
           }

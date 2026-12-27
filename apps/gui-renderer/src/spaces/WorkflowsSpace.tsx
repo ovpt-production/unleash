@@ -169,16 +169,16 @@ export function WorkflowsSpace({
 
   // AUI-0941 : préserver les modifications locales par projet et avertir avant de quitter l’onglet Brouillons.
   const [draftSnapshotsByProject, setDraftSnapshotsByProject] = useState<
-    Readonly<Record<string, LocalDraftSnapshot>>
-  >({});
+    ReadonlyMap<string, LocalDraftSnapshot>
+  >(() => new Map());
   const [pendingSubViewChange, setPendingSubViewChange] = useState<WorkflowView | null>(null);
   const projectKey = selectedProjectId ?? "__none__";
-  const currentProjectSnapshot = draftSnapshotsByProject[projectKey] ?? null;
+  const currentProjectSnapshot = draftSnapshotsByProject.get(projectKey) ?? null;
 
   const handleLocalSnapshotChange = useCallback(
     (snapshot: LocalDraftSnapshot) => {
       setDraftSnapshotsByProject((prev) => {
-        const existing = prev[projectKey];
+        const existing = prev.get(projectKey);
         if (
           existing &&
           existing.draftId === snapshot.draftId &&
@@ -191,7 +191,9 @@ export function WorkflowsSpace({
         ) {
           return prev;
         }
-        return { ...prev, [projectKey]: snapshot };
+        const next = new Map(prev);
+        next.set(projectKey, snapshot);
+        return next;
       });
     },
     [projectKey],

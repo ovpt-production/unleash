@@ -194,16 +194,16 @@ export function BackupsPanel({
   );
   const [restoreCancelNotice, setRestoreCancelNotice] = useState<string | null>(null);
   const [invalidBackupsById, setInvalidBackupsById] = useState<
-    Readonly<Record<string, InvalidBackupRecord>>
-  >({});
+    ReadonlyMap<string, InvalidBackupRecord>
+  >(() => new Map());
   const [checkWarningsById, setCheckWarningsById] = useState<
-    Readonly<Record<string, BackupCheckWarning>>
-  >({});
+    ReadonlyMap<string, BackupCheckWarning>
+  >(() => new Map());
   const [validatedBackupsById, setValidatedBackupsById] = useState<
-    Readonly<Record<string, { readonly checkedAt: string; readonly ref: string | null }>>
-  >({});
-  const [manifestById, setManifestById] = useState<Readonly<Record<string, BackupManifestView>>>(
-    {},
+    ReadonlyMap<string, { readonly checkedAt: string; readonly ref: string | null }>
+  >(() => new Map());
+  const [manifestById, setManifestById] = useState<ReadonlyMap<string, BackupManifestView>>(
+    () => new Map(),
   );
   const lastBackupTargetRef = useRef<string | null>(null);
 
@@ -286,10 +286,11 @@ export function BackupsPanel({
   useEffect(() => {
     if (backupManifestRead.state === "ready") {
       const manifest = backupManifestRead.data;
-      setManifestById((prev) => ({
-        ...prev,
-        [manifest.backupId]: manifest,
-      }));
+      setManifestById((prev) => {
+        const next = new Map(prev);
+        next.set(manifest.backupId, manifest);
+        return next;
+      });
     }
   }, [backupManifestRead]);
 
@@ -306,8 +307,8 @@ export function BackupsPanel({
       return;
     }
     const pinnedId = restoreConfirmTarget.backupId;
-    const pinnedManifest = manifestById[pinnedId];
-    if (invalidBackupsById[pinnedId] || (pinnedManifest && isManifestInvalid(pinnedManifest))) {
+    const pinnedManifest = manifestById.get(pinnedId);
+    if (invalidBackupsById.has(pinnedId) || (pinnedManifest && isManifestInvalid(pinnedManifest))) {
       setRestoreConfirmTarget(null);
       setRestoreCancelNotice(
         "Confirmation de restauration annulée : la sauvegarde sélectionnée a été marquée invalide.",
@@ -335,7 +336,7 @@ export function BackupsPanel({
     backupManifestRead.state === "ready" && backupManifestRead.data.backupId === effectiveBackupId
       ? backupManifestRead.data
       : effectiveBackupId
-        ? (manifestById[effectiveBackupId] ?? null)
+        ? (manifestById.get(effectiveBackupId) ?? null)
         : null;
   const backupState = currentManifest?.state ?? null;
   const backupActionState = currentManifest?.actionState ?? null;
@@ -389,20 +390,25 @@ export function BackupsPanel({
         const targetBackup = lastBackupTargetRef.current ?? effectiveBackupId;
         if (targetBackup) {
           setInvalidBackupsById((prev) => {
-            if (!(targetBackup in prev)) return prev;
-            return Object.fromEntries(Object.entries(prev).filter(([key]) => key !== targetBackup));
+            if (!prev.has(targetBackup)) return prev;
+            const next = new Map(prev);
+            next.delete(targetBackup);
+            return next;
           });
           setCheckWarningsById((prev) => {
-            if (!(targetBackup in prev)) return prev;
-            return Object.fromEntries(Object.entries(prev).filter(([key]) => key !== targetBackup));
+            if (!prev.has(targetBackup)) return prev;
+            const next = new Map(prev);
+            next.delete(targetBackup);
+            return next;
           });
-          setValidatedBackupsById((prev) => ({
-            ...prev,
-            [targetBackup]: {
+          setValidatedBackupsById((prev) => {
+            const next = new Map(prev);
+            next.set(targetBackup, {
               checkedAt: new Date().toLocaleTimeString("fr-FR"),
               ref: receipt.result_ref ?? null,
-            },
-          }));
+            });
+            return next;
+          });
         }
       } else if (op === "RestoreBackup") {
         setRestoreConfirmTarget(null);
@@ -420,37 +426,39 @@ export function BackupsPanel({
           const checkedAt = new Date().toLocaleTimeString("fr-FR");
           const safeMessage = sanitizeBackupCheckError(details.message);
           if (failureKind === "invalid") {
-            setInvalidBackupsById((prev) => ({
-              ...prev,
-              [targetBackup]: {
+            setInvalidBackupsById((prev) => {
+              const next = new Map(prev);
+              next.set(targetBackup, {
                 checkedAt,
                 reason: safeMessage,
                 code: details.code,
-              },
-            }));
+              });
+              return next;
+            });
             setCheckWarningsById((prev) => {
-              if (!(targetBackup in prev)) return prev;
-              return Object.fromEntries(
-                Object.entries(prev).filter(([key]) => key !== targetBackup),
-              );
+              if (!prev.has(targetBackup)) return prev;
+              const next = new Map(prev);
+              next.delete(targetBackup);
+              return next;
             });
             setValidatedBackupsById((prev) => {
-              if (!(targetBackup in prev)) return prev;
-              return Object.fromEntries(
-                Object.entries(prev).filter(([key]) => key !== targetBackup),
-              );
+              if (!prev.has(targetBackup)) return prev;
+              const next = new Map(prev);
+              next.delete(targetBackup);
+              return next;
             });
           } else {
             // Ne jamais qualifier les données d’invalides sur panne réseau, issue inconnue ou refus.
-            setCheckWarningsById((prev) => ({
-              ...prev,
-              [targetBackup]: {
+            setCheckWarningsById((prev) => {
+              const next = new Map(prev);
+              next.set(targetBackup, {
                 kind: failureKind,
                 checkedAt,
                 reason: safeMessage,
                 code: details.code,
-              },
-            }));
+              });
+              return next;
+            });
           }
         }
       }
@@ -461,15 +469,16 @@ export function BackupsPanel({
         const targetBackup = lastBackupTargetRef.current ?? effectiveBackupId;
         if (targetBackup && (receipt.state === "rejected" || receipt.state === "blocked")) {
           setRestoreConfirmTarget(null);
-          setCheckWarningsById((prev) => ({
-            ...prev,
-            [targetBackup]: {
+          setCheckWarningsById((prev) => {
+            const next = new Map(prev);
+            next.set(targetBackup, {
               kind: "refused",
               checkedAt: new Date().toLocaleTimeString("fr-FR"),
               reason: `Contrôle refusé (${formatEnumLabel(receipt.state)})`,
               code: null,
-            },
-          }));
+            });
+            return next;
+          });
         }
       }
       refresh();
@@ -478,11 +487,11 @@ export function BackupsPanel({
 
   const describeBackupStatus = useCallback(
     (id: string): { readonly label: string; readonly invalid: boolean } => {
-      const manifest = manifestById[id];
-      if (invalidBackupsById[id] || (manifest && isManifestInvalid(manifest))) {
+      const manifest = manifestById.get(id);
+      if (invalidBackupsById.has(id) || (manifest && isManifestInvalid(manifest))) {
         return { label: "Invalide", invalid: true };
       }
-      const warning = checkWarningsById[id];
+      const warning = checkWarningsById.get(id);
       if (warning) {
         return {
           label:
@@ -494,7 +503,7 @@ export function BackupsPanel({
           invalid: false,
         };
       }
-      if (validatedBackupsById[id] || manifest?.state === "validated") {
+      if (validatedBackupsById.has(id) || manifest?.state === "validated") {
         return { label: "Manifeste validé", invalid: false };
       }
       if (manifest) {
@@ -517,7 +526,7 @@ export function BackupsPanel({
     effectiveBackupId && describeBackupStatus(effectiveBackupId).invalid,
   );
   const selectedBackupInvalidReason =
-    (effectiveBackupId ? invalidBackupsById[effectiveBackupId] : undefined) ??
+    (effectiveBackupId ? invalidBackupsById.get(effectiveBackupId) : undefined) ??
     (currentManifest?.blockedReason
       ? {
           checkedAt: "manifeste",
@@ -526,17 +535,17 @@ export function BackupsPanel({
         }
       : null);
   const selectedBackupWarning = effectiveBackupId
-    ? (checkWarningsById[effectiveBackupId] ?? null)
+    ? (checkWarningsById.get(effectiveBackupId) ?? null)
     : null;
   const submitting = cmd.state.kind === "submitting";
   const pendingOperation = cmd.state.kind === "submitting" ? cmd.state.operation : null;
   const selectedBackupValidated = effectiveBackupId
-    ? (validatedBackupsById[effectiveBackupId] ?? null)
+    ? (validatedBackupsById.get(effectiveBackupId) ?? null)
     : null;
   const nextBackupsCursor = knownBackupsPage?.nextCursor ?? null;
 
   const pinnedManifest = restoreConfirmTarget
-    ? (manifestById[restoreConfirmTarget.backupId] ?? null)
+    ? (manifestById.get(restoreConfirmTarget.backupId) ?? null)
     : null;
   const pinnedStateLabel = pinnedManifest
     ? formatEnumLabel(pinnedManifest.state)
@@ -866,7 +875,7 @@ export function BackupsPanel({
                 readOnlySession ||
                 submitting ||
                 !daemonReady ||
-                Boolean(invalidBackupsById[restoreConfirmTarget.backupId]) ||
+                invalidBackupsById.has(restoreConfirmTarget.backupId) ||
                 Boolean(pinnedManifest && isManifestInvalid(pinnedManifest))
               }
               onPress={() => {
