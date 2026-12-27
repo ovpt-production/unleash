@@ -89,6 +89,9 @@ struct CorrelationStoreSnapshot {
     entries: Vec<CorrelatedCommand>,
 }
 
+/// Nombre maximal de commandes soldées (`Confirmed`/`Failed`) conservées en file.
+pub const MAX_SETTLED_ENTRIES: usize = 32;
+
 /// File locale de corrélation des `CommandEnvelope` (en mémoire ou persistée atomiquement sur disque).
 #[derive(Debug)]
 pub struct CommandCorrelationQueue {
@@ -210,6 +213,7 @@ impl CommandCorrelationQueue {
             causal_supersedes,
         };
         self.entries.insert(cmd_id, entry);
+        self.evict_settled(None);
         self.persist_if_backed()
     }
 
@@ -294,6 +298,7 @@ impl CommandCorrelationQueue {
             entry.updated_at_ms = now_ms;
             entry.state = CorrelationState::Confirmed { receipt };
         }
+        self.evict_settled(Some(command_id));
         self.persist_if_backed()
     }
 
@@ -349,6 +354,7 @@ impl CommandCorrelationQueue {
                 entry.state = CorrelationState::Failed { error };
             }
         }
+        self.evict_settled(Some(command_id));
         self.persist_if_backed()
     }
 
@@ -404,6 +410,28 @@ impl CommandCorrelationQueue {
     /// Liste toutes les entrées suivies dans la file.
     pub fn entries(&self) -> impl Iterator<Item = &CorrelatedCommand> {
         self.entries.values()
+    }
+
+    fn evict_settled(&mut self, pinned: Option<CommandId>) {
+        let mut settled: Vec<(i64, CommandId)> = self
+            .entries
+            .iter()
+            .filter_map(|(id, entry)| {
+                matches!(
+                    entry.state,
+                    CorrelationState::Confirmed { .. } | CorrelationState::Failed { .. }
+                )
+                .then_some((entry.updated_at_ms, *id))
+            })
+            .collect();
+        if settled.len() <= MAX_SETTLED_ENTRIES {
+            return;
+        }
+        settled.sort_by_key(|(ts, id)| (Some(*id) == pinned, *ts, *id));
+        let excess = settled.len() - MAX_SETTLED_ENTRIES;
+        for (_, id) in settled.into_iter().take(excess) {
+            self.entries.remove(&id);
+        }
     }
 
     fn persist_if_backed(&self) -> Result<(), ClientError> {
