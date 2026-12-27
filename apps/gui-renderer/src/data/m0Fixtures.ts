@@ -316,7 +316,7 @@ Statut : **en cours** — trois équipes suivies, une intégration bloquée et u
 export function buildInitialReportAst(): MarkdownDocumentAst {
   return {
     truncated: false,
-    total_nodes: 8,
+    total_nodes: 17,
     blocked_raw_html_count: 0,
     blocked_url_count: 0,
     blocks: [
