@@ -324,7 +324,7 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
       await screen.findByText(/Alpha · HEAD → WORKTREE · aucun changement/i),
     ).toBeInTheDocument();
     await waitFor(() => {
-      expect(homeSummary()).toHaveTextContent(/Projets : 1 · Goals : 2/i);
+      expect(homeSummary()).toHaveTextContent(/Projets : 1 · Objectifs : 2/i);
     });
 
     // Coupure ultérieure de GetOverview : conserve les compteurs précédents comme périmés sans remplacer par 0
@@ -333,7 +333,7 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     await waitFor(() => {
       expect(homeSummary()).toHaveTextContent(/Compteurs indisponibles/i);
     });
-    expect(homeSummary()).toHaveTextContent(/Projets : 1 · Goals : 2/i);
+    expect(homeSummary()).toHaveTextContent(/Projets : 1 · Objectifs : 2/i);
     expect(homeSummary()).toHaveTextContent(/\(périmé\)/i);
     expect(homeSummary()).not.toHaveTextContent(/Projets : 0/);
 
@@ -556,55 +556,49 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     });
   });
 
-  it("V1-04 & V1-08 : déclare les tokens OVPT, bordures de contrôle >= 3:1 clair/sombre, typographie 16px et portail palette sombre", async () => {
-    const lightBlock = /:root,\s*\[data-theme="light"\]\s*\{([\s\S]*?)\}/m.exec(tokensCssRaw)?.[1];
-    const darkBlock = /\[data-theme="dark"\]\s*\{([\s\S]*?)\}/m.exec(tokensCssRaw)?.[1];
-    expect(lightBlock).toBeTruthy();
+  it("V1-04 & V1-08 : déclare les tokens OVPT v2, bordures de contrôle >= 3:1 clair/sombre, typographie 16px et portail palette sombre", async () => {
+    const rootBlock = /:root\s*\{([\s\S]*?)\n\}/m.exec(tokensCssRaw)?.[1];
+    const darkBlock = /\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/m.exec(tokensCssRaw)?.[1];
+    expect(rootBlock).toBeTruthy();
     expect(darkBlock).toBeTruthy();
 
-    const lightVars = collectCssVars(lightBlock ?? "");
+    const lightVars = collectCssVars(rootBlock ?? "");
     const darkVars = collectCssVars(darkBlock ?? "");
 
-    expect(extractCssVar(lightBlock ?? "", "--ovpt-bg", lightVars).toLowerCase()).toBe("#f8f8f6");
-    expect(extractCssVar(lightBlock ?? "", "--ovpt-text", lightVars).toLowerCase()).toBe("#111210");
-    expect(extractCssVar(lightBlock ?? "", "--ovpt-ink", lightVars).toLowerCase()).toBe("#111210");
-    expect(extractCssVar(lightBlock ?? "", "--ovpt-nav", lightVars).toLowerCase()).toBe("#111210");
-    expect(extractCssVar(lightBlock ?? "", "--ovpt-accent", lightVars).toLowerCase()).toBe(
-      "#e2f471",
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-bg", lightVars).toLowerCase()).toBe("#f8fafc");
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-text", lightVars).toLowerCase()).toBe("#0f172a");
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-ink", lightVars).toLowerCase()).toBe("#0f172a");
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-nav", lightVars).toLowerCase()).toBe("#ffffff");
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-accent", lightVars).toLowerCase()).toBe(
+      "#2563eb",
     );
-    expect(extractCssVar(lightBlock ?? "", "--ovpt-accent-hover", lightVars).toLowerCase()).toBe(
-      "#eaf98b",
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-accent-hover", lightVars).toLowerCase()).toBe(
+      "#1d4ed8",
     );
-    expect(extractCssVar(lightBlock ?? "", "--ovpt-accent-text", lightVars).toLowerCase()).toBe(
-      "#141805",
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-accent-text", lightVars).toLowerCase()).toBe(
+      "#ffffff",
     );
-    expect(extractCssVar(lightBlock ?? "", "--ovpt-panel", lightVars).toLowerCase()).toBe(
-      "#f1f1ed",
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-panel", lightVars).toLowerCase()).toBe("#f1f5f9");
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-border", lightVars).toLowerCase()).toBe(
+      "#e2e8f0",
     );
-    expect(extractCssVar(lightBlock ?? "", "--ovpt-border", lightVars).toLowerCase()).toBe(
-      "#e4e4de",
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-muted", lightVars).toLowerCase()).toBe("#475569");
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-title-muted", lightVars).toLowerCase()).toBe(
+      "#64748b",
     );
-    expect(extractCssVar(lightBlock ?? "", "--ovpt-muted", lightVars).toLowerCase()).toBe(
-      "#575852",
-    );
-    expect(extractCssVar(lightBlock ?? "", "--ovpt-title-muted", lightVars).toLowerCase()).toBe(
-      "#676961",
-    );
-    expect(extractCssVar(lightBlock ?? "", "--ovpt-focus", lightVars).toLowerCase()).toBe(
-      "#4f46e5",
-    );
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-focus", lightVars).toLowerCase()).toBe("#1d4ed8");
 
-    expect(contrastRatio("#e2f471", "#141805")).toBeGreaterThanOrEqual(14);
-    expect(contrastRatio("#676961", "#f8f8f6")).toBeGreaterThanOrEqual(4.5);
-    const lightCtrlBorder = extractCssVar(lightBlock ?? "", "--color-control-border", lightVars);
-    const lightBg = extractCssVar(lightBlock ?? "", "--color-background", lightVars);
-    const lightSubtle = extractCssVar(lightBlock ?? "", "--color-surface-subtle", lightVars);
+    expect(contrastRatio("#2563eb", "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#475569", "#f8fafc")).toBeGreaterThanOrEqual(4.5);
+    const lightCtrlBorder = extractCssVar(rootBlock ?? "", "--ovpt-control-border", lightVars);
+    const lightBg = extractCssVar(rootBlock ?? "", "--ovpt-canvas", lightVars);
+    const lightSubtle = extractCssVar(rootBlock ?? "", "--ovpt-surface-elevated", lightVars);
     expect(contrastRatio(lightCtrlBorder, lightBg)).toBeGreaterThanOrEqual(3);
     expect(contrastRatio(lightCtrlBorder, lightSubtle)).toBeGreaterThanOrEqual(3);
 
-    const darkCtrlBorder = extractCssVar(darkBlock ?? "", "--color-control-border", darkVars);
-    const darkSurface = extractCssVar(darkBlock ?? "", "--color-surface", darkVars);
-    const darkSubtle = extractCssVar(darkBlock ?? "", "--color-surface-subtle", darkVars);
+    const darkCtrlBorder = extractCssVar(darkBlock ?? "", "--ovpt-control-border", darkVars);
+    const darkSurface = extractCssVar(darkBlock ?? "", "--ovpt-surface", darkVars);
+    const darkSubtle = extractCssVar(darkBlock ?? "", "--ovpt-surface-elevated", darkVars);
     expect(contrastRatio(darkCtrlBorder, darkSurface)).toBeGreaterThanOrEqual(3);
     expect(contrastRatio(darkCtrlBorder, darkSubtle)).toBeGreaterThanOrEqual(3);
 
@@ -626,7 +620,7 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     const dialog = await screen.findByRole("dialog", { name: /Palette de commandes/i });
     const themedPortal = dialog.closest("[data-theme]");
     expect(themedPortal).toHaveAttribute("data-theme", "dark");
-    const search = within(dialog).getByRole("searchbox");
+    const search = within(dialog).getByRole("combobox");
     expect(document.activeElement).toBe(search);
 
     fireEvent.keyDown(window, { key: "Escape" });
@@ -739,8 +733,10 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     // Focus immédiat sur le titre du guide + libellé recommandé lisible
     const guideHeading = await screen.findByTestId("q20-guide-heading");
     expect(document.activeElement).toBe(guideHeading);
-    expect(screen.getByText("Rapprocher deux fichiers CSV")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Choisir un modèle" })).toBeInTheDocument();
+    expect(await screen.findByText("Rapprocher deux fichiers CSV")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: /Choisir un gabarit de workflow|Choisir un modèle/i }),
+    ).toBeInTheDocument();
 
     const nameInput = screen.getByLabelText(/Nom du brouillon/i);
     await user.type(nameInput, "Rapprochement Q4");

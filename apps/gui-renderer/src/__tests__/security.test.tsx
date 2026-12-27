@@ -42,9 +42,16 @@ describe("AC-F014-014 — Neutralisation des injections et absence de canari sec
     expect(container.querySelector("svg[onload]")).toBeNull();
     expect(container.querySelector("img[onerror]")).toBeNull();
 
-    // Aucun lien javascript: ou data: dans le DOM
+    // Aucun lien javascript:, data: ou protocol-relative // dans le DOM
     const anchors = Array.from(container.querySelectorAll("a"));
     for (const anchor of anchors) {
+      const href = anchor.getAttribute("href") ?? "";
+      const isSafeExternal = href.startsWith("https://") || href.startsWith("http://");
+      const isSafeInternalRoute = href.startsWith("/") && !href.startsWith("//");
+      expect(isSafeExternal || isSafeInternalRoute).toBe(true);
+    }
+    const reportAnchors = Array.from(reportRegion.querySelectorAll("a"));
+    for (const anchor of reportAnchors) {
       const href = anchor.getAttribute("href") ?? "";
       expect(href.startsWith("https://") || href.startsWith("http://")).toBe(true);
     }

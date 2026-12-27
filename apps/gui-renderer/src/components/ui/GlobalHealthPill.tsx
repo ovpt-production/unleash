@@ -70,23 +70,33 @@ export function GlobalHealthPill({
   connectionState,
   enabled,
   refreshSignal,
+  sharedGuardHealth,
 }: {
   readonly transport: TransportAdapter;
   readonly connectionState: ConnectionNoticeState;
   readonly enabled: boolean;
   readonly refreshSignal: number;
+  readonly sharedGuardHealth?: "healthy" | "degraded" | "unavailable" | "unknown" | null;
 }) {
   const runtime = useRuntimeContext();
   const [open, setOpen] = useState(false);
 
+  const enterpriseManaged =
+    !runtime.allowLocalApiKeys ||
+    runtime.remoteSession?.enterprise_policy_locked === true ||
+    runtime.remoteSession?.auth_mode === "persistent_confined_ui" ||
+    runtime.persistentWorkspace !== null;
+
   // AUD-P5-UNLEASH-012 : exécuter les sondes de santé dès que `enabled` est vrai
   // (jamais uniquement quand le popover est ouvert), afin que la pastille reflète
   // immédiatement une panne de garde ou des validations en attente.
+  // UNLEASH-UX-53 : réutiliser sharedGuardHealth quand App.tsx a déjà sondé ReadGuardHealth.
   const req = enabled ? EMPTY_REQ : null;
+  const guardReq = enabled && sharedGuardHealth === undefined ? EMPTY_REQ : null;
   const profilesReq = enabled ? PROFILES_REQ : null;
 
   const healthRead = useIpcRead(transport, "GetHealth", req, decodeHealth, refreshSignal);
-  const guardRead = useIpcRead(transport, "ReadGuardHealth", req, decodeGuard, refreshSignal);
+  const guardRead = useIpcRead(transport, "ReadGuardHealth", guardReq, decodeGuard, refreshSignal);
   const approvalsRead = useIpcRead(
     transport,
     "InspectRecovery",
@@ -123,8 +133,18 @@ export function GlobalHealthPill({
               : "Opérationnel";
 
     const pendingApprovals = approvalsRead.state === "ready" ? approvalsRead.data : 0;
-    const guardData = guardRead.state === "ready" ? guardRead.data : null;
-    const guardProbeFailed = guardRead.state === "error";
+    const usingSharedGuard = sharedGuardHealth !== undefined;
+    const guardData = usingSharedGuard
+      ? {
+          guardMode: runtime.persistentWorkspace ? "required_fail_closed" : "broker_only",
+          healthStatus: sharedGuardHealth ?? "unknown",
+        }
+      : guardRead.state === "ready"
+        ? guardRead.data
+        : null;
+    const guardProbeFailed = usingSharedGuard
+      ? sharedGuardHealth === "unavailable"
+      : guardRead.state === "error";
     const guardTone: HealthTone = guardProbeFailed
       ? "error"
       : pendingApprovals > 0
@@ -146,20 +166,36 @@ export function GlobalHealthPill({
     const readyModels = profiles.filter(
       (p) => p.qualification === "qualified" || p.qualification === "ready",
     ).length;
-    const modelsTone: HealthTone =
-      profilesRead.state === "error"
-        ? "warn"
-        : readyModels > 0
-          ? "ok"
+
+    let modelsTone: HealthTone;
+    let modelsLabel: string;
+    if (enterpriseManaged) {
+      if (runtime.hasAifmConfigured || readyModels > 0) {
+        modelsTone = "ok";
+        modelsLabel =
+          readyModels > 0
+            ? `${String(readyModels)} ${readyModels > 1 ? "modèles entreprise prêts" : "modèle entreprise prêt"}`
+            : "Modèles entreprise actifs";
+      } else {
+        modelsTone = "warn";
+        modelsLabel = "Modèles gérés par votre entreprise";
+      }
+    } else {
+      modelsTone =
+        profilesRead.state === "error"
+          ? "warn"
+          : readyModels > 0
+            ? "ok"
+            : profiles.length > 0
+              ? "warn"
+              : "warn";
+      modelsLabel =
+        readyModels > 0
+          ? `${String(readyModels)} ${readyModels > 1 ? "modèles prêts" : "modèle prêt"}`
           : profiles.length > 0
-            ? "warn"
-            : "warn";
-    const modelsLabel =
-      readyModels > 0
-        ? `${String(readyModels)} ${readyModels > 1 ? "modèles prêts" : "modèle prêt"}`
-        : profiles.length > 0
-          ? `${String(profiles.length)} ${profiles.length > 1 ? "profils à qualifier" : "profil à qualifier"}`
-          : "Aucun modèle configuré";
+            ? `${String(profiles.length)} ${profiles.length > 1 ? "modèles à vérifier" : "modèle à vérifier"}`
+            : "Aucun modèle configuré";
+    }
 
     const overallTone: HealthTone =
       unleashTone === "error" || guardTone === "error"
@@ -179,7 +215,19 @@ export function GlobalHealthPill({
       modelsLabel,
       totalProfiles: profiles.length,
     };
-  }, [approvalsRead, connectionState, guardRead, healthRead, profilesRead]);
+  }, [
+    approvalsRead,
+    connectionState,
+    enterpriseManaged,
+    guardRead,
+    healthRead,
+    profilesRead,
+    runtime.hasAifmConfigured,
+    runtime.persistentWorkspace,
+    sharedGuardHealth,
+  ]);
+
+  const aiGuardProvidersUrl = runtime.remoteSession?.ai_guard_providers_url ?? null;
 
   return (
     <DialogTrigger isOpen={open} onOpenChange={setOpen}>
@@ -256,23 +304,52 @@ export function GlobalHealthPill({
                 <strong>Modèles IA</strong>
                 <span>{summary.modelsLabel}</span>
               </div>
-              <Button
-                className="ui-health-jump"
-                isDisabled={
-                  runtime.remoteSession?.read_only === true && summary.totalProfiles === 0
-                }
-                onPress={() => {
-                  setOpen(false);
-                  if (summary.totalProfiles > 0 || runtime.remoteSession?.read_only === true) {
-                    (runtime.openProviderSettings ?? runtime.openProviderWizard)();
-                  } else {
-                    runtime.openProviderWizard();
+              {enterpriseManaged ? (
+                aiGuardProvidersUrl ? (
+                  <a
+                    href={aiGuardProvidersUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ui-health-jump"
+                    data-testid="global-health-enterprise-providers-link"
+                    onClick={() => {
+                      setOpen(false);
+                    }}
+                  >
+                    <span>AI-Guard</span>
+                    <ArrowRight size={12} strokeWidth={2} aria-hidden="true" />
+                  </a>
+                ) : (
+                  <Button
+                    className="ui-health-jump"
+                    onPress={() => {
+                      setOpen(false);
+                      runtime.openProviderSettings?.();
+                    }}
+                  >
+                    <span>Consulter</span>
+                    <ArrowRight size={12} strokeWidth={2} aria-hidden="true" />
+                  </Button>
+                )
+              ) : (
+                <Button
+                  className="ui-health-jump"
+                  isDisabled={
+                    runtime.remoteSession?.read_only === true && summary.totalProfiles === 0
                   }
-                }}
-              >
-                <span>{summary.totalProfiles > 0 ? "Gérer" : "Ajouter"}</span>
-                <ArrowRight size={12} strokeWidth={2} aria-hidden="true" />
-              </Button>
+                  onPress={() => {
+                    setOpen(false);
+                    if (summary.totalProfiles > 0 || runtime.remoteSession?.read_only === true) {
+                      (runtime.openProviderSettings ?? runtime.openProviderWizard)();
+                    } else {
+                      runtime.openProviderWizard();
+                    }
+                  }}
+                >
+                  <span>{summary.totalProfiles > 0 ? "Gérer" : "Ajouter"}</span>
+                  <ArrowRight size={12} strokeWidth={2} aria-hidden="true" />
+                </Button>
+              )}
             </li>
           </ul>
 

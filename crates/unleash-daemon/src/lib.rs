@@ -68,6 +68,7 @@ mod worker_shutdown_tests;
 mod workflow_run;
 mod workflow_validation_catalogue;
 mod workflow_validation_service;
+pub mod workspace_bootstrap;
 pub mod worktree_inventory;
 
 pub use auth::{AuthVerifierPort, AuthenticatedSession, Capability, PeerUidAuthVerifier};

@@ -48,17 +48,44 @@ export function PersistentWorkspaceBanner({
     : null;
   const scopeTooltip = effectiveScope ? formatWorkspaceScopeTooltip(effectiveScope) : null;
 
+  const guardTooltip = guardRequired
+    ? guardVerifiedHealthy
+      ? "Protection GuardPort v1.1 active"
+      : connected && guardHealthStatus === "unavailable"
+        ? "Protection GuardPort v1.1 indisponible"
+        : connected
+          ? "Protection GuardPort v1.1 à vérifier"
+          : "Protection GuardPort v1.1 requise"
+    : "Protection GuardPort";
+  const guardVisibleLabel = guardRequired
+    ? guardVerifiedHealthy
+      ? "Protection active"
+      : connected && guardHealthStatus === "unavailable"
+        ? "Protection indisponible"
+        : connected
+          ? "Protection à vérifier"
+          : "Protection requise"
+    : "Protection AI-Guard";
+  const modelsTooltip = workspace.c14_relay_configured
+    ? workspace.model_profile_id
+      ? `Relais IA entreprise · ${workspace.model_profile_id}`
+      : "Relais IA entreprise actif"
+    : "Modèles gérés par votre organisation";
+  const modelsVisibleLabel = workspace.c14_relay_configured
+    ? "Modèles entreprise actifs"
+    : "Modèles entreprise";
+
   return (
     <div
       className="persistent-workspace-banner"
       role="region"
-      aria-label="Workspace persistant confiné"
+      aria-label="Espace persistant confiné"
       data-testid="persistent-workspace-banner"
     >
       <div className="persistent-workspace-banner-lead">
         <span className="persistent-workspace-badge" data-testid="persistent-workspace-badge">
           <ShieldCheck size={14} strokeWidth={2} aria-hidden="true" />
-          <span>Workspace persistant · Confiné par AI-Guard · Modèles via AIFM</span>
+          <span>Confiné par AI-Guard</span>
         </span>
         {workspace.label.length > 0 ? (
           <strong className="persistent-workspace-name" data-testid="persistent-workspace-label">
@@ -70,10 +97,10 @@ export function PersistentWorkspaceBanner({
             className="persistent-workspace-pill persistent-workspace-pill-ok"
             data-testid="data-workspace-scope-badge"
             title={scopeTooltip}
-            aria-label={`Workspace : ${scopeLabel} — ${scopeTooltip}`}
+            aria-label={`Espace : ${scopeLabel} — ${scopeTooltip}`}
           >
             <Lock size={13} strokeWidth={2} aria-hidden="true" />
-            <span>Workspace : {scopeLabel}</span>
+            <span>Espace : {scopeLabel}</span>
           </span>
         ) : null}
       </div>
@@ -87,19 +114,10 @@ export function PersistentWorkspaceBanner({
           }
           data-testid="persistent-workspace-guard-pill"
           data-guard-health={guardHealthStatus ?? "unknown"}
+          title={guardTooltip}
         >
           <ShieldCheck size={13} strokeWidth={2} aria-hidden="true" />
-          <span>
-            {guardRequired
-              ? guardVerifiedHealthy
-                ? "GuardPort v1.1 actif"
-                : connected && guardHealthStatus === "unavailable"
-                  ? "GuardPort v1.1 indisponible"
-                  : connected
-                    ? "GuardPort v1.1 à vérifier"
-                    : "GuardPort v1.1 requis"
-              : "GuardPort"}
-          </span>
+          <span>{guardVisibleLabel}</span>
         </span>
         <span
           className={
@@ -108,15 +126,10 @@ export function PersistentWorkspaceBanner({
               : "persistent-workspace-pill"
           }
           data-testid="persistent-workspace-c14-pill"
+          title={modelsTooltip}
         >
           <Cpu size={13} strokeWidth={2} aria-hidden="true" />
-          <span>
-            {workspace.c14_relay_configured
-              ? workspace.model_profile_id
-                ? `Relais IA AIFM · ${workspace.model_profile_id}`
-                : "Relais IA AIFM"
-              : "Modèles organisation"}
-          </span>
+          <span>{modelsVisibleLabel}</span>
         </span>
         {safeReturnUrl ? (
           <a
@@ -124,9 +137,10 @@ export function PersistentWorkspaceBanner({
             rel="noopener noreferrer"
             className="persistent-workspace-return-link"
             data-testid="persistent-workspace-return-link"
+            title="Revenir dans AI-Guard"
           >
             <ArrowLeft size={14} strokeWidth={2} aria-hidden="true" />
-            <span>Retour vers Hector / AIFM</span>
+            <span>Retour AI-Guard</span>
           </a>
         ) : null}
       </div>

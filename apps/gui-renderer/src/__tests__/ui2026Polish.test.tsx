@@ -38,6 +38,7 @@ function okQuery(result: unknown) {
 
 describe("Lot 3 — Correctifs architecture & modernisation UI 2026", () => {
   afterEach(() => {
+    window.history.replaceState(null, "", "/");
     try {
       window.localStorage.removeItem(THEME_PREFERENCE_KEY);
     } catch {
@@ -250,21 +251,21 @@ describe("Lot 3 — Correctifs architecture & modernisation UI 2026", () => {
 
     expect(screen.getByRole("button", { name: "Palette de commandes (⌘K)" })).toBeInTheDocument();
 
-    const badgeSummary = screen.getByText(/Connexion locale/i).closest("summary");
-    expect(badgeSummary).not.toBeNull();
-    const details = badgeSummary?.closest("details") ?? null;
-    expect(details).not.toBeNull();
-    if (!badgeSummary || !details) return;
+    const trigger = screen.getByTestId("connection-popover-trigger");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
 
-    await user.click(badgeSummary);
-    expect(details.open).toBe(true);
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const panel = screen.getByTestId("connection-popover-panel");
 
-    // unleash.ipc.v2 est replié dans Protocole, hors vue principale ouverte
-    const protocolDetails = within(details).getByText("Protocole").closest("details");
-    expect(protocolDetails?.open).toBe(false);
+    // Le protocole technique est replié dans Détails techniques, hors vue principale ouverte
+    const techDetails = within(panel).getByText("Détails techniques").closest("details");
+    expect(techDetails?.open).toBe(false);
+    expect(techDetails).toHaveTextContent("IPC Unleash v2");
 
     fireEvent(document, new Event("pointerdown", { bubbles: true }));
-    expect(details.open).toBe(false);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("connection-popover-panel")).not.toBeInTheDocument();
   });
 
   it("détecte les erreurs socket plateforme et guide vers unleashd quand déconnecté", () => {
@@ -531,7 +532,11 @@ describe("Lot 3 — Correctifs architecture & modernisation UI 2026", () => {
       },
     });
     render(<MissionsSpace transport={transport} />);
-    const openDecisions = await screen.findByRole("button", { name: "Examiner une décision" });
+    await screen.findByRole("heading", { name: "Mission Conformité" });
+    const openDecisions = screen.getByRole("button", { name: "Examiner une décision" });
+    await waitFor(() => {
+      expect(openDecisions).toBeEnabled();
+    });
     await user.click(openDecisions);
     const panel = await screen.findByRole("region", { name: "Décisions et approbations" });
     expect(

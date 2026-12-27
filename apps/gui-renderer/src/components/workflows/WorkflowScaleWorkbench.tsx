@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { downloadJsonFile, sanitizeFilenameSegment } from "../../utils/markdownExport";
 import { readString } from "../../spaces/shared";
+import { TechnicalDetails } from "../ui/TechnicalDetails";
 import { workflowNodeAt, type WorkflowDocument } from "./visualWorkflowEditorModel";
 import {
   duplicateWorkflowStepAtPath,
@@ -238,6 +239,8 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
   }, []);
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
+  const [fileRead, setFileRead] = useState<"ready" | "loading" | "failed">("ready");
+  const filePending = fileRead !== "ready";
   const [importError, setImportError] = useState<string | null>(null);
   const [stepNotice, setStepNotice] = useState<string | null>(null);
 
@@ -344,7 +347,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
   }
 
   function handleApplyImport() {
-    if (disabled || !canEditProject || !catalogReady) return;
+    if (disabled || !canEditProject || !catalogReady || filePending) return;
     const parsed = parseImportedWorkflowJson(importText);
     if (!parsed.ok) {
       setImportError(parsed.error);
@@ -405,7 +408,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           onPress={onDryRun}
         >
           <PlayCircle size={15} strokeWidth={1.85} aria-hidden="true" />
-          <span>Simuler (Dry-Run)</span>
+          <span>Simulation à blanc</span>
         </Button>
         <Button
           className="control-button"
@@ -431,6 +434,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           isDisabled={disabled || !canEditProject || !catalogReady}
           onPress={() => {
             importEpoch.current += 1;
+            setFileRead("ready");
             setImportOpen((open) => !open);
             setImportError(null);
           }}
@@ -452,6 +456,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               placeholder='{"schema_version": "unleash.workflow.v1.2", ...}'
               onChange={(event) => {
                 importEpoch.current += 1;
+                setFileRead("ready");
                 setImportText(event.currentTarget.value);
                 setImportError(null);
               }}
@@ -468,14 +473,19 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                   const file = event.currentTarget.files?.[0];
                   if (!file) return;
                   const epoch = ++importEpoch.current;
+                  event.currentTarget.value = "";
+                  setFileRead("loading");
+                  setImportError(null);
                   void file.text().then(
                     (content) => {
                       if (epoch !== importEpoch.current) return;
+                      setFileRead("ready");
                       setImportText(content);
                       setImportError(null);
                     },
                     () => {
                       if (epoch === importEpoch.current) {
+                        setFileRead("failed");
                         setImportError("Lecture du fichier impossible.");
                       }
                     },
@@ -486,7 +496,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
             <Button
               className="control-button control-button-primary"
               data-testid="workflow-import-submit"
-              isDisabled={disabled || !canEditProject || !catalogReady}
+              isDisabled={disabled || !canEditProject || !catalogReady || filePending}
               onPress={handleApplyImport}
             >
               Importer et valider
@@ -495,6 +505,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               className="control-button"
               onPress={() => {
                 importEpoch.current += 1;
+                setFileRead("ready");
                 setImportOpen(false);
                 setImportError(null);
               }}
@@ -502,6 +513,18 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               Annuler
             </Button>
           </div>
+          {fileRead === "loading" ? <p role="status">Lecture du fichier…</p> : null}
+          {fileRead === "failed" && importText.trim() ? (
+            <Button
+              className="control-button"
+              onPress={() => {
+                setFileRead("ready");
+                setImportError(null);
+              }}
+            >
+              Utiliser le texte affiché
+            </Button>
+          ) : null}
           {importError ? (
             <p className="space-error-box" role="alert" data-testid="workflow-import-error">
               {importError}
@@ -517,14 +540,14 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               ? "wf-dry-run-card wf-dry-run-valid"
               : "wf-dry-run-card wf-dry-run-invalid"
           }
-          aria-label="Résultat de simulation pré-exécution (Dry-Run)"
+          aria-label="Résultat de simulation pré-exécution"
           data-testid="workflow-dry-run-card"
         >
           <div className="wf-dry-run-header">
             <strong>
-              Simulation pré-exécution (Dry-Run) :{" "}
+              Simulation à blanc :{" "}
               {dryRunReport.status === "valid"
-                ? "Prêt pour exécution (aucun run réel consommé)"
+                ? "Prêt pour exécution (aucune exécution réelle consommée)"
                 : "Correctifs requis avant exécution"}
             </strong>
             <span className="badge">{dryRunReport.status === "valid" ? "Valide" : "Invalide"}</span>
@@ -549,8 +572,8 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               <dt>Garde-fous actifs</dt>
               <dd>
                 {summary.modelPolicy === "forbidden"
-                  ? "Replay sans appel modèle · Budget strict · GuardPort fail-closed"
-                  : "Appels modèles bornés · Budget strict · GuardPort & approbation v1.1"}
+                  ? "Replay sans appel modèle · Budget strict · Garde de sécurité active"
+                  : "Appels modèles bornés · Budget strict · Approbation sécurisée"}
               </dd>
             </div>
             <div>
@@ -569,9 +592,13 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                 <li key={`${diag.code}-${String(idx)}`}>
                   <strong>{diag.message}</strong>
                   {diag.pointer ? (
-                    <p className="space-muted mono">
-                      {diag.pointer} · {diag.code}
-                    </p>
+                    <TechnicalDetails
+                      title="Référence du diagnostic"
+                      entries={[
+                        { label: "Emplacement", value: diag.pointer },
+                        { label: "Code", value: diag.code },
+                      ]}
+                    />
                   ) : null}
                   {diag.suggestion ? <p className="space-muted">{diag.suggestion}</p> : null}
                 </li>
@@ -619,7 +646,6 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
             <Button
               className="control-button"
               data-testid="workflow-collapse-all"
-              aria-expanded={false}
               isDisabled={filteredSteps.length === 0}
               onPress={() => {
                 setDefaultExpanded(false);

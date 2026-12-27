@@ -595,6 +595,8 @@ describe("Exploration et configuration guidées", () => {
 
     transport.clearCalls();
     await user.click(retireBtn);
+    const confirmDialog = await screen.findByTestId("worktree-retire-confirm-dialog");
+    await user.click(within(confirmDialog).getByRole("button", { name: "Confirmer le retrait" }));
     await waitFor(() => {
       expect(transport.commands("RetireWorktree")).toHaveLength(1);
     });

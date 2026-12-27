@@ -404,7 +404,9 @@ describe("M132 — Simplification UI, souveraineté Airgap, fluidité & Kill-Swi
     expect(await screen.findByTestId("persistent-workspace-banner")).toBeVisible();
     await waitFor(() => {
       expect(
-        within(screen.getByRole("banner")).getByTestId("connection-status-badge"),
+        within(screen.getByRole("banner", { name: /OVPT · Unleash/i })).getByTestId(
+          "connection-status-badge",
+        ),
       ).toHaveTextContent(/connecté/i);
     });
 

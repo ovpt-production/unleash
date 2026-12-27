@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useId, useState, type SubmitEvent } from "react";
+import { ExternalLink, ShieldCheck } from "lucide-react";
+import {
+  isEnterprisePolicyLocked,
+  isK8sManagedWorkspace,
+  resolveAiGuardProvidersUrl,
+} from "../ipc/enterpriseCatalog";
 import type { ProviderProfileRow } from "../ipc/providerProfileViews";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiCommandInput, TransportAdapter } from "../ipc/types";
 import { SmartField } from "./SmartField";
 import {
@@ -109,6 +116,12 @@ export function LocalProviderProfileForm({
   profiles?: readonly ProviderProfileRow[];
 }) {
   const id = useId();
+  const runtime = useRuntimeContext();
+  const k8sOrEnterpriseLocked =
+    isEnterprisePolicyLocked(runtime.remoteSession) ||
+    isK8sManagedWorkspace(runtime.remoteSession) ||
+    runtime.persistentWorkspace !== null;
+  const aiGuardProvidersUrl = resolveAiGuardProvidersUrl(runtime.remoteSession);
   const [provider, setProvider] = useState<LocalProvider>(INITIAL_LOCAL_PROVIDER);
   const [endpoint, setEndpoint] = useState<string>(INITIAL_LOCAL_PROVIDER.endpoint);
   const [model, setModel] = useState("");
@@ -180,6 +193,44 @@ export function LocalProviderProfileForm({
         description: "Exemple suggéré (identifiant libre)",
       })),
   ];
+
+  if (k8sOrEnterpriseLocked) {
+    return (
+      <section
+        className="panel-card space-panel space-stack"
+        aria-labelledby={`${id}-title`}
+        data-testid="local-provider-k8s-blocked"
+      >
+        <div className="panel-header">
+          <div className="ui-remote-card-head">
+            <ShieldCheck size={18} strokeWidth={1.85} aria-hidden="true" />
+            <h3 id={`${id}-title`} className="panel-title">
+              Fournisseurs gouvernés par votre entreprise (AI-Guard)
+            </h3>
+          </div>
+          <span className="badge badge-success">Environnement confiné</span>
+        </div>
+        <p className="space-subtitle">
+          Les serveurs locaux sur boucle poste ne sont pas applicables dans un espace de travail
+          confiné Kubernetes. Vos modèles autorisés sont découverts automatiquement via votre
+          passerelle entreprise.
+        </p>
+        {aiGuardProvidersUrl ? (
+          <div className="space-actions">
+            <a
+              href={aiGuardProvidersUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="control-button control-button-primary"
+            >
+              <span>Ouvrir AI-Guard · Fournisseurs</span>
+              <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
+            </a>
+          </div>
+        ) : null}
+      </section>
+    );
+  }
 
   return (
     <form className="provider-create" aria-labelledby={`${id}-title`} onSubmit={submit}>

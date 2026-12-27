@@ -1,41 +1,222 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-:root,
-[data-theme="light"] {
-  /* Canonical OVPT Unleash 2026 design tokens */
-  --ovpt-bg: #f8f8f6;
-  --ovpt-text: #111210;
-  --ovpt-ink: #111210;
-  --ovpt-nav: #111210;
-  --ovpt-accent: #e2f471;
-  --ovpt-accent-hover: #eaf98b;
-  --ovpt-accent-text: #141805;
-  --ovpt-panel: #f1f1ed;
-  --ovpt-border: #e4e4de;
-  --ovpt-muted: #575852;
-  --ovpt-title-muted: #676961;
-  --ovpt-focus: #4f46e5;
+/* OVPT Design System v2 — Canonical Design Tokens (Airgap-Safe, Zero External URLs)
+ * Light Mode default (#F8FAFC / #FFFFFF + Sovereign Cobalt #2563EB)
+ * Slate/Graphite Dark Mode (#0B0F14 / #11161D / #18202A + Accessible Cobalt #60A5FA)
+ * WCAG 2.2 AA verified (>= 4.5:1 text, >= 3.0:1 UI components & borders).
+ */
 
-  /* Semantic role mappings (light) */
-  --color-background: var(--ovpt-bg);
-  --color-surface: #ffffff;
-  --color-surface-subtle: var(--ovpt-panel);
-  --color-text-primary: var(--ovpt-text);
-  --color-text-secondary: var(--ovpt-muted);
+:root {
+  color-scheme: light dark;
+
+  /* ── Typography ─────────────────────────────────────────────────────────── */
+  --ovpt-font-sans:
+    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", sans-serif;
+  --ovpt-font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+  --ovpt-text-xs: 0.75rem;
+  --ovpt-text-sm: 0.875rem;
+  --ovpt-text-base: 1rem;
+  --ovpt-text-lg: 1.125rem;
+  --ovpt-text-xl: 1.25rem;
+  --ovpt-text-2xl: 1.5rem;
+
+  --ovpt-leading-tight: 1.25;
+  --ovpt-leading-snug: 1.375;
+  --ovpt-leading-normal: 1.5;
+
+  /* ── Spacing Scale ──────────────────────────────────────────────────────── */
+  --ovpt-space-1: 0.25rem;
+  --ovpt-space-2: 0.5rem;
+  --ovpt-space-3: 0.75rem;
+  --ovpt-space-4: 1rem;
+  --ovpt-space-5: 1.25rem;
+  --ovpt-space-6: 1.5rem;
+  --ovpt-space-8: 2rem;
+  --ovpt-space-10: 2.5rem;
+  --ovpt-space-12: 3rem;
+
+  /* ── Radii ──────────────────────────────────────────────────────────────── */
+  --ovpt-radius-xs: 4px;
+  --ovpt-radius-sm: 6px;
+  --ovpt-radius-md: 8px;
+  --ovpt-radius-lg: 10px;
+  --ovpt-radius-xl: 12px;
+  --ovpt-radius-full: 9999px;
+
+  /* ── Layout & Z-Index ───────────────────────────────────────────────────── */
+  --ovpt-header-height: 56px;
+  --ovpt-header-max-height: 64px;
+  --ovpt-control-min-height: 44px;
+  --ovpt-container-max: 80rem;
+
+  --ovpt-z-base: 0;
+  --ovpt-z-sticky: 20;
+  --ovpt-z-header: 30;
+  --ovpt-z-popover: 50;
+  --ovpt-z-modal: 60;
+  --ovpt-z-toast: 70;
+
+  /* ── Light Mode Surfaces & Borders (Default) ────────────────────────────── */
+  --ovpt-canvas: #f8fafc;
+  --ovpt-surface: #ffffff;
+  --ovpt-surface-elevated: #f1f5f9;
+  --ovpt-popover: #ffffff;
+
+  --ovpt-border: #e2e8f0;
+  --ovpt-border-strong: #cbd5e1;
+  --ovpt-control-border: #64748b;
+  --ovpt-control-border-hover: #334155;
+
+  /* ── Light Mode Typography Ink ──────────────────────────────────────────── */
+  --ovpt-text-primary: #0f172a;
+  --ovpt-text-secondary: #475569;
+  --ovpt-text-muted: #64748b;
+  --ovpt-text-muted-on-elevated: #52627a;
+
+  /* ── Light Mode Sovereign Cobalt Accent (CTA / Focus / Active Only) ─────── */
+  --ovpt-accent: #2563eb;
+  --ovpt-accent-hover: #1d4ed8;
+  --ovpt-accent-active: #1e40af;
+  --ovpt-accent-ink: #ffffff;
+  --ovpt-accent-subtle: #eff6ff;
+  --ovpt-accent-subtle-ink: #1d4ed8;
+  --ovpt-focus: #1d4ed8;
+  --ovpt-focus-ring: rgba(37, 99, 235, 0.28);
+
+  /* ── Light Mode Semantic Status (WCAG AA >= 4.5:1 text / >= 3.0:1 UI) ───── */
+  --ovpt-danger-bg: #fef2f2;
+  --ovpt-danger-ink: #b91c1c;
+  --ovpt-danger-border: #dc2626;
+  --ovpt-danger-solid: #dc2626;
+  --ovpt-danger-solid-ink: #ffffff;
+
+  --ovpt-warn-bg: #fffbeb;
+  --ovpt-warn-ink: #92400e;
+  --ovpt-warn-border: #d97706;
+  --ovpt-warn-solid: #b45309;
+  --ovpt-warn-solid-ink: #ffffff;
+
+  --ovpt-ok-bg: #ecfdf5;
+  --ovpt-ok-ink: #166534;
+  --ovpt-ok-border: #16a34a;
+  --ovpt-ok-solid: #15803d;
+  --ovpt-ok-solid-ink: #ffffff;
+
+  --ovpt-info-bg: #eff6ff;
+  --ovpt-info-ink: #1e40af;
+  --ovpt-info-border: #2563eb;
+  --ovpt-info-solid: #2563eb;
+  --ovpt-info-solid-ink: #ffffff;
+
+  --ovpt-unknown-ink: #5b21b6;
+
+  /* ── Light Mode Elevation & Overlays ────────────────────────────────────── */
+  --ovpt-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --ovpt-shadow-md: 0 1px 3px rgba(15, 23, 42, 0.06), 0 10px 26px -12px rgba(15, 23, 42, 0.12);
+  --ovpt-shadow-lg: 0 4px 12px rgba(15, 23, 42, 0.08), 0 20px 44px -16px rgba(15, 23, 42, 0.18);
+  --ovpt-backdrop: rgba(15, 23, 42, 0.48);
+  --ovpt-mark-ring: rgba(15, 23, 42, 0.12);
+  --ovpt-glass-bg: rgba(255, 255, 255, 0.9);
+
+  /* ── Light Mode Data Viz & Sovereignty Badges ───────────────────────────── */
+  --chart-series-primary: var(--ovpt-accent);
+  --chart-series-indigo: #4f46e5;
+  --chart-series-amber: var(--ovpt-warn-solid);
+  --chart-track: var(--ovpt-border);
+
+  --sovereignty-local-bg: var(--ovpt-ok-bg);
+  --sovereignty-local-border: #86efac;
+  --sovereignty-local-ink: var(--ovpt-ok-ink);
+
+  --sovereignty-self-bg: #eef2ff;
+  --sovereignty-self-border: #c7d2fe;
+  --sovereignty-self-ink: #3730a3;
+
+  --sovereignty-cloud-bg: var(--ovpt-info-bg);
+  --sovereignty-cloud-border: #bfdbfe;
+  --sovereignty-cloud-ink: var(--ovpt-info-ink);
+
+  --tls-badge-bg: var(--ovpt-surface-elevated);
+  --tls-badge-border: var(--ovpt-border-strong);
+  --tls-badge-ink: var(--ovpt-text-secondary);
+
+  --surface-elevated: var(--ovpt-surface);
+  --surface-glass: var(--ovpt-glass-bg);
+
+  /* ── Terminal (xterm.js) Slate Palette (WCAG AA >= 4.5:1 on #0B0F14) ────── */
+  --xterm-bg: #0b0f14;
+  --xterm-fg: #f3f6fa;
+  --xterm-selection: rgba(96, 165, 250, 0.34);
+  --xterm-selection-inactive: rgba(96, 165, 250, 0.2);
+  --xterm-ansi-0: #b8c4d4;
+  --xterm-ansi-1: #fca5a5;
+  --xterm-ansi-2: #6ee7b7;
+  --xterm-ansi-3: #fcd34d;
+  --xterm-ansi-4: #93c5fd;
+  --xterm-ansi-5: #d8b4fe;
+  --xterm-ansi-6: #67e8f9;
+  --xterm-ansi-7: #e2e8f0;
+  --xterm-ansi-8: #94a3b8;
+  --xterm-ansi-9: #fecaca;
+  --xterm-ansi-10: #a7f3d0;
+  --xterm-ansi-11: #fde68a;
+  --xterm-ansi-12: #bfdbfe;
+  --xterm-ansi-13: #e9d5ff;
+  --xterm-ansi-14: #a5f3fc;
+  --xterm-ansi-15: #ffffff;
+  --xterm-bg-0: #18202a;
+  --xterm-bg-1: #7f1d1d;
+  --xterm-bg-2: #14532d;
+  --xterm-bg-3: #713f12;
+  --xterm-bg-4: #1e3a8a;
+  --xterm-bg-5: #581c87;
+  --xterm-bg-6: #164e63;
+  --xterm-bg-7: #cbd5e1;
+
+  /* ── Demo Pointer Indicator Tokens ──────────────────────────────────────── */
+  --demo-cursor-bg: color-mix(in srgb, var(--ovpt-accent) 85%, transparent);
+  --demo-cursor-border: var(--ovpt-surface);
+  --demo-cursor-ring: var(--ovpt-focus-ring);
+  --demo-cursor-shadow: rgba(15, 23, 42, 0.25);
+  --demo-click-border: var(--ovpt-accent);
+  --demo-click-bg: color-mix(in srgb, var(--ovpt-accent) 16%, transparent);
+
+  /* ── Unleash Historical & Semantic Aliases (Light Default) ──────────────── */
+  --ovpt-bg: var(--ovpt-canvas);
+  --ovpt-text: var(--ovpt-text-primary);
+  --ovpt-ink: var(--ovpt-text-primary);
+  --ovpt-nav: var(--ovpt-surface);
+  --ovpt-accent-text: var(--ovpt-accent-ink);
+  --ovpt-panel: var(--ovpt-surface-elevated);
+  --ovpt-muted: var(--ovpt-text-secondary);
+  --ovpt-title-muted: var(--ovpt-text-muted);
+
+  --color-background: var(--ovpt-canvas);
+  --color-surface: var(--ovpt-surface);
+  --color-surface-subtle: var(--ovpt-surface-elevated);
+  --color-text-primary: var(--ovpt-text-primary);
+  --color-text-secondary: var(--ovpt-text-secondary);
   --color-border: var(--ovpt-border);
-  --color-control-border: #85877e;
+  --color-control-border: var(--ovpt-control-border);
   --color-accent: var(--ovpt-accent);
   --color-accent-hover: var(--ovpt-accent-hover);
-  --color-accent-contrast: var(--ovpt-accent-text);
-  --color-accent-border: #637014;
-  --color-nav-bg: var(--ovpt-nav);
-  --color-nav-surface-active: #272923;
-  --color-nav-text: #f3f4ef;
-  --color-nav-muted: #9ca194;
-  --color-nav-focus: #818cf8;
-  --color-success: #156840;
-  --color-attention: #854d0e;
-  --color-danger: #b42338;
-  --color-unknown: #5b4f78;
+  --color-accent-contrast: var(--ovpt-accent-ink);
+  --color-accent-border: var(--ovpt-accent);
+
+  /* Light Mode Navigation Rail (Clean Light Surface, zero dark olive rail) */
+  --color-nav-bg: var(--ovpt-surface);
+  --color-nav-surface-active: var(--ovpt-accent-subtle);
+  --color-nav-text: var(--ovpt-text-primary);
+  --color-nav-muted: var(--ovpt-text-secondary);
+  --color-nav-active-ink: var(--ovpt-accent-subtle-ink);
+  --color-nav-focus: var(--ovpt-focus);
+
+  --color-success: var(--ovpt-ok-ink);
+  --color-attention: var(--ovpt-warn-ink);
+  --color-danger: var(--ovpt-danger-ink);
+  --color-unknown: var(--ovpt-unknown-ink);
 
   --space-1: 4px;
   --space-2: 8px;
@@ -44,59 +225,331 @@
   --space-5: 24px;
   --space-6: 32px;
 
-  --radius-xs: 4px;
-  --radius-control: 8px;
-  --radius-panel: 12px;
-  --radius-pill: 9999px;
+  --radius-xs: var(--ovpt-radius-xs);
+  --radius-control: var(--ovpt-radius-md);
+  --radius-panel: var(--ovpt-radius-xl);
+  --radius-pill: var(--ovpt-radius-full);
 
-  --shadow-card: 0 1px 2px rgba(17, 18, 16, 0.04), 0 0 0 1px rgba(17, 18, 16, 0.04);
-  --shadow-overlay: 0 12px 32px rgba(17, 18, 16, 0.12);
-  --color-overlay-backdrop: color-mix(in srgb, var(--ovpt-ink) 52%, transparent);
+  --shadow-card: var(--ovpt-shadow-sm);
+  --shadow-overlay: var(--ovpt-shadow-lg);
+  --color-overlay-backdrop: var(--ovpt-backdrop);
   --transition-fast: 120ms cubic-bezier(0.2, 0, 0, 1);
 
-  --font-sans:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, monospace;
+  --font-sans: var(--ovpt-font-sans);
+  --font-mono: var(--ovpt-font-mono);
+
+  /* ── Tailwind / shadcn Semantic Aliases ─────────────────────────────────── */
+  --background: var(--ovpt-canvas);
+  --foreground: var(--ovpt-text-primary);
+  --card: var(--ovpt-surface);
+  --card-foreground: var(--ovpt-text-primary);
+  --popover: var(--ovpt-popover);
+  --popover-foreground: var(--ovpt-text-primary);
+  --primary: var(--ovpt-accent);
+  --primary-foreground: var(--ovpt-accent-ink);
+  --secondary: var(--ovpt-surface-elevated);
+  --secondary-foreground: var(--ovpt-text-primary);
+  --muted: var(--ovpt-surface-elevated);
+  --muted-foreground: var(--ovpt-text-muted-on-elevated);
+  --accent: var(--ovpt-accent-subtle);
+  --accent-foreground: var(--ovpt-accent-subtle-ink);
+  --destructive: var(--ovpt-danger-solid);
+  --destructive-foreground: var(--ovpt-danger-solid-ink);
+  --border: var(--ovpt-border);
+  --input: var(--ovpt-control-border);
+  --ring: var(--ovpt-focus);
+  --radius: var(--ovpt-radius-md);
+
+  --color-ovpt-canvas: var(--ovpt-canvas);
+  --color-ovpt-surface: var(--ovpt-surface);
+  --color-ovpt-surface-elevated: var(--ovpt-surface-elevated);
+  --color-ovpt-popover: var(--ovpt-popover);
+  --color-ovpt-border: var(--ovpt-border);
+  --color-ovpt-border-strong: var(--ovpt-border-strong);
+  --color-ovpt-control-border: var(--ovpt-control-border);
+  --color-ovpt-text-primary: var(--ovpt-text-primary);
+  --color-ovpt-text-secondary: var(--ovpt-text-secondary);
+  --color-ovpt-text-muted: var(--ovpt-text-muted);
+  --color-ovpt-accent: var(--ovpt-accent);
+  --color-ovpt-accent-hover: var(--ovpt-accent-hover);
+  --color-ovpt-accent-ink: var(--ovpt-accent-ink);
+  --color-ovpt-focus: var(--ovpt-focus);
+
+  /* ── Native Form & Scrollbar Chrome ─────────────────────────────────────── */
+  accent-color: var(--ovpt-accent);
+  scrollbar-color: var(--ovpt-border-strong) var(--ovpt-canvas);
 }
 
+/* ── System Dark Mode (only when not explicitly forced to Light) ──────────── */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    color-scheme: dark;
+
+    --ovpt-canvas: #0b0f14;
+    --ovpt-surface: #11161d;
+    --ovpt-surface-elevated: #18202a;
+    --ovpt-popover: #1c2532;
+
+    --ovpt-border: #283445;
+    --ovpt-border-strong: #39485f;
+    --ovpt-control-border: #64748b;
+    --ovpt-control-border-hover: #94a3b8;
+
+    --ovpt-text-primary: #f3f6fa;
+    --ovpt-text-secondary: #a7b4c6;
+    --ovpt-text-muted: #7f8fa6;
+    --ovpt-text-muted-on-elevated: #8ea0b8;
+
+    --ovpt-accent: #60a5fa;
+    --ovpt-accent-hover: #93c5fd;
+    --ovpt-accent-active: #3b82f6;
+    --ovpt-accent-ink: #0b0f14;
+    --ovpt-accent-subtle: #172554;
+    --ovpt-accent-subtle-ink: #bfdbfe;
+    --ovpt-focus: #60a5fa;
+    --ovpt-focus-ring: rgba(96, 165, 250, 0.32);
+
+    --ovpt-danger-bg: #35121b;
+    --ovpt-danger-ink: #fca5a5;
+    --ovpt-danger-border: #f87171;
+    --ovpt-danger-solid: #f87171;
+    --ovpt-danger-solid-ink: #0b0f14;
+
+    --ovpt-warn-bg: #2e2009;
+    --ovpt-warn-ink: #fcd34d;
+    --ovpt-warn-border: #fbbf24;
+    --ovpt-warn-solid: #fbbf24;
+    --ovpt-warn-solid-ink: #0b0f14;
+
+    --ovpt-ok-bg: #0b291e;
+    --ovpt-ok-ink: #6ee7b7;
+    --ovpt-ok-border: #34d399;
+    --ovpt-ok-solid: #34d399;
+    --ovpt-ok-solid-ink: #0b0f14;
+
+    --ovpt-info-bg: #13223d;
+    --ovpt-info-ink: #93c5fd;
+    --ovpt-info-border: #60a5fa;
+    --ovpt-info-solid: #60a5fa;
+    --ovpt-info-solid-ink: #0b0f14;
+
+    --ovpt-unknown-ink: #c4b5fd;
+
+    --ovpt-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
+    --ovpt-shadow-md: 0 2px 6px rgba(0, 0, 0, 0.4), 0 16px 36px -16px rgba(0, 0, 0, 0.65);
+    --ovpt-shadow-lg: 0 6px 18px rgba(0, 0, 0, 0.48), 0 24px 52px -18px rgba(0, 0, 0, 0.78);
+    --ovpt-backdrop: rgba(3, 7, 18, 0.72);
+    --ovpt-mark-ring: rgba(96, 165, 250, 0.32);
+    --ovpt-glass-bg: rgba(17, 22, 29, 0.9);
+
+    --chart-series-indigo: #818cf8;
+    --sovereignty-local-border: rgba(110, 231, 183, 0.36);
+    --sovereignty-self-bg: rgba(99, 102, 241, 0.18);
+    --sovereignty-self-border: rgba(165, 180, 252, 0.38);
+    --sovereignty-self-ink: #c7d2fe;
+    --sovereignty-cloud-border: rgba(147, 197, 253, 0.36);
+
+    --surface-elevated: var(--ovpt-surface-elevated);
+    --color-nav-surface-active: var(--ovpt-surface-elevated);
+  }
+}
+
+/* ── Explicit Dark Mode (data-theme or <meta name="color-scheme">) ────────── */
+:root:has(> head > meta[name="color-scheme"][content="dark"]):not([data-theme="light"]),
 [data-theme="dark"] {
-  --ovpt-bg: #0f100e;
-  --ovpt-text: #f3f4ef;
-  --ovpt-ink: #f3f4ef;
-  --ovpt-nav: #111210;
-  --ovpt-accent: #e2f471;
-  --ovpt-accent-hover: #eaf98b;
-  --ovpt-accent-text: #141805;
-  --ovpt-panel: #1f221d;
-  --ovpt-border: #282c25;
-  --ovpt-muted: #a4aa9b;
-  --ovpt-title-muted: #8b9282;
-  --ovpt-focus: #818cf8;
+  color-scheme: dark;
 
-  --color-background: var(--ovpt-bg);
-  --color-surface: #161815;
-  --color-surface-subtle: var(--ovpt-panel);
-  --color-text-primary: var(--ovpt-text);
-  --color-text-secondary: var(--ovpt-muted);
-  --color-border: var(--ovpt-border);
-  --color-control-border: #73796c;
-  --color-accent: var(--ovpt-accent);
-  --color-accent-hover: var(--ovpt-accent-hover);
-  --color-accent-contrast: var(--ovpt-accent-text);
-  --color-accent-border: var(--ovpt-accent);
-  --color-nav-bg: var(--ovpt-nav);
-  --color-nav-surface-active: #272923;
-  --color-nav-text: #f3f4ef;
-  --color-nav-muted: #9ca194;
-  --color-nav-focus: #818cf8;
-  --color-success: #6ee7b7;
-  --color-attention: #fcd34d;
-  --color-danger: #fda4af;
-  --color-unknown: #c4b5fd;
+  --ovpt-canvas: #0b0f14;
+  --ovpt-surface: #11161d;
+  --ovpt-surface-elevated: #18202a;
+  --ovpt-popover: #1c2532;
 
-  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-overlay: 0 16px 40px rgba(0, 0, 0, 0.48);
-  --color-overlay-backdrop: color-mix(in srgb, var(--color-background) 74%, transparent);
+  --ovpt-border: #283445;
+  --ovpt-border-strong: #39485f;
+  --ovpt-control-border: #64748b;
+  --ovpt-control-border-hover: #94a3b8;
+
+  --ovpt-text-primary: #f3f6fa;
+  --ovpt-text-secondary: #a7b4c6;
+  --ovpt-text-muted: #7f8fa6;
+  --ovpt-text-muted-on-elevated: #8ea0b8;
+
+  --ovpt-accent: #60a5fa;
+  --ovpt-accent-hover: #93c5fd;
+  --ovpt-accent-active: #3b82f6;
+  --ovpt-accent-ink: #0b0f14;
+  --ovpt-accent-subtle: #172554;
+  --ovpt-accent-subtle-ink: #bfdbfe;
+  --ovpt-focus: #60a5fa;
+  --ovpt-focus-ring: rgba(96, 165, 250, 0.32);
+
+  --ovpt-danger-bg: #35121b;
+  --ovpt-danger-ink: #fca5a5;
+  --ovpt-danger-border: #f87171;
+  --ovpt-danger-solid: #f87171;
+  --ovpt-danger-solid-ink: #0b0f14;
+
+  --ovpt-warn-bg: #2e2009;
+  --ovpt-warn-ink: #fcd34d;
+  --ovpt-warn-border: #fbbf24;
+  --ovpt-warn-solid: #fbbf24;
+  --ovpt-warn-solid-ink: #0b0f14;
+
+  --ovpt-ok-bg: #0b291e;
+  --ovpt-ok-ink: #6ee7b7;
+  --ovpt-ok-border: #34d399;
+  --ovpt-ok-solid: #34d399;
+  --ovpt-ok-solid-ink: #0b0f14;
+
+  --ovpt-info-bg: #13223d;
+  --ovpt-info-ink: #93c5fd;
+  --ovpt-info-border: #60a5fa;
+  --ovpt-info-solid: #60a5fa;
+  --ovpt-info-solid-ink: #0b0f14;
+
+  --ovpt-unknown-ink: #c4b5fd;
+
+  --ovpt-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --ovpt-shadow-md: 0 2px 6px rgba(0, 0, 0, 0.4), 0 16px 36px -16px rgba(0, 0, 0, 0.65);
+  --ovpt-shadow-lg: 0 6px 18px rgba(0, 0, 0, 0.48), 0 24px 52px -18px rgba(0, 0, 0, 0.78);
+  --ovpt-backdrop: rgba(3, 7, 18, 0.72);
+  --ovpt-mark-ring: rgba(96, 165, 250, 0.32);
+  --ovpt-glass-bg: rgba(17, 22, 29, 0.9);
+
+  --chart-series-indigo: #818cf8;
+  --sovereignty-local-border: rgba(110, 231, 183, 0.36);
+  --sovereignty-self-bg: rgba(99, 102, 241, 0.18);
+  --sovereignty-self-border: rgba(165, 180, 252, 0.38);
+  --sovereignty-self-ink: #c7d2fe;
+  --sovereignty-cloud-border: rgba(147, 197, 253, 0.36);
+
+  --surface-elevated: var(--ovpt-surface-elevated);
+  --color-nav-surface-active: var(--ovpt-surface-elevated);
+}
+
+/* ── Explicit Light Mode (overrides system dark or parent dark container) ─── */
+:root:has(> head > meta[name="color-scheme"][content="light"]):not([data-theme="dark"]),
+[data-theme="light"] {
+  color-scheme: light;
+
+  --ovpt-canvas: #f8fafc;
+  --ovpt-surface: #ffffff;
+  --ovpt-surface-elevated: #f1f5f9;
+  --ovpt-popover: #ffffff;
+
+  --ovpt-border: #e2e8f0;
+  --ovpt-border-strong: #cbd5e1;
+  --ovpt-control-border: #64748b;
+  --ovpt-control-border-hover: #334155;
+
+  --ovpt-text-primary: #0f172a;
+  --ovpt-text-secondary: #475569;
+  --ovpt-text-muted: #64748b;
+  --ovpt-text-muted-on-elevated: #52627a;
+
+  --ovpt-accent: #2563eb;
+  --ovpt-accent-hover: #1d4ed8;
+  --ovpt-accent-active: #1e40af;
+  --ovpt-accent-ink: #ffffff;
+  --ovpt-accent-subtle: #eff6ff;
+  --ovpt-accent-subtle-ink: #1d4ed8;
+  --ovpt-focus: #1d4ed8;
+  --ovpt-focus-ring: rgba(37, 99, 235, 0.28);
+
+  --ovpt-danger-bg: #fef2f2;
+  --ovpt-danger-ink: #b91c1c;
+  --ovpt-danger-border: #dc2626;
+  --ovpt-danger-solid: #dc2626;
+  --ovpt-danger-solid-ink: #ffffff;
+
+  --ovpt-warn-bg: #fffbeb;
+  --ovpt-warn-ink: #92400e;
+  --ovpt-warn-border: #d97706;
+  --ovpt-warn-solid: #b45309;
+  --ovpt-warn-solid-ink: #ffffff;
+
+  --ovpt-ok-bg: #ecfdf5;
+  --ovpt-ok-ink: #166534;
+  --ovpt-ok-border: #16a34a;
+  --ovpt-ok-solid: #15803d;
+  --ovpt-ok-solid-ink: #ffffff;
+
+  --ovpt-info-bg: #eff6ff;
+  --ovpt-info-ink: #1e40af;
+  --ovpt-info-border: #2563eb;
+  --ovpt-info-solid: #2563eb;
+  --ovpt-info-solid-ink: #ffffff;
+
+  --ovpt-unknown-ink: #5b21b6;
+
+  --ovpt-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --ovpt-shadow-md: 0 1px 3px rgba(15, 23, 42, 0.06), 0 10px 26px -12px rgba(15, 23, 42, 0.12);
+  --ovpt-shadow-lg: 0 4px 12px rgba(15, 23, 42, 0.08), 0 20px 44px -16px rgba(15, 23, 42, 0.18);
+  --ovpt-backdrop: rgba(15, 23, 42, 0.48);
+  --ovpt-mark-ring: rgba(15, 23, 42, 0.12);
+  --ovpt-glass-bg: rgba(255, 255, 255, 0.9);
+
+  --chart-series-indigo: #4f46e5;
+  --sovereignty-local-border: #86efac;
+  --sovereignty-self-bg: #eef2ff;
+  --sovereignty-self-border: #c7d2fe;
+  --sovereignty-self-ink: #3730a3;
+  --sovereignty-cloud-border: #bfdbfe;
+
+  --surface-elevated: var(--ovpt-surface);
+  --color-nav-surface-active: var(--ovpt-accent-subtle);
+}
+
+/* ── Fallback Scrollbar Styling for Engines Without scrollbar-color ───────── */
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--ovpt-canvas);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--ovpt-border-strong);
+    border: 2px solid var(--ovpt-canvas);
+    border-radius: var(--ovpt-radius-full);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--ovpt-control-border);
+  }
+}
+
+/* ── Windows High Contrast / Forced Colors Mode ───────────────────────────── */
+@media (forced-colors: active) {
+  :root,
+  [data-theme="light"],
+  [data-theme="dark"] {
+    --ovpt-canvas: Canvas;
+    --ovpt-surface: Canvas;
+    --ovpt-surface-elevated: Canvas;
+    --ovpt-popover: Canvas;
+    --ovpt-border: CanvasText;
+    --ovpt-border-strong: CanvasText;
+    --ovpt-control-border: ButtonBorder;
+    --ovpt-control-border-hover: Highlight;
+    --ovpt-text-primary: CanvasText;
+    --ovpt-text-secondary: CanvasText;
+    --ovpt-text-muted: CanvasText;
+    --ovpt-text-muted-on-elevated: CanvasText;
+    --ovpt-accent: Highlight;
+    --ovpt-accent-hover: Highlight;
+    --ovpt-accent-active: Highlight;
+    --ovpt-accent-ink: HighlightText;
+    --ovpt-accent-subtle: Canvas;
+    --ovpt-accent-subtle-ink: LinkText;
+    --ovpt-focus: Highlight;
+    --ovpt-shadow-sm: none;
+    --ovpt-shadow-md: none;
+    --ovpt-shadow-lg: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

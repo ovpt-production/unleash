@@ -38,10 +38,14 @@ describe("@ci-hermetic E2E 02 — App shell navigation, GlobalHealthPill, theme 
       expect(tab).toHaveAttribute("aria-selected", "true");
     }
 
-    // Zero secrets stored in browser storage
+    // Zero secrets stored in browser storage (only non-sensitive UX-05 ovpt_theme cookie allowed)
     expect(window.localStorage.getItem("csrf_token")).toBeNull();
     expect(window.sessionStorage.getItem("csrf_token")).toBeNull();
-    expect(document.cookie).toBe("");
+    const cookies = document.cookie
+      .split(";")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    expect(cookies.every((entry) => /^ovpt_theme=(light|dark)$/.test(entry))).toBe(true);
   });
 
   it("recovers SSE stream automatically with Last-Event-ID and cursor params after drop", async () => {

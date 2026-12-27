@@ -19,7 +19,9 @@ import {
   formatEnumLabel,
   readOptionalString,
   readString,
+  readUrlSearchParam,
   useProjectDirectory,
+  useUrlSearchParamSync,
 } from "./shared";
 import { isOrchestrationCommandLocked, useOrchestrationCommand } from "./useOrchestrationCommand";
 import "./orchestrationSpaces.css";
@@ -102,16 +104,24 @@ export function MissionsSpace({
   const exchangesId = useId();
   const [attempt, setAttempt] = useState(0);
   const target = useContext(NavigationTargetContext);
-  const [selection, setSelection] = useState<{ id: string; nonce: number | null }>({
-    id: "",
+  const [selection, setSelection] = useState<{ id: string; nonce: number | null }>(() => ({
+    id: readUrlSearchParam("mission") ?? "",
     nonce: null,
-  });
+  }));
   const [filterOverride, setFilterOverride] = useState<{
     active: boolean;
     nonce: number | null;
-  } | null>(null);
-  const [showExchanges, setShowExchanges] = useState<boolean | null>(null);
-  const [showDecisions, setShowDecisions] = useState(false);
+  } | null>(() => {
+    const fromUrl = readUrlSearchParam("missionActive");
+    return fromUrl === "1" ? { active: true, nonce: null } : null;
+  });
+  const [showExchanges, setShowExchanges] = useState<boolean | null>(() => {
+    const fromUrl = readUrlSearchParam("missionExchanges");
+    return fromUrl === "1" ? true : fromUrl === "0" ? false : null;
+  });
+  const [showDecisions, setShowDecisions] = useState(
+    () => readUrlSearchParam("missionDecisions") === "1",
+  );
   const [verdict, setVerdict] = useState<Verdict>("accept");
   const [reasonDraft, setReasonDraft] = useState<{ id: string; value: string } | null>(null);
   const [confirmed, setConfirmed] = useState<{ id: string; revision: number } | null>(null);
@@ -154,6 +164,12 @@ export function MissionsSpace({
     }));
   const mission = missions.find((item) => item.id === selectedMissionId) ?? missions[0] ?? null;
   const missionId = mission?.id ?? null;
+  useUrlSearchParamSync({
+    mission: selectedMissionId || null,
+    missionActive: activeOnly ? "1" : null,
+    missionExchanges: showExchanges === null ? null : showExchanges ? "1" : "0",
+    missionDecisions: showDecisions ? "1" : null,
+  });
   const reason = reasonDraft?.id === missionId ? reasonDraft.value : "";
   const decisionsRequest = useMemo<GuiQueryInput | null>(
     () =>
@@ -471,6 +487,17 @@ export function MissionsSpace({
               Proposer une révision
             </Button>
           </div>
+          {!canDecide || !confirmedRevision ? (
+            <p className="space-muted space-mt-1">
+              {readOnlySession
+                ? "Les décisions et révisions de mission sont désactivées en lecture seule."
+                : !reason.trim()
+                  ? "Renseignez un motif pour activer la décision ou la proposition de révision."
+                  : !confirmedRevision
+                    ? "Cochez la case de confirmation explicite pour valider la décision."
+                    : "Une commande est déjà en cours pour cette mission."}
+            </p>
+          ) : null}
         </section>
       ) : null}
 

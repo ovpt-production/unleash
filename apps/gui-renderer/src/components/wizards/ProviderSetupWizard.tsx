@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Cloud,
+  ExternalLink,
   HardDrive,
   Lock,
   Radar,
   Server,
+  ShieldCheck,
   X,
 } from "lucide-react";
+import {
+  isEnterprisePolicyLocked,
+  isK8sManagedWorkspace,
+  resolveAiGuardProvidersUrl,
+} from "../../ipc/enterpriseCatalog";
 import {
   PROFILE_LABEL_HEADER,
   currentProviderInventory,
@@ -34,6 +41,8 @@ import {
   extractErrorDetails,
   readOptionalNumber,
   readOptionalString,
+  readUrlSearchParam,
+  syncUrlSearchParams,
 } from "../../spaces/shared";
 import { DEFAULT_PROVIDER_LIMITS, isEndpointWithoutCredentials } from "../profileCreation";
 import { AiLogicAssistButton } from "../ui/AiLogicAssistModal";
@@ -144,14 +153,30 @@ export function ProviderSetupWizard({
   readonly initialDraft?: ProviderWizardInitialDraft | null;
 }) {
   const runtime = useRuntimeContext();
-  const defaultPreset = runtime.localOnlyEnforced
-    ? (PROVIDER_WIZARD_PRESETS.find((item) => item.family !== "cloud") ??
-      PROVIDER_WIZARD_PRESETS[0])
-    : PROVIDER_WIZARD_PRESETS[0];
+  const isEnterpriseLocked =
+    isEnterprisePolicyLocked(runtime.remoteSession) ||
+    isK8sManagedWorkspace(runtime.remoteSession) ||
+    runtime.persistentWorkspace !== null;
+  const aiGuardProvidersUrl = resolveAiGuardProvidersUrl(runtime.remoteSession);
+  const hideLocalHostPresets =
+    runtime.remoteSession?.remote_mode === true || isK8sManagedWorkspace(runtime.remoteSession);
+  const defaultPreset =
+    PROVIDER_WIZARD_PRESETS.find((item) => {
+      if (item.enterpriseOnly && !runtime.hasAifmConfigured) return false;
+      if (runtime.localOnlyEnforced && item.family === "cloud") return false;
+      if (hideLocalHostPresets && item.family === "local") return false;
+      return true;
+    }) ?? PROVIDER_WIZARD_PRESETS[0];
   const initialPreset =
     (initialDraft ? findPresetByIdOrKind(initialDraft.providerKind) : undefined) ?? defaultPreset;
 
-  const [step, setStep] = useState<1 | 2 | 3>(initialDraft ? 2 : 1);
+  const [step, setStep] = useState<1 | 2 | 3>(() => {
+    if (initialDraft) return 2;
+    const saved = readUrlSearchParam("providerWizardStep");
+    if (saved === "2") return 2;
+    if (saved === "3") return 3;
+    return 1;
+  });
   const [familyFilter, setFamilyFilter] = useState<"all" | ProviderFamily>("all");
   const [preset, setPreset] = useState<ProviderWizardPreset>(initialPreset);
   const [profileName, setProfileName] = useState<string>(
@@ -199,15 +224,26 @@ export function ProviderSetupWizard({
     signature: string;
   }>({ version: 0, signature: "" });
 
+  useEffect(() => {
+    if (!isOpen || isEnterpriseLocked) {
+      return;
+    }
+    syncUrlSearchParams({ providerWizardStep: step === 1 ? null : String(step) });
+    return () => {
+      syncUrlSearchParams({ providerWizardStep: null });
+    };
+  }, [isEnterpriseLocked, isOpen, step]);
+
   const visiblePresets = useMemo(
     () =>
       PROVIDER_WIZARD_PRESETS.filter((item) => {
         if (item.enterpriseOnly && !runtime.hasAifmConfigured) return false;
         if (runtime.localOnlyEnforced && item.family === "cloud") return false;
+        if (hideLocalHostPresets && item.family === "local") return false;
         if (familyFilter !== "all" && item.family !== familyFilter) return false;
         return true;
       }),
-    [familyFilter, runtime.hasAifmConfigured, runtime.localOnlyEnforced],
+    [familyFilter, hideLocalHostPresets, runtime.hasAifmConfigured, runtime.localOnlyEnforced],
   );
 
   const sovereigntyTier =
@@ -270,6 +306,73 @@ export function ProviderSetupWizard({
   }, [detectedModels, existingProfiles, openrouterFreeEnforced, preset, sovereigntyTier]);
 
   if (!isOpen) return null;
+
+  if (isEnterpriseLocked) {
+    return (
+      <ModalOverlay
+        className="ui-modal-backdrop"
+        isOpen={isOpen}
+        isDismissable
+        onOpenChange={(open) => {
+          if (!open) onClose();
+        }}
+      >
+        <Modal className="ui-modal-shell">
+          <Dialog
+            className="ui-modal-dialog"
+            aria-label="Fournisseurs gouvernés par votre entreprise (AI-Guard)"
+            data-testid="provider-wizard-enterprise-locked"
+          >
+            <div className="ui-modal-header">
+              <div className="ui-modal-heading">
+                <Heading slot="title" className="ui-modal-title">
+                  Fournisseurs gouvernés par votre entreprise (AI-Guard)
+                </Heading>
+                <p className="ui-modal-subtitle">
+                  Votre catalogue de modèles est géré de manière centralisée et découvert
+                  automatiquement sans configuration manuelle de clé API.
+                </p>
+              </div>
+              <Button
+                className="shell-icon-button ui-modal-close"
+                aria-label="Fermer"
+                onPress={onClose}
+              >
+                <X size={16} strokeWidth={1.85} aria-hidden="true" />
+              </Button>
+            </div>
+            <div className="ui-modal-body space-stack">
+              <div className="ui-wizard-info-box" role="note">
+                <ShieldCheck size={16} strokeWidth={2} aria-hidden="true" />
+                <span>
+                  Tous les modèles actifs autorisés pour votre organisation apparaissent directement
+                  dans le sélecteur de modèles du chat. Pour ajouter ou modifier un fournisseur IA,
+                  utilisez la console AI-Guard.
+                </span>
+              </div>
+            </div>
+            <div className="ui-modal-footer">
+              <Button className="control-button" onPress={onClose}>
+                Fermer
+              </Button>
+              {aiGuardProvidersUrl ? (
+                <a
+                  href={aiGuardProvidersUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="control-button control-button-primary"
+                  data-testid="provider-wizard-aiguard-link"
+                >
+                  <span>Gérer les fournisseurs dans AI-Guard</span>
+                  <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
+                </a>
+              ) : null}
+            </div>
+          </Dialog>
+        </Modal>
+      </ModalOverlay>
+    );
+  }
 
   function choosePreset(next: ProviderWizardPreset) {
     setPreset(next);
@@ -337,7 +440,7 @@ export function ProviderSetupWizard({
     if (requiresSecret && !transport.completeNativeSecretImport) {
       return {
         error:
-          "En mode Web sécurisé, les clés API cloud sont provisionnées côté hôte (jamais saisies dans le navigateur). Utilisez un fournisseur local ou auto-hébergé sans clé navigateur, ou importez la clé via la CLI hôte.",
+          "En mode Web sécurisé, les clés API cloud ne sont pas saisies dans le navigateur ; elles doivent être provisionnées côté hôte ou dans AI-Guard.",
       };
     }
 
@@ -410,7 +513,7 @@ export function ProviderSetupWizard({
     const requiresSecret = authChoice === "secret_ref" || placement === "external_cloud";
     if (!requiresSecret) return null;
     if (!transport.completeNativeSecretImport) {
-      return "Les clés API cloud doivent être importées côté hôte ou via l’application bureau.";
+      return "Les clés API cloud ne sont pas saisies dans le navigateur ; elles doivent être provisionnées côté hôte ou dans AI-Guard.";
     }
     const profileId = profileIdRef.current;
     const importSessionId = newUuid();
@@ -778,7 +881,9 @@ export function ProviderSetupWizard({
                   {(
                     [
                       ["all", "Tous"],
-                      ["local", "Local (sur ce poste)"],
+                      ...(hideLocalHostPresets
+                        ? []
+                        : ([["local", "Local (sur ce poste)"]] as const)),
                       ["self_hosted", "Auto-hébergé privé"],
                       ...(runtime.localOnlyEnforced ? [] : ([["cloud", "Cloud chiffré"]] as const)),
                     ] as const
@@ -1002,10 +1107,20 @@ export function ProviderSetupWizard({
                   <div className="ui-wizard-info-box" role="note">
                     <Lock size={15} strokeWidth={2} aria-hidden="true" />
                     <span>
-                      Mode Web sécurisé actif : les clés API restent isolées côté hôte et ne sont
-                      jamais saisies dans le navigateur. Pour tester immédiatement depuis ce
-                      navigateur, choisissez un serveur local ou auto-hébergé.
+                      Mode Web sécurisé actif : les clés API cloud ne sont jamais saisies dans le
+                      navigateur. Choisissez un serveur auto-hébergé sans clé navigateur ou gérez
+                      vos fournisseurs cloud dans AI-Guard.
                     </span>
+                    {aiGuardProvidersUrl ? (
+                      <a
+                        href={aiGuardProvidersUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="control-button"
+                      >
+                        Ouvrir AI-Guard
+                      </a>
+                    ) : null}
                   </div>
                 ) : null}
 
@@ -1022,7 +1137,12 @@ export function ProviderSetupWizard({
                       className="control-button control-button-primary"
                       data-testid="provider-wizard-test-detect"
                       isPending={probeFeedback.kind === "probing"}
-                      isDisabled={probeFeedback.kind === "probing" || !endpoint.trim()}
+                      isDisabled={
+                        probeFeedback.kind === "probing" ||
+                        !endpoint.trim() ||
+                        ((authChoice === "secret_ref" || placement === "external_cloud") &&
+                          !transport.completeNativeSecretImport)
+                      }
                       onPress={() => {
                         void handleTestAndDetect();
                       }}
@@ -1087,42 +1207,46 @@ export function ProviderSetupWizard({
                     </label>
                     {placement !== "local_loopback" ? (
                       <>
-                        <label className="space-field">
-                          <span>Certificat d’autorité privée (PEM)</span>
-                          <input
-                            type="text"
-                            className="control-input mono"
-                            placeholder="/etc/ssl/certs/internal-ca.pem"
-                            value={caCertFile}
-                            onChange={(event) => {
-                              setCaCertFile(event.currentTarget.value);
-                            }}
-                          />
-                        </label>
-                        <label className="space-field">
-                          <span>Certificat client (TLS mutuel)</span>
-                          <input
-                            type="text"
-                            className="control-input mono"
-                            placeholder="/etc/ssl/certs/client.pem"
-                            value={clientCertFile}
-                            onChange={(event) => {
-                              setClientCertFile(event.currentTarget.value);
-                            }}
-                          />
-                        </label>
-                        <label className="space-field">
-                          <span>Clé privée client (TLS mutuel)</span>
-                          <input
-                            type="text"
-                            className="control-input mono"
-                            placeholder="/etc/ssl/private/client.key"
-                            value={clientKeyFile}
-                            onChange={(event) => {
-                              setClientKeyFile(event.currentTarget.value);
-                            }}
-                          />
-                        </label>
+                        {!hideLocalHostPresets ? (
+                          <>
+                            <label className="space-field">
+                              <span>Certificat d’autorité privée (PEM)</span>
+                              <input
+                                type="text"
+                                className="control-input mono"
+                                placeholder="/etc/ssl/certs/internal-ca.pem"
+                                value={caCertFile}
+                                onChange={(event) => {
+                                  setCaCertFile(event.currentTarget.value);
+                                }}
+                              />
+                            </label>
+                            <label className="space-field">
+                              <span>Certificat client (TLS mutuel)</span>
+                              <input
+                                type="text"
+                                className="control-input mono"
+                                placeholder="/etc/ssl/certs/client.pem"
+                                value={clientCertFile}
+                                onChange={(event) => {
+                                  setClientCertFile(event.currentTarget.value);
+                                }}
+                              />
+                            </label>
+                            <label className="space-field">
+                              <span>Clé privée client (TLS mutuel)</span>
+                              <input
+                                type="text"
+                                className="control-input mono"
+                                placeholder="/etc/ssl/private/client.key"
+                                value={clientKeyFile}
+                                onChange={(event) => {
+                                  setClientKeyFile(event.currentTarget.value);
+                                }}
+                              />
+                            </label>
+                          </>
+                        ) : null}
                         <label className="space-field">
                           <span>En-têtes HTTP personnalisés (non secrets)</span>
                           <textarea

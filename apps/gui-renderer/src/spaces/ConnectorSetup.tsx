@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
+import { isEnterprisePolicyLocked, resolveAiGuardProvidersUrl } from "../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import { CatalogDetails, CatalogMeta } from "./catalogPresentation";
 import { isValidUuid, type SecretRefRow, type useSpaceCommand } from "./shared";
@@ -79,6 +80,9 @@ export function ConnectorSetup({
 }) {
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
+  const enterpriseLocked =
+    isEnterprisePolicyLocked(runtime.remoteSession) || !runtime.allowLocalApiKeys;
+  const aiGuardProvidersUrl = resolveAiGuardProvidersUrl(runtime.remoteSession);
   const [provider, setProvider] = useState("google_drive");
   const [notionAuthMode, setNotionAuthMode] = useState("secret_ref");
   const [profile, setProfile] = useState("ovpt_official");
@@ -124,6 +128,15 @@ export function ConnectorSetup({
     (secretFlow
       ? Boolean(target && secretRef)
       : profile !== "bring_your_own" || Boolean(customProfile.trim()));
+  const disabledReason = readOnlySession
+    ? "Action désactivée en session lecture seule."
+    : secretFlow && (!target || !secretRef)
+      ? enterpriseLocked
+        ? "Les secrets de connecteurs sont gérés par votre organisation dans AI-Guard."
+        : "Sélectionnez ou importez une référence de secret Notion valide."
+      : !secretFlow && profile === "bring_your_own" && !customProfile.trim()
+        ? "Renseignez la référence du profil personnalisé avant de connecter."
+        : null;
 
   function connect() {
     if (!canConnect) return;
@@ -207,33 +220,48 @@ export function ConnectorSetup({
             emptyMessage="Aucune référence de connecteur disponible."
           />
         ) : null}
+        {!secretFlow ? (
+          <SmartField
+            label="Profil client"
+            options={profiles}
+            value={profile}
+            onValueChange={setProfile}
+            disabled={busy}
+          />
+        ) : null}
+        {!secretFlow && profile === "bring_your_own" ? (
+          <SmartField
+            label="Référence du profil personnalisé"
+            options={knownProfiles.map((ref) => ({ value: ref, label: ref }))}
+            value={customProfile}
+            onValueChange={setCustomProfile}
+            allowCustomValue
+            disabled={busy}
+          />
+        ) : null}
       </div>
       {secretFlow && !secretRef ? (
         <p className="catalog-caption">
-          Importez d’abord une référence de connecteur dans Secrets natifs.
+          {enterpriseLocked ? (
+            <>
+              Les secrets de connecteurs sont gérés de manière centralisée dans AI-Guard.
+              {aiGuardProvidersUrl ? (
+                <>
+                  {" "}
+                  <a href={aiGuardProvidersUrl} target="_blank" rel="noopener noreferrer">
+                    Ouvrir AI-Guard
+                  </a>
+                </>
+              ) : null}
+            </>
+          ) : (
+            "Importez d’abord une référence de connecteur dans le coffre de secrets."
+          )}
         </p>
       ) : null}
-      <CatalogDetails title="Options d’authentification">
-        <div className="catalog-fields">
-          {!secretFlow ? (
-            <SmartField
-              label="Profil client"
-              options={profiles}
-              value={profile}
-              onValueChange={setProfile}
-              disabled={busy}
-            />
-          ) : null}
-          {!secretFlow && profile === "bring_your_own" ? (
-            <SmartField
-              label="Référence du profil personnalisé"
-              options={knownProfiles.map((ref) => ({ value: ref, label: ref }))}
-              value={customProfile}
-              onValueChange={setCustomProfile}
-              allowCustomValue
-              disabled={busy}
-            />
-          ) : null}
+      <details className="ovpt-disclosure">
+        <summary>Options d’authentification</summary>
+        <div className="ovpt-disclosure__body space-stack">
           {knownScopes.length > 0 ? (
             <SmartField
               label="Ajouter une autorisation connue"
@@ -253,30 +281,28 @@ export function ConnectorSetup({
               disabled={busy}
             />
           ) : null}
-        </div>
-        {scopes.length > 0 ? (
-          <ul className="catalog-list" aria-label="Autorisations demandées">
-            {scopes.map((scope) => (
-              <li key={scope}>
-                <div className="catalog-row">
-                  <span>{scopeLabels[scope] ?? scope}</span>
-                  <Button
-                    className="control-button"
-                    aria-label={`Retirer l’autorisation ${scopeLabels[scope] ?? scope}`}
-                    onPress={() => {
-                      setScopes((current) => current.filter((value) => value !== scope));
-                      if (scope === lastScope) setLastScope("");
-                    }}
-                    isDisabled={busy}
-                  >
-                    Retirer
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        <CatalogDetails title="Détails techniques de l’authentification">
+          {scopes.length > 0 ? (
+            <ul className="catalog-list" aria-label="Autorisations demandées">
+              {scopes.map((scope) => (
+                <li key={scope}>
+                  <div className="catalog-row">
+                    <span>{scopeLabels[scope] ?? scope}</span>
+                    <Button
+                      className="control-button"
+                      aria-label={`Retirer l’autorisation ${scopeLabels[scope] ?? scope}`}
+                      onPress={() => {
+                        setScopes((current) => current.filter((value) => value !== scope));
+                        if (scope === lastScope) setLastScope("");
+                      }}
+                      isDisabled={busy}
+                    >
+                      Retirer
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {secretFlow && secretRef ? (
             <CatalogMeta
               rows={[
@@ -297,8 +323,8 @@ export function ConnectorSetup({
               disabled={busy}
             />
           </label>
-        </CatalogDetails>
-      </CatalogDetails>
+        </div>
+      </details>
       <div className="space-actions">
         <Button
           className="control-button control-button-primary"
@@ -308,6 +334,9 @@ export function ConnectorSetup({
           {secretFlow ? "Connecter avec la référence" : "Connecter le compte"}
         </Button>
       </div>
+      {!canConnect && !busy && disabledReason ? (
+        <p className="catalog-caption">{disabledReason}</p>
+      ) : null}
     </CatalogDetails>
   );
 }

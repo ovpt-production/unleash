@@ -311,6 +311,8 @@ async fn main() -> ExitCode {
         store_overrides,
         restore_activation_supported: args.persist_sync_dir.is_none()
             && args.snapshot_dir.is_none(),
+        auto_workspace_dir: unleash_daemon::workspace_bootstrap::resolve_auto_workspace_dir(None),
+        auto_skills_dir: unleash_daemon::workspace_bootstrap::resolve_auto_skills_dir(None),
         ..DaemonConfig::default()
     };
 

@@ -33,7 +33,9 @@ import {
   readOptionalNumber,
   readOptionalString,
   readString,
+  readUrlSearchParam,
   useProjectDirectory,
+  useUrlSearchParamSync,
 } from "./shared";
 
 const kindLabels: Readonly<Record<string, string>> = {
@@ -159,9 +161,27 @@ export function KnowledgeSpace({
   const headingId = useId();
   const { scribePublicUrl } = useRuntimeContext();
   const [attempt, setAttempt] = useState(0);
-  const [resourcesOpen, setResourcesOpen] = useState(false);
-  const [search, setSearch] = useState({ query: "", kind: "all", cursor: null as string | null });
-  const { query, kind, cursor } = search;
+  const [resourcesOpen, setResourcesOpen] = useState(
+    () => readUrlSearchParam("knowledgeResources") === "1",
+  );
+  const [search, setSearch] = useState<{
+    query: string;
+    kind: string;
+    cursor: string | null;
+    cursorHistory: readonly (string | null)[];
+  }>(() => ({
+    query: readUrlSearchParam("q") ?? "",
+    kind: readUrlSearchParam("kind") ?? "all",
+    cursor: readUrlSearchParam("knowledgeCursor"),
+    cursorHistory: [],
+  }));
+  const { query, kind, cursor, cursorHistory } = search;
+  useUrlSearchParamSync({
+    q: query.trim() || null,
+    kind: kind === "all" ? null : kind,
+    knowledgeCursor: cursor,
+    knowledgeResources: resourcesOpen ? "1" : null,
+  });
   const demoDiff = useMemo(() => (demoMode ? buildTenThousandLineDiff(40) : null), [demoMode]);
   const demoAst = useMemo(() => (demoMode ? buildInitialReportAst() : null), [demoMode]);
   const projectsDir = useProjectDirectory(transport, null, attempt, daemonReady);
@@ -277,7 +297,12 @@ export function KnowledgeSpace({
                 options={suggestions}
                 value={query}
                 onValueChange={(value) => {
-                  setSearch((previous) => ({ ...previous, query: value, cursor: null }));
+                  setSearch((previous) => ({
+                    ...previous,
+                    query: value,
+                    cursor: null,
+                    cursorHistory: [],
+                  }));
                 }}
               />
               <SmartField
@@ -285,7 +310,12 @@ export function KnowledgeSpace({
                 options={kindOptions}
                 value={kind}
                 onValueChange={(value) => {
-                  setSearch((previous) => ({ ...previous, kind: value || "all", cursor: null }));
+                  setSearch((previous) => ({
+                    ...previous,
+                    kind: value || "all",
+                    cursor: null,
+                    cursorHistory: [],
+                  }));
                 }}
               />
             </div>
@@ -399,11 +429,28 @@ export function KnowledgeSpace({
                   ) : null}
                   {data.nextCursor || cursor ? (
                     <div className="space-actions">
+                      {cursorHistory.length > 0 ? (
+                        <Button
+                          className="control-button"
+                          onPress={() => {
+                            setSearch((p) => {
+                              const prevCursor = p.cursorHistory.at(-1) ?? null;
+                              return {
+                                ...p,
+                                cursor: prevCursor,
+                                cursorHistory: p.cursorHistory.slice(0, -1),
+                              };
+                            });
+                          }}
+                        >
+                          Page précédente
+                        </Button>
+                      ) : null}
                       {cursor ? (
                         <Button
                           className="control-button"
                           onPress={() => {
-                            setSearch((p) => ({ ...p, cursor: null }));
+                            setSearch((p) => ({ ...p, cursor: null, cursorHistory: [] }));
                           }}
                         >
                           Première page
@@ -413,7 +460,12 @@ export function KnowledgeSpace({
                         <Button
                           className="control-button"
                           onPress={() => {
-                            setSearch((p) => ({ ...p, cursor: data.nextCursor }));
+                            const nextCursor = data.nextCursor;
+                            setSearch((p) => ({
+                              ...p,
+                              cursor: nextCursor,
+                              cursorHistory: [...p.cursorHistory, p.cursor],
+                            }));
                           }}
                         >
                           Page suivante
@@ -429,7 +481,8 @@ export function KnowledgeSpace({
           <aside className="catalog-pane" aria-label="Sources du projet">
             <h3>Sources du projet</h3>
             <details
-              className="catalog-details"
+              className="ovpt-disclosure catalog-details"
+              open={resourcesOpen}
               onToggle={(event) => {
                 setResourcesOpen(event.currentTarget.open);
               }}
@@ -442,7 +495,7 @@ export function KnowledgeSpace({
                     Connectez un compte dans « Connecteurs » pour parcourir vos documents.
                   </p>
                   <CatalogDetails title="Détails techniques">
-                    <p>CapabilityDenied · BrowseResources</p>
+                    <p>Accès non autorisé sur la lecture des ressources connectées.</p>
                   </CatalogDetails>
                 </>
               ) : (

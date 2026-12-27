@@ -955,7 +955,7 @@ describe("Lot 4 — RemoteAuthGate.tsx (modes auth, accessibilité WCAG 2.2 AA, 
       />,
     );
     await user.click(screen.getByTestId("remote-auth-oidc-button"));
-    expect(onNavigateUrl).toHaveBeenCalledWith("/api/v1/auth/oidc/login");
+    expect(onNavigateUrl).toHaveBeenCalledWith("/api/v1/auth/oidc/login?return_to=%2F");
     const endLink = screen.getByTestId("oidc-end-session-link");
     expect(endLink).toHaveAttribute(
       "href",
@@ -1171,12 +1171,12 @@ describe("Lot 4 — Intégration App.tsx & TopBar.tsx (sélection auto, auth gat
 
     // 4. Vérifie les 3 limites distantes dans le popover de connexion de TopBar
     const badge = screen.getByTestId("connection-status-badge");
-    const summary = badge.closest("summary");
-    expect(summary).not.toBeNull();
-    if (!summary) {
-      throw new Error("Summary du popover introuvable");
+    const trigger = badge.closest("button");
+    expect(trigger).not.toBeNull();
+    if (!trigger) {
+      throw new Error("Déclencheur du popover introuvable");
     }
-    await user.click(summary);
+    await user.click(trigger);
     const limitsBox = screen.getByTestId("remote-mode-limits");
     expect(limitsBox).toHaveTextContent(/Clés API isolées côté hôte/i);
     expect(limitsBox).toHaveTextContent(/Google Drive \/ OneDrive/i);
@@ -1468,12 +1468,12 @@ describe("Lot 4 — Intégration App.tsx & TopBar.tsx (sélection auto, auth gat
       );
     });
 
-    const summary = screen.getByTestId("connection-status-badge").closest("summary");
-    expect(summary).not.toBeNull();
-    expect(summary).toHaveAttribute("aria-label", "Connexion locale · connecté");
+    const trigger = screen.getByTestId("connection-status-badge").closest("button");
+    expect(trigger).not.toBeNull();
+    expect(trigger).toHaveAttribute("aria-label", "Connexion locale · connecté");
 
-    if (summary) {
-      await user.click(summary);
+    if (trigger) {
+      await user.click(trigger);
     }
     const limitsBox = screen.getByTestId("remote-mode-limits");
     expect(limitsBox).toHaveTextContent("Limites de l'interface Web");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
+import { isEnterprisePolicyLocked, type DynamicModelEntry } from "../../ipc/enterpriseCatalog";
 import { placementBadgeLabel, type ProviderProfileRow } from "../../ipc/providerProfileViews";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import { estimateModelUsdPerMillion } from "../ui/modelCatalog";
@@ -24,7 +25,7 @@ type CostRow = {
 
 const CLOUD_REFERENCE_BARS: readonly CostRow[] = [
   { model: "Gemini Flash (réf.)", inputUsd: 0.15, outputUsd: 0.6, tier: "cloud" },
-  { model: "GPT-6 Luna (réf.)", inputUsd: 0.4, outputUsd: 1.6, tier: "cloud" },
+  { model: "GPT-5 Mini (réf.)", inputUsd: 0.25, outputUsd: 1.0, tier: "cloud" },
   { model: "Claude Haiku (réf.)", inputUsd: 0.8, outputUsd: 4.0, tier: "cloud" },
 ];
 
@@ -45,35 +46,62 @@ function compactModelChartLabel(modelId: string): string {
 
 export function ModelCostComparisonChart({
   profiles = [],
+  dynamicModels = [],
 }: {
   readonly profiles?: readonly ProviderProfileRow[];
+  readonly dynamicModels?: readonly DynamicModelEntry[];
 }) {
   const animate = !prefersReducedMotion();
   const runtime = useRuntimeContext();
+  const enterpriseLocked =
+    isEnterprisePolicyLocked(runtime.remoteSession) ||
+    runtime.persistentWorkspace !== null ||
+    !runtime.allowLocalApiKeys;
   const localOnly = runtime.localOnlyEnforced;
+  const hideCloudReferences = localOnly || enterpriseLocked;
 
   const activeProfiles = profiles.filter((p) => p.subjectStatus !== "revoked");
-  const profileRows: CostRow[] = activeProfiles.map((profile) => {
-    const tier = resolveSovereigntyTier(profile.placementClass, profile.dataLocality) ?? "local";
-    const est = estimateModelUsdPerMillion(profile.model, tier);
-    const shortName = compactModelChartLabel(profile.model);
-    return {
-      model: shortName,
-      fullName: profile.model,
-      placement: placementBadgeLabel(profile.placementClass, profile.dataLocality) ?? "Non précisé",
-      inputUsd: est.input,
-      outputUsd: est.output,
-      tier,
-    };
-  });
+  const dynamicRows: CostRow[] = dynamicModels.map((entry) => ({
+    model: compactModelChartLabel(entry.display_name || entry.id),
+    fullName: entry.display_name || entry.id,
+    placement: entry.provider,
+    inputUsd: 0,
+    outputUsd: 0,
+    tier: "self_hosted",
+  }));
+  const profileRows: CostRow[] =
+    dynamicRows.length > 0
+      ? dynamicRows
+      : activeProfiles.map((profile) => {
+          const tier =
+            resolveSovereigntyTier(profile.placementClass, profile.dataLocality) ?? "local";
+          const est = estimateModelUsdPerMillion(profile.model, tier);
+          const shortName = compactModelChartLabel(profile.model);
+          return {
+            model: shortName,
+            fullName: profile.model,
+            placement:
+              placementBadgeLabel(profile.placementClass, profile.dataLocality) ?? "Non précisé",
+            inputUsd: est.input,
+            outputUsd: est.output,
+            tier,
+          };
+        });
 
   const allLocalZero =
     profileRows.length > 0 && profileRows.every((r) => r.inputUsd === 0 && r.outputUsd === 0);
-  const withReferences = allLocalZero && !localOnly;
+  const withReferences = allLocalZero && !hideCloudReferences;
   const rows: CostRow[] =
     profileRows.length === 0
-      ? localOnly
-        ? [{ model: "Modèle local", inputUsd: 0, outputUsd: 0, tier: "local" }]
+      ? hideCloudReferences
+        ? [
+            {
+              model: enterpriseLocked ? "Modèles entreprise" : "Modèle local",
+              inputUsd: 0,
+              outputUsd: 0,
+              tier: enterpriseLocked ? "self_hosted" : "local",
+            },
+          ]
         : [...REFERENCE_COMPARISON]
       : withReferences
         ? [...profileRows.slice(0, 3), ...CLOUD_REFERENCE_BARS]
@@ -103,14 +131,18 @@ export function ModelCostComparisonChart({
             </strong>
             <span className="ui-chart-metric-unit">
               {allLocalZero
-                ? localOnly
-                  ? "sans frais API cloud (mode souverain)"
-                  : "en local vs modèles cloud de référence"
+                ? enterpriseLocked
+                  ? "gouvernés par votre entreprise (AI-Guard)"
+                  : localOnly
+                    ? "sans frais API cloud (mode souverain)"
+                    : "en local vs modèles cloud de référence"
                 : profileRows.length > 0
                   ? "modèles locaux ou internes sans frais API"
-                  : localOnly
-                    ? "en local (mode souverain)"
-                    : "en local (références cloud affichées)"}
+                  : enterpriseLocked
+                    ? "gouvernés par votre entreprise"
+                    : localOnly
+                      ? "en local (mode souverain)"
+                      : "en local (références cloud affichées)"}
             </span>
           </div>
         </div>

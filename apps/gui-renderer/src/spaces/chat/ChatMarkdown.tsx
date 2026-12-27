@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "react-aria-components";
 import { Skeleton } from "../../components/Skeleton";
-import { sanitizeHttpUrl } from "../../ipc/tauriBridge";
+import { buildSafeFallbackMarkdownAst, sanitizeHttpUrl } from "../../ipc/tauriBridge";
 import type {
   MarkdownBlockNode,
   MarkdownDocumentAst,
@@ -186,7 +186,11 @@ export function ChatMarkdown({ body, transport }: { body: string; transport: Tra
     let active = true;
     void transport.renderMarkdownAst(body).then(
       (ast) => {
-        if (active) setParsed({ body, ast });
+        if (!active) return;
+        const safeAst = Array.isArray((ast as Partial<MarkdownDocumentAst> | null)?.blocks)
+          ? ast
+          : buildSafeFallbackMarkdownAst(body);
+        setParsed({ body, ast: safeAst });
       },
       () => {
         if (active) setFailed(body);

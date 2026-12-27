@@ -54,6 +54,8 @@ import {
   readOptionalNumber,
   readOptionalString,
   readString,
+  readUrlSearchParam,
+  useUrlSearchParamSync,
 } from "./shared";
 
 const DEFAULT_WORKFLOW_DRAFT_SOURCE = JSON.stringify(
@@ -307,9 +309,20 @@ export function WorkflowDraftsSection({
     source: string | null;
   } | null>(null);
   const handledIntent = useRef<string | null>(null);
-  const [stage, setStage] = useState<DraftStage>("goal");
+  const [stage, setStage] = useState<DraftStage>(() => {
+    const fromUrl = readUrlSearchParam("draftStage");
+    return fromUrl === "goal" ||
+      fromUrl === "graph" ||
+      fromUrl === "review" ||
+      fromUrl === "publish"
+      ? fromUrl
+      : "goal";
+  });
   const runControlLockRef = useRef(false);
-  const [draftId, setDraftId] = useState(() => newUuid());
+  const [draftId, setDraftId] = useState(() => {
+    const fromUrl = readUrlSearchParam("draft");
+    return fromUrl && isValidUuid(fromUrl) ? fromUrl : newUuid();
+  });
   const latestDraftIdRef = useRef(draftId);
   latestDraftIdRef.current = draftId;
   const [draftReadBusy, setDraftReadBusy] = useState(false);
@@ -317,10 +330,20 @@ export function WorkflowDraftsSection({
   const [conflictedSource, setConflictedSource] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [published, setPublished] = useState(false);
-  const [libraryFilter, setLibraryFilter] = useState("");
-  const [selectedVersion, setSelectedVersion] = useState<{ id: string; visible: boolean } | null>(
-    null,
+  const [libraryFilter, setLibraryFilter] = useState(
+    () => readUrlSearchParam("workflowFilter") ?? "",
   );
+  const [selectedVersion, setSelectedVersion] = useState<{ id: string; visible: boolean } | null>(
+    () => {
+      const versionFromUrl = readUrlSearchParam("workflowVersion");
+      return versionFromUrl ? { id: versionFromUrl, visible: true } : null;
+    },
+  );
+  useUrlSearchParamSync({
+    draftStage: stage === "goal" ? null : stage,
+    workflowFilter: libraryFilter.trim() || null,
+    workflowVersion: selectedVersion?.id ?? null,
+  });
   const expert = useRef<HTMLDetailsElement>(null);
   const sourceEditor = useRef<HTMLTextAreaElement>(null);
   const [draftRevision, setDraftRevision] = useState<number>(0);
@@ -692,6 +715,14 @@ export function WorkflowDraftsSection({
     cmd.state.kind === "outcome_unknown" ||
     cmd.state.kind === "stale_lineage" ||
     cmd.state.kind === "retryable";
+  const canNormalize = Boolean(
+    !readOnlySession &&
+    activeProject &&
+    draftRevision > 0 &&
+    !dirty &&
+    !blockingCommand &&
+    !draftReadBusy,
+  );
   const canCreateIntent = Boolean(
     !readOnlySession &&
     activeProject &&
@@ -841,7 +872,7 @@ export function WorkflowDraftsSection({
   async function handleDryRun() {
     if (!activeProject) {
       setDryRunMissingProjectError(
-        "Sélectionnez un projet pour exécuter la simulation Dry-Run côté service.",
+        "Sélectionnez un projet pour exécuter la simulation à blanc côté service.",
       );
       return;
     }
@@ -1025,7 +1056,7 @@ export function WorkflowDraftsSection({
           data-testid="workflow-workspace-scope-badge"
           title={workflowWorkspaceTooltip}
         >
-          <span className="badge">Workspace : {workflowWorkspaceLabel}</span>{" "}
+          <span className="badge">Espace : {workflowWorkspaceLabel}</span>{" "}
           <span>{workflowWorkspaceTooltip}</span>
         </div>
       ) : null}
@@ -1424,6 +1455,17 @@ export function WorkflowDraftsSection({
           </Button>
         </div>
       ) : null}
+      {draftRevision > 0 && stage !== "graph" && (readOnlySession || dirty || !canPublish) ? (
+        <p className="space-muted">
+          {readOnlySession
+            ? "Validation, simulation et publication sont désactivées en lecture seule."
+            : dirty
+              ? "Enregistrez vos modifications avant de valider, simuler ou publier."
+              : !validationPassed
+                ? "Validez le brouillon sans erreur pour activer la simulation et la publication."
+                : "Vérifiez les informations du workflow pour activer la publication."}
+        </p>
+      ) : null}
 
       {validationReport ? (
         <div
@@ -1440,7 +1482,7 @@ export function WorkflowDraftsSection({
               Rapport de validation :{" "}
               {validationReport.status === "valid" ? "Valide" : "Invalide (publication bloquée)"}
             </strong>
-            <details className="q20-tech-details">
+            <details className="ovpt-disclosure q20-tech-details">
               <summary>Détails du rapport</summary>
               <p className="mono space-muted">{validationReport.validationReportId}</p>
               {validationReport.normalizedDigest ? (
@@ -1453,7 +1495,7 @@ export function WorkflowDraftsSection({
                   <li key={`${diag.code}-${String(idx)}`}>
                     <strong>{diag.message}</strong>
                     {diag.suggestion ? <p>{diag.suggestion}</p> : null}
-                    <details>
+                    <details className="ovpt-disclosure space-muted">
                       <summary>Détail technique du diagnostic</summary>
                       <code>
                         [{diag.severity}] {diag.code} {diag.pointer}
@@ -1510,7 +1552,7 @@ export function WorkflowDraftsSection({
         </div>
       ) : null}
 
-      <details className="q20-tech-details workflow-editor" ref={expert}>
+      <details className="ovpt-disclosure q20-tech-details workflow-editor" ref={expert}>
         <summary>Édition avancée et contrôle des exécutions</summary>
         {runs.length > 0 ? (
           <SmartField
@@ -1636,15 +1678,9 @@ export function WorkflowDraftsSection({
           </Button>
           <Button
             className="control-button"
-            isDisabled={
-              readOnlySession ||
-              !activeProject ||
-              draftRevision < 1 ||
-              blockingCommand ||
-              draftReadBusy
-            }
+            isDisabled={!canNormalize}
             onPress={() => {
-              if (!activeProject || draftRevision < 1) {
+              if (!activeProject || !canNormalize) {
                 return;
               }
               void cmd.submit("NormalizeWorkflowDraft", {
@@ -1657,6 +1693,11 @@ export function WorkflowDraftsSection({
           >
             Normaliser le brouillon
           </Button>
+          {draftRevision > 0 && dirty ? (
+            <span className="space-muted">
+              Sauvegardez vos modifications avant de normaliser le brouillon.
+            </span>
+          ) : null}
           <Button
             className="control-button"
             isDisabled={readOnlySession || !activeProject || !selectedRun || runControlBusy}

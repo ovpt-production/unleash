@@ -16,8 +16,10 @@ import {
   isValidUuid,
   readOptionalString,
   readString,
+  readUrlSearchParam,
   sanitizeDaemonErrorText,
   useSpaceCommand,
+  useUrlSearchParamSync,
 } from "../shared";
 
 type KnownBackupRow = {
@@ -114,7 +116,8 @@ export function BackupsPanel({
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const [attempt, setAttempt] = useState(0);
-  const [backupId, setBackupId] = useState<string | null>(null);
+  const [backupId, setBackupId] = useState<string | null>(() => readUrlSearchParam("backup"));
+  useUrlSearchParamSync({ backup: backupId });
   const [sessionBackupIds, setSessionBackupIds] = useState<string[]>([]);
   const [manualBackupInput, setManualBackupInput] = useState("");
   const [restoreConfirmTarget, setRestoreConfirmTarget] = useState<string | null>(null);
@@ -337,7 +340,7 @@ export function BackupsPanel({
           }}
         />
       </div>
-      <details className="local-disclosure">
+      <details className="ovpt-disclosure local-disclosure">
         <summary>Choisir une sauvegarde par identifiant</summary>
         <label className="space-field space-mt-2">
           <span>Identifiant de sauvegarde</span>
@@ -400,7 +403,7 @@ export function BackupsPanel({
             {backupManifestRead.state === "ready" &&
             backupManifestRead.data.actionState === "approval_required" ? (
               <div className="space-muted space-mt-1" role="status">
-                Approbation humaine GuardPort requise — examinez la demande dans Paramètres →
+                Approbation humaine sécurisée requise — examinez la demande dans Paramètres →
                 Sécurité &amp; Garde.
               </div>
             ) : null}
@@ -413,17 +416,17 @@ export function BackupsPanel({
                 </span>
               </div>
             ) : null}
-            <details className="local-disclosure">
+            <details className="ovpt-disclosure local-disclosure">
               <summary>Détails techniques de la sauvegarde</summary>
               <div className="mono">Identifiant {effectiveBackupId}</div>
               {backupManifestRead.state === "ready" ? (
                 <dl className="space-kv-list space-mt-2">
                   <div>
-                    <dt>Lignée</dt>
+                    <dt>État de reprise</dt>
                     <dd>{formatEnumLabel(backupManifestRead.data.lineageStatus)}</dd>
                   </div>
                   <div>
-                    <dt>Action GuardPort</dt>
+                    <dt>Approbation sécurisée</dt>
                     <dd>{formatEnumLabel(backupManifestRead.data.actionState)}</dd>
                   </div>
                   <div>
@@ -521,7 +524,7 @@ export function BackupsPanel({
               · Impact : passage exclusif en mode reprise en lecture seule puis bascule manuelle
               requise vers la lignée restaurée.
             </p>
-            <details className="local-disclosure space-mt-1">
+            <details className="ovpt-disclosure local-disclosure space-mt-1">
               <summary>Détails techniques</summary>
               <p className="mono">Sauvegarde : {restoreConfirmTarget}</p>
               {backupManifestRead.state === "ready" && backupManifestRead.data.manifestDigest ? (

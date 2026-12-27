@@ -77,6 +77,7 @@ function turn(state: "running" | "cancelled" | "failed", messageId = "message-43
 describe("Historique long de Poser une question", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
+    window.history.replaceState(null, "", "/");
     window.sessionStorage.setItem(`unleash.chat.thread.${projectId}`, threadId);
   });
 

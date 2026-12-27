@@ -136,7 +136,7 @@ export function OverviewActivity({
                       <div>
                         <strong>{item.reason ?? "Approbation requise"}</strong>
                         {projectName ? <div className="space-muted">{projectName}</div> : null}
-                        <details className="space-muted">
+                        <details className="ovpt-disclosure space-muted">
                           <summary>Détails techniques</summary>
                           <div className="mono">
                             {item.classification} · {item.scope ?? "Portée non renseignée"} ·{" "}
@@ -204,7 +204,7 @@ export function OverviewActivity({
                   {blockedRuns.length} exécution(s) bloquée(s) · {unknownActions.length} issue(s)
                   inconnue(s)
                 </div>
-                <details>
+                <details className="ovpt-disclosure space-muted space-mt-1">
                   <summary>Détails techniques</summary>
                   {blockedRuns.length > 0 ? <p className="mono">{blockedRuns.join(", ")}</p> : null}
                   <ul>
@@ -247,7 +247,7 @@ export function OverviewActivity({
         </section>
       </div>
       {appliedConfigurations.length > 0 ? (
-        <details className="orchestration-disclosure">
+        <details className="ovpt-disclosure orchestration-disclosure">
           <summary>Configurations appliquées</summary>
           <p className="space-muted">
             Ces configurations sont déjà appliquées. Consultez-les pour retrouver leur résultat.
@@ -286,25 +286,25 @@ export function OverviewSystemDetails({
   refresh: () => void;
 }) {
   return (
-    <section aria-label="État daemon et capacité globale">
+    <section aria-label="État du service et capacité globale">
       {daemon.state === "error" ? (
         <QueryStateView
           reading={daemon}
           emptyCheck={() => false}
           emptyLabel=""
-          errorLabel="Daemon indisponible ou déconnecté."
+          errorLabel="Service indisponible ou déconnecté."
           onRetry={refresh}
         >
           {() => null}
         </QueryStateView>
       ) : (
-        <details className="orchestration-disclosure">
+        <details className="ovpt-disclosure orchestration-disclosure">
           <summary>Détails techniques du service</summary>
           <QueryStateView
             reading={daemon}
             emptyCheck={() => false}
-            emptyLabel="Aucune donnée daemon."
-            errorLabel="Daemon indisponible ou déconnecté."
+            emptyLabel="Aucune donnée de service."
+            errorLabel="Service indisponible ou déconnecté."
             onRetry={refresh}
           >
             {(status) => {
@@ -329,7 +329,7 @@ export function OverviewSystemDetails({
                     <dd className="mono">{status.resyncState}</dd>
                   </div>
                   <div>
-                    <dt>Lignée de l’autorité</dt>
+                    <dt>Historique des approbations</dt>
                     <dd className="mono">{status.authorityGeneration ?? "non renseigné"}</dd>
                   </div>
                 </dl>

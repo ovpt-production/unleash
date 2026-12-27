@@ -122,9 +122,12 @@ export function parseCsvText(raw: string, separator: "," | ";" = ","): ParsedCsv
     throw new Error("Fichier CSV vide : ligne d'en-tête requise.");
   }
   const [headerRow, ...dataRows] = records;
-  const headers = (headerRow ?? []).map((h) => h.trim());
-  if (headers.length === 0 || headers.some((h) => h.length === 0)) {
+  const headers = headerRow ?? [];
+  if (headers.length === 0 || headers.some((h) => h.trim().length === 0)) {
     throw new Error("En-tête CSV invalide : nom de colonne vide.");
+  }
+  if (new Set(headers).size !== headers.length) {
+    throw new Error("En-tête CSV invalide : nom de colonne dupliqué.");
   }
   const rows = dataRows.map((row, index) => {
     if (row.length !== headers.length) {
@@ -161,7 +164,10 @@ export function serializeCsvTable(table: ParsedCsvTable, separator: "," | ";" = 
   return `${lines.join("\n")}\n`;
 }
 
-export function parseCsvSchemaJson(raw: string): CsvSchemaSpec | null {
+export function parseCsvSchemaJson(
+  raw: string,
+  headers: readonly string[] = [],
+): CsvSchemaSpec | null {
   const trimmed = raw.trim();
   if (!trimmed) {
     return null;
@@ -174,12 +180,26 @@ export function parseCsvSchemaJson(raw: string): CsvSchemaSpec | null {
   if (!Array.isArray(rec.columns)) {
     throw new Error("Schéma CSV invalide : champ columns attendu.");
   }
+  if (
+    Object.keys(rec).some((key) => !["columns", "row_id_column", "max_rows"].includes(key)) ||
+    (rec.row_id_column != null && typeof rec.row_id_column !== "string")
+  ) {
+    throw new Error("Propriété de schéma non reconnue.");
+  }
+  function columnName(name: string) {
+    if (headers.includes(name)) return name;
+    const trimmed = name.trim();
+    const matches = headers.filter((header) => header.trim() === trimmed);
+    if (matches.length > 1)
+      throw new Error("Nom de colonne ambigu. Utilisez le nom exact de l’en-tête.");
+    return matches[0] ?? trimmed;
+  }
   const columns: CsvColumnRule[] = rec.columns.map((entry) => {
     if (typeof entry !== "object" || entry === null) {
       throw new Error("Définition de colonne CSV invalide.");
     }
     const c = entry as Record<string, unknown>;
-    const name = typeof c.name === "string" ? c.name.trim() : "";
+    const name = typeof c.name === "string" ? columnName(c.name) : "";
     const colType = typeof c.column_type === "string" ? c.column_type : "text";
     if (!name) {
       throw new Error("Nom de colonne manquant dans schema_ref.");
@@ -193,6 +213,14 @@ export function parseCsvSchemaJson(raw: string): CsvSchemaSpec | null {
       colType === "currency_code"
         ? colType
         : "text";
+    if (
+      (c.column_type !== undefined && c.column_type !== validType) ||
+      Object.keys(c).some((key) => !["name", "column_type", "required", "unique"].includes(key)) ||
+      (c.required !== undefined && typeof c.required !== "boolean") ||
+      (c.unique !== undefined && typeof c.unique !== "boolean")
+    ) {
+      throw new Error("Option de colonne CSV non reconnue.");
+    }
     return {
       name,
       column_type: validType,
@@ -216,7 +244,8 @@ export function parseCsvSchemaJson(raw: string): CsvSchemaSpec | null {
   }
   return {
     columns,
-    row_id_column: typeof rec.row_id_column === "string" ? rec.row_id_column.trim() || null : null,
+    row_id_column:
+      typeof rec.row_id_column === "string" ? columnName(rec.row_id_column) || null : null,
     max_rows: schemaMaxRows,
   };
 }
@@ -263,7 +292,7 @@ function validateCellByType(value: string, columnType: CsvColumnType): string | 
       return null;
     }
     case "currency_code": {
-      if (!/^[A-Z]{3}$/.test(trimmed)) {
+      if (!/^[A-Z]{3}$/.test(value)) {
         return `Code devise ISO à 3 majuscules attendu (« ${value} »).`;
       }
       return null;
@@ -280,10 +309,8 @@ export function validateCsvTable(
   maxRowsOverride?: number | null,
 ): CsvCellIssue[] {
   const issues: CsvCellIssue[] = [];
-  const rulesByName = new Map<string, CsvColumnRule>();
   if (schema) {
     for (const rule of schema.columns) {
-      rulesByName.set(rule.name, rule);
       if (rule.required && !table.headers.includes(rule.name)) {
         issues.push({
           rowIndex: -1,
@@ -324,7 +351,7 @@ export function validateCsvTable(
   if (
     rowIdColumn &&
     !table.headers.includes(rowIdColumn) &&
-    !rulesByName.get(rowIdColumn)?.required
+    !schema.columns.some((r) => r.name === rowIdColumn && r.required)
   ) {
     issues.push({
       rowIndex: -1,
@@ -334,14 +361,22 @@ export function validateCsvTable(
       reason: "Colonne identifiant de ligne absente du CSV.",
     });
   }
+  const checks = table.headers.flatMap((colName, colIndex) => {
+    const rules = schema?.columns.filter((r) => r.name === colName) ?? [];
+    const checkId = colName === rowIdColumn && !rules.some((r) => r.unique);
+    return (rules.length ? rules : [undefined]).map((rule, i) => ({
+      colName,
+      colIndex,
+      rule,
+      rowKey: checkId && i === 0,
+    }));
+  });
   const uniqueTracker = new Map<number, Set<string>>();
 
   for (let rowIndex = 0; rowIndex < table.rows.length; rowIndex += 1) {
     const row = table.rows[rowIndex] ?? [];
-    for (let colIndex = 0; colIndex < table.headers.length; colIndex += 1) {
-      const colName = table.headers[colIndex] ?? `col_${String(colIndex)}`;
+    for (const { colName, colIndex, rule, rowKey } of checks) {
       const cell = row[colIndex] ?? "";
-      const rule = rulesByName.get(colName);
       const colType = rule ? rule.column_type : inferColumnTypeFromName(colName);
 
       if ((rule?.required || colName === rowIdColumn) && cell.trim().length === 0) {
@@ -355,8 +390,9 @@ export function validateCsvTable(
         continue;
       }
 
-      if (cell.trim().length > 0) {
-        const typeErr = validateCellByType(cell, colType);
+      // Une colonne facultative peut manquer. Une cellule présente reste typée.
+      if (rule || cell.trim().length > 0) {
+        const typeErr = validateCellByType(rule ? cell : cell.trim(), colType);
         if (typeErr) {
           issues.push({
             rowIndex,
@@ -368,14 +404,21 @@ export function validateCsvTable(
         }
       }
 
-      if (rule?.unique || colName === rowIdColumn) {
+      if (rule?.unique || rowKey) {
         let seen = uniqueTracker.get(colIndex);
         if (!seen) {
           seen = new Set<string>();
           uniqueTracker.set(colIndex, seen);
         }
-        const key = colName === rowIdColumn && !rule?.unique ? cell : cell.trim();
-        if (key && seen.has(key)) {
+        // La clé de ligne est littérale. Seule une règle unique numérique compare les entiers typés.
+        const typedInteger =
+          rule?.unique &&
+          (colType === "positive_quantity" ||
+            colType === "non_negative_integer" ||
+            colType === "integer_minor_units");
+        const key =
+          typedInteger && /^[+-]?\d+$/.test(cell.trim()) ? BigInt(cell.trim()).toString() : cell;
+        if (seen.has(key)) {
           issues.push({
             rowIndex,
             colIndex,
@@ -383,7 +426,7 @@ export function validateCsvTable(
             value: cell,
             reason: `Doublon détecté sur la colonne unique « ${colName} » (« ${key} »).`,
           });
-        } else if (key) {
+        } else {
           seen.add(key);
         }
       }

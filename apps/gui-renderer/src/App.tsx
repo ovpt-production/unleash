@@ -2,8 +2,10 @@
 
 import {
   Suspense,
+  memo,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -16,7 +18,7 @@ import { NavigationTargetContext, type NavigationTarget } from "./ipc/navigation
 import { CommandPalette } from "./components/CommandPalette";
 import { Icon } from "./components/Icons";
 import { PersistentWorkspaceBanner } from "./components/PersistentWorkspaceBanner";
-import { RemoteAuthGate } from "./components/RemoteAuthGate";
+import { RemoteAuthGate, SSO_SILENT_TRIED_STORAGE_KEY } from "./components/RemoteAuthGate";
 import { Skeleton } from "./components/Skeleton";
 import { SpaceErrorBoundary } from "./components/SpaceErrorBoundary";
 import { TopBar } from "./components/TopBar";
@@ -29,6 +31,12 @@ import {
   type Destination,
 } from "./components/ShellNavigation";
 import { ProjectContext, type WorkspaceChoice } from "./ipc/projectContext";
+import {
+  formatUnleashPageTitle,
+  parseUnleashRoute,
+  pushUnleashRoute,
+  replaceUnleashRoute,
+} from "./ipc/router";
 import { useWorkspaceCatalog } from "./ipc/useWorkspaceCatalog";
 import { AgentTreePanel } from "./components/AgentTreePanel";
 import {
@@ -53,6 +61,7 @@ import {
 } from "./ipc/tauriBridge";
 import {
   createWebTransportAdapter,
+  readWebBasePath,
   sanitizeHttpsUrl,
   type WebAuthStatus,
   type WebLogoutRevocationPropagation,
@@ -69,12 +78,14 @@ import type {
 } from "./ipc/types";
 import { useIpcRead } from "./ipc/useIpcRead";
 import {
+  DEFAULT_THEME_PREFERENCE,
   UI_PREFERENCES_CHANGED_EVENT,
   readShortcutModePreference,
   readSystemDarkPreference,
   readThemePreference,
   readUiScalePreference,
   resolveThemePreference,
+  subscribeOvptThemeBridge,
   writeThemePreference,
   type SpaceShortcutMode,
   type ThemePreference,
@@ -205,6 +216,194 @@ function connectionBadgeClass(state: ConnectionNoticeState): string {
   }
 }
 
+type SettingsSubView =
+  | "profiles"
+  | "budgets"
+  | "guard_isolation"
+  | "secrets"
+  | "connectors"
+  | "backups"
+  | "accessibility"
+  | "maintenance";
+
+function routeSubViewToSettingsSubView(subView: string | null): SettingsSubView {
+  switch (subView) {
+    case "models":
+      return "profiles";
+    case "capacity":
+      return "budgets";
+    case "security":
+    case "security/guard":
+      return "guard_isolation";
+    case "security/secrets":
+      return "secrets";
+    case "security/connectors":
+      return "connectors";
+    case "system":
+    case "system/backups":
+      return "backups";
+    case "system/display":
+      return "accessibility";
+    case "system/maintenance":
+      return "maintenance";
+    default:
+      return "profiles";
+  }
+}
+
+function settingsSubViewToRouteSubView(subView: SettingsSubView): string {
+  switch (subView) {
+    case "profiles":
+      return "models";
+    case "budgets":
+      return "capacity";
+    case "guard_isolation":
+      return "security/guard";
+    case "secrets":
+      return "security/secrets";
+    case "connectors":
+      return "security/connectors";
+    case "backups":
+      return "system/backups";
+    case "accessibility":
+      return "system/display";
+    case "maintenance":
+      return "system/maintenance";
+  }
+}
+
+function isBareRootLocation(
+  loc: Pick<Location, "pathname" | "search" | "hash">,
+  basePath: string,
+): boolean {
+  const parsed = parseUnleashRoute(loc, { basePath, defaultToChat: false });
+  if (parsed.wasLegacy) {
+    return false;
+  }
+  const normalized = loc.pathname.startsWith("/") ? loc.pathname : `/${loc.pathname}`;
+  const relative =
+    basePath && (normalized === basePath || normalized.startsWith(`${basePath}/`))
+      ? normalized.slice(basePath.length) || "/"
+      : normalized;
+  return relative === "/" || relative === "";
+}
+
+function readDemoPreserveQuery(): URLSearchParams | undefined {
+  if (typeof window === "undefined") {
+    return undefined;
+  }
+  const current = new URLSearchParams(window.location.search);
+  const demo = current.get("demo");
+  if (!demo) {
+    return undefined;
+  }
+  const preserved = new URLSearchParams();
+  preserved.set("demo", demo);
+  return preserved;
+}
+
+function clearSilentSsoFlag(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.sessionStorage.removeItem(SSO_SILENT_TRIED_STORAGE_KEY);
+  } catch {
+    // Stockage de session indisponible
+  }
+}
+
+const ShellInspectorDrawer = memo(function ShellInspectorDrawer({
+  selectedAgent,
+  selectedEvent,
+}: {
+  readonly selectedAgent: AgentNode | null;
+  readonly selectedEvent: TimelineEventItem | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    function closeInspectorOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      event.preventDefault();
+      setOpen(false);
+      triggerRef.current?.focus();
+    }
+    function closeInspectorOnOutsidePointerDown(event: PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Node)) {
+        return;
+      }
+      if (drawerRef.current?.contains(target) || triggerRef.current?.contains(target)) {
+        return;
+      }
+      setOpen(false);
+    }
+    document.addEventListener("keydown", closeInspectorOnEscape);
+    document.addEventListener("pointerdown", closeInspectorOnOutsidePointerDown);
+    return () => {
+      document.removeEventListener("keydown", closeInspectorOnEscape);
+      document.removeEventListener("pointerdown", closeInspectorOnOutsidePointerDown);
+    };
+  }, [open]);
+
+  return (
+    <aside
+      className="shell-inspection inspector-disclosure"
+      aria-label="Inspecter la sélection"
+      data-open={open ? "true" : "false"}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        className="control-button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        data-testid="inspector-toggle-button"
+        onClick={() => {
+          setOpen((current) => !current);
+        }}
+      >
+        Inspecter la sélection
+      </button>
+      <div
+        id={panelId}
+        className={open ? "ui-drawer-backdrop" : undefined}
+        hidden={!open}
+        data-testid="inspector-drawer-panel"
+      >
+        <div ref={drawerRef} className="ui-drawer-modal ui-drawer-sm">
+          <div className="ui-drawer-header">
+            <h2 className="ui-drawer-title">Inspecter la sélection</h2>
+            <button
+              type="button"
+              className="control-button"
+              aria-label="Fermer l’inspecteur"
+              onClick={() => {
+                setOpen(false);
+                triggerRef.current?.focus();
+              }}
+            >
+              Fermer
+            </button>
+          </div>
+          <div className="ui-drawer-body">
+            <InspectorPanel selectedAgent={selectedAgent} selectedEvent={selectedEvent} />
+          </div>
+        </div>
+      </div>
+    </aside>
+  );
+});
+
 export type AppProps = {
   transport?: TransportAdapter;
   initialTheme?: ThemeMode;
@@ -265,7 +464,7 @@ export function App({
   const isWebAuthPending = isAutoWebMode && webAuthProbeState === "pending";
   const blockAutoDaemonReads = isWebAuthPending || isWebAuthBlocked || loggingOut;
   const [themePreference, setThemePreference] = useState<ThemePreference>(
-    () => initialTheme ?? readThemePreference() ?? "system",
+    () => initialTheme ?? readThemePreference() ?? DEFAULT_THEME_PREFERENCE,
   );
   const [systemDark, setSystemDark] = useState<boolean>(() => readSystemDarkPreference());
   const theme = resolveThemePreference(themePreference, systemDark);
@@ -293,7 +492,19 @@ export function App({
     nonce: number;
   }>();
   const [navigationTarget, setNavigationTarget] = useState<NavigationTarget | null>(null);
-  const [activeSpace, setActiveSpace] = useState<Destination>("overview");
+  const initialRoute = useMemo(
+    () =>
+      parseUnleashRoute(typeof window !== "undefined" ? window.location : null, {
+        basePath: readWebBasePath(),
+        defaultToChat: false,
+      }),
+    [],
+  );
+  const initialWasBareRootRef = useRef<boolean>(
+    typeof window !== "undefined" ? isBareRootLocation(window.location, readWebBasePath()) : true,
+  );
+  const userNavigatedRef = useRef(false);
+  const [activeSpace, setActiveSpace] = useState<Destination>(() => initialRoute.destination);
   const [connectedAttempt, setConnectedAttempt] = useState(0);
   const [healthProbeAttempt, setHealthProbeAttempt] = useState(0);
   const [transportDisconnectDetected, setTransportDisconnectDetected] = useState(false);
@@ -303,20 +514,31 @@ export function App({
   const reconnectBackoffIndexRef = useRef(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [isNarrowNav, setIsNarrowNav] = useState<boolean>(() => readNarrowNavMatches(uiScale));
-  const [settingsSubView, setSettingsSubView] = useState<
-    "profiles" | "guard_isolation" | "secrets" | "connectors" | "accessibility" | "maintenance"
-  >("profiles");
-  const [settingsSubViewRequest, setSettingsSubViewRequest] = useState(0);
-  const navigateSettingsSubView = useCallback(
-    (
-      next:
-        "profiles" | "guard_isolation" | "secrets" | "connectors" | "accessibility" | "maintenance",
-    ) => {
-      setSettingsSubView(next);
-      setSettingsSubViewRequest((n) => n + 1);
-    },
-    [],
+  const [settingsSubView, setSettingsSubView] = useState<SettingsSubView>(() =>
+    initialRoute.destination === "settings"
+      ? routeSubViewToSettingsSubView(initialRoute.subView)
+      : "profiles",
   );
+  const settingsSubViewRef = useRef<SettingsSubView>(settingsSubView);
+  settingsSubViewRef.current = settingsSubView;
+  const [settingsSubViewRequest, setSettingsSubViewRequest] = useState(0);
+  const navigateSettingsSubView = useCallback((next: SettingsSubView) => {
+    userNavigatedRef.current = true;
+    settingsSubViewRef.current = next;
+    setSettingsSubView(next);
+    setSettingsSubViewRequest((n) => n + 1);
+    if (typeof window !== "undefined") {
+      const demoQuery = readDemoPreserveQuery();
+      pushUnleashRoute(
+        {
+          destination: "settings",
+          subView: settingsSubViewToRouteSubView(next),
+          ...(demoQuery ? { query: demoQuery } : {}),
+        },
+        readWebBasePath(),
+      );
+    }
+  }, []);
   const [overviewFocusReq, setOverviewFocusReq] = useState<{
     readonly target: "create_project";
     readonly nonce: number;
@@ -495,11 +717,30 @@ export function App({
 
   useLayoutEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
-  }, [theme]);
+    document.documentElement.dataset.themePreference = themePreference;
+  }, [theme, themePreference]);
 
   useLayoutEffect(() => {
     document.documentElement.setAttribute("data-ui-scale", String(uiScale));
   }, [uiScale]);
+
+  useEffect(() => {
+    if (initialRoute.wasLegacy && typeof window !== "undefined") {
+      replaceUnleashRoute(
+        {
+          destination: initialRoute.destination,
+          itemId: initialRoute.itemId,
+          subView: initialRoute.subView,
+          query: initialRoute.query,
+        },
+        readWebBasePath(),
+      );
+    }
+  }, [initialRoute]);
+
+  useEffect(() => {
+    document.title = formatUnleashPageTitle(isWebAuthBlocked ? null : activeSpace);
+  }, [activeSpace, isWebAuthBlocked]);
 
   useEffect(() => {
     const syncPreferences = (): void => {
@@ -510,9 +751,13 @@ export function App({
         setThemePreference(storedTheme);
       }
     };
+    const unsubscribeTheme = subscribeOvptThemeBridge((snapshot) => {
+      setThemePreference(snapshot.preference);
+    });
     window.addEventListener(UI_PREFERENCES_CHANGED_EVENT, syncPreferences);
     window.addEventListener("storage", syncPreferences);
     return () => {
+      unsubscribeTheme();
       window.removeEventListener(UI_PREFERENCES_CHANGED_EVENT, syncPreferences);
       window.removeEventListener("storage", syncPreferences);
     };
@@ -555,29 +800,6 @@ export function App({
     activeSpace === "agents" ||
     activeSpace === "conversations" ||
     activeSpace === "activity";
-  const inspectorDetailsRef = useRef<HTMLDetailsElement>(null);
-
-  useEffect(() => {
-    if (!hasInspector) return;
-    function closeInspectorOnEscape(event: KeyboardEvent) {
-      const details = inspectorDetailsRef.current;
-      if (event.key !== "Escape" || event.defaultPrevented || !details?.open) return;
-      details.open = false;
-      details.querySelector("summary")?.focus();
-    }
-    function closeInspectorOnOutsidePointerDown(event: PointerEvent) {
-      const details = inspectorDetailsRef.current;
-      if (details?.open && event.target instanceof Node && !details.contains(event.target)) {
-        details.open = false;
-      }
-    }
-    document.addEventListener("keydown", closeInspectorOnEscape);
-    document.addEventListener("pointerdown", closeInspectorOnOutsidePointerDown);
-    return () => {
-      document.removeEventListener("keydown", closeInspectorOnEscape);
-      document.removeEventListener("pointerdown", closeInspectorOnOutsidePointerDown);
-    };
-  }, [hasInspector]);
 
   useEffect(() => {
     authRequiredHandlerRef.current = () => {
@@ -627,7 +849,22 @@ export function App({
         webAuthProbeStateRef.current = "ready";
         setWebAuthStatus(status);
         setWebAuthProbeState("ready");
+        if (
+          (status.auth_mode === "persistent_confined_ui" ||
+            status.enterprise_policy_locked === true) &&
+          !userNavigatedRef.current &&
+          initialWasBareRootRef.current &&
+          typeof window !== "undefined"
+        ) {
+          initialWasBareRootRef.current = false;
+          const currentQuery = new URLSearchParams(window.location.search);
+          currentQuery.delete("view");
+          currentQuery.delete("space");
+          setActiveSpace("chat");
+          replaceUnleashRoute({ destination: "chat", query: currentQuery }, readWebBasePath());
+        }
         if (status.authenticated) {
+          clearSilentSsoFlag();
           setPostLogoutEndSessionUrl(null);
           setPostLogoutPropagation(null);
           setTransportDisconnectDetected(false);
@@ -677,7 +914,7 @@ export function App({
   const [demoReportAstOverride, setDemoReportAstOverride] = useState<MarkdownDocumentAst | null>(
     null,
   );
-  const [liveStatus, setLiveStatus] = useState("OVPT Unleash prêt");
+  const [liveStatus, setLiveStatus] = useState("OVPT · Unleash prêt");
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [sseConnectedLive, setSseConnectedLive] = useState(true);
 
@@ -742,17 +979,21 @@ export function App({
     },
     [selectProject],
   );
+  const setGlobalWorkspace = useCallback(
+    (next: WorkspaceChoice | null) => {
+      if (next && next.projectId !== selectedProjectId) selectProject(next.projectId);
+      setWorkspaceSelection(next ? { choice: next, source: transport } : null);
+    },
+    [selectProject, selectedProjectId, transport],
+  );
   const globalContext = useMemo(
     () => ({
       projectId: selectedProjectId,
       setProjectId: setGlobalProject,
       workspace,
-      setWorkspace: (next: WorkspaceChoice | null) => {
-        if (next && next.projectId !== selectedProjectId) selectProject(next.projectId);
-        setWorkspaceSelection(next ? { choice: next, source: transport } : null);
-      },
+      setWorkspace: setGlobalWorkspace,
     }),
-    [selectedProjectId, setGlobalProject, workspace, selectProject, transport],
+    [selectedProjectId, setGlobalProject, workspace, setGlobalWorkspace],
   );
   const activeRepoId =
     workspace?.repoId ?? connectedProjectsDir.selectedProject?.repositories[0]?.repoId ?? null;
@@ -909,9 +1150,23 @@ export function App({
   ]);
 
   const selectSpace = useCallback((spaceId: Destination) => {
+    userNavigatedRef.current = true;
     setNavigationTarget(null);
     setActiveSpace(spaceId);
     setLiveStatus(`Espace actif : ${destinationLabel(spaceId)}`);
+    if (typeof window !== "undefined") {
+      const demoQuery = readDemoPreserveQuery();
+      pushUnleashRoute(
+        {
+          destination: spaceId,
+          ...(spaceId === "settings"
+            ? { subView: settingsSubViewToRouteSubView(settingsSubViewRef.current) }
+            : {}),
+          ...(demoQuery ? { query: demoQuery } : {}),
+        },
+        readWebBasePath(),
+      );
+    }
   }, []);
   const openTarget = useCallback(
     (target: NavigationTarget) => {
@@ -929,7 +1184,36 @@ export function App({
         event: "activity",
       };
       if (target.kind === "model") navigateSettingsSubView("profiles");
-      selectSpace(destinationsByKind[target.kind]);
+      const nextDestination = destinationsByKind[target.kind];
+      selectSpace(nextDestination);
+      if (typeof window !== "undefined" && target.id) {
+        const demoQuery = readDemoPreserveQuery();
+        if (target.kind === "run") {
+          replaceUnleashRoute(
+            {
+              destination: "workflows",
+              subView: "runs",
+              itemId: target.id,
+              ...(demoQuery ? { query: demoQuery } : {}),
+            },
+            readWebBasePath(),
+          );
+        } else if (
+          target.kind === "workflow" ||
+          target.kind === "mission" ||
+          target.kind === "report" ||
+          target.kind === "workspace"
+        ) {
+          replaceUnleashRoute(
+            {
+              destination: nextDestination,
+              itemId: target.id,
+              ...(demoQuery ? { query: demoQuery } : {}),
+            },
+            readWebBasePath(),
+          );
+        }
+      }
       setNavigationTarget(target);
     },
     [navigateSettingsSubView, selectedProjectId, setGlobalProject, selectSpace],
@@ -1100,7 +1384,63 @@ export function App({
   const persistentWorkspace = webAuthStatus?.persistent_workspace ?? null;
   const dataWorkspaceScope = webAuthStatus?.data_workspace_scope ?? null;
   const scribePublicUrl = webAuthStatus?.scribe_public_url ?? null;
-  const allowLocalApiKeys = persistentWorkspace ? persistentWorkspace.allow_local_api_keys : true;
+  const isEnterpriseMode =
+    webAuthStatus?.auth_mode === "persistent_confined_ui" ||
+    webAuthStatus?.enterprise_policy_locked === true;
+  const isEnterpriseModeRef = useRef(isEnterpriseMode);
+  isEnterpriseModeRef.current = isEnterpriseMode;
+  const allowLocalApiKeys =
+    webAuthStatus?.enterprise_policy_locked === true
+      ? false
+      : persistentWorkspace
+        ? persistentWorkspace.allow_local_api_keys
+        : true;
+
+  useEffect(() => {
+    if (
+      !isEnterpriseMode ||
+      userNavigatedRef.current ||
+      !initialWasBareRootRef.current ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+    initialWasBareRootRef.current = false;
+    const currentQuery = new URLSearchParams(window.location.search);
+    currentQuery.delete("view");
+    currentQuery.delete("space");
+    setActiveSpace("chat");
+    replaceUnleashRoute({ destination: "chat", query: currentQuery }, readWebBasePath());
+  }, [isEnterpriseMode]);
+
+  useEffect(() => {
+    const handlePopState = (): void => {
+      userNavigatedRef.current = true;
+      const parsed = parseUnleashRoute(window.location, {
+        basePath: readWebBasePath(),
+        defaultToChat: isEnterpriseModeRef.current,
+      });
+      setNavigationTarget(null);
+      setActiveSpace(parsed.destination);
+      if (parsed.destination === "settings" && parsed.subView) {
+        const mapped = routeSubViewToSettingsSubView(parsed.subView);
+        settingsSubViewRef.current = mapped;
+        setSettingsSubView(mapped);
+        setSettingsSubViewRequest((n) => n + 1);
+      }
+      setLiveStatus(`Espace actif : ${destinationLabel(parsed.destination)}`);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, []);
+
+  const handleToggleTheme = useCallback(() => {
+    const next: ThemeMode = theme === "light" ? "dark" : "light";
+    setThemePreference(next);
+    writeThemePreference(next);
+  }, [theme]);
 
   // AUD-P5-UNLEASH-012 : sonde réelle ReadGuardHealth pour PersistentWorkspaceBanner
   // (jamais de badge vert GuardPort v1.1 actif fondé uniquement sur unleashd).
@@ -1189,13 +1529,10 @@ export function App({
       <RemoteAuthGate
         authStatus={webAuthStatus}
         theme={theme}
-        onToggleTheme={() => {
-          const next: ThemeMode = theme === "light" ? "dark" : "light";
-          setThemePreference(next);
-          writeThemePreference(next);
-        }}
+        onToggleTheme={handleToggleTheme}
         onSubmitLogin={(payload) => webTransport.login(payload)}
         onAuthenticated={(nextStatus) => {
+          clearSilentSsoFlag();
           webTransport.setCsrfToken(nextStatus.csrf_token);
           unreachableAutoRecoveryDoneRef.current = false;
           isWebAuthBlockedRef.current = false;
@@ -1203,6 +1540,20 @@ export function App({
           webAuthProbeStateRef.current = "ready";
           setPostLogoutEndSessionUrl(null);
           setPostLogoutPropagation(null);
+          if (
+            (nextStatus.auth_mode === "persistent_confined_ui" ||
+              nextStatus.enterprise_policy_locked === true) &&
+            !userNavigatedRef.current &&
+            initialWasBareRootRef.current &&
+            typeof window !== "undefined"
+          ) {
+            initialWasBareRootRef.current = false;
+            const currentQuery = new URLSearchParams(window.location.search);
+            currentQuery.delete("view");
+            currentQuery.delete("space");
+            setActiveSpace("chat");
+            replaceUnleashRoute({ destination: "chat", query: currentQuery }, readWebBasePath());
+          }
           setWebAuthStatus(nextStatus);
           setWebAuthProbeState("ready");
           setTransportDisconnectDetected(false);
@@ -1258,11 +1609,7 @@ export function App({
               navExpanded={isNarrowNav ? mobileExpanded : desktopExpanded}
               onPalette={openPalette}
               theme={theme}
-              onTheme={() => {
-                const next: ThemeMode = theme === "light" ? "dark" : "light";
-                setThemePreference(next);
-                writeThemePreference(next);
-              }}
+              onTheme={handleToggleTheme}
               status={formatHeaderConnectionLabel(connectionState)}
               statusClass={connectionBadgeClass(connectionState)}
               projectsError={projectsError}
@@ -1274,15 +1621,18 @@ export function App({
                 setSelectedDataWorkspace(slug);
                 webTransport?.setActiveWorkspace?.(slug);
                 setConnectedAttempt((n) => n + 1);
-                setLiveStatus(`Workspace actif basculé sur ${slug}`);
+                setLiveStatus(`Espace actif basculé sur ${slug}`);
               }}
               healthPill={
-                <GlobalHealthPill
-                  transport={transport}
-                  connectionState={connectionState}
-                  enabled={!effectiveDemoMode && !blockAutoDaemonReads && daemonReady}
-                  refreshSignal={connectedAttempt}
-                />
+                isEnterpriseMode ? null : (
+                  <GlobalHealthPill
+                    transport={transport}
+                    connectionState={connectionState}
+                    enabled={!effectiveDemoMode && !blockAutoDaemonReads && daemonReady}
+                    refreshSignal={connectedAttempt}
+                    {...(persistentWorkspace ? { sharedGuardHealth: persistentGuardHealth } : {})}
+                  />
+                )
               }
               {...(webTransport ? { onLogout: handleWebLogout, loggingOut } : {})}
               diagnostics={
@@ -1304,7 +1654,8 @@ export function App({
                   ) : (
                     effectiveDaemonStatusData && (
                       <span data-testid="daemon-mode-badge">
-                        Service local : {formatEnumLabel(effectiveDaemonStatusData.mode)}
+                        {isAutoWebMode ? "Service Unleash" : "Service local"} :{" "}
+                        {formatEnumLabel(effectiveDaemonStatusData.mode)}
                       </span>
                     )
                   )}
@@ -1359,7 +1710,7 @@ export function App({
 
             {isReadOnlySession && (
               <div className="demo-mode-banner" role="status" data-testid="remote-readonly-banner">
-                Session en lecture seule (viewer) — les actions de modification sont désactivées.
+                Session en lecture seule — les actions de modification sont désactivées.
               </div>
             )}
 
@@ -1367,6 +1718,7 @@ export function App({
               <CommandPalette
                 theme={theme}
                 readOnly={isReadOnlySession}
+                allowAddProvider={allowLocalApiKeys && !isEnterpriseMode}
                 selectSpace={selectSpace}
                 closePalette={closePalette}
                 onCreate={() => {
@@ -1377,7 +1729,9 @@ export function App({
                   ? {}
                   : {
                       onSwitchModel: openQuickModelSwitch,
-                      onAddProvider: openProviderWizard,
+                      ...(allowLocalApiKeys && !isEnterpriseMode
+                        ? { onAddProvider: openProviderWizard }
+                        : { onOpenEnterpriseModels: openProviderSettings }),
                       onCreateWorkflow: openWorkflowWizard,
                     })}
                 onOpenSecurityGuard={openSecurityGuard}
@@ -1394,6 +1748,7 @@ export function App({
                 active={activeSpace}
                 narrow={isNarrowNav}
                 expanded={isNarrowNav ? mobileExpanded : desktopExpanded}
+                enterpriseMode={isEnterpriseMode}
                 onSelect={selectSpace}
                 onClose={() => {
                   setMobileExpanded(false);
@@ -1752,20 +2107,14 @@ export function App({
               </main>
 
               {hasInspector ? (
-                <details
-                  ref={inspectorDetailsRef}
-                  className="shell-inspection inspector-disclosure"
-                >
-                  <summary>Inspecter la sélection</summary>
-                  <InspectorPanel
-                    selectedAgent={effectiveSelectedAgent}
-                    selectedEvent={
-                      selectedEvent?.envelope.project_id === selectedProjectId || effectiveDemoMode
-                        ? selectedEvent
-                        : null
-                    }
-                  />
-                </details>
+                <ShellInspectorDrawer
+                  selectedAgent={effectiveSelectedAgent}
+                  selectedEvent={
+                    selectedEvent?.envelope.project_id === selectedProjectId || effectiveDemoMode
+                      ? selectedEvent
+                      : null
+                  }
+                />
               ) : null}
             </div>
           </div>

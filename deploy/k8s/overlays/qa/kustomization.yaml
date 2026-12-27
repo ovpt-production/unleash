@@ -7,6 +7,7 @@ namespace: unleash
 resources:
   - ../../base
   - ciliumnetworkpolicy-cloud-egress.yaml
+  - traefik-redirect-standalone.yaml
 
 labels:
   - pairs:

@@ -384,6 +384,9 @@ def render(args: argparse.Namespace) -> tuple[str, dict[str, Any]]:
     if not isinstance(binaries_in, list) or not all(isinstance(item, dict) for item in binaries_in):
         raise SystemExit("Inventaire de binaires invalide : tableau JSON d’objets attendu.")
     for binary in binaries_in:
+        name = binary.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise SystemExit("Inventaire de binaires invalide : nom non vide attendu.")
         size = binary.get("size_bytes")
         if size is None or (type(size) is int and size >= 0):
             continue

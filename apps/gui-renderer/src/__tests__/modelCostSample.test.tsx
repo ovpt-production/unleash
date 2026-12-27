@@ -26,7 +26,7 @@ function entry(index: number): ProviderProfileRow {
 }
 
 const fixtures = Array.from({ length: 7 }, (_, i) => entry(i + 1));
-const refs = ["Gemini Flash (réf.)", "GPT-6 Luna (réf.)", "Claude Haiku (réf.)"];
+const refs = ["Gemini Flash (réf.)", "GPT-5 Mini (réf.)", "Claude Haiku (réf.)"];
 const three = "Graphique limité aux trois premiers profils.";
 const six = "Graphique limité aux six premiers profils.";
 

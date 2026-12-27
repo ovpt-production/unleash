@@ -232,7 +232,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     expect(reopened.contains(document.activeElement)).toBe(true);
     await user.tab();
     expect(reopened.contains(document.activeElement)).toBe(true);
-    const search = within(reopened).getByRole("searchbox");
+    const search = within(reopened).getByRole("combobox");
     await user.type(search, "PAR-SKILLS-01");
     await user.click(
       within(reopened).getByRole("button", { name: /Aller à Atelier Compétences/i }),
@@ -349,7 +349,9 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     transport.connectionState = "disconnected";
     render(<OverviewSpace transport={transport} onNavigateSpace={() => {}} />);
 
-    const daemonRegion = screen.getByRole("region", { name: /État daemon/i });
+    const daemonRegion = screen.getByRole("region", {
+      name: /État du service et capacité globale/i,
+    });
     expect(await within(daemonRegion).findByRole("alert")).toHaveTextContent(
       /indisponible|déconnecté/i,
     );
@@ -417,7 +419,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     expect(await screen.findByDisplayValue(/Fil N\+2 \/ N\+1/)).toBeVisible();
     expect(await screen.findByText("Point d'avancement")).toBeVisible();
     await user.click(screen.getByText("Visibilité du message"));
-    expect(screen.getByText("Visible par N+2")).toBeVisible();
+    expect(screen.getByText("Visible par la direction de mission")).toBeVisible();
     const openDecisions = screen.getByRole("button", { name: "Examiner une décision" });
     await waitFor(() => {
       expect(openDecisions).toBeEnabled();
@@ -824,7 +826,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
 
     await user.click(screen.getByRole("button", { name: "Ajouter un agent" }));
     await user.click(screen.getByText("Détails techniques de la tâche"));
-    await user.type(screen.getByLabelText(/Identifiant de tâche \(task_id\)/i), ACTION_ID);
+    await user.type(screen.getByLabelText(/Tâche associée \(identifiant technique\)/i), ACTION_ID);
     await user.type(screen.getByLabelText(/Révision de tâche/i), "1");
     await user.click(screen.getByRole("button", { name: /Créer agent/i }));
     expect(transport.commands("CreateAgent")[0]?.request).toMatchObject({
@@ -908,6 +910,10 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
 
     await user.click(screen.getByText("Gérer skill.tdd · version 1", { selector: "summary" }));
     await user.click(screen.getByRole("button", { name: "Révoquer la version" }));
+    const confirmDialog = await screen.findByTestId("skill-lifecycle-confirm-dialog");
+    await user.click(
+      within(confirmDialog).getByRole("button", { name: "Confirmer la révocation" }),
+    );
     expect(transport.commands("RevokeSkillVersion")[0]?.request.aggregate_id).toBe(AGGREGATE_ID);
   });
 
@@ -1014,11 +1020,8 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     expect(await screen.findByText("ws-core", { selector: "strong" })).toBeVisible();
     await user.click(await screen.findByText("Préparer une intégration", { selector: "summary" }));
     await user.type(screen.getByRole("combobox", { name: "Branche cible" }), "unleash/managed-dev");
-    await user.click(
-      screen.getByText("Détails techniques de l’intégration", { selector: "summary" }),
-    );
     await user.type(screen.getByLabelText(/OID cible attendu/i), OID_HEX_B);
-    await user.type(screen.getByLabelText(/ID Run workflow/i), ACTION_ID);
+    await user.type(screen.getByLabelText(/Identifiant de l’exécution/i), ACTION_ID);
     await user.click(screen.getByRole("button", { name: "Préparer l’intégration" }));
     expect(transport.commands("PrepareIntegration")[0]?.request.payload).toMatchObject({
       repo_id: "repo-unleash",

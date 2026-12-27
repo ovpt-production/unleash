@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
   Dialog,
@@ -10,10 +10,20 @@ import {
   ModalOverlay,
   Popover,
 } from "react-aria-components";
+import { RefreshCw } from "lucide-react";
 import { Icon } from "../../components/Icons";
 import { LocalProviderProfileForm } from "../../components/LocalProviderProfileForm";
 import { ProviderProbeOutcome } from "../../components/ProviderProbeOutcome";
 import { SmartField } from "../../components/SmartField";
+import {
+  fetchDynamicModels,
+  formatContextWindow,
+  formatDynamicCapabilityLabel,
+  isEnterprisePolicyLocked,
+  isK8sManagedWorkspace,
+  type DynamicModelCatalogResponse,
+  type DynamicModelEntry,
+} from "../../ipc/enterpriseCatalog";
 import {
   PROVIDER_DEFAULT_PLACEMENTS,
   currentProviderInventory,
@@ -29,9 +39,9 @@ import {
   type ProviderPlacementClass,
   type ProviderProfileRow,
 } from "../../ipc/providerProfileViews";
-import { PlacementBadge } from "../../components/ui/PlacementBadge";
 import { modelOptionSlug } from "../../components/ui/modelCatalog";
 import { record } from "../../ipc/projections";
+import { useRuntimeContext } from "../../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
 import { newUuid } from "../../ipc/uuid";
@@ -70,7 +80,352 @@ function profilesRequest(projectId: string | null, cursor: string | null): GuiQu
   return { project_id: projectId, payload: { limit: 50, after_profile_id: cursor } };
 }
 
-export function ChatModelPicker({
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function EnterpriseChatModelPicker({
+  transport,
+  projectId,
+  writeLocked,
+  onSelection,
+  openRequest,
+}: {
+  transport: TransportAdapter;
+  projectId: string | null;
+  writeLocked: boolean;
+  onSelection: (request: AssistantRequest | null) => void;
+  openRequest?: number;
+}) {
+  const runtime = useRuntimeContext();
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [catalog, setCatalog] = useState<DynamicModelCatalogResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [chosenId, setChosenId] = useState<string | null>(null);
+  const handledOpenReq = useRef<number | undefined>(undefined);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (openRequest !== undefined && openRequest > 0 && openRequest !== handledOpenReq.current) {
+      handledOpenReq.current = openRequest;
+      setOpen(true);
+    }
+  }, [openRequest]);
+
+  const userProfilesReq = useMemo<GuiQueryInput>(
+    () => ({ project_id: null, payload: { limit: 50, after_profile_id: null } }),
+    [],
+  );
+  const projectProfilesReq = useMemo<GuiQueryInput | null>(
+    () =>
+      projectId === null
+        ? null
+        : { project_id: projectId, payload: { limit: 50, after_profile_id: null } },
+    [projectId],
+  );
+  const personalProfilesRead = useIpcRead(
+    transport,
+    "ListProviderProfiles",
+    userProfilesReq,
+    profilePage,
+    0,
+  );
+  const projectProfilesRead = useIpcRead(
+    transport,
+    "ListProviderProfiles",
+    projectProfilesReq,
+    profilePage,
+    0,
+  );
+  const daemonProfiles = useMemo<readonly ProviderProfileRow[]>(() => {
+    const projectRows =
+      projectProfilesRead.state === "ready"
+        ? projectProfilesRead.data.profiles.filter((p) => p.subjectStatus !== "revoked")
+        : [];
+    const personalRows =
+      personalProfilesRead.state === "ready"
+        ? personalProfilesRead.data.profiles.filter((p) => p.subjectStatus !== "revoked")
+        : [];
+    return [...projectRows, ...personalRows];
+  }, [personalProfilesRead, projectProfilesRead]);
+
+  const loadModels = useCallback((forceRefresh: boolean) => {
+    const seq = requestSeqRef.current + 1;
+    requestSeqRef.current = seq;
+    if (forceRefresh) setRefreshing(true);
+    else setLoading(true);
+    setErrorMessage(null);
+    const controller = new AbortController();
+    void fetchDynamicModels({ refresh: forceRefresh, signal: controller.signal })
+      .then((data) => {
+        if (requestSeqRef.current !== seq) return;
+        setCatalog(data);
+        setLoading(false);
+        setRefreshing(false);
+      })
+      .catch((err: unknown) => {
+        if (requestSeqRef.current !== seq || controller.signal.aborted) return;
+        setErrorMessage(
+          err instanceof Error ? err.message : "Impossible de lire les modèles entreprise.",
+        );
+        setLoading(false);
+        setRefreshing(false);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    return loadModels(false);
+  }, [loadModels]);
+
+  const activeModels = useMemo<readonly DynamicModelEntry[]>(() => {
+    const all = catalog?.models ?? [];
+    const nonDeprecated = all.filter(
+      (item) => item.status !== "deprecated" && item.status !== "disabled",
+    );
+    return nonDeprecated.length > 0 ? nonDeprecated : all;
+  }, [catalog]);
+
+  const selectedModel = useMemo<DynamicModelEntry | null>(() => {
+    if (activeModels.length === 0) {
+      return null;
+    }
+    if (chosenId !== null) {
+      const explicit = activeModels.find((m) => m.id === chosenId);
+      if (explicit) return explicit;
+    }
+    if (catalog?.default_model_id) {
+      const byDefaultId = activeModels.find((m) => m.id === catalog.default_model_id);
+      if (byDefaultId) return byDefaultId;
+    }
+    const flaggedDefault = activeModels.find((m) => m.is_default);
+    return flaggedDefault ?? activeModels[0] ?? null;
+  }, [activeModels, catalog?.default_model_id, chosenId]);
+
+  const matchedDaemonProfile = useMemo<ProviderProfileRow | null>(() => {
+    if (!selectedModel) return null;
+    const exactMatch = daemonProfiles.find(
+      (profile) => profile.model.toLowerCase() === selectedModel.id.toLowerCase(),
+    );
+    if (exactMatch) return exactMatch;
+    const workspaceProfileId = runtime.persistentWorkspace?.model_profile_id;
+    if (workspaceProfileId) {
+      const byWorkspaceId = daemonProfiles.find((profile) => profile.id === workspaceProfileId);
+      if (byWorkspaceId) return byWorkspaceId;
+    }
+    const relayProfile = daemonProfiles.find((profile) => profile.provider === "aifm_relay");
+    if (relayProfile) return relayProfile;
+    return daemonProfiles[0] ?? null;
+  }, [daemonProfiles, runtime.persistentWorkspace?.model_profile_id, selectedModel]);
+
+  useEffect(() => {
+    if (!selectedModel) {
+      onSelection(null);
+      return;
+    }
+    const profileId =
+      matchedDaemonProfile?.id ?? runtime.persistentWorkspace?.model_profile_id ?? selectedModel.id;
+    const profileVersion = matchedDaemonProfile?.version ?? 1;
+    onSelection({
+      profile_id: profileId,
+      profile_version: profileVersion,
+      model_policy: "allowed_bounded",
+    });
+  }, [
+    matchedDaemonProfile?.id,
+    matchedDaemonProfile?.version,
+    onSelection,
+    runtime.persistentWorkspace?.model_profile_id,
+    selectedModel,
+  ]);
+
+  const filteredModels = useMemo(() => {
+    const needle = normalizeSearchText(filter.trim());
+    if (!needle) return activeModels;
+    return activeModels.filter(
+      (item) =>
+        normalizeSearchText(item.display_name).includes(needle) ||
+        normalizeSearchText(item.id).includes(needle) ||
+        normalizeSearchText(item.provider).includes(needle),
+    );
+  }, [activeModels, filter]);
+
+  return (
+    <div className="chat-models" data-testid="chat-enterprise-model-picker">
+      <DialogTrigger isOpen={open} onOpenChange={setOpen}>
+        <Button
+          className="chat-model-pill"
+          data-testid="chat-quick-model-trigger"
+          isDisabled={writeLocked}
+          aria-label={
+            selectedModel ? `Choisir un modèle, ${selectedModel.display_name}` : "Choisir un modèle"
+          }
+        >
+          <Icon name="cloud" />
+          <span className="chat-model-pill-name">
+            {selectedModel?.display_name ?? (loading ? "Chargement des modèles…" : "Modèle")}
+          </span>
+          <Icon name="chevron-down" />
+        </Button>
+        <Popover
+          className="chat-model-popover"
+          placement="top start"
+          offset={8}
+          containerPadding={12}
+          isNonModal
+        >
+          <Dialog className="chat-model-dialog" aria-label="Choisir un modèle">
+            <div className="catalog-row">
+              <Heading slot="title">Modèles disponibles</Heading>
+              <Button
+                className="chat-text-button"
+                data-testid="chat-models-refresh"
+                isDisabled={refreshing}
+                onPress={() => {
+                  loadModels(true);
+                }}
+              >
+                <RefreshCw size={14} strokeWidth={1.85} aria-hidden="true" />
+                <span>{refreshing ? "Actualisation…" : "Actualiser"}</span>
+              </Button>
+            </div>
+            {errorMessage ? (
+              <p className="chat-muted" role="alert">
+                {errorMessage}
+              </p>
+            ) : null}
+            {activeModels.length > 0 ? (
+              <div className="chat-quick-switch-block">
+                <label className="sr-only" htmlFor="chat-enterprise-model-filter">
+                  Rechercher un modèle
+                </label>
+                <input
+                  id="chat-enterprise-model-filter"
+                  type="search"
+                  className="control-input"
+                  placeholder="Rechercher un modèle…"
+                  value={filter}
+                  onChange={(event) => {
+                    setFilter(event.currentTarget.value);
+                  }}
+                />
+                {filteredModels.length === 0 ? (
+                  <p className="chat-muted">Aucun modèle ne correspond à votre recherche.</p>
+                ) : (
+                  <ul
+                    className="chat-quick-model-list"
+                    aria-label="Modèles entreprise actifs"
+                    data-testid="chat-enterprise-model-list"
+                  >
+                    {filteredModels.map((entry) => {
+                      const isCurrent = selectedModel?.id === entry.id;
+                      const isDefault = entry.is_default || entry.id === catalog?.default_model_id;
+                      const capLabels = [
+                        ...new Set(
+                          entry.capabilities
+                            .map(formatDynamicCapabilityLabel)
+                            .filter((item): item is string => item !== null),
+                        ),
+                      ];
+                      const contextLabel = formatContextWindow(entry.context_window);
+                      return (
+                        <li key={entry.id}>
+                          <button
+                            type="button"
+                            className={
+                              isCurrent
+                                ? "chat-quick-model-item chat-quick-model-item-active"
+                                : "chat-quick-model-item"
+                            }
+                            data-testid={`model-combobox-option-${modelOptionSlug(entry.id)}`}
+                            aria-pressed={isCurrent}
+                            onClick={() => {
+                              setChosenId(entry.id);
+                              setFilter("");
+                              setOpen(false);
+                            }}
+                          >
+                            <span className="chat-quick-model-title">
+                              <strong>{entry.display_name}</strong>
+                              <small>
+                                {entry.provider}
+                                {contextLabel ? ` · ${contextLabel}` : ""}
+                              </small>
+                            </span>
+                            <span className="provider-badges">
+                              {isDefault ? (
+                                <span className="badge badge-success">Par défaut</span>
+                              ) : null}
+                              {capLabels.map((label) => (
+                                <span key={label} className="badge">
+                                  {label}
+                                </span>
+                              ))}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            ) : (
+              <p className="chat-muted">
+                {loading
+                  ? "Découverte des modèles entreprise…"
+                  : "Aucun modèle entreprise actif pour le moment."}
+              </p>
+            )}
+            <p className="chat-muted">Modèles gouvernés par votre entreprise (AI-Guard).</p>
+          </Dialog>
+        </Popover>
+      </DialogTrigger>
+    </div>
+  );
+}
+
+export function ChatModelPicker(props: {
+  transport: TransportAdapter;
+  projectId: string | null;
+  onConfigureModel: () => void;
+  onReference: (reference: ChatReference) => void;
+  writeLocked: boolean;
+  onSelection: (request: AssistantRequest | null) => void;
+  conversationProfile?: AssistantTurn;
+  newConversation: boolean;
+  openRequest?: number;
+}) {
+  const runtime = useRuntimeContext();
+  const useEnterprisePicker =
+    isEnterprisePolicyLocked(runtime.remoteSession) ||
+    isK8sManagedWorkspace(runtime.remoteSession) ||
+    runtime.persistentWorkspace !== null ||
+    (runtime.runtimeMode === "web" && !runtime.allowLocalApiKeys);
+
+  if (useEnterprisePicker) {
+    return (
+      <EnterpriseChatModelPicker
+        transport={props.transport}
+        projectId={props.projectId}
+        writeLocked={props.writeLocked}
+        onSelection={props.onSelection}
+        {...(props.openRequest !== undefined ? { openRequest: props.openRequest } : {})}
+      />
+    );
+  }
+
+  return <LocalChatModelPicker {...props} />;
+}
+
+function LocalChatModelPicker({
   transport,
   projectId,
   onConfigureModel,
@@ -96,7 +451,6 @@ export function ChatModelPicker({
     project: null as string | null,
   });
   const [chosen, setChosen] = useState<ScopedProfile | null>(null);
-  const [quickFilter, setQuickFilter] = useState("");
   const handledOpenReq = useRef<number | undefined>(undefined);
   const preference = useChatProfilePreference(
     transport,
@@ -418,7 +772,8 @@ export function ChatModelPicker({
           className="chat-model-popover"
           placement="top start"
           offset={8}
-          containerPadding={72}
+          containerPadding={12}
+          isNonModal
         >
           <Dialog className="chat-model-dialog" aria-label="Choisir un modèle">
             <Heading slot="title">Votre modèle</Heading>
@@ -437,66 +792,6 @@ export function ChatModelPicker({
             ) : null}
             {choices.length > 0 ? (
               <div className="chat-quick-switch-block">
-                <label className="sr-only" htmlFor="chat-quick-model-filter">
-                  Filtrer un modèle
-                </label>
-                <input
-                  id="chat-quick-model-filter"
-                  type="search"
-                  className="control-input"
-                  placeholder="Filtrer un modèle configuré…"
-                  value={quickFilter}
-                  onChange={(event) => {
-                    setQuickFilter(event.currentTarget.value);
-                  }}
-                />
-                <ul className="chat-quick-model-list" aria-label="Changer de modèle en un clic">
-                  {choices
-                    .filter((profile) => {
-                      const needle = quickFilter.trim().toLowerCase();
-                      if (!needle) return true;
-                      return (
-                        profile.model.toLowerCase().includes(needle) ||
-                        profileDisplayName(profile).toLowerCase().includes(needle) ||
-                        providerLabel(profile.provider).toLowerCase().includes(needle)
-                      );
-                    })
-                    .slice(0, 8)
-                    .map((profile) => {
-                      const isCurrent = selected?.reference === profile.reference;
-                      const label = profileDisplayName(profile);
-                      return (
-                        <li key={profile.reference}>
-                          <button
-                            type="button"
-                            className={
-                              isCurrent
-                                ? "chat-quick-model-item chat-quick-model-item-active"
-                                : "chat-quick-model-item"
-                            }
-                            data-testid={`model-combobox-option-${modelOptionSlug(profile.model)}`}
-                            aria-pressed={isCurrent}
-                            onClick={() => {
-                              setChosen(profile);
-                              setProbeId(null);
-                              setMandateReference("");
-                              setQuickFilter("");
-                              setOpen(false);
-                            }}
-                          >
-                            <span className="chat-quick-model-title">
-                              <strong>{label}</strong>
-                              <small>{chatProviderLabel(profile.provider)}</small>
-                            </span>
-                            <PlacementBadge
-                              placementClass={profile.placementClass}
-                              dataLocality={profile.dataLocality}
-                            />
-                          </button>
-                        </li>
-                      );
-                    })}
-                </ul>
                 <SmartField
                   label="Profil de modèle"
                   options={choices.map((profile) => {
@@ -511,6 +806,7 @@ export function ChatModelPicker({
                       value: profile.reference,
                       label: profile.model,
                       description: `${chatProviderLabel(profile.provider)} · ${(profile === selected ? selectedScope : profile.projectId) === null ? "Personnel" : "Projet"} · ${localityLabel(profile.dataLocality, profile.placementClass)}${extraSuffix}`,
+                      keywords: [profileDisplayName(profile), providerLabel(profile.provider)],
                     };
                   })}
                   value={selected?.reference ?? ""}
@@ -522,7 +818,7 @@ export function ChatModelPicker({
                       setMandateReference("");
                     }
                   }}
-                  placeholder="Choisir un profil…"
+                  placeholder="Rechercher ou choisir un profil…"
                 />
               </div>
             ) : (

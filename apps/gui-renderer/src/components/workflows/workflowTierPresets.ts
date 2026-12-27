@@ -17,7 +17,7 @@ import {
   type WorkflowDocument,
 } from "./visualWorkflowEditorModel";
 
-export type WorkflowTierId = "tier-1-debutant" | "tier-2-pro" | "tier-3-avance" | "tier-4-enfer-26";
+export type WorkflowTierId = "tier-1-debutant" | "tier-2-pro" | "tier-3-avance" | "tier-4-audit-26";
 
 export type WorkflowTierPolicy = "forbidden" | "local_only" | "allowed_bounded";
 
@@ -88,11 +88,11 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
       title: "Conditionnel, outil & revue (Pro)",
       workflowIdBase: "wf.palier2.pro",
       summary:
-        "Ingestion contrôlée, branchement conditionnel choice, rapprochement outillé déterministe et clôture.",
+        "Ingestion contrôlée, branchement conditionnel, rapprochement outillé déterministe et clôture.",
       badge: "Palier 2 · Conditionnel",
       defaultPolicy: "forbidden",
       stepCountHint: 4,
-      highlightPoints: ["Branchement conditionnel choice", "Contrôle outillé + revue"],
+      highlightPoints: ["Branchement conditionnel", "Contrôle outillé + revue"],
       maxConcurrentActions: 2,
       completionSuccessPath: "/results/step_p4_audit",
       buildBody: () => ({
@@ -142,7 +142,10 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
       badge: "Palier 3 · Multi-branches",
       defaultPolicy: "forbidden",
       stepCountHint: 7,
-      highlightPoints: ["2 branches parallèles simultanées", "Réconciliation & verdict GuardPort"],
+      highlightPoints: [
+        "2 branches parallèles simultanées",
+        "Réconciliation & verdict de gouvernance",
+      ],
       maxConcurrentActions: 3,
       completionSuccessPath: "/results/step_a3_verdict",
       buildBody: () => ({
@@ -178,7 +181,7 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
                   makeActionNode(
                     "step_a2c_policy",
                     "demo.data.observe",
-                    "Contrôle politique GuardPort",
+                    "Contrôle de politique de sécurité",
                   ),
                   makeActionNode(
                     "step_a2d_egress",
@@ -216,24 +219,24 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
       }),
     },
     {
-      id: "tier-4-enfer-26",
+      id: "tier-4-audit-26",
       tierNumber: 4,
-      tierLabel: "Config de l’Enfer",
-      title: "Pipeline Conformité Multi-Zones (26 étapes)",
-      workflowIdBase: "wf.palier4.config.enfer",
+      tierLabel: "Audit complet multi-équipes",
+      title: "Audit complet multi-équipes (26 étapes)",
+      workflowIdBase: "wf.palier4.audit.multi.equipes",
       summary:
-        "Configuration grande échelle à 26 étapes d’action : 4 branches parallèles, boucle for_each, condition choice, outils, sous-agents et checkpoint.",
+        "Orchestration grande échelle à 26 étapes d’action : 4 branches parallèles, traitement par lots, branchement conditionnel, outils, sous-agents et validation humaine.",
       badge: "Palier 4 · 26 étapes",
       defaultPolicy: "forbidden",
       stepCountHint: 26,
       highlightPoints: [
         "4 branches parallèles (FinOps, Sécurité, Registres, Agents)",
-        "Boucle for_each lots + choice + checkpoint humain",
+        "Traitement par lots + branchement conditionnel + validation humaine",
       ],
       maxConcurrentActions: 4,
       completionSuccessPath: "/results/step_26_attestation_finale",
       buildBody: () => ({
-        id: "root_config_enfer_26",
+        id: "root_audit_multi_equipes_26",
         kind: "sequence",
         steps: [
           makeActionNode(

@@ -50,7 +50,9 @@ it("ne supprime pas une réussite indispensable au quorum", async () => {
 it("supprime une branche lorsque les deux autres suffisent, sans changer le seuil", async () => {
   const initial = group(3, 2);
   const update = show(initial, first);
-  await userEvent.setup().click(screen.getByRole("button", { name: "Supprimer l’étape" }));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Supprimer l’étape" }));
+  await user.click(screen.getByRole("button", { name: "Confirmer la suppression" }));
   expect(update).toHaveBeenCalledTimes(1);
   const result: unknown = JSON.parse(update.mock.lastCall?.[0] ?? "null");
   expect(result).toEqual({ body: { ...initial.body, branches: initial.body.branches.slice(1) } });

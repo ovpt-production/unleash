@@ -82,7 +82,7 @@ describe("Mandat 55 — Périmètre Workspace métier (UI Web confinée & OIDC)"
     expect(parsed?.data_workspace_scope?.label).not.toContain(WS_B_UUID);
   });
 
-  it("affiche le badge « Workspace : Ressources Humaines » et l'infobulle explicite dans PersistentWorkspaceBanner sans UUID brut", () => {
+  it("affiche le badge « Espace : Ressources Humaines » et l'infobulle explicite dans PersistentWorkspaceBanner sans UUID brut", () => {
     const ws: PersistentWorkspaceStatus = {
       workspace_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       tenant_id: "11111111-1111-4111-8111-111111111111",
@@ -106,7 +106,7 @@ describe("Mandat 55 — Périmètre Workspace métier (UI Web confinée & OIDC)"
     );
 
     const badge = screen.getByTestId("data-workspace-scope-badge");
-    expect(badge.textContent).toContain("Workspace : Ressources Humaines");
+    expect(badge.textContent).toContain("Espace : Ressources Humaines");
     expect(badge.textContent).not.toContain(WS_B_UUID);
     expect(badge.getAttribute("title")).toBe("Confiné à ce workspace (+ Commun en lecture)");
   });
@@ -155,7 +155,7 @@ describe("Mandat 55 — Périmètre Workspace métier (UI Web confinée & OIDC)"
     );
 
     const badge = screen.getByTestId("data-workspace-scope-badge");
-    expect(badge.textContent).toContain("Workspace : RH");
+    expect(badge.textContent).toContain("Espace : RH");
     expect(badge.getAttribute("title")).toBe("Périmètre actif (+ Commun en lecture)");
   });
 
@@ -229,7 +229,7 @@ describe("Mandat 55 — Périmètre Workspace métier (UI Web confinée & OIDC)"
 
     await waitFor(() => {
       const badge = screen.getByTestId("guard-approval-workspace-badge");
-      expect(badge.textContent).toContain("Workspace : Ressources Humaines");
+      expect(badge.textContent).toContain("Espace de travail : Ressources Humaines");
       expect(badge.textContent).not.toContain(WS_B_UUID);
       expect(screen.getByText(/Effet externe/)).toBeTruthy();
     });

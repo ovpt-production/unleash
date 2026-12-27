@@ -130,7 +130,7 @@
   gap: var(--space-2);
   min-height: 44px;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-control-border);
   border-radius: var(--radius-pill);
   background: var(--color-surface);
   box-shadow: var(--shadow-card);
@@ -308,7 +308,7 @@
   max-block-size: min(15rem, 45vh);
   padding: var(--space-2);
   field-sizing: content;
-  resize: vertical;
+  resize: none;
   border: 0;
   border-radius: var(--radius-control);
   background: var(--color-surface);
@@ -457,7 +457,7 @@
   min-inline-size: 0;
   max-inline-size: 100%;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-control-border);
   border-radius: var(--radius-pill);
   color: var(--color-text-primary);
   background: var(--color-surface);
@@ -500,21 +500,30 @@
 .chat-composer-model {
   min-inline-size: 0;
   max-inline-size: 100%;
-  flex: 1 1 15rem;
+  flex: 0 1 auto;
 }
 
-.chat-compose-actions > .control-button-primary {
+.chat-compose-submit-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+
+.chat-compose-actions > .control-button-primary,
+.chat-compose-submit-group > .control-button-primary {
   border-radius: var(--radius-pill);
 }
 
 .chat-model-popover {
   z-index: 60;
-  inline-size: min(25rem, calc(100vw - 32px));
+  inline-size: min(23rem, calc(100vw - 24px));
   max-block-size: min(440px, 68dvh);
-  overflow: auto;
+  overflow: visible;
   border: 1px solid var(--color-control-border);
   border-radius: var(--radius-panel);
-  background: var(--color-surface);
+  background: var(--ovpt-popover);
   color: var(--color-text-primary);
   box-shadow: var(--shadow-overlay);
   font-family: var(--font-sans);
@@ -535,6 +544,14 @@
 .chat-model-dialog h2 {
   margin: 0;
   font-size: 1.125rem;
+}
+
+.chat-model-dialog > .catalog-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 .chat-model-dialog .smart-field,

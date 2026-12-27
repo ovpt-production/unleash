@@ -24,10 +24,12 @@ pub mod assets;
 pub mod auth;
 pub mod config;
 pub mod error;
+pub mod models_catalog;
 pub mod secrets;
 pub mod security;
 pub mod server;
 pub mod session;
+pub mod skills_sync;
 pub mod sse;
 
 pub use auth::{
@@ -47,6 +49,10 @@ pub use config::{
     resolve_oidc_client_secret_file_from_lookup, validate_https_return_url, validate_web_base_path,
 };
 pub use error::WebError;
+pub use models_catalog::{
+    DynamicModelCatalogResponse, DynamicModelEntry, MAX_MODELS_CATALOG_BYTES,
+    MODELS_CATALOG_CACHE_TTL, ModelsCatalogConfig, ModelsCatalogService,
+};
 pub use secrets::{
     RedactedSecretInput, WebSecretImportOutcome, WebSecretImportRequest, WebSecretImportState,
 };
@@ -56,12 +62,16 @@ pub use security::{
     SECURE_PREAUTH_CSRF_COOKIE_NAME, SECURE_SESSION_COOKIE_NAME, STRICT_CSP,
     apply_security_headers, resolve_peer_context,
 };
-pub use server::{WebServer, WebServerControl, WebServerOptions};
+pub use server::{WebServer, WebServerControl, WebServerOptions, WorkspaceRuntimeOptions};
 pub use session::{
     CreatedSession, FileSharedSessionRegistry, MAX_ACTIVE_SESSIONS, RevocationPropagation,
     RevokeOutcome, RevokedSession, SessionCreateOutcome, SessionSnapshot, SessionStore,
     SharedActivityRecord, SharedSessionRegistryPort, SharedSessionRegistryState,
     SharedSessionRegistryUnavailable, SharedUnixClock, constant_time_eq_str,
     generate_random_token_256,
+};
+pub use skills_sync::{
+    DEFAULT_SKILLS_SYNC_INTERVAL, SkillsSyncConfig, SkillsSyncService, SkillsSyncStatusSummary,
+    SyncedSkillEntry, SyncedSkillsCatalog,
 };
 pub use sse::DEFAULT_SSE_HEARTBEAT_INTERVAL;

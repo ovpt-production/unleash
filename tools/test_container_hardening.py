@@ -739,7 +739,7 @@ class ContainerHardeningTests(unittest.TestCase):
         for env_name, odir in (("dev", dev_dir), ("qa", qa_dir)):
             toml_text = (odir / "unleash-web.toml").read_text(encoding="utf-8")
             self.assertIn(f'public_origin = "https://unleash-airgap.{env_name}.k8s.home.arpa"', toml_text)
-            self.assertIn(f'issuer_url = "https://sso.{env_name}.k8s.home.arpa/realms/unleash"', toml_text)
+            self.assertIn(f'issuer_url = "https://sso.{env_name}.k8s.home.arpa/realms/ovpt-airgap"', toml_text)
             self.assertIn("allow_web_secret_write_only = false", toml_text)
             netpol = (odir / "networkpolicy-airgap.yaml").read_text(encoding="utf-8")
             netpol_code = "\n".join(ln for ln in netpol.splitlines() if not ln.lstrip().startswith("#"))
@@ -932,6 +932,7 @@ class ContainerHardeningTests(unittest.TestCase):
                 "unleash.cloud.demo.ovpt.ai",
                 "unleash.qa.k8s.home.arpa",
                 "patches-qa-demo.yaml",
+                "ovpt-cloud",
             ),
             (
                 "homelab-qa-airgap-demo",
@@ -940,11 +941,12 @@ class ContainerHardeningTests(unittest.TestCase):
                 "unleash.airgap.demo.ovpt.ai",
                 "unleash-airgap.qa.k8s.home.arpa",
                 "patches-qa-airgap-demo.yaml",
+                "ovpt-airgap",
             ),
         )
 
         kubectl_bin = shutil.which("kubectl")
-        for overlay_name, parent_rel, ns, demo_host, lan_host, patch_file in specs:
+        for overlay_name, parent_rel, ns, demo_host, lan_host, patch_file, expected_realm in specs:
             odir = REPO_ROOT / "deploy" / "k8s" / "overlays" / overlay_name
             self.assertTrue(odir.is_dir(), f"Missing demo overlay: {odir}")
 
@@ -1005,7 +1007,7 @@ class ContainerHardeningTests(unittest.TestCase):
             )
             oidc = web["auth"]["oidc"]
             self.assertEqual(set(oidc.keys()), expected_oidc_keys)
-            self.assertEqual(oidc["issuer_url"], "https://sso.demo.ovpt.ai/realms/unleash")
+            self.assertEqual(oidc["issuer_url"], f"https://sso.demo.ovpt.ai/realms/{expected_realm}")
             self.assertEqual(oidc["client_id"], "unleash-web")
             self.assertEqual(
                 oidc["client_secret_file"], "/run/unleash/secrets/unleash_oidc_client_secret"
@@ -1157,6 +1159,84 @@ class ContainerHardeningTests(unittest.TestCase):
                 )
             )
             self.assertEqual(gvisor_patch["spec"]["template"]["spec"]["runtimeClassName"], "gvisor")
+
+    def test_ux02_ux27_k8s_ovpt_realms_and_standalone_aiguard_redirect(self) -> None:
+        """UX-02 & UX-27: Cloud overlays target realms/ovpt-cloud + redirect standalone URLs to AI-Guard Workspaces;
+        Airgap overlays target realms/ovpt-airgap while preserving all PSS/distroless invariants.
+        """
+        import shutil
+        import tomllib
+
+        expected_issuers = (
+            ("dev", "https://sso.dev.k8s.home.arpa/realms/ovpt-cloud"),
+            ("qa", "https://sso.qa.k8s.home.arpa/realms/ovpt-cloud"),
+            ("qa-demo", "https://sso.demo.ovpt.ai/realms/ovpt-cloud"),
+            ("homelab-dev-airgap", "https://sso.dev.k8s.home.arpa/realms/ovpt-airgap"),
+            ("homelab-qa-airgap", "https://sso.qa.k8s.home.arpa/realms/ovpt-airgap"),
+            ("homelab-qa-airgap-demo", "https://sso.demo.ovpt.ai/realms/ovpt-airgap"),
+        )
+        for overlay_name, expected_issuer in expected_issuers:
+            toml_path = REPO_ROOT / "deploy" / "k8s" / "overlays" / overlay_name / "unleash-web.toml"
+            cfg = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                cfg["web"]["auth"]["oidc"]["issuer_url"],
+                expected_issuer,
+                f"Unexpected OIDC issuer_url in {toml_path}",
+            )
+
+        kubectl_bin = shutil.which("kubectl")
+        for env_name, target_host in (
+            ("dev", "ai-guard.dev.k8s.home.arpa"),
+            ("qa", "ai-guard.qa.k8s.home.arpa"),
+        ):
+            odir = REPO_ROOT / "deploy" / "k8s" / "overlays" / env_name
+            mw_text = (odir / "traefik-redirect-standalone.yaml").read_text(encoding="utf-8")
+            self.assertIn("name: unleash-web-redirect-to-aiguard", mw_text)
+            self.assertIn("redirectRegex:", mw_text)
+            self.assertIn(f"https://{target_host}/workspaces", mw_text)
+            patch_text = (odir / f"patches-{env_name}.yaml").read_text(encoding="utf-8")
+            self.assertIn("name: unleash-web-redirect-to-aiguard", patch_text)
+            if kubectl_bin is not None:
+                res = subprocess.run(
+                    [kubectl_bin, "kustomize", str(odir)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, f"kubectl kustomize failed for {odir}: {res.stderr}")
+                if yaml is not None:
+                    docs = [d for d in yaml.safe_load_all(res.stdout) if isinstance(d, dict)]
+                    mws = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Middleware"}
+                    self.assertIn("unleash-web-redirect-to-aiguard", mws)
+                    rr = mws["unleash-web-redirect-to-aiguard"]["spec"]["redirectRegex"]
+                    self.assertEqual(rr["replacement"], f"https://{target_host}/workspaces")
+                    routes = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "IngressRoute"}
+                    mw_names = [m["name"] for m in routes["unleash-web"]["spec"]["routes"][0]["middlewares"]]
+                    self.assertIn("unleash-web-headers", mw_names)
+                    self.assertIn("unleash-web-redirect-to-aiguard", mw_names)
+
+        # qa-demo also attaches demo RedirectRegex -> https://ai-guard.cloud.demo.ovpt.ai/workspaces
+        qa_demo_route = (
+            REPO_ROOT / "deploy" / "k8s" / "overlays" / "qa-demo" / "traefik-routing-demo.yaml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("name: unleash-web-demo-redirect-to-aiguard", qa_demo_route)
+        self.assertIn("https://ai-guard.cloud.demo.ovpt.ai/workspaces", qa_demo_route)
+        if kubectl_bin is not None:
+            res = subprocess.run(
+                [kubectl_bin, "kustomize", str(REPO_ROOT / "deploy" / "k8s" / "overlays" / "qa-demo")],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"kubectl kustomize failed for qa-demo: {res.stderr}")
+            if yaml is not None:
+                docs = [d for d in yaml.safe_load_all(res.stdout) if isinstance(d, dict)]
+                routes = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "IngressRoute"}
+                demo_mws = [m["name"] for m in routes["unleash-web-demo"]["spec"]["routes"][0]["middlewares"]]
+                self.assertIn("unleash-web-demo-headers", demo_mws)
+                self.assertIn("unleash-web-demo-redirect-to-aiguard", demo_mws)
+                lan_mws = [m["name"] for m in routes["unleash-web"]["spec"]["routes"][0]["middlewares"]]
+                self.assertIn("unleash-web-redirect-to-aiguard", lan_mws)
 
 
 if __name__ == "__main__":

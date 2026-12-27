@@ -622,8 +622,8 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
     const minimalCard = await screen.findByTestId("read-only-recovery-card");
     expect(minimalCard).toBeVisible();
     await waitFor(() => {
-      expect(minimalCard).toHaveTextContent(/mode=read_only_recovery/i);
-      expect(minimalCard).toHaveTextContent(/reason=journal_corrompu_minimal/i);
+      expect(minimalCard).toHaveTextContent(/Reprise en lecture seule/i);
+      expect(minimalCard).toHaveTextContent(/journal_corrompu_minimal/i);
     });
     minimalRender.unmount();
 
@@ -633,11 +633,11 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
     );
     const recoveryCard = await screen.findByTestId("read-only-recovery-card");
     await waitFor(() => {
-      expect(recoveryCard).toHaveTextContent(/handed_over/i);
+      expect(recoveryCard).toHaveTextContent(/Restauration remise/i);
       expect(recoveryCard).toHaveTextContent(
         /data\/restored\/00000000-0000-4000-8000-000000000888\//i,
       );
-      expect(recoveryCard).toHaveTextContent(/arrêtez ce daemon et redémarrez-le/i);
+      expect(recoveryCard).toHaveTextContent(/arrêtez ce service et redémarrez-le/i);
     });
     expect(recoveryCard).toBeVisible();
     await user.click(

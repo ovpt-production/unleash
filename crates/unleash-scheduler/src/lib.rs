@@ -385,25 +385,30 @@ fn validate(snapshot: &AdmissionSnapshot<'_>) -> Result<(), SchedulingError> {
 }
 
 fn checkpoint_at_capacity(snapshot: &AdmissionSnapshot<'_>) -> Option<CheckpointRequest> {
+    let escalation_delay =
+        Duration::from_secs(u64::from(snapshot.settings.checkpoint_escalation_s));
+    // Chaque attente a sa propre échéance, indépendante du prochain tour d'admission.
+    let cooling_down: BTreeSet<_> = snapshot
+        .checkpoints
+        .iter()
+        .filter(|entry| {
+            entry
+                .elapsed
+                .is_none_or(|elapsed| elapsed < escalation_delay)
+        })
+        .map(|entry| entry.request.waiting_control)
+        .collect();
     let (_, control) = snapshot
         .eligible
         .iter()
         .filter_map(|entry| match (entry.unit, entry.urgent) {
-            (ExecutionUnit::Control(control), true) => Some((entry, control)),
+            (ExecutionUnit::Control(control), true) if !cooling_down.contains(&control) => {
+                Some((entry, control))
+            }
             _ => None,
         })
         .max_by_key(|(entry, _)| snapshot.weighted_queue_key(entry))?;
 
-    let escalation_delay =
-        Duration::from_secs(u64::from(snapshot.settings.checkpoint_escalation_s));
-    if snapshot.checkpoints.iter().any(|entry| {
-        entry.request.waiting_control == control
-            && entry
-                .elapsed
-                .is_none_or(|elapsed| elapsed < escalation_delay)
-    }) {
-        return None;
-    }
     let excluded: BTreeSet<_> = snapshot
         .checkpoints
         .iter()

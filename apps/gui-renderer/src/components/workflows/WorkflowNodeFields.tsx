@@ -75,16 +75,25 @@ export function WorkflowGuardFields({
         <legend>
           {label} · {op === "all" ? "Toutes les conditions" : "Au moins une condition"}
         </legend>
-        {terms.map((term, index) => (
-          <WorkflowGuardFields
-            key={index}
-            value={term}
-            label={`Condition ${String(index + 1)}`}
-            onChange={(next) => {
-              onChange({ ...guard, terms: terms.map((entry, i) => (i === index ? next : entry)) });
-            }}
-          />
-        ))}
+        {terms.map((term, index) => {
+          const termRecord = asOptionalRecord(term);
+          const termKey = termRecord
+            ? `${readString(termRecord, "op", "term")}:${readString(termRecord, "path", "")}:${String(index)}`
+            : `term-${String(index)}`;
+          return (
+            <WorkflowGuardFields
+              key={termKey}
+              value={term}
+              label={`Condition ${String(index + 1)}`}
+              onChange={(next) => {
+                onChange({
+                  ...guard,
+                  terms: terms.map((entry, i) => (i === index ? next : entry)),
+                });
+              }}
+            />
+          );
+        })}
       </fieldset>
     );
   }
@@ -174,7 +183,7 @@ function WorkflowScalarField({
   const scalar = ["string", "number", "boolean", "null", "undefined"].includes(type);
   if (!scalar)
     return (
-      <details className="q20-tech-details">
+      <details className="ovpt-disclosure q20-tech-details">
         <summary>{label} · donnée structurée conservée</summary>
         <StructuredDataView compact data={value} />
       </details>
@@ -264,11 +273,11 @@ export function WorkflowInputFields({
   return (
     <fieldset className="visual-workflow-group">
       <legend>Entrées de l’étape</legend>
-      {Object.entries(inputs).map(([key, raw], index) => {
+      {Object.entries(inputs).map(([key, raw]) => {
         const input = asOptionalRecord(raw);
         const source = action ? readString(input ?? {}, "source", "literal") : "literal";
         return (
-          <div className="visual-workflow-input" key={index}>
+          <div className="visual-workflow-input" key={key}>
             <div className="visual-workflow-input-heading">
               <strong>{key}</strong>
               <Button

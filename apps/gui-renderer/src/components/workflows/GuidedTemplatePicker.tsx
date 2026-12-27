@@ -17,6 +17,14 @@ function prerequisiteLabel(reference: string) {
   return prerequisiteLabels.get(reference) ?? formatEnumLabel(reference);
 }
 
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLocaleLowerCase("fr");
+}
+
 export function GuidedTemplatePicker({
   reading,
   selectedId,
@@ -36,10 +44,10 @@ export function GuidedTemplatePicker({
 
   return (
     <>
-      <h3>Choisir un modèle</h3>
+      <h3>Choisir un gabarit de workflow</h3>
       {availableTemplates && availableTemplates.length > 2 ? (
         <label className="space-field workflow-template-search">
-          <span>Rechercher un modèle</span>
+          <span>Rechercher un gabarit de workflow</span>
           <input
             type="search"
             className="control-input"
@@ -57,14 +65,14 @@ export function GuidedTemplatePicker({
         onRetry={onRetry}
       >
         {(templates) => {
-          const query = templateSearch.trim().toLocaleLowerCase("fr");
+          const query = normalizeSearchText(templateSearch);
           const matches = query
             ? templates.filter((template) =>
-                `${template.label} ${template.summary}`.toLocaleLowerCase("fr").includes(query),
+                normalizeSearchText(`${template.label} ${template.summary}`).includes(query),
               )
             : templates;
           if (matches.length === 0)
-            return <p className="space-empty-note">Aucun modèle correspondant.</p>;
+            return <p className="space-empty-note">Aucun gabarit correspondant.</p>;
           const mainTemplate = matches.find((tpl) => tpl.id === selectedId) ?? matches[0];
           const visiblePrimary = query ? matches : mainTemplate ? [mainTemplate] : [];
           const primaryIds = new Set(visiblePrimary.map((tpl) => tpl.id));
@@ -106,10 +114,12 @@ export function GuidedTemplatePicker({
             <>
               <ul className="space-list">{visiblePrimary.map(renderTemplateRow)}</ul>
               {otherTemplates.length > 0 ? (
-                <details className="q20-tech-details" data-testid="q20-other-templates">
-                  <summary>Autres gabarits disponibles ({String(otherTemplates.length)})</summary>
+                <section className="space-mt-2" data-testid="q20-other-templates">
+                  <h4 className="space-muted">
+                    Autres gabarits disponibles ({String(otherTemplates.length)})
+                  </h4>
                   <ul className="space-list space-mt-2">{otherTemplates.map(renderTemplateRow)}</ul>
-                </details>
+                </section>
               ) : null}
             </>
           );
