@@ -1520,12 +1520,41 @@ pub(crate) fn tx_execute_retention_purge(
         Some(ov) => ov.as_i64().min(hard_min_ev_cutoff).min(policy_ev_cutoff),
         None => policy_ev_cutoff.min(hard_min_ev_cutoff),
     };
+    let mut project_cutoffs = std::collections::HashMap::<String, i64>::new();
+    let mut proj_ids = Vec::new();
+    {
+        let mut stmt = tx
+            .prepare("SELECT scope_id FROM settings WHERE scope_kind = 'project'")
+            .map_err(StoreError::from_rusqlite)?;
+        for row in stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(StoreError::from_rusqlite)?
+        {
+            proj_ids.push(row.map_err(StoreError::from_rusqlite)?);
+        }
+    }
+    for pid in proj_ids {
+        let p_pol = resolve_effective_retention_tx(tx, now_ms, "project", &pid)?;
+        let p_days = i64::from(p_pol.events_min_days.max(7));
+        let p_cutoff = now_ms
+            .as_i64()
+            .saturating_sub(p_days.saturating_mul(86_400_000));
+        let p_eff = match req.older_than_override_ms {
+            Some(ov) => ov.as_i64().min(hard_min_ev_cutoff).min(p_cutoff),
+            None => p_cutoff.min(hard_min_ev_cutoff),
+        };
+        project_cutoffs.insert(pid, p_eff);
+    }
+    let max_ev_cutoff = project_cutoffs
+        .values()
+        .copied()
+        .fold(effective_ev_cutoff, i64::max);
 
     // 1. Événements éligibles (>= max(7j, policy)) dont l'outbox est intégralement acked
     {
         let mut ev_stmt = tx
             .prepare(
-                "SELECT event_id, aggregate_type, aggregate_id
+                "SELECT event_id, aggregate_type, aggregate_id, project_id, recorded_at_ms
                  FROM events
                  WHERE payload_state = 'full'
                    AND recorded_at_ms <= ?1
@@ -1536,11 +1565,13 @@ pub(crate) fn tx_execute_retention_purge(
             )
             .map_err(StoreError::from_rusqlite)?;
         let rows = ev_stmt
-            .query_map([effective_ev_cutoff], |r| {
+            .query_map([max_ev_cutoff], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, i64>(4)?,
                 ))
             })
             .map_err(StoreError::from_rusqlite)?;
@@ -1550,7 +1581,14 @@ pub(crate) fn tx_execute_retention_purge(
         }
         drop(ev_stmt);
 
-        for (ev_id, agg_type, agg_id) in candidates {
+        for (ev_id, agg_type, agg_id, proj_id, recorded_at_ms) in candidates {
+            let ev_cutoff = proj_id
+                .as_deref()
+                .and_then(|pid| project_cutoffs.get(pid).copied())
+                .unwrap_or(effective_ev_cutoff);
+            if recorded_at_ms > ev_cutoff {
+                continue;
+            }
             if is_event_protected_tx(tx, &agg_type, &agg_id)? {
                 protected_skipped_count += 1;
                 continue;

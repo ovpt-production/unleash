@@ -1154,6 +1154,7 @@ pub(crate) fn reconcile_pending_backup_cleanups_tx(
 
 fn apply_q12_rotation(
     tx: &rusqlite::Transaction<'_>,
+    now_ms: TimestampMs,
     backups_dir: &Path,
     current_dest: &Path,
     tier: BackupRetentionTier,
@@ -1162,9 +1163,15 @@ fn apply_q12_rotation(
     let _ =
         reconcile_pending_backup_cleanups_tx(tx, backups_dir, Some(current_dest), fault_injector)?;
 
+    let policy =
+        crate::projects_settings::resolve_effective_retention_tx(tx, now_ms, "user", "default")?;
     let keep = match tier {
-        BackupRetentionTier::Daily => 7_usize,
-        BackupRetentionTier::Weekly => 4_usize,
+        BackupRetentionTier::Daily => {
+            usize::try_from(policy.local_backups_daily.max(1)).unwrap_or(usize::MAX)
+        }
+        BackupRetentionTier::Weekly => {
+            usize::try_from(policy.local_backups_weekly.max(1)).unwrap_or(usize::MAX)
+        }
         BackupRetentionTier::Manual => return Ok(()),
     };
 
@@ -1917,7 +1924,14 @@ fn continue_backup_from_barrier_inner(
             )?
         } else {
             if reserved.is_none() {
-                apply_q12_rotation(tx, &backups_root, &dest_owned, tier, fault_injector.as_ref())?;
+                apply_q12_rotation(
+                    tx,
+                    now_ms,
+                    &backups_root,
+                    &dest_owned,
+                    tier,
+                    fault_injector.as_ref(),
+                )?;
             }
             Vec::new()
         };
