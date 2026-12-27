@@ -1318,7 +1318,8 @@ struct AstSimulationOutcome {
 
 struct SimExplorer {
     failed: bool,
-    failure_code: Option<String>,
+    // Code de la trace et raison exposée si un bloc englobant échoue.
+    failure_code: Option<(String, &'static str)>,
     fixtures: Map<String, Value>,
     loop_results: Map<String, Value>,
     max_paths: usize,
@@ -1358,7 +1359,7 @@ impl SimExplorer {
         match node.kind() {
             NodeKind::Fail(fail) => {
                 self.failed = true;
-                self.failure_code = Some(fail.code().to_owned());
+                self.failure_code = Some((fail.code().to_owned(), "CONTRACT_REJECTED"));
                 self.push_leaf(json!({
                     "node_id": node.id().as_str(),
                     "kind": "fail",
@@ -1407,6 +1408,18 @@ impl SimExplorer {
                     let before = self.unexplored_branches.len();
                     self.visit_child(branch, depth + 1);
                     if self.failed {
+                        // Comme le rejeu, distinguer une branche échouée d’une branche non visitée.
+                        let code = match branch.kind() {
+                            NodeKind::Fail(fail) => fail.code(),
+                            _ => self
+                                .failure_code
+                                .as_ref()
+                                .map_or("CONTRACT_REJECTED", |v| v.1),
+                        };
+                        results.insert(
+                            branch.id().as_str().to_owned(),
+                            json!({"status":"failed","code":code,"outputs":{}}),
+                        );
                         first_failure = first_failure.or_else(|| self.failure_code.take());
                     } else if self.unexplored_branches.len() == before {
                         successes += 1;
@@ -1524,7 +1537,7 @@ impl SimExplorer {
                 .push(format!("{node_id}:repeat_cap"));
         } else {
             self.failed = true;
-            self.failure_code = Some("LOOP_EXHAUSTED".into());
+            self.failure_code = Some(("LOOP_EXHAUSTED".into(), "LOOP_EXHAUSTED"));
         }
     }
 
@@ -1661,7 +1674,7 @@ fn simulate_ast_paths(
         "steps": explorer.steps,
     });
     if explorer.failed
-        && let Some(code) = explorer.failure_code
+        && let Some((code, _)) = explorer.failure_code
         && let Some(fields) = trace.as_object_mut()
     {
         fields.insert("failure_code".into(), json!(code));
@@ -2885,3 +2898,188 @@ fn t_f006_008_parallel_uses_only_the_branches_reached_in_this_run() {
 
 #[cfg(test)]
 mod cldb_402_tests;
+
+
+// M298-R7-R01
+// T-F006-008 / REQ-WF-005. La trace d'une jointure tient compte des échecs arrivés avant le seuil.
+#[cfg(test)]
+mod failed_branch_projection {
+    use super::*;
+    use unleash_harness::{
+        compiler::{validate_local_references, validate_result_visibility},
+        engine::automation::{
+            AutomationError, ModelDispatchGate, NullModelPort, builtin_replay_capabilities,
+            replay::{
+                ActionInvocationOutcome, BatchSummary, EffectBarrierRegistry, EffectStatus,
+                ReplayActionPort, ReplayExecutionBudget, TargetObservation,
+                execute_mechanical_replay_with_inputs,
+            },
+        },
+    };
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[derive(Default)]
+    struct Observations(Vec<String>);
+
+    impl ReplayActionPort for Observations {
+        fn execute_item(
+            &mut self,
+            step: &str,
+            _: usize,
+            _: &Value,
+            _: &str,
+        ) -> Result<ActionInvocationOutcome, AutomationError> {
+            self.0.push(step.to_owned());
+            Ok(ActionInvocationOutcome {
+                target: TargetObservation::UniqueMatch {
+                    target_id: step.to_owned(),
+                    business_identity: "lot".to_owned(),
+                },
+                effect: EffectStatus::Succeeded,
+                mutation_count: 0,
+            })
+        }
+        fn execute_batch_hook(&mut self, _: &str, _: &BatchSummary) -> Result<(), AutomationError> {
+            Ok(())
+        }
+    }
+
+    fn observe(id: &str) -> Value {
+        json!({"id":id,"kind":"action","operation":{"id":"demo.data.observe","version":1},
+         "contract_profile":{"id":"demo.contract.observe","version":1},"scope_key":"selected.exports",
+         "inputs":{},"timeout_seconds":5,"max_attempts":1,"retry_policy":"never"})
+    }
+    fn refusal() -> Value {
+        json!({"id":"refus","kind":"fail","code":"LATE","message":"Délai dépassé"})
+    }
+    fn race(first: bool) -> Value {
+        let mut branches = [refusal(), observe("secours")];
+        if !first {
+            branches.reverse();
+        }
+        json!({"id":"lot","kind":"parallel","join":"any_success","branches":branches})
+    }
+
+    fn compare(group: &Value, condition: &Value, expected: &str) -> TestResult {
+        let body = json!({"id":"suite","kind":"sequence","steps":[group,
+          {"id":"choix","kind":"choice","cases":[{"when":condition,"then":observe("revue")}],
+           "otherwise":observe("classer")}
+        ]});
+        let def = m16_definition(&body, &json!({"op":"exists","path":"/input/week"}));
+        assert!(validate_local_references(&def).is_empty());
+        assert!(validate_result_visibility(&def).is_empty());
+        let inputs = json!({"week":12});
+        let mut journal = Observations::default();
+        let mut model = NullModelPort;
+        execute_mechanical_replay_with_inputs(
+            &def,
+            &[],
+            inputs.as_object(),
+            &ReplayExecutionBudget::default(),
+            &mut journal,
+            &mut ModelDispatchGate::forbidden(&mut model),
+            &mut EffectBarrierRegistry::default(),
+            &builtin_replay_capabilities(),
+        )?;
+        let simulated =
+            simulate_ast_paths(&def, &Map::from_iter([("input".to_owned(), inputs)]), 0, 20);
+        let reopened: Value = serde_json::from_slice(&serde_json::to_vec(&simulated.trace)?)?;
+        let reached: Vec<_> = reopened
+            .get("steps")
+            .and_then(Value::as_array)
+            .ok_or("étapes")?
+            .iter()
+            .filter(|s| s["kind"] == "action")
+            .filter_map(|s| s["node_id"].as_str())
+            .collect();
+        assert_eq!(journal.0.last().map(String::as_str), Some(expected));
+        assert_eq!(
+            reached, journal.0,
+            "R7 jointure : simulation et rejeu divergent sur {reopened}"
+        );
+        assert_eq!(simulated.status, StoreSimStatus::Completed);
+        Ok(())
+    }
+
+    #[test]
+    fn inspect_a_known_failure_after_a_successful_fallback() -> TestResult {
+        compare(
+            &race(true),
+            &json!({"op":"exists","path":"/results/lot/outputs/branches/refus"}),
+            "revue",
+        )
+    }
+
+    #[test]
+    fn do_not_invent_the_branch_after_the_winner() -> TestResult {
+        compare(
+            &race(false),
+            &json!({"op":"exists","path":"/results/lot/outputs/branches/refus"}),
+            "classer",
+        )
+    }
+
+    #[test]
+    fn known_failure_cannot_satisfy_an_absence_condition() {
+        let guard =
+            json!({"op":"not","term":{"op":"exists","path":"/results/lot/outputs/branches/refus"}});
+        for first in [false, true] {
+            let result =
+                simulate_ast_paths(&m16_definition(&race(first), &guard), &Map::new(), 0, 8);
+            assert_eq!(result.status, StoreSimStatus::Completed);
+            assert_eq!(
+                result.trace["completion_satisfied"], !first,
+                "R7 jointure : branche visitée = {first}"
+            );
+        }
+    }
+
+    #[test]
+    fn quorum_preserves_the_direct_failure_status_and_code() -> TestResult {
+        let par = json!({"id":"lot","kind":"parallel","join":"quorum","required_successes":2,
+           "branches":[observe("collecte"),refusal(),observe("secours")]});
+        compare(
+            &par,
+            &json!({"op":"all","terms":[
+              {"op":"eq","path":"/results/lot/outputs/branches/refus/status","value":"failed"},
+              {"op":"eq","path":"/results/lot/outputs/branches/refus/code","value":"LATE"}
+            ]}),
+            "revue",
+        )
+    }
+
+    #[test]
+    fn composite_failure_and_exhaustion_keep_the_replay_reason() -> TestResult {
+        let seq = json!({"id":"bloc","kind":"sequence","steps":[refusal()]});
+        let rep = json!({"id":"bloc","kind":"repeat","max_iterations":1,"body":observe("essaie"),
+            "until":{"op":"eq","path":"/input/week","value":13}});
+        for (branch, reason) in [(seq, "CONTRACT_REJECTED"), (rep, "LOOP_EXHAUSTED")] {
+            let par = json!({"id":"lot","kind":"parallel","join":"any_success","branches":[branch,observe("secours")]});
+            compare(
+                &par,
+                &json!({"op":"eq","path":"/results/lot/outputs/branches/bloc/code","value":reason}),
+                "revue",
+            )?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn both_known_failures_keep_their_own_codes_after_rescue() -> TestResult {
+        let other = json!({"id":"autre","kind":"fail","code":"OPEN","message":"Dossier ouvert"});
+        let par = json!({"id":"lot","kind":"parallel","join":"any_success",
+            "branches":[refusal(),other,observe("secours")]});
+        compare(
+            &par,
+            &json!({"op":"all","terms":[
+              {"op":"eq","path":"/results/lot/outputs/branches/refus/status","value":"failed"},
+              {"op":"eq","path":"/results/lot/outputs/branches/refus/code","value":"LATE"},
+              {"op":"eq","path":"/results/lot/outputs/branches/autre/status","value":"failed"},
+              {"op":"eq","path":"/results/lot/outputs/branches/autre/code","value":"OPEN"}
+            ]}),
+            "revue",
+        )
+    }
+}
+// M298-R7-FIN-R01
