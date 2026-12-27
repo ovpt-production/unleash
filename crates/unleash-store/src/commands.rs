@@ -3562,30 +3562,23 @@ fn apply_command_mutation(
                 *action_id,
                 IntegrationPublicationResolution::Disposition(*disposition),
             )?;
-            if matches!(
-                disposition,
-                ActionOutcomeDisposition::AbandonEffect
-                    | ActionOutcomeDisposition::ExternalEffectConfirmedByEvidence
-            ) {
-                let confirmed_success = matches!(
-                    disposition,
-                    ActionOutcomeDisposition::ExternalEffectConfirmedByEvidence
-                );
-                let transport_state = if confirmed_success {
-                    "effect_observed"
-                } else {
-                    "abandoned_effect"
-                };
-                reconcile_conversation_turn_resources_tx(
-                    tx,
-                    now_ms,
-                    *action_id,
-                    confirmed_success,
-                    transport_state,
-                    reason,
-                    generated_events,
-                )?;
-            }
+            let (settle_budget, confirmed_success, transport_state) = match disposition {
+                ActionOutcomeDisposition::AbandonEffect => (false, false, "abandoned_effect"),
+                ActionOutcomeDisposition::ExternalEffectConfirmedByEvidence => {
+                    (true, true, "effect_observed")
+                }
+                ActionOutcomeDisposition::AcceptRiskRetry => (true, false, "accepted_risk_retry"),
+            };
+            reconcile_conversation_turn_resources_tx(
+                tx,
+                now_ms,
+                *action_id,
+                settle_budget,
+                confirmed_success,
+                transport_state,
+                reason,
+                generated_events,
+            )?;
             Ok(new_rev)
         }
         CommandMutation::ResolveActionApproval {
@@ -3812,10 +3805,15 @@ enum IntegrationPublicationResolution {
     Disposition(ActionOutcomeDisposition),
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Transmission directe des paramètres de réconciliation atomique d'un tour"
+)]
 fn reconcile_conversation_turn_resources_tx(
     tx: &Transaction<'_>,
     now_ms: TimestampMs,
     action_id: ActionId,
+    settle_budget: bool,
     confirmed_success: bool,
     transport_state: &str,
     reason: &str,
@@ -3825,6 +3823,7 @@ fn reconcile_conversation_turn_resources_tx(
         tx,
         now_ms,
         action_id,
+        settle_budget,
         confirmed_success,
         transport_state,
         reason,
@@ -3860,11 +3859,13 @@ fn reconcile_action_domain_resources_tx(
         action_id,
         IntegrationPublicationResolution::Reconcile(outcome),
     )?;
+    let confirmed_success = outcome == ReconcileOutcome::ConfirmedSuccess;
     reconcile_conversation_turn_resources_tx(
         tx,
         now_ms,
         action_id,
-        outcome == ReconcileOutcome::ConfirmedSuccess,
+        confirmed_success,
+        confirmed_success,
         transport_state.unwrap_or("outcome_unknown"),
         reason,
         generated_events,

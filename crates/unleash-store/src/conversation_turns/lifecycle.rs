@@ -153,7 +153,7 @@ fn release_turn_agent_if_clear_tx(
                      a.state IN ('dispatching', 'in_flight', 'cancel_requested')
                      OR (
                          a.state = 'outcome_unknown'
-                         AND (a.disposition IS NULL OR a.disposition = 'accept_risk_retry')
+                         AND a.disposition IS NULL
                      )
                  )
            )
@@ -223,10 +223,15 @@ fn append_turn_reconciled_event_tx(
 
 /// Reconciles execution slot, lease, budget, invocation, turn, model call, and agent state
 /// when an `outcome_unknown` (or active) conversation action reaches terminal reconciliation (`BUG-P0-1`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Réconciliation atomique du budget, du bail et du tour dans la même transaction"
+)]
 pub(crate) fn reconcile_action_turn_tx(
     tx: &Transaction<'_>,
     now: TimestampMs,
     action_id: ActionId,
+    settle_budget: bool,
     confirmed_success: bool,
     transport_state: &str,
     reason: &str,
@@ -257,7 +262,7 @@ pub(crate) fn reconcile_action_turn_tx(
         params![now.as_i64(), transport_state, &action_str],
     )?;
 
-    settle_or_release_action_budget_tx(tx, action_id, confirmed_success)?;
+    settle_or_release_action_budget_tx(tx, action_id, settle_budget)?;
     release_execution(tx, now, &context)?;
 
     let attempt_state = if confirmed_success { "ended" } else { "failed" };
