@@ -3405,6 +3405,16 @@ fn transition_version_publication_state_tx(
         "UPDATE registry_versions SET publication_state = ?1 WHERE registry_version_id = ?2",
         params![params_in.target_state, target.reg_ver_id],
     )?;
+    if params_in.target_state == "revoked" {
+        tx.execute(
+            "UPDATE workflow_versions SET visibility = 'revoked'
+             WHERE workflow_version_id IN (
+                 SELECT workflow_version_id FROM automation_version_modes
+                 WHERE automation_version_id = ?1
+             )",
+            [params_in.automation_version_id],
+        )?;
+    }
     tx.execute(
         "UPDATE registry_entries SET revision = ?1
          WHERE entry_kind = 'automation' AND scope_kind = ?2
@@ -3424,6 +3434,36 @@ fn transition_version_publication_state_tx(
         receipt,
         replayed: false,
     })
+}
+
+pub(crate) fn ensure_automation_not_revoked_tx(
+    tx: &Transaction<'_>,
+    run_id: RunId,
+) -> Result<(), StoreError> {
+    let revoked: Option<String> = tx
+        .query_row(
+            "SELECT ar.automation_version_id
+             FROM automation_runs ar
+             JOIN automation_versions av ON av.automation_version_id = ar.automation_version_id
+             JOIN registry_versions rv ON rv.registry_version_id = av.registry_version_id
+             WHERE ar.run_id = ?1 AND rv.publication_state = 'revoked'
+             UNION ALL
+             SELECT wr.workflow_version_id
+             FROM workflow_runs wr
+             JOIN workflow_versions wv ON wv.workflow_version_id = wr.workflow_version_id
+             WHERE wr.run_id = ?1 AND wv.visibility = 'revoked'
+             LIMIT 1",
+            [run_id.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(av_id) = revoked {
+        return Err(StoreError::CapabilityDenied {
+            reason: ReasonCode::DefinitionRevoked,
+            message: format!("version d'automatisation révoquée : '{av_id}'"),
+        });
+    }
+    Ok(())
 }
 
 fn read_version_lifecycle_state(

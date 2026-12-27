@@ -2901,6 +2901,7 @@ fn tx_begin_replay_action(
             message: "Une identité de nœud observée ne peut être vide".to_owned(),
         });
     }
+    crate::automations::ensure_automation_not_revoked_tx(tx, req.run_id)?;
     let run_str = req.run_id.to_string();
     let step_str = req.step_id.to_string();
     let worker_str = req.replay_worker_id.to_string();

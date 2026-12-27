@@ -2078,6 +2078,7 @@ fn apply_resume_run_tx(
         Some(ctx.project_id),
         run_id,
     )?;
+    crate::automations::ensure_automation_not_revoked_tx(tx, run_id)?;
     ensure_no_unknown_actions_for_run_tx(tx, run_id)?;
     let next_state = transition_run(ctx.state, RunEvent::ResumeRun)?;
     let new_rev = ctx.revision.next();
