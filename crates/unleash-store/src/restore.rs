@@ -1836,7 +1836,7 @@ fn collect_source_delta(
                 "SELECT suspension_id, subject_kind, subject_id, scope_kind, scope_id, status,
                         reason, guard_propagation_state, acted_by_actor, revision,
                         created_at_ms, updated_at_ms
-                 FROM subject_suspensions WHERE status = 'revoked'",
+                 FROM subject_suspensions WHERE status IN ('active', 'suspended', 'revoked')",
             )
             .map_err(StoreError::from_rusqlite)?;
         let subj_rows = subj_stmt
@@ -1859,14 +1859,16 @@ fn collect_source_delta(
             .map_err(StoreError::from_rusqlite)?;
         for item in subj_rows {
             let sr = item.map_err(StoreError::from_rusqlite)?;
-            delta.tombstones.push(CapsuleTombstoneDelta {
-                kind: CapsuleTombstoneKind::SubjectRevocation,
-                entity_id: format!("{}:{}", sr.subject_kind, sr.subject_id),
-                sub_id: Some(sr.scope_id.clone()),
-                status: sr.status.clone(),
-                reason: Some(sr.reason.clone()),
-                updated_at_ms: TimestampMs::new(sr.updated_at_ms),
-            });
+            if sr.status != "active" {
+                delta.tombstones.push(CapsuleTombstoneDelta {
+                    kind: CapsuleTombstoneKind::SubjectRevocation,
+                    entity_id: format!("{}:{}", sr.subject_kind, sr.subject_id),
+                    sub_id: Some(sr.scope_id.clone()),
+                    status: sr.status.clone(),
+                    reason: Some(sr.reason.clone()),
+                    updated_at_ms: TimestampMs::new(sr.updated_at_ms),
+                });
+            }
             delta.subject_revocations.push(sr);
         }
     }
@@ -2506,7 +2508,7 @@ pub(crate) fn execute_restore_backup(
              ON CONFLICT(account_id) DO UPDATE SET
                spent_micros = MAX(budget_accounts.spent_micros, excluded.spent_micros),
                reserved_micros = MAX(budget_accounts.reserved_micros, excluded.reserved_micros),
-               limit_micros = MAX(budget_accounts.limit_micros, excluded.limit_micros),
+               limit_micros = CASE WHEN excluded.revision >= budget_accounts.revision THEN excluded.limit_micros ELSE budget_accounts.limit_micros END,
                revision = MAX(budget_accounts.revision, excluded.revision)",
             rusqlite::params![
                 acc.account_id,
@@ -2781,20 +2783,25 @@ pub(crate) fn execute_restore_backup(
                 "INSERT INTO subject_suspensions
                  (suspension_id, subject_kind, subject_id, scope_kind, scope_id, status, reason,
                   guard_propagation_state, acted_by_actor, revision, created_at_ms, updated_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'revoked', ?6, ?7, ?8, ?9, ?10, ?11)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT(subject_kind, subject_id, scope_kind, scope_id) DO UPDATE SET
-                   status = 'revoked',
-                   reason = excluded.reason,
-                   guard_propagation_state = excluded.guard_propagation_state,
-                   acted_by_actor = excluded.acted_by_actor,
+                   status = CASE
+                     WHEN subject_suspensions.status = 'revoked' OR excluded.status = 'revoked' THEN 'revoked'
+                     WHEN excluded.revision >= subject_suspensions.revision THEN excluded.status
+                     ELSE subject_suspensions.status
+                   END,
+                   reason = CASE WHEN excluded.revision >= subject_suspensions.revision THEN excluded.reason ELSE subject_suspensions.reason END,
+                   guard_propagation_state = CASE WHEN excluded.revision >= subject_suspensions.revision THEN excluded.guard_propagation_state ELSE subject_suspensions.guard_propagation_state END,
+                   acted_by_actor = CASE WHEN excluded.revision >= subject_suspensions.revision THEN excluded.acted_by_actor ELSE subject_suspensions.acted_by_actor END,
                    revision = MAX(subject_suspensions.revision, excluded.revision),
-                   updated_at_ms = excluded.updated_at_ms",
+                   updated_at_ms = MAX(subject_suspensions.updated_at_ms, excluded.updated_at_ms)",
                 rusqlite::params![
                     sr.suspension_id,
                     sr.subject_kind,
                     sr.subject_id,
                     sr.scope_kind,
                     sr.scope_id,
+                    sr.status,
                     sr.reason,
                     sr.guard_propagation_state,
                     sr.acted_by_actor,
@@ -2998,6 +3005,9 @@ pub(crate) fn execute_restore_backup(
         capsule_object_hash: capsule_hash,
     })
 }
+
+#[cfg(test)]
+mod cldb_393_tests;
 
 #[cfg(test)]
 mod historical_manifest_tests {
