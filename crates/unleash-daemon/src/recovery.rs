@@ -96,6 +96,15 @@ pub fn classify_and_finish_recovery(
     // Réconcilier les pins et suppressions d'objets interrompus
     let _obj_report = store.reconcile_objects_and_deletions()?;
 
+    if let Err(err) = store.reconcile_accounting() {
+        match err {
+            StoreError::AccountingMismatch(summary) => {
+                tracing::warn!(%summary, "divergence comptable détectée au démarrage");
+            }
+            other => return Err(DaemonError::Store(other)),
+        }
+    }
+
     Ok((row, emitted))
 }
 

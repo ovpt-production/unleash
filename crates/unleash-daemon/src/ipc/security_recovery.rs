@@ -132,6 +132,9 @@ async fn try_dispatch_command(
         "ReconcileAction" => Some(handle_reconcile_action(state, session, cmd).await),
         "ResolveActionOutcome" => Some(handle_resolve_action_outcome(state, session, cmd).await),
         "DisposeRecoveryScope" => Some(handle_dispose_recovery_scope(state, session, cmd).await),
+        "RepairAccountingMismatch" => {
+            Some(handle_repair_accounting_mismatch(state, session, cmd).await)
+        }
         "ResumeRecoveredInvocation" => {
             Some(handle_resume_recovered_invocation(state, session, cmd).await)
         }
@@ -4751,6 +4754,61 @@ async fn handle_dispose_recovery_scope(
 }
 
 // ---------------------------------------------------------------------------
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepairAccountingMismatchPayload {
+    reason: String,
+    #[serde(default)]
+    release_orphan_capacity_reservations: bool,
+}
+
+async fn handle_repair_accounting_mismatch(
+    state: &Arc<DaemonRuntimeState>,
+    session: &AuthenticatedSession,
+    cmd: &CommandEnvelope,
+) -> Result<CommandReceipt, IpcError> {
+    let cid = cmd.command_id;
+    if session.allowed_projects.is_some() {
+        return Err(access_denied_cmd(
+            cid,
+            "RepairAccountingMismatch exige une portée administrative globale",
+        ));
+    }
+    if cmd.project_id.is_some() {
+        return Err(invalid_command_arg(
+            cid,
+            "RepairAccountingMismatch est une commande globale (project_id interdit)",
+        ));
+    }
+    let payload: RepairAccountingMismatchPayload =
+        decode_command_payload(cmd, "Payload RepairAccountingMismatch invalide")?;
+    let store = Arc::clone(&state.store);
+    let req = unleash_store::RepairAccountingRequest {
+        actor_id: session.actor_id.clone(),
+        caller_role: CallerRole::HumanOperator,
+        command_id: cid,
+        request_id: cmd.request_id,
+        authority_generation: cmd.authority_generation,
+        reason: payload.reason,
+        release_orphan_capacity_reservations: payload.release_orphan_capacity_reservations,
+    };
+    let outcome = tokio::task::spawn_blocking(move || store.repair_accounting_mismatch(req))
+        .await
+        .map_err(|_| internal_ipc_error("Réparation comptable interrompue", Some(cid)))?
+        .map_err(|e| store_error_to_ipc_error(&e, Some(cid)))?;
+    if !outcome.replayed {
+        publish_committed_events_ordered(
+            state,
+            outcome.receipt.event_cursor.stream_id,
+            outcome.receipt.event_cursor.sequence.as_u64(),
+            1,
+            &[],
+        )
+        .await;
+    }
+    Ok(outcome.receipt)
+}
+
 // 10. ResumeRecoveredInvocation (command)
 // ---------------------------------------------------------------------------
 

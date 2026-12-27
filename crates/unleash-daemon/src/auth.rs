@@ -349,6 +349,7 @@ pub fn required_command_capability(command_type: &str) -> Option<Capability> {
         | "ReconcileAction"
         | "ResolveActionOutcome"
         | "DisposeRecoveryScope"
+        | "RepairAccountingMismatch"
         | "ResumeRecoveredInvocation"
         | "RecordDeclassificationDecision"
         | "ConnectAccount"
