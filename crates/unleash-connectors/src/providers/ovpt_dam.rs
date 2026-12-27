@@ -1926,7 +1926,18 @@ impl OvptDamConnector {
             }
         }
         if charge_budget && let Some(grant) = ledger.grants.get_mut(&input.grant_id) {
-            grant.record_consumed(input.bytes);
+            // DAM charges the larger of the declared bytes and the pinned version size.
+            let charged = if input.operation == DamGrantOperation::ReadContent {
+                parsed
+                    .get("content_manifest")
+                    .and_then(|manifest| manifest.get("size_bytes"))
+                    .and_then(Value::as_str)
+                    .and_then(|size| size.parse::<u64>().ok())
+                    .map_or(input.bytes, |size| input.bytes.max(size))
+            } else {
+                input.bytes
+            };
+            grant.record_consumed(charged);
         }
         ledger.push_audit(DamAuditEntry {
             timestamp_ms: after_ms,
