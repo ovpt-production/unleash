@@ -477,6 +477,7 @@ struct EnvFacts {
     has_registered_repo: bool,
     has_browser_runtime: bool,
     requested_provider_profile_missing: Option<String>,
+    missing_policy_refs: Vec<String>,
 }
 
 struct StaticTemplateSpec {
@@ -1126,6 +1127,14 @@ fn tx_validate_guided_setup(
             message: "un template ne peut ajouter un juge qualité LLM universel".to_owned(),
         });
     }
+    for missing_policy in &env.missing_policy_refs {
+        diagnostics.push(GuidedSetupDiagnostic {
+            code: "UNKNOWN_POLICY_REF".to_owned(),
+            path: "document.policy_refs".to_owned(),
+            severity: "error".to_owned(),
+            message: format!("politique introuvable : '{missing_policy}'"),
+        });
+    }
 
     let has_errors = diagnostics.iter().any(|d| d.severity == "error");
     let status = if has_errors {
@@ -1366,6 +1375,29 @@ fn tx_apply_guided_setup(
         created_refs.push(format!("project:{new_pid}"));
         new_pid
     };
+
+    if let Some(limit_micros) = document.budget_limit_micros {
+        let existing_acc: Option<String> = tx
+            .query_row(
+                "SELECT account_id FROM budget_accounts WHERE scope_type = 'project' AND scope_id = ?1 AND currency = 'USD'",
+                [project_id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let account_id = match existing_acc {
+            Some(raw) => raw.parse()?,
+            None => unleash_domain::AccountId::from_uuid(config.id_generator.new_uuid()),
+        };
+        crate::budgets::tx_upsert_budget_account(
+            tx,
+            account_id,
+            crate::budgets::BudgetScopeType::Project,
+            &project_id.to_string(),
+            "USD",
+            unleash_domain::MicrosAmount::new(limit_micros),
+        )?;
+        created_refs.push(format!("budget_account:{account_id}"));
+    }
 
     let goal_id = GoalId::from_uuid(config.id_generator.new_uuid());
     tx.execute(
@@ -1663,11 +1695,29 @@ fn read_env_facts_for_doc_conn(
     } else {
         None
     };
+    let mut missing_policy_refs = Vec::new();
+    if let Some(d) = doc {
+        for pref in &d.policy_refs {
+            let trimmed = pref.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM security_policies WHERE policy_version = ?1 OR scope_id = ?1 OR (scope_kind || ':' || scope_id) = ?1)",
+                [trimmed],
+                |r| r.get(0),
+            )?;
+            if !exists {
+                missing_policy_refs.push(trimmed.to_owned());
+            }
+        }
+    }
     Ok(EnvFacts {
         has_active_provider,
         has_registered_repo,
         has_browser_runtime,
         requested_provider_profile_missing,
+        missing_policy_refs,
     })
 }
 
@@ -1709,6 +1759,9 @@ fn build_setup_preview(
     }
     if spec.requires_browser_runtime && !env.has_browser_runtime {
         missing_prerequisites.push("browser_runtime_prepared".to_owned());
+    }
+    for pref in &env.missing_policy_refs {
+        missing_prerequisites.push(format!("policy_ref:{pref}"));
     }
     missing_prerequisites.sort();
     missing_prerequisites.dedup();

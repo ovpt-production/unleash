@@ -2167,6 +2167,20 @@ fn project_setup_preview(
     };
     let mut steps = preview.planned_creations;
     steps.extend(preview.post_apply_remaining_steps);
+    let unknown_or_stale_items: Vec<String> = preview
+        .missing_prerequisites
+        .iter()
+        .filter(|item| item.starts_with("policy_ref:"))
+        .cloned()
+        .collect();
+    let covered_permissions: Vec<String> = detail
+        .document
+        .policy_refs
+        .iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty() && !unknown_or_stale_items.contains(&format!("policy_ref:{p}")))
+        .map(str::to_owned)
+        .collect();
     SetupPreviewProjection {
         draft_id: preview.draft_id.to_string(),
         template_id: base_template,
@@ -2179,7 +2193,7 @@ fn project_setup_preview(
         locality: None,
         estimated_budget_micros: detail.document.budget_limit_micros,
         potential_effects: Vec::new(),
-        covered_permissions: detail.document.policy_refs.clone(),
+        covered_permissions,
         missing_permissions: preview.missing_prerequisites,
         input_refs: vec![
             TypedRef {
@@ -2195,7 +2209,7 @@ fn project_setup_preview(
                 digest: None,
             },
         ],
-        unknown_or_stale_items: Vec::new(),
+        unknown_or_stale_items,
     }
 }
 
@@ -6944,3 +6958,6 @@ mod tests {
 #[cfg(test)]
 #[path = "cldb_436_tests.rs"]
 mod cldb_436_tests;
+#[cfg(test)]
+#[path = "cldb_445_tests.rs"]
+mod cldb_445_tests;
