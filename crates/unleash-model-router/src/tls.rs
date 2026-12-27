@@ -830,3 +830,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod cldut_045_tests;

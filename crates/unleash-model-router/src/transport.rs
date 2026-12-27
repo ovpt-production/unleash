@@ -1207,3 +1207,6 @@ impl ActionExecutorPort for ModelExecutor {
         Box::pin(self.run(dispatch_id, intent, decision, resolved_secrets))
     }
 }
+
+#[cfg(test)]
+mod cldut_045_tests;
