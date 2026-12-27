@@ -592,22 +592,28 @@ fn ensure_remote_pricing_valid(
     {
         return Ok(());
     }
-    match remote_pricing_status(tx, config, preparation, deadline)? {
-        crate::PricingCheckStatus::Valid => {}
+    let stale_warn = match remote_pricing_status(tx, config, preparation, deadline)? {
+        crate::PricingCheckStatus::Valid => false,
         crate::PricingCheckStatus::Missing => {
             return Err(StoreError::PricingUnknown {
                 model_id: preparation.resolved_model_id.clone(),
             });
         }
-        crate::PricingCheckStatus::Stale { .. } => {
+        crate::PricingCheckStatus::Stale {
+            stale_policy_warn: true,
+        } => true,
+        crate::PricingCheckStatus::Stale {
+            stale_policy_warn: false,
+        } => {
             return Err(invalid(
                 "tarification distante non valable sur la fenêtre du probe",
             ));
         }
-    }
-    if profile
-        .price_valid_until_ms
-        .is_none_or(|until| until.as_i64() < deadline)
+    };
+    if !stale_warn
+        && profile
+            .price_valid_until_ms
+            .is_none_or(|until| until.as_i64() < deadline)
     {
         return Err(invalid(
             "tarification distante non valable sur la fenêtre du probe",
@@ -1211,15 +1217,24 @@ pub(crate) fn validate_admission_budgets(
         }
         return Ok(());
     }
-    let expected_max_micros = if context.profile.declared_locality == DataLocality::ApprovedRemote {
-        match remote_pricing_status(tx, config, &context.preparation, context.deadline.as_i64())? {
+    let (expected_max_micros, expected_status) = if context.profile.declared_locality
+        == DataLocality::ApprovedRemote
+    {
+        let status =
+            remote_pricing_status(tx, config, &context.preparation, context.deadline.as_i64())?;
+        match status {
             crate::PricingCheckStatus::Valid => {}
             crate::PricingCheckStatus::Missing => {
                 return Err(StoreError::PricingUnknown {
                     model_id: context.preparation.resolved_model_id.clone(),
                 });
             }
-            crate::PricingCheckStatus::Stale { .. } => {
+            crate::PricingCheckStatus::Stale {
+                stale_policy_warn: true,
+            } => {}
+            crate::PricingCheckStatus::Stale {
+                stale_policy_warn: false,
+            } => {
                 return Err(StoreError::PricingStale {
                     pricing_version: context.profile.pricing_version.clone(),
                 });
@@ -1236,9 +1251,12 @@ pub(crate) fn validate_admission_budgets(
                 ),
             });
         }
-        worst_case
+        (worst_case, status)
     } else {
-        context.preparation.limits.max_cost_usd_micros
+        (
+            context.preparation.limits.max_cost_usd_micros,
+            crate::PricingCheckStatus::Valid,
+        )
     };
     let [budget] = budgets else {
         return Err(invalid("budget du probe absent ou multiple"));
@@ -1246,7 +1264,7 @@ pub(crate) fn validate_admission_budgets(
     if budget.action_id != context.action_id
         || budget.model_id != context.preparation.resolved_model_id
         || budget.pricing_version != context.profile.pricing_version
-        || budget.pricing_status != crate::PricingCheckStatus::Valid
+        || budget.pricing_status != expected_status
         || budget.max_request_hash != record.payload_digest()
         || budget.charges.is_empty()
         || budget

@@ -946,7 +946,12 @@ impl UnleashStore {
                         model_id: context.preparation.resolved_model_id.clone(),
                     });
                 }
-                PricingCheckStatus::Stale { .. } => {
+                PricingCheckStatus::Stale {
+                    stale_policy_warn: true,
+                } => {}
+                PricingCheckStatus::Stale {
+                    stale_policy_warn: false,
+                } => {
                     return Err(StoreError::PricingStale {
                         pricing_version: context.profile.pricing_version.clone(),
                     });

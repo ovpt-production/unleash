@@ -149,7 +149,7 @@ pub(crate) fn budget_proposal(
         }
         return Ok(Vec::new());
     }
-    let Some((entry, _stale_policy)) =
+    let Some((entry, stale_policy)) =
         crate::provider_profiles::resolve_effective_price(conn, config, &context.profile)?
     else {
         return Err(StoreError::PricingUnknown {
@@ -171,13 +171,23 @@ pub(crate) fn budget_proposal(
             model_id: context.profile.payload.model().into(),
         });
     };
-    if entry.valid_until_ms
+    let pricing_status = if entry.valid_until_ms
         < u64::try_from(context.deadline_ms.as_i64()).map_err(|_| invalid("invalid deadline"))?
     {
-        return Err(StoreError::PricingStale {
-            pricing_version: context.profile_version_ref.clone(),
-        });
-    }
+        if !matches!(
+            stale_policy,
+            unleash_protocol::ProviderPricingStalePolicy::Warn
+        ) {
+            return Err(StoreError::PricingStale {
+                pricing_version: context.profile_version_ref.clone(),
+            });
+        }
+        PricingCheckStatus::Stale {
+            stale_policy_warn: true,
+        }
+    } else {
+        PricingCheckStatus::Valid
+    };
     let input_bytes = unleash_protocol::canonicalize_to_vec(&context.messages)?.len() as u128;
     let rate = [
         Some(input),
@@ -215,7 +225,7 @@ pub(crate) fn budget_proposal(
         action_id: context.action_id,
         model_id: context.profile.payload.model().into(),
         pricing_version: context.profile_version_ref.clone(),
-        pricing_status: PricingCheckStatus::Valid,
+        pricing_status,
         max_request_hash: hash,
         charges: accounts
             .into_iter()
