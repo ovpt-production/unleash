@@ -1201,6 +1201,17 @@ fn build_c14_relay_profile_payload(cfg: &PersistentUiRuntimeConfig) -> Map<Strin
     payload
 }
 
+fn c14_relay_profile_id(cfg: &PersistentUiRuntimeConfig) -> Uuid {
+    let key = format!(
+        "unleash.c14_relay_profile.v1\0{}\0{}",
+        cfg.c14_relay_url, cfg.model_profile_id
+    );
+    let digest = unleash_domain::Sha256Digest::from_bytes(key.as_bytes());
+    let mut raw = [0_u8; 16];
+    raw.copy_from_slice(&digest.as_raw_bytes()[..16]);
+    Uuid::from_bytes(raw)
+}
+
 async fn ensure_c14_relay_profile(
     client: &mut UnleashClient,
     cfg: &PersistentUiRuntimeConfig,
@@ -1213,6 +1224,8 @@ async fn ensure_c14_relay_profile(
         return Ok(false);
     }
     let auth_gen = client.hello().authority_generation;
+    let stable_id = c14_relay_profile_id(cfg);
+    let stable_id_str = stable_id.to_string();
     let list_resp = client
         .query(&QueryEnvelope {
             protocol_version: ProtocolVersion,
@@ -1229,9 +1242,12 @@ async fn ensure_c14_relay_profile(
         .and_then(Value::as_array);
     let c14_already_present = existing_items.is_some_and(|items| {
         items.iter().any(|item| {
-            item.get("provider_kind").and_then(Value::as_str) == Some("aifm_relay")
-                && item.get("endpoint").and_then(Value::as_str) == Some(cfg.c14_relay_url.as_str())
-                && item.get("model").and_then(Value::as_str) == Some(cfg.model_profile_id.as_str())
+            item.get("profile_id").and_then(Value::as_str) == Some(stable_id_str.as_str())
+                || (item.get("provider_kind").and_then(Value::as_str) == Some("aifm_relay")
+                    && item.get("endpoint").and_then(Value::as_str)
+                        == Some(cfg.c14_relay_url.as_str())
+                    && item.get("model").and_then(Value::as_str)
+                        == Some(cfg.model_profile_id.as_str()))
         })
     });
     if c14_already_present {
@@ -1248,7 +1264,7 @@ async fn ensure_c14_relay_profile(
             actor_ref: None,
             command_type: String::from("SetProviderProfile"),
             project_id: None,
-            aggregate_id: Uuid::new_v4(),
+            aggregate_id: stable_id,
             expected_revision: Revision::new(0),
             payload,
         })
@@ -1603,4 +1619,6 @@ mod tests {
         gvisor_plan.cleanup_ephemeral();
         assert!(!gvisor_plan.data_root().exists());
     }
+
+    mod cldb_631_tests;
 }

@@ -161,6 +161,7 @@ struct ProviderProfileListEntry {
     profile_version: u64,
     profile_version_ref: String,
     provider_kind: ProviderKind,
+    endpoint: String,
     model: String,
     data_locality: DataLocality,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -232,6 +233,7 @@ impl UnleashStore {
                     profile_version,
                     profile_version_ref: profile.profile_version_ref,
                     provider_kind: payload.provider_kind(),
+                    endpoint: payload.endpoint().to_owned(),
                     model: payload.model().to_owned(),
                     data_locality: payload.locality(),
                     placement_class: payload.placement_class(),
