@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { MergeView } from "@codemirror/merge";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { Button } from "react-aria-components";
 import { sanitizeHttpUrl } from "../ipc/tauriBridge";
 import type {
   DiffDocument,
@@ -22,14 +23,142 @@ type DiffAndReportPanelProps = {
   diffSubtitle?: string | undefined;
   diffErrorLabel?: string | null;
   reportErrorLabel?: string | null;
+  reportSubtitle?: string | null;
+  reportDetailsTitle?: string;
+  reportHeaderAction?: ReactNode;
 };
+
+type DiffHunk = {
+  readonly startLine: number;
+  readonly endLine: number;
+};
+
+type UnifiedDiffEntry = {
+  readonly key: string;
+  readonly lineNumber: number;
+  readonly kind: "context" | "removed" | "added" | "separator";
+  readonly text: string;
+  readonly hunkIndex: number | null;
+};
+
+function computeDiffHunks(originalText: string, modifiedText: string): readonly DiffHunk[] {
+  const left = originalText.split("\n");
+  const right = modifiedText.split("\n");
+  const maxLen = Math.max(left.length, right.length);
+  const hunks: DiffHunk[] = [];
+  let inHunk = false;
+  let start = 1;
+  for (let i = 0; i < maxLen; i += 1) {
+    const changed = (left[i] ?? "") !== (right[i] ?? "");
+    if (changed && !inHunk) {
+      inHunk = true;
+      start = i + 1;
+    } else if (!changed && inHunk) {
+      hunks.push({ startLine: start, endLine: i });
+      inHunk = false;
+    }
+  }
+  if (inHunk) {
+    hunks.push({ startLine: start, endLine: maxLen });
+  }
+  return hunks;
+}
+
+function buildUnifiedDiffPreview(
+  originalText: string,
+  modifiedText: string,
+  hunks: readonly DiffHunk[],
+): readonly UnifiedDiffEntry[] {
+  const left = originalText.split("\n");
+  const right = modifiedText.split("\n");
+  if (hunks.length === 0) {
+    return left.slice(0, 60).map((line, idx) => ({
+      key: `ctx-${String(idx + 1)}`,
+      lineNumber: idx + 1,
+      kind: "context",
+      text: line,
+      hunkIndex: null,
+    }));
+  }
+  const entries: UnifiedDiffEntry[] = [];
+  const contextRadius = 2;
+  const maxHunks = Math.min(hunks.length, 40);
+  let lastLineEmitted = 0;
+  for (let hIdx = 0; hIdx < maxHunks; hIdx += 1) {
+    const hunk = hunks[hIdx];
+    if (!hunk) continue;
+    const fromLine = Math.max(1, hunk.startLine - contextRadius);
+    const toLine = Math.min(Math.max(left.length, right.length), hunk.endLine + contextRadius);
+    if (fromLine > lastLineEmitted + 1) {
+      entries.push({
+        key: `sep-${String(hIdx)}`,
+        lineNumber: fromLine,
+        kind: "separator",
+        text: `… lignes ${String(lastLineEmitted + 1)} à ${String(fromLine - 1)} inchangées …`,
+        hunkIndex: null,
+      });
+    }
+    const start = Math.max(fromLine, lastLineEmitted + 1);
+    for (let lineNum = start; lineNum <= toLine; lineNum += 1) {
+      const a = left[lineNum - 1];
+      const b = right[lineNum - 1];
+      if (a === b) {
+        entries.push({
+          key: `ctx-${String(hIdx)}-${String(lineNum)}`,
+          lineNumber: lineNum,
+          kind: "context",
+          text: a ?? "",
+          hunkIndex: null,
+        });
+      } else {
+        if (a !== undefined) {
+          entries.push({
+            key: `rem-${String(hIdx)}-${String(lineNum)}`,
+            lineNumber: lineNum,
+            kind: "removed",
+            text: a,
+            hunkIndex: hIdx,
+          });
+        }
+        if (b !== undefined) {
+          entries.push({
+            key: `add-${String(hIdx)}-${String(lineNum)}`,
+            lineNumber: lineNum,
+            kind: "added",
+            text: b,
+            hunkIndex: hIdx,
+          });
+        }
+      }
+    }
+    lastLineEmitted = toLine;
+  }
+  return entries;
+}
+
+/** AUI-3120 : traduit les codes techniques résiduels des exemples de démonstration M0 en français courant. */
+function localizeDemoReportText(text: string): string {
+  return text
+    .replace(
+      /(\d+)\s+slots utilisés sur (\d+) configurés \(plafond dur (\d+)\)/g,
+      "$1 places d’exécution utilisées sur $2 configurées (plafond maximal : $3)",
+    )
+    .replace(
+      /Intégration bloquée\s*:\s*blocked_target_checkout sur la branche cible dev/g,
+      "Intégration bloquée sur la branche cible dev (copie de travail occupée)",
+    )
+    .replace(
+      /Aucun effet OutcomeUnknown n'est converti en succès par les logs/g,
+      "Aucune action à issue indéterminée n’est convertie en succès à partir des journaux",
+    );
+}
 
 function renderInlineNodes(nodes: readonly MarkdownInlineNode[], keyPrefix: string) {
   return nodes.map((node, index) => {
     const key = `${keyPrefix}-i-${String(index)}`;
     switch (node.kind) {
       case "text":
-        return <span key={key}>{node.text}</span>;
+        return <span key={key}>{localizeDemoReportText(node.text)}</span>;
       case "strong":
         return <strong key={key}>{renderInlineNodes(node.children, key)}</strong>;
       case "emphasis":
@@ -174,6 +303,16 @@ function buildOvptEditorTheme(isDark: boolean) {
   );
 }
 
+function checkNarrowViewport(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  if (typeof window.matchMedia === "function") {
+    return window.matchMedia("(max-width: 640px)").matches || window.innerWidth <= 640;
+  }
+  return window.innerWidth <= 640;
+}
+
 export function DiffAndReportPanel({
   diff,
   reportAst,
@@ -184,17 +323,68 @@ export function DiffAndReportPanel({
   diffSubtitle,
   diffErrorLabel = null,
   reportErrorLabel = null,
+  reportSubtitle = null,
+  reportDetailsTitle = "Détails du rendu",
+  reportHeaderAction = null,
 }: DiffAndReportPanelProps) {
   const diffTitleId = useId();
   const reportTitleId = useId();
   const mergeHostRef = useRef<HTMLDivElement | null>(null);
   const mergeViewRef = useRef<MergeView | null>(null);
+  const unifiedHostRef = useRef<HTMLDivElement | null>(null);
+  const reportScrollRef = useRef<HTMLDivElement | null>(null);
   const themeCompartmentRef = useRef<Compartment>(new Compartment());
+  const wrapCompartmentRef = useRef<Compartment>(new Compartment());
   const [isDarkTheme, setIsDarkTheme] = useState<boolean>(
     () => typeof document !== "undefined" && document.documentElement.dataset.theme === "dark",
   );
   const isDarkThemeRef = useRef(isDarkTheme);
   isDarkThemeRef.current = isDarkTheme;
+  const [isNarrowViewport, setIsNarrowViewport] = useState<boolean>(checkNarrowViewport);
+  const [userDiffLayout, setUserDiffLayout] = useState<"side-by-side" | "unified" | null>(null);
+  const [wrapLines, setWrapLines] = useState<boolean>(false);
+  const wrapLinesRef = useRef(wrapLines);
+  wrapLinesRef.current = wrapLines;
+  const [activeHunkIndex, setActiveHunkIndex] = useState<number | null>(null);
+  const [reportExpanded, setReportExpanded] = useState(false);
+  const [hasMoreReportContent, setHasMoreReportContent] = useState(false);
+
+  const diffLayoutMode: "side-by-side" | "unified" =
+    userDiffLayout ?? (isNarrowViewport ? "unified" : "side-by-side");
+
+  const diffHunks = useMemo(
+    () => (diff ? computeDiffHunks(diff.originalText, diff.modifiedText) : []),
+    [diff],
+  );
+  const unifiedEntries = useMemo(
+    () =>
+      diff && diffLayoutMode === "unified"
+        ? buildUnifiedDiffPreview(diff.originalText, diff.modifiedText, diffHunks)
+        : [],
+    [diff, diffHunks, diffLayoutMode],
+  );
+
+  useEffect(() => {
+    setActiveHunkIndex(null);
+  }, [diff]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onResize = () => {
+      setIsNarrowViewport(checkNarrowViewport());
+    };
+    onResize();
+    window.addEventListener("resize", onResize);
+    const mql =
+      typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 640px)") : null;
+    mql?.addEventListener("change", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      mql?.removeEventListener("change", onResize);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof document === "undefined" || typeof MutationObserver === "undefined") {
@@ -217,12 +407,14 @@ export function DiffAndReportPanel({
 
   useEffect(() => {
     const container = mergeHostRef.current;
-    if (!container || !diff) {
+    if (!container || !diff || diffLayoutMode !== "side-by-side") {
       return;
     }
 
     const themeCompartment = themeCompartmentRef.current;
+    const wrapCompartment = wrapCompartmentRef.current;
     const ovptEditorTheme = buildOvptEditorTheme(isDarkThemeRef.current);
+    const wrapExt = wrapLinesRef.current ? EditorView.lineWrapping : [];
 
     const supportsConstructableShadow =
       typeof container.attachShadow === "function" &&
@@ -243,6 +435,7 @@ export function DiffAndReportPanel({
         doc: diff.originalText,
         extensions: [
           themeCompartment.of(ovptEditorTheme),
+          wrapCompartment.of(wrapExt),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
           EditorView.contentAttributes.of({ "aria-label": "Révision de base du diff" }),
@@ -252,6 +445,7 @@ export function DiffAndReportPanel({
         doc: diff.modifiedText,
         extensions: [
           themeCompartment.of(ovptEditorTheme),
+          wrapCompartment.of(wrapExt),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
           EditorView.contentAttributes.of({ "aria-label": "Révision cible du diff" }),
@@ -269,7 +463,7 @@ export function DiffAndReportPanel({
         hostRoot.replaceChildren();
       }
     };
-  }, [diff, mode]);
+  }, [diff, diffLayoutMode, mode]);
 
   useEffect(() => {
     const view = mergeViewRef.current;
@@ -281,6 +475,65 @@ export function DiffAndReportPanel({
     view.a.dispatch({ effects: effect });
     view.b.dispatch({ effects: effect });
   }, [isDarkTheme]);
+
+  useEffect(() => {
+    const view = mergeViewRef.current;
+    if (!view) {
+      return;
+    }
+    const effect = wrapCompartmentRef.current.reconfigure(wrapLines ? EditorView.lineWrapping : []);
+    view.a.dispatch({ effects: effect });
+    view.b.dispatch({ effects: effect });
+  }, [wrapLines]);
+
+  const jumpToHunk = useCallback(
+    (index: number) => {
+      if (diffHunks.length === 0) return;
+      const clamped = ((index % diffHunks.length) + diffHunks.length) % diffHunks.length;
+      const target = diffHunks[clamped];
+      if (!target) return;
+      setActiveHunkIndex(clamped);
+      const view = mergeViewRef.current;
+      if (view) {
+        const lineA = Math.min(target.startLine, view.a.state.doc.lines);
+        const lineB = Math.min(target.startLine, view.b.state.doc.lines);
+        view.a.dispatch({
+          effects: EditorView.scrollIntoView(view.a.state.doc.line(lineA).from, { y: "center" }),
+        });
+        view.b.dispatch({
+          effects: EditorView.scrollIntoView(view.b.state.doc.line(lineB).from, { y: "center" }),
+        });
+      } else if (unifiedHostRef.current) {
+        const el = unifiedHostRef.current.querySelector<HTMLElement>(
+          `[data-hunk-index="${String(clamped)}"]`,
+        );
+        if (el && typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ block: "center" });
+        }
+      }
+    },
+    [diffHunks],
+  );
+
+  const updateReportOverflow = useCallback(() => {
+    const el = reportScrollRef.current;
+    if (!el || reportExpanded) {
+      setHasMoreReportContent(false);
+      return;
+    }
+    setHasMoreReportContent(el.scrollHeight > el.clientHeight + el.scrollTop + 2);
+  }, [reportExpanded]);
+
+  useEffect(() => {
+    updateReportOverflow();
+    if (typeof window === "undefined") return;
+    window.addEventListener("resize", updateReportOverflow);
+    return () => {
+      window.removeEventListener("resize", updateReportOverflow);
+    };
+  }, [reportAst, reportExpanded, updateReportOverflow]);
+
+  const activeHunk = activeHunkIndex !== null ? (diffHunks[activeHunkIndex] ?? null) : null;
 
   return (
     <div className={mode === "both" ? "split-grid" : undefined}>
@@ -317,12 +570,136 @@ export function DiffAndReportPanel({
             </span>
           </div>
           {diff ? (
-            <div
-              ref={mergeHostRef}
-              className="codemirror-host"
-              data-testid="codemirror-diff-host"
-              aria-label={`Diff CodeMirror de ${diff.totalLines.toLocaleString("fr-FR")} ligne${diff.totalLines > 1 ? "s" : ""}`}
-            />
+            <>
+              <div className="diff-toolbar" data-testid="diff-change-nav">
+                <div className="space-actions">
+                  <span className="badge" data-testid="diff-change-counter" role="status">
+                    {diffHunks.length === 0
+                      ? "Aucune différence"
+                      : activeHunk !== null && activeHunkIndex !== null
+                        ? `Changement ${String(activeHunkIndex + 1)} / ${String(diffHunks.length)} · ligne ${String(activeHunk.startLine)}`
+                        : `${String(diffHunks.length)} changement${diffHunks.length > 1 ? "s" : ""}`}
+                  </span>
+                  {diffHunks.length > 0 && activeHunkIndex === null ? (
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        jumpToHunk(0);
+                      }}
+                    >
+                      Premier changement
+                    </Button>
+                  ) : null}
+                  <Button
+                    className="control-button"
+                    isDisabled={diffHunks.length === 0}
+                    onPress={() => {
+                      jumpToHunk(activeHunkIndex === null ? 0 : activeHunkIndex - 1);
+                    }}
+                  >
+                    Changement précédent
+                  </Button>
+                  <Button
+                    className="control-button"
+                    isDisabled={diffHunks.length === 0}
+                    onPress={() => {
+                      jumpToHunk(activeHunkIndex === null ? 0 : activeHunkIndex + 1);
+                    }}
+                  >
+                    Changement suivant
+                  </Button>
+                </div>
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    data-testid="diff-layout-toggle"
+                    aria-pressed={diffLayoutMode === "unified"}
+                    onPress={() => {
+                      setUserDiffLayout(diffLayoutMode === "unified" ? "side-by-side" : "unified");
+                    }}
+                  >
+                    {diffLayoutMode === "unified" ? "Vue côte à côte" : "Vue unifiée"}
+                  </Button>
+                  {diffLayoutMode === "side-by-side" ? (
+                    <Button
+                      className="control-button"
+                      aria-pressed={wrapLines}
+                      onPress={() => {
+                        setWrapLines((prev) => !prev);
+                      }}
+                    >
+                      {wrapLines ? "Sans retour à la ligne" : "Retour à la ligne"}
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+              <div
+                className={
+                  diffLayoutMode === "unified"
+                    ? "diff-column-headers diff-column-headers-unified"
+                    : "diff-column-headers"
+                }
+                data-testid="diff-column-headers"
+              >
+                {diffLayoutMode === "unified" ? (
+                  <span>
+                    Vue unifiée : Base ({diff.baseRevision}) → Cible ({diff.targetRevision})
+                  </span>
+                ) : (
+                  <>
+                    <span>Base ({diff.baseRevision})</span>
+                    <span>Cible ({diff.targetRevision})</span>
+                  </>
+                )}
+              </div>
+              {diffLayoutMode === "unified" ? (
+                <div
+                  ref={unifiedHostRef}
+                  className="diff-unified-view"
+                  data-testid="diff-unified-view"
+                  role="region"
+                  aria-label={`Diff unifié de ${diff.totalLines.toLocaleString("fr-FR")} ligne${diff.totalLines > 1 ? "s" : ""}`}
+                >
+                  {unifiedEntries.map((entry) => (
+                    <div
+                      key={entry.key}
+                      data-hunk-index={
+                        entry.hunkIndex !== null ? String(entry.hunkIndex) : undefined
+                      }
+                      className={
+                        entry.kind === "removed"
+                          ? `diff-unified-line diff-unified-line-removed${
+                              entry.hunkIndex === activeHunkIndex ? " diff-unified-line-active" : ""
+                            }`
+                          : entry.kind === "added"
+                            ? `diff-unified-line diff-unified-line-added${
+                                entry.hunkIndex === activeHunkIndex
+                                  ? " diff-unified-line-active"
+                                  : ""
+                              }`
+                            : "diff-unified-line"
+                      }
+                    >
+                      <span className="diff-unified-lineno">
+                        {entry.kind === "separator" ? "···" : String(entry.lineNumber)}
+                      </span>
+                      <span aria-hidden="true">
+                        {entry.kind === "removed" ? "−" : entry.kind === "added" ? "+" : " "}
+                      </span>
+                      <span>{entry.text}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div
+                  ref={mergeHostRef}
+                  className="codemirror-host"
+                  data-testid="codemirror-diff-host"
+                  data-editor-theme={isDarkTheme ? "dark" : "light"}
+                  aria-label={`Diff CodeMirror de ${diff.totalLines.toLocaleString("fr-FR")} ligne${diff.totalLines > 1 ? "s" : ""}`}
+                />
+              )}
+            </>
           ) : diffErrorLabel ? (
             <div className="space-error-box" role="alert" data-testid="diff-error-state">
               <span>{diffErrorLabel}</span>
@@ -342,9 +719,14 @@ export function DiffAndReportPanel({
               <h2 id={reportTitleId} className="panel-title">
                 Lecture du rapport
               </h2>
+              {reportSubtitle ? (
+                <p className="space-subtitle" data-testid="report-reader-subtitle">
+                  {reportSubtitle}
+                </p>
+              ) : null}
               {reportAst ? (
                 <TechnicalDetails
-                  title="Détails techniques"
+                  title={reportDetailsTitle}
                   className="space-mt-2"
                   entries={[
                     { label: "Nœuds", value: reportAst.total_nodes, mono: false },
@@ -354,18 +736,53 @@ export function DiffAndReportPanel({
                 />
               ) : null}
             </div>
-            {reportAst ? (
-              reportAst.truncated ? (
-                <span className="badge badge-attention">Contenu tronqué au plafond</span>
-              ) : null
-            ) : reportErrorLabel ? (
-              <span className="badge badge-danger">Erreur</span>
-            ) : null}
+            <div className="header-meta">
+              {reportHeaderAction}
+              {reportAst ? (
+                <Button
+                  className="control-button"
+                  data-testid="report-expand-toggle"
+                  aria-expanded={reportExpanded}
+                  onPress={() => {
+                    setReportExpanded((prev) => !prev);
+                  }}
+                >
+                  {reportExpanded ? "Réduire l’aperçu" : "Déployer tout le rapport"}
+                </Button>
+              ) : null}
+              {reportAst ? (
+                reportAst.truncated ? (
+                  <span className="badge badge-attention">Contenu tronqué au plafond</span>
+                ) : null
+              ) : reportErrorLabel ? (
+                <span className="badge badge-danger">Erreur</span>
+              ) : null}
+            </div>
           </div>
           {reportAst ? (
-            <div className="markdown-ast-view" data-testid="markdown-ast-report">
-              {renderBlockNodes(reportAst.blocks, "report")}
-            </div>
+            <>
+              <div
+                ref={reportScrollRef}
+                className={
+                  reportExpanded
+                    ? "markdown-ast-view markdown-ast-view-expanded"
+                    : "markdown-ast-view"
+                }
+                data-testid="markdown-ast-report"
+                onScroll={updateReportOverflow}
+              >
+                {renderBlockNodes(reportAst.blocks, "report")}
+              </div>
+              {!reportExpanded && hasMoreReportContent ? (
+                <div
+                  className="report-scroll-more-hint"
+                  role="status"
+                  data-testid="report-scroll-more-hint"
+                >
+                  <span>Suite du rapport disponible ci-dessous (faites défiler ou déployez).</span>
+                </div>
+              ) : null}
+            </>
           ) : reportErrorLabel ? (
             <div className="space-error-box" role="alert" data-testid="report-error-state">
               <span>{reportErrorLabel}</span>

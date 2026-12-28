@@ -11,72 +11,115 @@ import {
   type MessageCommit,
 } from "./chatViews";
 
+export type ChatSendDraftBinding = {
+  readonly draftKey: string;
+  readonly body: string;
+  readonly attachmentKeys: readonly string[];
+};
+
 type SendState =
   | { kind: "idle" }
-  | { kind: "pending" }
+  | { kind: "pending"; draftBinding?: ChatSendDraftBinding }
   | { kind: "committed"; data: MessageCommit }
-  | { kind: "refused"; code: string; details: string }
-  | { kind: "retryable"; command: GuiCommandInput; details: string }
+  | { kind: "refused"; code: string; details: string; reason?: string | null }
+  | {
+      kind: "retryable";
+      command: GuiCommandInput;
+      details: string;
+      draftBinding?: ChatSendDraftBinding;
+    }
   | {
       kind: "unknown";
       command: GuiCommandInput;
       check: "unconfirmed" | "historical" | "expired" | "unavailable" | null;
       details: string;
+      draftBinding?: ChatSendDraftBinding;
     };
+
+function extractReceiptRefusalReason(receipt: unknown): string | null {
+  const fields = asOptionalRecord(receipt);
+  if (!fields) return null;
+  const candidate =
+    fields.blocked_reason ?? fields.reason_code ?? fields.reason ?? fields.rejection_reason;
+  return typeof candidate === "string" && candidate.trim().length > 0 ? candidate.trim() : null;
+}
 
 export function useChatSend(
   transport: TransportAdapter,
-  onCommit: (message: MessageCommit) => void,
+  onCommit: (message: MessageCommit, draftBinding?: ChatSendDraftBinding) => void,
   onRefresh: () => void,
 ) {
   const [state, setState] = useState<SendState>({ kind: "idle" });
   const [checking, setChecking] = useState(false);
   const inFlight = useRef(false);
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+  const onRefreshRef = useRef(onRefresh);
+  onRefreshRef.current = onRefresh;
   const locked = state.kind === "pending" || state.kind === "unknown" || state.kind === "retryable";
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
-  function accept(data: MessageCommit) {
+  function accept(data: MessageCommit, draftBinding?: ChatSendDraftBinding) {
     setState({ kind: "committed", data });
-    onCommit(data);
+    onCommitRef.current(data, draftBinding);
   }
 
-  async function send(command: GuiCommandInput) {
+  async function send(command: GuiCommandInput, draftBinding?: ChatSendDraftBinding) {
     if (inFlight.current) return;
     inFlight.current = true;
-    setState({ kind: "pending" });
+    setState(draftBinding ? { kind: "pending", draftBinding } : { kind: "pending" });
     try {
       const receipt = await transport.submitCommand("SendHumanMessage", command);
       const data = messageCommit(receipt, command);
       if (data !== null) {
-        accept(data);
+        accept(data, draftBinding);
       } else if (
         receipt.command_id === command.command_id &&
         receipt.aggregate_id === command.aggregate_id &&
         (receipt.state === "blocked" || receipt.state === "rejected")
       ) {
-        setState({ kind: "refused", code: receipt.state, details: receipt.receipt_id });
+        setState({
+          kind: "refused",
+          code: receipt.state,
+          details: receipt.receipt_id,
+          reason: extractReceiptRefusalReason(receipt),
+        });
       } else {
         setState({
           kind: "unknown",
           command,
           check: null,
           details: "Le reçu ne confirme pas l’enregistrement de cette commande.",
+          ...(draftBinding ? { draftBinding } : {}),
         });
       }
     } catch (error) {
       const details = extractErrorDetails(error);
       if (isOutcomeUnknownError(details)) {
-        setState({ kind: "unknown", command, check: null, details: details.message });
+        setState({
+          kind: "unknown",
+          command,
+          check: null,
+          details: details.message,
+          ...(draftBinding ? { draftBinding } : {}),
+        });
       } else if (details.retryClass === "after_backoff") {
-        setState({ kind: "retryable", command, details: details.message });
+        setState({
+          kind: "retryable",
+          command,
+          details: details.message,
+          ...(draftBinding ? { draftBinding } : {}),
+        });
       } else {
         setState({
           kind: "refused",
           code: details.code ?? "Refus du service",
           details: details.message,
         });
-        if (details.code === "RevisionConflict") onRefresh();
+        if (details.code === "RevisionConflict") onRefreshRef.current();
       }
     } finally {
       inFlight.current = false;
@@ -90,6 +133,7 @@ export function useChatSend(
     body,
     attachments,
     assistantRequest,
+    draftBinding,
   }: {
     projectId: string | null;
     conversationId: string;
@@ -97,25 +141,29 @@ export function useChatSend(
     body: string;
     attachments: ChatAttachment[];
     assistantRequest?: AssistantRequest;
+    draftBinding?: ChatSendDraftBinding;
   }) {
     if (locked) return;
-    void send({
-      command_id: newUuid(),
-      aggregate_id: conversationId,
-      project_id: projectId,
-      expected_revision: revision,
-      payload: {
-        body,
-        audience: "project",
-        ...(attachments.length ? { attachments } : {}),
-        ...(assistantRequest ? { assistant_request: assistantRequest } : {}),
+    void send(
+      {
+        command_id: newUuid(),
+        aggregate_id: conversationId,
+        project_id: projectId,
+        expected_revision: revision,
+        payload: {
+          body,
+          audience: "project",
+          ...(attachments.length ? { attachments } : {}),
+          ...(assistantRequest ? { assistant_request: assistantRequest } : {}),
+        },
       },
-    });
+      draftBinding,
+    );
   }
 
   async function verify() {
     if (state.kind !== "unknown" || inFlight.current) return;
-    const { command } = state;
+    const { command, draftBinding } = state;
     inFlight.current = true;
     setChecking(true);
     try {
@@ -134,7 +182,7 @@ export function useChatSend(
           check: inspection?.lineage_status === "historical" ? "historical" : "unconfirmed",
         });
       } else {
-        accept(committed);
+        accept(committed, draftBinding);
       }
     } catch (error) {
       const { code, reasonCode } = extractErrorDetails(error);
@@ -153,8 +201,19 @@ export function useChatSend(
     }
   }
 
-  const reset = useCallback(() => {
-    if (!lockedRef.current) setState({ kind: "idle" });
+  const reset = useCallback((options?: { readonly forceTerminalUnknown?: boolean }) => {
+    if (!lockedRef.current) {
+      setState({ kind: "idle" });
+      return;
+    }
+    if (
+      options?.forceTerminalUnknown &&
+      !inFlight.current &&
+      stateRef.current.kind === "unknown" &&
+      (stateRef.current.check === "expired" || stateRef.current.check === "historical")
+    ) {
+      setState({ kind: "idle" });
+    }
   }, []);
 
   return {
@@ -164,7 +223,7 @@ export function useChatSend(
     submit,
     verify,
     retry() {
-      if (state.kind === "retryable") void send(state.command);
+      if (state.kind === "retryable") void send(state.command, state.draftBinding);
     },
     reset,
   };

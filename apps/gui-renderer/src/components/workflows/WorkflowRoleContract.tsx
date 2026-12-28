@@ -413,6 +413,7 @@ export function WorkflowRoleContract({
   id: string;
   version: number;
 }) {
+  const [roleRetryAttempt, setRoleRetryAttempt] = useState(0);
   const request = useMemo<GuiQueryInput>(
     () => ({
       project_id: projectId,
@@ -420,10 +421,47 @@ export function WorkflowRoleContract({
     }),
     [projectId, id, version],
   );
-  const reading = useIpcRead(transport, "GetRoleVersion", request, asRecord);
+  const reading = useIpcRead(transport, "GetRoleVersion", request, asRecord, roleRetryAttempt);
   if (reading.state === "loading") return <p role="status">Lecture du rôle publié…</p>;
-  if (reading.state === "error")
-    return <p className="space-muted">Le rôle est indisponible dans ce registre.</p>;
+  if (reading.state === "error") {
+    const isNotFound = reading.code === "NotFoundOrHidden" || reading.code === "NotFound";
+    if (isNotFound) {
+      return (
+        <div
+          className="space-muted space-actions"
+          role="status"
+          data-testid="workflow-role-not-found"
+        >
+          <span>Le rôle demandé (v{String(version)}) est introuvable dans ce registre.</span>
+          <Button
+            className="control-button"
+            onPress={() => {
+              setRoleRetryAttempt((n) => n + 1);
+            }}
+          >
+            Relire le rôle
+          </Button>
+        </div>
+      );
+    }
+    return (
+      <div
+        className="space-error-box space-actions"
+        role="alert"
+        data-testid="workflow-role-read-error"
+      >
+        <span>Impossible de lire le rôle publié ({reading.message ?? "erreur de lecture"}).</span>
+        <Button
+          className="control-button"
+          onPress={() => {
+            setRoleRetryAttempt((n) => n + 1);
+          }}
+        >
+          Réessayer
+        </Button>
+      </div>
+    );
+  }
   const target = registryTarget(reading.data, "role", { id, version });
   if (!target)
     return <p className="space-muted">Le rôle relu diffère de la version sélectionnée.</p>;

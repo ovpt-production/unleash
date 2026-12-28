@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "react-aria-components";
-import { SmartField } from "../components/SmartField";
+import { SmartField, type SmartFieldOption } from "../components/SmartField";
 import { isEnterprisePolicyLocked, resolveAiGuardProvidersUrl } from "../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import { CatalogDetails, CatalogMeta } from "./catalogPresentation";
@@ -19,8 +19,12 @@ export const CONNECTOR_PROVIDER_LABELS: Readonly<Record<string, string>> = {
   mcp: "Serveur MCP",
 };
 
+const CONNECTOR_PROVIDER_LABEL_MAP: ReadonlyMap<string, string> = new Map(
+  Object.entries(CONNECTOR_PROVIDER_LABELS),
+);
+
 export function connectorProviderLabel(provider: string): string {
-  return CONNECTOR_PROVIDER_LABELS[provider] ?? "Compte documentaire";
+  return CONNECTOR_PROVIDER_LABEL_MAP.get(provider) ?? "Compte documentaire";
 }
 
 export function connectorAccountAlias(
@@ -85,17 +89,36 @@ export const scopeLabels: Readonly<Record<string, string>> = {
   profile: "Lire le profil du compte",
 };
 
-const scopeSuggestions: Readonly<Record<string, readonly string[]>> = {
-  google_drive: ["openid", "https://www.googleapis.com/auth/drive.readonly"],
-  onedrive: ["openid", "offline_access", "Files.Read", "Files.Read.All"],
-  notion: ["read:metadata", "read:content"],
-};
+const SCOPE_LABELS_MAP: ReadonlyMap<string, string> = new Map(Object.entries(scopeLabels));
 
-const refScopeLabels: Readonly<Record<string, string>> = {
-  global: "portée globale",
-  project: "portée projet",
-  user: "portée utilisateur",
-};
+const scopeSuggestions: ReadonlyMap<string, readonly string[]> = new Map([
+  ["google_drive", ["openid", "https://www.googleapis.com/auth/drive.readonly"]],
+  ["onedrive", ["openid", "offline_access", "Files.Read", "Files.Read.All"]],
+  ["notion", ["read:metadata", "read:content"]],
+]);
+
+const refScopeLabels: ReadonlyMap<string, string> = new Map([
+  ["global", "portée globale"],
+  ["project", "portée projet"],
+  ["user", "portée utilisateur"],
+]);
+
+const EMPTY_COMPATIBLE_REFS: readonly SecretRefRow[] = [];
+const EMPTY_REF_OPTIONS: readonly SmartFieldOption[] = [];
+
+function isNotionCompatibleRef(
+  ref: SecretRefRow,
+  accountsById: ReadonlyMap<string, ConnectorAccount>,
+): boolean {
+  const account = ref.targetId ? accountsById.get(ref.targetId) : undefined;
+  return (
+    ref.status === "active" &&
+    ref.namespace === "connectors" &&
+    ref.purpose === "connector_auth" &&
+    ref.targetKind === "connector" &&
+    (!account || account.provider === "notion")
+  );
+}
 
 export type ConnectorAccount = {
   readonly id: string;
@@ -142,29 +165,78 @@ export function ConnectorSetup({
   const [scopes, setScopes] = useState<readonly string[]>([]);
   const [lastScope, setLastScope] = useState("");
   const [customScopes, setCustomScopes] = useState("");
-  const providerAccounts = accounts.filter((account) => account.provider === provider);
-  const knownScopes = [
-    ...new Set([
-      ...(scopeSuggestions[provider] ?? []),
-      ...providerAccounts.flatMap((account) => account.consentedScopes),
-    ]),
-  ];
-  const knownProfiles = [
-    ...new Set(
-      providerAccounts.flatMap((account) => (account.profileRef ? [account.profileRef] : [])),
-    ),
-  ];
-  const secretFlow = provider === "notion" && notionAuthMode === "secret_ref";
-  const compatibleRefs = refs.filter((ref) => {
-    const account = accounts.find((item) => item.id === ref.targetId);
-    return (
-      ref.status === "active" &&
-      ref.namespace === "connectors" &&
-      ref.purpose === "connector_auth" &&
-      ref.targetKind === "connector" &&
-      (!account || account.provider === "notion")
-    );
-  });
+
+  // AUI-4260 : indexer les comptes une fois par catalogue et mémoriser les listes dépendantes.
+  const accountsById = useMemo(() => {
+    const map = new Map<string, ConnectorAccount>();
+    for (const account of accounts) {
+      map.set(account.id, account);
+    }
+    return map;
+  }, [accounts]);
+
+  const providerAccounts = useMemo(
+    () => accounts.filter((account) => account.provider === provider),
+    [accounts, provider],
+  );
+  const knownScopes = useMemo(
+    () => [
+      ...new Set([
+        ...(scopeSuggestions.get(provider) ?? []),
+        ...providerAccounts.flatMap((account) => account.consentedScopes),
+      ]),
+    ],
+    [provider, providerAccounts],
+  );
+  const knownProfiles = useMemo(
+    () => [
+      ...new Set(
+        providerAccounts.flatMap((account) => (account.profileRef ? [account.profileRef] : [])),
+      ),
+    ],
+    [providerAccounts],
+  );
+
+  // AUI-4559 : retirer « Autoriser dans le navigateur » pour Notion quand remoteOauthAllowed est faux.
+  const availableNotionAuthModes = useMemo(
+    () =>
+      remoteOauthAllowed ? authModes : authModes.filter((mode) => mode.value !== "oauth_pkce"),
+    [remoteOauthAllowed],
+  );
+  const effectiveNotionAuthMode =
+    provider === "notion" && !remoteOauthAllowed ? "secret_ref" : notionAuthMode;
+  const secretFlow = provider === "notion" && effectiveNotionAuthMode === "secret_ref";
+
+  const compatibleRefs = useMemo(() => {
+    if (provider !== "notion") return EMPTY_COMPATIBLE_REFS;
+    return refs.filter((ref) => isNotionCompatibleRef(ref, accountsById));
+  }, [accountsById, provider, refs]);
+
+  const notionRefOptions = useMemo<readonly SmartFieldOption[]>(() => {
+    if (!secretFlow) return EMPTY_REF_OPTIONS;
+    return compatibleRefs.map((ref) => {
+      const linkedAccount = ref.targetId ? accountsById.get(ref.targetId) : undefined;
+      const scopeSuffix = ref.scopeKind
+        ? ` (${refScopeLabels.get(ref.scopeKind) ?? ref.scopeKind})`
+        : "";
+      const targetShort = ref.targetId ? `#${ref.targetId.slice(0, 8)}` : "";
+      const label = linkedAccount
+        ? `${connectorAccountDisplayName(linkedAccount, accounts)}${scopeSuffix}`
+        : `Notion · nouveau compte ${targetShort}${scopeSuffix}`.trim();
+      return {
+        value: ref.refId,
+        label,
+        description: linkedAccount ? "Compte Notion existant" : "Nouveau compte Notion",
+        keywords: [
+          ref.refId,
+          ...(ref.targetId ? [ref.targetId] : []),
+          ...(linkedAccount?.profileRef ? [linkedAccount.profileRef] : []),
+          ...(linkedAccount?.tenantOrWorkspaceId ? [linkedAccount.tenantOrWorkspaceId] : []),
+          ...(linkedAccount?.principalSubjectId ? [linkedAccount.principalSubjectId] : []),
+        ],
+      };
+    });
+  }, [accounts, accountsById, compatibleRefs, secretFlow]);
 
   // AUI-1088 : préférer la référence associée au compte Notion sélectionné plutôt que le rang 0 arbitraire.
   const selectedAccountMatchingRef =
@@ -182,17 +254,19 @@ export function ConnectorSetup({
     secretRef?.targetId ??
     (!secretRef?.targetId && selectedAccount?.provider === "notion" ? selectedAccount.id : null);
   const target = targetId && isValidUuid(targetId) ? targetId.trim() : null;
-  const matchingAccount = accounts.find((account) => account.id === target);
+  const matchingAccount = target ? accountsById.get(target) : undefined;
   const busy = command.state.kind === "submitting";
   // AUI-1089 : bloquer tout nouvel envoi tant qu'une commande est en issue inconnue, réessayable ou obsolète.
   const commandBlocked =
     command.state.kind === "outcome_unknown" ||
     command.state.kind === "retryable" ||
     command.state.kind === "stale_lineage";
+  const notionBrowserOauthBlocked = provider === "notion" && !secretFlow && !remoteOauthAllowed;
   const canConnect =
     !readOnlySession &&
     !busy &&
     !commandBlocked &&
+    !notionBrowserOauthBlocked &&
     (secretFlow
       ? refsState === "ready" && Boolean(target && secretRef)
       : profile !== "bring_your_own" || Boolean(customProfile.trim()));
@@ -279,14 +353,20 @@ export function ConnectorSetup({
               setCustomProfile("");
               setSelectedRef("");
               // AUI-1085 : sur le Web sans coffre natif ni référence existante, proposer directement OAuth navigateur.
-              if (
-                value === "notion" &&
-                !canImportNativeSecrets &&
-                refsState === "ready" &&
-                compatibleRefs.length === 0 &&
-                remoteOauthAllowed
-              ) {
-                setNotionAuthMode("oauth_pkce");
+              if (value === "notion") {
+                const hasAnyNotionRef = refs.some((ref) =>
+                  isNotionCompatibleRef(ref, accountsById),
+                );
+                if (
+                  !canImportNativeSecrets &&
+                  refsState === "ready" &&
+                  !hasAnyNotionRef &&
+                  remoteOauthAllowed
+                ) {
+                  setNotionAuthMode("oauth_pkce");
+                } else if (!remoteOauthAllowed) {
+                  setNotionAuthMode("secret_ref");
+                }
               }
             }
           }}
@@ -295,39 +375,19 @@ export function ConnectorSetup({
         {provider === "notion" ? (
           <SmartField
             label="Connexion Notion"
-            options={authModes}
-            value={notionAuthMode}
-            onValueChange={setNotionAuthMode}
+            options={availableNotionAuthModes}
+            value={effectiveNotionAuthMode}
+            onValueChange={(nextMode) => {
+              if (!remoteOauthAllowed && nextMode === "oauth_pkce") return;
+              setNotionAuthMode(nextMode);
+            }}
             disabled={busy || commandBlocked}
           />
         ) : null}
         {secretFlow ? (
           <SmartField
             label="Référence de secret Notion"
-            options={compatibleRefs.map((ref) => {
-              const linkedAccount = accounts.find((account) => account.id === ref.targetId);
-              const scopeSuffix = ref.scopeKind
-                ? ` (${refScopeLabels[ref.scopeKind] ?? ref.scopeKind})`
-                : "";
-              const targetShort = ref.targetId ? `#${ref.targetId.slice(0, 8)}` : "";
-              const label = linkedAccount
-                ? `${connectorAccountDisplayName(linkedAccount, accounts)}${scopeSuffix}`
-                : `Notion · nouveau compte ${targetShort}${scopeSuffix}`.trim();
-              return {
-                value: ref.refId,
-                label,
-                description: linkedAccount ? "Compte Notion existant" : "Nouveau compte Notion",
-                keywords: [
-                  ref.refId,
-                  ...(ref.targetId ? [ref.targetId] : []),
-                  ...(linkedAccount?.profileRef ? [linkedAccount.profileRef] : []),
-                  ...(linkedAccount?.tenantOrWorkspaceId
-                    ? [linkedAccount.tenantOrWorkspaceId]
-                    : []),
-                  ...(linkedAccount?.principalSubjectId ? [linkedAccount.principalSubjectId] : []),
-                ],
-              };
-            })}
+            options={notionRefOptions}
             value={secretRef?.refId ?? ""}
             onValueChange={setSelectedRef}
             loading={refsState === "loading"}
@@ -365,6 +425,21 @@ export function ConnectorSetup({
           />
         ) : null}
       </div>
+      {!remoteOauthAllowed ? (
+        <p
+          className="catalog-caption"
+          role="note"
+          data-testid={
+            provider === "notion"
+              ? "connector-notion-oauth-disabled"
+              : "connector-host-oauth-notice"
+          }
+        >
+          {provider === "notion"
+            ? "L’autorisation interactive dans le navigateur est indisponible dans cette session distante : utilisez une référence de secret enregistrée ou finalisez l’autorisation depuis le poste hôte local."
+            : "L’autorisation OAuth interactive depuis le navigateur est désactivée dans cette session distante : la validation devra être finalisée sur le poste hôte local."}
+        </p>
+      ) : null}
       {secretFlow && refsState === "error" ? (
         <div className="space-error-box" role="alert" data-testid="connector-refs-error">
           <span>Impossible de lire les références de secrets Notion depuis le service.</span>
@@ -422,7 +497,7 @@ export function ConnectorSetup({
               label="Ajouter une autorisation connue"
               options={knownScopes.map((scope) => ({
                 value: scope,
-                label: scopeLabels[scope] ?? scope,
+                label: SCOPE_LABELS_MAP.get(scope) ?? scope,
                 description: scopes.includes(scope) ? "Déjà ajoutée" : undefined,
                 keywords: [scope],
               }))}
@@ -441,10 +516,10 @@ export function ConnectorSetup({
               {scopes.map((scope) => (
                 <li key={scope}>
                   <div className="catalog-row">
-                    <span>{scopeLabels[scope] ?? scope}</span>
+                    <span>{SCOPE_LABELS_MAP.get(scope) ?? scope}</span>
                     <Button
                       className="control-button"
-                      aria-label={`Retirer l’autorisation ${scopeLabels[scope] ?? scope}`}
+                      aria-label={`Retirer l’autorisation ${SCOPE_LABELS_MAP.get(scope) ?? scope}`}
                       onPress={() => {
                         setScopes((current) => current.filter((value) => value !== scope));
                         if (scope === lastScope) setLastScope("");

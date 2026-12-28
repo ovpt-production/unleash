@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Button } from "react-aria-components";
 import { Skeleton } from "../../components/Skeleton";
 import { buildSafeFallbackMarkdownAst, sanitizeHttpUrl } from "../../ipc/tauriBridge";
@@ -36,7 +36,13 @@ export function CopyText({ text, label = "Copier" }: { text: string; label?: str
   );
 }
 
-function InlineContent({ nodes }: { nodes: readonly MarkdownInlineNode[] }) {
+function InlineContent({
+  nodes,
+  newTabHintId,
+}: {
+  nodes: readonly MarkdownInlineNode[];
+  newTabHintId: string;
+}) {
   return nodes.map((node, index) => {
     switch (node.kind) {
       case "text":
@@ -44,19 +50,19 @@ function InlineContent({ nodes }: { nodes: readonly MarkdownInlineNode[] }) {
       case "strong":
         return (
           <strong key={index}>
-            <InlineContent nodes={node.children} />
+            <InlineContent nodes={node.children} newTabHintId={newTabHintId} />
           </strong>
         );
       case "emphasis":
         return (
           <em key={index}>
-            <InlineContent nodes={node.children} />
+            <InlineContent nodes={node.children} newTabHintId={newTabHintId} />
           </em>
         );
       case "strikethrough":
         return (
           <del key={index}>
-            <InlineContent nodes={node.children} />
+            <InlineContent nodes={node.children} newTabHintId={newTabHintId} />
           </del>
         );
       case "code":
@@ -65,17 +71,22 @@ function InlineContent({ nodes }: { nodes: readonly MarkdownInlineNode[] }) {
         const href = sanitizeHttpUrl(node.href);
         return href === null ? (
           <span key={index}>
-            <InlineContent nodes={node.children} />
+            <InlineContent nodes={node.children} newTabHintId={newTabHintId} />
           </span>
         ) : (
           <a
             key={index}
             href={href}
-            title={node.title ?? undefined}
+            title={
+              node.title
+                ? `${node.title} (ouvre dans un nouvel onglet)`
+                : "Ouvre dans un nouvel onglet"
+            }
+            aria-describedby={newTabHintId}
             target="_blank"
             rel="noopener noreferrer"
           >
-            <InlineContent nodes={node.children} />
+            <InlineContent nodes={node.children} newTabHintId={newTabHintId} />
           </a>
         );
       }
@@ -87,11 +98,17 @@ function InlineContent({ nodes }: { nodes: readonly MarkdownInlineNode[] }) {
   });
 }
 
-function Blocks({ blocks }: { blocks: readonly MarkdownBlockNode[] }) {
+function Blocks({
+  blocks,
+  newTabHintId,
+}: {
+  blocks: readonly MarkdownBlockNode[];
+  newTabHintId: string;
+}) {
   return blocks.map((block, index) => {
     switch (block.kind) {
       case "heading": {
-        const content = <InlineContent nodes={block.children} />;
+        const content = <InlineContent nodes={block.children} newTabHintId={newTabHintId} />;
         const shifted = Math.min(Math.max(block.level + 2, 3), 6);
         if (shifted === 3) return <h3 key={index}>{content}</h3>;
         if (shifted === 4) return <h4 key={index}>{content}</h4>;
@@ -101,13 +118,13 @@ function Blocks({ blocks }: { blocks: readonly MarkdownBlockNode[] }) {
       case "paragraph":
         return (
           <p key={index}>
-            <InlineContent nodes={block.children} />
+            <InlineContent nodes={block.children} newTabHintId={newTabHintId} />
           </p>
         );
       case "list": {
         const items = block.items.map((item, itemIndex) => (
           <li key={itemIndex}>
-            <Blocks blocks={item} />
+            <Blocks blocks={item} newTabHintId={newTabHintId} />
           </li>
         ));
         return block.ordered ? (
@@ -121,7 +138,7 @@ function Blocks({ blocks }: { blocks: readonly MarkdownBlockNode[] }) {
       case "blockquote":
         return (
           <blockquote key={index}>
-            <Blocks blocks={block.children} />
+            <Blocks blocks={block.children} newTabHintId={newTabHintId} />
           </blockquote>
         );
       case "code_block":
@@ -154,7 +171,7 @@ function Blocks({ blocks }: { blocks: readonly MarkdownBlockNode[] }) {
                 <tr>
                   {block.headers.map((cell, cellIndex) => (
                     <th key={cellIndex} scope="col">
-                      <InlineContent nodes={cell} />
+                      <InlineContent nodes={cell} newTabHintId={newTabHintId} />
                     </th>
                   ))}
                 </tr>
@@ -164,7 +181,7 @@ function Blocks({ blocks }: { blocks: readonly MarkdownBlockNode[] }) {
                   <tr key={rowIndex}>
                     {row.map((cell, cellIndex) => (
                       <td key={cellIndex}>
-                        <InlineContent nodes={cell} />
+                        <InlineContent nodes={cell} newTabHintId={newTabHintId} />
                       </td>
                     ))}
                   </tr>
@@ -178,6 +195,7 @@ function Blocks({ blocks }: { blocks: readonly MarkdownBlockNode[] }) {
 }
 
 export function ChatMarkdown({ body, transport }: { body: string; transport: TransportAdapter }) {
+  const newTabHintId = useId();
   const [parsed, setParsed] = useState<{ body: string; ast: MarkdownDocumentAst } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
@@ -219,7 +237,10 @@ export function ChatMarkdown({ body, transport }: { body: string; transport: Tra
   }
   return (
     <div className="chat-markdown">
-      <Blocks blocks={parsed.ast.blocks} />
+      <span id={newTabHintId} className="sr-only">
+        Ouvre dans un nouvel onglet
+      </span>
+      <Blocks blocks={parsed.ast.blocks} newTabHintId={newTabHintId} />
       {parsed.ast.truncated ? (
         <p role="status" className="chat-muted">
           Mise en forme limitée à la taille autorisée.

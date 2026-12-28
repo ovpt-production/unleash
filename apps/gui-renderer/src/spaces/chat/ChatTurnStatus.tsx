@@ -40,10 +40,11 @@ export function ChatProvenance({ turn }: { turn: AssistantTurn }) {
   const localityBadge =
     turn.observedLocality === "local" || turn.observedLocality === "local_only"
       ? "Local observé"
-      : !isRemote &&
-          (turn.observedLocality === "remote" || turn.observedLocality === "approved_remote")
+      : !isRemote && turn.observedLocality === "approved_remote"
         ? "Distant approuvé"
-        : null;
+        : !isRemote && turn.observedLocality === "remote"
+          ? "Distant observé"
+          : null;
 
   return (
     <div className="chat-provenance" aria-label="Provenance de la réponse">

@@ -420,6 +420,29 @@ export function OverviewActivity({
   );
 }
 
+// AUI-4625 : distinguer réponse incomplète/illisible, liaison interrompue et indisponibilité avérée.
+export function daemonStatusErrorLabel(reading: Reading<DaemonStatusSummary>): string {
+  if (reading.state !== "error") {
+    return "Lecture de l’état du service impossible.";
+  }
+  const msg = reading.message ?? "";
+  const code = reading.code ?? "";
+  if (/mode du service absent|projection ipc illisible|illisible/i.test(msg)) {
+    return "Réponse d’état du service incomplète ou illisible (disponibilité réelle non établie).";
+  }
+  if (
+    /déconnecté|disconnected|network|fetch|offline|timeout|econnrefused|unreachable|connexion/i.test(
+      `${code} ${msg}`,
+    )
+  ) {
+    return "Liaison interrompue avec le service : reconnectez-vous puis réessayez.";
+  }
+  if (/unavailable|indisponible|503|down/i.test(`${code} ${msg}`)) {
+    return "Service indisponible : réessayez la lecture.";
+  }
+  return "Lecture de l’état du service impossible.";
+}
+
 export function OverviewSystemDetails({
   daemon,
   overview,
@@ -429,6 +452,7 @@ export function OverviewSystemDetails({
   overview: DaemonOverviewProjection | null;
   refresh: () => void;
 }) {
+  const statusErrorLabel = daemonStatusErrorLabel(daemon);
   return (
     <section aria-label="État du service et capacité globale">
       {daemon.state === "error" ? (
@@ -436,7 +460,7 @@ export function OverviewSystemDetails({
           reading={daemon}
           emptyCheck={() => false}
           emptyLabel=""
-          errorLabel="Service indisponible ou déconnecté."
+          errorLabel={statusErrorLabel}
           onRetry={refresh}
         >
           {() => null}
@@ -448,7 +472,7 @@ export function OverviewSystemDetails({
             reading={daemon}
             emptyCheck={() => false}
             emptyLabel="Aucune donnée de service."
-            errorLabel="Service indisponible ou déconnecté."
+            errorLabel={statusErrorLabel}
             onRetry={refresh}
           >
             {(status) => {

@@ -6,10 +6,15 @@ import { ExternalLink, MessageSquare, RefreshCw, Sparkles } from "lucide-react";
 import { SmartField } from "../components/SmartField";
 import { EmptyState } from "../components/ui/EmptyState";
 import {
+  classifySyncedSkillsSource,
   fetchSyncedSkills,
   formatSyncTimestamp,
   isEnterprisePolicyLocked,
   isK8sManagedWorkspace,
+  isSyncedSkillsOfflineFallback,
+  isSyncedSkillsReadError,
+  isSyncedSkillsTruncated,
+  isSyncedSkillsWriteFailed,
   resolveAifmSkillsUrl,
   syncAifmSkills,
   type SyncedSkillsCatalog,
@@ -23,7 +28,14 @@ import { ChatMarkdown } from "./chat/ChatMarkdown";
 import { SkillDraftEditor, type ResumedSkillDraftInput } from "./SkillDraftEditor";
 import { RegistryPreview } from "./RegistryPreview";
 import "./explorationV2.css";
-import { CatalogDetails, CatalogHeader, CatalogMeta, CatalogStatus } from "./catalogPresentation";
+import {
+  CatalogDetails,
+  CatalogHeader,
+  CatalogMeta,
+  CatalogStatus,
+  CatalogSteps,
+  dateLabel,
+} from "./catalogPresentation";
 import {
   CommandFeedbackBox,
   InlineConfirmDialog,
@@ -33,6 +45,7 @@ import {
   decodeRecordList,
   isValidUuid,
   readNumber,
+  readOptionalNumber,
   readOptionalString,
   readString,
   readUrlSearchParam,
@@ -90,13 +103,130 @@ function decodeRegistry(value: unknown, kind: "skill" | "role"): RegistryPage {
 
 const decodeSkills = (value: unknown) => decodeRegistry(value, "skill");
 const decodeRoles = (value: unknown) => decodeRegistry(value, "role");
-const publicationLabels: Readonly<Record<string, string>> = {
-  draft: "Brouillon",
-  validated: "Brouillon validé",
-  published: "Publié",
-  deprecated: "Déprécié",
-  revoked: "Révoqué",
+const publicationLabels: ReadonlyMap<string, string> = new Map([
+  ["draft", "Brouillon"],
+  ["validated", "Brouillon validé"],
+  ["published", "Publié"],
+  ["deprecated", "Déprécié"],
+  ["revoked", "Révoqué"],
+]);
+
+// AUI-4246 : ton unifié des états de publication pour compétences et rôles.
+function publicationStatusTone(status: string): "neutral" | "success" | "attention" | "danger" {
+  if (status === "published") return "success";
+  if (status === "revoked") return "danger";
+  if (status === "deprecated") return "attention";
+  return "neutral";
+}
+
+const STUDIO_SYNC_META_KEY = "unleash.studio.syncedSkillsMeta.v1";
+
+type PersistedSyncMeta = {
+  readonly lastOutcome: "live" | "offline_fallback" | "write_failed";
+  readonly contentUpdatedAt: string | null;
+  readonly lastCheckedAt: string | null;
 };
+
+function readPersistedSyncMeta(scopeKey: string): PersistedSyncMeta | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(STUDIO_SYNC_META_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    const rows: readonly unknown[] = parsed;
+    for (const pair of rows) {
+      if (!Array.isArray(pair) || pair.length !== 2) continue;
+      const pairItems: readonly unknown[] = pair;
+      if (pairItems[0] !== scopeKey) continue;
+      const entry = asOptionalRecord(pairItems[1]);
+      if (!entry) return null;
+      const outcome = entry.lastOutcome;
+      if (outcome !== "live" && outcome !== "offline_fallback" && outcome !== "write_failed") {
+        return null;
+      }
+      return {
+        lastOutcome: outcome,
+        contentUpdatedAt: readOptionalString(entry, "contentUpdatedAt"),
+        lastCheckedAt: readOptionalString(entry, "lastCheckedAt"),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedSyncMeta(scopeKey: string, meta: PersistedSyncMeta): void {
+  if (typeof window === "undefined") return;
+  try {
+    const existing = new Map<string, PersistedSyncMeta>();
+    const raw = window.sessionStorage.getItem(STUDIO_SYNC_META_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const rows: readonly unknown[] = parsed;
+        for (const pair of rows) {
+          if (!Array.isArray(pair) || pair.length !== 2) continue;
+          const pairItems: readonly unknown[] = pair;
+          const key = pairItems[0];
+          if (typeof key !== "string") continue;
+          const entry = asOptionalRecord(pairItems[1]);
+          const outcome = entry?.lastOutcome;
+          if (
+            entry &&
+            (outcome === "live" || outcome === "offline_fallback" || outcome === "write_failed")
+          ) {
+            existing.set(key, {
+              lastOutcome: outcome,
+              contentUpdatedAt: readOptionalString(entry, "contentUpdatedAt"),
+              lastCheckedAt: readOptionalString(entry, "lastCheckedAt"),
+            });
+          }
+        }
+      }
+    }
+    existing.set(scopeKey, meta);
+    window.sessionStorage.setItem(STUDIO_SYNC_META_KEY, JSON.stringify([...existing.entries()]));
+  } catch {
+    // Stockage de session indisponible
+  }
+}
+
+type RoleReceiptChoice = {
+  readonly value: string;
+  readonly label: string;
+  readonly description?: string | undefined;
+  readonly keywords?: readonly string[] | undefined;
+};
+
+function decodeRoleReceiptChoices(value: unknown): readonly RoleReceiptChoice[] {
+  return decodeRecordList(value, ["items", "entries"]).flatMap((record) => {
+    const id = readOptionalString(record, "entry_id");
+    const provenance = asOptionalRecord(record.provenance);
+    if (!id || !isValidUuid(id) || !provenance || provenance.source_kind !== "discovery_receipt") {
+      return [];
+    }
+    const timestamp = readOptionalNumber(provenance, "observed_at_ms");
+    const description = timestamp === null ? null : dateLabel(timestamp);
+    const decision = readString(record, "title", "");
+    const label =
+      decision === "create"
+        ? "Création consignée"
+        : decision === "reuse"
+          ? "Réutilisation consignée"
+          : "Décision de découverte";
+    return [
+      {
+        value: id,
+        label,
+        description: description ?? undefined,
+        keywords: [id, decision, label],
+      },
+    ];
+  });
+}
+
 const roleSuggestions = [
   { value: "role.verifier", label: "Vérificateur" },
   { value: "role.documenter", label: "Documentaliste" },
@@ -107,25 +237,23 @@ const roleLevelOptions = [
   { value: "N+2", label: "N+2 · Stratégie" },
 ];
 
+// AUI-4492 & AUI-4890 : construire le document canonique strictement à partir d'une compétence publiée.
 function buildCanonicalRoleDocument(
   roleId: string,
   level: string,
-  skillId: string,
   projectId: string | null,
-  selected?: RegistryEntry,
+  selected: RegistryEntry,
 ): string {
   const scope = projectId
     ? { kind: "project", owner_id: projectId }
     : { kind: "global", owner_id: "global" };
   const entrySkill = {
-    id: skillId || "skill.default",
-    version: selected?.version ?? 1,
-    scope: selected
-      ? {
-          kind: selected.scopeKind,
-          owner_id: selected.scopeKind === "global" ? null : selected.namespace,
-        }
-      : scope,
+    id: selected.id,
+    version: selected.version,
+    scope: {
+      kind: selected.scopeKind,
+      owner_id: selected.scopeKind === "global" ? null : selected.namespace,
+    },
   };
   return JSON.stringify({
     schema_version: "unleash.role.v1",
@@ -194,6 +322,14 @@ export function StudioSpace({
     isK8sManagedWorkspace(runtime.remoteSession) ||
     runtime.persistentWorkspace !== null;
   const headingId = useId();
+  const cardIdBase = useId();
+  const shouldProbeSyncedSkills =
+    isEnterpriseSession || runtime.hasAifmConfigured || runtime.runtimeMode === "web";
+  const syncMetaScopeKey =
+    runtime.persistentWorkspace?.workspace_id ??
+    runtime.remoteSession?.skills_dir ??
+    runtime.persistentWorkspace?.skills_dir ??
+    "default";
   const [attempt, setAttempt] = useState(0);
   const [search, setSearch] = useState(() => readUrlSearchParam("skillSearch") ?? "");
   const [debouncedSearch, setDebouncedSearch] = useState(() =>
@@ -208,7 +344,12 @@ export function StudioSpace({
     readonly history: readonly (string | null)[];
   }>({ cursor: null, history: [] });
   const [syncedCatalog, setSyncedCatalog] = useState<SyncedSkillsCatalog | null>(null);
-  const [syncedLoading, setSyncedLoading] = useState(isEnterpriseSession);
+  const [syncedLoading, setSyncedLoading] = useState(shouldProbeSyncedSkills);
+  // AUI-3521 : résoudre le mode d'atelier avant de monter l'éditeur local en session Web.
+  const [modeResolved, setModeResolved] = useState(!shouldProbeSyncedSkills || isEnterpriseSession);
+  const [persistedSyncMeta, setPersistedSyncMeta] = useState<PersistedSyncMeta | null>(() =>
+    readPersistedSyncMeta(syncMetaScopeKey),
+  );
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [selectedSkillId, setSelectedSkillId] = useState<string | null>(readInitialSkillRouteId);
@@ -217,38 +358,111 @@ export function StudioSpace({
     readInitialResumedDraft,
   );
   const [initialReceiptId, setInitialReceiptId] = useState<string | null>(readInitialReceiptId);
+  const [draftEditorDirty, setDraftEditorDirty] = useState(false);
+  const draftEditorDirtyRef = useRef(false);
+  draftEditorDirtyRef.current = draftEditorDirty;
+  const [pendingDraftSwitch, setPendingDraftSwitch] = useState<
+    | { readonly kind: "resume"; readonly entry: RegistryEntry }
+    | { readonly kind: "new" }
+    | {
+        readonly kind: "popstate";
+        readonly draftId: string | null;
+        readonly receiptId: string | null;
+      }
+    | null
+  >(null);
   const [selectedVersion, setSelectedVersion] = useState<string | null>(null);
   const [roleName, setRoleName] = useState("role.verifier");
   const [roleLevel, setRoleLevel] = useState("N");
   const [selectedRoleSkill, setSelectedRoleSkill] = useState<RegistryEntry | null>(null);
   const [preview, setPreview] = useState<{ kind: "skill" | "role"; key: string } | null>(null);
-  const [lifecycleReasons, setLifecycleReasons] = useState<Readonly<Record<string, string>>>({});
+  const [lifecycleReasons, setLifecycleReasons] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  const [openRoleLifecycleKey, setOpenRoleLifecycleKey] = useState<string | null>(null);
+  const [roleReceiptByDraft, setRoleReceiptByDraft] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  const [validatedRoleRevisionByDraft, setValidatedRoleRevisionByDraft] = useState<
+    ReadonlyMap<string, number>
+  >(() => new Map());
   const [pendingLifecycleAction, setPendingLifecycleAction] = useState<{
     readonly op: "DeprecateSkillVersion" | "RevokeSkillVersion";
     readonly entry: RegistryEntry;
     readonly reason: string;
   } | null>(null);
   const syncSeqRef = useRef(0);
+  const syncAbortRef = useRef<AbortController | null>(null);
 
-  const shouldProbeSyncedSkills =
-    isEnterpriseSession || runtime.hasAifmConfigured || runtime.runtimeMode === "web";
+  const recordCatalogOutcome = useCallback(
+    (catalog: SyncedSkillsCatalog) => {
+      const sourceKind = classifySyncedSkillsSource(catalog.source);
+      const prev = readPersistedSyncMeta(syncMetaScopeKey);
+      const updatedFromCatalog = catalog.content_updated_at ?? catalog.synced_at ?? null;
+      const checkedFromCatalog = catalog.checked_at ?? null;
+      if (isSyncedSkillsWriteFailed(catalog)) {
+        const next: PersistedSyncMeta = {
+          lastOutcome: "write_failed",
+          contentUpdatedAt: updatedFromCatalog ?? prev?.contentUpdatedAt ?? null,
+          lastCheckedAt: checkedFromCatalog ?? prev?.lastCheckedAt ?? null,
+        };
+        writePersistedSyncMeta(syncMetaScopeKey, next);
+        setPersistedSyncMeta(next);
+        return;
+      }
+      if (isSyncedSkillsOfflineFallback(catalog)) {
+        const next: PersistedSyncMeta = {
+          lastOutcome: "offline_fallback",
+          contentUpdatedAt: updatedFromCatalog ?? prev?.contentUpdatedAt ?? null,
+          lastCheckedAt: checkedFromCatalog ?? prev?.lastCheckedAt ?? null,
+        };
+        writePersistedSyncMeta(syncMetaScopeKey, next);
+        setPersistedSyncMeta(next);
+        return;
+      }
+      if (sourceKind === "aifm_live" || sourceKind === "aifm_central") {
+        const next: PersistedSyncMeta = {
+          lastOutcome: "live",
+          contentUpdatedAt: updatedFromCatalog ?? prev?.contentUpdatedAt ?? null,
+          lastCheckedAt: checkedFromCatalog,
+        };
+        writePersistedSyncMeta(syncMetaScopeKey, next);
+        setPersistedSyncMeta(next);
+        return;
+      }
+      if (sourceKind === "pvc_cache" && prev) {
+        const next: PersistedSyncMeta = {
+          lastOutcome: prev.lastOutcome,
+          contentUpdatedAt: updatedFromCatalog ?? prev.contentUpdatedAt,
+          lastCheckedAt: checkedFromCatalog ?? prev.lastCheckedAt,
+        };
+        writePersistedSyncMeta(syncMetaScopeKey, next);
+        setPersistedSyncMeta(next);
+      }
+    },
+    [syncMetaScopeKey],
+  );
 
   const loadSyncedSkills = useCallback(() => {
     if (!shouldProbeSyncedSkills) {
+      setSyncedLoading(false);
+      setModeResolved(true);
       return () => {};
     }
+    syncAbortRef.current?.abort();
     const seq = syncSeqRef.current + 1;
     syncSeqRef.current = seq;
-    if (isEnterpriseSession) {
-      setSyncedLoading(true);
-    }
+    setSyncedLoading(true);
     setSyncError(null);
     const controller = new AbortController();
+    syncAbortRef.current = controller;
     void fetchSyncedSkills({ signal: controller.signal })
       .then((catalog) => {
         if (syncSeqRef.current !== seq) return;
         setSyncedCatalog(catalog);
+        recordCatalogOutcome(catalog);
         setSyncedLoading(false);
+        setModeResolved(true);
       })
       .catch((err: unknown) => {
         if (syncSeqRef.current !== seq || controller.signal.aborted) return;
@@ -260,15 +474,58 @@ export function StudioSpace({
           );
         }
         setSyncedLoading(false);
+        setModeResolved(true);
       });
     return () => {
       controller.abort();
     };
-  }, [isEnterpriseSession, shouldProbeSyncedSkills]);
+  }, [isEnterpriseSession, recordCatalogOutcome, shouldProbeSyncedSkills]);
 
   useEffect(() => {
     return loadSyncedSkills();
   }, [loadSyncedSkills]);
+
+  const applyDraftSwitch = useCallback(
+    (
+      action:
+        | { readonly kind: "resume"; readonly entry: RegistryEntry }
+        | { readonly kind: "new" }
+        | {
+            readonly kind: "popstate";
+            readonly draftId: string | null;
+            readonly receiptId: string | null;
+          },
+    ) => {
+      setDraftEditorDirty(false);
+      if (action.kind === "resume") {
+        const draftUuid = action.entry.aggregateId;
+        if (!draftUuid) return;
+        setResumedDraft((prev) => ({
+          id: draftUuid,
+          skillId: action.entry.id,
+          revision: action.entry.revision,
+          status: action.entry.status,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+        return;
+      }
+      if (action.kind === "new") {
+        setResumedDraft(null);
+        setInitialReceiptId(null);
+        setFreshDraftId(newUuid());
+        return;
+      }
+      if (action.draftId) {
+        const targetDraftId = action.draftId;
+        setResumedDraft((prev) => ({ id: targetDraftId, nonce: (prev?.nonce ?? 0) + 1 }));
+      } else {
+        setResumedDraft(null);
+        setFreshDraftId(newUuid());
+      }
+      setInitialReceiptId(action.receiptId);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -276,13 +533,25 @@ export function StudioSpace({
       const parsed = parseUnleashRoute();
       if (parsed.destination === "skills") {
         setSelectedSkillId(parsed.itemId);
+        // AUI-3414 : relire le filtre de recherche lors d'un retour historique.
+        setSearch(parsed.query.get("skillSearch") ?? "");
         const draftParam = parsed.query.get("draft");
-        if (draftParam && isValidUuid(draftParam)) {
-          setResumedDraft((prev) => ({ id: draftParam, nonce: (prev?.nonce ?? 0) + 1 }));
-        }
+        const nextDraftId = draftParam && isValidUuid(draftParam) ? draftParam : null;
         const receiptParam = parsed.query.get("receipt");
-        if (receiptParam && isValidUuid(receiptParam)) {
-          setInitialReceiptId(receiptParam);
+        const nextReceiptId = receiptParam && isValidUuid(receiptParam) ? receiptParam : null;
+        // AUI-4493 : traiter explicitement les paramètres absents et protéger une saisie non enregistrée.
+        if (draftEditorDirtyRef.current) {
+          setPendingDraftSwitch({
+            kind: "popstate",
+            draftId: nextDraftId,
+            receiptId: nextReceiptId,
+          });
+        } else {
+          applyDraftSwitch({
+            kind: "popstate",
+            draftId: nextDraftId,
+            receiptId: nextReceiptId,
+          });
         }
       }
     };
@@ -290,7 +559,7 @@ export function StudioSpace({
     return () => {
       window.removeEventListener("popstate", handlePopState);
     };
-  }, []);
+  }, [applyDraftSwitch]);
 
   // AUI-0819 : temporiser la recherche normalisée pour ne pas relancer les deux catalogues à chaque frappe.
   useEffect(() => {
@@ -322,55 +591,75 @@ export function StudioSpace({
 
   const handleManualSync = useCallback(() => {
     if (syncing) return;
+    syncAbortRef.current?.abort();
     const seq = syncSeqRef.current + 1;
     syncSeqRef.current = seq;
+    const controller = new AbortController();
+    syncAbortRef.current = controller;
     setSyncing(true);
     setSyncError(null);
     const promise = readOnlySession
-      ? fetchSyncedSkills()
-      : syncAifmSkills({ csrfToken: runtime.remoteSession?.csrf_token ?? null });
+      ? fetchSyncedSkills({ signal: controller.signal })
+      : syncAifmSkills({
+          csrfToken: runtime.remoteSession?.csrf_token ?? null,
+          signal: controller.signal,
+        });
     void promise
       .then((catalog) => {
         if (syncSeqRef.current !== seq) return;
         setSyncedCatalog(catalog);
-        setSyncedLoading(false);
+        recordCatalogOutcome(catalog);
       })
       .catch((err: unknown) => {
-        if (syncSeqRef.current !== seq) return;
+        if (syncSeqRef.current !== seq || controller.signal.aborted) return;
         setSyncError(
           err instanceof Error ? err.message : "Impossible de synchroniser les compétences AIFM.",
         );
       })
       .finally(() => {
+        // AUI-3413 : unifier la fin des états de lecture et d'actualisation, y compris sur erreur.
         if (syncSeqRef.current === seq) {
           setSyncing(false);
+          setSyncedLoading(false);
+          setModeResolved(true);
         }
       });
-  }, [readOnlySession, runtime.remoteSession?.csrf_token, syncing]);
+  }, [readOnlySession, recordCatalogOutcome, runtime.remoteSession?.csrf_token, syncing]);
 
-  const handleSelectSyncedSkill = useCallback((nextId: string | null) => {
-    setSelectedSkillId(nextId);
-    if (typeof window !== "undefined") {
-      pushUnleashRoute({ destination: "skills", itemId: nextId });
-    }
-  }, []);
+  const handleSelectSyncedSkill = useCallback(
+    (nextId: string | null) => {
+      setSelectedSkillId(nextId);
+      if (typeof window !== "undefined") {
+        const trimmedSearch = search.trim();
+        // AUI-3414 : conserver le filtre de recherche dans l'adresse à l'ouverture et au repli.
+        pushUnleashRoute({
+          destination: "skills",
+          itemId: nextId,
+          ...(trimmedSearch ? { query: { skillSearch: trimmedSearch } } : {}),
+        });
+      }
+    },
+    [search],
+  );
 
   const handleUseSkillInChat = useCallback(
     (skillId: string) => {
+      if (readOnlySession) return;
       onUseInChat?.(skillId);
       if (typeof window !== "undefined") {
         pushUnleashRoute({ destination: "chat", query: { skill: skillId } });
         window.dispatchEvent(new PopStateEvent("popstate"));
       }
     },
-    [onUseInChat],
+    [onUseInChat, readOnlySession],
   );
 
+  const localRegistryEnabled = !isEnterpriseManaged && modeResolved;
   const projectsDir = useProjectDirectory(
     transport,
     projectId,
     attempt,
-    !isEnterpriseManaged && projectId === undefined,
+    localRegistryEnabled && projectId === undefined,
   );
   const activeProject = projectId ?? projectsDir.selectedProjectId;
   const projectName = projectsDir.selectedProject?.name ?? null;
@@ -382,7 +671,7 @@ export function StudioSpace({
 
   const skillsReq = useMemo<GuiQueryInput | null>(
     () =>
-      isEnterpriseManaged
+      !localRegistryEnabled
         ? null
         : {
             project_id: activeProject,
@@ -391,11 +680,11 @@ export function StudioSpace({
               ...(skillPagination.cursor ? { opaque_cursor: skillPagination.cursor } : {}),
             },
           },
-    [activeProject, debouncedSearch, isEnterpriseManaged, skillPagination.cursor],
+    [activeProject, debouncedSearch, localRegistryEnabled, skillPagination.cursor],
   );
   const rolesReq = useMemo<GuiQueryInput | null>(
     () =>
-      isEnterpriseManaged
+      !localRegistryEnabled
         ? null
         : {
             project_id: activeProject,
@@ -404,14 +693,53 @@ export function StudioSpace({
               ...(rolePagination.cursor ? { opaque_cursor: rolePagination.cursor } : {}),
             },
           },
-    [activeProject, debouncedSearch, isEnterpriseManaged, rolePagination.cursor],
+    [activeProject, debouncedSearch, localRegistryEnabled, rolePagination.cursor],
   );
   const skillsRead = useIpcRead(transport, "SearchSkills", skillsReq, decodeSkills, attempt);
   const rolesRead = useIpcRead(transport, "SearchRoles", rolesReq, decodeRoles, attempt);
   const refresh = useCallback(() => {
     setAttempt((number) => number + 1);
   }, []);
-  const command = useSpaceCommand(transport, refresh);
+  const command = useSpaceCommand(transport, (operation, receipt) => {
+    if (operation === "ValidateRole" && receipt.state === "completed") {
+      setValidatedRoleRevisionByDraft((prev) => {
+        const next = new Map(prev);
+        next.set(receipt.aggregate_id, receipt.new_revision);
+        return next;
+      });
+    } else if (operation === "PublishRoleVersion" && receipt.state === "completed") {
+      setValidatedRoleRevisionByDraft((prev) => {
+        const next = new Map(prev);
+        next.delete(receipt.aggregate_id);
+        return next;
+      });
+    }
+    refresh();
+  });
+  const roleReceiptsReq = useMemo<GuiQueryInput | null>(
+    () =>
+      !isEnterpriseManaged && openRoleLifecycleKey !== null && activeProject !== null
+        ? {
+            project_id: activeProject,
+            payload: { kinds: ["discovery_receipt"] },
+          }
+        : null,
+    [activeProject, isEnterpriseManaged, openRoleLifecycleKey],
+  );
+  const roleReceiptsRead = useIpcRead(
+    transport,
+    "SearchKnowledge",
+    roleReceiptsReq,
+    decodeRoleReceiptChoices,
+    attempt,
+  );
+  const roleReceiptChoices = useMemo(
+    () =>
+      roleReceiptsRead.state === "ready"
+        ? roleReceiptsRead.data
+        : (roleReceiptsRead.previousData ?? []),
+    [roleReceiptsRead],
+  );
   const busy = command.state.kind === "submitting";
   const commandBlocked =
     command.state.kind === "outcome_unknown" ||
@@ -430,8 +758,8 @@ export function StudioSpace({
     label: name,
   }));
 
-  // AUI-0822 : conserver la référence complète (portée + version) indépendamment du filtre,
-  // tout en suivant un rafraîchissement explicite du catalogue sans filtre (`FIAB-1331`).
+  // AUI-0822 & AUI-4492 : conserver la référence complète (portée + version) indépendamment du filtre,
+  // tout en n'admettant que les versions publiées et en bloquant si le statut a changé.
   const resolvedRoleSkill = useMemo<RegistryEntry | null>(() => {
     if (!selectedRoleSkill) return null;
     const exactMatch = skills.find(
@@ -439,8 +767,7 @@ export function StudioSpace({
         entry.id === selectedRoleSkill.id &&
         entry.scopeKind === selectedRoleSkill.scopeKind &&
         entry.namespace === selectedRoleSkill.namespace &&
-        entry.version === selectedRoleSkill.version &&
-        entry.status === selectedRoleSkill.status,
+        entry.version === selectedRoleSkill.version,
     );
     if (exactMatch) return exactMatch;
     if (debouncedSearch === "") {
@@ -457,26 +784,35 @@ export function StudioSpace({
     return selectedRoleSkill;
   }, [debouncedSearch, selectedRoleSkill, skills]);
 
+  const eligibleRoleSkill =
+    resolvedRoleSkill !== null &&
+    resolvedRoleSkill.status === "published" &&
+    resolvedRoleSkill.version > 0
+      ? resolvedRoleSkill
+      : null;
+
   const roleSkillEntries = useMemo(() => {
     const map = new Map<string, RegistryEntry>();
     for (const entry of skills) {
-      map.set(skillRefKey(entry), entry);
+      if (entry.status === "published" && entry.version > 0) {
+        map.set(skillRefKey(entry), entry);
+      }
     }
-    if (resolvedRoleSkill) {
-      const key = skillRefKey(resolvedRoleSkill);
+    if (eligibleRoleSkill) {
+      const key = skillRefKey(eligibleRoleSkill);
       if (!map.has(key)) {
-        map.set(key, resolvedRoleSkill);
+        map.set(key, eligibleRoleSkill);
       }
     }
     return [...map.values()];
-  }, [resolvedRoleSkill, skills]);
+  }, [eligibleRoleSkill, skills]);
 
   const skillOptions = useMemo(
     () =>
       roleSkillEntries.map((entry) => ({
         value: skillRefKey(entry),
         label: entry.id,
-        description: `${entry.version > 0 ? `Version ${String(entry.version)} · ` : ""}${scopeLabel(entry.namespace, activeProject, projectName)}`,
+        description: `Version ${String(entry.version)} · ${scopeLabel(entry.namespace, activeProject, projectName)}`,
         keywords: [entry.id, entry.namespace, `v${String(entry.version)}`],
       })),
     [activeProject, projectName, roleSkillEntries],
@@ -505,18 +841,100 @@ export function StudioSpace({
     );
   }, [search, syncedSkillsList]);
 
-  if (isEnterpriseManaged) {
-    const syncedTimestamp = formatSyncTimestamp(
-      syncedCatalog?.synced_at ?? runtime.persistentWorkspace?.skills_sync_status?.synced_at,
+  if (!modeResolved && !isEnterpriseManaged) {
+    return (
+      <section
+        className="catalog-page exploration-page studio-page space-stack"
+        aria-labelledby={headingId}
+        data-testid="studio-mode-resolving"
+      >
+        <CatalogHeader
+          id={headingId}
+          title="Atelier Compétences"
+          description="Vérification du mode de gestion des compétences…"
+        />
+        <p role="status" className="space-muted">
+          Chargement du catalogue de compétences…
+        </p>
+      </section>
     );
-    const isOfflineCache = syncedCatalog?.source === "pvc_cache_offline_fallback";
-    const syncBadgeLabel = isOfflineCache
-      ? syncedTimestamp
-        ? `Cache PVC hors-ligne · ${syncedTimestamp}`
-        : "Cache PVC hors-ligne"
-      : syncedTimestamp
-        ? `Synchronisé · ${syncedTimestamp}`
-        : "Synchronisation AIFM active";
+  }
+
+  if (isEnterpriseManaged) {
+    const sourceKind = classifySyncedSkillsSource(syncedCatalog?.source);
+    const isReadError = isSyncedSkillsReadError(syncedCatalog);
+    const isWriteFailed = isSyncedSkillsWriteFailed(syncedCatalog);
+    const isOfflineFallback =
+      isSyncedSkillsOfflineFallback(syncedCatalog) ||
+      (syncedCatalog !== null &&
+        sourceKind === "pvc_cache" &&
+        persistedSyncMeta?.lastOutcome === "offline_fallback");
+    const isLocalCopyOnly =
+      syncedCatalog !== null && sourceKind === "pvc_cache" && !isOfflineFallback && !isWriteFailed;
+    const isInitialLoading = syncedLoading && syncedCatalog === null;
+    const isErrorWithoutData = (syncError !== null && syncedCatalog === null) || isReadError;
+    const isLiveSuccess =
+      syncedCatalog !== null &&
+      syncError === null &&
+      !isReadError &&
+      !isWriteFailed &&
+      !isOfflineFallback &&
+      (sourceKind === "aifm_live" || sourceKind === "aifm_central");
+
+    const updatedRaw =
+      syncedCatalog?.content_updated_at ??
+      syncedCatalog?.synced_at ??
+      persistedSyncMeta?.contentUpdatedAt ??
+      runtime.persistentWorkspace?.skills_sync_status?.synced_at ??
+      null;
+    const checkedRaw = syncedCatalog?.checked_at ?? persistedSyncMeta?.lastCheckedAt ?? null;
+    const syncedTimestamp = formatSyncTimestamp(updatedRaw);
+    const checkedTimestamp = formatSyncTimestamp(checkedRaw);
+    const isTruncated = isSyncedSkillsTruncated(syncedCatalog);
+    const upstreamTotal = syncedCatalog?.total_count ?? null;
+
+    const syncBadgeClass = isInitialLoading
+      ? "badge"
+      : isErrorWithoutData
+        ? "badge badge-danger"
+        : isWriteFailed || isOfflineFallback || (syncError !== null && syncedCatalog !== null)
+          ? "badge badge-attention"
+          : isLiveSuccess
+            ? "badge badge-success"
+            : "badge";
+    const syncBadgeLabel = isInitialLoading
+      ? "Chargement des compétences…"
+      : isErrorWithoutData
+        ? "Lecture impossible"
+        : isWriteFailed
+          ? syncedTimestamp
+            ? `Échec d’enregistrement PVC · copie du ${syncedTimestamp}`
+            : "Échec d’enregistrement PVC"
+          : isOfflineFallback
+            ? syncedTimestamp
+              ? `Cache PVC hors-ligne · ${syncedTimestamp}`
+              : "Cache PVC hors-ligne"
+            : syncError !== null && syncedCatalog !== null
+              ? syncedTimestamp
+                ? `Actualisation en échec · copie du ${syncedTimestamp}`
+                : "Actualisation en échec"
+              : isLocalCopyOnly
+                ? syncedTimestamp
+                  ? `Copie PVC locale · ${syncedTimestamp}`
+                  : "Copie PVC locale"
+                : isLiveSuccess
+                  ? syncedTimestamp
+                    ? `Synchronisé · ${syncedTimestamp}`
+                    : "Synchronisé (AIFM)"
+                  : syncedTimestamp
+                    ? `Catalogue vide · ${syncedTimestamp}`
+                    : "Aucune compétence synchronisée";
+
+    const selectedExistsInCatalog =
+      selectedSkillId !== null && syncedSkillsList.some((entry) => entry.id === selectedSkillId);
+    const selectedExistsInFiltered =
+      selectedSkillId !== null &&
+      filteredSyncedSkills.some((entry) => entry.id === selectedSkillId);
 
     return (
       <section
@@ -530,10 +948,7 @@ export function StudioSpace({
           description="Compétences métier publiées par votre organisation dans AIFM et prêtes à l’emploi dans vos conversations."
           actions={
             <>
-              <span
-                className={isOfflineCache ? "badge badge-attention" : "badge badge-success"}
-                data-testid="aifm-skills-sync-badge"
-              >
+              <span className={syncBadgeClass} data-testid="aifm-skills-sync-badge">
                 {syncBadgeLabel}
               </span>
               <Button
@@ -562,6 +977,20 @@ export function StudioSpace({
           }
         />
 
+        {checkedTimestamp && checkedTimestamp !== syncedTimestamp ? (
+          <p className="catalog-caption" data-testid="aifm-skills-check-timestamp">
+            Contenu mis à jour le {syncedTimestamp ?? "date inconnue"} · dernier contrôle le{" "}
+            {checkedTimestamp}
+          </p>
+        ) : null}
+
+        {readOnlySession ? (
+          <p className="catalog-caption" role="note" data-testid="aifm-skills-readonly-note">
+            Mode consultation : vous pouvez consulter les consignes des compétences ; l’envoi dans
+            le chat nécessite un droit d’écriture.
+          </p>
+        ) : null}
+
         <section className="catalog-pane" aria-label="Rechercher une compétence synchronisée">
           <label className="space-field">
             <span>Rechercher une compétence</span>
@@ -575,7 +1004,29 @@ export function StudioSpace({
               }}
             />
           </label>
+          {isTruncated ? (
+            <p className="catalog-caption" role="note" data-testid="aifm-skills-truncated-notice">
+              {upstreamTotal !== null && upstreamTotal > syncedSkillsList.length
+                ? `Catalogue partiel : ${String(syncedSkillsList.length)} compétences chargées sur ${String(upstreamTotal)} publiées dans AIFM. La recherche locale porte uniquement sur les entrées chargées.`
+                : `Catalogue partiel : seules les ${String(syncedSkillsList.length)} premières compétences synchronisées sont chargées ; la recherche locale ne couvre pas d’éventuelles entrées au-delà de cette limite.`}
+            </p>
+          ) : null}
         </section>
+
+        {isWriteFailed ? (
+          <div
+            className="space-warning-box"
+            role="alert"
+            data-testid="aifm-skills-write-failed-warning"
+          >
+            <span>
+              {syncedCatalog?.warning ??
+                "La sauvegarde des nouvelles compétences sur le volume PVC a échoué : la dernière copie confirmée est conservée."}
+              {syncedTimestamp ? ` Dernière copie confirmée : ${syncedTimestamp}.` : ""}
+              {syncedCatalog?.skills_dir ? ` Répertoire : ${syncedCatalog.skills_dir}.` : ""}
+            </span>
+          </div>
+        ) : null}
 
         {syncError ? (
           <div className="space-warning-box" role="alert">
@@ -583,10 +1034,64 @@ export function StudioSpace({
           </div>
         ) : null}
 
-        {syncedLoading && syncedCatalog === null ? (
+        {selectedSkillId !== null &&
+        !isInitialLoading &&
+        !isErrorWithoutData &&
+        syncedCatalog !== null ? (
+          !selectedExistsInCatalog ? (
+            <div className="space-warning-box" role="alert" data-testid="aifm-skill-missing-notice">
+              <span>
+                La compétence demandée (« {selectedSkillId} ») est introuvable dans le catalogue
+                synchronisé (lien obsolète ou compétence dépubliée).
+              </span>
+              <Button
+                className="control-button"
+                onPress={() => {
+                  handleSelectSyncedSkill(null);
+                }}
+              >
+                Revenir au catalogue
+              </Button>
+            </div>
+          ) : !selectedExistsInFiltered ? (
+            <div
+              className="space-warning-box"
+              role="status"
+              data-testid="aifm-skill-filtered-out-notice"
+            >
+              <span>
+                La compétence « {selectedSkillId} » est présente dans le catalogue mais masquée par
+                le filtre « {search.trim()} ».
+              </span>
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setSearch("");
+                }}
+              >
+                Effacer le filtre
+              </Button>
+            </div>
+          ) : null
+        ) : null}
+
+        {isInitialLoading ? (
           <p role="status" className="space-muted">
             Chargement des compétences synchronisées…
           </p>
+        ) : isErrorWithoutData ? (
+          <div className="catalog-pane" data-testid="aifm-skills-read-error" role="alert">
+            <p className="space-muted">
+              {syncedCatalog?.warning ??
+                syncError ??
+                "Impossible de lire la copie locale des compétences synchronisées."}
+            </p>
+            <div className="space-actions">
+              <Button className="control-button" isDisabled={syncing} onPress={handleManualSync}>
+                Réessayer la lecture
+              </Button>
+            </div>
+          </div>
         ) : syncedSkillsList.length === 0 ? (
           <div className="catalog-pane" data-testid="aifm-skills-empty">
             <EmptyState
@@ -609,69 +1114,102 @@ export function StudioSpace({
             />
           </div>
         ) : filteredSyncedSkills.length === 0 ? (
-          <p className="space-muted">
-            Aucune compétence synchronisée ne correspond à « {search.trim()} ».
-          </p>
+          <div className="catalog-stack">
+            <p className="space-muted" data-testid="aifm-skills-search-empty">
+              {isTruncated
+                ? `Aucune compétence ne correspond à « ${search.trim()} » parmi les ${String(syncedSkillsList.length)} compétences chargées${upstreamTotal !== null && upstreamTotal > syncedSkillsList.length ? ` (catalogue partiel sur ${String(upstreamTotal)})` : " (catalogue partiel)"}.`
+                : `Aucune compétence synchronisée ne correspond à « ${search.trim()} ».`}
+            </p>
+            <div className="space-actions">
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setSearch("");
+                }}
+              >
+                Effacer le filtre
+              </Button>
+            </div>
+          </div>
         ) : (
           <ul
             className="aifm-skills-grid"
             aria-label="Compétences synchronisées AIFM"
             data-testid="aifm-skills-grid"
           >
-            {filteredSyncedSkills.map((entry) => {
+            {filteredSyncedSkills.map((entry, index) => {
               const expanded = selectedSkillId === entry.id;
+              const titleId = `${cardIdBase}-skill-title-${String(index)}`;
+              const previewId = `${cardIdBase}-skill-preview-${String(index)}`;
               return (
                 <li key={entry.id} data-testid={`aifm-skill-card-${entry.id}`}>
-                  <div className="catalog-row">
-                    <div className="catalog-row-name">
-                      <strong>{entry.name}</strong>
-                      <span className="catalog-caption">Version {entry.version}</span>
+                  <article aria-labelledby={titleId}>
+                    <div className="catalog-row">
+                      <div className="catalog-row-name">
+                        <strong id={titleId}>{entry.name}</strong>
+                        <span className="catalog-caption">Version {entry.version}</span>
+                      </div>
+                      <span className="badge badge-success">AIFM</span>
                     </div>
-                    <span className="badge badge-success">AIFM</span>
-                  </div>
-                  {entry.description ? <p className="space-subtitle">{entry.description}</p> : null}
-                  {entry.triggers.length > 0 ? (
-                    <div className="provider-badges" aria-label="Déclencheurs">
-                      {entry.triggers.map((trigger) => (
-                        <span key={trigger} className="badge">
-                          {trigger}
-                        </span>
-                      ))}
+                    {entry.description ? (
+                      <p className="space-subtitle">{entry.description}</p>
+                    ) : null}
+                    {entry.triggers.length > 0 ? (
+                      <div className="provider-badges" aria-label="Déclencheurs">
+                        {entry.triggers.map((trigger) => (
+                          <span key={trigger} className="badge">
+                            {trigger}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                    <div className="space-actions">
+                      <Button
+                        className={
+                          readOnlySession
+                            ? "control-button"
+                            : "control-button control-button-primary"
+                        }
+                        data-testid={`aifm-skill-use-chat-${entry.id}`}
+                        aria-describedby={titleId}
+                        isDisabled={readOnlySession}
+                        onPress={() => {
+                          handleUseSkillInChat(entry.id);
+                        }}
+                      >
+                        <MessageSquare size={14} strokeWidth={1.85} aria-hidden="true" />
+                        <span>Utiliser dans le chat</span>
+                      </Button>
+                      <Button
+                        className={
+                          readOnlySession
+                            ? "control-button control-button-primary"
+                            : "control-button"
+                        }
+                        aria-expanded={expanded}
+                        aria-controls={previewId}
+                        aria-describedby={titleId}
+                        onPress={() => {
+                          handleSelectSyncedSkill(expanded ? null : entry.id);
+                        }}
+                      >
+                        {expanded ? "Masquer les consignes" : "Voir les consignes"}
+                      </Button>
                     </div>
-                  ) : null}
-                  <div className="space-actions">
-                    <Button
-                      className="control-button control-button-primary"
-                      data-testid={`aifm-skill-use-chat-${entry.id}`}
-                      onPress={() => {
-                        handleUseSkillInChat(entry.id);
-                      }}
-                    >
-                      <MessageSquare size={14} strokeWidth={1.85} aria-hidden="true" />
-                      <span>Utiliser dans le chat</span>
-                    </Button>
-                    <Button
-                      className="control-button"
-                      aria-expanded={expanded}
-                      onPress={() => {
-                        handleSelectSyncedSkill(expanded ? null : entry.id);
-                      }}
-                    >
-                      {expanded ? "Masquer les consignes" : "Voir les consignes"}
-                    </Button>
-                  </div>
-                  {expanded ? (
-                    <div
-                      className="exploration-contract"
-                      data-testid={`aifm-skill-preview-${entry.id}`}
-                    >
-                      {entry.markdown.trim().length > 0 ? (
-                        <ChatMarkdown body={entry.markdown} transport={transport} />
-                      ) : (
-                        <p className="catalog-caption">Aucune consigne Markdown renseignée.</p>
-                      )}
-                    </div>
-                  ) : null}
+                    {expanded ? (
+                      <div
+                        id={previewId}
+                        className="exploration-contract"
+                        data-testid={`aifm-skill-preview-${entry.id}`}
+                      >
+                        {entry.markdown.trim().length > 0 ? (
+                          <ChatMarkdown body={entry.markdown} transport={transport} />
+                        ) : (
+                          <p className="catalog-caption">Aucune consigne Markdown renseignée.</p>
+                        )}
+                      </div>
+                    ) : null}
+                  </article>
                 </li>
               );
             })}
@@ -691,7 +1229,7 @@ export function StudioSpace({
             const isPublished = entry.status === "published";
             const isDeprecated = entry.status === "deprecated";
             const isRevoked = entry.status === "revoked";
-            const customReason = lifecycleReasons[key] ?? "";
+            const customReason = lifecycleReasons.get(key) ?? "";
             return (
               <li key={key} className="exploration-card">
                 <div className="catalog-row">
@@ -703,8 +1241,8 @@ export function StudioSpace({
                     </span>
                   </div>
                   <CatalogStatus
-                    label={publicationLabels[entry.status] ?? entry.status}
-                    tone={isPublished ? "success" : isRevoked ? "danger" : "neutral"}
+                    label={publicationLabels.get(entry.status) ?? entry.status}
+                    tone={publicationStatusTone(entry.status)}
                   />
                 </div>
                 {entry.aggregateId ? (
@@ -728,14 +1266,12 @@ export function StudioSpace({
                         data-testid={`resume-skill-draft-${entry.aggregateId}`}
                         onPress={() => {
                           if (!entry.aggregateId) return;
-                          const draftUuid = entry.aggregateId;
-                          setResumedDraft((prev) => ({
-                            id: draftUuid,
-                            skillId: entry.id,
-                            revision: entry.revision,
-                            status: entry.status,
-                            nonce: (prev?.nonce ?? 0) + 1,
-                          }));
+                          // AUI-4491 : protéger toute modification non enregistrée avant de remplacer le brouillon.
+                          if (draftEditorDirty) {
+                            setPendingDraftSwitch({ kind: "resume", entry });
+                            return;
+                          }
+                          applyDraftSwitch({ kind: "resume", entry });
                         }}
                       >
                         Reprendre le brouillon
@@ -776,7 +1312,11 @@ export function StudioSpace({
                             placeholder="Ex. remplacée par la version suivante"
                             onChange={(event) => {
                               const nextValue = event.currentTarget.value;
-                              setLifecycleReasons((prev) => ({ ...prev, [key]: nextValue }));
+                              setLifecycleReasons((prev) => {
+                                const next = new Map(prev);
+                                next.set(key, nextValue);
+                                return next;
+                              });
                             }}
                           />
                         </label>
@@ -824,7 +1364,7 @@ export function StudioSpace({
                       ["Référence", entry.aggregateId],
                       ["Portée", scopeLabel(entry.namespace, activeProject, projectName)],
                       ["Révision", entry.revision],
-                      ["État", publicationLabels[entry.status] ?? entry.status],
+                      ["État", publicationLabels.get(entry.status) ?? entry.status],
                     ]}
                   />
                 </CatalogDetails>
@@ -883,6 +1423,21 @@ export function StudioSpace({
         <ul className="exploration-cards" aria-busy={rolesRefreshing || undefined}>
           {page.items.map((entry) => {
             const key = entryKey(entry);
+            const isRoleDraft = entry.status === "draft" || entry.status === "validated";
+            const localValidatedRev = entry.aggregateId
+              ? (validatedRoleRevisionByDraft.get(entry.aggregateId) ?? null)
+              : null;
+            const roleValidated =
+              entry.status === "validated" ||
+              (localValidatedRev !== null && localValidatedRev >= entry.revision);
+            const effectiveRoleRevision =
+              localValidatedRev !== null && localValidatedRev > entry.revision
+                ? localValidatedRev
+                : entry.revision;
+            const selectedRoleReceiptId = entry.aggregateId
+              ? (roleReceiptByDraft.get(entry.aggregateId) ?? "")
+              : "";
+            const lifecycleOpen = openRoleLifecycleKey === key;
             return (
               <li key={key} className="exploration-card">
                 <div className="catalog-row">
@@ -894,25 +1449,27 @@ export function StudioSpace({
                     </span>
                   </div>
                   <CatalogStatus
-                    label={publicationLabels[entry.status] ?? entry.status}
-                    tone={entry.status === "published" ? "success" : "neutral"}
+                    label={publicationLabels.get(entry.status) ?? entry.status}
+                    tone={publicationStatusTone(entry.status)}
                   />
                 </div>
                 {entry.aggregateId ? (
                   <>
-                    <Button
-                      className="control-button"
-                      aria-expanded={preview?.kind === "role" && preview.key === key}
-                      onPress={() => {
-                        setPreview(
-                          preview?.kind === "role" && preview.key === key
-                            ? null
-                            : { kind: "role", key },
-                        );
-                      }}
-                    >
-                      Voir le rôle et ses autorisations
-                    </Button>
+                    <div className="space-actions">
+                      <Button
+                        className="control-button"
+                        aria-expanded={preview?.kind === "role" && preview.key === key}
+                        onPress={() => {
+                          setPreview(
+                            preview?.kind === "role" && preview.key === key
+                              ? null
+                              : { kind: "role", key },
+                          );
+                        }}
+                      >
+                        Voir le rôle et ses autorisations
+                      </Button>
+                    </div>
                     {preview?.kind === "role" && preview.key === key ? (
                       <RegistryPreview
                         key={`${activeProject ?? "global"}:${key}`}
@@ -920,8 +1477,110 @@ export function StudioSpace({
                         projectId={activeProject}
                         kind="role"
                         aggregateId={entry.aggregateId}
-                        draft={entry.status === "draft" || entry.status === "validated"}
+                        draft={isRoleDraft}
                       />
+                    ) : null}
+                    {isRoleDraft ? (
+                      <details
+                        className="catalog-details"
+                        open={lifecycleOpen}
+                        data-testid={`role-draft-lifecycle-${entry.aggregateId}`}
+                        onToggle={(event) => {
+                          setOpenRoleLifecycleKey(event.currentTarget.open ? key : null);
+                        }}
+                      >
+                        <summary>Valider et publier {entry.id}</summary>
+                        <div className="catalog-details-body">
+                          <CatalogSteps
+                            label={`Étapes de publication du rôle ${entry.id}`}
+                            labels={["Brouillon", "Vérification", "Publication"]}
+                            activeStep={roleValidated ? 2 : 1}
+                          />
+                          <div className="space-actions">
+                            <Button
+                              className="control-button control-button-primary"
+                              data-testid={`validate-role-draft-${entry.aggregateId}`}
+                              isDisabled={readOnlySession || busy || commandBlocked}
+                              onPress={() => {
+                                if (readOnlySession || commandBlocked || !entry.aggregateId) return;
+                                void command.submit("ValidateRole", {
+                                  projectId: activeProject,
+                                  aggregateId: entry.aggregateId,
+                                  expectedRevision: effectiveRoleRevision,
+                                  payload: {},
+                                });
+                              }}
+                            >
+                              Vérifier le brouillon de rôle
+                            </Button>
+                          </div>
+                          {!roleValidated ? (
+                            <p className="catalog-caption" role="note">
+                              Vérifiez d’abord cette révision du brouillon avant de pouvoir la
+                              publier.
+                            </p>
+                          ) : null}
+                          {activeProject ? (
+                            <SmartField
+                              label={`Reçu de découverte pour ${entry.id}`}
+                              options={roleReceiptChoices}
+                              placeholder="Requis avant publication : choisir un reçu de découverte"
+                              clearable
+                              value={selectedRoleReceiptId}
+                              onValueChange={(nextId) => {
+                                const draftUuid = entry.aggregateId;
+                                if (!draftUuid) return;
+                                setRoleReceiptByDraft((prev) => {
+                                  const next = new Map(prev);
+                                  if (nextId) {
+                                    next.set(draftUuid, nextId);
+                                  } else {
+                                    next.delete(draftUuid);
+                                  }
+                                  return next;
+                                });
+                              }}
+                              loading={roleReceiptsRead.state === "loading"}
+                              disabled={readOnlySession || busy || commandBlocked}
+                              emptyMessage="Aucun reçu de découverte dans ce projet."
+                            />
+                          ) : (
+                            <p className="catalog-caption" role="note">
+                              Sélectionnez un projet pour associer un reçu de découverte avant
+                              publication.
+                            </p>
+                          )}
+                          <div className="space-actions">
+                            <Button
+                              className="control-button"
+                              data-testid={`publish-role-draft-${entry.aggregateId}`}
+                              isDisabled={
+                                readOnlySession || busy || commandBlocked || !roleValidated
+                              }
+                              onPress={() => {
+                                if (
+                                  readOnlySession ||
+                                  commandBlocked ||
+                                  !roleValidated ||
+                                  !entry.aggregateId
+                                ) {
+                                  return;
+                                }
+                                void command.submit("PublishRoleVersion", {
+                                  projectId: activeProject,
+                                  aggregateId: entry.aggregateId,
+                                  expectedRevision: effectiveRoleRevision,
+                                  payload: selectedRoleReceiptId
+                                    ? { discovery_receipt_id: selectedRoleReceiptId }
+                                    : {},
+                                });
+                              }}
+                            >
+                              Publier le rôle
+                            </Button>
+                          </div>
+                        </div>
+                      </details>
                     ) : null}
                   </>
                 ) : null}
@@ -974,6 +1633,19 @@ export function StudioSpace({
     );
   }
 
+  // AUI-4855 : nommer explicitement la portée consultée (projet ou globale).
+  const activeScopeSummary = activeProject
+    ? projectName
+      ? `le projet « ${projectName} »`
+      : "le projet actif"
+    : "la portée globale (tous les projets)";
+  const emptySkillsLabel = debouncedSearch
+    ? "Aucune compétence correspondante."
+    : `Aucune compétence dans ${activeScopeSummary}.`;
+  const emptyRolesLabel = debouncedSearch
+    ? "Aucun rôle correspondant."
+    : `Aucun rôle dans ${activeScopeSummary}.`;
+
   return (
     <section className="catalog-page exploration-page studio-page" aria-labelledby={headingId}>
       <CatalogHeader
@@ -995,6 +1667,10 @@ export function StudioSpace({
           allowCustomValue
           clearable
         />
+        <p className="catalog-caption" data-testid="studio-active-scope">
+          Portée consultée :{" "}
+          {activeProject ? (projectName ?? "Projet actif") : "Tous les projets (portée globale)"}
+        </p>
       </section>
       <div className="catalog-layout">
         <section className="catalog-pane" aria-label="Catalogue des compétences">
@@ -1004,34 +1680,57 @@ export function StudioSpace({
               Actualisation des compétences…
             </p>
           ) : null}
-          {skillsRefreshing && skillsPage ? (
-            skillsPage.items.length === 0 ? (
-              <p className="space-empty-note">
-                {debouncedSearch
-                  ? "Aucune compétence correspondante."
-                  : "Aucune compétence dans cette portée."}
-              </p>
-            ) : (
-              renderSkillsList(skillsPage)
-            )
+          {skillsPage && skillsPage.items.length > 0 && skillsRead.state !== "error" ? (
+            renderSkillsList(skillsPage)
+          ) : skillsRefreshing && skillsPage ? (
+            <div className="catalog-stack">
+              <p className="space-empty-note">{emptySkillsLabel}</p>
+              {debouncedSearch ? (
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setSearch("");
+                    }}
+                  >
+                    Effacer le filtre
+                  </Button>
+                </div>
+              ) : null}
+            </div>
           ) : (
-            <QueryStateView
-              reading={skillsRead}
-              emptyCheck={(page) => page.items.length === 0}
-              emptyLabel={
-                debouncedSearch
-                  ? "Aucune compétence correspondante."
-                  : "Aucune compétence dans cette portée."
-              }
-              loadingLabel="Chargement des compétences…"
-              errorLabel="Impossible de charger les compétences."
-              onRetry={refresh}
-            >
-              {(page) => renderSkillsList(page)}
-            </QueryStateView>
+            <>
+              <QueryStateView
+                reading={skillsRead}
+                emptyCheck={(page) => page.items.length === 0}
+                emptyLabel={emptySkillsLabel}
+                loadingLabel="Chargement des compétences…"
+                errorLabel="Impossible de charger les compétences."
+                onRetry={refresh}
+              >
+                {(page) => renderSkillsList(page)}
+              </QueryStateView>
+              {debouncedSearch &&
+              skillsRead.state === "ready" &&
+              skillsRead.data.items.length === 0 ? (
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    data-testid="studio-clear-skills-filter"
+                    onPress={() => {
+                      setSearch("");
+                    }}
+                  >
+                    Effacer le filtre
+                  </Button>
+                </div>
+              ) : null}
+            </>
           )}
           <SkillDraftEditor
-            key={`${activeProject ?? "global"}:${activeDraftId}:${String(resumedDraft?.nonce ?? 0)}`}
+            key={`${activeProject ?? "global"}:${activeDraftId}:${String(
+              resumedDraft?.nonce ?? 0,
+            )}`}
             draftId={activeDraftId}
             transport={transport}
             projectId={activeProject}
@@ -1039,10 +1738,13 @@ export function StudioSpace({
             resumedDraft={resumedDraft}
             initialReceiptId={initialReceiptId}
             {...(projectsDir.projects.length > 0 ? { availableProjects } : {})}
+            onDirtyChange={setDraftEditorDirty}
             onResetNewDraft={() => {
-              setResumedDraft(null);
-              setInitialReceiptId(null);
-              setFreshDraftId(newUuid());
+              if (draftEditorDirty) {
+                setPendingDraftSwitch({ kind: "new" });
+                return;
+              }
+              applyDraftSwitch({ kind: "new" });
             }}
             onChange={refresh}
           />
@@ -1055,23 +1757,52 @@ export function StudioSpace({
               Actualisation des rôles…
             </p>
           ) : null}
-          {rolesRefreshing && rolesPage ? (
-            rolesPage.items.length === 0 ? (
-              <p className="space-empty-note">Aucun rôle dans cette portée.</p>
-            ) : (
-              renderRolesList(rolesPage)
-            )
+          {rolesPage && rolesPage.items.length > 0 && rolesRead.state !== "error" ? (
+            renderRolesList(rolesPage)
+          ) : rolesRefreshing && rolesPage ? (
+            <div className="catalog-stack">
+              <p className="space-empty-note">{emptyRolesLabel}</p>
+              {debouncedSearch ? (
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setSearch("");
+                    }}
+                  >
+                    Effacer le filtre
+                  </Button>
+                </div>
+              ) : null}
+            </div>
           ) : (
-            <QueryStateView
-              reading={rolesRead}
-              emptyCheck={(page) => page.items.length === 0}
-              emptyLabel="Aucun rôle dans cette portée."
-              loadingLabel="Chargement des rôles…"
-              errorLabel="Impossible de charger les rôles."
-              onRetry={refresh}
-            >
-              {(page) => renderRolesList(page)}
-            </QueryStateView>
+            <>
+              <QueryStateView
+                reading={rolesRead}
+                emptyCheck={(page) => page.items.length === 0}
+                emptyLabel={emptyRolesLabel}
+                loadingLabel="Chargement des rôles…"
+                errorLabel="Impossible de charger les rôles."
+                onRetry={refresh}
+              >
+                {(page) => renderRolesList(page)}
+              </QueryStateView>
+              {debouncedSearch &&
+              rolesRead.state === "ready" &&
+              rolesRead.data.items.length === 0 ? (
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    data-testid="studio-clear-roles-filter"
+                    onPress={() => {
+                      setSearch("");
+                    }}
+                  >
+                    Effacer le filtre
+                  </Button>
+                </div>
+              ) : null}
+            </>
           )}
           <CatalogDetails title="Nouveau rôle">
             <SmartField
@@ -1094,7 +1825,7 @@ export function StudioSpace({
             <SmartField
               label="Compétence associée"
               options={skillOptions}
-              value={resolvedRoleSkill ? skillRefKey(resolvedRoleSkill) : ""}
+              value={eligibleRoleSkill ? skillRefKey(eligibleRoleSkill) : ""}
               onValueChange={(nextKey) => {
                 if (!nextKey) {
                   setSelectedRoleSkill(null);
@@ -1104,41 +1835,53 @@ export function StudioSpace({
                 setSelectedRoleSkill(picked ?? null);
               }}
               clearable
+              emptyMessage={`Aucune compétence publiée dans ${activeScopeSummary}.`}
             />
-            {resolvedRoleSkill ? (
+            {eligibleRoleSkill ? (
               <p className="catalog-caption" data-testid="role-selected-skill-summary">
-                Référence retenue : {resolvedRoleSkill.id} (v{String(resolvedRoleSkill.version)},{" "}
-                {scopeLabel(resolvedRoleSkill.namespace, activeProject, projectName)})
+                Référence retenue : {eligibleRoleSkill.id} (v
+                {String(eligibleRoleSkill.version)},{" "}
+                {scopeLabel(eligibleRoleSkill.namespace, activeProject, projectName)})
               </p>
-            ) : null}
+            ) : resolvedRoleSkill !== null ? (
+              <p
+                className="catalog-caption"
+                role="alert"
+                data-testid="role-skill-ineligible-notice"
+              >
+                La compétence sélectionnée (« {resolvedRoleSkill.id} ») n’est plus publiée :
+                choisissez une version publiée admissible avant de créer ce rôle.
+              </p>
+            ) : (
+              <p className="catalog-caption" role="note" data-testid="role-skill-required-notice">
+                Sélectionnez une compétence publiée associée pour créer ce brouillon de rôle.
+              </p>
+            )}
             <div className="space-actions">
               <Button
                 className="control-button"
-                isDisabled={readOnlySession || busy || commandBlocked || !roleName.trim()}
+                isDisabled={
+                  readOnlySession ||
+                  busy ||
+                  commandBlocked ||
+                  !roleName.trim() ||
+                  eligibleRoleSkill === null
+                }
                 onPress={() => {
-                  if (readOnlySession || commandBlocked) return;
+                  if (readOnlySession || commandBlocked || !eligibleRoleSkill) return;
                   const trimmedRole = roleName.trim();
-                  const matchedSkill =
-                    resolvedRoleSkill &&
-                    resolvedRoleSkill.status === "published" &&
-                    resolvedRoleSkill.version > 0
-                      ? resolvedRoleSkill
-                      : undefined;
-                  const skillDepRef = matchedSkill
-                    ? skillRefKey(matchedSkill)
-                    : (resolvedRoleSkill?.id ?? "");
+                  const skillDepRef = skillRefKey(eligibleRoleSkill);
                   void command.submit("CreateRoleDraft", {
                     projectId: activeProject,
                     payload: {
                       role_id: trimmedRole,
                       scope_kind: activeProject ? "project" : "global",
-                      skills: skillDepRef ? [skillDepRef] : [],
+                      skills: [skillDepRef],
                       content: buildCanonicalRoleDocument(
                         trimmedRole,
                         roleLevel,
-                        resolvedRoleSkill?.id ?? "",
                         activeProject,
-                        matchedSkill,
+                        eligibleRoleSkill,
                       ),
                     },
                   });
@@ -1150,6 +1893,25 @@ export function StudioSpace({
           </CatalogDetails>
         </section>
       </div>
+      <InlineConfirmDialog
+        open={pendingDraftSwitch !== null}
+        title="Abandonner les modifications non enregistrées ?"
+        description="Des modifications locales sont en cours dans le brouillon de compétence ouvert. Continuer remplacera le formulaire sans les enregistrer."
+        confirmLabel="Abandonner et continuer"
+        cancelLabel="Conserver le brouillon en cours"
+        tone="warning"
+        testId="draft-switch-confirm-dialog"
+        onConfirm={() => {
+          const action = pendingDraftSwitch;
+          setPendingDraftSwitch(null);
+          if (action) {
+            applyDraftSwitch(action);
+          }
+        }}
+        onCancel={() => {
+          setPendingDraftSwitch(null);
+        }}
+      />
       <InlineConfirmDialog
         open={pendingLifecycleAction !== null}
         title={

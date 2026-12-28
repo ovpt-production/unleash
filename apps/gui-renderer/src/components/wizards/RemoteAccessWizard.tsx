@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Globe, Laptop, Lock, ShieldCheck, Wifi } from "lucide-react";
 import { isEnterprisePolicyLocked, isK8sManagedWorkspace } from "../../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import { useToast } from "../ui/ToastProvider";
 import { resolveHumanActor } from "../ui/humanIdentity";
-import type { WebAuthMode } from "../../ipc/webBridge";
+import type { WebAuthStatus, WebAuthMode } from "../../ipc/webBridge";
+import "../providerProfilesV2.css";
 
 function authModeHumanLabel(mode: WebAuthMode, remoteMode: boolean): string {
   switch (mode) {
@@ -32,8 +33,26 @@ export function RemoteAccessWizard() {
   const { notify } = useToast();
   const [step, setStep] = useState<1 | 2>(1);
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState<{
+    readonly kind: "unavailable" | "denied";
+    readonly message: string;
+  } | null>(null);
+  const cmdCodeRef = useRef<HTMLElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
-  const session = runtime.remoteSession;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const session: WebAuthStatus | null = runtime.remoteSession;
   const isConfinedK8s =
     isEnterprisePolicyLocked(session) ||
     isK8sManagedWorkspace(session) ||
@@ -44,35 +63,79 @@ export function RemoteAccessWizard() {
   const protocol = typeof window === "undefined" ? "https:" : window.location.protocol;
   const isHttps = protocol === "https:";
   const isSecure = typeof window === "undefined" ? true : window.isSecureContext;
+  const clipboardApi: Clipboard | undefined =
+    typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+  const hasClipboardWrite = typeof clipboardApi?.writeText === "function";
 
   const recommendedCli = isWeb
     ? "unleash worker pair --hector-intent-stdin --endpoint https://<hote-hector> --state-dir <repertoire-etat>"
     : "unleash web serve --listen 127.0.0.1:8443 --auth-mode one_time_code";
   const activeStep: 1 | 2 = isConfinedK8s ? 1 : step;
 
+  function selectCommandText() {
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    const node = cmdCodeRef.current;
+    if (!node) return;
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    } catch {
+      // Ignore environments without DOM Selection API.
+    }
+  }
+
   function copyCommand() {
-    const notifyFailure = () => {
+    setCopyFeedback(null);
+    const handleDenied = () => {
+      if (!mountedRef.current) return;
+      selectCommandText();
+      const message =
+        "Accès au presse-papiers refusé par le navigateur. La commande a été sélectionnée pour une copie manuelle (Ctrl+C / Cmd+C).";
+      setCopyFeedback({ kind: "denied", message });
       notify({
-        title: "Copie indisponible",
-        description: "Le presse-papiers requiert une connexion sécurisée (HTTPS ou localhost).",
+        title: "Copie refusée",
+        description: message,
+        tone: "attention",
+      });
+    };
+    const handleUnavailable = () => {
+      if (!mountedRef.current) return;
+      selectCommandText();
+      const message = !isSecure
+        ? "Le presse-papiers automatique est restreint hors contexte sécurisé (HTTPS ou localhost). La commande a été sélectionnée pour une copie manuelle."
+        : "Votre navigateur n’expose pas la fonction de copie automatique. La commande a été sélectionnée pour une copie manuelle (Ctrl+C / Cmd+C).";
+      setCopyFeedback({ kind: "unavailable", message });
+      notify({
+        title: "Copie automatique indisponible",
+        description: message,
         tone: "attention",
       });
     };
     try {
       const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
-      if (!clipboard?.writeText) {
-        notifyFailure();
+      if (typeof clipboard?.writeText !== "function") {
+        handleUnavailable();
         return;
       }
       void clipboard.writeText(recommendedCli).then(() => {
+        if (!mountedRef.current) return;
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
         setCopiedCmd(true);
         notify({ title: "Commande copiée", tone: "success", durationMs: 2200 });
-        window.setTimeout(() => {
-          setCopiedCmd(false);
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null;
+          if (mountedRef.current) {
+            setCopiedCmd(false);
+          }
         }, 1600);
-      }, notifyFailure);
+      }, handleDenied);
     } catch {
-      notifyFailure();
+      handleDenied();
     }
   }
 
@@ -106,23 +169,33 @@ export function RemoteAccessWizard() {
         <nav className="ui-wizard-steps" aria-label="Étapes de l’assistant d’accès distant">
           <button
             type="button"
-            className="ui-wizard-step-tab"
+            className={
+              activeStep === 1
+                ? "ui-wizard-step-tab ui-wizard-step-tab-active"
+                : "ui-wizard-step-tab"
+            }
             aria-current={activeStep === 1 ? "step" : undefined}
             onClick={() => {
               setStep(1);
             }}
           >
+            {activeStep === 1 ? <Check size={13} strokeWidth={2.4} aria-hidden="true" /> : null}
             <span>1</span>
             État de la connexion
           </button>
           <button
             type="button"
-            className="ui-wizard-step-tab"
+            className={
+              activeStep === 2
+                ? "ui-wizard-step-tab ui-wizard-step-tab-active"
+                : "ui-wizard-step-tab"
+            }
             aria-current={activeStep === 2 ? "step" : undefined}
             onClick={() => {
               setStep(2);
             }}
           >
+            {activeStep === 2 ? <Check size={13} strokeWidth={2.4} aria-hidden="true" /> : null}
             <span>2</span>
             Guide d’appairage
           </button>
@@ -178,8 +251,18 @@ export function RemoteAccessWizard() {
                 <dt>Contexte navigateur</dt>
                 <dd>
                   {isSecure
-                    ? "Contexte sécurisé actif (presse-papiers disponible)"
-                    : "Contexte non sécurisé (presse-papiers restreint)"}
+                    ? "Contexte sécurisé actif"
+                    : "Contexte non sécurisé (HTTP hors boucle locale)"}
+                </dd>
+              </div>
+              <div className="ui-struct-kv-item">
+                <dt>Presse-papiers</dt>
+                <dd>
+                  {!isSecure
+                    ? "Restreint hors contexte sécurisé (sélection manuelle requise)"
+                    : hasClipboardWrite
+                      ? "Fonction de copie détectée (sous réserve d’autorisation navigateur)"
+                      : "Fonction de copie absente dans ce navigateur (sélection manuelle requise)"}
                 </dd>
               </div>
               <div className="ui-struct-kv-item">
@@ -225,7 +308,9 @@ export function RemoteAccessWizard() {
               : "Lancez le serveur Web opt-in derrière un proxy HTTPS ou sur votre poste local :"}
           </p>
           <div className="ui-remote-cmd-box">
-            <code className="mono">{recommendedCli}</code>
+            <code ref={cmdCodeRef} className="mono">
+              {recommendedCli}
+            </code>
             <button
               type="button"
               className="control-button"
@@ -239,7 +324,22 @@ export function RemoteAccessWizard() {
               )}
               <span>{copiedCmd ? "Copié" : "Copier"}</span>
             </button>
+            {!hasClipboardWrite || copyFeedback !== null ? (
+              <button
+                type="button"
+                className="control-button"
+                onClick={selectCommandText}
+                data-testid="remote-select-command"
+              >
+                Sélectionner manuellement
+              </button>
+            ) : null}
           </div>
+          {copyFeedback ? (
+            <p className="space-muted" role="alert" data-testid="remote-copy-feedback">
+              {copyFeedback.message}
+            </p>
+          ) : null}
           {isWeb ? (
             <p className="space-muted">
               Aide détaillée des options sur l’hôte :{" "}

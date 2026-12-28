@@ -18,6 +18,7 @@ import { ShellIcon } from "./ShellIcon";
 import "./remoteAuth.css";
 
 export const SSO_SILENT_TRIED_STORAGE_KEY = "ovpt-unleash-sso-tried";
+export const SILENT_SSO_FALLBACK_TIMEOUT_MS = 4000;
 
 export type AuthRetryOutcome = "authenticated" | "unauthenticated" | "unreachable";
 
@@ -170,15 +171,22 @@ function readCurrentRelativeReturnTo(): string {
   if (typeof window === "undefined") {
     return "/";
   }
+  const basePath = readWebBasePath();
   const rawPathname = window.location.pathname || "/";
-  const safePath =
+  const isSafePath =
     rawPathname.startsWith("/") &&
     !rawPathname.startsWith("//") &&
-    !rawPathname.includes("/api/v1/auth/oidc/")
-      ? rawPathname
-      : "/";
+    !rawPathname.includes("/api/v1/auth/oidc/");
+  let safePath = isSafePath ? rawPathname : basePath ? `${basePath}/` : "/";
+  // AUI-3522 : la racine préfixée sans barre finale (ex. /unleash?foo=1) doit être normalisée
+  // en /unleash/ afin que le serveur ne préfixe pas une seconde fois l’adresse de retour.
+  if (basePath && safePath === basePath) {
+    safePath = `${basePath}/`;
+  }
   const params = new URLSearchParams(window.location.search);
   params.delete("sso");
+  params.delete("error");
+  params.delete("auth_error");
   const queryString = params.toString();
   return queryString.length > 0 ? `${safePath}?${queryString}` : safePath;
 }
@@ -240,6 +248,7 @@ export function RemoteAuthGate({
   const [errorKind, setErrorKind] = useState<AuthErrorKind>(null);
   const [invalidField, setInvalidField] = useState<InvalidField>(null);
   const [silentSsoRedirecting, setSilentSsoRedirecting] = useState(false);
+  const [silentSsoFallbackReady, setSilentSsoFallbackReady] = useState(false);
   const [checkingSession, setCheckingSession] = useState(false);
   const [retryFeedback, setRetryFeedback] = useState<{
     readonly tone: "warning" | "danger";
@@ -262,15 +271,42 @@ export function RemoteAuthGate({
 
   const urlQueryState = useMemo(() => {
     if (typeof window === "undefined") {
-      return { ssoRequired: false, hasAuthError: false, currentRelPath: "/" };
+      return {
+        ssoRequired: false,
+        hasAuthError: false,
+        authErrorCode: null as string | null,
+        currentRelPath: "/",
+      };
     }
     const params = new URLSearchParams(window.location.search);
+    const rawError = params.get("error")?.trim() || params.get("auth_error")?.trim() || null;
     return {
       ssoRequired: params.get("sso") === "required",
-      hasAuthError: Boolean(params.get("error")) || Boolean(params.get("auth_error")),
+      hasAuthError: rawError !== null && rawError.length > 0,
+      authErrorCode: rawError,
       currentRelPath: readCurrentRelativeReturnTo(),
     };
   }, []);
+
+  // AUI-3435 : afficher une explication générique de reprise lorsque le retour SSO porte ?error ou ?auth_error.
+  const oidcReturnErrorMessage = useMemo(() => {
+    if (
+      authStatus.auth_mode !== "oidc" ||
+      authStatus.authenticated ||
+      !urlQueryState.hasAuthError
+    ) {
+      return null;
+    }
+    if (urlQueryState.authErrorCode === "access_denied") {
+      return "La connexion SSO a été annulée ou refusée. Vous pouvez relancer la connexion manuellement ci-dessous.";
+    }
+    return "Le retour d’authentification SSO a échoué. Relancez la connexion manuellement ci-dessous.";
+  }, [
+    authStatus.auth_mode,
+    authStatus.authenticated,
+    urlQueryState.authErrorCode,
+    urlQueryState.hasAuthError,
+  ]);
 
   const navigateTo = useCallback(
     (url: string): void => {
@@ -295,6 +331,7 @@ export function RemoteAuthGate({
     postLogoutEndSessionUrl === null &&
     postLogoutPropagation === null &&
     errorMessage === null &&
+    !silentSsoFallbackReady &&
     !readSilentSsoTriedFlag();
 
   useEffect(() => {
@@ -310,6 +347,34 @@ export function RemoteAuthGate({
     });
     navigateTo(silentUrl);
   }, [effectiveOidcLoginUrl, navigateTo, shouldAutoSilentSso, urlQueryState.currentRelPath]);
+
+  // AUI-3436 : si la navigation silencieuse ne quitte pas la page (blocage navigateur,
+  // restauration bfcache ou retour d’onglet), rétablir le bouton manuel sans seconde tentative auto.
+  useEffect(() => {
+    if (!silentSsoRedirecting || typeof window === "undefined") {
+      return;
+    }
+    const restoreManualEntry = (): void => {
+      setSilentSsoRedirecting(false);
+      setSilentSsoFallbackReady(true);
+    };
+    const timer = window.setTimeout(restoreManualEntry, SILENT_SSO_FALLBACK_TIMEOUT_MS);
+    const handlePageShow = (): void => {
+      restoreManualEntry();
+    };
+    const handleVisibilityChange = (): void => {
+      if (document.visibilityState === "visible") {
+        restoreManualEntry();
+      }
+    };
+    window.addEventListener("pageshow", handlePageShow);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pageshow", handlePageShow);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [silentSsoRedirecting]);
 
   const handlePasswordSubmit = async (event: SyntheticEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -432,6 +497,8 @@ export function RemoteAuthGate({
   };
 
   const handleOidcLogin = (): void => {
+    setSilentSsoRedirecting(false);
+    setSilentSsoFallbackReady(true);
     const manualUrl = buildOidcLoginTarget(effectiveOidcLoginUrl, {
       silent: false,
       returnTo: readCurrentRelativeReturnTo(),
@@ -439,6 +506,7 @@ export function RemoteAuthGate({
     navigateTo(manualUrl);
   };
 
+  const displayedErrorMessage = errorMessage ?? oidcReturnErrorMessage;
   const usernameHasError = errorMessage !== null && invalidField === "username";
   const passwordHasError = errorMessage !== null && invalidField === "password";
   const codeHasError = errorMessage !== null && invalidField === "code";
@@ -448,7 +516,7 @@ export function RemoteAuthGate({
     authStatus.auth_mode === "oidc" && (shouldAutoSilentSso || silentSsoRedirecting);
   const visualState: AuthGateVisualState = isOidcLoading
     ? "loading"
-    : errorMessage !== null
+    : displayedErrorMessage !== null
       ? "error"
       : showSessionExpiredNotice ||
           postLogoutPropagation !== null ||
@@ -544,7 +612,7 @@ export function RemoteAuthGate({
               </div>
             ) : null}
 
-            {errorMessage !== null ? (
+            {displayedErrorMessage !== null ? (
               <div
                 ref={errorAlertRef}
                 tabIndex={-1}
@@ -552,10 +620,26 @@ export function RemoteAuthGate({
                 className="ovpt-auth-gate__alert ovpt-auth-gate__alert--danger"
                 role="alert"
                 data-testid="remote-auth-error"
-                data-error-kind={errorKind ?? undefined}
+                data-error-kind={
+                  errorKind ?? (oidcReturnErrorMessage ? "oidc_return_error" : undefined)
+                }
               >
                 <Icon name="alert" />
-                <span>{errorMessage}</span>
+                <span>{displayedErrorMessage}</span>
+              </div>
+            ) : null}
+
+            {silentSsoFallbackReady && !isOidcLoading && displayedErrorMessage === null ? (
+              <div
+                className="ovpt-auth-gate__alert ovpt-auth-gate__alert--warn"
+                role="status"
+                data-testid="remote-auth-sso-fallback-notice"
+              >
+                <Icon name="alert" />
+                <span>
+                  La vérification automatique de session n’a pas abouti. Cliquez sur « Se connecter
+                  avec OVPT SSO » pour poursuivre.
+                </span>
               </div>
             ) : null}
 
@@ -735,15 +819,26 @@ export function RemoteAuthGate({
             ) : authStatus.auth_mode === "oidc" ? (
               <div className="ovpt-auth-gate__actions" data-testid="remote-auth-oidc-panel">
                 {isOidcLoading ? (
-                  <div
-                    className="ovpt-auth-gate__loading"
-                    role="status"
-                    aria-live="polite"
-                    data-testid="remote-auth-sso-loading"
-                  >
-                    <span className="ovpt-auth-gate__spinner" aria-hidden="true" />
-                    <span>Vérification de votre session OVPT SSO…</span>
-                  </div>
+                  <>
+                    <div
+                      className="ovpt-auth-gate__loading"
+                      role="status"
+                      aria-live="polite"
+                      data-testid="remote-auth-sso-loading"
+                    >
+                      <span className="ovpt-auth-gate__spinner" aria-hidden="true" />
+                      <span>Vérification de votre session OVPT SSO…</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="remote-auth-secondary-action"
+                      onClick={handleOidcLogin}
+                      data-testid="remote-auth-oidc-manual-fallback"
+                    >
+                      <ShieldCheck size={16} strokeWidth={2} aria-hidden="true" />
+                      <span>Continuer manuellement avec OVPT SSO</span>
+                    </button>
+                  </>
                 ) : (
                   <button
                     type="button"

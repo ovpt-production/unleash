@@ -14,7 +14,23 @@
     <script src="./theme-sync.js"></script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main role="status" aria-live="polite" lang="fr" data-testid="app-boot-fallback">
+        <h1>OVPT · Unleash</h1>
+        <p>Chargement de l’interface OVPT · Unleash en cours…</p>
+        <p>
+          Si l’application ne s’affiche pas après quelques secondes, rechargez la page ou vérifiez
+          la disponibilité du serveur Web Unleash.
+        </p>
+        <p><a href="">Recharger la page</a></p>
+        <noscript>
+          <p role="alert">
+            JavaScript est nécessaire pour ouvrir OVPT · Unleash. Activez JavaScript dans votre
+            navigateur puis rechargez cette page.
+          </p>
+        </noscript>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -14,6 +14,7 @@ import {
 } from "../ipc/enterpriseCatalog";
 import { NavigationTargetContext } from "../ipc/navigationTarget";
 import { useRuntimeContext } from "../ipc/runtimeContext";
+import { readWebBasePath } from "../ipc/webBridge";
 import type {
   DiffDocument,
   GuiQueryInput,
@@ -53,18 +54,39 @@ import {
 
 // AUI-1091 : mémoriser le dernier createRequest fermé par transport pour survivre aux démontages d'espace.
 const dismissedCreateRequestByTransport = new WeakMap<TransportAdapter, number>();
+// AUI-4567 : mémoriser les cibles de navigation consommées par transport pour éviter toute réapplication au remontage.
+const consumedNavNoncesByTransport = new WeakMap<TransportAdapter, Set<number>>();
 
-const workspaceKindLabels: Readonly<Record<string, string>> = {
-  git_worktree: "Copie Git",
-  directory: "Dossier",
-  document_scope: "Source documentaire",
-};
-const workspaceStatusLabels: Readonly<Record<string, string>> = {
-  active: "Actif",
-  stale: "À vérifier",
-  retired: "Retiré",
-  ready: "Prêt",
-};
+function isNavNonceConsumed(transport: TransportAdapter, nonce: number): boolean {
+  return consumedNavNoncesByTransport.get(transport)?.has(nonce) === true;
+}
+
+function markNavNonceConsumed(transport: TransportAdapter, nonce: number): void {
+  let set = consumedNavNoncesByTransport.get(transport);
+  if (!set) {
+    set = new Set<number>();
+    consumedNavNoncesByTransport.set(transport, set);
+  }
+  set.add(nonce);
+}
+
+const workspaceKindLabels: ReadonlyMap<string, string> = new Map([
+  ["git_worktree", "Copie Git"],
+  ["directory", "Dossier"],
+  ["document_scope", "Source documentaire"],
+]);
+const workspaceStatusLabels: ReadonlyMap<string, string> = new Map([
+  ["active", "Actif"],
+  ["stale", "À vérifier"],
+  ["retired", "Retiré"],
+  ["ready", "Prêt"],
+]);
+
+const storageClockFormat = new Intl.DateTimeFormat("fr-FR", {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
 
 type WorkspaceListItem = {
   readonly id: string;
@@ -92,7 +114,7 @@ function decodeWorkspaces(value: unknown): WorkspacesPage {
       label: path
         ? fileLabel(path)
         : isValidUuid(id)
-          ? (workspaceKindLabels[kind] ?? "Espace sans nom")
+          ? (workspaceKindLabels.get(kind) ?? "Espace sans nom")
           : id,
       repoId: readOptionalString(record, "repo_id"),
       worktreeId: readOptionalString(record, "worktree_id"),
@@ -199,6 +221,27 @@ export function WorkspacesSpace({
     () => (k8sManaged ? resolvePersistentWorkspaceInfo(runtime.remoteSession) : null),
     [k8sManaged, runtime.remoteSession],
   );
+  // AUI-3468 : distinguer un chemin effectivement confirmé par le service du chemin par défaut théorique.
+  const hasConfirmedWorkspaceDir = useMemo(() => {
+    const raw =
+      runtime.remoteSession?.workspace_dir?.trim() ||
+      runtime.remoteSession?.persistent_workspace?.workspace_dir?.trim() ||
+      runtime.persistentWorkspace?.workspace_dir?.trim() ||
+      null;
+    return Boolean(raw);
+  }, [runtime.persistentWorkspace?.workspace_dir, runtime.remoteSession]);
+  // AUI-3527 : permettre l’actualisation explicite de la jauge de stockage et conserver l’heure du relevé.
+  const [livePersistentStats, setLivePersistentStats] = useState<{
+    readonly usedBytes: number | null;
+    readonly limitMib: number | null;
+    readonly workspaceDir: string | null;
+    readonly confirmedDir: boolean;
+    readonly measuredAt: Date;
+  } | null>(null);
+  const [initialMeasuredAt] = useState<Date>(() => new Date());
+  const [storageRefreshLoading, setStorageRefreshLoading] = useState(false);
+  const [storageRefreshError, setStorageRefreshError] = useState<string | null>(null);
+
   const headingId = useId();
   const [attempt, setAttempt] = useState(0);
   const context = useContext(ProjectContext);
@@ -216,16 +259,32 @@ export function WorkspacesSpace({
   const [localWorkspaceSelection, setLocalWorkspaceSelection] = useState<WorkspaceListItem | null>(
     null,
   );
-  const [navTargetNotice, setNavTargetNotice] = useState<string | null>(null);
-  const handledNavNonceRef = useRef<number>(0);
+  const [navTargetNotice, setNavTargetNotice] = useState<{
+    readonly text: string;
+    readonly retryable: boolean;
+  } | null>(null);
+  const [navTargetRetry, setNavTargetRetry] = useState(0);
 
   const [selected, setSelected] = useState<{
     repo: string;
     workspace: string | null;
     path: string;
   } | null>(null);
-  const [urlWorktreePath] = useState<string | null>(() => readUrlSearchParam("worktree"));
-  const [confirmRetireOpen, setConfirmRetireOpen] = useState(false);
+  // AUI-3465 / AUI-3466 : conserver le chemin demandé jusqu’à validation de l’inventaire et signaler son absence.
+  const [requestedWorktreePath, setRequestedWorktreePath] = useState<string | null>(() =>
+    readUrlSearchParam("worktree"),
+  );
+  // AUI-3469 (P1) : figer la cible (identifiant, dépôt, révision, chemin, branche, état) à l’ouverture de la confirmation.
+  const [retireConfirmTarget, setRetireConfirmTarget] = useState<{
+    readonly worktreeId: string;
+    readonly repoId: string;
+    readonly projectId: string;
+    readonly revision: number;
+    readonly path: string;
+    readonly branchRef: string | null;
+    readonly dirty: string;
+  } | null>(null);
+  const [retireGuardNotice, setRetireGuardNotice] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<{ repo: string; source: string; id: string } | null>(
     null,
   );
@@ -303,13 +362,14 @@ export function WorkspacesSpace({
     [activeRepoId, worktreeData],
   );
 
-  // AUI-1097 : consommer une cible interne `NavigationTargetContext` de type `workspace`.
+  // AUI-1097 / AUI-4567 / AUI-4568 : consommer une cible interne `NavigationTargetContext` de type `workspace`
+  // uniquement après aboutissement (libéré si annulé) et persister la consommation par transport.
   useEffect(() => {
     if (
       !navTarget ||
       navTarget.kind !== "workspace" ||
       !navTarget.id ||
-      navTarget.nonce === handledNavNonceRef.current ||
+      isNavNonceConsumed(transport, navTarget.nonce) ||
       !activeProject ||
       !daemonReady
     ) {
@@ -325,15 +385,17 @@ export function WorkspacesSpace({
     const nonce = navTarget.nonce;
     const foundInPage = workspaceRows.find((row) => row.id === targetId);
     if (foundInPage) {
-      handledNavNonceRef.current = nonce;
+      markNavNonceConsumed(transport, nonce);
       if (foundInPage.status === "retired") {
-        setNavTargetNotice(
-          "L’espace de travail demandé est retiré et ne peut plus être sélectionné.",
-        );
+        setNavTargetNotice({
+          text: "L’espace de travail demandé est retiré et ne peut plus être sélectionné.",
+          retryable: false,
+        });
         return;
       }
       setNavTargetNotice(null);
       setSelected(null);
+      setRequestedWorktreePath(null);
       if (context?.setWorkspace) {
         context.setWorkspace({
           id: foundInPage.id,
@@ -350,7 +412,6 @@ export function WorkspacesSpace({
     }
 
     let cancelled = false;
-    handledNavNonceRef.current = nonce;
     void transport
       .executeQuery("GetWorkspace", {
         project_id: activeProject,
@@ -358,6 +419,7 @@ export function WorkspacesSpace({
       })
       .then((response) => {
         if (cancelled) return;
+        markNavNonceConsumed(transport, nonce);
         const item = asOptionalRecord(response.result);
         const wsId = item ? readOptionalString(item, "workspace_id") : null;
         const rootPath = item ? readOptionalString(item, "root_path") : null;
@@ -369,17 +431,20 @@ export function WorkspacesSpace({
           (itemProjectId !== null && itemProjectId !== activeProject) ||
           status === "retired"
         ) {
-          setNavTargetNotice(
-            status === "retired"
-              ? "L’espace de travail demandé est retiré."
-              : "L’espace de travail demandé est introuvable dans ce projet.",
-          );
+          setNavTargetNotice({
+            text:
+              status === "retired"
+                ? "L’espace de travail demandé est retiré."
+                : "L’espace de travail demandé est introuvable dans ce projet.",
+            retryable: false,
+          });
           return;
         }
         const repoId = readOptionalString(item, "repo_id");
         const worktreeId = readOptionalString(item, "worktree_id");
         setNavTargetNotice(null);
         setSelected(null);
+        setRequestedWorktreePath(null);
         if (context?.setWorkspace) {
           context.setWorkspace({
             id: targetId,
@@ -403,7 +468,10 @@ export function WorkspacesSpace({
       })
       .catch(() => {
         if (!cancelled) {
-          setNavTargetNotice("L’espace de travail demandé est introuvable ou indisponible.");
+          setNavTargetNotice({
+            text: "Impossible de charger l’espace de travail demandé.",
+            retryable: true,
+          });
         }
       });
     return () => {
@@ -414,6 +482,7 @@ export function WorkspacesSpace({
     context,
     daemonReady,
     navTarget,
+    navTargetRetry,
     transport,
     workspaceRows,
     workspacesRead.state,
@@ -422,17 +491,27 @@ export function WorkspacesSpace({
   const selectedWorkspace =
     workspaceRows.find((row) => row.id === workspaceId) ??
     (localWorkspaceSelection?.id === workspaceId ? localWorkspaceSelection : undefined);
-  const scopedSelection =
-    selected && selected.repo === activeRepoId && selected.workspace === workspaceId
-      ? selected.path
-      : urlWorktreePath;
-  const manualWorktree = worktrees.find((item) => item.path === scopedSelection);
-  const observedWorktree =
-    manualWorktree ??
-    (contextWorktreeId
-      ? (worktrees.find((item) => item.worktreeId === contextWorktreeId) ??
-        worktrees.find((item) => item.path === selectedWorkspace?.path))
-      : (worktrees.find((item) => item.path === selectedWorkspace?.path) ?? worktrees[0]));
+  const hasManualSelection = Boolean(
+    selected && selected.repo === activeRepoId && selected.workspace === workspaceId,
+  );
+  const activeManualPath = hasManualSelection ? (selected?.path ?? null) : null;
+  const hasExplicitRequestedWorktree = Boolean(!hasManualSelection && requestedWorktreePath);
+  const manualWorktree = activeManualPath
+    ? worktrees.find((item) => item.path === activeManualPath)
+    : undefined;
+  const requestedWorktreeMatch = hasExplicitRequestedWorktree
+    ? worktrees.find((item) => item.path === requestedWorktreePath)
+    : undefined;
+  const missingRequestedWorktree =
+    hasExplicitRequestedWorktree && worktreesRead.state === "ready" && !requestedWorktreeMatch;
+  const observedWorktree = hasManualSelection
+    ? manualWorktree
+    : hasExplicitRequestedWorktree
+      ? requestedWorktreeMatch
+      : contextWorktreeId
+        ? (worktrees.find((item) => item.worktreeId === contextWorktreeId) ??
+          worktrees.find((item) => item.path === selectedWorkspace?.path))
+        : (worktrees.find((item) => item.path === selectedWorkspace?.path) ?? worktrees[0]);
   const listedId =
     observedWorktree?.worktreeId ??
     workspaceRows.find(
@@ -442,7 +521,8 @@ export function WorkspacesSpace({
         row.worktreeId !== null,
     )?.worktreeId ??
     null;
-  const selectedId = manualWorktree ? listedId : (contextWorktreeId ?? listedId);
+  const selectedId =
+    hasManualSelection || hasExplicitRequestedWorktree ? listedId : (contextWorktreeId ?? listedId);
 
   const detailRequest = useMemo<GuiQueryInput | null>(
     () =>
@@ -473,9 +553,67 @@ export function WorkspacesSpace({
       ? [...worktrees, matchingDetail.row]
       : worktrees;
 
+  // AUI-3469 (P1) : fermer la confirmation de retrait si la sélection active change.
+  useEffect(() => {
+    if (!retireConfirmTarget) return;
+    if (
+      selectedId !== retireConfirmTarget.worktreeId ||
+      activeRepoId !== retireConfirmTarget.repoId ||
+      activeProject !== retireConfirmTarget.projectId
+    ) {
+      setRetireConfirmTarget(null);
+      setRetireGuardNotice(
+        "La sélection a changé : la confirmation de retrait précédente a été annulée.",
+      );
+    }
+  }, [activeProject, activeRepoId, retireConfirmTarget, selectedId]);
+
+  const refreshPersistentStorage = useCallback(async () => {
+    if (!k8sManaged || typeof globalThis.fetch !== "function") return;
+    setStorageRefreshLoading(true);
+    setStorageRefreshError(null);
+    try {
+      const response = await globalThis.fetch(`${readWebBasePath()}/api/v1/auth/status`, {
+        method: "GET",
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${String(response.status)}`);
+      }
+      const rawBody: unknown = await response.json();
+      const body = asOptionalRecord(rawBody);
+      if (!body) throw new Error("Réponse invalide");
+      const pw = asOptionalRecord(body.persistent_workspace);
+      const rawDir =
+        readOptionalString(body, "workspace_dir") ??
+        (pw ? readOptionalString(pw, "workspace_dir") : null);
+      const nextUsed =
+        readOptionalNumber(body, "storage_used_bytes") ??
+        (pw ? readOptionalNumber(pw, "storage_used_bytes") : null);
+      const nextLimit =
+        readOptionalNumber(body, "storage_limit_mib") ??
+        (pw ? readOptionalNumber(pw, "storage_limit_mib") : null);
+      setLivePersistentStats({
+        usedBytes: nextUsed,
+        limitMib: nextLimit,
+        workspaceDir: rawDir,
+        confirmedDir: Boolean(rawDir),
+        measuredAt: new Date(),
+      });
+    } catch {
+      setStorageRefreshError("Actualisation de la mesure indisponible.");
+    } finally {
+      setStorageRefreshLoading(false);
+    }
+  }, [k8sManaged]);
+
   const refresh = useCallback(() => {
     setAttempt((number) => number + 1);
-  }, []);
+    if (k8sManaged) {
+      void refreshPersistentStorage();
+    }
+  }, [k8sManaged, refreshPersistentStorage]);
   const handleCommandSuccess = useCallback(
     (operation: string) => {
       if (operation === "RetireWorktree") {
@@ -602,17 +740,61 @@ export function WorkspacesSpace({
       ? prepared.id
       : selectedId;
 
+  // AUI-3465 : préserver le paramètre ?worktree= au montage jusqu’à validation de l’inventaire.
   useUrlSearchParamSync({
-    worktree: selected?.path ?? null,
+    worktree: activeManualPath ?? requestedWorktreePath ?? null,
   });
 
-  const usedBytes = persistentInfo?.storageUsedBytes ?? 0;
-  const usedMibExact = usedBytes / (1024 * 1024);
-  const limitMib = persistentInfo?.storageLimitMib ?? null;
+  // AUI-3467 / AUI-3468 / AUI-3526 / AUI-3527 : préserver l’absence de mesure (null != 0),
+  // le caractère confirmé ou par défaut du chemin et l’horodatage du relevé.
+  const effectiveWorkspaceDir =
+    livePersistentStats?.workspaceDir ?? persistentInfo?.workspaceDir ?? "/workspace/work";
+  const effectiveDirConfirmed = livePersistentStats
+    ? livePersistentStats.confirmedDir
+    : hasConfirmedWorkspaceDir;
+  const usedBytes: number | null = livePersistentStats
+    ? livePersistentStats.usedBytes
+    : (persistentInfo?.storageUsedBytes ?? null);
+  const usedMibExact = usedBytes !== null ? usedBytes / (1024 * 1024) : null;
+  const limitMib = livePersistentStats
+    ? (livePersistentStats.limitMib ?? persistentInfo?.storageLimitMib ?? null)
+    : (persistentInfo?.storageLimitMib ?? null);
   const storagePercent =
-    limitMib !== null && limitMib > 0
+    usedMibExact !== null && limitMib !== null && limitMib > 0
       ? Math.min(100, Math.round((usedMibExact / limitMib) * 100))
       : null;
+  const storageMeasuredAt = livePersistentStats?.measuredAt ?? initialMeasuredAt;
+
+  // AUI-3984 : retrouver l’espace correspondant au dossier persistant pour permettre d’y revenir.
+  const persistentWorkspaceRow = useMemo(
+    () =>
+      k8sManaged
+        ? (workspaceRows.find(
+            (row) => row.path === effectiveWorkspaceDir && row.status !== "retired",
+          ) ?? null)
+        : null,
+    [effectiveWorkspaceDir, k8sManaged, workspaceRows],
+  );
+  const selectWorkspaceItem = useCallback(
+    (item: WorkspaceListItem) => {
+      if (!activeProject || !context?.setWorkspace) return;
+      if (navTarget?.kind === "workspace") {
+        markNavNonceConsumed(transport, navTarget.nonce);
+      }
+      setNavTargetNotice(null);
+      setSelected(null);
+      setRequestedWorktreePath(null);
+      context.setWorkspace({
+        id: item.id,
+        projectId: activeProject,
+        rootPath: item.path ?? "",
+        repoId: item.repoId,
+        worktreeId: item.worktreeId,
+        status: item.status,
+      });
+    },
+    [activeProject, context, navTarget, transport],
+  );
 
   const canRetireWorktree = Boolean(
     !readOnlySession &&
@@ -646,12 +828,18 @@ export function WorkspacesSpace({
         title="Espaces de travail"
         description={
           k8sManaged
-            ? "Votre dossier de travail persistant est monté automatiquement et conservé au redémarrage."
+            ? effectiveDirConfirmed
+              ? "Votre dossier de travail persistant est monté automatiquement et conservé au redémarrage."
+              : "Votre espace de travail est géré par la plateforme ; l’état de montage du dossier persistant reste à confirmer."
             : "Retrouvez les dossiers et copies Git de votre projet."
         }
         actions={
           <>
-            {!k8sManaged && !readOnlySession && activeProject && workspaceRows.length > 0 ? (
+            {!k8sManaged &&
+            !readOnlySession &&
+            !demoMode &&
+            activeProject &&
+            workspaceRows.length > 0 ? (
               <Button
                 className="control-button control-button-primary"
                 onPress={() => {
@@ -673,7 +861,18 @@ export function WorkspacesSpace({
           role="alert"
           data-testid="workspace-nav-target-unavailable"
         >
-          <span>{navTargetNotice}</span>
+          <span>{navTargetNotice.text}</span>
+          {navTargetNotice.retryable ? (
+            <Button
+              className="control-button"
+              onPress={() => {
+                setNavTargetNotice(null);
+                setNavTargetRetry((n) => n + 1);
+              }}
+            >
+              Réessayer la sélection
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {k8sManaged && persistentInfo ? (
@@ -687,20 +886,44 @@ export function WorkspacesSpace({
               <FolderCheck size={18} strokeWidth={1.85} aria-hidden="true" />
               <h3>Dossier de travail persistant</h3>
             </div>
-            <span className="badge badge-success" data-testid="persistent-workspace-badge">
-              Persistant · conservé au redémarrage
+            <span
+              className={effectiveDirConfirmed ? "badge badge-success" : "badge badge-attention"}
+              data-testid="persistent-workspace-badge"
+            >
+              {effectiveDirConfirmed
+                ? "Persistant · conservé au redémarrage"
+                : "Persistant · montage non confirmé"}
             </span>
           </div>
           <p className="space-subtitle">
-            {persistentInfo.label
-              ? `Espace « ${persistentInfo.label} » monté automatiquement. Vos fichiers et dépôts enregistrés dans ce dossier survivent aux mises en veille et redémarrages.`
-              : "Votre volume de travail est monté automatiquement. Vos fichiers survivent aux mises en veille et redémarrages."}
+            {effectiveDirConfirmed
+              ? persistentInfo.label
+                ? `Espace « ${persistentInfo.label} » monté automatiquement. Vos fichiers et dépôts enregistrés dans ce dossier survivent aux mises en veille et redémarrages.`
+                : "Votre volume de travail est monté automatiquement. Vos fichiers survivent aux mises en veille et redémarrages."
+              : `Emplacement par défaut attendu (${effectiveWorkspaceDir}) : le montage effectif n’est pas encore confirmé par le service.`}
           </p>
+          {persistentWorkspaceRow &&
+          workspaceId !== null &&
+          persistentWorkspaceRow.id !== workspaceId &&
+          context?.setWorkspace ? (
+            <div className="space-actions">
+              <Button
+                className="control-button"
+                onPress={() => {
+                  selectWorkspaceItem(persistentWorkspaceRow);
+                }}
+              >
+                Revenir au dossier persistant
+              </Button>
+            </div>
+          ) : null}
           <dl className="ui-struct-kv-grid">
             <div className="ui-struct-kv-item">
-              <dt>Dossier monté</dt>
+              <dt>
+                {effectiveDirConfirmed ? "Dossier monté" : "Emplacement attendu (par défaut)"}
+              </dt>
               <dd className="mono" data-testid="persistent-workspace-dir">
-                {persistentInfo.workspaceDir}
+                {effectiveWorkspaceDir}
               </dd>
             </div>
             <div className="ui-struct-kv-item" data-testid="persistent-workspace-storage-gauge">
@@ -708,18 +931,47 @@ export function WorkspacesSpace({
                 <HardDrive size={13} strokeWidth={1.85} aria-hidden="true" /> Stockage persistant
               </dt>
               <dd className="space-stack">
-                <span>
-                  {limitMib !== null
-                    ? `${formatBytesAsMib(usedBytes)} / ${limitMib.toLocaleString("fr-FR")} Mio${storagePercent !== null ? ` (${String(storagePercent)} %)` : ""}`
-                    : `${formatBytesAsMib(usedBytes)} utilisés`}
-                </span>
-                {limitMib !== null && limitMib > 0 ? (
-                  <progress
-                    value={Math.min(usedMibExact, limitMib)}
-                    max={limitMib}
-                    aria-label="Utilisation du dossier de travail persistant"
-                  />
-                ) : null}
+                {usedBytes === null ? (
+                  <span>
+                    Occupation indisponible
+                    {limitMib !== null ? ` · plafond ${limitMib.toLocaleString("fr-FR")} Mio` : ""}
+                  </span>
+                ) : (
+                  <>
+                    <span>
+                      {limitMib !== null
+                        ? `${formatBytesAsMib(usedBytes)} / ${limitMib.toLocaleString("fr-FR")} Mio${storagePercent !== null ? ` (~${String(storagePercent)} % estimés)` : ""}`
+                        : `${formatBytesAsMib(usedBytes)} estimés`}
+                    </span>
+                    {limitMib !== null && limitMib > 0 && usedMibExact !== null ? (
+                      <progress
+                        value={Math.min(usedMibExact, limitMib)}
+                        max={limitMib}
+                        aria-label="Occupation estimée du dossier de travail persistant"
+                      />
+                    ) : null}
+                    <span className="catalog-caption">
+                      Estimation plafonnée à 10 000 entrées (profondeur 16) · relevé à{" "}
+                      {storageClockFormat.format(storageMeasuredAt)}
+                    </span>
+                  </>
+                )}
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    isDisabled={storageRefreshLoading}
+                    onPress={() => {
+                      void refreshPersistentStorage();
+                    }}
+                  >
+                    {storageRefreshLoading ? "Actualisation…" : "Actualiser la mesure"}
+                  </Button>
+                  {storageRefreshError ? (
+                    <span className="catalog-caption" role="status">
+                      {storageRefreshError}
+                    </span>
+                  ) : null}
+                </div>
               </dd>
             </div>
           </dl>
@@ -730,6 +982,7 @@ export function WorkspacesSpace({
           key={activeProject}
           transport={transport}
           projectId={activeProject}
+          demoMode={demoMode}
           onChange={refresh}
           onSelected={(workspace) => {
             context?.setWorkspace?.(workspace);
@@ -763,10 +1016,12 @@ export function WorkspacesSpace({
                       <h4>Votre projet, à portée de main</h4>
                       <p>
                         {k8sManaged && persistentInfo
-                          ? `Votre dossier persistant (${persistentInfo.workspaceDir}) est prêt et monté automatiquement.`
+                          ? effectiveDirConfirmed
+                            ? `Votre dossier persistant (${effectiveWorkspaceDir}) est prêt et monté automatiquement.`
+                            : `Emplacement persistant attendu (${effectiveWorkspaceDir}) : montage en attente de confirmation.`
                           : "Aucun espace enregistré pour ce projet."}
                       </p>
-                      {!k8sManaged && !readOnlySession ? (
+                      {!k8sManaged && !readOnlySession && !demoMode ? (
                         <Button
                           className="control-button control-button-primary"
                           onPress={() => {
@@ -775,6 +1030,14 @@ export function WorkspacesSpace({
                         >
                           Ajouter un espace de travail
                         </Button>
+                      ) : !k8sManaged && demoMode ? (
+                        <p
+                          className="catalog-caption"
+                          role="note"
+                          data-testid="workspace-add-demo-note"
+                        >
+                          L’ajout d’espace de travail est indisponible en mode démonstration.
+                        </p>
                       ) : !k8sManaged && readOnlySession ? (
                         <p className="catalog-caption" role="note">
                           L’ajout d’espace de travail est désactivé en session lecture seule.
@@ -784,56 +1047,60 @@ export function WorkspacesSpace({
                   ) : (
                     <>
                       <ul className="exploration-cards">
-                        {page.items.map((item) => (
-                          <li key={item.id} className="exploration-card">
-                            <div className="catalog-row">
-                              <div className="catalog-row-name">
-                                <strong>{item.label}</strong>
-                                <span className="catalog-caption">
-                                  {workspaceKindLabels[item.kind] ?? item.kind}
-                                  {item.id === workspaceId ? " · Sélectionné" : ""}
-                                </span>
+                        {page.items.map((item) => {
+                          const isPersistentRow = k8sManaged && item.path === effectiveWorkspaceDir;
+                          const alreadyActivePersistent =
+                            isPersistentRow &&
+                            (item.id === workspaceId ||
+                              (workspaceId === null && page.items.length === 1));
+                          return (
+                            <li key={item.id} className="exploration-card">
+                              <div className="catalog-row">
+                                <div className="catalog-row-name">
+                                  <strong>{item.label}</strong>
+                                  <span className="catalog-caption">
+                                    {workspaceKindLabels.get(item.kind) ?? item.kind}
+                                    {item.id === workspaceId ? " · Sélectionné" : ""}
+                                  </span>
+                                </div>
+                                <CatalogStatus
+                                  label={workspaceStatusLabels.get(item.status) ?? "État inconnu"}
+                                  tone={
+                                    item.status === "active" || item.status === "ready"
+                                      ? "success"
+                                      : "neutral"
+                                  }
+                                />
                               </div>
-                              <CatalogStatus
-                                label={workspaceStatusLabels[item.status] ?? "État inconnu"}
-                                tone={
-                                  item.status === "active" || item.status === "ready"
-                                    ? "success"
-                                    : "neutral"
-                                }
-                              />
-                            </div>
-                            {context?.setWorkspace &&
-                            item.id !== workspaceId &&
-                            item.status !== "retired" &&
-                            !(k8sManaged && item.path === persistentInfo?.workspaceDir) ? (
-                              <Button
-                                className="control-button"
-                                onPress={() => {
-                                  context.setWorkspace?.({
-                                    id: item.id,
-                                    projectId: activeProject,
-                                    rootPath: item.path ?? "",
-                                    repoId: item.repoId,
-                                    worktreeId: item.worktreeId,
-                                    status: item.status,
-                                  });
-                                }}
-                              >
-                                Utiliser cet espace
-                              </Button>
-                            ) : null}
-                            <CatalogDetails title="Détails techniques">
-                              <CatalogMeta
-                                rows={[
-                                  ["Référence", `ws-${item.id.slice(0, 8)}`],
-                                  ["Chemin", item.path],
-                                  ["Dépôt", item.repoId ? `repo-${item.repoId.slice(0, 8)}` : null],
-                                ]}
-                              />
-                            </CatalogDetails>
-                          </li>
-                        ))}
+                              {/* AUI-3984 : proposer le retour vers le dossier persistant lorsqu’un autre espace est actif. */}
+                              {context?.setWorkspace &&
+                              item.id !== workspaceId &&
+                              item.status !== "retired" &&
+                              !alreadyActivePersistent ? (
+                                <Button
+                                  className="control-button"
+                                  onPress={() => {
+                                    selectWorkspaceItem(item);
+                                  }}
+                                >
+                                  {isPersistentRow
+                                    ? "Revenir au dossier persistant"
+                                    : "Utiliser cet espace"}
+                                </Button>
+                              ) : null}
+                              {/* AUI-3635 : afficher l’identifiant complet recherchable dans le sélecteur global. */}
+                              <CatalogDetails title="Détails techniques">
+                                <CatalogMeta
+                                  rows={[
+                                    ["Identifiant", item.id],
+                                    ["Chemin", item.path],
+                                    ["Dépôt", item.repoId],
+                                  ]}
+                                />
+                              </CatalogDetails>
+                            </li>
+                          );
+                        })}
                       </ul>
                       {page.nextCursor || workspacesPagination.cursor ? (
                         <div className="space-actions" aria-label="Pagination des espaces">
@@ -924,6 +1191,7 @@ export function WorkspacesSpace({
                       keywords: [item.path],
                     }))}
                     onValueChange={(path) => {
+                      setRequestedWorktreePath(null);
                       setSelected(
                         path ? { path, repo: activeRepoId, workspace: workspaceId } : null,
                       );
@@ -964,7 +1232,26 @@ export function WorkspacesSpace({
                 </>
               )}
             </QueryStateView>
-            {contextWorktreeId && !preferredWorktree ? (
+            {missingRequestedWorktree ? (
+              <div className="space-warning-box" role="alert" data-testid="missing-worktree-alert">
+                <span>
+                  La copie Git demandée (<code className="mono">{requestedWorktreePath}</code>) est
+                  absente de l’inventaire de ce dépôt. Sélectionnez explicitement une autre copie
+                  avant toute action.
+                </span>
+                {selectableWorktrees.length > 0 ? (
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setRequestedWorktreePath(null);
+                    }}
+                  >
+                    Choisir une autre copie disponible
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+            {contextWorktreeId && !preferredWorktree && !missingRequestedWorktree ? (
               <p role="status" className="catalog-caption">
                 {detail.state === "loading"
                   ? "Lecture de la copie sélectionnée…"
@@ -998,8 +1285,17 @@ export function WorkspacesSpace({
                     className="control-button"
                     isDisabled={!canRetireWorktree}
                     onPress={() => {
-                      if (!canRetireWorktree) return;
-                      setConfirmRetireOpen(true);
+                      if (!canRetireWorktree || !managed || managed.revision === null) return;
+                      setRetireGuardNotice(null);
+                      setRetireConfirmTarget({
+                        worktreeId: selectedId,
+                        repoId: activeRepoId,
+                        projectId: activeProject,
+                        revision: managed.revision,
+                        path: preferredWorktree?.path ?? selectedId,
+                        branchRef: preferredWorktree?.branchRef ?? null,
+                        dirty: preferredWorktree?.dirty ?? "unknown",
+                      });
                     }}
                   >
                     Retirer cette copie
@@ -1008,43 +1304,77 @@ export function WorkspacesSpace({
                 {retireDisabledReason ? (
                   <p className="catalog-caption">{retireDisabledReason}</p>
                 ) : null}
+                {retireGuardNotice ? (
+                  <p
+                    className="catalog-caption"
+                    role="status"
+                    data-testid="worktree-retire-guard-notice"
+                  >
+                    {retireGuardNotice}
+                  </p>
+                ) : null}
                 <InlineConfirmDialog
-                  open={confirmRetireOpen}
+                  open={retireConfirmTarget !== null}
                   title="Retirer cette copie gérée ?"
-                  description={`La copie Git « ${preferredWorktree?.path ?? selectedId} »${preferredWorktree?.branchRef ? ` (branche ${branchLabel(preferredWorktree.branchRef)})` : ""}, actuellement ${dirtyStateDescription(preferredWorktree?.dirty)}, sera retirée de cet espace de travail.`}
+                  description={
+                    retireConfirmTarget
+                      ? `La copie Git « ${retireConfirmTarget.path} »${retireConfirmTarget.branchRef ? ` (branche ${branchLabel(retireConfirmTarget.branchRef)})` : ""}, actuellement ${dirtyStateDescription(retireConfirmTarget.dirty)}, sera retirée de cet espace de travail.`
+                      : ""
+                  }
                   confirmLabel="Confirmer le retrait"
                   isPending={command.state.kind === "submitting"}
                   testId="worktree-retire-confirm-dialog"
                   onConfirm={() => {
-                    setConfirmRetireOpen(false);
+                    const frozen = retireConfirmTarget;
+                    setRetireConfirmTarget(null);
                     if (
+                      !frozen ||
                       readOnlySession ||
                       retireCommandBlocked ||
-                      managed?.revision === null ||
-                      !managed
-                    )
+                      command.state.kind === "submitting"
+                    ) {
                       return;
-                    retiringIdRef.current = selectedId;
-                    setRetiringId(selectedId);
+                    }
+                    // AUI-3469 (P1) : revalider l’identité, le dépôt, la révision et l’état non retiré au dernier moment.
+                    const stillMatchesTarget =
+                      selectedId === frozen.worktreeId &&
+                      activeRepoId === frozen.repoId &&
+                      activeProject === frozen.projectId &&
+                      managed !== null &&
+                      managed.id === frozen.worktreeId &&
+                      managed.repoId === frozen.repoId &&
+                      managed.revision === frozen.revision &&
+                      managed.state !== "retired" &&
+                      !retiredIds.has(frozen.worktreeId) &&
+                      retiringIdRef.current !== frozen.worktreeId &&
+                      uncertainRetireId !== frozen.worktreeId;
+                    if (!stillMatchesTarget) {
+                      setRetireGuardNotice(
+                        "L’état, la révision ou la sélection de cette copie a changé pendant la confirmation ; le retrait a été annulé.",
+                      );
+                      return;
+                    }
+                    retiringIdRef.current = frozen.worktreeId;
+                    setRetiringId(frozen.worktreeId);
                     void command
                       .submit("RetireWorktree", {
-                        projectId: activeProject,
-                        aggregateId: selectedId,
-                        expectedRevision: managed.revision,
+                        projectId: frozen.projectId,
+                        aggregateId: frozen.worktreeId,
+                        expectedRevision: frozen.revision,
                         payload: {
-                          worktree_id: selectedId,
+                          worktree_id: frozen.worktreeId,
                           reason: "Nettoyage post-intégration",
                         },
                       })
                       .then((ok) => {
-                        if (!ok && retiringIdRef.current === selectedId) {
+                        if (!ok && retiringIdRef.current === frozen.worktreeId) {
                           retiringIdRef.current = null;
                           setRetiringId(null);
                         }
                       });
                   }}
                   onCancel={() => {
-                    setConfirmRetireOpen(false);
+                    setRetireConfirmTarget(null);
                   }}
                 />
               </CatalogDetails>

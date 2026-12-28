@@ -22,6 +22,8 @@ type CursorPair = {
   readonly to: string | null;
 };
 
+const MAX_PEER_CONCURRENCY = 4;
+
 function decodeDependencies(value: unknown) {
   const rows = decodeRecordList(value, ["items"]).flatMap((record) => {
     const id = readOptionalString(record, "dependency_id");
@@ -95,9 +97,10 @@ export function MissionDependencies({
     { from: null, to: null },
   ]);
   const [resolvedPeers, setResolvedPeers] = useState<
-    Readonly<Record<string, { readonly title: string; readonly state: string }>>
-  >({});
-  const fetchedPeersRef = useRef<Set<string>>(new Set());
+    ReadonlyMap<string, { readonly title: string; readonly state: string }>
+  >(() => new Map());
+  const [failedPeers, setFailedPeers] = useState<ReadonlySet<string>>(() => new Set());
+  const inFlightPeersRef = useRef<Set<string>>(new Set());
 
   useUrlSearchParamSync({
     missionDependency: selectedId || null,
@@ -184,7 +187,8 @@ export function MissionDependencies({
     return map;
   }, [allMissions, mission, missions]);
 
-  // AUI-1038 : résout les missions liées absentes de la liste filtrée (ex. inactives) via GetMission.
+  // AUI-1038 / AUI-4553 / AUI-4554 : résout les missions liées absentes avec concurrence bornée,
+  // mise à jour progressive et possibilité de reprise après annulation ou erreur.
   const missingPeerIds = useMemo(() => {
     const ids = new Set<string>();
     for (const row of rows) {
@@ -192,56 +196,76 @@ export function MissionDependencies({
         if (
           peerId !== mission.id &&
           !knownMissions.has(peerId) &&
-          !(peerId in resolvedPeers) &&
-          !fetchedPeersRef.current.has(peerId)
+          !resolvedPeers.has(peerId) &&
+          !failedPeers.has(peerId) &&
+          !inFlightPeersRef.current.has(peerId)
         ) {
           ids.add(peerId);
         }
       }
     }
     return [...ids];
-  }, [knownMissions, mission.id, resolvedPeers, rows]);
+  }, [failedPeers, knownMissions, mission.id, resolvedPeers, rows]);
 
   useEffect(() => {
     if (!opened || missingPeerIds.length === 0) {
       return;
     }
     let cancelled = false;
-    for (const peerId of missingPeerIds) {
-      fetchedPeersRef.current.add(peerId);
+    const isCancelled = (): boolean => cancelled;
+    const inFlightPeers = inFlightPeersRef.current;
+    const queue = [...missingPeerIds];
+    const startedHere = new Set<string>();
+    for (const peerId of queue) {
+      inFlightPeers.add(peerId);
+      startedHere.add(peerId);
     }
-    void Promise.allSettled(
-      missingPeerIds.map(async (peerId) => {
-        const response = await transport.executeQuery("GetMission", {
-          project_id: mission.projectId,
-          payload: { mission_id: peerId },
-        });
-        const rec = asOptionalRecord(response.result);
-        const rawTitle = rec ? readString(rec, "title", "").trim() : "";
-        const title =
-          rawTitle && rawTitle !== peerId && !isValidUuid(rawTitle) ? rawTitle : "Mission liée";
-        const state = rec ? readString(rec, "state", "unknown") : "unknown";
-        return { peerId, title, state };
-      }),
-    ).then((results) => {
-      if (cancelled) {
-        return;
-      }
-      const additions: Record<string, { readonly title: string; readonly state: string }> = {};
-      for (const outcome of results) {
-        if (outcome.status === "fulfilled") {
-          additions[outcome.value.peerId] = {
-            title: outcome.value.title,
-            state: outcome.value.state,
-          };
+
+    const runWorker = async () => {
+      while (!isCancelled() && queue.length > 0) {
+        const peerId = queue.shift();
+        if (!peerId) break;
+        try {
+          const response = await transport.executeQuery("GetMission", {
+            project_id: mission.projectId,
+            payload: { mission_id: peerId },
+          });
+          inFlightPeers.delete(peerId);
+          startedHere.delete(peerId);
+          if (isCancelled()) continue;
+          const rec = asOptionalRecord(response.result);
+          const rawTitle = rec ? readString(rec, "title", "").trim() : "";
+          const title =
+            rawTitle && rawTitle !== peerId && !isValidUuid(rawTitle) ? rawTitle : "Mission liée";
+          const state = rec ? readString(rec, "state", "unknown") : "unknown";
+          setResolvedPeers((prev) => {
+            const next = new Map(prev);
+            next.set(peerId, { title, state });
+            return next;
+          });
+        } catch {
+          inFlightPeers.delete(peerId);
+          startedHere.delete(peerId);
+          if (isCancelled()) continue;
+          setFailedPeers((prev) => {
+            const next = new Set(prev);
+            next.add(peerId);
+            return next;
+          });
         }
       }
-      if (Object.keys(additions).length > 0) {
-        setResolvedPeers((prev) => ({ ...prev, ...additions }));
-      }
-    });
+    };
+
+    const workerCount = Math.min(MAX_PEER_CONCURRENCY, queue.length);
+    for (let index = 0; index < workerCount; index += 1) {
+      void runWorker();
+    }
+
     return () => {
       cancelled = true;
+      for (const peerId of startedHere) {
+        inFlightPeers.delete(peerId);
+      }
     };
   }, [mission.projectId, missingPeerIds, opened, transport]);
 
@@ -252,9 +276,20 @@ export function MissionDependencies({
       : selected.source
     : null;
   function title(id: string): string {
-    return knownMissions.get(id)?.title ?? resolvedPeers[id]?.title ?? "Mission liée";
+    const known = knownMissions.get(id)?.title ?? resolvedPeers.get(id)?.title;
+    if (known) return known;
+    return failedPeers.has(id) ? `Mission liée (${id.slice(0, 8)})` : "Mission liée";
   }
   const otherTitle = otherMissionId ? title(otherMissionId) : null;
+  const unresolvedVisibleCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const row of rows) {
+      if (row.source !== mission.id && failedPeers.has(row.source)) ids.add(row.source);
+      if (row.destination !== mission.id && failedPeers.has(row.destination))
+        ids.add(row.destination);
+    }
+    return ids.size;
+  }, [failedPeers, mission.id, rows]);
 
   return (
     <details
@@ -273,6 +308,23 @@ export function MissionDependencies({
               <p role="alert">La lecture des dépendances est incomplète.</p>
               <Button className="control-button" onPress={refresh}>
                 Réessayer
+              </Button>
+            </div>
+          ) : null}
+          {unresolvedVisibleCount > 0 ? (
+            <div className="space-actions" data-testid="dependency-peers-error">
+              <p role="status" className="space-muted">
+                {unresolvedVisibleCount === 1
+                  ? "Le nom d’une mission liée n’a pas pu être lu."
+                  : `Le nom de ${String(unresolvedVisibleCount)} missions liées n’a pas pu être lu.`}
+              </p>
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setFailedPeers(new Set());
+                }}
+              >
+                Relancer la lecture des noms
               </Button>
             </div>
           ) : null}

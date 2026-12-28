@@ -22,6 +22,7 @@ import {
   useSpaceCommand,
   useUrlSearchParamSync,
 } from "../shared";
+import { readCurrentCommandReceipt } from "../useOrchestrationCommand";
 
 type KnownBackupRow = {
   readonly backupId: string;
@@ -155,14 +156,42 @@ function isManifestInvalid(manifest: BackupManifestView): boolean {
 }
 
 const BACKUP_DATE = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" });
+const BACKUP_TIME_PRECISE = new Intl.DateTimeFormat("fr-FR", {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
 
-function backupLabel(item: KnownBackupRow, index: number) {
+type SessionBackupEntry = {
+  readonly id: string;
+  readonly createdAtIso: string;
+  readonly order: number;
+};
+
+function backupLabel(
+  item: KnownBackupRow,
+  index: number,
+  sessionEntry?: SessionBackupEntry,
+  duplicateBaseLabel = false,
+): string {
+  const shortRef = `#${item.backupId.slice(-8)}`;
   const date = new Date(item.occurredAt);
-  return Number.isNaN(date.valueOf())
-    ? item.occurredAt === "session"
-      ? "Créée pendant cette session"
-      : `Sauvegarde ${String(index + 1)}`
-    : BACKUP_DATE.format(date);
+  if (!Number.isNaN(date.valueOf())) {
+    const base = BACKUP_DATE.format(date);
+    return duplicateBaseLabel
+      ? `${base} (${BACKUP_TIME_PRECISE.format(date)} · ${shortRef})`
+      : base;
+  }
+  if (sessionEntry) {
+    const createdDate = new Date(sessionEntry.createdAtIso);
+    const timePart = Number.isNaN(createdDate.valueOf())
+      ? ""
+      : ` · ${BACKUP_TIME_PRECISE.format(createdDate)}`;
+    return `Créée pendant cette session (#${String(sessionEntry.order)}${timePart} · ${shortRef})`;
+  }
+  return item.occurredAt === "session"
+    ? `Créée pendant cette session (${shortRef})`
+    : `Sauvegarde ${String(index + 1)} (${shortRef})`;
 }
 
 export function BackupsPanel({
@@ -183,8 +212,10 @@ export function BackupsPanel({
   const [attempt, setAttempt] = useState(0);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [backupId, setBackupId] = useState<string | null>(() => readUrlSearchParam("backup"));
-  const [sessionBackupIds, setSessionBackupIds] = useState<string[]>([]);
+  const [sessionBackups, setSessionBackups] = useState<readonly SessionBackupEntry[]>([]);
+  const sessionBackupCounterRef = useRef(0);
   const [manualBackupInput, setManualBackupInput] = useState("");
+  const [abandonedCommandId, setAbandonedCommandId] = useState<string | null>(null);
   const [pagination, setPagination] = useState<{
     cursor: string;
     previous: readonly KnownBackupRow[];
@@ -198,6 +229,9 @@ export function BackupsPanel({
   >(() => new Map());
   const [checkWarningsById, setCheckWarningsById] = useState<
     ReadonlyMap<string, BackupCheckWarning>
+  >(() => new Map());
+  const [pendingValidationById, setPendingValidationById] = useState<
+    ReadonlyMap<string, { readonly requestedAt: string }>
   >(() => new Map());
   const [validatedBackupsById, setValidatedBackupsById] = useState<
     ReadonlyMap<string, { readonly checkedAt: string; readonly ref: string | null }>
@@ -233,23 +267,55 @@ export function BackupsPanel({
   const knownBackupsPage =
     knownBackupsRead.state === "ready" ? knownBackupsRead.data : knownBackupsRead.previousData;
 
+  const sessionBackupById = useMemo(
+    () => new Map(sessionBackups.map((entry) => [entry.id, entry])),
+    [sessionBackups],
+  );
+
+  // AUI-4570 : rapprocher les sauvegardes créées en session de leurs dates confirmées par le service.
   const knownBackups = useMemo<KnownBackupRow[]>(() => {
-    const byId = new Map<string, KnownBackupRow>();
-    for (const id of sessionBackupIds) {
-      byId.set(id, { backupId: id, occurredAt: "session" });
-    }
+    const serverById = new Map<string, KnownBackupRow>();
     for (const row of pagination?.previous ?? []) {
-      if (!byId.has(row.backupId)) {
-        byId.set(row.backupId, row);
+      if (!serverById.has(row.backupId)) {
+        serverById.set(row.backupId, row);
       }
     }
     for (const row of knownBackupsPage?.items ?? []) {
-      if (!byId.has(row.backupId)) {
-        byId.set(row.backupId, row);
+      if (!serverById.has(row.backupId)) {
+        serverById.set(row.backupId, row);
+      }
+    }
+    const byId = new Map<string, KnownBackupRow>();
+    for (const entry of sessionBackups) {
+      const confirmed = serverById.get(entry.id);
+      byId.set(entry.id, {
+        backupId: entry.id,
+        occurredAt: confirmed?.occurredAt ? confirmed.occurredAt : "session",
+      });
+    }
+    for (const [id, row] of serverById) {
+      if (!byId.has(id)) {
+        byId.set(id, row);
       }
     }
     return Array.from(byId.values());
-  }, [knownBackupsPage, pagination, sessionBackupIds]);
+  }, [knownBackupsPage, pagination, sessionBackups]);
+
+  const duplicateBackupDateLabels = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of knownBackups) {
+      const parsed = new Date(row.occurredAt);
+      if (!Number.isNaN(parsed.valueOf())) {
+        const formatted = BACKUP_DATE.format(parsed);
+        counts.set(formatted, (counts.get(formatted) ?? 0) + 1);
+      }
+    }
+    const dupes = new Set<string>();
+    for (const [label, count] of counts) {
+      if (count > 1) dupes.add(label);
+    }
+    return dupes;
+  }, [knownBackups]);
 
   const effectiveBackupId = useMemo(() => {
     if (restoreConfirmTarget) {
@@ -378,12 +444,22 @@ export function BackupsPanel({
   const cmd = useSpaceCommand(
     transport,
     (op, receipt) => {
+      setAbandonedCommandId(null);
       if (op === "RequestBackup" && receipt.aggregate_id) {
         setManualBackupInput("");
         setBackupId(receipt.aggregate_id);
-        setSessionBackupIds((prev) =>
-          prev.includes(receipt.aggregate_id) ? prev : [receipt.aggregate_id, ...prev],
-        );
+        setSessionBackups((prev) => {
+          if (prev.some((entry) => entry.id === receipt.aggregate_id)) return prev;
+          sessionBackupCounterRef.current += 1;
+          return [
+            {
+              id: receipt.aggregate_id,
+              createdAtIso: receipt.accepted_at || new Date().toISOString(),
+              order: sessionBackupCounterRef.current,
+            },
+            ...prev,
+          ];
+        });
         setRestoreConfirmTarget(null);
         setRestoreCancelNotice(null);
       } else if (op === "ValidateBackup") {
@@ -401,14 +477,31 @@ export function BackupsPanel({
             next.delete(targetBackup);
             return next;
           });
-          setValidatedBackupsById((prev) => {
-            const next = new Map(prev);
-            next.set(targetBackup, {
-              checkedAt: new Date().toLocaleTimeString("fr-FR"),
-              ref: receipt.result_ref ?? null,
+          if (receipt.state === "completed") {
+            setPendingValidationById((prev) => {
+              if (!prev.has(targetBackup)) return prev;
+              const next = new Map(prev);
+              next.delete(targetBackup);
+              return next;
             });
-            return next;
-          });
+            setValidatedBackupsById((prev) => {
+              const next = new Map(prev);
+              next.set(targetBackup, {
+                checkedAt: new Date().toLocaleTimeString("fr-FR"),
+                ref: receipt.result_ref ?? null,
+              });
+              return next;
+            });
+          } else {
+            // AUI-4903 : une demande simplement acceptée (ex. mode démo) est en attente, jamais « Manifeste validé ».
+            setPendingValidationById((prev) => {
+              const next = new Map(prev);
+              next.set(targetBackup, {
+                requestedAt: new Date().toLocaleTimeString("fr-FR"),
+              });
+              return next;
+            });
+          }
         }
       } else if (op === "RestoreBackup") {
         setRestoreConfirmTarget(null);
@@ -506,6 +599,9 @@ export function BackupsPanel({
       if (validatedBackupsById.has(id) || manifest?.state === "validated") {
         return { label: "Manifeste validé", invalid: false };
       }
+      if (pendingValidationById.has(id)) {
+        return { label: "Validation en attente", invalid: false };
+      }
       if (manifest) {
         return {
           label:
@@ -519,8 +615,32 @@ export function BackupsPanel({
       }
       return { label: "Statut non vérifié", invalid: false };
     },
-    [checkWarningsById, invalidBackupsById, manifestById, validatedBackupsById],
+    [
+      checkWarningsById,
+      invalidBackupsById,
+      manifestById,
+      pendingValidationById,
+      validatedBackupsById,
+    ],
   );
+
+  // AUI-4569 : suspendre tout nouvel envoi de sauvegarde tant qu’une opération précédente reste incertaine (`outcome_unknown`).
+  const unknownCmdState = cmd.state.kind === "outcome_unknown" ? cmd.state : null;
+  const reconciledReceipt = unknownCmdState ? readCurrentCommandReceipt(unknownCmdState) : null;
+  const effectiveCmdState =
+    unknownCmdState && reconciledReceipt
+      ? {
+          kind: "receipt" as const,
+          operation: unknownCmdState.operation,
+          command: unknownCmdState.command,
+          receipt: reconciledReceipt,
+        }
+      : cmd.state;
+  const unresolvedUnknownCmd =
+    effectiveCmdState.kind === "outcome_unknown" &&
+    abandonedCommandId !== effectiveCmdState.command.command_id
+      ? effectiveCmdState
+      : null;
 
   const isSelectedBackupInvalid = Boolean(
     effectiveBackupId && describeBackupStatus(effectiveBackupId).invalid,
@@ -537,10 +657,15 @@ export function BackupsPanel({
   const selectedBackupWarning = effectiveBackupId
     ? (checkWarningsById.get(effectiveBackupId) ?? null)
     : null;
-  const submitting = cmd.state.kind === "submitting";
-  const pendingOperation = cmd.state.kind === "submitting" ? cmd.state.operation : null;
+  const submitting = effectiveCmdState.kind === "submitting";
+  const commandLocked = submitting || unresolvedUnknownCmd !== null;
+  const pendingOperation =
+    effectiveCmdState.kind === "submitting" ? effectiveCmdState.operation : null;
   const selectedBackupValidated = effectiveBackupId
     ? (validatedBackupsById.get(effectiveBackupId) ?? null)
+    : null;
+  const selectedBackupValidationPending = effectiveBackupId
+    ? (pendingValidationById.get(effectiveBackupId) ?? null)
     : null;
   const nextBackupsCursor = knownBackupsPage?.nextCursor ?? null;
 
@@ -568,12 +693,18 @@ export function BackupsPanel({
               ? (effectiveBackupId ?? "")
               : ""
           }
-          options={knownBackups.map((item, index) => ({
-            value: item.backupId,
-            label: backupLabel(item, index),
-            description: describeBackupStatus(item.backupId).label,
-            keywords: [item.backupId],
-          }))}
+          options={knownBackups.map((item, index) => {
+            const parsedDate = new Date(item.occurredAt);
+            const isDupe =
+              !Number.isNaN(parsedDate.valueOf()) &&
+              duplicateBackupDateLabels.has(BACKUP_DATE.format(parsedDate));
+            return {
+              value: item.backupId,
+              label: backupLabel(item, index, sessionBackupById.get(item.backupId), isDupe),
+              description: describeBackupStatus(item.backupId).label,
+              keywords: [item.backupId],
+            };
+          })}
           emptyMessage={
             knownBackupsRead.state === "error"
               ? "Catalogue des sauvegardes indisponible."
@@ -670,9 +801,16 @@ export function BackupsPanel({
                       ? "Vérification interrompue"
                       : "Contrôle refusé"}
                 </span>
-              ) : selectedBackupValidated ? (
+              ) : selectedBackupValidated && backupManifestRead.state !== "error" ? (
                 <span className="badge badge-success">
                   Manifeste validé ({selectedBackupValidated.checkedAt})
+                </span>
+              ) : selectedBackupValidationPending ? (
+                <span
+                  className="badge badge-attention"
+                  data-testid="backup-validation-pending-badge"
+                >
+                  Validation en attente ({selectedBackupValidationPending.requestedAt})
                 </span>
               ) : null}
               {backupManifestRead.state === "ready" &&
@@ -779,9 +917,9 @@ export function BackupsPanel({
         <Button
           className="control-button control-button-primary"
           isPending={pendingOperation === "RequestBackup"}
-          isDisabled={readOnlySession || submitting || !daemonReady}
+          isDisabled={readOnlySession || commandLocked || !daemonReady}
           onPress={() => {
-            if (readOnlySession || submitting) return;
+            if (readOnlySession || commandLocked || !daemonReady) return;
             void cmd.submit("RequestBackup", {
               projectId: null,
               aggregateId: newUuid(),
@@ -795,9 +933,9 @@ export function BackupsPanel({
         <Button
           className="control-button"
           isPending={pendingOperation === "ValidateBackup"}
-          isDisabled={readOnlySession || submitting || !daemonReady || !effectiveBackupId}
+          isDisabled={readOnlySession || commandLocked || !daemonReady || !effectiveBackupId}
           onPress={() => {
-            if (readOnlySession || submitting || !effectiveBackupId) {
+            if (readOnlySession || commandLocked || !daemonReady || !effectiveBackupId) {
               return;
             }
             lastBackupTargetRef.current = effectiveBackupId;
@@ -815,13 +953,19 @@ export function BackupsPanel({
           className="control-button"
           isDisabled={
             readOnlySession ||
-            submitting ||
+            commandLocked ||
             !daemonReady ||
             !effectiveBackupId ||
             isSelectedBackupInvalid
           }
           onPress={() => {
-            if (readOnlySession || submitting || !effectiveBackupId || isSelectedBackupInvalid) {
+            if (
+              readOnlySession ||
+              commandLocked ||
+              !daemonReady ||
+              !effectiveBackupId ||
+              isSelectedBackupInvalid
+            ) {
               return;
             }
             // Figer explicitement la sélection cible pour qu’une actualisation ne puisse la déplacer.
@@ -839,6 +983,32 @@ export function BackupsPanel({
           Restaurer la sauvegarde
         </Button>
       </div>
+      {!daemonReady ? (
+        <p className="space-muted space-mt-1" role="status" data-testid="backups-disconnected-hint">
+          Les opérations de sauvegarde sont indisponibles tant que le service est déconnecté. Elles
+          seront réactivées dès le retour de la connexion.
+        </p>
+      ) : null}
+      {unresolvedUnknownCmd ? (
+        <div
+          className="space-warning-box space-mt-2"
+          role="status"
+          data-testid="backup-command-lock-banner"
+        >
+          <span>
+            Opération {unresolvedUnknownCmd.operation} à issue incertaine : vérifiez le reçu avant
+            de lancer une autre opération de sauvegarde afin de ne pas perdre son suivi.
+          </span>
+          <Button
+            className="control-button"
+            onPress={() => {
+              setAbandonedCommandId(unresolvedUnknownCmd.command.command_id);
+            }}
+          >
+            Abandonner le suivi et déverrouiller
+          </Button>
+        </div>
+      ) : null}
 
       {restoreConfirmTarget ? (
         <div
@@ -850,12 +1020,16 @@ export function BackupsPanel({
           <div>
             <strong>Confirmation requise — restauration de la sauvegarde sélectionnée</strong>
             <p className="space-muted backup-confirm-note">
-              État : {pinnedStateLabel} · Impact : passage exclusif en mode reprise en lecture seule
-              puis bascule manuelle requise vers la lignée restaurée.
+              État : {pinnedStateLabel} · Impact : le service passe en mode reprise en lecture seule
+              pour vérifier l’état restauré ; une bascule manuelle vers cet état restauré sera
+              ensuite requise avant de reprendre le travail normal dans vos projets.
             </p>
             <details className="ovpt-disclosure local-disclosure space-mt-1">
               <summary>Détails techniques</summary>
               <p className="mono">Sauvegarde : {restoreConfirmTarget.backupId}</p>
+              <p className="space-muted">
+                Cible de bascule : lignée restaurée ({restoreConfirmTarget.backupId}).
+              </p>
               {pinnedDigest ? <p className="mono">Empreinte : {pinnedDigest}</p> : null}
             </details>
           </div>
@@ -873,13 +1047,13 @@ export function BackupsPanel({
               isPending={pendingOperation === "RestoreBackup"}
               isDisabled={
                 readOnlySession ||
-                submitting ||
+                commandLocked ||
                 !daemonReady ||
                 invalidBackupsById.has(restoreConfirmTarget.backupId) ||
                 Boolean(pinnedManifest && isManifestInvalid(pinnedManifest))
               }
               onPress={() => {
-                if (readOnlySession || submitting) return;
+                if (readOnlySession || commandLocked || !daemonReady) return;
                 const pinnedId = restoreConfirmTarget.backupId;
                 lastBackupTargetRef.current = pinnedId;
                 void cmd.submit("RestoreBackup", {
@@ -900,7 +1074,7 @@ export function BackupsPanel({
         </div>
       ) : null}
       <CommandFeedbackBox
-        state={cmd.state}
+        state={effectiveCmdState}
         testId="backups-command-feedback"
         onRetryPreserved={() => {
           void cmd.retryPreserved();

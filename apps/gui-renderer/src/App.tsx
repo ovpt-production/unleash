@@ -18,7 +18,10 @@ import { NavigationTargetContext, type NavigationTarget } from "./ipc/navigation
 import { BrandLogo } from "./components/BrandLogo";
 import { CommandPalette } from "./components/CommandPalette";
 import { Icon } from "./components/Icons";
-import { PersistentWorkspaceBanner } from "./components/PersistentWorkspaceBanner";
+import {
+  PersistentWorkspaceBanner,
+  type PersistentModelsCatalogStatus,
+} from "./components/PersistentWorkspaceBanner";
 import {
   RemoteAuthGate,
   SSO_SILENT_TRIED_STORAGE_KEY,
@@ -30,6 +33,7 @@ import { TopBar } from "./components/TopBar";
 import { GlobalHealthPill } from "./components/ui/GlobalHealthPill";
 import { RuntimeContext, type RuntimeContextValue } from "./ipc/runtimeContext";
 import {
+  ENTERPRISE_ADVANCED_DESTINATIONS,
   ShellNavigation,
   destinations,
   destinationLabel,
@@ -37,10 +41,18 @@ import {
 } from "./components/ShellNavigation";
 import { ProjectContext, type WorkspaceChoice } from "./ipc/projectContext";
 import {
+  fetchDynamicModels,
+  isEnterprisePolicyLocked,
+  isK8sManagedWorkspace,
+} from "./ipc/enterpriseCatalog";
+import {
   formatUnleashPageTitle,
   parseUnleashRoute,
   pushUnleashRoute,
+  readDemoPreserveQuery,
   replaceUnleashRoute,
+  routeToNavigationTarget,
+  type RestoredRouteTarget,
 } from "./ipc/router";
 import { useWorkspaceCatalog } from "./ipc/useWorkspaceCatalog";
 import { AgentTreePanel } from "./components/AgentTreePanel";
@@ -361,18 +373,84 @@ function isBareRootLocation(
   return relative === "/" || relative === "";
 }
 
-function readDemoPreserveQuery(): URLSearchParams | undefined {
+/** AUI-3446 : classification commune de présentation entreprise / espace géré Kubernetes. */
+function isEnterpriseShellSession(status: WebAuthStatus | null | undefined): boolean {
+  return isEnterprisePolicyLocked(status) || isK8sManagedWorkspace(status);
+}
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function getSessionStorageKey(suffix: string): string {
+  return `ovpt-unleash:${suffix}:${readWebBasePath() || "/"}`;
+}
+
+function readStoredSessionValue(suffix: string): string | null {
   if (typeof window === "undefined") {
-    return undefined;
+    return null;
   }
-  const current = new URLSearchParams(window.location.search);
-  const demo = current.get("demo");
-  if (!demo) {
-    return undefined;
+  try {
+    const raw = window.sessionStorage.getItem(getSessionStorageKey(suffix));
+    return raw !== null && raw.trim().length > 0 ? raw.trim() : null;
+  } catch {
+    return null;
   }
-  const preserved = new URLSearchParams();
-  preserved.set("demo", demo);
-  return preserved;
+}
+
+function writeStoredSessionValue(suffix: string, value: string | null): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    const key = getSessionStorageKey(suffix);
+    if (value === null || value.trim().length === 0) {
+      window.sessionStorage.removeItem(key);
+    } else {
+      window.sessionStorage.setItem(key, value.trim());
+    }
+  } catch {
+    // Stockage de session indisponible
+  }
+}
+
+type StoredWorkspaceRef = {
+  readonly projectId: string;
+  readonly workspaceId: string;
+};
+
+function readStoredWorkspaceRef(): StoredWorkspaceRef | null {
+  const raw = readStoredSessionValue("active-workspace");
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
+    const rec = parsed as Record<string, unknown>;
+    if (
+      typeof rec.projectId === "string" &&
+      rec.projectId.trim().length > 0 &&
+      typeof rec.workspaceId === "string" &&
+      rec.workspaceId.trim().length > 0
+    ) {
+      return { projectId: rec.projectId.trim(), workspaceId: rec.workspaceId.trim() };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredWorkspaceRef(ref: StoredWorkspaceRef | null): void {
+  writeStoredSessionValue("active-workspace", ref ? JSON.stringify(ref) : null);
+}
+
+function clearStoredNavigationContext(): void {
+  writeStoredSessionValue("active-project", null);
+  writeStoredWorkspaceRef(null);
+  writeStoredSessionValue("data-workspace", null);
 }
 
 function clearSilentSsoFlag(): void {
@@ -395,21 +473,84 @@ const ShellInspectorDrawer = memo(function ShellInspectorDrawer({
 }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
+  const titleId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
+  const closingRef = useRef(false);
+
+  const closeAndRestoreFocus = useCallback(() => {
+    closingRef.current = true;
+    setOpen(false);
+    triggerRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     if (!open) {
+      closingRef.current = false;
       return;
     }
-    function closeInspectorOnEscape(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.defaultPrevented) {
+    closingRef.current = false;
+    (closeBtnRef.current ?? drawerRef.current)?.focus();
+
+    function handleInspectorKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        if (event.defaultPrevented) {
+          return;
+        }
+        event.preventDefault();
+        closeAndRestoreFocus();
         return;
       }
-      event.preventDefault();
-      setOpen(false);
-      triggerRef.current?.focus();
+      if (event.key !== "Tab") {
+        return;
+      }
+      const container = drawerRef.current;
+      if (!container) {
+        return;
+      }
+      const focusables = Array.from(
+        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).filter((el) => !el.hasAttribute("hidden") && el.getAttribute("aria-hidden") !== "true");
+      if (focusables.length === 0) {
+        event.preventDefault();
+        container.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const activeEl = document.activeElement;
+      if (!first || !last) {
+        return;
+      }
+      if (!(activeEl instanceof Node) || !container.contains(activeEl)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && activeEl === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && activeEl === last) {
+        event.preventDefault();
+        first.focus();
+      }
     }
+
+    function containInspectorFocus(event: FocusEvent) {
+      if (closingRef.current) {
+        return;
+      }
+      const container = drawerRef.current;
+      if (!container) {
+        return;
+      }
+      const target = event.target;
+      if (target instanceof Node && !container.contains(target)) {
+        (closeBtnRef.current ?? container).focus();
+      }
+    }
+
     function closeInspectorOnOutsidePointerDown(event: PointerEvent) {
       const target = event.target;
       if (!(target instanceof Node)) {
@@ -418,15 +559,19 @@ const ShellInspectorDrawer = memo(function ShellInspectorDrawer({
       if (drawerRef.current?.contains(target) || triggerRef.current?.contains(target)) {
         return;
       }
+      closingRef.current = true;
       setOpen(false);
     }
-    document.addEventListener("keydown", closeInspectorOnEscape);
+
+    document.addEventListener("keydown", handleInspectorKeyDown);
+    document.addEventListener("focusin", containInspectorFocus);
     document.addEventListener("pointerdown", closeInspectorOnOutsidePointerDown);
     return () => {
-      document.removeEventListener("keydown", closeInspectorOnEscape);
+      document.removeEventListener("keydown", handleInspectorKeyDown);
+      document.removeEventListener("focusin", containInspectorFocus);
       document.removeEventListener("pointerdown", closeInspectorOnOutsidePointerDown);
     };
-  }, [open]);
+  }, [closeAndRestoreFocus, open]);
 
   return (
     <aside
@@ -439,7 +584,7 @@ const ShellInspectorDrawer = memo(function ShellInspectorDrawer({
         type="button"
         className="control-button"
         aria-expanded={open}
-        aria-controls={panelId}
+        aria-controls={open ? panelId : undefined}
         data-testid="inspector-toggle-button"
         onClick={() => {
           setOpen((current) => !current);
@@ -448,22 +593,29 @@ const ShellInspectorDrawer = memo(function ShellInspectorDrawer({
         Inspecter la sélection
       </button>
       <div
-        id={panelId}
+        id={open ? panelId : undefined}
         className={open ? "ui-drawer-backdrop" : undefined}
         hidden={!open}
         data-testid="inspector-drawer-panel"
       >
-        <div ref={drawerRef} className="ui-drawer-modal ui-drawer-sm">
+        <div
+          ref={drawerRef}
+          role={open ? "dialog" : undefined}
+          aria-modal={open ? "true" : undefined}
+          aria-labelledby={open ? titleId : undefined}
+          tabIndex={open ? -1 : undefined}
+          className="ui-drawer-modal ui-drawer-sm"
+        >
           <div className="ui-drawer-header">
-            <h2 className="ui-drawer-title">Inspecter la sélection</h2>
+            <h2 id={titleId} className="ui-drawer-title">
+              Inspecter la sélection
+            </h2>
             <button
+              ref={closeBtnRef}
               type="button"
               className="control-button"
               aria-label="Fermer l’inspecteur"
-              onClick={() => {
-                setOpen(false);
-                triggerRef.current?.focus();
-              }}
+              onClick={closeAndRestoreFocus}
             >
               Fermer
             </button>
@@ -548,16 +700,37 @@ export function App({
   const [shortcutMode, setShortcutMode] = useState<SpaceShortcutMode>(() =>
     readShortcutModePreference(),
   );
+  const initialRoute = useMemo(
+    () =>
+      parseUnleashRoute(typeof window !== "undefined" ? window.location : null, {
+        basePath: readWebBasePath(),
+        defaultToChat: false,
+      }),
+    [],
+  );
+  const initialIsNewWorkflow =
+    initialRoute.destination === "workflows" && initialRoute.subView === "new";
+  const initialQueryProject =
+    initialRoute.query.get("project")?.trim() ||
+    initialRoute.query.get("runProject")?.trim() ||
+    initialRoute.query.get("draftProject")?.trim() ||
+    null;
+  const initialQueryWorkspace = initialRoute.query.get("workspace")?.trim() || null;
+  const initialQueryDataWorkspace = initialRoute.query.get("dataWorkspace")?.trim() || null;
+
   const [composeRequest, setComposeRequest] = useState(0);
   const [chatModelSwitchRequest, setChatModelSwitchRequest] = useState(0);
   const [providerWizardRequest, setProviderWizardRequest] = useState(0);
-  const [workflowWizardRequest, setWorkflowWizardRequest] = useState(0);
+  const [workflowWizardRequest, setWorkflowWizardRequest] = useState(() =>
+    initialIsNewWorkflow ? 1 : 0,
+  );
   const [workspaceCreateRequest, setWorkspaceCreateRequest] = useState(0);
   const nextProviderWizardIdRef = useRef(0);
-  const nextWorkflowWizardIdRef = useRef(0);
+  const nextWorkflowWizardIdRef = useRef(initialIsNewWorkflow ? 1 : 0);
   const nextWorkspaceCreateIdRef = useRef(0);
   const nextAgentCreationSeqRef = useRef(0);
   const nextWorkflowIntentNonceRef = useRef(0);
+  const nextNavTargetNonceRef = useRef(1);
   const [workflowIntent, setWorkflowIntent] = useState<{
     intent: string;
     sourceRef: string;
@@ -567,21 +740,47 @@ export function App({
     level: AgentNode["level"];
     sequence: number;
   }>();
-  const [terminalSelection, setTerminalSelection] = useState<{
-    id: string;
-    projectId: string | null;
-    nonce: number;
-  }>();
+  const [terminalSelection, setTerminalSelection] = useState<
+    | {
+        id: string;
+        projectId: string | null;
+        nonce: number;
+      }
+    | undefined
+  >(() =>
+    initialRoute.destination === "activity" &&
+    initialRoute.subView === "terminals" &&
+    initialRoute.itemId
+      ? {
+          id: initialRoute.itemId,
+          projectId: initialQueryProject,
+          nonce: 1,
+        }
+      : undefined,
+  );
   const [recoveryBackupsNonce, setRecoveryBackupsNonce] = useState(0);
   const [navigationTarget, setNavigationTarget] = useState<NavigationTarget | null>(null);
-  const initialRoute = useMemo(
-    () =>
-      parseUnleashRoute(typeof window !== "undefined" ? window.location : null, {
-        basePath: readWebBasePath(),
-        defaultToChat: false,
-      }),
-    [],
+  const [routeTargetState, setRouteTargetState] = useState<RestoredRouteTarget | null>(() =>
+    routeToNavigationTarget(initialRoute, {
+      fallbackProjectId: null,
+      nonce: 1,
+    }),
   );
+  const [preferredProjectId, setPreferredProjectId] = useState<string | null>(
+    () => initialQueryProject ?? readStoredSessionValue("active-project"),
+  );
+  const [selectedDataWorkspace, setSelectedDataWorkspace] = useState<string | null>(
+    () => initialQueryDataWorkspace ?? readStoredSessionValue("data-workspace"),
+  );
+  const [pendingWorkspaceRef, setPendingWorkspaceRef] = useState<StoredWorkspaceRef | null>(() => {
+    if (initialQueryWorkspace) {
+      const targetProj = initialQueryProject ?? readStoredSessionValue("active-project");
+      return targetProj ? { projectId: targetProj, workspaceId: initialQueryWorkspace } : null;
+    }
+    return readStoredWorkspaceRef();
+  });
+  const [restoredContextNotice, setRestoredContextNotice] = useState<string | null>(null);
+  const [navAdvancedOpen, setNavAdvancedOpen] = useState(true);
   const initialWasBareRootRef = useRef<boolean>(
     typeof window !== "undefined" ? isBareRootLocation(window.location, readWebBasePath()) : true,
   );
@@ -604,6 +803,9 @@ export function App({
   const reconnectBackoffIndexRef = useRef(0);
   const pollNowRef = useRef<() => void>(() => {});
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const paletteCloseReasonRef = useRef<"cancel" | "navigate">("cancel");
+  const pendingSpaceFocusRef = useRef<Destination | null>(null);
+  const mainColumnRef = useRef<HTMLElement>(null);
   const [isNarrowNav, setIsNarrowNav] = useState<boolean>(() => readNarrowNavMatches(uiScale));
   const [settingsSubView, setSettingsSubView] = useState<SettingsSubView>(() =>
     initialRoute.destination === "settings"
@@ -936,8 +1138,7 @@ export function App({
       setWebAuthStatus(status);
       setWebAuthProbeState("ready");
       if (
-        (status.auth_mode === "persistent_confined_ui" ||
-          status.enterprise_policy_locked === true) &&
+        isEnterpriseShellSession(status) &&
         !userNavigatedRef.current &&
         initialWasBareRootRef.current &&
         typeof window !== "undefined"
@@ -1015,7 +1216,9 @@ export function App({
     readonly transport: TransportAdapter;
     readonly data: AppDaemonStatus;
   } | null>(null);
-  const daemonPollActiveRef = useRef(false);
+  const daemonPollOwnerRef = useRef<number | null>(null);
+  const daemonPollSeqRef = useRef(0);
+  const daemonPollPendingRerunRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (blockAutoDaemonReads) {
@@ -1064,10 +1267,21 @@ export function App({
     };
 
     const runProbe = async (isInitialOrExplicit: boolean): Promise<void> => {
-      if (isCancelled() || daemonPollActiveRef.current) {
+      if (isCancelled()) {
         return;
       }
-      daemonPollActiveRef.current = true;
+      // AUI-4499 : si une ancienne lecture est encore en cours, mémoriser la relance pour
+      // l'exécuter dès que le propriétaire courant libère son verrou.
+      if (daemonPollOwnerRef.current !== null) {
+        daemonPollPendingRerunRef.current = () => {
+          if (!isCancelled()) {
+            void runProbe(isInitialOrExplicit);
+          }
+        };
+        return;
+      }
+      const ownerToken = ++daemonPollSeqRef.current;
+      daemonPollOwnerRef.current = ownerToken;
       if (isInitialOrExplicit) {
         const prev =
           lastDaemonValidRef.current?.transport === transport
@@ -1119,7 +1333,14 @@ export function App({
         });
         scheduleNext(false);
       } finally {
-        daemonPollActiveRef.current = false;
+        if (daemonPollOwnerRef.current === ownerToken) {
+          daemonPollOwnerRef.current = null;
+          const pendingRerun = daemonPollPendingRerunRef.current;
+          daemonPollPendingRerunRef.current = null;
+          if (pendingRerun) {
+            pendingRerun();
+          }
+        }
       }
     };
 
@@ -1208,7 +1429,7 @@ export function App({
   }, []);
   const connectedProjectsDir = useProjectDirectory(
     transport,
-    null,
+    preferredProjectId,
     connectedAttempt + sharedProjectsAttempt,
     contextCatalogueEnabled,
   );
@@ -1218,6 +1439,106 @@ export function App({
     choice: WorkspaceChoice;
     source: TransportAdapter;
   } | null>(null);
+
+  const connectedProjects = connectedProjectsDir.projects;
+  const connectedProjectsState = connectedProjectsDir.projectsRead.state;
+  const setConnectedSelectedProjectId = connectedProjectsDir.setSelectedProjectId;
+
+  // AUI-4249 : vérifier le projet restauré (URL / session) une fois la liste chargée.
+  useEffect(() => {
+    if (connectedProjectsState !== "ready" || preferredProjectId === null) {
+      return;
+    }
+    const exists = connectedProjects.some((p) => p.id === preferredProjectId);
+    if (!exists) {
+      writeStoredSessionValue("active-project", null);
+      writeStoredWorkspaceRef(null);
+      setPreferredProjectId(null);
+      setPendingWorkspaceRef(null);
+      setConnectedSelectedProjectId(null);
+      const fallbackName = connectedProjects[0]?.name ?? null;
+      const notice = fallbackName
+        ? `Le projet précédemment sélectionné n’est plus disponible — retour sur « ${fallbackName} ».`
+        : "Le projet précédemment sélectionné n’est plus disponible — aucun projet actif.";
+      setRestoredContextNotice(notice);
+      setLiveStatus(notice);
+    }
+  }, [
+    connectedProjects,
+    connectedProjectsState,
+    preferredProjectId,
+    setConnectedSelectedProjectId,
+  ]);
+
+  // AUI-4249 : restaurer l'espace de travail actif (URL / session) après vérification du catalogue.
+  useEffect(() => {
+    if (
+      !contextCatalogueEnabled ||
+      catalog.error ||
+      pendingWorkspaceRef === null ||
+      selectedProjectId === null
+    ) {
+      return;
+    }
+    if (pendingWorkspaceRef.projectId !== selectedProjectId) {
+      return;
+    }
+    const found = catalog.items.find(
+      (item) => item.id === pendingWorkspaceRef.workspaceId && item.projectId === selectedProjectId,
+    );
+    if (found) {
+      setWorkspaceSelection({ choice: found, source: transport });
+      setPendingWorkspaceRef(null);
+      return;
+    }
+    if (catalog.items.length > 0) {
+      writeStoredWorkspaceRef(null);
+      setPendingWorkspaceRef(null);
+      const notice =
+        "L’espace de travail précédemment sélectionné n’est plus disponible — retour à la racine du projet.";
+      setRestoredContextNotice(notice);
+      setLiveStatus(notice);
+      return;
+    }
+    let cancelled = false;
+    void transport
+      .executeQuery("ListWorkspaces", {
+        project_id: null,
+        payload: { page_size: 200 },
+      })
+      .then(({ result }) => {
+        if (cancelled) {
+          return;
+        }
+        const rows = decodeRecordList(result, ["items", "workspaces"]);
+        const present = rows.some(
+          (row) =>
+            readOptionalString(row, "workspace_id") === pendingWorkspaceRef.workspaceId &&
+            readOptionalString(row, "project_id") === selectedProjectId,
+        );
+        if (!present) {
+          writeStoredWorkspaceRef(null);
+          setPendingWorkspaceRef(null);
+          const notice =
+            "L’espace de travail précédemment sélectionné n’est plus disponible — retour à la racine du projet.";
+          setRestoredContextNotice(notice);
+          setLiveStatus(notice);
+        }
+      })
+      .catch(() => {
+        // Erreur réseau transitoire : conserver la préférence en attente d'une lecture valide.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    catalog.error,
+    catalog.items,
+    contextCatalogueEnabled,
+    pendingWorkspaceRef,
+    selectedProjectId,
+    transport,
+  ]);
   const choice =
     workspaceSelection?.source === transport &&
     workspaceSelection.choice.projectId === selectedProjectId
@@ -1257,6 +1578,11 @@ export function App({
   const setGlobalProject = useCallback(
     (id: string | null) => {
       clearTransientCreationIntents();
+      setRestoredContextNotice(null);
+      setPreferredProjectId(id);
+      setPendingWorkspaceRef(null);
+      writeStoredSessionValue("active-project", id);
+      writeStoredWorkspaceRef(null);
       setWorkspaceSelection(null);
       selectProject(id);
     },
@@ -1264,8 +1590,20 @@ export function App({
   );
   const setGlobalWorkspace = useCallback(
     (next: WorkspaceChoice | null) => {
-      if (next && next.projectId !== selectedProjectId) selectProject(next.projectId);
-      setWorkspaceSelection(next ? { choice: next, source: transport } : null);
+      setRestoredContextNotice(null);
+      setPendingWorkspaceRef(null);
+      if (next) {
+        if (next.projectId !== selectedProjectId) {
+          setPreferredProjectId(next.projectId);
+          writeStoredSessionValue("active-project", next.projectId);
+          selectProject(next.projectId);
+        }
+        writeStoredWorkspaceRef({ projectId: next.projectId, workspaceId: next.id });
+        setWorkspaceSelection({ choice: next, source: transport });
+      } else {
+        writeStoredWorkspaceRef(null);
+        setWorkspaceSelection(null);
+      }
     },
     [selectProject, selectedProjectId, transport],
   );
@@ -1415,15 +1753,33 @@ export function App({
     ],
   );
 
+  const effectiveNavigationTarget = useMemo<NavigationTarget | null>(() => {
+    if (navigationTarget !== null) {
+      return navigationTarget;
+    }
+    if (routeTargetState === null) {
+      return null;
+    }
+    if (routeTargetState.fromRouteWithoutProject) {
+      return {
+        ...routeTargetState.target,
+        projectId: routeTargetState.target.projectId ?? selectedProjectId,
+      };
+    }
+    return routeTargetState.target;
+  }, [navigationTarget, routeTargetState, selectedProjectId]);
+
   const selectSpace = useCallback(
     (spaceId: Destination) => {
       userNavigatedRef.current = true;
       clearTransientCreationIntents(spaceId);
+      setMobileExpanded(false);
       setUnknownRoutePath(null);
       if (spaceId !== "workflows") {
         setWorkflowRouteView(undefined);
       }
       setNavigationTarget(null);
+      setRouteTargetState(null);
       setActiveSpace(spaceId);
       setLiveStatus(`Espace actif : ${destinationLabel(spaceId)}`);
       if (typeof window !== "undefined") {
@@ -1446,29 +1802,36 @@ export function App({
     (target: NavigationTarget) => {
       if (target.projectId && target.projectId !== selectedProjectId)
         setGlobalProject(target.projectId);
-      const destinationsByKind: Record<NavigationTarget["kind"], Destination> = {
-        project: "overview",
-        goal: "overview",
-        mission: "conversations",
-        run: "workflows",
-        workflow: "workflows",
-        model: "settings",
-        report: "reports",
-        workspace: "workspaces",
-        event: "activity",
-      };
+      const destinationsByKind: ReadonlyMap<NavigationTarget["kind"], Destination> = new Map([
+        ["project", "overview"],
+        ["goal", "overview"],
+        ["mission", "conversations"],
+        ["run", "workflows"],
+        ["workflow", "workflows"],
+        ["model", "settings"],
+        ["report", "reports"],
+        ["workspace", "workspaces"],
+        ["event", "activity"],
+      ]);
       if (target.kind === "model") navigateSettingsSubView("profiles");
-      const nextDestination = destinationsByKind[target.kind];
+      const nextDestination = destinationsByKind.get(target.kind) ?? "overview";
       selectSpace(nextDestination);
       if (typeof window !== "undefined" && target.id) {
-        const demoQuery = readDemoPreserveQuery();
+        const nextQuery = readDemoPreserveQuery() ?? new URLSearchParams();
+        if (target.projectId) {
+          nextQuery.set("project", target.projectId);
+        }
+        if (target.kind === "workflow" && target.workflowVersionId) {
+          nextQuery.set("workflowVersion", target.workflowVersionId);
+        }
+        const queryArg = nextQuery.toString().length > 0 ? { query: nextQuery } : {};
         if (target.kind === "run") {
           replaceUnleashRoute(
             {
               destination: "workflows",
               subView: "runs",
               itemId: target.id,
-              ...(demoQuery ? { query: demoQuery } : {}),
+              ...queryArg,
             },
             readWebBasePath(),
           );
@@ -1482,12 +1845,13 @@ export function App({
             {
               destination: nextDestination,
               itemId: target.id,
-              ...(demoQuery ? { query: demoQuery } : {}),
+              ...queryArg,
             },
             readWebBasePath(),
           );
         }
       }
+      setRouteTargetState(null);
       setNavigationTarget(target);
     },
     [navigateSettingsSubView, selectedProjectId, setGlobalProject, selectSpace],
@@ -1496,30 +1860,94 @@ export function App({
   const openPalette = useCallback(() => {
     const activeEl = document.activeElement;
     paletteOpenerRef.current = activeEl instanceof HTMLElement ? activeEl : null;
+    paletteCloseReasonRef.current = "cancel";
     setMobileExpanded(false);
     setPaletteOpen(true);
   }, []);
 
-  const closePalette = useCallback(() => {
+  const closePalette = useCallback((reason: "cancel" | "navigate" = "cancel") => {
+    paletteCloseReasonRef.current = reason;
     setPaletteOpen(false);
   }, []);
 
+  const focusSpaceDestination = useCallback((spaceId: Destination): (() => void) => {
+    const tryFocusPanel = (): boolean => {
+      const panel = document.getElementById(`space-panel-${spaceId}`);
+      if (!panel || panel.hidden) {
+        return false;
+      }
+      if (panel.querySelector(".space-loading")) {
+        return false;
+      }
+      const heading = panel.querySelector<HTMLElement>("h1, h2");
+      if (heading) {
+        if (!heading.hasAttribute("tabindex")) {
+          heading.setAttribute("tabindex", "-1");
+        }
+        heading.focus();
+        return true;
+      }
+      const interactive = panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      if (interactive) {
+        interactive.focus();
+        return true;
+      }
+      return false;
+    };
+
+    if (tryFocusPanel()) {
+      return () => {};
+    }
+
+    mainColumnRef.current?.focus();
+    const panel = document.getElementById(`space-panel-${spaceId}`);
+    if (!panel || typeof MutationObserver === "undefined") {
+      return () => {};
+    }
+    let settled = false;
+    const observer = new MutationObserver(() => {
+      if (!settled && tryFocusPanel()) {
+        settled = true;
+        observer.disconnect();
+        window.clearTimeout(timerId);
+      }
+    });
+    observer.observe(panel, { childList: true, subtree: true });
+    const timerId = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        observer.disconnect();
+        tryFocusPanel();
+      }
+    }, 3000);
+    return () => {
+      settled = true;
+      observer.disconnect();
+      window.clearTimeout(timerId);
+    };
+  }, []);
+
+  // AUI-4500 : ne jamais exécuter les raccourcis de la coque lorsqu'elle est masquée par l'écran d'auth/probe.
+  const isShellHidden =
+    (isAutoWebMode && webTransport !== null && (isWebAuthPending || isWebAuthUnreachable)) ||
+    (isWebAuthBlocked && webTransport !== null);
+
   useEffect(() => {
     const onGlobalKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (isWebAuthBlocked || event.defaultPrevented) {
+      if (isShellHidden || event.defaultPrevented) {
         return;
       }
       const keyLower = event.key.toLowerCase();
       if (event.key === "Escape" && paletteOpen) {
         event.preventDefault();
-        closePalette();
+        closePalette("cancel");
         return;
       }
       // AUI-0845 : respecter les champs éditables et ne jamais détourner Ctrl/Cmd+P (impression).
       if ((event.ctrlKey || event.metaKey) && keyLower === "k" && !isEditableTarget(event.target)) {
         event.preventDefault();
         if (paletteOpen) {
-          closePalette();
+          closePalette("cancel");
         } else {
           openPalette();
         }
@@ -1536,6 +1964,10 @@ export function App({
           const matchedSpace = SPACE_DEFINITIONS.find((space) => space.shortcut === candidateKey);
           if (matchedSpace) {
             event.preventDefault();
+            if (mobileExpanded) {
+              pendingSpaceFocusRef.current = matchedSpace.id;
+            }
+            setMobileExpanded(false);
             selectSpace(matchedSpace.id);
           }
         }
@@ -1545,16 +1977,37 @@ export function App({
     return () => {
       window.removeEventListener("keydown", onGlobalKeyDown);
     };
-  }, [closePalette, isWebAuthBlocked, openPalette, paletteOpen, selectSpace, shortcutMode]);
+  }, [
+    closePalette,
+    isShellHidden,
+    mobileExpanded,
+    openPalette,
+    paletteOpen,
+    selectSpace,
+    shortcutMode,
+  ]);
 
+  // AUI-4672 / AUI-4705 : restituer le focus au déclencheur sur annulation, mais déplacer
+  // le focus vers le titre ou l'action utile de la destination après navigation.
   useLayoutEffect(() => {
     if (paletteOpen) {
       wasPaletteOpenRef.current = true;
-    } else if (wasPaletteOpenRef.current) {
-      wasPaletteOpenRef.current = false;
-      paletteOpenerRef.current?.focus();
+      return;
     }
-  }, [paletteOpen]);
+    if (wasPaletteOpenRef.current) {
+      wasPaletteOpenRef.current = false;
+      if (paletteCloseReasonRef.current === "navigate") {
+        return focusSpaceDestination(activeSpace);
+      }
+      paletteOpenerRef.current?.focus();
+      return;
+    }
+    if (pendingSpaceFocusRef.current === activeSpace) {
+      pendingSpaceFocusRef.current = null;
+      return focusSpaceDestination(activeSpace);
+    }
+    return;
+  }, [activeSpace, focusSpaceDestination, paletteOpen]);
 
   const handleWebLogout = useCallback(() => {
     if (!webTransport || loggingOut || loggingOutRef.current) {
@@ -1566,6 +2019,13 @@ export function App({
       .logout()
       .then((result) => {
         webTransport.setCsrfToken(null);
+        clearStoredNavigationContext();
+        setPreferredProjectId(null);
+        setPendingWorkspaceRef(null);
+        setSelectedDataWorkspace(null);
+        setRestoredContextNotice(null);
+        selectProject(null);
+        setWorkspaceSelection(null);
         const safeEndSession =
           result.end_session_url !== null ? sanitizeHttpsUrl(result.end_session_url) : null;
         setSessionExpired(false);
@@ -1601,7 +2061,7 @@ export function App({
         loggingOutRef.current = false;
         setLoggingOut(false);
       });
-  }, [isAutoWebMode, loggingOut, webTransport]);
+  }, [isAutoWebMode, loggingOut, selectProject, webTransport]);
 
   const handleRefreshAstFromHost = async (): Promise<void> => {
     try {
@@ -1662,17 +2122,14 @@ export function App({
   const persistentWorkspace = webAuthStatus?.persistent_workspace ?? null;
   const dataWorkspaceScope = webAuthStatus?.data_workspace_scope ?? null;
   const scribePublicUrl = webAuthStatus?.scribe_public_url ?? null;
-  const isEnterpriseMode =
-    webAuthStatus?.auth_mode === "persistent_confined_ui" ||
-    webAuthStatus?.enterprise_policy_locked === true;
+  const isEnterpriseMode = isEnterpriseShellSession(webAuthStatus);
   const isEnterpriseModeRef = useRef(isEnterpriseMode);
   isEnterpriseModeRef.current = isEnterpriseMode;
-  const allowLocalApiKeys =
-    webAuthStatus?.enterprise_policy_locked === true
-      ? false
-      : persistentWorkspace
-        ? persistentWorkspace.allow_local_api_keys
-        : true;
+  const allowLocalApiKeys = isEnterprisePolicyLocked(webAuthStatus)
+    ? false
+    : persistentWorkspace
+      ? persistentWorkspace.allow_local_api_keys
+      : true;
 
   useEffect(() => {
     if (
@@ -1695,6 +2152,10 @@ export function App({
     const handlePopState = (): void => {
       userNavigatedRef.current = true;
       clearTransientCreationIntents();
+      // AUI-3441 : refermer palette et menu mobile lors d'un changement via l'historique.
+      paletteCloseReasonRef.current = "navigate";
+      setPaletteOpen(false);
+      setMobileExpanded(false);
       const parsed = parseUnleashRoute(window.location, {
         basePath: readWebBasePath(),
         defaultToChat: isEnterpriseModeRef.current,
@@ -1703,7 +2164,36 @@ export function App({
       setWorkflowRouteView(
         parsed.destination === "workflows" ? routeSubViewToWorkflowView(parsed.subView) : undefined,
       );
+      // AUI-3392 : restaurer la cible de détail et son projet depuis le chemin sur popstate.
+      const rawPopProject =
+        parsed.query.get("project")?.trim() ||
+        parsed.query.get("runProject")?.trim() ||
+        parsed.query.get("draftProject")?.trim() ||
+        null;
+      if (rawPopProject) {
+        setPreferredProjectId(rawPopProject);
+        selectProject(rawPopProject);
+      }
+      nextNavTargetNonceRef.current += 1;
+      const restored = routeToNavigationTarget(parsed, {
+        fallbackProjectId: null,
+        nonce: nextNavTargetNonceRef.current,
+      });
       setNavigationTarget(null);
+      setRouteTargetState(restored);
+      if (parsed.destination === "activity" && parsed.subView === "terminals" && parsed.itemId) {
+        setTerminalSelection({
+          id: parsed.itemId,
+          projectId: rawPopProject,
+          nonce: nextNavTargetNonceRef.current,
+        });
+      }
+      // AUI-3393 : ouvrir l'assistant de création de workflow sur retour vers /workflows/new.
+      if (parsed.destination === "workflows" && parsed.subView === "new") {
+        nextWorkflowWizardIdRef.current += 1;
+        setWorkflowWizardRequest(nextWorkflowWizardIdRef.current);
+      }
+      pendingSpaceFocusRef.current = parsed.destination;
       setActiveSpace(parsed.destination);
       if (parsed.destination === "settings") {
         const mapped = routeSubViewToSettingsSubView(parsed.subView);
@@ -1717,7 +2207,7 @@ export function App({
     return () => {
       window.removeEventListener("popstate", handlePopState);
     };
-  }, [clearTransientCreationIntents]);
+  }, [clearTransientCreationIntents, selectProject]);
 
   const handleToggleTheme = useCallback(() => {
     const next: ThemeMode = theme === "light" ? "dark" : "light";
@@ -1741,12 +2231,58 @@ export function App({
         ? "unavailable"
         : "unknown";
 
-  const [selectedDataWorkspace, setSelectedDataWorkspace] = useState<string | null>(null);
+  // AUI-3445 : vérifier réellement la disponibilité du catalogue dynamique avant d'afficher
+  // « Modèles entreprise actifs » dans PersistentWorkspaceBanner.
+  const [persistentModelsStatus, setPersistentModelsStatus] =
+    useState<PersistentModelsCatalogStatus | null>(null);
+
+  useEffect(() => {
+    if (
+      !persistentWorkspace ||
+      !persistentWorkspace.c14_relay_configured ||
+      !isAutoWebMode ||
+      !daemonReady
+    ) {
+      setPersistentModelsStatus(null);
+      return;
+    }
+    const controller = new AbortController();
+    setPersistentModelsStatus("loading");
+    void fetchDynamicModels({ basePath: readWebBasePath(), signal: controller.signal })
+      .then((catalogResponse) => {
+        if (controller.signal.aborted) return;
+        setPersistentModelsStatus(catalogResponse.models.length > 0 ? "available" : "empty");
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setPersistentModelsStatus("error");
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [connectedAttempt, daemonReady, isAutoWebMode, persistentWorkspace]);
+
   const activeDataWorkspace =
     selectedDataWorkspace &&
     webAuthStatus?.data_workspace_scope?.authorized_workspaces.includes(selectedDataWorkspace)
       ? selectedDataWorkspace
       : (webAuthStatus?.data_workspace_scope?.slug ?? null);
+
+  // AUI-3834 : valider l'espace de données restauré et annoncer tout repli si retiré des autorisations.
+  useEffect(() => {
+    const scope = webAuthStatus?.data_workspace_scope;
+    if (!scope || selectedDataWorkspace === null) {
+      return;
+    }
+    if (!scope.authorized_workspaces.includes(selectedDataWorkspace)) {
+      const removedSlug = selectedDataWorkspace;
+      writeStoredSessionValue("data-workspace", null);
+      setSelectedDataWorkspace(null);
+      const notice = `L’espace de données « ${removedSlug} » n’est plus autorisé — retour sur « ${scope.label || scope.slug} ».`;
+      setRestoredContextNotice(notice);
+      setLiveStatus(notice);
+    }
+  }, [selectedDataWorkspace, webAuthStatus?.data_workspace_scope]);
 
   useEffect(() => {
     webTransport?.setActiveWorkspace?.(activeDataWorkspace);
@@ -1831,6 +2367,15 @@ export function App({
   const handleTopBarSelect = useCallback(
     (id: string, selectedChoice: WorkspaceChoice | null) => {
       clearTransientCreationIntents();
+      setRestoredContextNotice(null);
+      setPreferredProjectId(id);
+      setPendingWorkspaceRef(null);
+      writeStoredSessionValue("active-project", id);
+      writeStoredWorkspaceRef(
+        selectedChoice
+          ? { projectId: selectedChoice.projectId, workspaceId: selectedChoice.id }
+          : null,
+      );
       selectProject(id);
       setWorkspaceSelection(selectedChoice ? { choice: selectedChoice, source: transport } : null);
     },
@@ -1859,7 +2404,9 @@ export function App({
 
   const handleSelectDataWorkspace = useCallback(
     (slug: string) => {
+      setRestoredContextNotice(null);
       setSelectedDataWorkspace(slug);
+      writeStoredSessionValue("data-workspace", slug);
       webTransport?.setActiveWorkspace?.(slug);
       setConnectedAttempt((n) => n + 1);
       setLiveStatus(`Espace actif basculé sur ${slug}`);
@@ -1965,8 +2512,7 @@ export function App({
           setPostLogoutEndSessionUrl(null);
           setPostLogoutPropagation(null);
           if (
-            (nextStatus.auth_mode === "persistent_confined_ui" ||
-              nextStatus.enterprise_policy_locked === true) &&
+            isEnterpriseShellSession(nextStatus) &&
             !userNavigatedRef.current &&
             initialWasBareRootRef.current &&
             typeof window !== "undefined"
@@ -1999,7 +2545,7 @@ export function App({
     <RuntimeContext.Provider value={runtimeContextValue}>
       <ProjectDirectoryProvider value={sharedProjectDirectory}>
         <ProjectContext.Provider value={globalContext}>
-          <NavigationTargetContext.Provider value={navigationTarget}>
+          <NavigationTargetContext.Provider value={effectiveNavigationTarget}>
             <div
               className="app-shell"
               data-theme={theme}
@@ -2036,6 +2582,7 @@ export function App({
                       connectionState={connectionState}
                       enabled={!effectiveDemoMode && !blockAutoDaemonReads && daemonReady}
                       refreshSignal={connectedAttempt}
+                      onReconnect={refreshConnectedHome}
                       {...(persistentWorkspace ? { sharedGuardHealth: persistentGuardHealth } : {})}
                     />
                   )
@@ -2074,6 +2621,9 @@ export function App({
                   dataWorkspaceScope={dataWorkspaceScope}
                   connected={connectionState === "connected"}
                   guardHealthStatus={persistentGuardHealth}
+                  {...(persistentModelsStatus !== null
+                    ? { modelsCatalogStatus: persistentModelsStatus }
+                    : {})}
                 />
               ) : null}
               {logoutError ? (
@@ -2162,11 +2712,31 @@ export function App({
                   enterpriseMode={isEnterpriseMode}
                   onSelect={selectSpace}
                   onClose={handleCloseMobileNav}
+                  onAdvancedOpenChange={setNavAdvancedOpen}
                 />
                 <main
+                  ref={mainColumnRef}
+                  tabIndex={-1}
                   className="main-column"
                   aria-label={`Espace ${destinationLabel(activeSpace)}`}
                 >
+                  {restoredContextNotice !== null ? (
+                    <div
+                      className="space-warning-box"
+                      role="status"
+                      data-testid="restored-context-fallback-notice"
+                    >
+                      <span>{restoredContextNotice}</span>
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setRestoredContextNotice(null);
+                        }}
+                      >
+                        Fermer
+                      </Button>
+                    </div>
+                  ) : null}
                   {unknownRoutePath !== null ? (
                     <div
                       className="space-warning-box"
@@ -2213,6 +2783,12 @@ export function App({
                   )}
                   {destinations.map((id) => {
                     const isActive = id === activeSpace;
+                    const tabId = id === "automations" ? "workflows" : id;
+                    const tabIsMounted =
+                      !isNarrowNav &&
+                      (!isEnterpriseMode ||
+                        navAdvancedOpen ||
+                        !ENTERPRISE_ADVANCED_DESTINATIONS.includes(tabId));
                     return (
                       <div
                         key={
@@ -2227,12 +2803,8 @@ export function App({
                         }
                         id={`space-panel-${id}`}
                         role="tabpanel"
-                        aria-labelledby={
-                          isNarrowNav
-                            ? undefined
-                            : `space-tab-${id === "automations" ? "workflows" : id}`
-                        }
-                        aria-label={isNarrowNav ? destinationLabel(id) : undefined}
+                        aria-labelledby={tabIsMounted ? `space-tab-${tabId}` : undefined}
+                        aria-label={tabIsMounted ? undefined : destinationLabel(id)}
                         hidden={!isActive}
                         className="space-tabpanel"
                       >
@@ -2470,9 +3042,23 @@ export function App({
                               />
                             ) : id === "activity" ? (
                               <>
+                                <div className="local-page-header">
+                                  <div>
+                                    <h2 className="local-page-heading">Activité et terminaux</h2>
+                                    <p
+                                      className="space-subtitle"
+                                      data-testid="activity-sections-subtitle"
+                                    >
+                                      Sections disponibles : Terminal actif ci-dessous et Journal du
+                                      projet en bas de page.
+                                    </p>
+                                  </div>
+                                </div>
                                 <RuntimeContext.Provider value={recoveryRuntimeContextValue}>
                                   <TerminalsSpace
-                                    {...(terminalSelection?.projectId === selectedProjectId
+                                    {...(terminalSelection &&
+                                    (terminalSelection.projectId === selectedProjectId ||
+                                      terminalSelection.projectId === null)
                                       ? {
                                           selectedTerminalId: terminalSelection.id,
                                           selectionRequest: terminalSelection.nonce,
@@ -2480,10 +3066,10 @@ export function App({
                                       : {})}
                                     transport={transport}
                                     demoMode={effectiveDemoMode}
+                                    syncUrlActivityTab
                                     daemonReady={
                                       effectiveDemoMode || daemonReady || isReadOnlyRecovery
                                     }
-                                    showActivityHeading
                                     onMutation={refreshConnectedHome}
                                   />
                                 </RuntimeContext.Provider>
@@ -2497,13 +3083,14 @@ export function App({
                                   totalEvents={eventTotalCount}
                                   laggingCount={effectiveDemoMode ? 0 : null}
                                   selectedEventId={
-                                    navigationTarget?.kind === "event"
-                                      ? (navigationTarget.id ?? null)
+                                    effectiveNavigationTarget?.kind === "event"
+                                      ? (effectiveNavigationTarget.id ?? null)
                                       : (selectedEvent?.envelope.event_id ?? null)
                                   }
                                   onSelectEvent={(item) => {
-                                    if (navigationTarget?.kind === "event") {
+                                    if (effectiveNavigationTarget?.kind === "event") {
                                       setNavigationTarget(null);
+                                      setRouteTargetState(null);
                                     }
                                     setSelectedEvent(item);
                                     setLiveStatus(

@@ -47,15 +47,8 @@
 
 .provider-scope .smart-field-description {
   overflow-wrap: anywhere;
-}
-@media (min-width: 801px) {
-  .provider-scope .smart-field-description {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
 }
 
 .provider-badges {
@@ -100,7 +93,21 @@
 }
 
 [data-theme="dark"] .ui-overflow-popover {
-  box-shadow: none;
+  border-color: var(--ovpt-control-border);
+  background: var(--ovpt-popover);
+  box-shadow:
+    0 0 0 1px var(--ovpt-border-strong),
+    var(--ovpt-shadow-lg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ui-overflow-popover {
+    border-color: var(--ovpt-control-border);
+    background: var(--ovpt-popover);
+    box-shadow:
+      0 0 0 1px var(--ovpt-border-strong),
+      var(--ovpt-shadow-lg);
+  }
 }
 
 .ui-overflow-menu {
@@ -152,4 +159,170 @@
   height: 1px;
   margin: 4px 6px;
   background: var(--color-border);
+}
+
+/* AUI-4911 : distinguer visuellement la saisie manuelle dans le menu Plus */
+.ui-overflow-item[data-testid="provider-manual-local"]::after,
+.ui-overflow-item[data-testid="provider-manual-cloud"]::after {
+  content: "Saisie manuelle";
+  margin-inline-start: auto;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* AUI-4730 : alignement horizontal de la barre d’étapes dans les dialogues d’assistant */
+.ui-modal-dialog > .ui-wizard-steps,
+.ui-wizard-steps-dialog {
+  padding: 12px 20px 0;
+}
+
+/* AUI-4252 : repère visuel actif de l’assistant d’accès distant (aria-current="step") */
+.ui-wizard-step-tab[aria-current="step"],
+.ui-wizard-step-tab-active {
+  background: var(--ovpt-accent);
+  color: var(--ovpt-accent-ink);
+  border-color: var(--ovpt-accent-active, var(--ovpt-accent));
+  font-weight: 700;
+}
+
+/* AUI-3182 : contraste >= 3:1 et coche visible pour le filtre d’hébergement actif */
+.ui-family-tab-active,
+.ui-family-tab[aria-pressed="true"] {
+  background: var(--ovpt-accent);
+  color: var(--ovpt-accent-ink);
+  border: 2px solid var(--ovpt-accent-active, var(--ovpt-accent));
+  font-weight: 700;
+}
+
+[data-theme="dark"] .ui-family-tab-active,
+[data-theme="dark"] .ui-family-tab[aria-pressed="true"] {
+  background: var(--ovpt-accent);
+  color: var(--ovpt-accent-ink);
+  border-color: var(--ovpt-accent-hover);
+  box-shadow: 0 0 0 1px var(--ovpt-accent-hover);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ui-family-tab-active,
+  :root:not([data-theme="light"]) .ui-family-tab[aria-pressed="true"] {
+    background: var(--ovpt-accent);
+    color: var(--ovpt-accent-ink);
+    border-color: var(--ovpt-accent-hover);
+    box-shadow: 0 0 0 1px var(--ovpt-accent-hover);
+  }
+}
+
+.ui-family-tab-check {
+  flex: none;
+}
+
+@media (forced-colors: active) {
+  .ui-family-tab[aria-pressed="true"],
+  .ui-wizard-step-tab[aria-current="step"] {
+    border: 2px solid Highlight;
+    outline: 1px solid Highlight;
+  }
+}
+
+/* AUI-4849 : éviter le double cadre pointillé si un conteneur .provider-empty encapsule EmptyState */
+.provider-empty:has(> .ui-empty-state) {
+  padding: 0;
+  border: 0;
+}
+
+/* AUI-4848 + AUI-3128 : alerte encadrée lisible sans couleur avec action de relance */
+.provider-profiles-error-box {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.provider-profiles-error-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 700;
+}
+
+/* AUI-4851 : motif visible associé à la commande « Définir par défaut » désactivée */
+.provider-default-reason {
+  margin: var(--space-1) var(--space-3) 0;
+  font-size: 0.8125rem;
+}
+
+/* AUI-4852 : résumé compact et volet repliable des graphiques sur mobile */
+.provider-qualified-summary {
+  margin-block: var(--space-2);
+  font-size: 0.875rem;
+}
+
+.provider-analytics-disclosure {
+  margin-top: var(--space-3);
+}
+
+/* AUI-3117 : montant et devise insécables sur mobile, description autorisée à passer dessous */
+.ui-chart-metric-row {
+  flex-wrap: wrap;
+}
+
+.ui-chart-metric-value {
+  white-space: nowrap;
+  flex: none;
+}
+
+.ui-chart-metric-unit {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+/* AUI-3116 : prévenir le chevauchement des libellés XAxis du comparatif de coût sur largeurs réduites */
+@media (max-width: 1180px) {
+  .provider-settings .ui-analytics-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+[data-testid="model-cost-chart"] {
+  container-type: inline-size;
+}
+
+@container (max-width: 520px) {
+  [data-testid="model-cost-chart"] .ui-chart-canvas {
+    padding-bottom: 56px;
+  }
+
+  [data-testid="model-cost-chart"] .recharts-surface {
+    overflow: visible;
+  }
+
+  [data-testid="model-cost-chart"] .recharts-xAxis .recharts-cartesian-axis-tick-value {
+    font-size: 9.5px;
+    text-anchor: end;
+    transform-box: fill-box;
+    transform-origin: 100% 0%;
+    transform: rotate(-40deg);
+  }
+}
+
+@media (max-width: 640px) {
+  [data-testid="model-cost-chart"] .ui-chart-canvas {
+    padding-bottom: 56px;
+  }
+
+  [data-testid="model-cost-chart"] .recharts-surface {
+    overflow: visible;
+  }
+
+  [data-testid="model-cost-chart"] .recharts-xAxis .recharts-cartesian-axis-tick-value {
+    font-size: 9.5px;
+    text-anchor: end;
+    transform-box: fill-box;
+    transform-origin: 100% 0%;
+    transform: rotate(-40deg);
+  }
 }

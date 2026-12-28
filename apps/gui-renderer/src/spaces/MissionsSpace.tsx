@@ -37,12 +37,12 @@ const VERDICTS = [
 ] as const;
 type Verdict = (typeof VERDICTS)[number]["value"];
 
-const DECISION_KIND_LABELS: Record<string, string> = {
-  mission_decision: "Décision de mission",
-  goal_decision: "Décision d’objectif",
-  declassification: "Décision de déclassification",
-  approval: "Approbation",
-};
+const DECISION_KIND_LABELS: ReadonlyMap<string, string> = new Map([
+  ["mission_decision", "Décision de mission"],
+  ["goal_decision", "Décision d’objectif"],
+  ["declassification", "Décision de déclassification"],
+  ["approval", "Approbation"],
+]);
 
 type PersistedMissionView = {
   readonly missionId: string;
@@ -84,7 +84,7 @@ function formatDecisionTitle(record: Record<string, unknown>): string {
   if (!isMachineFallback) {
     return rawTitle;
   }
-  const kindLabel = DECISION_KIND_LABELS[kind] ?? (kind ? formatEnumLabel(kind) : "Décision");
+  const kindLabel = DECISION_KIND_LABELS.get(kind) ?? (kind ? formatEnumLabel(kind) : "Décision");
   const verdictLabel = VERDICTS.find((v) => v.value === verdict)?.label;
   return verdictLabel ? `${kindLabel} · ${verdictLabel}` : kindLabel;
 }
@@ -185,7 +185,7 @@ export function MissionsSpace({
   transport: TransportAdapter;
   demoAgents?: readonly AgentNode[];
   daemonReady?: boolean;
-  onNavigateSpace?: (spaceId: "activity") => void;
+  onNavigateSpace?: (spaceId: "activity" | "agents" | "overview") => void;
 }) {
   const headingId = useId();
   const exchangesId = useId();
@@ -628,7 +628,9 @@ export function MissionsSpace({
 
   const decisionsNextCursor = decisions.state === "ready" ? decisions.data.nextCursor : null;
   const alertsNextCursor = alerts.state === "ready" ? alerts.data.nextCursor : null;
+  // AUI-4675 : exposer immédiatement toute erreur de lecture des alertes hors dépliant fermé.
   const hasVisibleAlerts =
+    alerts.state === "error" ||
     (alerts.state === "ready" && alerts.data.items.length > 0) ||
     activeAlertCursors.length > 0 ||
     showResolvedAlerts;
@@ -823,6 +825,41 @@ export function MissionsSpace({
         ) : (
           <p className="space-empty-note">Choisissez un projet pour voir ses missions.</p>
         )}
+        {/* AUI-4799 : orienter l’utilisateur lorsqu’un projet n’a encore aucune mission. */}
+        {(projectId || allProjectsMode) &&
+        missionsRead.state === "ready" &&
+        missions.length === 0 &&
+        !activeOnly &&
+        !explicitMissionMissing &&
+        !fetchedMissionFilteredOut ? (
+          <div className="space-subcard space-stack" data-testid="missions-empty-guidance">
+            <p className="space-muted">
+              {readOnlySession
+                ? "Aucune mission n’est encore affectée à ce projet (session en lecture seule)."
+                : "Pour préparer votre première mission, définissez un objectif dans la Vue d’ensemble ou déléguez un mandat depuis l’espace Agents."}
+            </p>
+            {!readOnlySession && onNavigateSpace ? (
+              <div className="space-actions">
+                <Button
+                  className="control-button control-button-primary"
+                  onPress={() => {
+                    onNavigateSpace("agents");
+                  }}
+                >
+                  Préparer dans Agents
+                </Button>
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    onNavigateSpace("overview");
+                  }}
+                >
+                  Ouvrir la Vue d’ensemble
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {mission ? (
           <div className="space-actions">
             <span className="badge">{formatEnumLabel(mission.state)}</span>
@@ -869,6 +906,7 @@ export function MissionsSpace({
 
       <HierarchyPanel
         compactOrganization
+        compactEmpty
         transport={transport}
         projectId={mission?.projectId || projectId}
         mission={missionsRead.state === "ready" ? mission : null}
@@ -962,102 +1000,112 @@ export function MissionsSpace({
               </Button>
             </div>
           ) : null}
-          <div className="space-form-grid">
-            <label className="space-field">
-              <span>Décision</span>
-              <select
-                className="control-input"
-                value={verdict}
-                onChange={(event) => {
-                  const next = VERDICTS.find((item) => item.value === event.currentTarget.value);
-                  if (next) setVerdict(next.value);
-                  setConfirmed(null);
-                }}
-              >
-                {VERDICTS.map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="space-field">
-              <span>Motif de la décision</span>
-              <input
-                className="control-input"
-                value={reason}
-                onChange={(event) => {
-                  setReasonDraft({ id: mission.id, value: event.currentTarget.value });
-                  setConfirmed(null);
-                }}
-              />
-            </label>
-          </div>
-          <label className="space-checkbox">
-            <input
-              type="checkbox"
-              checked={confirmedRevision}
-              onChange={(event) => {
-                setConfirmed(
-                  event.currentTarget.checked
-                    ? { id: mission.id, revision: mission.revision }
-                    : null,
-                );
-              }}
-            />
-            <span>Confirmer la décision explicite pour {mission.title}</span>
-          </label>
-          <div className="space-actions">
-            <Button
-              className="control-button control-button-primary"
-              isDisabled={!canDecide || !confirmedRevision}
-              onPress={() => {
-                const targetProjectId = mission.projectId || projectId;
-                if (!targetProjectId || !canDecide || !confirmedRevision) return;
-                void command
-                  .submit("RecordMissionDecision", {
-                    projectId: targetProjectId,
-                    aggregateId: mission.id,
-                    expectedRevision: mission.revision,
-                    payload: {
-                      subject_id: mission.id,
-                      criteria_revision: mission.revision,
-                      owner_ref: mission.ownerRef,
-                      owner_epoch: mission.ownerEpoch,
-                      verdict,
-                      evidence_bundle_id: null,
-                      reviewed_revision: mission.revision,
-                      reason: reason.trim(),
-                      confirmed_explicitly: true,
-                    },
-                  })
-                  .then((applied) => {
-                    if (applied) setConfirmed(null);
-                  });
-              }}
-            >
-              Confirmer décision mission
-            </Button>
-            <Button
-              className="control-button"
-              isDisabled={!canDecide}
-              onPress={() => {
-                const targetProjectId = mission.projectId || projectId;
-                if (!targetProjectId || !canDecide) return;
-                void command.submit("ReviseMission", {
-                  projectId: targetProjectId,
-                  aggregateId: mission.id,
-                  expectedRevision: mission.revision,
-                  payload: { reason: reason.trim() },
-                });
-              }}
-            >
-              Proposer une révision
-            </Button>
-          </div>
-          {decisionHelpMessage ? (
-            <p className="space-muted space-mt-1">{decisionHelpMessage}</p>
-          ) : null}
+          {readOnlySession ? (
+            <p className="space-muted space-mt-1" data-testid="mission-decisions-readonly-notice">
+              Les décisions et révisions de mission sont désactivées en lecture seule.
+            </p>
+          ) : (
+            <>
+              <div className="space-form-grid">
+                <label className="space-field">
+                  <span>Décision</span>
+                  <select
+                    className="control-input"
+                    value={verdict}
+                    onChange={(event) => {
+                      const next = VERDICTS.find(
+                        (item) => item.value === event.currentTarget.value,
+                      );
+                      if (next) setVerdict(next.value);
+                      setConfirmed(null);
+                    }}
+                  >
+                    {VERDICTS.map((item) => (
+                      <option key={item.value} value={item.value}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-field">
+                  <span>Motif de la décision</span>
+                  <input
+                    className="control-input"
+                    value={reason}
+                    onChange={(event) => {
+                      setReasonDraft({ id: mission.id, value: event.currentTarget.value });
+                      setConfirmed(null);
+                    }}
+                  />
+                </label>
+              </div>
+              <label className="space-checkbox">
+                <input
+                  type="checkbox"
+                  checked={confirmedRevision}
+                  onChange={(event) => {
+                    setConfirmed(
+                      event.currentTarget.checked
+                        ? { id: mission.id, revision: mission.revision }
+                        : null,
+                    );
+                  }}
+                />
+                <span>Confirmer la décision explicite pour {mission.title}</span>
+              </label>
+              <div className="space-actions">
+                <Button
+                  className="control-button control-button-primary"
+                  isDisabled={!canDecide || !confirmedRevision}
+                  onPress={() => {
+                    const targetProjectId = mission.projectId || projectId;
+                    if (!targetProjectId || !canDecide || !confirmedRevision) return;
+                    void command
+                      .submit("RecordMissionDecision", {
+                        projectId: targetProjectId,
+                        aggregateId: mission.id,
+                        expectedRevision: mission.revision,
+                        payload: {
+                          subject_id: mission.id,
+                          criteria_revision: mission.revision,
+                          owner_ref: mission.ownerRef,
+                          owner_epoch: mission.ownerEpoch,
+                          verdict,
+                          evidence_bundle_id: null,
+                          reviewed_revision: mission.revision,
+                          reason: reason.trim(),
+                          confirmed_explicitly: true,
+                        },
+                      })
+                      .then((applied) => {
+                        if (applied) setConfirmed(null);
+                      });
+                  }}
+                >
+                  Confirmer décision mission
+                </Button>
+                <Button
+                  className="control-button"
+                  isDisabled={!canDecide}
+                  onPress={() => {
+                    const targetProjectId = mission.projectId || projectId;
+                    if (!targetProjectId || !canDecide) return;
+                    void command.submit("ReviseMission", {
+                      projectId: targetProjectId,
+                      aggregateId: mission.id,
+                      expectedRevision: mission.revision,
+                      payload: { reason: reason.trim() },
+                    });
+                  }}
+                >
+                  Proposer une révision
+                </Button>
+              </div>
+              {decisionHelpMessage ? (
+                <p className="space-muted space-mt-1">{decisionHelpMessage}</p>
+              ) : null}
+            </>
+          )}
         </section>
       ) : null}
 
@@ -1143,7 +1191,13 @@ export function MissionsSpace({
         </section>
       ) : (
         <details className="orchestration-disclosure">
-          <summary>État des alertes</summary>
+          <summary>
+            {!projectId
+              ? "État des alertes (aucun projet sélectionné)"
+              : alerts.state === "loading"
+                ? "État des alertes (chargement…)"
+                : "État des alertes (aucune alerte active)"}
+          </summary>
           {projectId ? (
             <div className="space-stack space-mt-1">
               <label className="space-checkbox">

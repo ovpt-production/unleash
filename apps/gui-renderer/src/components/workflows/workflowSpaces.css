@@ -44,9 +44,21 @@
   cursor: pointer;
 }
 
-.workflow-start-card[data-hovered] {
+.workflow-start-card[data-hovered]:not([data-disabled="true"]) {
   background: var(--color-surface-subtle);
   border-color: var(--color-control-border);
+}
+
+.workflow-start-card[data-disabled="true"] {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.workflow-start-disclosure > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  margin-block-end: var(--space-2);
 }
 
 .workflow-start-primary {
@@ -234,6 +246,13 @@
 .workflow-run-controls:focus-visible {
   outline: 2px solid var(--ovpt-focus);
   outline-offset: 3px;
+}
+
+@media (max-width: 640px) {
+  .workflow-start-card {
+    min-height: 68px;
+    padding: var(--space-3);
+  }
 }
 
 @media (max-width: 430px) {

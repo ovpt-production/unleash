@@ -22,17 +22,20 @@ import {
 export function WorkspaceAddForm({
   transport,
   projectId,
+  demoMode = false,
   onChange,
   onSelected,
   onClose,
 }: {
   transport: TransportAdapter;
   projectId: string;
+  demoMode?: boolean;
   onChange: () => void;
   onSelected: (workspace: WorkspaceChoice) => void;
   onClose: () => void;
 }) {
   const runtime = useRuntimeContext();
+  const isDemo = demoMode || runtime.runtimeMode === "demo";
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const k8sManaged =
     isK8sManagedWorkspace(runtime.remoteSession) || runtime.persistentWorkspace !== null;
@@ -50,6 +53,10 @@ export function WorkspaceAddForm({
   );
   const projectRead = useIpcRead(transport, "GetProject", request, asRecord, attempt);
   const project = projectRead.state === "ready" ? projectRead.data : null;
+  // AUI-4885 : distinguer une fiche de projet complète d’une réponse générique ou incomplète (ex. démonstration Web).
+  const projectRecordValid = Boolean(
+    project && project.project_id === projectId && typeof project.revision === "number",
+  );
   const command = useSpaceCommand(transport, onChange);
   const completed =
     command.state.kind === "receipt" &&
@@ -247,64 +254,91 @@ export function WorkspaceAddForm({
           setAttempt((value) => value + 1);
         }}
       >
-        {() => (
-          <>
-            <SmartField
-              label="Chemin du dossier"
-              value={path}
-              onValueChange={setPath}
-              options={suggestions}
-              allowCustomValue
-              placeholder={
-                remoteSession ? "/chemin/sur/hote-distant/dossier" : "/chemin/vers/le/dossier"
-              }
-              disabled={busy || blocked || completed}
-            />
-            {remoteSession && suggestions.length === 0 ? (
-              <p className="catalog-caption" role="note" data-testid="workspace-add-remote-empty">
-                Aucun emplacement de projet pré-déclaré : demandez à l’opérateur de l’instance
-                distante le chemin du volume autorisé pour ce projet.
-              </p>
-            ) : null}
-            <SmartField
-              label="Accès de la nouvelle source"
-              value={effectiveAccessValue}
-              onValueChange={setAccess}
-              options={[
-                { value: "read_only", label: "Lecture seule" },
-                { value: "read_write", label: "Lecture et écriture" },
-              ]}
-              disabled={busy || blocked || completed || declaredSourceMatch !== null}
-            />
-            {declaredSourceMatch !== null ? (
-              <p className="catalog-caption" role="note" data-testid="workspace-add-declared-mode">
-                Ce dossier est déjà déclaré sur ce projet en mode «{" "}
-                {declaredSourceMatch.readOnly ? "Lecture seule" : "Lecture et écriture"} » : son
-                mode existant est conservé lors de l’adoption.
-              </p>
-            ) : null}
-            <div className="space-actions">
-              <Button
-                className="control-button control-button-primary"
-                isDisabled={
-                  readOnlySession ||
-                  busy ||
-                  blocked ||
-                  completed ||
-                  !path.trim() ||
-                  typeof project?.revision !== "number" ||
-                  project.project_id !== projectId
-                }
-                onPress={() => {
-                  if (readOnlySession) return;
-                  void register();
-                }}
-              >
-                {busy ? "Enregistrement…" : "Enregistrer cet espace"}
-              </Button>
+        {() =>
+          !projectRecordValid ? (
+            <div
+              className="space-error-box"
+              role="alert"
+              data-testid="workspace-add-invalid-project"
+            >
+              <span>
+                {isDemo
+                  ? "L’ajout d’espace de travail est indisponible en mode démonstration (aucune fiche de projet modifiable n’est disponible)."
+                  : "La configuration renvoyée pour ce projet est incomplète (identifiant ou révision absent) : l’ajout d’espace ne peut pas être validé."}
+              </span>
+              {!isDemo ? (
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    setAttempt((value) => value + 1);
+                  }}
+                >
+                  Relire la configuration du projet
+                </Button>
+              ) : null}
             </div>
-          </>
-        )}
+          ) : (
+            <>
+              <SmartField
+                label="Chemin du dossier"
+                value={path}
+                onValueChange={setPath}
+                options={suggestions}
+                allowCustomValue
+                placeholder={
+                  remoteSession ? "/chemin/sur/hote-distant/dossier" : "/chemin/vers/le/dossier"
+                }
+                disabled={busy || blocked || completed}
+              />
+              {remoteSession && suggestions.length === 0 ? (
+                <p className="catalog-caption" role="note" data-testid="workspace-add-remote-empty">
+                  Aucun emplacement de projet pré-déclaré : demandez à l’opérateur de l’instance
+                  distante le chemin du volume autorisé pour ce projet.
+                </p>
+              ) : null}
+              <SmartField
+                label="Accès de la nouvelle source"
+                value={effectiveAccessValue}
+                onValueChange={setAccess}
+                options={[
+                  { value: "read_only", label: "Lecture seule" },
+                  { value: "read_write", label: "Lecture et écriture" },
+                ]}
+                disabled={busy || blocked || completed || declaredSourceMatch !== null}
+              />
+              {declaredSourceMatch !== null ? (
+                <p
+                  className="catalog-caption"
+                  role="note"
+                  data-testid="workspace-add-declared-mode"
+                >
+                  Ce dossier est déjà déclaré sur ce projet en mode «{" "}
+                  {declaredSourceMatch.readOnly ? "Lecture seule" : "Lecture et écriture"} » : son
+                  mode existant est conservé lors de l’adoption.
+                </p>
+              ) : null}
+              <div className="space-actions">
+                <Button
+                  className="control-button control-button-primary"
+                  isDisabled={
+                    readOnlySession ||
+                    busy ||
+                    blocked ||
+                    completed ||
+                    !path.trim() ||
+                    !projectRecordValid
+                  }
+                  onPress={() => {
+                    if (readOnlySession) return;
+                    void register();
+                  }}
+                >
+                  {busy ? "Enregistrement…" : "Enregistrer cet espace"}
+                </Button>
+              </div>
+            </>
+          )
+        }
       </QueryStateView>
       {command.state.kind === "refused" && command.state.code === "RevisionConflict" ? (
         <div className="space-actions">

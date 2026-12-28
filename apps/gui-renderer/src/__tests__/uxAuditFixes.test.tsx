@@ -1031,7 +1031,7 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     await waitFor(() => {
       expect(screen.getByLabelText(/Nom du brouillon/i)).toHaveValue("Brouillon Beta");
     });
-    expect(screen.getByLabelText(/Objectif du setup guidé/i)).toHaveValue("");
+    expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveValue("");
     await user.click(screen.getByRole("button", { name: /Étape 2/i }));
     expect(screen.getByRole("textbox", { name: "Sources (une par ligne)" })).toHaveValue("");
     expect(screen.getByTestId("guided-draft-status-strip")).toHaveTextContent(
@@ -1147,7 +1147,7 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     });
 
     // Ouvre la révision sur Alpha puis bascule vers Beta : resynchronise sans garder les champs d'Alpha
-    await user.click(screen.getByRole("button", { name: /Modifier le nom ou le mandat/i }));
+    await user.click(screen.getByRole("button", { name: /Modifier le projet/i }));
     const editProjectInput = screen.getByLabelText(/Nom mis à jour du projet/i);
     expect(editProjectInput).toHaveValue("Alpha");
     const goalForm = screen.getByRole("form", { name: "Création d’un objectif" });
@@ -1193,8 +1193,10 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     });
 
     // RevisionConflict sur ReviseGoal : affiche les champs du goal dans le bandeau compare
-    await user.click(screen.getByText("Référence technique du mandat", { selector: "summary" }));
-    const goalDefInput = screen.getByLabelText(/Référence définition \/ mandat/i);
+    await user.click(
+      screen.getByText("Référence technique de l’objectif", { selector: "summary" }),
+    );
+    const goalDefInput = screen.getByLabelText(/Référence de définition de l’objectif/i);
     await user.clear(goalDefInput);
     await user.type(goalDefInput, "goal:beta.v2");
     await user.click(screen.getByRole("button", { name: /Enregistrer l’objectif/i }));

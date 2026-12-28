@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
   CheckCircle2,
   Cloud,
   ExternalLink,
@@ -52,11 +53,11 @@ import { ModelCombobox, type ModelComboboxOption } from "../ui/ModelCombobox";
 import {
   PROVIDER_WIZARD_PRESETS,
   findPresetByIdOrKind,
-  inferModelCapabilities,
   type ModelCapability,
   type ProviderFamily,
   type ProviderWizardPreset,
 } from "../ui/modelCatalog";
+import "../providerProfilesV2.css";
 
 type AuthChoice = "none" | "secret_ref";
 
@@ -75,6 +76,114 @@ type PresetDraft = {
   readonly outputPrice: string;
   readonly validUntil: string;
 };
+
+type PersistedWizardDraft = {
+  readonly presetId: string;
+  readonly profileName: string;
+  readonly endpoint: string;
+  readonly placement: ProviderPlacementClass;
+  readonly authChoice: AuthChoice;
+  readonly maxInflightInput: string;
+  readonly selectedModel: string;
+  readonly inputPrice: string;
+  readonly outputPrice: string;
+  readonly validUntil: string;
+};
+
+type WizardInitialBoot = {
+  readonly step: 1 | 2 | 3;
+  readonly preset: ProviderWizardPreset;
+  readonly profileName: string;
+  readonly endpoint: string;
+  readonly placement: ProviderPlacementClass;
+  readonly authChoice: AuthChoice;
+  readonly maxInflightInput: string;
+  readonly selectedModel: string;
+  readonly inputPrice: string;
+  readonly outputPrice: string;
+  readonly validUntil: string;
+  readonly stepResetNotice: string | null;
+};
+
+function wizardDraftStorageKey(scope: string | null): string {
+  return `unleash:provider-wizard-draft:${scope ?? "personal"}`;
+}
+
+function readWizardDraft(scope: string | null): PersistedWizardDraft | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(wizardDraftStorageKey(scope));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+    const rec = parsed as Record<string, unknown>;
+    const placement = rec.placement;
+    const authChoice = rec.authChoice;
+    if (
+      typeof rec.presetId !== "string" ||
+      typeof rec.profileName !== "string" ||
+      typeof rec.endpoint !== "string" ||
+      (placement !== "local_loopback" &&
+        placement !== "self_hosted_private" &&
+        placement !== "external_cloud") ||
+      (authChoice !== "none" && authChoice !== "secret_ref") ||
+      typeof rec.maxInflightInput !== "string" ||
+      typeof rec.selectedModel !== "string" ||
+      typeof rec.inputPrice !== "string" ||
+      typeof rec.outputPrice !== "string" ||
+      typeof rec.validUntil !== "string"
+    ) {
+      return null;
+    }
+    return {
+      presetId: rec.presetId,
+      profileName: rec.profileName,
+      endpoint: rec.endpoint,
+      placement,
+      authChoice,
+      maxInflightInput: rec.maxInflightInput,
+      selectedModel: rec.selectedModel,
+      inputPrice: rec.inputPrice,
+      outputPrice: rec.outputPrice,
+      validUntil: rec.validUntil,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeWizardDraft(scope: string | null, draft: PersistedWizardDraft): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(wizardDraftStorageKey(scope), JSON.stringify(draft));
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
+function clearWizardDraft(scope: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(wizardDraftStorageKey(scope));
+  } catch {
+    // Ignore storage restrictions.
+  }
+}
+
+function resolveKnownDeclaredCapabilities(
+  preset: ProviderWizardPreset,
+  modelId: string,
+): readonly ModelCapability[] {
+  const lower = modelId.trim().toLowerCase();
+  if (!lower) return [];
+  const presetMatch = preset.models.find((m) => m.id.toLowerCase() === lower);
+  if (presetMatch) return [...presetMatch.capabilities];
+  for (const candidate of PROVIDER_WIZARD_PRESETS) {
+    const match = candidate.models.find((m) => m.id.toLowerCase() === lower);
+    if (match) return [...match.capabilities];
+  }
+  return [];
+}
 
 function parseDeclaredCapabilitiesOnly(declared: readonly string[]): readonly ModelCapability[] {
   const found = new Set<ModelCapability>();
@@ -145,38 +254,41 @@ const FORBIDDEN_HEADER_NAMES = new Set([
 ]);
 
 function parseHeadersSafe(raw: string): { headers: Record<string, string>; error?: string } {
-  const headers: Record<string, string> = {};
+  const headerMap = new Map<string, string>();
   const lines = raw
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
   if (lines.length > 16) {
-    return { headers, error: "Au plus 16 en-têtes personnalisés sont autorisés." };
+    return { headers: {}, error: "Au plus 16 en-têtes personnalisés sont autorisés." };
   }
   for (const line of lines) {
     const colon = line.indexOf(":");
     if (colon <= 0) {
-      return { headers, error: "Chaque en-tête doit suivre le format « Nom: Valeur »." };
+      return { headers: {}, error: "Chaque en-tête doit suivre le format « Nom: Valeur »." };
     }
     const name = line.slice(0, colon).trim();
     const value = line.slice(colon + 1).trim();
     const lower = name.toLowerCase();
     if (
       !/^[A-Za-z0-9_.-]{1,64}$/u.test(name) ||
+      lower === "__proto__" ||
+      lower === "constructor" ||
+      lower === "prototype" ||
       FORBIDDEN_HEADER_NAMES.has(lower) ||
       /(?:secret|token|api-key|apikey|password)/i.test(lower)
     ) {
       return {
-        headers,
+        headers: {},
         error: `En-tête refusé (« ${name} ») : les secrets doivent rester dans le coffre sécurisé.`,
       };
     }
     if (value.length === 0 || value.length > 512) {
-      return { headers, error: `Valeur invalide pour l’en-tête « ${name} ».` };
+      return { headers: {}, error: `Valeur invalide pour l’en-tête « ${name} ».` };
     }
-    headers[name] = value;
+    headerMap.set(name, value);
   }
-  return { headers };
+  return { headers: Object.fromEntries(headerMap) };
 }
 
 function defaultValidUntilDate(): string {
@@ -229,6 +341,7 @@ function ProviderSetupWizardSession({
   readonly initialDraft?: ProviderWizardInitialDraft | null;
 }) {
   const runtime = useRuntimeContext();
+  const step2ErrorId = useId();
   const isEnterpriseLocked =
     isEnterprisePolicyLocked(runtime.remoteSession) ||
     isK8sManagedWorkspace(runtime.remoteSession) ||
@@ -236,68 +349,183 @@ function ProviderSetupWizardSession({
   const aiGuardProvidersUrl = resolveAiGuardProvidersUrl(runtime.remoteSession);
   const hideLocalHostPresets =
     runtime.remoteSession?.remote_mode === true || isK8sManagedWorkspace(runtime.remoteSession);
+  const isWebLocalHost = runtime.runtimeMode === "web" && !hideLocalHostPresets;
   const hasNativeSecretChannel = transport.completeNativeSecretImport !== undefined;
   const isWebWithoutNativeChannel =
     (runtime.runtimeMode === "web" || runtime.remoteSession?.remote_mode === true) &&
     !hasNativeSecretChannel;
   const hideCloudPresets = runtime.localOnlyEnforced || isWebWithoutNativeChannel;
-  const defaultPreset =
-    PROVIDER_WIZARD_PRESETS.find((item) => {
-      if (item.enterpriseOnly && !runtime.hasAifmConfigured) return false;
-      if (hideCloudPresets && item.family === "cloud") return false;
-      if (hideLocalHostPresets && item.family === "local") return false;
-      return true;
-    }) ?? PROVIDER_WIZARD_PRESETS[0];
-  const initialPreset =
-    (initialDraft ? findPresetByIdOrKind(initialDraft.providerKind) : undefined) ?? defaultPreset;
-
-  const [step, setStep] = useState<1 | 2 | 3>(() => {
-    if (initialDraft) return 2;
-    const saved = readUrlSearchParam("providerWizardStep");
-    if (saved === "2") return 2;
-    if (saved === "3") return 3;
-    return 1;
+  const allowedPresets = PROVIDER_WIZARD_PRESETS.filter((item) => {
+    if (item.enterpriseOnly && !runtime.hasAifmConfigured) return false;
+    if (hideCloudPresets && item.family === "cloud") return false;
+    if (hideLocalHostPresets && item.family === "local") return false;
+    return true;
   });
+  const defaultPreset = allowedPresets[0] ?? PROVIDER_WIZARD_PRESETS[0];
+
+  const [initialBoot] = useState<WizardInitialBoot>(() => {
+    if (initialDraft) {
+      const draftPreset = findPresetByIdOrKind(initialDraft.providerKind) ?? defaultPreset;
+      const rawPlacement = initialDraft.placementClass ?? draftPreset.defaultPlacement;
+      const safePlacement: ProviderPlacementClass =
+        hideLocalHostPresets && rawPlacement === "local_loopback"
+          ? "self_hosted_private"
+          : rawPlacement;
+      return {
+        step: 2,
+        preset: draftPreset,
+        profileName: initialDraft.nameHint ?? draftPreset.name,
+        endpoint: initialDraft.endpoint ?? draftPreset.defaultEndpoint,
+        placement: safePlacement,
+        authChoice:
+          safePlacement === "external_cloud"
+            ? "secret_ref"
+            : !hasNativeSecretChannel && draftPreset.defaultAuth === "secret_ref"
+              ? "none"
+              : draftPreset.defaultAuth,
+        maxInflightInput: String(initialDraft.maxInflight ?? draftPreset.defaultMaxInflight),
+        selectedModel: initialDraft.model ?? draftPreset.models[0]?.id ?? "",
+        inputPrice:
+          draftPreset.models[0]?.inputUsdPerMillion !== undefined
+            ? String(draftPreset.models[0].inputUsdPerMillion)
+            : "",
+        outputPrice:
+          draftPreset.models[0]?.outputUsdPerMillion !== undefined
+            ? String(draftPreset.models[0].outputUsdPerMillion)
+            : "",
+        validUntil: defaultValidUntilDate(),
+        stepResetNotice: null,
+      };
+    }
+
+    const savedStep = readUrlSearchParam("providerWizardStep");
+    const savedPresetId = readUrlSearchParam("providerWizardPreset");
+    if (savedStep === "2" || savedStep === "3") {
+      const restored = readWizardDraft(scope);
+      const matchedPreset = restored
+        ? allowedPresets.find(
+            (candidate) =>
+              candidate.presetId === restored.presetId &&
+              (savedPresetId === null || candidate.presetId === savedPresetId),
+          )
+        : undefined;
+      const placementAllowed =
+        restored !== null &&
+        !(hideLocalHostPresets && restored.placement === "local_loopback") &&
+        !(hideCloudPresets && restored.placement === "external_cloud");
+      const endpointValidForStep3 =
+        savedStep !== "3" ||
+        (restored !== null &&
+          isEndpointWithoutCredentials(restored.endpoint.trim()) &&
+          (restored.placement === "local_loopback" ||
+            restored.endpoint.trim().startsWith("https://")) &&
+          Number.isSafeInteger(Number(restored.maxInflightInput)) &&
+          Number(restored.maxInflightInput) >= 1 &&
+          Number(restored.maxInflightInput) <= 50 &&
+          !(
+            (restored.authChoice === "secret_ref" || restored.placement === "external_cloud") &&
+            !hasNativeSecretChannel
+          ));
+      if (restored && matchedPreset && placementAllowed && endpointValidForStep3) {
+        return {
+          step: savedStep === "3" ? 3 : 2,
+          preset: matchedPreset,
+          profileName: restored.profileName,
+          endpoint: restored.endpoint,
+          placement: restored.placement,
+          authChoice: restored.authChoice,
+          maxInflightInput: restored.maxInflightInput,
+          selectedModel: restored.selectedModel,
+          inputPrice: restored.inputPrice,
+          outputPrice: restored.outputPrice,
+          validUntil: restored.validUntil,
+          stepResetNotice: null,
+        };
+      }
+      const fallbackPlacement: ProviderPlacementClass =
+        hideLocalHostPresets && defaultPreset.defaultPlacement === "local_loopback"
+          ? "self_hosted_private"
+          : defaultPreset.defaultPlacement;
+      return {
+        step: 1,
+        preset: defaultPreset,
+        profileName: defaultPreset.name,
+        endpoint: defaultPreset.defaultEndpoint,
+        placement: fallbackPlacement,
+        authChoice:
+          fallbackPlacement === "external_cloud"
+            ? "secret_ref"
+            : !hasNativeSecretChannel && defaultPreset.defaultAuth === "secret_ref"
+              ? "none"
+              : defaultPreset.defaultAuth,
+        maxInflightInput: String(defaultPreset.defaultMaxInflight),
+        selectedModel: defaultPreset.models[0]?.id ?? "",
+        inputPrice:
+          defaultPreset.models[0]?.inputUsdPerMillion !== undefined
+            ? String(defaultPreset.models[0].inputUsdPerMillion)
+            : "",
+        outputPrice:
+          defaultPreset.models[0]?.outputUsdPerMillion !== undefined
+            ? String(defaultPreset.models[0].outputUsdPerMillion)
+            : "",
+        validUntil: defaultValidUntilDate(),
+        stepResetNotice:
+          "La reprise directe de l’étape demandée n’est pas possible sans les paramètres du fournisseur : sélectionnez votre fournisseur pour recommencer.",
+      };
+    }
+
+    const basePlacement: ProviderPlacementClass =
+      hideLocalHostPresets && defaultPreset.defaultPlacement === "local_loopback"
+        ? "self_hosted_private"
+        : defaultPreset.defaultPlacement;
+    return {
+      step: 1,
+      preset: defaultPreset,
+      profileName: defaultPreset.name,
+      endpoint: defaultPreset.defaultEndpoint,
+      placement: basePlacement,
+      authChoice:
+        basePlacement === "external_cloud"
+          ? "secret_ref"
+          : !hasNativeSecretChannel && defaultPreset.defaultAuth === "secret_ref"
+            ? "none"
+            : defaultPreset.defaultAuth,
+      maxInflightInput: String(defaultPreset.defaultMaxInflight),
+      selectedModel: defaultPreset.models[0]?.id ?? "",
+      inputPrice:
+        defaultPreset.models[0]?.inputUsdPerMillion !== undefined
+          ? String(defaultPreset.models[0].inputUsdPerMillion)
+          : "",
+      outputPrice:
+        defaultPreset.models[0]?.outputUsdPerMillion !== undefined
+          ? String(defaultPreset.models[0].outputUsdPerMillion)
+          : "",
+      validUntil: defaultValidUntilDate(),
+      stepResetNotice: null,
+    };
+  });
+
+  const [step, setStep] = useState<1 | 2 | 3>(initialBoot.step);
+  const [stepResetNotice, setStepResetNotice] = useState<string | null>(
+    initialBoot.stepResetNotice,
+  );
   const [familyFilter, setFamilyFilter] = useState<"all" | ProviderFamily>("all");
-  const [preset, setPreset] = useState<ProviderWizardPreset>(initialPreset);
-  const [profileName, setProfileName] = useState<string>(
-    initialDraft?.nameHint ?? initialPreset.name,
-  );
-  const [endpoint, setEndpoint] = useState<string>(
-    initialDraft?.endpoint ?? initialPreset.defaultEndpoint,
-  );
-  const [placement, setPlacement] = useState<ProviderPlacementClass>(
-    initialDraft?.placementClass ?? initialPreset.defaultPlacement,
-  );
-  const [authChoice, setAuthChoice] = useState<AuthChoice>(
-    initialPreset.defaultPlacement === "external_cloud"
-      ? "secret_ref"
-      : !hasNativeSecretChannel && initialPreset.defaultAuth === "secret_ref"
-        ? "none"
-        : initialPreset.defaultAuth,
-  );
-  const [maxInflightInput, setMaxInflightInput] = useState<string>(
-    String(initialDraft?.maxInflight ?? initialPreset.defaultMaxInflight),
-  );
+  const [preset, setPreset] = useState<ProviderWizardPreset>(initialBoot.preset);
+  const [profileName, setProfileName] = useState<string>(initialBoot.profileName);
+  const [endpoint, setEndpoint] = useState<string>(initialBoot.endpoint);
+  const [placement, setPlacement] = useState<ProviderPlacementClass>(initialBoot.placement);
+  const [authChoice, setAuthChoice] = useState<AuthChoice>(initialBoot.authChoice);
+  const [maxInflightInput, setMaxInflightInput] = useState<string>(initialBoot.maxInflightInput);
   const [caCertFile, setCaCertFile] = useState("");
   const [clientCertFile, setClientCertFile] = useState("");
   const [clientKeyFile, setClientKeyFile] = useState("");
   const [extraHeadersText, setExtraHeadersText] = useState("");
-  const [selectedModel, setSelectedModel] = useState<string>(
-    initialDraft?.model ?? initialPreset.models[0]?.id ?? "",
-  );
-  const [inputPrice, setInputPrice] = useState<string>(
-    initialPreset.models[0]?.inputUsdPerMillion !== undefined
-      ? String(initialPreset.models[0].inputUsdPerMillion)
-      : "",
-  );
-  const [outputPrice, setOutputPrice] = useState<string>(
-    initialPreset.models[0]?.outputUsdPerMillion !== undefined
-      ? String(initialPreset.models[0].outputUsdPerMillion)
-      : "",
-  );
-  const [validUntil, setValidUntil] = useState<string>(defaultValidUntilDate);
+  const [selectedModel, setSelectedModel] = useState<string>(initialBoot.selectedModel);
+  const [inputPrice, setInputPrice] = useState<string>(initialBoot.inputPrice);
+  const [outputPrice, setOutputPrice] = useState<string>(initialBoot.outputPrice);
+  const [validUntil, setValidUntil] = useState<string>(initialBoot.validUntil);
   const [pricingDisclosureOpen, setPricingDisclosureOpen] = useState(false);
+  const [advancedOptionsOpen, setAdvancedOptionsOpen] = useState(false);
   const [unknownModelPricingNotice, setUnknownModelPricingNotice] = useState(false);
 
   const [detectedResult, setDetectedResult] = useState<{
@@ -306,6 +534,7 @@ function ProviderSetupWizardSession({
   }>({ serverSignature: "", models: [] });
   const [probeFeedback, setProbeFeedback] = useState<ProbeFeedback>({ kind: "idle" });
   const [step2Error, setStep2Error] = useState<string | null>(null);
+  const [step2ErrorField, setStep2ErrorField] = useState<"endpoint" | "maxInflight" | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [cleaningUp, setCleaningUp] = useState(false);
@@ -316,9 +545,10 @@ function ProviderSetupWizardSession({
 
   const endpointInputRef = useRef<HTMLInputElement>(null);
   const maxInflightInputRef = useRef<HTMLInputElement>(null);
-  const draftsByPresetRef = useRef<Record<string, PresetDraft>>({});
+  const advancedDetailsRef = useRef<HTMLDetailsElement>(null);
+  const draftsByPresetRef = useRef<Map<string, PresetDraft>>(new Map());
   const profileIdRef = useRef<string>(newUuid());
-  const presetRadioRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const presetRadioRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const probingLockRef = useRef(false);
   const activeProbeTokenRef = useRef(0);
   const mountedRef = useRef(true);
@@ -349,11 +579,47 @@ function ProviderSetupWizardSession({
     if (!isOpen || isEnterpriseLocked) {
       return;
     }
-    syncUrlSearchParams({ providerWizardStep: step === 1 ? null : String(step) });
+    syncUrlSearchParams({
+      providerWizardStep: step === 1 ? null : String(step),
+      providerWizardPreset: step === 1 ? null : preset.presetId,
+    });
     return () => {
-      syncUrlSearchParams({ providerWizardStep: null });
+      syncUrlSearchParams({ providerWizardStep: null, providerWizardPreset: null });
     };
-  }, [isEnterpriseLocked, isOpen, step]);
+  }, [isEnterpriseLocked, isOpen, preset.presetId, step]);
+
+  useEffect(() => {
+    if (!isOpen || isEnterpriseLocked || savedFinalRef.current || step === 1) {
+      return;
+    }
+    writeWizardDraft(scope, {
+      presetId: preset.presetId,
+      profileName,
+      endpoint,
+      placement,
+      authChoice,
+      maxInflightInput,
+      selectedModel,
+      inputPrice,
+      outputPrice,
+      validUntil,
+    });
+  }, [
+    authChoice,
+    endpoint,
+    inputPrice,
+    isEnterpriseLocked,
+    isOpen,
+    maxInflightInput,
+    outputPrice,
+    placement,
+    preset.presetId,
+    profileName,
+    scope,
+    selectedModel,
+    step,
+    validUntil,
+  ]);
 
   const computeVisiblePresets = (filter: "all" | ProviderFamily) =>
     PROVIDER_WIZARD_PRESETS.filter((item) => {
@@ -516,7 +782,7 @@ function ProviderSetupWizardSession({
 
   function choosePreset(next: ProviderWizardPreset) {
     if (next.presetId === preset.presetId) return;
-    draftsByPresetRef.current[preset.presetId] = {
+    draftsByPresetRef.current.set(preset.presetId, {
       profileName,
       endpoint,
       placement,
@@ -530,10 +796,12 @@ function ProviderSetupWizardSession({
       inputPrice,
       outputPrice,
       validUntil,
-    };
-    const restored = draftsByPresetRef.current[next.presetId];
+    });
+    const restored = draftsByPresetRef.current.get(next.presetId);
     activeProbeTokenRef.current += 1;
+    probingLockRef.current = false;
     setPreset(next);
+    setStepResetNotice(null);
     if (restored) {
       setProfileName(restored.profileName);
       setEndpoint(restored.endpoint);
@@ -549,9 +817,13 @@ function ProviderSetupWizardSession({
       setOutputPrice(restored.outputPrice);
       setValidUntil(restored.validUntil);
     } else {
+      const nextPlacement: ProviderPlacementClass =
+        hideLocalHostPresets && next.defaultPlacement === "local_loopback"
+          ? "self_hosted_private"
+          : next.defaultPlacement;
       setProfileName(next.name);
       setEndpoint(next.defaultEndpoint);
-      setPlacement(next.defaultPlacement);
+      setPlacement(nextPlacement);
       setAuthChoice(
         !hasNativeSecretChannel && next.defaultAuth === "secret_ref" ? "none" : next.defaultAuth,
       );
@@ -574,6 +846,7 @@ function ProviderSetupWizardSession({
     setPricingDisclosureOpen(false);
     setProbeFeedback({ kind: "idle" });
     setStep2Error(null);
+    setStep2ErrorField(null);
     setSaveError(null);
   }
 
@@ -651,6 +924,12 @@ function ProviderSetupWizardSession({
     if (!trimmedModel) {
       return { error: "Choisissez un modèle dans la liste avant d’enregistrer." };
     }
+    if (openrouterFreeEnforced && !isFreeOpenRouterId(trimmedModel)) {
+      return {
+        error:
+          "Politique modèles gratuits active : seuls les modèles OpenRouter se terminant par « :free » ou « openrouter/free » sont autorisés.",
+      };
+    }
 
     const requiresSecret = authChoice === "secret_ref" || isCloud;
     if (requiresSecret && !transport.completeNativeSecretImport) {
@@ -724,7 +1003,7 @@ function ProviderSetupWizardSession({
         ? { kind: "secret_ref", secret_ref: profileIdRef.current }
         : { kind: "none" },
       limits: { ...DEFAULT_PROVIDER_LIMITS, max_inflight: maxInflight },
-      declared_capabilities: [...inferModelCapabilities(trimmedModel)],
+      declared_capabilities: [...resolveKnownDeclaredCapabilities(preset, trimmedModel)],
       pricing: pricingPayload,
     };
 
@@ -860,6 +1139,13 @@ function ProviderSetupWizardSession({
 
   function applyModelSelection(nextModel: string) {
     setSelectedModel(nextModel);
+    if (openrouterFreeEnforced && nextModel.trim().length > 0 && !isFreeOpenRouterId(nextModel)) {
+      setSaveError(
+        "Politique modèles gratuits active : seuls les modèles OpenRouter se terminant par « :free » ou « openrouter/free » sont autorisés.",
+      );
+    } else {
+      setSaveError(null);
+    }
     const presetMatch = preset.models.find((m) => m.id === nextModel);
     if (
       presetMatch &&
@@ -1081,7 +1367,9 @@ function ProviderSetupWizardSession({
         setProbeFeedback({ kind: "error", message: extractErrorDetails(error).message });
       }
     } finally {
-      probingLockRef.current = false;
+      if (activeProbeTokenRef.current === probeToken) {
+        probingLockRef.current = false;
+      }
     }
   }
 
@@ -1093,26 +1381,37 @@ function ProviderSetupWizardSession({
     try {
       const persisted = await persistProfileRevision(selectedModel);
       if ("error" in persisted) {
-        setSaveError(persisted.error);
-        if (persisted.pricingError) {
-          setPricingDisclosureOpen(true);
+        if (mountedRef.current) {
+          setSaveError(persisted.error);
+          if (persisted.pricingError) {
+            setPricingDisclosureOpen(true);
+          }
         }
         return;
       }
       savedFinalRef.current = true;
+      clearWizardDraft(scope);
       onSaved();
-      onClose();
+      if (mountedRef.current) {
+        onClose();
+      }
     } catch (error) {
-      setSaveError(extractErrorDetails(error).message);
+      if (mountedRef.current) {
+        setSaveError(extractErrorDetails(error).message);
+      }
     } finally {
       savingLockRef.current = false;
-      setSaving(false);
+      if (mountedRef.current) {
+        setSaving(false);
+      }
     }
   }
 
   async function handleDismiss() {
     if (cleaningUp) return;
     activeProbeTokenRef.current += 1;
+    probingLockRef.current = false;
+    clearWizardDraft(scope);
     // AUD-P5-UNLEASH-017 / AUI-1131 : nettoyer le profil temporaire avec retour vérifiable.
     if (committedStateRef.current.version > 0 && !savedFinalRef.current) {
       const tempId = profileIdRef.current;
@@ -1197,7 +1496,10 @@ function ProviderSetupWizardSession({
             </Button>
           </div>
 
-          <nav className="ui-wizard-steps" aria-label="Étapes de configuration">
+          <nav
+            className="ui-wizard-steps ui-wizard-steps-dialog"
+            aria-label="Étapes de configuration"
+          >
             <span className="ui-wizard-step-pill" aria-current={step === 1 ? "step" : undefined}>
               1. Fournisseur
             </span>
@@ -1246,6 +1548,15 @@ function ProviderSetupWizardSession({
             ) : null}
             {step === 1 ? (
               <div className="space-stack" data-testid="provider-wizard-step-1">
+                {stepResetNotice ? (
+                  <div
+                    className="ui-wizard-info-box"
+                    role="status"
+                    data-testid="provider-wizard-step-reset-notice"
+                  >
+                    <span>{stepResetNotice}</span>
+                  </div>
+                ) : null}
                 {isWebWithoutNativeChannel ? (
                   <div className="ui-wizard-info-box" role="note">
                     <Lock size={15} strokeWidth={2} aria-hidden="true" />
@@ -1275,7 +1586,12 @@ function ProviderSetupWizardSession({
                       ["all", "Tous"],
                       ...(hideLocalHostPresets
                         ? []
-                        : ([["local", "Local (sur ce poste)"]] as const)),
+                        : ([
+                            [
+                              "local",
+                              isWebLocalHost ? "Local (hôte du service)" : "Local (sur ce poste)",
+                            ],
+                          ] as const)),
                       ["self_hosted", "Auto-hébergé privé"],
                       ...(hideCloudPresets ? [] : ([["cloud", "Cloud chiffré"]] as const)),
                     ] as const
@@ -1300,7 +1616,15 @@ function ProviderSetupWizardSession({
                         }
                       }}
                     >
-                      {label}
+                      {familyFilter === id ? (
+                        <Check
+                          size={14}
+                          strokeWidth={2.4}
+                          className="ui-family-tab-check"
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                      <span>{label}</span>
                     </button>
                   ))}
                 </div>
@@ -1313,88 +1637,99 @@ function ProviderSetupWizardSession({
                   role="radiogroup"
                   aria-label="Choisir un fournisseur"
                 >
-                  {(() => {
-                    const enabledPresets = visiblePresets.filter(
-                      (candidate) => !(runtime.localOnlyEnforced && candidate.family === "cloud"),
-                    );
-                    const focusablePresetId =
-                      enabledPresets.find((candidate) => candidate.presetId === preset.presetId)
-                        ?.presetId ??
-                      enabledPresets[0]?.presetId ??
-                      null;
-                    return visiblePresets.map((item) => {
-                      const active = item.presetId === preset.presetId;
-                      const blockedByLocalOnly =
-                        runtime.localOnlyEnforced && item.family === "cloud";
-                      return (
-                        <button
-                          key={item.presetId}
-                          ref={(el) => {
-                            presetRadioRefs.current[item.presetId] = el;
-                          }}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          tabIndex={item.presetId === focusablePresetId ? 0 : -1}
-                          disabled={blockedByLocalOnly}
-                          className={
-                            active ? "ui-preset-card ui-preset-card-active" : "ui-preset-card"
-                          }
-                          data-testid={`provider-preset-${item.presetId}`}
-                          onClick={() => {
-                            choosePreset(item);
-                          }}
-                          onKeyDown={(event) => {
-                            const delta =
-                              event.key === "ArrowRight" || event.key === "ArrowDown"
-                                ? 1
-                                : event.key === "ArrowLeft" || event.key === "ArrowUp"
-                                  ? -1
-                                  : 0;
-                            if (delta === 0 || enabledPresets.length === 0) return;
-                            event.preventDefault();
-                            const currentIndex = enabledPresets.findIndex(
-                              (candidate) => candidate.presetId === item.presetId,
-                            );
-                            const nextIndex =
-                              ((currentIndex >= 0 ? currentIndex : 0) +
-                                delta +
-                                enabledPresets.length) %
-                              enabledPresets.length;
-                            const nextPreset = enabledPresets[nextIndex];
-                            if (!nextPreset) return;
-                            choosePreset(nextPreset);
-                            presetRadioRefs.current[nextPreset.presetId]?.focus();
-                          }}
-                        >
-                          <div className="ui-preset-card-top">
-                            <span className="ui-preset-icon">
-                              {item.family === "local" ? (
-                                <HardDrive size={17} strokeWidth={1.85} aria-hidden="true" />
-                              ) : item.family === "self_hosted" ? (
-                                <Server size={17} strokeWidth={1.85} aria-hidden="true" />
-                              ) : (
-                                <Cloud size={17} strokeWidth={1.85} aria-hidden="true" />
-                              )}
-                            </span>
-                            <span className="ui-placement-badge" data-tier={item.family}>
-                              {item.family === "local"
-                                ? "Local"
-                                : item.family === "self_hosted"
-                                  ? "Auto-hébergé"
-                                  : "Cloud"}
-                            </span>
-                          </div>
-                          <strong>{item.name}</strong>
-                          <p>
-                            {blockedByLocalOnly
-                              ? "Désactivé par votre politique locale."
-                              : item.subtitle}
-                          </p>
-                        </button>
+                  {visiblePresets.length === 0 ? (
+                    <p
+                      className="space-muted"
+                      role="status"
+                      data-testid="provider-wizard-empty-presets"
+                    >
+                      Aucun fournisseur disponible pour ce mode d’hébergement dans cet
+                      environnement.
+                    </p>
+                  ) : (
+                    (() => {
+                      const enabledPresets = visiblePresets.filter(
+                        (candidate) => !(runtime.localOnlyEnforced && candidate.family === "cloud"),
                       );
-                    });
-                  })()}
+                      const focusablePresetId =
+                        enabledPresets.find((candidate) => candidate.presetId === preset.presetId)
+                          ?.presetId ??
+                        enabledPresets[0]?.presetId ??
+                        null;
+                      return visiblePresets.map((item) => {
+                        const active = item.presetId === preset.presetId;
+                        const blockedByLocalOnly =
+                          runtime.localOnlyEnforced && item.family === "cloud";
+                        return (
+                          <button
+                            key={item.presetId}
+                            ref={(el) => {
+                              presetRadioRefs.current.set(item.presetId, el);
+                            }}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            tabIndex={item.presetId === focusablePresetId ? 0 : -1}
+                            disabled={blockedByLocalOnly}
+                            className={
+                              active ? "ui-preset-card ui-preset-card-active" : "ui-preset-card"
+                            }
+                            data-testid={`provider-preset-${item.presetId}`}
+                            onClick={() => {
+                              choosePreset(item);
+                            }}
+                            onKeyDown={(event) => {
+                              const delta =
+                                event.key === "ArrowRight" || event.key === "ArrowDown"
+                                  ? 1
+                                  : event.key === "ArrowLeft" || event.key === "ArrowUp"
+                                    ? -1
+                                    : 0;
+                              if (delta === 0 || enabledPresets.length === 0) return;
+                              event.preventDefault();
+                              const currentIndex = enabledPresets.findIndex(
+                                (candidate) => candidate.presetId === item.presetId,
+                              );
+                              const nextIndex =
+                                ((currentIndex >= 0 ? currentIndex : 0) +
+                                  delta +
+                                  enabledPresets.length) %
+                                enabledPresets.length;
+                              const nextPreset = enabledPresets[nextIndex];
+                              if (!nextPreset) return;
+                              choosePreset(nextPreset);
+                              presetRadioRefs.current.get(nextPreset.presetId)?.focus();
+                            }}
+                          >
+                            <div className="ui-preset-card-top">
+                              <span className="ui-preset-icon">
+                                {item.family === "local" ? (
+                                  <HardDrive size={17} strokeWidth={1.85} aria-hidden="true" />
+                                ) : item.family === "self_hosted" ? (
+                                  <Server size={17} strokeWidth={1.85} aria-hidden="true" />
+                                ) : (
+                                  <Cloud size={17} strokeWidth={1.85} aria-hidden="true" />
+                                )}
+                              </span>
+                              <span className="ui-placement-badge" data-tier={item.family}>
+                                {item.family === "local"
+                                  ? "Local"
+                                  : item.family === "self_hosted"
+                                    ? "Auto-hébergé"
+                                    : "Cloud"}
+                              </span>
+                            </div>
+                            <strong>{item.name}</strong>
+                            <p>
+                              {blockedByLocalOnly
+                                ? "Désactivé par votre politique locale."
+                                : item.subtitle}
+                            </p>
+                          </button>
+                        );
+                      });
+                    })()
+                  )}
                 </div>
               </div>
             ) : null}
@@ -1417,7 +1752,11 @@ function ProviderSetupWizardSession({
                   <label className="space-field">
                     <span>
                       Adresse du serveur{" "}
-                      {placement === "local_loopback" ? "(poste local)" : "(HTTPS)"}
+                      {placement === "local_loopback"
+                        ? isWebLocalHost
+                          ? "(hôte local du service)"
+                          : "(poste local)"
+                        : "(HTTPS)"}
                     </span>
                     <input
                       ref={endpointInputRef}
@@ -1428,12 +1767,16 @@ function ProviderSetupWizardSession({
                       autoCorrect="off"
                       autoCapitalize="none"
                       spellCheck={false}
+                      {...(step2ErrorField === "endpoint"
+                        ? { "aria-invalid": true as const, "aria-describedby": step2ErrorId }
+                        : {})}
                       value={endpoint}
                       onChange={(event) => {
                         setEndpoint(event.currentTarget.value);
                         setDetectedResult({ serverSignature: "", models: [] });
                         setProbeFeedback({ kind: "idle" });
                         setStep2Error(null);
+                        setStep2ErrorField(null);
                       }}
                     />
                   </label>
@@ -1452,23 +1795,36 @@ function ProviderSetupWizardSession({
                         setPlacement(next);
                         setDetectedResult({ serverSignature: "", models: [] });
                         setStep2Error(null);
+                        setStep2ErrorField(null);
                         if (next === "external_cloud") setAuthChoice("secret_ref");
                         if (next === "local_loopback") setAuthChoice("none");
                       }
                     }}
                     options={[
-                      {
-                        value: "local_loopback",
-                        label: "Local uniquement (sur ce poste)",
-                        description: "Aucune donnée ne quitte cette machine",
-                        badge: "Local",
-                        badgeTone: "local",
-                        disabled: preset.family === "cloud",
-                      },
+                      ...(hideLocalHostPresets
+                        ? []
+                        : [
+                            {
+                              value: "local_loopback",
+                              label: isWebLocalHost
+                                ? "Local sur l’hôte Unleash (boucle locale)"
+                                : "Local uniquement (sur ce poste)",
+                              description: isWebLocalHost
+                                ? "Exécution sur la machine qui héberge le serveur Web Unleash"
+                                : "Aucune donnée ne quitte cette machine",
+                              badge: "Local",
+                              badgeTone: "local" as const,
+                              disabled: preset.family === "cloud",
+                            },
+                          ]),
                       {
                         value: "self_hosted_private",
-                        label: "Auto-hébergé privé (LAN / VPC)",
-                        description: "Serveur d’entreprise chiffré en HTTPS",
+                        label: hideLocalHostPresets
+                          ? "Auto-hébergé privé (réseau du service)"
+                          : "Auto-hébergé privé (LAN / VPC)",
+                        description: hideLocalHostPresets
+                          ? "Serveur d’entreprise HTTPS joignable depuis l’hôte du service Unleash"
+                          : "Serveur d’entreprise chiffré en HTTPS",
                         badge: "Auto-hébergé",
                         badgeTone: "self_hosted",
                         disabled: preset.family === "local" || !preset.supportsSelfHosted,
@@ -1517,6 +1873,7 @@ function ProviderSetupWizardSession({
 
                 {step2Error ? (
                   <div
+                    id={step2ErrorId}
                     className="space-error-box"
                     role="alert"
                     data-testid="provider-wizard-step2-error"
@@ -1613,8 +1970,21 @@ function ProviderSetupWizardSession({
                   ) : null}
                 </div>
 
-                <details className="local-disclosure">
-                  <summary>Options avancées (certificats privés, en-têtes, concurrence)</summary>
+                <details
+                  ref={advancedDetailsRef}
+                  className="local-disclosure"
+                  open={advancedOptionsOpen}
+                  onToggle={(event) => {
+                    setAdvancedOptionsOpen(event.currentTarget.open);
+                  }}
+                >
+                  <summary>
+                    {placement !== "local_loopback" && !hideLocalHostPresets
+                      ? "Options avancées (certificats privés, en-têtes, concurrence)"
+                      : placement !== "local_loopback"
+                        ? "Options avancées (en-têtes HTTP, concurrence)"
+                        : "Options avancées (concurrence)"}
+                  </summary>
                   <div className="space-form-grid space-mt-2">
                     <label className="space-field">
                       <span>Exécutions simultanées (1 à 50)</span>
@@ -1625,10 +1995,14 @@ function ProviderSetupWizardSession({
                         max={50}
                         step={1}
                         className="control-input"
+                        {...(step2ErrorField === "maxInflight"
+                          ? { "aria-invalid": true as const, "aria-describedby": step2ErrorId }
+                          : {})}
                         value={maxInflightInput}
                         onChange={(event) => {
                           setMaxInflightInput(event.currentTarget.value);
                           setStep2Error(null);
+                          setStep2ErrorField(null);
                         }}
                       />
                     </label>
@@ -1673,7 +2047,12 @@ function ProviderSetupWizardSession({
                               />
                             </label>
                           </>
-                        ) : null}
+                        ) : (
+                          <p className="space-muted" data-testid="provider-wizard-remote-tls-note">
+                            En session distante, les certificats privés (CA PEM et TLS mutuel) sont
+                            gérés côté serveur hôte ou via la plateforme.
+                          </p>
+                        )}
                         <label className="space-field">
                           <span>En-têtes HTTP personnalisés (non secrets)</span>
                           <textarea
@@ -1695,6 +2074,25 @@ function ProviderSetupWizardSession({
 
             {step === 3 ? (
               <div className="space-stack" data-testid="provider-wizard-step-3">
+                {openrouterFreeEnforced ? (
+                  <p
+                    className="space-muted"
+                    role="status"
+                    data-testid="provider-wizard-openrouter-free-notice"
+                  >
+                    Politique modèles gratuits active : seuls les modèles OpenRouter se terminant
+                    par « :free » ou « openrouter/free » sont autorisés.
+                  </p>
+                ) : null}
+                {saving ? (
+                  <p
+                    className="space-muted"
+                    role="status"
+                    data-testid="provider-wizard-saving-status"
+                  >
+                    Enregistrement du profil en cours…
+                  </p>
+                ) : null}
                 {probeFeedback.kind === "success" ? (
                   <div className="ui-wizard-probe-ok" role="status">
                     <CheckCircle2 size={16} strokeWidth={2} aria-hidden="true" />
@@ -1802,6 +2200,8 @@ function ProviderSetupWizardSession({
                 isDisabled={cleaningUp}
                 onPress={() => {
                   activeProbeTokenRef.current += 1;
+                  probingLockRef.current = false;
+                  setProbeFeedback((prev) => (prev.kind === "probing" ? { kind: "idle" } : prev));
                   setStep((prev) => (prev === 3 ? 2 : 1));
                 }}
               >
@@ -1841,14 +2241,20 @@ function ProviderSetupWizardSession({
                   const check = validateConnectionStep();
                   if (check.error) {
                     setStep2Error(check.error);
+                    setStep2ErrorField(check.focusTarget ?? null);
                     if (check.focusTarget === "endpoint") {
                       endpointInputRef.current?.focus();
                     } else if (check.focusTarget === "maxInflight") {
+                      if (advancedDetailsRef.current) {
+                        advancedDetailsRef.current.open = true;
+                      }
+                      setAdvancedOptionsOpen(true);
                       maxInflightInputRef.current?.focus();
                     }
                     return;
                   }
                   setStep2Error(null);
+                  setStep2ErrorField(null);
                   setStep(3);
                 }}
               >

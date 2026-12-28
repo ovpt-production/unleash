@@ -230,7 +230,7 @@ describe("M309 shard-03-auto-data — P1 regressions", () => {
       expect(transport.commands("CreateGuidedSetupDraft")).toHaveLength(1);
     });
     await user.click(screen.getByRole("button", { name: /Étape 1/i }));
-    const goalInput = screen.getByLabelText(/Objectif du setup guidé/i);
+    const goalInput = screen.getByLabelText(/Objectif de l’automatisation/i);
     await user.clear(goalInput);
     await user.type(goalInput, "Modification locale précieuse");
 
@@ -310,7 +310,7 @@ describe("M309 shard-03-auto-data — P1 regressions", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("guided-resume-error")).not.toBeInTheDocument();
     });
-    expect(screen.getByLabelText(/Objectif du setup guidé/i)).toHaveValue("Objectif confirmé");
+    expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveValue("Objectif confirmé");
     expect(screen.getByRole("button", { name: "Enregistrer et continuer" })).toBeEnabled();
   });
 
@@ -943,7 +943,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationsSpace)", () => 
     // AUI-3105: pas de "Prêt à appliquer" sans brouillon valide
     expect(screen.queryByText(/Prêt à appliquer/i)).not.toBeInTheDocument();
     // AUI-3106: objectif ne reprend pas le texte CSV par défaut
-    expect(screen.getByLabelText(/Objectif du setup guidé/i)).toHaveValue("");
+    expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveValue("");
     // AUI-1157: aucune pastille intitulée "Lancer"
     expect(screen.queryByRole("button", { name: /Lancer/i })).not.toBeInTheDocument();
     // AUI-1156: étapes 3, 4, 5 désactivées tant qu'aucun brouillon n'est créé
@@ -1005,7 +1005,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationsSpace)", () => 
 
     render(<AutomationsSpace transport={transport} projectId={PROJECT_A} />);
     await screen.findByText("Rapprocher deux fichiers CSV");
-    const goalInput = screen.getByLabelText(/Objectif du setup guidé/i);
+    const goalInput = screen.getByLabelText(/Objectif de l’automatisation/i);
     await user.clear(goalInput);
     await user.type(goalInput, "Mon objectif personnalisé");
 
@@ -1047,7 +1047,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationsSpace)", () => 
 
     // AUI-1159: Nouvelle préparation vide l'objectif personnalisé (contrairement à Dupliquer)
     await user.click(screen.getByRole("button", { name: "Nouvelle préparation" }));
-    expect(screen.getByLabelText(/Objectif du setup guidé/i)).toHaveValue(
+    expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveValue(
       "Rapprocher deux fichiers CSV sans appel modèle",
     );
   });
@@ -1091,7 +1091,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationsSpace)", () => 
       />,
     );
     await waitFor(() => {
-      expect(screen.getByLabelText(/Objectif du setup guidé/i)).toHaveValue("Synthèse Q4");
+      expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveValue("Synthèse Q4");
     });
     await user.click(screen.getByRole("button", { name: /Étape 3/i }));
     await user.click(
@@ -1111,10 +1111,10 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationsSpace)", () => 
       </RuntimeContext.Provider>,
     );
     await waitFor(() => {
-      expect(screen.getByLabelText(/Objectif du setup guidé/i)).toHaveValue("Synthèse Q4");
+      expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveValue("Synthèse Q4");
     });
     expect(screen.getByTestId("guided-readonly-banner")).toBeVisible();
-    expect(screen.getByLabelText(/Objectif du setup guidé/i)).toHaveAttribute("readonly");
+    expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveAttribute("readonly");
     await user.click(screen.getByText("Détails techniques"));
     expect(screen.getByTestId("guided-draft-status-strip")).toHaveTextContent(DIGEST_A);
   });

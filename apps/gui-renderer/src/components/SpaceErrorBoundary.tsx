@@ -2,6 +2,7 @@
 
 import { Component, type ReactNode } from "react";
 import { Button } from "react-aria-components";
+import { resetFailedLazySpaces } from "../spaces/lazySpaces";
 
 type SpaceErrorBoundaryProps = {
   spaceLabel?: string;
@@ -35,6 +36,7 @@ export class SpaceErrorBoundary extends Component<
   }
 
   private readonly handleRetry = (): void => {
+    resetFailedLazySpaces();
     this.setState({ error: null });
   };
 

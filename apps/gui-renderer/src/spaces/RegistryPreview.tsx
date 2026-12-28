@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Button } from "react-aria-components";
 import {
   readRegistryVersionExport,
@@ -21,42 +21,42 @@ import {
   useSpaceCommand,
 } from "./shared";
 
-const publicationLabels: Readonly<Record<string, string>> = {
-  published: "Publiée",
-  retired: "Retirée",
-  deprecated: "Dépréciée",
-  revoked: "Révoquée",
-};
+const publicationLabels: ReadonlyMap<string, string> = new Map([
+  ["published", "Publiée"],
+  ["retired", "Retirée"],
+  ["deprecated", "Dépréciée"],
+  ["revoked", "Révoquée"],
+]);
 
-const capabilityLabels: Readonly<Record<string, string>> = {
-  "evidence.read": "Lire les preuves",
-  "leader.decide": "Rendre une décision de supervision",
-  "workspace.read": "Lire l’espace de travail",
-  "workspace.write": "Modifier l’espace de travail",
-  "git.inspect": "Consulter Git",
-  "git.write": "Modifier Git",
-  "registry.search": "Rechercher dans le registre",
-  "network.http": "Accéder au réseau HTTP",
-  "process.spawn": "Lancer des processus",
-};
-const validatorLabels: Readonly<Record<string, string>> = {
-  json_schema: "Structure des données",
-  artifact_present: "Présence du livrable",
-  discovery_receipt_present: "Recherche préalable consignée",
-  command_exit: "Résultat d’une commande",
-  human_approval: "Approbation humaine",
-};
+const capabilityLabels: ReadonlyMap<string, string> = new Map([
+  ["evidence.read", "Lire les preuves"],
+  ["leader.decide", "Rendre une décision de supervision"],
+  ["workspace.read", "Lire l’espace de travail"],
+  ["workspace.write", "Modifier l’espace de travail"],
+  ["git.inspect", "Consulter Git"],
+  ["git.write", "Modifier Git"],
+  ["registry.search", "Rechercher dans le registre"],
+  ["network.http", "Accéder au réseau HTTP"],
+  ["process.spawn", "Lancer des processus"],
+]);
+const validatorLabels: ReadonlyMap<string, string> = new Map([
+  ["json_schema", "Structure des données"],
+  ["artifact_present", "Présence du livrable"],
+  ["discovery_receipt_present", "Recherche préalable consignée"],
+  ["command_exit", "Résultat d’une commande"],
+  ["human_approval", "Approbation humaine"],
+]);
 
-const dependencyKindLabels: Readonly<Record<string, string>> = {
-  skill: "Compétence",
-  role: "Rôle",
-  contract: "Contrat",
-};
-const dependencyScopeLabels: Readonly<Record<string, string>> = {
-  project: "projet",
-  global: "global",
-  repository: "dépôt",
-};
+const dependencyKindLabels: ReadonlyMap<string, string> = new Map([
+  ["skill", "Compétence"],
+  ["role", "Rôle"],
+  ["contract", "Contrat"],
+]);
+const dependencyScopeLabels: ReadonlyMap<string, string> = new Map([
+  ["project", "projet"],
+  ["global", "global"],
+  ["repository", "dépôt"],
+]);
 
 function formatRegistryDependencyLabel(dependency: string): string {
   const match = /^(skill|role|contract):(project|global|repository):([^:]+):(.+?)@(\d+)$/u.exec(
@@ -64,8 +64,8 @@ function formatRegistryDependencyLabel(dependency: string): string {
   );
   if (match) {
     const [, kind = "", scope = "", , name = "", version = ""] = match;
-    const kindLabel = dependencyKindLabels[kind] ?? kind;
-    const scopeLabel = dependencyScopeLabels[scope] ?? scope;
+    const kindLabel = dependencyKindLabels.get(kind) ?? kind;
+    const scopeLabel = dependencyScopeLabels.get(scope) ?? scope;
     return `${kindLabel} · ${name} v${version} (${scopeLabel})`;
   }
   return dependency.replace(
@@ -154,7 +154,7 @@ export function RegistryDocumentPreview({ document }: { document: Record<string,
       {capabilities.length > 0 ? (
         <ul className="exploration-permissions">
           {capabilities.map((value) => (
-            <li key={value}>{capabilityLabels[value] ?? value}</li>
+            <li key={value}>{capabilityLabels.get(value) ?? value}</li>
           ))}
         </ul>
       ) : (
@@ -165,7 +165,7 @@ export function RegistryDocumentPreview({ document }: { document: Record<string,
         <ul>
           {rules.map((rule, index) => (
             <li key={readOptionalString(rule, "id") ?? String(index)}>
-              {validatorLabels[String(rule.validator)] ??
+              {validatorLabels.get(String(rule.validator)) ??
                 readOptionalString(rule, "validator") ??
                 "Contrôle déclaré"}
               {rule.severity === "required" ? " · requis" : ""}
@@ -240,6 +240,7 @@ function RegistryPublishedPreview({
   registryVersionKey: string;
   readOnlySession: boolean;
 }) {
+  const exportNoticeId = useId();
   const command = useSpaceCommand(transport);
   const reference = readWorkflowExportRef(command.state);
   const [readAttempt, setReadAttempt] = useState(0);
@@ -297,29 +298,41 @@ function RegistryPublishedPreview({
     command.state.kind === "retryable";
   return (
     <div className="exploration-contract">
-      <p className="catalog-caption">
+      <p
+        id={exportNoticeId}
+        className="catalog-caption"
+        data-testid="registry-preview-export-notice"
+      >
         {readOnlySession
-          ? "La génération d’un aperçu par export est désactivée en session lecture seule."
-          : "L’aperçu consulte un export filtré de cette version depuis le service Unleash."}
+          ? "La création d’un export filtré enregistré (nécessaire pour l’aperçu de cette version) est désactivée en session lecture seule."
+          : "Cette action crée et enregistre un export filtré de cette version auprès du service Unleash avant d’en afficher le contenu."}
       </p>
       {!reference ? (
-        <Button
-          className="control-button"
-          isDisabled={readOnlySession || blocked || command.state.kind === "submitting"}
-          onPress={() => {
-            if (readOnlySession) return;
-            void command.submit("ExportBundle", {
-              projectId,
-              payload: {
-                target_ref: { kind: `${kind}_version`, id: versionId, digest },
-                format: "json",
-                include_dependencies: false,
-              },
-            });
-          }}
-        >
-          Charger l’aperçu
-        </Button>
+        <div className="space-actions">
+          <Button
+            className="control-button"
+            aria-describedby={exportNoticeId}
+            isDisabled={readOnlySession || blocked || command.state.kind === "submitting"}
+            onPress={() => {
+              if (readOnlySession) return;
+              void command.submit("ExportBundle", {
+                projectId,
+                payload: {
+                  target_ref: { kind: `${kind}_version`, id: versionId, digest },
+                  format: "json",
+                  include_dependencies: false,
+                },
+              });
+            }}
+          >
+            Charger l’aperçu
+          </Button>
+          {!readOnlySession ? (
+            <span className="catalog-caption" data-testid="registry-preview-export-action-hint">
+              Crée un export enregistré côté service
+            </span>
+          ) : null}
+        </div>
       ) : null}
       {reference && !current ? <p role="status">Lecture du document…</p> : null}
       {current && "error" in current ? (
@@ -412,6 +425,15 @@ export function RegistryPreview({
       loadingLabel="Lecture de la version…"
     >
       {(version) => {
+        // AUI-3411 : vérifier l'identité et le type de la version avant de choisir la source du document.
+        const identityMatches = version.version_id === aggregateId && version.entry_kind === kind;
+        if (!identityMatches) {
+          return (
+            <div className="exploration-contract">
+              <p role="alert">La version relue ne correspond pas à la sélection.</p>
+            </div>
+          );
+        }
         const digest = readOptionalString(version, "content_hash");
         const entryId = readOptionalString(version, "id");
         const scope = readOptionalString(version, "scope_kind");
@@ -423,8 +445,7 @@ export function RegistryPreview({
           owner &&
           Number.isSafeInteger(number) &&
           typeof number === "number" &&
-          number > 0 &&
-          version.entry_kind === kind
+          number > 0
             ? `${kind}:${scope}:${owner}:${entryId}@${String(number)}`
             : null;
         const inlineDocument =
@@ -434,16 +455,21 @@ export function RegistryPreview({
           <div className="exploration-contract">
             <CatalogMeta
               rows={[
-                ["Publication", publicationLabels[String(version.status)] ?? "État non renseigné"],
+                [
+                  "Publication",
+                  publicationLabels.get(String(version.status)) ?? "État non renseigné",
+                ],
                 ["Version", typeof version.version === "number" ? version.version : null],
               ]}
             />
             {inlineDocument ? (
-              <RegistryDocumentPreview document={inlineDocument} />
-            ) : version.version_id === aggregateId &&
-              versionKey &&
-              digest &&
-              VERSION_DIGEST.test(digest) ? (
+              <>
+                <p className="catalog-caption" data-testid="registry-preview-inline-note">
+                  Consultation directe du document déjà disponible (aucun export créé).
+                </p>
+                <RegistryDocumentPreview document={inlineDocument} />
+              </>
+            ) : versionKey && digest && VERSION_DIGEST.test(digest) ? (
               <RegistryPublishedPreview
                 transport={transport}
                 projectId={projectId}

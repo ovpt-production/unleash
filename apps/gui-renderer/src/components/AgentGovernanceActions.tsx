@@ -1,28 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { AgentGovernance } from "./hierarchyData";
 import { InlineConfirmDialog, type useSpaceCommand } from "../spaces/shared";
 import { isOrchestrationCommandLocked } from "../spaces/useOrchestrationCommand";
 
-const PROPAGATION_LABELS: Readonly<Record<string, string>> = {
-  local_only: "locale uniquement (aucun garde externe actif)",
-  propagated: "propagée au garde externe (portée distante confirmée)",
-  unnegotiated_warning:
+const PROPAGATION_LABELS: ReadonlyMap<string, string> = new Map([
+  ["local_only", "locale uniquement (aucun garde externe actif)"],
+  ["propagated", "propagée au garde externe (portée distante confirmée)"],
+  [
+    "unnegotiated_warning",
     "locale uniquement — avertissement : propagation non négociée avec le garde distant",
-  confirmed: "confirmée",
-  pending_propagation: "propagation en cours (prise en compte locale uniquement confirmée)",
-  failed: "échec de propagation (prise en compte locale uniquement confirmée)",
-  unconfirmed: "non confirmée (prise en compte locale uniquement confirmée)",
-};
+  ],
+  ["confirmed", "confirmée"],
+  ["pending_propagation", "propagation en cours (prise en compte locale uniquement confirmée)"],
+  ["failed", "échec de propagation (prise en compte locale uniquement confirmée)"],
+  ["unconfirmed", "non confirmée (prise en compte locale uniquement confirmée)"],
+]);
 
 function formatPropagationState(state: string): string {
-  return Object.hasOwn(PROPAGATION_LABELS, state)
-    ? (PROPAGATION_LABELS[state] ??
-        "état de propagation non reconnu (prise en compte locale uniquement confirmée)")
-    : "état de propagation non reconnu (prise en compte locale uniquement confirmée)";
+  return (
+    PROPAGATION_LABELS.get(state) ??
+    "état de propagation non reconnu (prise en compte locale uniquement confirmée)"
+  );
 }
 
 export function AgentGovernanceActions({
@@ -46,6 +48,32 @@ export function AgentGovernanceActions({
   const isReadOnly = readOnly || runtime.remoteSession?.read_only === true;
   const [reason, setReason] = useState("");
   const [confirmRevokeOpen, setConfirmRevokeOpen] = useState(false);
+  const [revokeNotice, setRevokeNotice] = useState<string | null>(null);
+  const openedRevisionRef = useRef<number | null>(null);
+  const currentRevision = governance?.revision ?? null;
+  const currentStatus = governance?.status ?? null;
+
+  // AUI-4504 : si la révision ou le statut évolue pendant que la confirmation est ouverte,
+  // fermer explicitement le dialogue et prévenir l’opérateur plutôt que de soumettre à l’aveugle.
+  useEffect(() => {
+    if (!confirmRevokeOpen) {
+      openedRevisionRef.current = null;
+      return;
+    }
+    if (
+      currentStatus === "revoked" ||
+      (openedRevisionRef.current !== null &&
+        currentRevision !== null &&
+        currentRevision !== openedRevisionRef.current)
+    ) {
+      setConfirmRevokeOpen(false);
+      openedRevisionRef.current = null;
+      setRevokeNotice(
+        "L’état de cet agent a changé pendant l’actualisation : vérifiez sa fiche puis confirmez à nouveau si nécessaire.",
+      );
+    }
+  }, [confirmRevokeOpen, currentRevision, currentStatus]);
+
   if (!governance) return null;
   const globalBlock = globalGovernance && globalGovernance.status !== "active";
   const locked =
@@ -139,23 +167,44 @@ export function AgentGovernanceActions({
               isDisabled={locked}
               onPress={() => {
                 if (locked) return;
+                setRevokeNotice(null);
+                openedRevisionRef.current = governance.revision;
                 setConfirmRevokeOpen(true);
               }}
             >
               Révoquer l’accès de cet agent
             </Button>
           </div>
+          {revokeNotice ? (
+            <p className="space-muted" role="status" data-testid="agent-revoke-notice">
+              {revokeNotice}
+            </p>
+          ) : null}
           <InlineConfirmDialog
             open={confirmRevokeOpen && !isReadOnly}
             title={`Confirmer la révocation définitive de ${targetIdentity} ?`}
-            description={`La révocation retire définitivement l’autorisation d’agir de ${targetIdentity} ${scopeLabel}. Cette action est irréversible.`}
+            description={
+              !fresh
+                ? `La révocation retire définitivement l’autorisation d’agir de ${targetIdentity} ${scopeLabel}. Actualisation de l’état en cours : patientez avant de confirmer.`
+                : `La révocation retire définitivement l’autorisation d’agir de ${targetIdentity} ${scopeLabel}. Cette action est irréversible.`
+            }
             confirmLabel="Confirmer la révocation de cet agent"
+            isPending={!fresh || isOrchestrationCommandLocked(command.state)}
             testId="agent-revoke-confirm"
             onConfirm={() => {
+              if (!fresh || locked) {
+                setRevokeNotice(
+                  "Actualisation en cours : patientez jusqu’à la fin de la relecture avant de confirmer la révocation.",
+                );
+                return;
+              }
+              setRevokeNotice(null);
+              openedRevisionRef.current = null;
               setConfirmRevokeOpen(false);
               act("RevokeSubject");
             }}
             onCancel={() => {
+              openedRevisionRef.current = null;
               setConfirmRevokeOpen(false);
             }}
           />

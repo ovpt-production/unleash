@@ -10,11 +10,10 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type ReactNode,
   type Ref,
 } from "react";
 import { Button } from "react-aria-components";
-import { Download, PanelLeft, Sparkles } from "lucide-react";
+import { Download, PanelLeft, PenLine, Sparkles } from "lucide-react";
 import { Icon } from "../components/Icons";
 import {
   fetchSyncedSkills,
@@ -29,12 +28,17 @@ import { newUuid } from "../ipc/uuid";
 import { downloadMarkdownFile, sanitizeFilenameSegment } from "../utils/markdownExport";
 import { redactSecretsForAiPrompt } from "../utils/secretRedaction";
 import { InlineConfirmDialog, isRemoteRuntimeSession, QueryStateView } from "./shared";
-import { ChatHistory } from "./chat/ChatHistory";
-import { ChatMessageView } from "./chat/ChatMessageView";
-import { ChatModelPicker } from "./chat/ChatModelPicker";
+import {
+  ChatHistory,
+  EMPTY_HISTORY_SEARCH_STATE,
+  type ChatHistorySearchState,
+} from "./chat/ChatHistory";
+import { ChatMessageView, formatParticipantDetail } from "./chat/ChatMessageView";
+import { ChatModelPicker, type ChatModelPickerStatus } from "./chat/ChatModelPicker";
 import { ChatReferencePicker } from "./chat/ChatReferencePicker";
 import { ChatSendStatus } from "./chat/ChatSendStatus";
 import {
+  conversationDetail,
   conversationLabel,
   referenceKey,
   type AssistantRequest,
@@ -43,7 +47,7 @@ import {
   type ChatReference,
   type MessageCommit,
 } from "./chat/chatViews";
-import { useChatSend, type ChatSender } from "./chat/useChatSend";
+import { useChatSend, type ChatSendDraftBinding, type ChatSender } from "./chat/useChatSend";
 import { CHAT_PAGE_SIZE, isGenerating, latestThread, useChatThread } from "./chat/useChatThread";
 import { ChatTurnStatus } from "./chat/ChatTurnStatus";
 import { isValidUuid } from "./shared";
@@ -121,13 +125,75 @@ function readUrlSkillParam(): string | null {
   }
 }
 
+function queryWithoutSkill(query: URLSearchParams): URLSearchParams {
+  const next = new URLSearchParams(query);
+  next.delete("skill");
+  return next;
+}
+
+function clearUrlSkillParam(): void {
+  if (typeof window === "undefined") return;
+  const parsed = parseUnleashRoute();
+  if (!parsed.query.has("skill")) return;
+  replaceUnleashRoute({
+    destination: parsed.destination,
+    itemId: parsed.itemId,
+    subView: parsed.subView,
+    query: queryWithoutSkill(parsed.query),
+  });
+}
+
+function loadSavedHistorySearch(projectId: string | null): ChatHistorySearchState {
+  if (typeof window === "undefined") return EMPTY_HISTORY_SEARCH_STATE;
+  try {
+    const saved = window.sessionStorage.getItem(
+      `unleash.chat.history.search.${projectId ?? "personal"}`,
+    );
+    return saved && saved.length > 0 ? { input: saved, page: null } : EMPTY_HISTORY_SEARCH_STATE;
+  } catch {
+    return EMPTY_HISTORY_SEARCH_STATE;
+  }
+}
+
+function saveHistorySearchInput(projectId: string | null, input: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const key = `unleash.chat.history.search.${projectId ?? "personal"}`;
+    if (input.trim().length === 0) window.sessionStorage.removeItem(key);
+    else window.sessionStorage.setItem(key, input);
+  } catch {
+    /* Non-blocking session storage hint. */
+  }
+}
+
+function sameAttachmentKeys(
+  references: readonly ChatReference[],
+  expectedKeys: readonly string[],
+): boolean {
+  if (references.length !== expectedKeys.length) return false;
+  return references.every((ref, idx) => referenceKey(ref.attachment) === expectedKeys[idx]);
+}
+
 const MAX_OPEN_PROJECTS = 4;
 
 type TrackedUnknownSend = {
   readonly commandId: string;
+  readonly conversationId: string;
   readonly check: "expired" | "historical";
   readonly details: string;
+  readonly isolatedDraftBody?: string;
 };
+
+type ResolvedSkillMeta = {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly version: string;
+};
+
+type SkillParamIssue =
+  | { readonly kind: "not_found"; readonly skillId: string }
+  | { readonly kind: "error"; readonly skillId: string; readonly message: string };
 
 function draftStorageKey(projectId: string | null, threadId: string | null): string {
   return `${projectId ?? "personal"}::${threadId ?? "new"}`;
@@ -171,21 +237,6 @@ function formatTranscriptExportMarkdown({
     }
   }
   return lines.join("\n");
-}
-
-function ChatSenderBoundary({
-  transport,
-  onCommit,
-  onRefresh,
-  children,
-}: {
-  transport: TransportAdapter;
-  onCommit: (commit: MessageCommit) => void;
-  onRefresh: () => void;
-  children: (sender: ChatSender) => ReactNode;
-}) {
-  const sender = useChatSend(transport, onCommit, onRefresh);
-  return <>{children(sender)}</>;
 }
 
 const ChatTranscript = memo(function ChatTranscript({
@@ -309,7 +360,6 @@ function ScopedChat(
     setAllDrafts: React.Dispatch<React.SetStateAction<Map<string, Draft>>>;
   },
 ) {
-  const [sendSessionKey, setSendSessionKey] = useState(0);
   const [threadId, setThreadId] = useState<string | null>(() =>
     props.demoMode
       ? null
@@ -320,76 +370,118 @@ function ScopedChat(
   const [attempt, setAttempt] = useState(0);
   const [lastCommit, setLastCommit] = useState<MessageCommit | null>(null);
   const [sentReceipts, setSentReceipts] = useState<Set<string>>(() => new Set());
-  const [trackedUnknowns, setTrackedUnknowns] = useState<Map<string | null, TrackedUnknownSend>>(
+  const [trackedUnknowns, setTrackedUnknowns] = useState<Map<string, TrackedUnknownSend>>(
     () => new Map(),
   );
+  const [isolatedNewQuestionUnknowns, setIsolatedNewQuestionUnknowns] = useState<
+    readonly TrackedUnknownSend[]
+  >([]);
+  const activeRef = useRef(props.active ?? true);
+  activeRef.current = props.active ?? true;
+  const demoModeRef = useRef(props.demoMode ?? false);
+  demoModeRef.current = props.demoMode ?? false;
+  const projectIdRef = useRef(props.projectId);
+  projectIdRef.current = props.projectId;
+  const threadIdRef = useRef(threadId);
+  threadIdRef.current = threadId;
 
   const refresh = useCallback(() => {
     setAttempt((next) => next + 1);
   }, []);
 
+  const { setAllDrafts } = props;
   const handleCommit = useCallback(
-    (commit: MessageCommit) => {
-      props.setAllDrafts((previous) => {
+    (commit: MessageCommit, draftBinding?: ChatSendDraftBinding) => {
+      setAllDrafts((previous) => {
+        const keyToDelete =
+          draftBinding?.draftKey ?? draftStorageKey(projectIdRef.current, commit.conversationId);
+        const current = previous.get(keyToDelete);
+        if (!current) return previous;
+        if (
+          draftBinding !== undefined &&
+          (current.body.trim() !== draftBinding.body ||
+            !sameAttachmentKeys(current.references, draftBinding.attachmentKeys))
+        ) {
+          return previous;
+        }
         const updated = new Map(previous);
-        updated.delete(draftStorageKey(props.projectId, threadId));
+        updated.delete(keyToDelete);
         return updated;
       });
       setThreadId(commit.conversationId);
-      if ((props.active ?? true) && !props.demoMode && typeof window !== "undefined") {
+      if (activeRef.current && !demoModeRef.current && typeof window !== "undefined") {
         const parsed = parseUnleashRoute();
-        pushUnleashRoute({
-          destination: "chat",
-          itemId: commit.conversationId,
-          query: parsed.query,
-        });
+        if (parsed.destination === "chat") {
+          pushUnleashRoute({
+            destination: "chat",
+            itemId: commit.conversationId,
+            query: queryWithoutSkill(parsed.query),
+          });
+        }
       }
       setSentReceipts((previous) => new Set(previous).add(commit.receiptId));
       setLastCommit(commit);
       refresh();
     },
-    [props, refresh, threadId],
+    [refresh, setAllDrafts],
   );
 
+  const sender = useChatSend(props.transport, handleCommit, refresh);
+
   return (
-    <ChatSenderBoundary
-      key={sendSessionKey}
-      transport={props.transport}
-      onCommit={handleCommit}
-      onRefresh={refresh}
-    >
-      {(sender) => (
-        <ScopedChatInner
-          {...props}
-          sender={sender}
-          threadId={threadId}
-          setThreadId={setThreadId}
-          attempt={attempt}
-          refresh={refresh}
-          lastCommit={lastCommit}
-          sentReceipts={sentReceipts}
-          trackedUnknowns={trackedUnknowns}
-          setTrackedUnknowns={setTrackedUnknowns}
-          onIsolateUnknownSend={(record) => {
-            setTrackedUnknowns((prev) => {
-              const next = new Map(prev);
-              next.set(threadId, record);
-              return next;
+    <ScopedChatInner
+      {...props}
+      sender={sender}
+      threadId={threadId}
+      setThreadId={setThreadId}
+      attempt={attempt}
+      refresh={refresh}
+      lastCommit={lastCommit}
+      sentReceipts={sentReceipts}
+      trackedUnknowns={trackedUnknowns}
+      setTrackedUnknowns={setTrackedUnknowns}
+      isolatedNewQuestionUnknowns={isolatedNewQuestionUnknowns}
+      setIsolatedNewQuestionUnknowns={setIsolatedNewQuestionUnknowns}
+      onIsolateUnknownSend={(record) => {
+        const currentThread = threadIdRef.current;
+        if (currentThread === null) {
+          const newDraftKey = draftStorageKey(projectIdRef.current, null);
+          props.setAllDrafts((previous) => {
+            if (!previous.has(newDraftKey)) return previous;
+            const updated = new Map(previous);
+            updated.delete(newDraftKey);
+            return updated;
+          });
+          setTrackedUnknowns((prev) => {
+            const next = new Map(prev);
+            next.set(record.conversationId, record);
+            return next;
+          });
+          setIsolatedNewQuestionUnknowns((prev) => [
+            ...prev.filter((item) => item.commandId !== record.commandId),
+            record,
+          ]);
+        } else {
+          setTrackedUnknowns((prev) => {
+            const next = new Map(prev);
+            next.set(currentThread, record);
+            return next;
+          });
+        }
+        sender.reset({ forceTerminalUnknown: true });
+        setThreadId(null);
+        if (activeRef.current && !demoModeRef.current && typeof window !== "undefined") {
+          const parsed = parseUnleashRoute();
+          if (parsed.destination === "chat") {
+            pushUnleashRoute({
+              destination: "chat",
+              itemId: null,
+              query: queryWithoutSkill(parsed.query),
             });
-            setSendSessionKey((k) => k + 1);
-            setThreadId(null);
-            if ((props.active ?? true) && !props.demoMode && typeof window !== "undefined") {
-              const parsed = parseUnleashRoute();
-              pushUnleashRoute({
-                destination: "chat",
-                itemId: null,
-                query: parsed.query,
-              });
-            }
-          }}
-        />
-      )}
-    </ChatSenderBoundary>
+          }
+        }
+      }}
+    />
   );
 }
 
@@ -415,6 +507,8 @@ function ScopedChatInner({
   sentReceipts,
   trackedUnknowns,
   setTrackedUnknowns,
+  isolatedNewQuestionUnknowns,
+  setIsolatedNewQuestionUnknowns,
   onIsolateUnknownSend,
 }: ChatSpaceProps & {
   allDrafts: ReadonlyMap<string, Draft>;
@@ -426,56 +520,152 @@ function ScopedChatInner({
   refresh: () => void;
   lastCommit: MessageCommit | null;
   sentReceipts: ReadonlySet<string>;
-  trackedUnknowns: ReadonlyMap<string | null, TrackedUnknownSend>;
-  setTrackedUnknowns: React.Dispatch<React.SetStateAction<Map<string | null, TrackedUnknownSend>>>;
+  trackedUnknowns: ReadonlyMap<string, TrackedUnknownSend>;
+  setTrackedUnknowns: React.Dispatch<React.SetStateAction<Map<string, TrackedUnknownSend>>>;
+  isolatedNewQuestionUnknowns: readonly TrackedUnknownSend[];
+  setIsolatedNewQuestionUnknowns: React.Dispatch<
+    React.SetStateAction<readonly TrackedUnknownSend[]>
+  >;
   onIsolateUnknownSend: (record: TrackedUnknownSend) => void;
 }) {
   const [historyOpen, setHistoryOpen] = useState(
     () => window.matchMedia("(min-width: 1000px)").matches,
   );
+  const [isMobileViewport, setIsMobileViewport] = useState(
+    () => window.matchMedia("(max-width: 768px)").matches,
+  );
+  const [historySearchState, setHistorySearchState] = useState<ChatHistorySearchState>(() =>
+    loadSavedHistorySearch(projectId),
+  );
   const [referencesOpen, setReferencesOpen] = useState(false);
-  const [activeSkill, setActiveSkill] = useState<{
-    readonly id: string;
-    readonly name: string;
-    readonly description: string;
-    readonly version: string;
-  } | null>(null);
-  const appliedSkillParamRef = useRef<string | null>(null);
+  const [skillMetadataById, setSkillMetadataById] = useState<Map<string, ResolvedSkillMeta>>(
+    () => new Map(),
+  );
+  const [skillIssueByKey, setSkillIssueByKey] = useState<Map<string, SkillParamIssue>>(
+    () => new Map(),
+  );
+  const [skillRetryNonce, setSkillRetryNonce] = useState(0);
+  const appliedSkillsByKeyRef = useRef<Map<string, Set<string>>>(new Map());
+  const inFlightSkillKeyRef = useRef<string | null>(null);
   const [selectedModel, setSelectedModel] = useState<AssistantRequest | null>(null);
   const [modelValidationError, setModelValidationError] = useState<string | null>(null);
-  const [openModelOptionsSignal, setOpenModelOptionsSignal] = useState(0);
-  const [pendingRetryMessage, setPendingRetryMessage] = useState<ChatMessage | null>(null);
-  const [pendingSuggestionBody, setPendingSuggestionBody] = useState<string | null>(null);
-  const [previousDraftSnapshot, setPreviousDraftSnapshot] = useState<Draft | null>(null);
+  const [enterprisePickerStatus, setEnterprisePickerStatus] = useState<ChatModelPickerStatus>({
+    kind: "loading",
+  });
+  const [localModelOpenRequest, setLocalModelOpenRequest] = useState(0);
+  const [openModelOptionsSignal, setOpenModelOptionsSignal] = useState<{
+    readonly id: number;
+    readonly threadKey: string;
+  } | null>(null);
+  const [pendingRetryByKey, setPendingRetryByKey] = useState<Map<string, ChatMessage>>(
+    () => new Map(),
+  );
+  const [pendingSuggestionByKey, setPendingSuggestionByKey] = useState<Map<string, string>>(
+    () => new Map(),
+  );
+  const [previousDraftByKey, setPreviousDraftByKey] = useState<Map<string, Draft>>(() => new Map());
+  const [exportingMarkdown, setExportingMarkdown] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState<string>("");
   const [shownCount, setShownCount] = useState(CHAT_PAGE_SIZE);
   const [appliedComposeRequest, setAppliedComposeRequest] = useState<number>();
   const titleId = useId();
   const historyId = useId();
   const noticeId = useId();
+  const readOnlyCreateHintId = useId();
   const textbox = useRef<HTMLTextAreaElement>(null);
+  const historyToggleRef = useRef<HTMLButtonElement>(null);
   const atTriggerCaretRef = useRef<number | null>(null);
   const focusedComposeRequest = useRef<number | undefined>(undefined);
   const modelControls = useRef<HTMLDivElement>(null);
   const recentMessage = useRef<HTMLElement>(null);
   const openedTail = useRef<string | null>(null);
   const followedMessage = useRef<string | null>(null);
-  const lastAnnouncedAssistantRef = useRef<{ threadId: string | null; messageId: string | null }>({
+  const lastAnnouncedAssistantRef = useRef<{
+    threadId: string | null;
+    initialized: boolean;
+    messageId: string | null;
+  }>({
     threadId: null,
+    initialized: false,
     messageId: null,
   });
   const transcript = useRef<HTMLDivElement>(null);
   const revealingHistory = useRef(false);
+  const senderLockedRef = useRef(sender.locked);
+  senderLockedRef.current = sender.locked;
+  const threadIdRef = useRef(threadId);
+  threadIdRef.current = threadId;
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 768px)");
+    const update = () => {
+      setIsMobileViewport(mq.matches);
+    };
+    update();
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", update);
+      return () => {
+        mq.removeEventListener("change", update);
+      };
+    }
+    return undefined;
+  }, []);
+
+  useEffect(() => {
+    if (!isMobileViewport || !historyOpen || typeof document === "undefined") return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setHistoryOpen(false);
+        historyToggleRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [historyOpen, isMobileViewport]);
+
+  const handleHistorySearchChange = useCallback(
+    (next: ChatHistorySearchState) => {
+      setHistorySearchState(next);
+      saveHistorySearchInput(projectId, next.input);
+    },
+    [projectId],
+  );
 
   const enabled = active && daemonReady && !demoMode;
   const currentDraftKey = draftStorageKey(projectId, threadId);
   const draft = allDrafts.get(currentDraftKey) ?? EMPTY_DRAFT;
-  const { reading, hasOlderPages, loadingOlderPages, loadOlderPages } = useChatThread(
-    transport,
-    projectId,
-    enabled ? threadId : null,
-    attempt,
+  const pendingRetryMessage = pendingRetryByKey.get(currentDraftKey) ?? null;
+  const pendingSuggestionBody = pendingSuggestionByKey.get(currentDraftKey) ?? null;
+  const previousDraftSnapshot = previousDraftByKey.get(currentDraftKey) ?? null;
+  const skillIssue = skillIssueByKey.get(currentDraftKey) ?? null;
+  const activeSkillRef = useMemo(
+    () => draft.references.find((ref) => ref.attachment.kind === "skill_version") ?? null,
+    [draft.references],
   );
+  const activeSkill = useMemo<ResolvedSkillMeta | null>(() => {
+    if (!activeSkillRef) return null;
+    const cached = skillMetadataById.get(activeSkillRef.attachment.id);
+    if (cached) return cached;
+    return {
+      id: activeSkillRef.attachment.id,
+      name: activeSkillRef.label,
+      description: activeSkillRef.description,
+      version: activeSkillRef.attachment.version ?? "",
+    };
+  }, [activeSkillRef, skillMetadataById]);
+
+  const {
+    reading,
+    hasOlderPages,
+    olderCursor,
+    loadingOlderPages,
+    olderPagesError,
+    loadOlderPages,
+  } = useChatThread(transport, projectId, enabled ? threadId : null, attempt);
   const detail = latestThread(reading);
   const visibleReading =
     detail && reading.state !== "ready" ? { state: "ready" as const, data: detail } : reading;
@@ -513,25 +703,42 @@ function ScopedChatInner({
     return map;
   }, [detail?.turns]);
   const shownIds = useMemo(() => new Set(shownMessages.map(({ id }) => id)), [shownMessages]);
-  const trackedUnknownForThread = trackedUnknowns.get(threadId) ?? null;
+  const trackedUnknownForThread =
+    threadId !== null ? (trackedUnknowns.get(threadId) ?? null) : null;
 
   useEffect(() => {
-    const lastAssistant = [...(detail?.messages ?? [])]
-      .reverse()
-      .find((msg) => msg.author === "assistant");
-    const lastAssistantId = lastAssistant?.id ?? null;
     if (lastAnnouncedAssistantRef.current.threadId !== threadId) {
-      lastAnnouncedAssistantRef.current = { threadId, messageId: lastAssistantId };
+      lastAnnouncedAssistantRef.current = {
+        threadId,
+        initialized: false,
+        messageId: null,
+      };
+    }
+    if (threadId === null || reading.state !== "ready" || detail === undefined) {
+      return;
+    }
+    const lastAssistant = [...detail.messages].reverse().find((msg) => msg.author === "assistant");
+    const lastAssistantId = lastAssistant?.id ?? null;
+    if (!lastAnnouncedAssistantRef.current.initialized) {
+      lastAnnouncedAssistantRef.current = {
+        threadId,
+        initialized: true,
+        messageId: lastAssistantId,
+      };
       return;
     }
     if (
       lastAssistantId !== null &&
       lastAnnouncedAssistantRef.current.messageId !== lastAssistantId
     ) {
-      lastAnnouncedAssistantRef.current = { threadId, messageId: lastAssistantId };
+      lastAnnouncedAssistantRef.current = {
+        threadId,
+        initialized: true,
+        messageId: lastAssistantId,
+      };
       setLiveAnnouncement("Nouvelle réponse de l’assistant reçue.");
     }
-  }, [detail?.messages, threadId]);
+  }, [detail, reading.state, threadId]);
 
   useEffect(() => {
     if (!enabled || threadId === null || tailId === undefined) return;
@@ -574,6 +781,17 @@ function ScopedChatInner({
     const handlePopState = (): void => {
       const parsed = parseUnleashRoute();
       if (parsed.destination === "chat") {
+        if (senderLockedRef.current) {
+          replaceUnleashRoute({
+            destination: "chat",
+            itemId: threadIdRef.current,
+            query: queryWithoutSkill(parsed.query),
+          });
+          setLiveAnnouncement(
+            "Changement de fil suspendu : vérifiez ou terminez l’envoi en cours avant de naviguer.",
+          );
+          return;
+        }
         const nextThread = parsed.itemId && isValidUuid(parsed.itemId) ? parsed.itemId : null;
         setThreadId((current) => (current === nextThread ? current : nextThread));
       }
@@ -603,19 +821,36 @@ function ScopedChatInner({
       return;
     }
     const controller = new AbortController();
+    const targetDraftKey = draftStorageKey(projectId, threadId);
+
     const applySkillFromLocation = (): void => {
       const skillParam = readUrlSkillParam();
-      if (!skillParam || skillParam === appliedSkillParamRef.current) {
+      if (!skillParam) {
         return;
       }
-      appliedSkillParamRef.current = skillParam;
-      const attachSkillChoice = (entry: {
-        readonly id: string;
-        readonly name: string;
-        readonly description: string;
-        readonly version: string;
-      }): void => {
-        setActiveSkill(entry);
+      const appliedForThread = appliedSkillsByKeyRef.current.get(targetDraftKey);
+      if (appliedForThread?.has(skillParam)) {
+        return;
+      }
+      const inFlightToken = `${targetDraftKey}::${skillParam}`;
+      if (inFlightSkillKeyRef.current === inFlightToken) {
+        return;
+      }
+      inFlightSkillKeyRef.current = inFlightToken;
+      const initialFocusEl = typeof document !== "undefined" ? document.activeElement : null;
+
+      const attachSkillChoice = (entry: ResolvedSkillMeta): void => {
+        setSkillMetadataById((prev) => {
+          const next = new Map(prev);
+          next.set(entry.id, entry);
+          return next;
+        });
+        setSkillIssueByKey((prev) => {
+          if (!prev.has(targetDraftKey)) return prev;
+          const next = new Map(prev);
+          next.delete(targetDraftKey);
+          return next;
+        });
         const ref: ChatReference = {
           label: entry.name,
           description: entry.description || "Compétence synchronisée AIFM",
@@ -628,39 +863,67 @@ function ScopedChatInner({
         const refKey = referenceKey(ref.attachment);
         setAllDrafts((previous) => {
           const updated = new Map(previous);
-          const key = draftStorageKey(projectId, threadId);
-          const current = previous.get(key) ?? EMPTY_DRAFT;
+          const current = previous.get(targetDraftKey) ?? EMPTY_DRAFT;
           if (!current.references.some((item) => referenceKey(item.attachment) === refKey)) {
-            updated.set(key, {
+            updated.set(targetDraftKey, {
               ...current,
               references: [...current.references, ref],
             });
           }
           return updated;
         });
-        textbox.current?.focus();
+        const threadSet = appliedSkillsByKeyRef.current.get(targetDraftKey) ?? new Set<string>();
+        threadSet.add(skillParam);
+        appliedSkillsByKeyRef.current.set(targetDraftKey, threadSet);
+        clearUrlSkillParam();
+        setLiveAnnouncement(`Compétence « ${entry.name} » ajoutée à la question.`);
+        const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+        if (
+          activeEl === initialFocusEl ||
+          activeEl === null ||
+          activeEl === document.body ||
+          activeEl === textbox.current
+        ) {
+          textbox.current?.focus();
+        }
       };
 
       void fetchSyncedSkills({ signal: controller.signal })
         .then((catalog) => {
           if (controller.signal.aborted) return;
+          inFlightSkillKeyRef.current = null;
           const found: SyncedSkillEntry | undefined = catalog.skills.find(
             (item) => item.id === skillParam,
           );
+          if (!found || found.version.trim().length === 0) {
+            setSkillIssueByKey((prev) => {
+              const next = new Map(prev);
+              next.set(targetDraftKey, { kind: "not_found", skillId: skillParam });
+              return next;
+            });
+            return;
+          }
           attachSkillChoice({
-            id: found?.id ?? skillParam,
-            name: found?.name ?? skillParam,
-            description: found?.description ?? "Compétence sélectionnée depuis AIFM",
-            version: found?.version ?? "1.0.0",
+            id: found.id,
+            name: found.name,
+            description: found.description,
+            version: found.version,
           });
         })
-        .catch(() => {
+        .catch((err: unknown) => {
           if (controller.signal.aborted) return;
-          attachSkillChoice({
-            id: skillParam,
-            name: skillParam,
-            description: "Compétence sélectionnée depuis l’Atelier",
-            version: "1.0.0",
+          inFlightSkillKeyRef.current = null;
+          setSkillIssueByKey((prev) => {
+            const next = new Map(prev);
+            next.set(targetDraftKey, {
+              kind: "error",
+              skillId: skillParam,
+              message:
+                err instanceof Error
+                  ? err.message
+                  : "Impossible de consulter le catalogue des compétences.",
+            });
+            return next;
           });
         });
     };
@@ -669,9 +932,10 @@ function ScopedChatInner({
     window.addEventListener("popstate", applySkillFromLocation);
     return () => {
       controller.abort();
+      inFlightSkillKeyRef.current = null;
       window.removeEventListener("popstate", applySkillFromLocation);
     };
-  }, [active, projectId, setAllDrafts, threadId]);
+  }, [active, projectId, setAllDrafts, skillRetryNonce, threadId]);
 
   function setDraft(change: (previous: Draft) => Draft) {
     setAllDrafts((previous) => {
@@ -692,7 +956,11 @@ function ScopedChatInner({
 
   function selectThread(next: string | null) {
     if (sender.locked) return;
+    if (next === null && readOnlySession) return;
     changeThread(next);
+    if (isMobileViewport) {
+      setHistoryOpen(false);
+    }
     if (next === null) textbox.current?.focus();
   }
 
@@ -700,18 +968,39 @@ function ScopedChatInner({
 
   function changeThread(next: string | null) {
     setThreadId(next);
+    setExportError(null);
+    setOpenModelOptionsSignal(null);
     if (active && !demoMode && typeof window !== "undefined") {
       const parsed = parseUnleashRoute();
       pushUnleashRoute({
         destination: "chat",
         itemId: next,
-        query: parsed.query,
+        query: queryWithoutSkill(parsed.query),
       });
     }
     setShownCount(CHAT_PAGE_SIZE);
     openedTail.current = null;
     followedMessage.current = null;
     resetSender();
+  }
+
+  function removeSkillFromCurrentDraft(skillId: string) {
+    if (sender.locked) return;
+    setDraft((previous) => ({
+      ...previous,
+      references: previous.references.filter(
+        (ref) => !(ref.attachment.kind === "skill_version" && ref.attachment.id === skillId),
+      ),
+    }));
+    const appliedSet = appliedSkillsByKeyRef.current.get(currentDraftKey);
+    appliedSet?.delete(skillId);
+    setSkillIssueByKey((prev) => {
+      if (!prev.has(currentDraftKey)) return prev;
+      const next = new Map(prev);
+      next.delete(currentDraftKey);
+      return next;
+    });
+    clearUrlSkillParam();
   }
 
   useEffect(() => {
@@ -775,18 +1064,33 @@ function ScopedChatInner({
 
   function startWith(body: string) {
     if (draft.body.trim().length > 0 && draft.body.trim() !== body.trim()) {
-      setPendingSuggestionBody(body);
+      setPendingSuggestionByKey((prev) => {
+        const next = new Map(prev);
+        next.set(currentDraftKey, body);
+        return next;
+      });
       return;
     }
-    setPendingSuggestionBody(null);
+    setPendingSuggestionByKey((prev) => {
+      if (!prev.has(currentDraftKey)) return prev;
+      const next = new Map(prev);
+      next.delete(currentDraftKey);
+      return next;
+    });
     setDraft((previous) => ({ ...previous, body }));
     textbox.current?.focus();
   }
 
   function applyRetryDraft(original: ChatMessage) {
-    setPreviousDraftSnapshot(
-      draft.body.trim().length > 0 || draft.references.length > 0 ? draft : null,
-    );
+    setPreviousDraftByKey((prev) => {
+      const next = new Map(prev);
+      if (draft.body.trim().length > 0 || draft.references.length > 0) {
+        next.set(currentDraftKey, draft);
+      } else {
+        next.delete(currentDraftKey);
+      }
+      return next;
+    });
     setDraft((previous) => ({
       body: original.body,
       references: original.attachments.map((attachment) => {
@@ -812,7 +1116,11 @@ function ScopedChatInner({
       (draft.body.trim().length > 0 && draft.body.trim() !== original.body.trim()) ||
       draft.references.length > 0;
     if (hasExistingDraft) {
-      setPendingRetryMessage(original);
+      setPendingRetryByKey((prev) => {
+        const next = new Map(prev);
+        next.set(currentDraftKey, original);
+        return next;
+      });
       return;
     }
     applyRetryDraft(original);
@@ -829,13 +1137,20 @@ function ScopedChatInner({
 
   function send() {
     if (!canSend) return;
+    const trimmedBody = draft.body.trim();
+    const attachments = draft.references.map(({ attachment }) => attachment);
     sender.submit({
       projectId,
       conversationId: threadId ?? newUuid(),
       revision: conversation?.revision ?? 0,
-      body: draft.body.trim(),
-      attachments: draft.references.map(({ attachment }) => attachment),
+      body: trimmedBody,
+      attachments,
       assistantRequest: selectedModel,
+      draftBinding: {
+        draftKey: currentDraftKey,
+        body: trimmedBody,
+        attachmentKeys: draft.references.map((ref) => referenceKey(ref.attachment)),
+      },
     });
   }
 
@@ -858,52 +1173,137 @@ function ScopedChatInner({
     }
   }
 
-  let notice =
+  let noticeText: string | null =
     modelValidationError !== null
       ? modelValidationError
       : selectedModel === null
         ? isEnterpriseMode
-          ? "Chargement du modèle entreprise…"
+          ? enterprisePickerStatus.kind === "loading"
+            ? "Chargement du modèle entreprise…"
+            : enterprisePickerStatus.kind === "ready"
+              ? "Choisissez un modèle entreprise pour recevoir une réponse."
+              : enterprisePickerStatus.reason
           : "Choisissez un modèle pour recevoir une réponse."
-        : "Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne";
+        : null;
   if (demoMode)
-    notice = isRemoteMode
+    noticeText = isRemoteMode
       ? "Aperçu démo. Connectez le service Unleash pour envoyer un message."
       : "Aperçu démo. Connectez le service local pour envoyer un message.";
   else if (!enabled)
-    notice = isRemoteMode
+    noticeText = isRemoteMode
       ? "Connexion au service de l’espace en cours…"
       : "Connectez le service local pour envoyer un message.";
-  else if (conversation?.missionId) notice = "Poursuivez ce fil depuis Missions.";
+  else if (conversation?.missionId) noticeText = "Poursuivez ce fil depuis Missions.";
   else if (readOnlySession)
-    notice = "Session en lecture seule — l'envoi de messages est désactivé.";
-  else if (readOnlyThread) notice = "Cette conversation est archivée.";
+    noticeText = "Session en lecture seule — l'envoi de messages est désactivé.";
+  else if (readOnlyThread) noticeText = "Cette conversation est archivée.";
   else if (sender.locked)
-    notice =
+    noticeText =
       "Envoi en cours ou en attente de vérification — vérifiez le reçu avant un nouvel envoi.";
   else if (generating)
-    notice =
+    noticeText =
       "Réponse de l’assistant en cours — vous pourrez envoyer un autre message une fois la réponse terminée.";
+  const showEnterpriseActionButton =
+    enabled &&
+    !readOnlyThread &&
+    !sender.locked &&
+    !generating &&
+    isEnterpriseMode &&
+    selectedModel === null &&
+    enterprisePickerStatus.kind !== "loading";
   const pinnedProfile = detail?.turns.at(-1);
-  const canExportMarkdown = threadId !== null && reading.state === "ready" && detail !== undefined;
+  const canExportMarkdown =
+    threadId !== null && reading.state === "ready" && detail !== undefined && !exportingMarkdown;
+  const effectiveModelOpenRequest =
+    (modelSwitchRequest ?? 0) + localModelOpenRequest > 0
+      ? (modelSwitchRequest ?? 0) + localModelOpenRequest
+      : undefined;
 
-  function exportCurrentChatMarkdown() {
-    if (threadId === null || reading.state !== "ready" || detail === undefined) return;
-    const title = conversation ? conversationLabel(conversation) : "Conversation";
-    const messages = detail.messages.map((msg) => {
-      const relatedTurn = turnsByResponseId.get(msg.id);
+  async function exportCurrentChatMarkdown() {
+    if (
+      threadId === null ||
+      reading.state !== "ready" ||
+      detail === undefined ||
+      exportingMarkdown
+    ) {
+      return;
+    }
+    setExportError(null);
+    let allMessages = detail.messages;
+    let allTurns = detail.turns;
+    let exportConversation = detail.conversation;
+
+    if (hasOlderPages && olderCursor !== null) {
+      setExportingMarkdown(true);
+      try {
+        const olderPages: ReturnType<typeof conversationDetail>[] = [];
+        const seenCursors = new Set<string>();
+        let cursor: string | null = olderCursor;
+        while (cursor !== null) {
+          if (seenCursors.has(cursor)) {
+            throw new Error("Curseur de pagination répété pendant l’export.");
+          }
+          seenCursors.add(cursor);
+          const { result } = await transport.executeQuery("GetConversation", {
+            project_id: projectId,
+            payload: {
+              conversation_id: threadId,
+              page_size: CHAT_PAGE_SIZE,
+              opaque_cursor: cursor,
+            },
+          });
+          const page = conversationDetail(result);
+          if (page.conversation.id !== threadId || page.conversation.projectId !== projectId) {
+            throw new Error("La conversation exportée ne correspond plus au fil ouvert.");
+          }
+          olderPages.unshift(page);
+          exportConversation = page.conversation;
+          cursor = page.next !== null && page.next.startsWith("tail_before_") ? page.next : null;
+        }
+        const mergedMessages = new Map<string, ChatMessage>();
+        const mergedTurns = new Map<string, AssistantTurn>();
+        for (const page of olderPages) {
+          for (const msg of page.messages) mergedMessages.set(msg.id, msg);
+          for (const turn of page.turns) mergedTurns.set(turn.id, turn);
+        }
+        for (const msg of detail.messages) mergedMessages.set(msg.id, msg);
+        for (const turn of detail.turns) mergedTurns.set(turn.id, turn);
+        allMessages = [...mergedMessages.values()];
+        allTurns = [...mergedTurns.values()];
+      } catch {
+        setExportError(
+          "Impossible de récupérer toutes les pages de la conversation pour l’export. Réessayez.",
+        );
+        return;
+      } finally {
+        setExportingMarkdown(false);
+      }
+    }
+
+    const turnsByResp = new Map<string, AssistantTurn>();
+    for (const turn of allTurns) {
+      if (turn.responseMessageId) {
+        turnsByResp.set(turn.responseMessageId, turn);
+      }
+    }
+    const title = conversationLabel(exportConversation);
+    const messages = allMessages.map((msg) => {
+      const relatedTurn = turnsByResp.get(msg.id);
       const isAssistant = msg.author === "assistant" || msg.author === "agent";
       const isSystem = msg.author === "system";
       const isMine =
         (msg.receiptId !== null && sentReceipts.has(msg.receiptId)) ||
         (operatorUid !== null && msg.author === `uid:${String(operatorUid)}`);
+      const participantDetail = formatParticipantDetail(msg.author);
       const speaker = isAssistant
         ? `Assistant${relatedTurn?.model ? ` (${relatedTurn.model})` : ""}`
         : isSystem
           ? "Système"
           : isMine
             ? "Vous"
-            : "Participant";
+            : participantDetail
+              ? `Participant (${participantDetail})`
+              : "Participant";
       return {
         speaker,
         body: msg.body,
@@ -912,7 +1312,7 @@ function ScopedChatInner({
     });
     const md = formatTranscriptExportMarkdown({
       title,
-      modelLabel: pinnedProfile?.model ?? null,
+      modelLabel: allTurns.at(-1)?.model ?? pinnedProfile?.model ?? null,
       messages,
     });
     downloadMarkdownFile(`unleash-chat-${sanitizeFilenameSegment(title, "session")}.md`, md);
@@ -922,11 +1322,12 @@ function ScopedChatInner({
     <section
       className="chat-space"
       aria-labelledby={titleId}
-      data-history={historyOpen}
+      data-history={historyOpen && !isMobileViewport}
       hidden={!active}
     >
       <header className="chat-bar">
         <Button
+          ref={historyToggleRef}
           className="chat-text-button chat-history-toggle"
           aria-label="Historique"
           aria-expanded={historyOpen}
@@ -939,28 +1340,83 @@ function ScopedChatInner({
           <span>Historique</span>
         </Button>
         {!historyOpen ? (
-          <Button
-            className="control-button"
-            isDisabled={sender.locked}
-            onPress={() => {
-              selectThread(null);
-            }}
-          >
-            <Icon name="plus" /> Nouvelle question
-          </Button>
+          <div className="chat-inline">
+            <Button
+              className="control-button"
+              isDisabled={sender.locked || readOnlySession}
+              {...(readOnlySession ? { "aria-describedby": readOnlyCreateHintId } : {})}
+              onPress={() => {
+                selectThread(null);
+              }}
+            >
+              <Icon name="plus" /> Nouvelle question
+            </Button>
+            {readOnlySession ? (
+              <span id={readOnlyCreateHintId} className="chat-muted chat-readonly-hint">
+                Création désactivée en lecture seule.
+              </span>
+            ) : null}
+          </div>
         ) : null}
         <Button
           className="chat-text-button"
           {...(active ? { "data-testid": "chat-export-markdown" } : {})}
-          aria-label="Exporter la conversation en Markdown"
+          aria-label={
+            exportingMarkdown
+              ? "Export de la conversation en cours"
+              : "Exporter la conversation en Markdown"
+          }
           isDisabled={!canExportMarkdown}
-          onPress={exportCurrentChatMarkdown}
+          onPress={() => {
+            void exportCurrentChatMarkdown();
+          }}
         >
           <Download size={15} strokeWidth={1.85} aria-hidden="true" />
-          <span>Exporter .md</span>
+          <span>{exportingMarkdown ? "Export en cours…" : "Exporter .md"}</span>
         </Button>
       </header>
-      {historyOpen ? (
+      {historyOpen && isMobileViewport ? (
+        <div
+          className="chat-history-mobile-backdrop"
+          data-testid="chat-history-mobile-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Conversations récentes"
+        >
+          <div className="chat-history-mobile-sheet">
+            <ChatHistory
+              id={historyId}
+              transport={transport}
+              projectId={projectId}
+              activeId={threadId}
+              enabled={enabled}
+              selectionLocked={sender.locked}
+              canCreate={!readOnlySession}
+              refresh={attempt}
+              searchState={historySearchState}
+              onSearchStateChange={handleHistorySearchChange}
+              onSelect={selectThread}
+              onNew={() => {
+                selectThread(null);
+              }}
+              onClose={() => {
+                setHistoryOpen(false);
+                historyToggleRef.current?.focus();
+              }}
+            />
+          </div>
+          <button
+            type="button"
+            className="chat-history-mobile-scrim"
+            tabIndex={-1}
+            aria-label="Fermer l’historique"
+            onClick={() => {
+              setHistoryOpen(false);
+              historyToggleRef.current?.focus();
+            }}
+          />
+        </div>
+      ) : historyOpen ? (
         <ChatHistory
           id={historyId}
           transport={transport}
@@ -968,7 +1424,10 @@ function ScopedChatInner({
           activeId={threadId}
           enabled={enabled}
           selectionLocked={sender.locked}
+          canCreate={!readOnlySession}
           refresh={attempt}
+          searchState={historySearchState}
+          onSearchStateChange={handleHistorySearchChange}
           onSelect={selectThread}
           onNew={() => {
             selectThread(null);
@@ -976,6 +1435,19 @@ function ScopedChatInner({
         />
       ) : null}
       <div className="chat-main">
+        {exportError ? (
+          <div className="chat-feedback" role="alert" data-testid="chat-export-error">
+            <p>{exportError}</p>
+            <Button
+              className="chat-text-button"
+              onPress={() => {
+                void exportCurrentChatMarkdown();
+              }}
+            >
+              Réessayer l’export
+            </Button>
+          </div>
+        ) : null}
         {threadId === null ? (
           <div className="chat-welcome">
             <h1 id={titleId}>Poser une question</h1>
@@ -983,26 +1455,58 @@ function ScopedChatInner({
               Posez une question sur votre code, préparez un workflow ou lancez une mission.
             </p>
             <div className="chat-intentions" role="group" aria-label="Suggestions de questions">
-              {INTENTIONS.map((intention) => (
-                <Button
-                  key={intention.label}
-                  className="chat-intention"
-                  isDisabled={sender.locked || (!("journey" in intention) && readOnlyThread)}
-                  onPress={() => {
-                    if ("journey" in intention && onOpenJourney) onOpenJourney(intention.journey);
-                    else if (!readOnlyThread) startWith(intention.body);
-                  }}
-                >
-                  <span>{intention.label}</span>
-                  <Icon name="arrow-up-right" />
-                </Button>
-              ))}
+              {INTENTIONS.map((intention, index) => {
+                const opensOtherSpace = "journey" in intention && Boolean(onOpenJourney);
+                const hintId = `${titleId}-intention-${String(index)}`;
+                const destinationText = opensOtherSpace
+                  ? intention.journey === "workflows"
+                    ? "Ouvrir Workflows"
+                    : "Ouvrir Missions"
+                  : "Préremplir";
+                const srDescription = opensOtherSpace
+                  ? intention.journey === "workflows"
+                    ? "Ouvre l’espace Workflows"
+                    : "Ouvre l’espace Missions & Échanges"
+                  : "Préremplit la zone de rédaction dans le chat";
+                return (
+                  <span key={intention.label} className="chat-intention-wrapper">
+                    <Button
+                      className={
+                        opensOtherSpace
+                          ? "chat-intention chat-intention-navigate"
+                          : "chat-intention chat-intention-prefill"
+                      }
+                      data-action={opensOtherSpace ? "navigate" : "prefill"}
+                      aria-describedby={hintId}
+                      isDisabled={sender.locked || (!("journey" in intention) && readOnlyThread)}
+                      onPress={() => {
+                        if ("journey" in intention && onOpenJourney)
+                          onOpenJourney(intention.journey);
+                        else if (!readOnlyThread) startWith(intention.body);
+                      }}
+                    >
+                      <span>{intention.label}</span>
+                      <span className="chat-intention-scope" aria-hidden="true">
+                        {destinationText}
+                      </span>
+                      {opensOtherSpace ? (
+                        <Icon name="arrow-up-right" />
+                      ) : (
+                        <PenLine size={15} strokeWidth={1.75} aria-hidden="true" />
+                      )}
+                    </Button>
+                    <span id={hintId} className="sr-only">
+                      {srDescription}
+                    </span>
+                  </span>
+                );
+              })}
             </div>
             {enabled && selectedModel === null && !isEnterpriseMode ? (
               <div className="chat-welcome-model-tip">
                 <span>Sélectionnez ou configurez un modèle prêt pour démarrer.</span>
                 <Button className="control-button" onPress={onConfigureModel}>
-                  Paramétrer les modèles
+                  Gérer les profils de modèles
                 </Button>
               </div>
             ) : null}
@@ -1084,16 +1588,45 @@ function ScopedChatInner({
                             className="control-button"
                             isDisabled={loadingOlderPages}
                             onPress={() => {
-                              revealingHistory.current = true;
-                              setShownCount((count) => count + CHAT_PAGE_SIZE);
                               if (hasOlderPages && messageCount <= shownCount) {
-                                loadOlderPages();
+                                void loadOlderPages().then((loaded) => {
+                                  if (loaded) {
+                                    revealingHistory.current = true;
+                                    setShownCount((count) => count + CHAT_PAGE_SIZE);
+                                  }
+                                });
+                              } else {
+                                revealingHistory.current = true;
+                                setShownCount((count) => count + CHAT_PAGE_SIZE);
                               }
                             }}
                           >
                             {loadingOlderPages
                               ? "Chargement des messages précédents…"
                               : "Afficher les messages précédents"}
+                          </Button>
+                        </div>
+                      ) : null}
+                      {olderPagesError ? (
+                        <div
+                          className="chat-feedback"
+                          role="alert"
+                          data-testid="chat-older-pages-error"
+                        >
+                          <p>{olderPagesError}</p>
+                          <Button
+                            className="chat-text-button"
+                            isDisabled={loadingOlderPages}
+                            onPress={() => {
+                              void loadOlderPages().then((loaded) => {
+                                if (loaded) {
+                                  revealingHistory.current = true;
+                                  setShownCount((count) => count + CHAT_PAGE_SIZE);
+                                }
+                              });
+                            }}
+                          >
+                            Réessayer
                           </Button>
                         </div>
                       ) : null}
@@ -1131,6 +1664,7 @@ function ScopedChatInner({
             <Button
               className="chat-text-button"
               onPress={() => {
+                if (threadId === null) return;
                 setTrackedUnknowns((prev) => {
                   const next = new Map(prev);
                   next.delete(threadId);
@@ -1142,6 +1676,46 @@ function ScopedChatInner({
             </Button>
           </div>
         ) : null}
+        {threadId === null && isolatedNewQuestionUnknowns.length > 0 ? (
+          <div
+            className="chat-feedback"
+            role="status"
+            data-testid="chat-isolated-new-unknowns-banner"
+          >
+            <strong>
+              {isolatedNewQuestionUnknowns.length === 1
+                ? "1 nouvelle question précédente non confirmée a été isolée."
+                : `${String(isolatedNewQuestionUnknowns.length)} nouvelles questions précédentes non confirmées ont été isolées.`}
+            </strong>
+            <ul className="chat-isolated-unknown-list">
+              {isolatedNewQuestionUnknowns.map((record) => (
+                <li key={record.commandId}>
+                  <span>
+                    Demande <code>{record.commandId}</code> (fil{" "}
+                    <code>{record.conversationId}</code>,{" "}
+                    {record.check === "expired" ? "reçu expiré" : "lignée historique"})
+                    {record.isolatedDraftBody ? ` — « ${record.isolatedDraftBody} »` : ""}
+                  </span>
+                  <Button
+                    className="chat-text-button"
+                    onPress={() => {
+                      setIsolatedNewQuestionUnknowns((prev) =>
+                        prev.filter((item) => item.commandId !== record.commandId),
+                      );
+                      setTrackedUnknowns((prev) => {
+                        const next = new Map(prev);
+                        next.delete(record.conversationId);
+                        return next;
+                      });
+                    }}
+                  >
+                    Masquer
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {pendingSuggestionBody !== null ? (
           <div className="chat-feedback" role="status" data-testid="chat-suggestion-confirm">
             <span>Votre brouillon contient déjà du texte. Que souhaitez-vous faire ?</span>
@@ -1149,9 +1723,17 @@ function ScopedChatInner({
               <Button
                 className="control-button"
                 onPress={() => {
-                  setPreviousDraftSnapshot(draft);
+                  setPreviousDraftByKey((prev) => {
+                    const next = new Map(prev);
+                    next.set(currentDraftKey, draft);
+                    return next;
+                  });
                   setDraft((previous) => ({ ...previous, body: pendingSuggestionBody }));
-                  setPendingSuggestionBody(null);
+                  setPendingSuggestionByKey((prev) => {
+                    const next = new Map(prev);
+                    next.delete(currentDraftKey);
+                    return next;
+                  });
                   textbox.current?.focus();
                 }}
               >
@@ -1160,12 +1742,20 @@ function ScopedChatInner({
               <Button
                 className="control-button"
                 onPress={() => {
-                  setPreviousDraftSnapshot(draft);
+                  setPreviousDraftByKey((prev) => {
+                    const next = new Map(prev);
+                    next.set(currentDraftKey, draft);
+                    return next;
+                  });
                   setDraft((previous) => ({
                     ...previous,
                     body: `${previous.body.trimEnd()}\n${pendingSuggestionBody}`,
                   }));
-                  setPendingSuggestionBody(null);
+                  setPendingSuggestionByKey((prev) => {
+                    const next = new Map(prev);
+                    next.delete(currentDraftKey);
+                    return next;
+                  });
                   textbox.current?.focus();
                 }}
               >
@@ -1174,7 +1764,11 @@ function ScopedChatInner({
               <Button
                 className="chat-text-button"
                 onPress={() => {
-                  setPendingSuggestionBody(null);
+                  setPendingSuggestionByKey((prev) => {
+                    const next = new Map(prev);
+                    next.delete(currentDraftKey);
+                    return next;
+                  });
                   textbox.current?.focus();
                 }}
               >
@@ -1190,7 +1784,11 @@ function ScopedChatInner({
               className="chat-text-button"
               onPress={() => {
                 setDraft(() => previousDraftSnapshot);
-                setPreviousDraftSnapshot(null);
+                setPreviousDraftByKey((prev) => {
+                  const next = new Map(prev);
+                  next.delete(currentDraftKey);
+                  return next;
+                });
                 textbox.current?.focus();
               }}
             >
@@ -1199,6 +1797,43 @@ function ScopedChatInner({
           </div>
         ) : null}
         <div className="chat-compose" hidden={readOnlyThread}>
+          {skillIssue ? (
+            <div className="chat-feedback" role="alert" data-testid="chat-skill-issue-banner">
+              <strong>
+                {skillIssue.kind === "not_found"
+                  ? `Compétence introuvable : « ${skillIssue.skillId} ».`
+                  : `Impossible de charger la compétence « ${skillIssue.skillId} ».`}
+              </strong>
+              <p className="chat-muted">
+                {skillIssue.kind === "not_found"
+                  ? "Cette référence n’apparaît pas dans le catalogue synchronisé et n’a pas été jointe à votre question."
+                  : skillIssue.message}
+              </p>
+              <div className="chat-inline">
+                <Button
+                  className="chat-text-button"
+                  onPress={() => {
+                    setSkillRetryNonce((n) => n + 1);
+                  }}
+                >
+                  Réessayer
+                </Button>
+                <Button
+                  className="chat-text-button"
+                  onPress={() => {
+                    setSkillIssueByKey((prev) => {
+                      const next = new Map(prev);
+                      next.delete(currentDraftKey);
+                      return next;
+                    });
+                    clearUrlSkillParam();
+                  }}
+                >
+                  Retirer
+                </Button>
+              </div>
+            </div>
+          ) : null}
           {activeSkill ? (
             <div
               className="ui-wizard-info-box space-mb-2"
@@ -1213,18 +1848,9 @@ function ScopedChatInner({
               <Button
                 className="chat-text-button"
                 aria-label={`Retirer la compétence ${activeSkill.name}`}
+                isDisabled={sender.locked}
                 onPress={() => {
-                  const removedId = activeSkill.id;
-                  setActiveSkill(null);
-                  setDraft((previous) => ({
-                    ...previous,
-                    references: previous.references.filter(
-                      (ref) =>
-                        !(
-                          ref.attachment.kind === "skill_version" && ref.attachment.id === removedId
-                        ),
-                    ),
-                  }));
+                  removeSkillFromCurrentDraft(activeSkill.id);
                 }}
               >
                 Retirer
@@ -1269,6 +1895,10 @@ function ScopedChatInner({
                       aria-label={`Retirer ${reference.label}`}
                       isDisabled={sender.locked}
                       onPress={() => {
+                        if (reference.attachment.kind === "skill_version") {
+                          removeSkillFromCurrentDraft(reference.attachment.id);
+                          return;
+                        }
                         setDraft((previous) => ({
                           ...previous,
                           references: previous.references.filter(
@@ -1295,10 +1925,13 @@ function ScopedChatInner({
                     writeLocked={sender.locked || generating}
                     onSelection={setSelectedModel}
                     onValidationError={setModelValidationError}
-                    openOptionsRequest={openModelOptionsSignal}
+                    onStatusChange={setEnterprisePickerStatus}
+                    {...(openModelOptionsSignal?.threadKey === (threadId ?? "new")
+                      ? { openOptionsRequest: openModelOptionsSignal.id }
+                      : {})}
                     newConversation={threadId === null}
-                    {...(modelSwitchRequest !== undefined
-                      ? { openRequest: modelSwitchRequest }
+                    {...(effectiveModelOpenRequest !== undefined
+                      ? { openRequest: effectiveModelOpenRequest }
                       : {})}
                     {...(pinnedProfile ? { conversationProfile: pinnedProfile } : {})}
                   />
@@ -1329,17 +1962,43 @@ function ScopedChatInner({
           </form>
         </div>
         <p id={noticeId} className="chat-muted chat-notice">
-          {notice}
+          {noticeText !== null ? (
+            noticeText
+          ) : (
+            <span className="chat-shortcuts-group">
+              <span className="chat-shortcut-item">Entrée pour envoyer</span>
+              <span className="chat-shortcut-sep" aria-hidden="true">
+                ·
+              </span>
+              <span className="chat-shortcut-item">Maj + Entrée pour une nouvelle ligne</span>
+            </span>
+          )}
           {modelValidationError !== null ? (
             <>
               {" "}
               <Button
                 className="chat-text-button"
                 onPress={() => {
-                  setOpenModelOptionsSignal((n) => n + 1);
+                  setOpenModelOptionsSignal((prev) => ({
+                    id: (prev?.id ?? 0) + 1,
+                    threadKey: threadId ?? "new",
+                  }));
                 }}
               >
                 Corriger la limite
+              </Button>
+            </>
+          ) : null}
+          {showEnterpriseActionButton ? (
+            <>
+              {" "}
+              <Button
+                className="chat-text-button"
+                onPress={() => {
+                  setLocalModelOpenRequest((n) => n + 1);
+                }}
+              >
+                Ouvrir les modèles
               </Button>
             </>
           ) : null}
@@ -1353,10 +2012,20 @@ function ScopedChatInner({
               sender.state.kind === "unknown" &&
               (sender.state.check === "expired" || sender.state.check === "historical")
             ) {
+              const isolatedBody =
+                sender.state.draftBinding?.body ??
+                (draft.body.trim().length > 0 ? draft.body.trim() : undefined);
+              setExportError(null);
+              setOpenModelOptionsSignal(null);
+              setShownCount(CHAT_PAGE_SIZE);
+              openedTail.current = null;
+              followedMessage.current = null;
               onIsolateUnknownSend({
                 commandId: sender.state.command.command_id,
+                conversationId: sender.state.command.aggregate_id,
                 check: sender.state.check,
                 details: sender.state.details,
+                ...(isolatedBody !== undefined ? { isolatedDraftBody: isolatedBody } : {}),
               });
             }
           }}
@@ -1370,7 +2039,12 @@ function ScopedChatInner({
         testId="chat-retry-replace-confirm"
         onConfirm={() => {
           const target = pendingRetryMessage;
-          setPendingRetryMessage(null);
+          setPendingRetryByKey((prev) => {
+            if (!prev.has(currentDraftKey)) return prev;
+            const next = new Map(prev);
+            next.delete(currentDraftKey);
+            return next;
+          });
           if (target) {
             applyRetryDraft(target);
             window.setTimeout(() => {
@@ -1379,7 +2053,12 @@ function ScopedChatInner({
           }
         }}
         onCancel={() => {
-          setPendingRetryMessage(null);
+          setPendingRetryByKey((prev) => {
+            if (!prev.has(currentDraftKey)) return prev;
+            const next = new Map(prev);
+            next.delete(currentDraftKey);
+            return next;
+          });
           textbox.current?.focus();
         }}
       />

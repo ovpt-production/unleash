@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { profileDetail } from "../ipc/providerProfileViews";
+import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { CommandReceipt, GuiCommandInput, TransportAdapter } from "../ipc/types";
 
 type Submission =
@@ -149,10 +150,29 @@ export function ProfileCreationFeedback({
   submitLabel?: string;
   disabled?: boolean;
 }) {
+  const runtime = useRuntimeContext();
+  const isRemoteOrWeb =
+    runtime.runtimeMode === "web" || runtime.remoteSession?.remote_mode === true;
   const { submission, perform, send, readVersion } = creation;
   const feedback = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    feedback.current?.focus();
+    const node = feedback.current;
+    if (!node) return;
+    if (submission.state === "editing" && typeof document !== "undefined") {
+      const active = document.activeElement;
+      const parentForm = node.closest("form");
+      const isFormFieldFocused =
+        active !== null &&
+        parentForm !== null &&
+        parentForm.contains(active) &&
+        (active instanceof HTMLInputElement ||
+          active instanceof HTMLSelectElement ||
+          active instanceof HTMLTextAreaElement);
+      if (isFormFieldFocused) {
+        return;
+      }
+    }
+    node.focus();
   }, [submission]);
 
   return (
@@ -189,8 +209,9 @@ export function ProfileCreationFeedback({
       {submission.state === "stale" ? (
         <div className="provider-create-actions">
           <p ref={feedback} role="alert" tabIndex={-1}>
-            Le service local a redémarré. Vérifiez la portée et les profils existants avant de
-            reprendre la saisie.
+            {isRemoteOrWeb
+              ? "Le service Unleash hôte a redémarré. Vérifiez la portée et les profils existants avant de reprendre la saisie."
+              : "Le service local Unleash a redémarré. Vérifiez la portée et les profils existants avant de reprendre la saisie."}
           </p>
           <Button
             className="control-button"

@@ -51,6 +51,7 @@ const DEFAULT_RESOLVE_REASON = "Décision humaine enregistrée sans fabriquer de
 
 type ProcessRowWithAction = ProcessRow & {
   readonly actionId: string | null;
+  readonly originCursor: string | null;
 };
 
 type ProcessesPage = {
@@ -75,7 +76,7 @@ type EvidenceCheckView = {
   readonly digest: string | null;
 };
 
-function decodeProcessesPage(value: unknown): ProcessesPage {
+function decodeProcessesPage(value: unknown, originCursor: string | null = null): ProcessesPage {
   const baseRows = decodeProcesses(value);
   const rawRecords = decodeRecordList(value, ["processes", "items"]);
   const items: ProcessRowWithAction[] = baseRows.map((row, idx) => {
@@ -83,6 +84,7 @@ function decodeProcessesPage(value: unknown): ProcessesPage {
     return {
       ...row,
       actionId: raw ? readOptionalString(raw, "action_id") : null,
+      originCursor,
     };
   });
   const container = asOptionalRecord(value);
@@ -100,10 +102,29 @@ function decodeRecoveryReport(value: unknown): RecoveryReportView {
   };
 }
 
-function decodeEvidenceOptions(value: unknown): EvidenceOption[] {
+/**
+ * AUI-4524 : worker_evidence.rs enregistre l’agrégat sous `observation_id`, pas `action_id`.
+ * Filtre côté client les événements `ObservationRecorded` rattachés à `selectedActionId`
+ * via `payload.action_id` (ou `aggregate_id` en rétro-compatibilité).
+ */
+function decodeEvidenceOptions(value: unknown, selectedActionId: string | null): EvidenceOption[] {
   const byRef = new Map<string, EvidenceOption>();
   for (const rec of decodeRecordList(value, ["items", "events"])) {
     const payload = asOptionalRecord(rec.payload);
+    if (selectedActionId) {
+      const payloadActionId =
+        (payload ? readOptionalString(payload, "action_id") : null) ??
+        (payload ? readOptionalString(payload, "target_action_id") : null);
+      const aggregateId = readOptionalString(rec, "aggregate_id");
+      if (payloadActionId !== null) {
+        if (payloadActionId !== selectedActionId) continue;
+      } else if (aggregateId !== null && aggregateId !== selectedActionId) {
+        // Si aggregate_id est présent mais distinct de selectedActionId et aucun action_id dans payload :
+        // vérifier si payload contient un autre identifiant d'action ou ignorer les observations d'une autre action.
+        const evidenceIdInPayload = payload ? readOptionalString(payload, "evidence_id") : null;
+        if (aggregateId !== evidenceIdInPayload) continue;
+      }
+    }
     const evidenceId =
       (payload ? readOptionalString(payload, "evidence_id") : null) ??
       (payload ? readOptionalString(payload, "observation_evidence_id") : null) ??
@@ -126,6 +147,20 @@ function decodeEvidenceOptions(value: unknown): EvidenceOption[] {
     });
   }
   return Array.from(byRef.values());
+}
+
+function parseSavedTerminalLogOffset(
+  raw: string | null,
+): { readonly processRunUuid: string; readonly offset: number } | null {
+  if (!raw) return null;
+  const sep = raw.lastIndexOf(":");
+  if (sep <= 0) return null;
+  const processRunUuid = raw.slice(0, sep);
+  const offsetRaw = raw.slice(sep + 1);
+  if (!/^\d+$/.test(offsetRaw)) return null;
+  const offset = Number(offsetRaw);
+  if (!Number.isSafeInteger(offset) || offset < 0) return null;
+  return { processRunUuid, offset };
 }
 
 function decodeEvidenceCheck(value: unknown): EvidenceCheckView {
@@ -165,6 +200,8 @@ function parseStrictDimension(raw: string, min: number, max: number): number | n
 export function TerminalsSpace({
   transport,
   terminal: providedTerminal,
+  showActivityHeading = false,
+  syncUrlActivityTab = false,
   demoMode = false,
   daemonReady = true,
   onMutation,
@@ -174,18 +211,21 @@ export function TerminalsSpace({
   transport: TransportAdapter;
   terminal?: TerminalProjection | null;
   showActivityHeading?: boolean;
+  syncUrlActivityTab?: boolean;
   demoMode?: boolean;
   daemonReady?: boolean;
   onMutation?: () => void;
   selectedTerminalId?: string | null;
   selectionRequest?: number;
 }) {
+  const syncBackupsUrl = showActivityHeading || syncUrlActivityTab;
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const headingId = useId();
   // Découpler les cycles de lecture : catalogue projets, reprise globale et suivi live terminal.
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [recoveryAttempt, setRecoveryAttempt] = useState(0);
+  const [evidenceAttempt, setEvidenceAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
   const [manualSelection, setManualSelection] = useState<{
     uuid: string;
@@ -206,15 +246,20 @@ export function TerminalsSpace({
   const [selectedActionId, setSelectedActionId] = useState<string | null>(() =>
     readUrlSearchParam("action"),
   );
-  const [logs, setLogs] = useState<{ key: string; offset: number } | null>(null);
+  const [logs, setLogs] = useState<{ key: string; processRunUuid: string; offset: number } | null>(
+    () => {
+      const saved = parseSavedTerminalLogOffset(readUrlSearchParam("terminalLogOffset"));
+      return saved ? { key: "", processRunUuid: saved.processRunUuid, offset: saved.offset } : null;
+    },
+  );
   const [tail, setTail] = useState<{ key: string; head: number } | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [inputSeqs, setInputSeqs] = useState<Record<string, number>>({});
   const [backupsOpened, setBackupsOpened] = useState(
-    () => readUrlSearchParam("activityTab") === "backups",
+    () => syncBackupsUrl && readUrlSearchParam("activityTab") === "backups",
   );
   const [backupsInitialized, setBackupsInitialized] = useState(
-    () => readUrlSearchParam("activityTab") === "backups",
+    () => syncBackupsUrl && readUrlSearchParam("activityTab") === "backups",
   );
   const [rowsInput, setRowsInput] = useState("24");
   const [colsInput, setColsInput] = useState("100");
@@ -230,12 +275,6 @@ export function TerminalsSpace({
   const [confirmStopTarget, setConfirmStopTarget] = useState<ProcessRowWithAction | null>(null);
   const [abandonedCommandId, setAbandonedCommandId] = useState<string | null>(null);
 
-  useUrlSearchParamSync({
-    terminal: selectedProcessUuid,
-    action: selectedActionId,
-    recoveryFilter: recoveryFilter.trim() || null,
-    activityTab: backupsOpened ? "backups" : null,
-  });
   const ptyInputRef = useRef<HTMLInputElement | null>(null);
   const pendingPtyFocusRef = useRef(false);
 
@@ -261,6 +300,7 @@ export function TerminalsSpace({
     [projectsDir.projects],
   );
   const activeProcessPage = processPagination?.project === activeProject ? processPagination : null;
+  const activeProcessCursor = activeProcessPage?.cursor ?? null;
 
   const processReq = useMemo<GuiQueryInput | null>(
     () =>
@@ -272,6 +312,10 @@ export function TerminalsSpace({
         : null,
     [activeProcessPage, activeProject, daemonReady],
   );
+  const decodeCurrentProcessesPage = useCallback(
+    (value: unknown) => decodeProcessesPage(value, activeProcessCursor),
+    [activeProcessCursor],
+  );
   const recoveryReq = useMemo<GuiQueryInput | null>(
     () => (daemonReady ? { project_id: null, payload: {} } : null),
     [daemonReady],
@@ -280,7 +324,7 @@ export function TerminalsSpace({
     transport,
     "ListProcesses",
     processReq,
-    decodeProcessesPage,
+    decodeCurrentProcessesPage,
     liveAttempt,
   );
   const recoveryRead = useIpcRead(
@@ -293,7 +337,7 @@ export function TerminalsSpace({
 
   const processesPageData =
     processesRead.state === "ready" ? processesRead.data : processesRead.previousData;
-  const processes = useMemo<ProcessRowWithAction[]>(() => {
+  const baseProcesses = useMemo<ProcessRowWithAction[]>(() => {
     const byUuid = new Map<string, ProcessRowWithAction>();
     for (const row of activeProcessPage?.previous ?? []) {
       byUuid.set(row.processRunUuid, row);
@@ -303,6 +347,64 @@ export function TerminalsSpace({
     }
     return Array.from(byUuid.values());
   }, [activeProcessPage, processesPageData]);
+
+  // AUI-4525 : si la session active provient d’une page antérieure (hors curseur courant),
+  // rafraîchir aussi sa page d’origine afin que son statut et ses baux ne restent jamais figés.
+  const baseSelectedProcess = useMemo<ProcessRowWithAction | null>(() => {
+    if (externalTarget) {
+      return baseProcesses.find((process) => process.terminalId === externalTarget) ?? null;
+    }
+    if (selectedProcessUuid) {
+      return baseProcesses.find((p) => p.processRunUuid === selectedProcessUuid) ?? null;
+    }
+    return (
+      baseProcesses.find((process) => process.terminalId && isActiveProcessState(process.state)) ??
+      baseProcesses.find((process) => process.terminalId) ??
+      baseProcesses[0] ??
+      null
+    );
+  }, [baseProcesses, externalTarget, selectedProcessUuid]);
+
+  const selectedOriginCursor =
+    activeProcessPage !== null &&
+    baseSelectedProcess !== null &&
+    baseSelectedProcess.originCursor !== activeProcessCursor
+      ? baseSelectedProcess.originCursor
+      : undefined;
+
+  const originProcessReq = useMemo<GuiQueryInput | null>(
+    () =>
+      daemonReady && activeProject && selectedOriginCursor !== undefined
+        ? {
+            project_id: activeProject,
+            payload: selectedOriginCursor ? { opaque_cursor: selectedOriginCursor } : {},
+          }
+        : null,
+    [activeProject, daemonReady, selectedOriginCursor],
+  );
+  const decodeOriginProcessesPage = useCallback(
+    (value: unknown) => decodeProcessesPage(value, selectedOriginCursor ?? null),
+    [selectedOriginCursor],
+  );
+  const originProcessesRead = useIpcRead(
+    transport,
+    "ListProcesses",
+    originProcessReq,
+    decodeOriginProcessesPage,
+    liveAttempt,
+  );
+
+  const processes = useMemo<ProcessRowWithAction[]>(() => {
+    const originItems =
+      originProcessesRead.state === "ready"
+        ? originProcessesRead.data.items
+        : originProcessesRead.previousData?.items;
+    if (!originItems || originItems.length === 0) {
+      return baseProcesses;
+    }
+    const freshByUuid = new Map(originItems.map((row) => [row.processRunUuid, row]));
+    return baseProcesses.map((row) => freshByUuid.get(row.processRunUuid) ?? row);
+  }, [baseProcesses, originProcessesRead]);
   const processesNextCursor = processesPageData?.nextCursor ?? null;
 
   const selectedProcess = useMemo<ProcessRowWithAction | null>(() => {
@@ -366,10 +468,28 @@ export function TerminalsSpace({
     ? `${activeProject ?? ""}:${selectedProcess.processRunUuid}:${String(selectedProcess.fence)}`
     : "";
   const ptyInput = drafts[terminalKey] ?? "";
-  const browsingHistory = logs?.key === terminalKey;
-  const logOffset = browsingHistory
-    ? logs.offset
-    : Math.max(0, (tail?.key === terminalKey ? tail.head : 0) - 4096);
+  // AUI-3848 : associer strictement le repère d’historique au terminal (jamais réutilisé pour une autre session).
+  const browsingHistory = Boolean(
+    logs &&
+    selectedProcess &&
+    (logs.key === terminalKey ||
+      (logs.key === "" && logs.processRunUuid === selectedProcess.processRunUuid)),
+  );
+  const logOffset =
+    browsingHistory && logs
+      ? logs.offset
+      : Math.max(0, (tail?.key === terminalKey ? tail.head : 0) - 4096);
+
+  useUrlSearchParamSync({
+    terminal: selectedProcessUuid,
+    terminalLogOffset:
+      browsingHistory && selectedProcess && logs
+        ? `${selectedProcess.processRunUuid}:${String(logs.offset)}`
+        : null,
+    action: selectedActionId,
+    recoveryFilter: recoveryFilter.trim() || null,
+    ...(syncBackupsUrl ? { activityTab: backupsOpened ? "backups" : null } : {}),
+  });
   const selectedTerminalId = selectedProcess?.terminalId ?? null;
   const logReq = useMemo<GuiQueryInput | null>(() => {
     if (!activeProject || !selectedTerminalId) return null;
@@ -560,29 +680,47 @@ export function TerminalsSpace({
     }));
   };
 
+  // AUI-4526 : effacer réellement la confirmation lorsqu’un filtre ou une mise à jour retire l’action ciblée.
+  useEffect(() => {
+    if (
+      recoveryRead.state === "ready" &&
+      resolveDraft?.confirmed &&
+      resolveDraft.targetKey !== recoveryTargetKey
+    ) {
+      setResolveDraft((prev) => (prev && prev.confirmed ? { ...prev, confirmed: false } : prev));
+    }
+  }, [recoveryRead.state, recoveryTargetKey, resolveDraft]);
+
   const reconcileNeedsEvidence = reconcileOutcome === "confirmed_success";
   const resolveNeedsEvidence = humanDisposition === "external_effect_confirmed_by_evidence";
 
+  // AUI-4524 : worker_evidence.rs enregistre l’agrégat sous observation_id, pas action_id.
+  // Interroger SearchEvents par event_type + query (filtré dans payload_json côté daemon), puis filtrer côté client.
+  const evidenceActionId = selectedRecoveryItem?.actionId ?? null;
   const evidenceCatalogReq = useMemo<GuiQueryInput | null>(
     () =>
       daemonReady && selectedRecoveryItem && (reconcileNeedsEvidence || resolveNeedsEvidence)
         ? {
             project_id: selectedRecoveryItem.projectId,
             payload: {
-              aggregate_id: selectedRecoveryItem.actionId,
               event_type: "ObservationRecorded",
-              page_size: 20,
+              query: selectedRecoveryItem.actionId,
+              page_size: 50,
             },
           }
         : null,
     [daemonReady, reconcileNeedsEvidence, resolveNeedsEvidence, selectedRecoveryItem],
   );
+  const decodeEvidenceForAction = useCallback(
+    (value: unknown) => decodeEvidenceOptions(value, evidenceActionId),
+    [evidenceActionId],
+  );
   const evidenceCatalogRead = useIpcRead(
     transport,
     "SearchEvents",
     evidenceCatalogReq,
-    decodeEvidenceOptions,
-    recoveryAttempt,
+    decodeEvidenceForAction,
+    recoveryAttempt + evidenceAttempt,
   );
   const evidenceOptions = useMemo(
     () => (evidenceCatalogRead.state === "ready" ? evidenceCatalogRead.data : []),
@@ -781,9 +919,16 @@ export function TerminalsSpace({
   return (
     <section className="space-stack terminals-space" aria-labelledby={headingId}>
       <div className="local-page-header">
-        <h2 id={headingId} className="local-page-heading">
-          Terminaux
-        </h2>
+        <div>
+          <h2 id={headingId} className="local-page-heading">
+            {showActivityHeading ? "Activité et terminaux" : "Terminaux"}
+          </h2>
+          {showActivityHeading ? (
+            <p className="space-subtitle" data-testid="activity-sections-subtitle">
+              Sections disponibles : Terminal actif ci-dessous et Journal du projet en bas de page.
+            </p>
+          ) : null}
+        </div>
         <Button className="control-button" onPress={refreshAll}>
           Actualiser les sessions
         </Button>
@@ -886,8 +1031,25 @@ export function TerminalsSpace({
                 <span>Heure d’observation inconnue</span>
               )}
               {isProcessActive ? (
-                <span className={hasControlLease ? "badge" : "badge badge-attention"}>
-                  Contrôle terminal : {hasControlLease ? "bail référencé" : "requis"}
+                <span
+                  className={
+                    readOnlySession
+                      ? "badge"
+                      : canUseLease
+                        ? "badge badge-success"
+                        : "badge badge-attention"
+                  }
+                  data-testid="terminal-control-status-badge"
+                >
+                  {readOnlySession
+                    ? hasControlLease
+                      ? "Contrôle terminal : consultation seule (bail référencé, écriture désactivée)"
+                      : "Contrôle terminal : consultation seule (écriture désactivée)"
+                    : canUseLease
+                      ? "Contrôle terminal : bail référencé · commandes disponibles"
+                      : hasControlLease
+                        ? "Contrôle terminal : bail référencé · commandes verrouillées"
+                        : "Contrôle terminal : requis pour écrire"}
                 </span>
               ) : null}
               {browsingHistory ? (
@@ -915,6 +1077,11 @@ export function TerminalsSpace({
           terminal={terminal}
           transport={transport}
           showInput={false}
+          demoNotice={
+            demoMode && providedTerminal === undefined
+              ? "Exemple de démonstration indépendant de la liste des sessions du projet."
+              : null
+          }
           emptyLabel={
             activeProject
               ? "Les sessions apparaîtront ici lorsqu’une exécution ouvre un terminal."
@@ -1235,7 +1402,11 @@ export function TerminalsSpace({
                         className="control-button"
                         isDisabled={logOffset === 0}
                         onPress={() => {
-                          setLogs({ key: terminalKey, offset: Math.max(0, logOffset - 4096) });
+                          setLogs({
+                            key: terminalKey,
+                            processRunUuid: selectedProcess.processRunUuid,
+                            offset: Math.max(0, logOffset - 4096),
+                          });
                         }}
                       >
                         Page précédente
@@ -1245,7 +1416,11 @@ export function TerminalsSpace({
                         isDisabled={page.nextOffset === null || page.nextOffset === logOffset}
                         onPress={() => {
                           if (page.nextOffset !== null)
-                            setLogs({ key: terminalKey, offset: page.nextOffset });
+                            setLogs({
+                              key: terminalKey,
+                              processRunUuid: selectedProcess.processRunUuid,
+                              offset: page.nextOffset,
+                            });
                         }}
                       >
                         Page suivante
@@ -1342,9 +1517,9 @@ export function TerminalsSpace({
               data-testid="recovery-truncation-warning"
             >
               <span>
-                Couverture partielle du rapport de reprise ({recoveryTruncationWarning}). Utilisez
-                le filtre ou inspectez un projet précis : d’autres actions peuvent exister hors de
-                cette tranche.
+                Couverture partielle du rapport de reprise ({recoveryTruncationWarning}). Le filtre
+                ci-dessus porte uniquement sur la tranche déjà reçue ; d’autres actions peuvent
+                exister hors de cette tranche.
               </span>
             </div>
           ) : null}
@@ -1484,11 +1659,32 @@ export function TerminalsSpace({
                   description: ev.description,
                   keywords: [ev.ref],
                 }))}
-                emptyMessage="Aucune observation listée : saisissez une référence de preuve disponible."
+                emptyMessage={
+                  evidenceCatalogRead.state === "error"
+                    ? "Échec de lecture des observations : saisissez la référence manuellement ou réessayez."
+                    : "Aucune observation enregistrée pour cette action : saisissez une référence de preuve disponible."
+                }
                 onValueChange={(value) => {
                   updateReconcileDraft({ evidenceRef: value });
                 }}
               />
+              {evidenceCatalogRead.state === "error" ? (
+                <div
+                  role="alert"
+                  className="space-error-box space-mt-1"
+                  data-testid="reconcile-evidence-catalog-error"
+                >
+                  <span>Impossible de lire les observations associées à cette action.</span>
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setEvidenceAttempt((n) => n + 1);
+                    }}
+                  >
+                    Réessayer les observations
+                  </Button>
+                </div>
+              ) : null}
               {reconcileEvidenceError ? (
                 <p role="alert" className="space-subtitle space-mt-1">
                   {reconcileEvidenceError}
@@ -1635,11 +1831,32 @@ export function TerminalsSpace({
                   description: ev.description,
                   keywords: [ev.ref],
                 }))}
-                emptyMessage="Aucune observation listée : saisissez une référence de preuve disponible."
+                emptyMessage={
+                  evidenceCatalogRead.state === "error"
+                    ? "Échec de lecture des observations : saisissez la référence manuellement ou réessayez."
+                    : "Aucune observation enregistrée pour cette action : saisissez une référence de preuve disponible."
+                }
                 onValueChange={(value) => {
                   updateResolveDraft({ evidenceRef: value });
                 }}
               />
+              {evidenceCatalogRead.state === "error" ? (
+                <div
+                  role="alert"
+                  className="space-error-box space-mt-1"
+                  data-testid="resolve-evidence-catalog-error"
+                >
+                  <span>Impossible de lire les observations associées à cette action.</span>
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setEvidenceAttempt((n) => n + 1);
+                    }}
+                  >
+                    Réessayer les observations
+                  </Button>
+                </div>
+              ) : null}
               {resolveEvidenceError ? (
                 <p role="alert" className="space-subtitle space-mt-1">
                   {resolveEvidenceError}

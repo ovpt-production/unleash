@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
@@ -54,6 +54,8 @@ export function AgentReassignmentForm({
   const [expanded, setExpanded] = useState(false);
   const [destinationId, setDestinationId] = useState("");
   const pageScopeKey = `${projectId}:${String(attempt)}`;
+  const currentScopeKeyRef = useRef(pageScopeKey);
+  currentScopeKeyRef.current = pageScopeKey;
   const [extraPages, setExtraPages] = useState<{
     key: string;
     items: MissionRow[];
@@ -94,10 +96,11 @@ export function AgentReassignmentForm({
   const loadMoreMissions = useCallback(() => {
     if (!effectiveNextCursor || activeExtra?.loading) return;
     const cursorToFetch = effectiveNextCursor;
+    const requestScopeKey = pageScopeKey;
     setExtraPages((prev) => ({
-      key: pageScopeKey,
-      items: prev.key === pageScopeKey ? prev.items : [],
-      nextCursor: prev.key === pageScopeKey ? prev.nextCursor : firstPage?.nextCursor,
+      key: requestScopeKey,
+      items: prev.key === requestScopeKey ? prev.items : [],
+      nextCursor: prev.key === requestScopeKey ? prev.nextCursor : firstPage?.nextCursor,
       loading: true,
       error: null,
     }));
@@ -108,11 +111,14 @@ export function AgentReassignmentForm({
       })
       .then(
         ({ result }) => {
+          // AUI-4505 : ignorer toute réponse d’une génération révolue.
+          if (currentScopeKeyRef.current !== requestScopeKey) return;
           const decoded = decodeMissionPage(result);
           setExtraPages((prev) => {
-            const base = prev.key === pageScopeKey ? prev.items : [];
+            if (currentScopeKeyRef.current !== requestScopeKey) return prev;
+            const base = prev.key === requestScopeKey ? prev.items : [];
             return {
-              key: pageScopeKey,
+              key: requestScopeKey,
               items: [...base, ...decoded.items],
               nextCursor: decoded.nextCursor,
               loading: false,
@@ -121,13 +127,17 @@ export function AgentReassignmentForm({
           });
         },
         () => {
-          setExtraPages((prev) => ({
-            key: pageScopeKey,
-            items: prev.key === pageScopeKey ? prev.items : [],
-            nextCursor: cursorToFetch,
-            loading: false,
-            error: "Impossible de charger les missions suivantes.",
-          }));
+          if (currentScopeKeyRef.current !== requestScopeKey) return;
+          setExtraPages((prev) => {
+            if (currentScopeKeyRef.current !== requestScopeKey) return prev;
+            return {
+              key: requestScopeKey,
+              items: prev.key === requestScopeKey ? prev.items : [],
+              nextCursor: cursorToFetch,
+              loading: false,
+              error: "Impossible de charger les missions suivantes.",
+            };
+          });
         },
       );
   }, [

@@ -44,37 +44,43 @@ import {
 } from "./shared";
 
 // AUI-0911 : couvrir l'ensemble des états de ConnectorAccountState et AccountConnectionState.
-const states: Readonly<Record<string, string>> = {
-  connected: "Connecté",
-  active: "Actif",
-  user_action_required: "Autorisation attendue",
-  pending: "En attente",
-  auth_required: "Autorisation à renouveler",
-  access_unverified: "Accès à vérifier",
-  access_revoked: "Accès révoqué",
-  identity_mismatch: "Identité divergente",
-  disconnected: "Déconnecté",
-  cancelled: "Annulé",
-  canceled: "Annulé",
-  expired: "Expiré",
-  failed: "Échec",
-};
+const states: ReadonlyMap<string, string> = new Map([
+  ["connected", "Connecté"],
+  ["active", "Actif"],
+  ["user_action_required", "Autorisation attendue"],
+  ["pending", "En attente"],
+  ["auth_required", "Autorisation à renouveler"],
+  ["access_unverified", "Accès à vérifier"],
+  ["access_revoked", "Accès révoqué"],
+  ["identity_mismatch", "Identité divergente"],
+  ["disconnected", "Déconnecté"],
+  ["cancelled", "Annulé"],
+  ["canceled", "Annulé"],
+  ["expired", "Expiré"],
+  ["failed", "Échec"],
+]);
 
-const accountStateGuidance: Readonly<Record<string, string>> = {
-  auth_required: "Renouvelez l’autorisation de ce compte via « Ajouter un compte ».",
-  access_revoked:
+const accountStateGuidance: ReadonlyMap<string, string> = new Map([
+  ["auth_required", "Renouvelez l’autorisation de ce compte via « Ajouter un compte »."],
+  [
+    "access_revoked",
     "L’accès a été révoqué par le fournisseur ou localement : reconnectez le compte pour rétablir la lecture.",
-  identity_mismatch:
+  ],
+  [
+    "identity_mismatch",
     "L’identité distante ne correspond plus au compte enregistré : vérifiez le compte cible avant de reconnecter.",
-  access_unverified: "Lancez « Vérifier la connexion » pour confirmer les droits effectifs.",
-  disconnected: "Ce compte est déconnecté : lancez une nouvelle connexion pour le réactiver.",
-};
+  ],
+  ["access_unverified", "Lancez « Vérifier la connexion » pour confirmer les droits effectifs."],
+  ["disconnected", "Ce compte est déconnecté : lancez une nouvelle connexion pour le réactiver."],
+]);
 
-const assignmentStateLabels: Readonly<Record<string, string>> = {
-  active: "Actif",
-  removed: "Retiré",
-  access_revoked: "Accès révoqué",
-};
+const assignmentStateLabels: ReadonlyMap<string, string> = new Map([
+  ["active", "Actif"],
+  ["removed", "Retiré"],
+  ["access_revoked", "Accès révoqué"],
+]);
+
+const permissionLabelsMap: ReadonlyMap<string, string> = new Map(Object.entries(permissionLabels));
 
 const readScopes = new Set([
   "read:metadata",
@@ -172,8 +178,15 @@ type AccountResourceItem = {
   readonly parentRefs: readonly string[];
 };
 
-function decodeAccountResources(value: unknown): readonly AccountResourceItem[] {
-  return decodeRecordList(value, ["resources", "items"]).flatMap((record) => {
+type AccountResourcesPage = {
+  readonly items: readonly AccountResourceItem[];
+  readonly nextCursor: string | null;
+};
+
+// AUI-4511 : conserver le curseur de pagination des ressources du compte.
+function decodeAccountResources(value: unknown): AccountResourcesPage {
+  const page = asOptionalRecord(value);
+  const items = decodeRecordList(value, ["resources", "items"]).flatMap((record) => {
     const id = readOptionalString(record, "resource_id");
     if (!id) return [];
     const parentRefs = Array.isArray(record.parent_refs)
@@ -191,6 +204,10 @@ function decodeAccountResources(value: unknown): readonly AccountResourceItem[] 
       },
     ];
   });
+  return {
+    items,
+    nextCursor: page ? readOptionalString(page, "next_cursor") : null,
+  };
 }
 
 function extractRemediationText(value: unknown): string | null {
@@ -259,7 +276,7 @@ function ConnectionStatus({ status, scopes = [] }: { status: string; scopes?: re
       : canRead
         ? " · lecture"
         : "";
-    return <CatalogStatus label={`${states[status] ?? status}${access}`} tone="success" />;
+    return <CatalogStatus label={`${states.get(status) ?? status}${access}`} tone="success" />;
   }
   const tone =
     status === "failed" || status === "access_revoked" || status === "identity_mismatch"
@@ -267,7 +284,7 @@ function ConnectionStatus({ status, scopes = [] }: { status: string; scopes?: re
       : status === "disconnected" || status === "cancelled" || status === "canceled"
         ? "neutral"
         : "attention";
-  return <CatalogStatus label={states[status] ?? "État non renseigné"} tone={tone} />;
+  return <CatalogStatus label={states.get(status) ?? "État non renseigné"} tone={tone} />;
 }
 
 export function ConnectorsSpace({
@@ -287,13 +304,18 @@ export function ConnectorsSpace({
     isK8sManagedWorkspace(runtime.remoteSession) || runtime.persistentWorkspace !== null;
   const persistentInfo = k8sManaged ? resolvePersistentWorkspaceInfo(runtime.remoteSession) : null;
   const headingId = useId();
-  const [attempt, setAttempt] = useState(0);
+  // AUI-4673 : séparer les compteurs de relance par panneau pour ne pas recharger les voisins.
+  const [accountsAttempt, setAccountsAttempt] = useState(0);
+  const [refsAttempt, setRefsAttempt] = useState(0);
+  const [assignmentsAttempt, setAssignmentsAttempt] = useState(0);
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
+  const [resourcesAttempt, setResourcesAttempt] = useState(0);
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(() =>
     readUrlSearchParam("account"),
   );
   const [rememberedAccounts, setRememberedAccounts] = useState<
-    Readonly<Record<string, ConnectorAccount>>
-  >({});
+    ReadonlyMap<string, ConnectorAccount>
+  >(() => new Map());
   const [accountsPagination, setAccountsPagination] = useState<{
     readonly cursor: string | null;
     readonly history: readonly (string | null)[];
@@ -302,16 +324,23 @@ export function ConnectorsSpace({
     readonly cursor: string | null;
     readonly history: readonly (string | null)[];
   }>({ cursor: null, history: [] });
+  const [resourcesCursor, setResourcesCursor] = useState<string | null>(null);
+  const [accumulatedResources, setAccumulatedResources] = useState<{
+    readonly scopeKey: string;
+    readonly items: readonly AccountResourceItem[];
+  }>({ scopeKey: "", items: [] });
   const [selectedResourceId, setSelectedResourceId] = useState<string>("");
   const [allowedRoot, setAllowedRoot] = useState("");
   const [connectionId, setConnectionId] = useState<string | null>(null);
-  const projectsDir = useProjectDirectory(transport, projectId, attempt, projectId === undefined);
+  const projectsDir = useProjectDirectory(transport, projectId, 0, projectId === undefined);
   const activeProject = projectId ?? projectsDir.selectedProjectId;
   const projectName = explicitProjectName ?? projectsDir.selectedProject?.name ?? null;
 
   useEffect(() => {
     setAssignmentsPagination({ cursor: null, history: [] });
     setSelectedResourceId("");
+    setResourcesCursor(null);
+    setAllowedRoot("");
   }, [activeProject]);
 
   const accountsReq = useMemo<GuiQueryInput>(
@@ -344,28 +373,28 @@ export function ConnectorsSpace({
     "ListConnectorAccounts",
     accountsReq,
     decodeConnectors,
-    attempt,
+    accountsAttempt,
   );
   const refsRead = useIpcRead(
     transport,
     "GetSecretReferenceStatus",
     emptyReq,
     decodeSecretRefs,
-    attempt,
+    refsAttempt,
   );
   const assignmentsRead = useIpcRead(
     transport,
     "ListAssignments",
     assignReq,
     decodeAssignments,
-    attempt,
+    assignmentsAttempt,
   );
   const connection = useIpcRead(
     transport,
     "GetAccountConnection",
     connectionReq,
     decodeConnection,
-    attempt,
+    connectionAttempt,
   );
 
   const accountsPage =
@@ -376,10 +405,10 @@ export function ConnectorsSpace({
     if (accountsRead.state !== "ready" || accountsRead.data.items.length === 0) return;
     setRememberedAccounts((prev) => {
       let changed = false;
-      const next: Record<string, ConnectorAccount> = { ...prev };
+      const next = new Map(prev);
       for (const account of accountsRead.data.items) {
-        if (next[account.id] !== account) {
-          next[account.id] = account;
+        if (next.get(account.id) !== account) {
+          next.set(account.id, account);
           changed = true;
         }
       }
@@ -389,16 +418,25 @@ export function ConnectorsSpace({
 
   const allKnownAccounts = useMemo(() => {
     const merged = new Map<string, ConnectorAccount>();
-    for (const acc of Object.values(rememberedAccounts)) merged.set(acc.id, acc);
+    for (const acc of rememberedAccounts.values()) merged.set(acc.id, acc);
     for (const acc of accounts) merged.set(acc.id, acc);
     return [...merged.values()];
   }, [accounts, rememberedAccounts]);
 
+  // AUI-3442 : distinguer absence de choix (account absent) et référence explicite introuvable.
+  // Ne jamais retomber silencieusement sur accounts[0] quand une référence explicite n'est pas résolue.
+  const explicitAccountId =
+    selectedAccountId !== null && selectedAccountId.trim().length > 0
+      ? selectedAccountId.trim()
+      : null;
+  const resolvedExplicitAccount = explicitAccountId
+    ? (accounts.find((account) => account.id === explicitAccountId) ??
+      rememberedAccounts.get(explicitAccountId) ??
+      null)
+    : null;
+  const unresolvedExplicitAccount = explicitAccountId !== null && resolvedExplicitAccount === null;
   const selectedAccount =
-    accounts.find((account) => account.id === selectedAccountId) ??
-    (selectedAccountId ? rememberedAccounts[selectedAccountId] : undefined) ??
-    accounts[0] ??
-    null;
+    explicitAccountId !== null ? resolvedExplicitAccount : (accounts[0] ?? null);
 
   const selectedActiveAccount =
     selectedAccount &&
@@ -406,37 +444,103 @@ export function ConnectorsSpace({
       ? selectedAccount
       : null;
 
+  const resourceScopeKey = `${activeProject ?? ""}|${selectedActiveAccount?.id ?? ""}`;
+
+  // AUI-4511 & AUI-4514 : réinitialiser pagination de ressources et dossier préparé au changement de source.
+  useEffect(() => {
+    setResourcesCursor(null);
+    setSelectedResourceId("");
+    setAllowedRoot("");
+    setAccumulatedResources({ scopeKey: resourceScopeKey, items: [] });
+  }, [resourceScopeKey]);
+
   const accountResourcesReq = useMemo<GuiQueryInput | null>(
     () =>
       activeProject && selectedActiveAccount
         ? {
             project_id: activeProject,
-            payload: { connector_account_id: selectedActiveAccount.id },
+            payload: {
+              connector_account_id: selectedActiveAccount.id,
+              ...(resourcesCursor ? { opaque_cursor: resourcesCursor } : {}),
+            },
           }
         : null,
-    [activeProject, selectedActiveAccount],
+    [activeProject, resourcesCursor, selectedActiveAccount],
   );
   const accountResourcesRead = useIpcRead(
     transport,
     "BrowseResources",
     accountResourcesReq,
     decodeAccountResources,
-    attempt,
+    resourcesAttempt,
   );
-  const accountResources = useMemo(
-    () => (accountResourcesRead.state === "ready" ? accountResourcesRead.data : []),
-    [accountResourcesRead],
-  );
+
+  useEffect(() => {
+    if (accountResourcesRead.state !== "ready") return;
+    setAccumulatedResources((prev) => {
+      const base = prev.scopeKey === resourceScopeKey ? prev.items : [];
+      const merged = new Map<string, AccountResourceItem>();
+      for (const item of base) merged.set(item.id, item);
+      for (const item of accountResourcesRead.data.items) merged.set(item.id, item);
+      return { scopeKey: resourceScopeKey, items: [...merged.values()] };
+    });
+  }, [accountResourcesRead, resourceScopeKey]);
+
+  const accountResources = useMemo(() => {
+    if (
+      accumulatedResources.scopeKey === resourceScopeKey &&
+      accumulatedResources.items.length > 0
+    ) {
+      return accumulatedResources.items;
+    }
+    return accountResourcesRead.state === "ready" ? accountResourcesRead.data.items : [];
+  }, [accountResourcesRead, accumulatedResources, resourceScopeKey]);
+
+  const nextAccountResourcesCursor =
+    accountResourcesRead.state === "ready" ? accountResourcesRead.data.nextCursor : null;
   const selectedResource =
     accountResources.find((item) => item.id === selectedResourceId) ?? accountResources[0] ?? null;
 
-  const refresh = useCallback(() => {
-    setAttempt((number) => number + 1);
+  const refreshAccounts = useCallback(() => {
+    setAccountsAttempt((number) => number + 1);
   }, []);
+  const refreshRefs = useCallback(() => {
+    setRefsAttempt((number) => number + 1);
+  }, []);
+  const refreshAssignments = useCallback(() => {
+    setAssignmentsAttempt((number) => number + 1);
+  }, []);
+  const refreshConnection = useCallback(() => {
+    setConnectionAttempt((number) => number + 1);
+  }, []);
+  const refreshResources = useCallback(() => {
+    setResourcesAttempt((number) => number + 1);
+  }, []);
+
   const command = useSpaceCommand(transport, (operation, receipt) => {
-    if (operation === "ConnectAccount") setConnectionId(`conn-${receipt.aggregate_id}`);
-    if (operation === "CancelAccountConnection") setConnectionId(null);
-    refresh();
+    if (operation === "ConnectAccount") {
+      setConnectionId(`conn-${receipt.aggregate_id}`);
+      refreshAccounts();
+      refreshRefs();
+      refreshConnection();
+      return;
+    }
+    if (operation === "CancelAccountConnection") {
+      setConnectionId(null);
+      refreshAccounts();
+      return;
+    }
+    if (operation === "DisconnectAccount" || operation === "TestConnectorAccount") {
+      refreshAccounts();
+      return;
+    }
+    if (operation === "AssignDocumentScope" || operation === "RefreshResource") {
+      refreshAssignments();
+      refreshResources();
+      return;
+    }
+    refreshAccounts();
+    refreshAssignments();
   });
   const busy = command.state.kind === "submitting";
   const commandBlocked =
@@ -457,10 +561,19 @@ export function ConnectorsSpace({
     [assignments],
   );
 
-  // AUI-0916 : combiner les racines découvertes du compte et les dossiers déjà actifs.
+  const selectedActiveAccountId = selectedActiveAccount?.id ?? null;
+
+  // AUI-0916 & AUI-4513 : combiner les racines découvertes du compte et uniquement les dossiers actifs de ce compte.
   const folderSuggestions = useMemo(() => {
     const activeRoots = new Set(
-      activeAssignments.filter((item) => item.targetKind !== "resource").map((item) => item.root),
+      activeAssignments
+        .filter(
+          (item) =>
+            item.targetKind !== "resource" &&
+            selectedActiveAccountId !== null &&
+            item.connectorAccountId === selectedActiveAccountId,
+        )
+        .map((item) => item.root),
     );
     const optionsMap = new Map<
       string,
@@ -497,10 +610,20 @@ export function ConnectorsSpace({
       }
     }
     return [...optionsMap.values()];
-  }, [accountResources, activeAssignments]);
+  }, [accountResources, activeAssignments, selectedActiveAccountId]);
 
   const validAccountTarget = Boolean(
-    selectedAccount && accountsRead.state === "ready" && !busy && !commandBlocked,
+    selectedAccount &&
+    !unresolvedExplicitAccount &&
+    accountsRead.state === "ready" &&
+    !busy &&
+    !commandBlocked,
+  );
+  const canSyncSelectedAccount = Boolean(
+    !readOnlySession && validAccountTarget && selectedActiveAccount && activeProject,
+  );
+  const hasAnyActiveAccount = allKnownAccounts.some(
+    (account) => account.status === "active" || account.status === "connected",
   );
   const selectedName = selectedAccount
     ? connectorAccountDisplayName(selectedAccount, allKnownAccounts)
@@ -524,7 +647,7 @@ export function ConnectorsSpace({
         title="Connecteurs"
         description="Reliez vos documents à Unleash et choisissez les dossiers du projet."
         actions={
-          <Button className="control-button" onPress={refresh}>
+          <Button className="control-button" onPress={refreshAccounts}>
             Actualiser les comptes
           </Button>
         }
@@ -537,23 +660,49 @@ export function ConnectorsSpace({
             selectedAccount={selectedAccount}
             refs={refs}
             refsState={refsRead.state}
-            onRetryRefs={refresh}
+            onRetryRefs={refreshRefs}
             command={command}
           />
+          {explicitAccountId !== null &&
+          resolvedExplicitAccount === null &&
+          accountsRead.state === "ready" ? (
+            <div
+              className="space-warning-box"
+              role="alert"
+              data-testid="connector-account-unresolved"
+            >
+              <span>
+                {accountsPage?.nextCursor
+                  ? `Le compte demandé (${explicitAccountId}) n’a pas encore été trouvé sur les pages chargées. Parcourez les pages suivantes ou effacez la sélection avant d’agir.`
+                  : `Le compte demandé (${explicitAccountId}) est introuvable dans les comptes connectés. Les actions restent désactivées jusqu’à une sélection explicite.`}
+              </span>
+              <Button
+                className="control-button"
+                data-testid="connector-clear-unresolved-account"
+                onPress={() => {
+                  setSelectedAccountId(null);
+                  setSelectedResourceId("");
+                  setAllowedRoot("");
+                }}
+              >
+                Effacer la sélection
+              </Button>
+            </div>
+          ) : null}
           <QueryStateView
             reading={accountsRead}
             emptyCheck={(page) => page.items.length === 0}
             emptyLabel="Aucun compte connecté. Ajoutez Google Drive, OneDrive ou Notion."
             loadingLabel="Chargement des comptes…"
             errorLabel="Impossible de charger les comptes."
-            onRetry={refresh}
+            onRetry={refreshAccounts}
           >
             {(page) => (
               <>
                 <ul className="exploration-cards">
                   {page.items.map((account) => {
                     const alias = connectorAccountAlias(account, allKnownAccounts);
-                    const guidance = accountStateGuidance[account.status] ?? null;
+                    const guidance = accountStateGuidance.get(account.status) ?? null;
                     return (
                       <li key={account.id} className="exploration-card">
                         <Button
@@ -562,6 +711,8 @@ export function ConnectorsSpace({
                           onPress={() => {
                             setSelectedAccountId(account.id);
                             setSelectedResourceId("");
+                            setAllowedRoot("");
+                            setResourcesCursor(null);
                           }}
                         >
                           <div className="catalog-row-name">
@@ -583,7 +734,7 @@ export function ConnectorsSpace({
                               ...new Set(
                                 account.consentedScopes.map(
                                   (scope) =>
-                                    permissionLabels[scope] ??
+                                    permissionLabelsMap.get(scope) ??
                                     "Autorisation spécifique au fournisseur",
                                 ),
                               ),
@@ -687,7 +838,7 @@ export function ConnectorsSpace({
                 emptyLabel=""
                 loadingLabel="Lecture de l’état de la connexion…"
                 errorLabel="Statut de la connexion indisponible."
-                onRetry={refresh}
+                onRetry={refreshConnection}
               >
                 {(data) => {
                   const isTerminal =
@@ -722,7 +873,7 @@ export function ConnectorsSpace({
                             >
                               Poursuivre l’autorisation dans le navigateur
                             </a>
-                            <Button className="control-button" onPress={refresh}>
+                            <Button className="control-button" onPress={refreshConnection}>
                               Vérifier l’avancement
                             </Button>
                           </div>
@@ -798,25 +949,66 @@ export function ConnectorsSpace({
           {selectedAccount ? (
             <section className="catalog-stack" aria-label={`Actions pour ${selectedName}`}>
               {accountResources.length > 0 ? (
-                <SmartField
-                  label="Document à synchroniser"
-                  options={accountResources.map((resource) => ({
-                    value: resource.id,
-                    label: resource.title,
-                    description: resource.path || undefined,
-                    keywords: [resource.id, resource.path],
-                  }))}
-                  value={selectedResource?.id ?? ""}
-                  onValueChange={setSelectedResourceId}
-                  disabled={readOnlySession || !validAccountTarget}
-                />
+                <>
+                  <SmartField
+                    label="Document à synchroniser"
+                    options={accountResources.map((resource) => ({
+                      value: resource.id,
+                      label: resource.title,
+                      description: resource.path || undefined,
+                      keywords: [resource.id, resource.path],
+                    }))}
+                    value={selectedResource?.id ?? ""}
+                    onValueChange={setSelectedResourceId}
+                    loading={accountResourcesRead.state === "loading"}
+                    disabled={readOnlySession || !validAccountTarget || !selectedActiveAccount}
+                  />
+                  {nextAccountResourcesCursor ? (
+                    <div className="space-actions">
+                      <Button
+                        className="control-button"
+                        data-testid="connector-resources-load-more"
+                        isDisabled={accountResourcesRead.state === "loading"}
+                        onPress={() => {
+                          setResourcesCursor(nextAccountResourcesCursor);
+                        }}
+                      >
+                        Charger plus de documents
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+              {accountResourcesRead.state === "error" && selectedActiveAccount ? (
+                <div
+                  className="space-error-box"
+                  role="alert"
+                  data-testid="connector-resources-error"
+                >
+                  <span>Impossible de charger la liste des documents de ce compte.</span>
+                  <div className="space-actions">
+                    <Button className="control-button" onPress={refreshResources}>
+                      Réessayer la lecture des documents
+                    </Button>
+                    {resourcesCursor ? (
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setResourcesCursor(null);
+                        }}
+                      >
+                        Revenir à la première page des documents
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
               ) : null}
               <div className="space-actions">
                 <Button
                   className="control-button"
                   isDisabled={readOnlySession || !validAccountTarget}
                   onPress={() => {
-                    if (readOnlySession || commandBlocked) return;
+                    if (readOnlySession || commandBlocked || !validAccountTarget) return;
                     void command.submit("TestConnectorAccount", {
                       projectId: null,
                       aggregateId: selectedAccount.id,
@@ -829,15 +1021,15 @@ export function ConnectorsSpace({
                 </Button>
                 <Button
                   className="control-button"
-                  isDisabled={readOnlySession || !validAccountTarget || !activeProject}
+                  isDisabled={!canSyncSelectedAccount}
                   onPress={() => {
-                    if (readOnlySession || commandBlocked) return;
+                    if (!canSyncSelectedAccount || !selectedActiveAccount || !activeProject) return;
                     void command.submit("RefreshResource", {
                       projectId: activeProject,
-                      aggregateId: selectedAccount.id,
-                      expectedRevision: selectedAccount.revision,
+                      aggregateId: selectedActiveAccount.id,
+                      expectedRevision: selectedActiveAccount.revision,
                       payload: {
-                        connector_account_id: selectedAccount.id,
+                        connector_account_id: selectedActiveAccount.id,
                         ...(selectedResource ? { resource_id: selectedResource.id } : {}),
                         mode: "delta_sync",
                       },
@@ -849,7 +1041,16 @@ export function ConnectorsSpace({
                     : "Synchroniser les documents"}
                 </Button>
               </div>
-              {!activeProject ? (
+              {!selectedActiveAccount ? (
+                <p
+                  className="catalog-caption"
+                  role="note"
+                  data-testid="connector-sync-inactive-notice"
+                >
+                  {accountStateGuidance.get(selectedAccount.status) ??
+                    `Le compte ${selectedName} n’est pas actif : reconnectez-le via « Ajouter un compte » avant de lancer une synchronisation.`}
+                </p>
+              ) : !activeProject ? (
                 <p className="catalog-caption">
                   Sélectionnez un projet actif pour synchroniser un document de {selectedName}.
                 </p>
@@ -920,7 +1121,7 @@ export function ConnectorsSpace({
                 emptyLabel="Aucun dossier autorisé pour ce projet."
                 loadingLabel="Chargement des dossiers…"
                 errorLabel="Impossible de lire les dossiers autorisés."
-                onRetry={refresh}
+                onRetry={refreshAssignments}
               >
                 {(page) => (
                   <>
@@ -959,7 +1160,7 @@ export function ConnectorsSpace({
                                 </span>
                               </div>
                               <CatalogStatus
-                                label={assignmentStateLabels[item.state] ?? item.state}
+                                label={assignmentStateLabels.get(item.state) ?? item.state}
                                 tone={item.state === "access_revoked" ? "danger" : "neutral"}
                               />
                             </li>
@@ -1037,51 +1238,96 @@ export function ConnectorsSpace({
                   </span>
                 </div>
               ) : (
-                <CatalogDetails title="Autoriser un dossier en lecture">
-                  <p className="catalog-caption">
-                    Indiquez une racine documentaire du fournisseur (ex.{" "}
-                    <code className="mono">/Specs</code> ou un dossier de votre espace distant,
-                    distinct d’un chemin local sur votre poste).
-                    {selectedActiveAccount ? ` Compte cible : ${selectedName}.` : ""}
-                  </p>
-                  <SmartField
-                    label="Dossier à autoriser"
-                    placeholder="Ex. /Specs ou racine documentaire du fournisseur"
-                    options={folderSuggestions}
-                    value={allowedRoot}
-                    onValueChange={setAllowedRoot}
-                    allowCustomValue
-                    disabled={!selectedActiveAccount || busy || commandBlocked}
-                  />
-                  {!selectedActiveAccount ? (
+                <>
+                  {/* AUI-4674 : rappeler visiblement le préalable d'un compte actif dès le panneau Dossiers */}
+                  {accountsRead.state === "loading" && accountsPage === undefined ? (
+                    <p
+                      className="catalog-caption"
+                      role="status"
+                      data-testid="connectors-folder-accounts-loading"
+                    >
+                      Vérification des comptes connectés en cours…
+                    </p>
+                  ) : accountsRead.state === "error" ? (
+                    <p
+                      className="catalog-caption"
+                      role="alert"
+                      data-testid="connectors-folder-accounts-error"
+                    >
+                      Impossible de vérifier les comptes connectés : réessayez la lecture dans «
+                      Comptes connectés » avant d’autoriser un dossier.
+                    </p>
+                  ) : !hasAnyActiveAccount ? (
                     <p
                       className="catalog-caption"
                       role="note"
-                      data-testid="assign-scope-no-account"
+                      data-testid="connectors-folder-requires-account"
                     >
-                      Sélectionnez un compte connecteur actif avant d’autoriser un dossier.
+                      Préalable requis : connectez d’abord un compte actif dans « Comptes connectés
+                      » avant d’autoriser un dossier pour ce projet.
+                    </p>
+                  ) : unresolvedExplicitAccount ? (
+                    <p
+                      className="catalog-caption"
+                      role="note"
+                      data-testid="connectors-folder-unresolved-account"
+                    >
+                      Le compte ciblé dans l’adresse est introuvable : sélectionnez un compte actif
+                      ou effacez la sélection avant d’autoriser un dossier.
                     </p>
                   ) : null}
-                  <div className="space-actions">
-                    <Button
-                      className="control-button"
-                      isDisabled={!canAssignScope}
-                      onPress={() => {
-                        if (!canAssignScope || !selectedActiveAccount) return;
-                        void command.submit("AssignDocumentScope", {
-                          projectId: activeProject,
-                          payload: {
-                            connector_account_id: selectedActiveAccount.id,
-                            root: allowedRoot.trim(),
-                            access_mode: "read_only",
-                          },
-                        });
-                      }}
-                    >
-                      Autoriser ce dossier
-                    </Button>
-                  </div>
-                </CatalogDetails>
+                  <CatalogDetails title="Autoriser un dossier en lecture">
+                    <p className="catalog-caption">
+                      Indiquez une racine documentaire du fournisseur (ex.{" "}
+                      <code className="mono">/Specs</code> ou un dossier de votre espace distant,
+                      distinct d’un chemin local sur votre poste).
+                      {selectedActiveAccount ? ` Compte cible : ${selectedName}.` : ""}
+                    </p>
+                    <SmartField
+                      label="Dossier à autoriser"
+                      placeholder="Ex. /Specs ou racine documentaire du fournisseur"
+                      options={folderSuggestions}
+                      value={allowedRoot}
+                      onValueChange={setAllowedRoot}
+                      allowCustomValue
+                      disabled={!selectedActiveAccount || busy || commandBlocked}
+                    />
+                    {!selectedActiveAccount ? (
+                      <p
+                        className="catalog-caption"
+                        role="note"
+                        data-testid="assign-scope-no-account"
+                      >
+                        {accountsRead.state === "loading" && accountsPage === undefined
+                          ? "Chargement des comptes connecteurs en cours…"
+                          : accountsRead.state === "error"
+                            ? "Lecture des comptes en échec : réessayez avant d’autoriser un dossier."
+                            : !hasAnyActiveAccount
+                              ? "Aucun compte connecteur actif : ajoutez d’abord un compte dans « Comptes connectés »."
+                              : "Sélectionnez un compte connecteur actif avant d’autoriser un dossier."}
+                      </p>
+                    ) : null}
+                    <div className="space-actions">
+                      <Button
+                        className="control-button"
+                        isDisabled={!canAssignScope}
+                        onPress={() => {
+                          if (!canAssignScope || !selectedActiveAccount) return;
+                          void command.submit("AssignDocumentScope", {
+                            projectId: activeProject,
+                            payload: {
+                              connector_account_id: selectedActiveAccount.id,
+                              root: allowedRoot.trim(),
+                              access_mode: "read_only",
+                            },
+                          });
+                        }}
+                      >
+                        Autoriser ce dossier
+                      </Button>
+                    </div>
+                  </CatalogDetails>
+                </>
               )}
             </>
           ) : (
