@@ -21,6 +21,14 @@
   --color-ovpt-accent: var(--ovpt-accent);
   --color-ovpt-accent-hover: var(--ovpt-accent-hover);
   --color-ovpt-accent-ink: var(--ovpt-accent-ink);
+  --color-ovpt-cta-bg: var(--ovpt-cta-bg);
+  --color-ovpt-cta-ink: var(--ovpt-cta-ink);
+  --color-ovpt-brand-volt: var(--ovpt-brand-volt);
+  --color-ovpt-brand-volt-ink: var(--ovpt-brand-volt-ink);
+  --color-ovpt-brand-volt-border: var(--ovpt-brand-volt-border);
+  --color-ovpt-brand-volt-ui: var(--ovpt-brand-volt-ui);
+  --color-ovpt-link: var(--ovpt-link);
+  --color-ovpt-link-hover: var(--ovpt-link-hover);
   --color-ovpt-accent-subtle: var(--ovpt-accent-subtle);
   --color-ovpt-accent-subtle-ink: var(--ovpt-accent-subtle-ink);
   --color-ovpt-focus: var(--ovpt-focus);

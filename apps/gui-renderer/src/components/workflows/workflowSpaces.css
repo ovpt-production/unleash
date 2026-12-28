@@ -215,7 +215,7 @@
 }
 
 .workflow-timeline .virtual-row {
-  border-inline-start: 2px solid var(--color-border);
+  padding-inline-start: var(--space-3);
 }
 
 .workflow-start-card > span:nth-child(2) {

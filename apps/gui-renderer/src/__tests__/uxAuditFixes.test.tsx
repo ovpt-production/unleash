@@ -571,14 +571,21 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     expect(extractCssVar(rootBlock ?? "", "--ovpt-ink", lightVars).toLowerCase()).toBe("#0f172a");
     expect(extractCssVar(rootBlock ?? "", "--ovpt-nav", lightVars).toLowerCase()).toBe("#ffffff");
     expect(extractCssVar(rootBlock ?? "", "--ovpt-accent", lightVars).toLowerCase()).toBe(
-      "#2563eb",
+      "#0f172a",
     );
     expect(extractCssVar(rootBlock ?? "", "--ovpt-accent-hover", lightVars).toLowerCase()).toBe(
-      "#1d4ed8",
+      "#1e293b",
     );
     expect(extractCssVar(rootBlock ?? "", "--ovpt-accent-text", lightVars).toLowerCase()).toBe(
       "#ffffff",
     );
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-brand-volt", lightVars).toLowerCase()).toBe(
+      "#e2fa66",
+    );
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-brand-volt-ink", lightVars).toLowerCase()).toBe(
+      "#0f172a",
+    );
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-link", lightVars).toLowerCase()).toBe("#4d5e00");
     expect(extractCssVar(rootBlock ?? "", "--ovpt-panel", lightVars).toLowerCase()).toBe("#f1f5f9");
     expect(extractCssVar(rootBlock ?? "", "--ovpt-border", lightVars).toLowerCase()).toBe(
       "#e2e8f0",
@@ -587,9 +594,26 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     expect(extractCssVar(rootBlock ?? "", "--ovpt-title-muted", lightVars).toLowerCase()).toBe(
       "#64748b",
     );
-    expect(extractCssVar(rootBlock ?? "", "--ovpt-focus", lightVars).toLowerCase()).toBe("#1d4ed8");
+    expect(extractCssVar(rootBlock ?? "", "--ovpt-focus", lightVars).toLowerCase()).toBe("#0f172a");
 
-    expect(contrastRatio("#2563eb", "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(extractCssVar(darkBlock ?? "", "--ovpt-canvas", darkVars).toLowerCase()).toBe("#0b0f14");
+    expect(extractCssVar(darkBlock ?? "", "--ovpt-surface", darkVars).toLowerCase()).toBe(
+      "#131a24",
+    );
+    expect(extractCssVar(darkBlock ?? "", "--ovpt-surface-elevated", darkVars).toLowerCase()).toBe(
+      "#192231",
+    );
+    expect(extractCssVar(darkBlock ?? "", "--ovpt-accent", darkVars).toLowerCase()).toBe("#e2fa66");
+    expect(extractCssVar(darkBlock ?? "", "--ovpt-accent-ink", darkVars).toLowerCase()).toBe(
+      "#090d16",
+    );
+    expect(extractCssVar(darkBlock ?? "", "--ovpt-link", darkVars).toLowerCase()).toBe("#e2fa66");
+    expect(extractCssVar(darkBlock ?? "", "--ovpt-focus", darkVars).toLowerCase()).toBe("#e2fa66");
+
+    expect(contrastRatio("#0f172a", "#ffffff")).toBeGreaterThanOrEqual(17);
+    expect(contrastRatio("#0f172a", "#e2fa66")).toBeGreaterThanOrEqual(15);
+    expect(contrastRatio("#4d5e00", "#ffffff")).toBeGreaterThanOrEqual(7);
+    expect(contrastRatio("#e2fa66", "#090d16")).toBeGreaterThanOrEqual(16);
     expect(contrastRatio("#475569", "#f8fafc")).toBeGreaterThanOrEqual(4.5);
     const lightCtrlBorder = extractCssVar(rootBlock ?? "", "--ovpt-control-border", lightVars);
     const lightBg = extractCssVar(rootBlock ?? "", "--ovpt-canvas", lightVars);
