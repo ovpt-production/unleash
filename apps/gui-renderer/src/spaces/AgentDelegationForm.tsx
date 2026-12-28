@@ -137,13 +137,17 @@ export function AgentDelegationForm({
 }) {
   const runtime = useRuntimeContext();
   const confinedEnterprise = isConfinedEnterpriseSession(runtime);
-  const [level, setLevel] = useState<AgentNode["level"]>(draft?.level ?? initialLevel);
-  const [bootstrap, setBootstrap] = useState(draft?.bootstrap ?? initialLevel === "N+2");
-  const [parent, setParent] = useState(draft?.parent ?? "");
-  const [owner, setOwner] = useState(draft?.owner ?? "");
-  const [role, setRole] = useState(draft?.role ?? "");
-  const [objective, setObjective] = useState(draft?.objective ?? "");
-  const [scope, setScope] = useState(draft?.scope ?? "");
+  // AUI-5209 : une demande explicite de niveau (`initialLevel`) prévaut toujours sur un brouillon d’un autre niveau.
+  const matchingDraft = draft && draft.level === initialLevel ? draft : undefined;
+  const [level, setLevel] = useState<AgentNode["level"]>(initialLevel);
+  const [bootstrap, setBootstrap] = useState(
+    matchingDraft ? matchingDraft.bootstrap : initialLevel === "N+2",
+  );
+  const [parent, setParent] = useState(matchingDraft?.parent ?? "");
+  const [owner, setOwner] = useState(matchingDraft?.owner ?? "");
+  const [role, setRole] = useState(matchingDraft?.role ?? "");
+  const [objective, setObjective] = useState(matchingDraft?.objective ?? "");
+  const [scope, setScope] = useState(matchingDraft?.scope ?? "");
   const updateDraft = useCallback(
     (patch: Partial<AgentDelegationDraft>) => {
       const next: AgentDelegationDraft = {

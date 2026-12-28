@@ -266,7 +266,10 @@ function buildRelativeCanonicalPath(route: {
   }
 }
 
-const DESTINATION_ALIASES: ReadonlyMap<string, Destination> = new Map([["studio", "skills"]]);
+const DESTINATION_ALIASES: ReadonlyMap<string, Destination> = new Map([
+  ["studio", "skills"],
+  ["projects", "workspaces"],
+]);
 
 function parseSegments(
   segments: readonly string[],

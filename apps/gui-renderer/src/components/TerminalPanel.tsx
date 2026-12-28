@@ -172,6 +172,7 @@ type TerminalView = {
   rendered: string;
   pending: TerminalOutput | null;
   writing: boolean;
+  needsReplay: boolean;
   ready: boolean;
   renderedOnce: boolean;
   disposed: boolean;
@@ -256,10 +257,20 @@ function restoreScrollAnchor(view: TerminalView, anchor: ScrollAnchor, knownTran
 
 /** Coalesce reads while xterm parses, without disposing a live scroll viewport. */
 function flushTerminalOutput(view: TerminalView) {
-  if (view.disposed || !view.ready || view.writing || !view.pending) return;
+  if (view.disposed || !view.ready || view.writing) return;
+  if (!view.pending) {
+    if (view.needsReplay && view.rendered.length > 0) {
+      replayRenderedAfterResize(view);
+    }
+    return;
+  }
   const output = view.pending;
   view.pending = null;
-  if (output.text === view.rendered && output.historyKey === view.historyKey) return;
+  const forceReplay = view.needsReplay;
+  if (!forceReplay && output.text === view.rendered && output.historyKey === view.historyKey) {
+    return;
+  }
+  view.needsReplay = false;
   const changedPage = output.historyKey !== view.historyKey;
   if (changedPage)
     view.intent = {
@@ -268,7 +279,7 @@ function flushTerminalOutput(view: TerminalView) {
       line: 0,
       atBottom: false,
     };
-  const appending = !changedPage && output.text.startsWith(view.rendered);
+  const appending = !forceReplay && !changedPage && output.text.startsWith(view.rendered);
   const text = appending ? output.text.slice(view.rendered.length) : output.text;
   view.writing = true;
   if (!appending) view.instance.reset();
@@ -288,12 +299,12 @@ function flushTerminalOutput(view: TerminalView) {
 function replayRenderedAfterResize(view: TerminalView) {
   if (view.disposed || !view.ready || view.writing || view.rendered.length === 0) return;
   const snapshot = view.rendered;
-  const savedIntent = view.intent;
+  view.needsReplay = false;
   view.writing = true;
   view.instance.reset();
   const complete = () => {
     if (view.disposed) return;
-    restoreScrollAnchor(view, savedIntent, true);
+    restoreScrollAnchor(view, view.intent, true);
     view.writing = false;
     flushTerminalOutput(view);
   };
@@ -501,8 +512,12 @@ export function TerminalPanel({
           } finally {
             resizing = false;
           }
-          if (view && view.ready && !view.writing && view.rendered.length > 0) {
-            replayRenderedAfterResize(view);
+          if (view && view.ready && (view.writing || view.rendered.length > 0)) {
+            if (view.writing) {
+              view.needsReplay = true;
+            } else {
+              replayRenderedAfterResize(view);
+            }
           }
         }
       }
@@ -564,6 +579,7 @@ export function TerminalPanel({
         rendered: "",
         pending: initial,
         writing: false,
+        needsReplay: false,
         ready: false,
         renderedOnce: false,
         disposed: false,

@@ -431,27 +431,27 @@ describe("M241 185-R6 — Synchronie des formulaires et registre (FIAB-1326..133
       version = targetVersion;
       await user.click(screen.getByRole("button", { name: "Actualiser le registre" }));
       await screen.findByText(new RegExp(`Version ${String(targetVersion)} ·`));
+      // AUI-0822 : le rechargement du registre ne change jamais silencieusement la version sélectionnée.
       await user.click(screen.getByRole("button", { name: "Créer le brouillon de rôle" }));
       const payload = transport.commands("CreateRoleDraft")[0]?.request.payload;
       if (!payload) throw new Error("Commande de création manquante");
-      expect(payload.skills).toEqual([
-        `skill:${kind}:${owner}:skill.relecture@${String(targetVersion)}`,
-      ]);
+      expect(payload.skills).toEqual([`skill:${kind}:${owner}:skill.relecture@1`]);
       const doc = JSON.parse(String(payload.content)) as {
         entry_skill: { id: string; scope: unknown; version: number };
         skills: unknown[];
       };
       expect(doc.entry_skill.id).toBe("skill.relecture");
+      expect(doc.entry_skill.version).toBe(1);
       expect(doc.skills).toEqual([doc.entry_skill]);
-      results.push([targetVersion, doc.entry_skill.version, doc.entry_skill.scope]);
+      results.push([1, doc.entry_skill.version, doc.entry_skill.scope]);
       mounted.unmount();
     }
     const local = { kind: "project", owner_id: projectId };
     expect(results).toEqual([
       [1, 1, local],
-      [4, 4, local],
-      [9, 9, local],
-      [3, 3, { kind: "global", owner_id: null }],
+      [1, 1, local],
+      [1, 1, local],
+      [1, 1, { kind: "global", owner_id: null }],
     ]);
   });
 });

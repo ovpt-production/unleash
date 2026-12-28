@@ -758,8 +758,8 @@ export function StudioSpace({
     label: name,
   }));
 
-  // AUI-0822 & AUI-4492 : conserver la référence complète (portée + version) indépendamment du filtre,
-  // tout en n'admettant que les versions publiées et en bloquant si le statut a changé.
+  // AUI-0822 & AUI-4492 : conserver la référence complète (portée + version exacte) indépendamment du filtre,
+  // en détectant tout changement de statut sur cette version exacte sans jamais substituer une autre version.
   const resolvedRoleSkill = useMemo<RegistryEntry | null>(() => {
     if (!selectedRoleSkill) return null;
     const exactMatch = skills.find(
@@ -769,20 +769,8 @@ export function StudioSpace({
         entry.namespace === selectedRoleSkill.namespace &&
         entry.version === selectedRoleSkill.version,
     );
-    if (exactMatch) return exactMatch;
-    if (debouncedSearch === "") {
-      const refreshedMatch = skills.find(
-        (entry) =>
-          entry.id === selectedRoleSkill.id &&
-          entry.scopeKind === selectedRoleSkill.scopeKind &&
-          entry.namespace === selectedRoleSkill.namespace &&
-          entry.status === "published" &&
-          entry.version > 0,
-      );
-      if (refreshedMatch) return refreshedMatch;
-    }
-    return selectedRoleSkill;
-  }, [debouncedSearch, selectedRoleSkill, skills]);
+    return exactMatch ?? selectedRoleSkill;
+  }, [selectedRoleSkill, skills]);
 
   const eligibleRoleSkill =
     resolvedRoleSkill !== null &&
@@ -879,6 +867,7 @@ export function StudioSpace({
       !isReadError &&
       !isWriteFailed &&
       !isOfflineFallback &&
+      syncedSkillsList.length > 0 &&
       (sourceKind === "aifm_live" || sourceKind === "aifm_central");
 
     const updatedRaw =
@@ -991,27 +980,29 @@ export function StudioSpace({
           </p>
         ) : null}
 
-        <section className="catalog-pane" aria-label="Rechercher une compétence synchronisée">
-          <label className="space-field">
-            <span>Rechercher une compétence</span>
-            <input
-              type="search"
-              className="control-input"
-              placeholder="Filtrer par nom ou déclencheur…"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.currentTarget.value);
-              }}
-            />
-          </label>
-          {isTruncated ? (
-            <p className="catalog-caption" role="note" data-testid="aifm-skills-truncated-notice">
-              {upstreamTotal !== null && upstreamTotal > syncedSkillsList.length
-                ? `Catalogue partiel : ${String(syncedSkillsList.length)} compétences chargées sur ${String(upstreamTotal)} publiées dans AIFM. La recherche locale porte uniquement sur les entrées chargées.`
-                : `Catalogue partiel : seules les ${String(syncedSkillsList.length)} premières compétences synchronisées sont chargées ; la recherche locale ne couvre pas d’éventuelles entrées au-delà de cette limite.`}
-            </p>
-          ) : null}
-        </section>
+        {syncedSkillsList.length > 0 || search.trim().length > 0 ? (
+          <section className="catalog-pane" aria-label="Rechercher une compétence synchronisée">
+            <label className="space-field">
+              <span>Rechercher une compétence</span>
+              <input
+                type="search"
+                className="control-input"
+                placeholder="Filtrer par nom ou déclencheur…"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.currentTarget.value);
+                }}
+              />
+            </label>
+            {isTruncated ? (
+              <p className="catalog-caption" role="note" data-testid="aifm-skills-truncated-notice">
+                {upstreamTotal !== null && upstreamTotal > syncedSkillsList.length
+                  ? `Catalogue partiel : ${String(syncedSkillsList.length)} compétences chargées sur ${String(upstreamTotal)} publiées dans AIFM. La recherche locale porte uniquement sur les entrées chargées.`
+                  : `Catalogue partiel : seules les ${String(syncedSkillsList.length)} premières compétences synchronisées sont chargées ; la recherche locale ne couvre pas d’éventuelles entrées au-delà de cette limite.`}
+              </p>
+            ) : null}
+          </section>
+        ) : null}
 
         {isWriteFailed ? (
           <div

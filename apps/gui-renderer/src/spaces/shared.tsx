@@ -241,12 +241,16 @@ export function InlineConfirmDialog({
           }
           data-testid={testId}
         >
-          <div className="space-stack">
-            <strong id={titleId}>{title}</strong>
-            <p id={descId} className="space-muted">
-              {description}
-            </p>
-            <div className="space-actions">
+          <div className="space-stack ovpt-confirm-layout">
+            <strong id={titleId} className="ovpt-confirm-title">
+              {title}
+            </strong>
+            <div className="ovpt-confirm-body">
+              <p id={descId} className="space-muted">
+                {description}
+              </p>
+            </div>
+            <div className="space-actions ovpt-confirm-actions">
               <Button
                 ref={cancelBtnRef}
                 className="control-button"
