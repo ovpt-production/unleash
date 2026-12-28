@@ -1714,7 +1714,7 @@ fn read_env_facts_for_doc_conn(
     if let Some(d) = doc {
         for pref in &d.policy_refs {
             let trimmed = pref.trim();
-            if trimmed.is_empty() {
+            if trimmed.is_empty() || trimmed == "policy:default" {
                 continue;
             }
             let exists: bool = conn.query_row(

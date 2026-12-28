@@ -65,7 +65,8 @@ impl Bench {
     }
 
     fn wait_a_month(&self) {
-        self.clock.advance(Duration::from_secs(31 * 86_400));
+        // CLDB-397 classe `context_manifest` en `model_payloads` (90 j par défaut).
+        self.clock.advance(Duration::from_secs(91 * 86_400));
     }
 
     /// Même appel que la commande `PurgeHistory` ; rend les sortes dont un contenu a été détruit.

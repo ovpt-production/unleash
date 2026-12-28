@@ -115,14 +115,18 @@ fn cldb_396_restore_reapplique_revocations_registre_et_politiques_modele() {
                         params![ver_id, kind, entry_id, content_hash, ts],
                     )?;
                 }
+                let default_retention =
+                    serde_json::to_string(&unleash_store::RetentionPolicySettings::default())
+                        .expect("serialize default retention policy");
                 tx.execute(
                     "INSERT INTO settings (scope_kind, scope_id, revision, execution_pool_json, retention_policy_json, updated_at_ms, updated_by_actor, model_policy_history_json)
-                     VALUES ('user', 'default', 1, '{}', '{}', ?2, 'user:admin', ?1)
+                     VALUES ('user', 'default', 1, '{}', ?3, ?2, 'user:admin', ?1)
                      ON CONFLICT(scope_kind, scope_id) DO UPDATE SET
                        model_policy_history_json = excluded.model_policy_history_json,
+                       retention_policy_json = excluded.retention_policy_json,
                        revision = settings.revision + 1,
                        updated_at_ms = excluded.updated_at_ms",
-                    params![hist, ts],
+                    params![hist, ts, default_retention],
                 )?;
                 Ok(())
             }

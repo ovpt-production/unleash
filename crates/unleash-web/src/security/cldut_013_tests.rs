@@ -385,7 +385,14 @@ fn cldut_013_origin_du_mode_confine_sans_origine_publique_exige_https_hors_boucl
             true,
         ),
         (vec![("origin", "https://passerelle.example")], false),
-        (vec![("origin", "http://localhost:9000")], true),
+        (
+            vec![
+                ("origin", "http://localhost:9000"),
+                ("host", "localhost:9000"),
+            ],
+            true,
+        ),
+        (vec![("origin", "http://localhost:9000")], false),
         (
             vec![
                 ("origin", "http://passerelle.example"),

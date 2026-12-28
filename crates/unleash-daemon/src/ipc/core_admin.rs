@@ -7133,7 +7133,11 @@ async fn execute_physical_worktree_retirement(
     } else {
         &["worktree", "remove", &wt_str]
     };
-    let remove_out = match run_worktree_git_cmd_reading(repo_root, &wt_canon, remove_args).await {
+    let remove_out = match if tokio::fs::try_exists(&wt_canon).await.unwrap_or(true) {
+        run_worktree_git_cmd_reading(repo_root, &wt_canon, remove_args).await
+    } else {
+        run_worktree_git_cmd(repo_root, remove_args).await
+    } {
         Ok(out) => out,
         Err(err) => {
             return RetireWorktreePhysicalOutcome::FailedOrUncertain {

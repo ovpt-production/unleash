@@ -168,7 +168,7 @@ async fn cldut_020_secret_dans_la_contrainte_d_approbation_refuse_sans_fuite() {
 
         let refused = evaluate_v1_1(&guard, &adapter, reply).await.unwrap_err();
 
-        let detail = "secret d'authentification inattendu dans 'approval_v1.parameters'";
+        let detail = "secret d'authentification inattendu dans 'constraint.param_value'";
         assert_eq!(refused, malformed(detail));
         assert!(!format!("{refused} {refused:?}").contains(&secret));
         assert_nothing_kept(&adapter, detail);

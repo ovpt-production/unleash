@@ -124,16 +124,15 @@ async fn cldb_636_update_ref_ecrit_reflog_avec_prefixe_unleash() {
 #[tokio::test]
 async fn cldb_636_worktree_lock_porte_unleash_allocation_id() {
     let (dir, old_oid, source_oid) = init_temp_repo();
-    let repo = dir.path();
+    let repo_buf = std::fs::canonicalize(dir.path()).expect("canonicalize repo");
+    let repo = repo_buf.as_path();
     let target = "refs/heads/cldb636-prep";
     git_cmd(repo, &["update-ref", target, &old_oid.hex]);
 
     let alloc_id = Uuid::from_u128(0x6360_0001);
     let wt_parent = tempfile::tempdir().expect("wt parent");
-    let worktree = wt_parent
-        .path()
-        .join("worktrees")
-        .join(alloc_id.to_string());
+    let wt_root = std::fs::canonicalize(wt_parent.path()).expect("canonicalize wt parent");
+    let worktree = wt_root.join("worktrees").join(alloc_id.to_string());
     let payload = PrepareIntegrationPayload {
         repo_id: String::from("repo-636"),
         mission_id: MissionId::from_u128(0x6360_0002),

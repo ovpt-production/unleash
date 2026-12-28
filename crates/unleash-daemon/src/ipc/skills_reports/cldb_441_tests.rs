@@ -68,7 +68,7 @@ fn cldb_441_studio_published_role_is_usable_and_enforces_capability_expansion_an
             )?;
             tx.execute(
                 "INSERT INTO discovery_receipts(discovery_receipt_id, authority_generation, decision, content_hash, created_at_ms)
-                 VALUES(?1, ?2, 'create_new', ?3, ?4)",
+                 VALUES(?1, ?2, 'create', ?3, ?4)",
                 params![disc.to_string(), auth.to_string(), hs, now_i],
             )?;
             Ok(())
