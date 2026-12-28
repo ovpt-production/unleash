@@ -3,12 +3,8 @@
 //! appartenant au projet cible, non expiré et dont la décision est favorable à la création
 //! (create/proceed, jamais reuse).
 
-#![expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "Tests de régression CLDB-635 sur la validation du reçu de découverte à la publication Studio"
-)]
+#![allow(clippy::doc_markdown, clippy::too_many_lines)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::os::unix::fs::PermissionsExt as _;
 

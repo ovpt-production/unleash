@@ -3,10 +3,8 @@
 //! de rollback orpheline avant l'échange, et `UpdateError::OrphanRollbackPresent` doit nommer
 //! le chemin exact du fichier orphelin lorsque la réconciliation n'a pas lieu (`--dry-run` / `apply_atomic_update`).
 
-#![expect(
-    clippy::expect_used,
-    reason = "Tests d'intégration CLDB-623 sur unleash-update, unleash-cli et unleash-gui"
-)]
+#![allow(clippy::indexing_slicing)]
+#![allow(clippy::expect_used)]
 
 use std::collections::HashMap;
 use std::fmt::Write as _;

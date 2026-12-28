@@ -3,6 +3,13 @@
 //! needs_reconciliation, et un worktree en needs_reconciliation (présent ou perdu) doit
 //! pouvoir être clôturé par RetireWorktree.
 #![allow(
+    clippy::doc_markdown,
+    clippy::expect_used,
+    clippy::items_after_statements,
+    clippy::similar_names,
+    clippy::too_many_lines
+)]
+#![allow(
     clippy::unwrap_used,
     clippy::panic,
     reason = "Harnais d'intégration IPC isolé CLDB-451"

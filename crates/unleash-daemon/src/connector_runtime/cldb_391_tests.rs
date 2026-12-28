@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(
+    clippy::too_many_lines,
+    clippy::field_reassign_with_default,
+    clippy::ignored_unit_patterns
+)]
+#![allow(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,

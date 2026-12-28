@@ -3,11 +3,8 @@
 //! sur le projet cible du brouillon (et rester manquant pour un nouveau projet), jamais satisfait
 //! par le depot d un autre projet.
 
-#![expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "Tests de regression CLDB-638 sur guided_setup"
-)]
+#![allow(clippy::doc_markdown, clippy::too_many_lines)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use rusqlite::params;
 use serde_json::json;

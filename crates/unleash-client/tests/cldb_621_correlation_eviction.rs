@@ -3,10 +3,7 @@
 //! (`Confirmed` / `Failed`) tout en préservant intégralement les commandes `Pending`, `Uncertain`
 //! et `StaleLineageRejected`.
 
-#![expect(
-    clippy::expect_used,
-    reason = "Tests d'intégration CLDB-621 sur unleash-client::CommandCorrelationQueue"
-)]
+#![allow(clippy::expect_used)]
 
 use chrono::Utc;
 use serde_json::{Map, json};

@@ -531,6 +531,10 @@ fn require_run_access(
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Commit transactionnel complet de création d'exécution avec vérification de sujet et d'intégrité"
+)]
 pub(crate) fn commit_tx(
     tx: &Transaction<'_>,
     (config, daemon, now): (&StoreConfig, &DaemonStateRow, TimestampMs),

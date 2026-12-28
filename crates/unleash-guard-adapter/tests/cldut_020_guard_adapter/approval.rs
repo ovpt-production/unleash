@@ -3,6 +3,7 @@
 //!
 //! `.claude/specs/ai-guard.md` : décision humaine « sur l'`approval_scope` et le digest exacts ».
 
+#![allow(clippy::similar_names, clippy::semicolon_if_nothing_returned)]
 use std::collections::BTreeSet;
 
 use serde_json::Value;

@@ -3,6 +3,7 @@
 //! et des sondes distantes lorsque le tarif est périmé (tout en marquant la réservation périmée),
 //! alors que `stale_policy = "block"` continue de refuser avec `PricingStale`.
 
+#![allow(clippy::indexing_slicing)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

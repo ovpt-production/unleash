@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+#![allow(
+    clippy::too_many_lines,
+    clippy::similar_names,
+    clippy::uninlined_format_args
+)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use rusqlite::params;

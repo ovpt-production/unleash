@@ -1201,7 +1201,14 @@ async fn dispatch_command_frame(
             let upload_slot = uploads.take_for_command(&session.actor_id, cmd.command_id, now);
             match backend {
                 SocketBackend::Sqlite(state) => {
-                    !handle_command_frame(stream, state, session, cmd, upload_slot).await
+                    !Box::pin(handle_command_frame(
+                        stream,
+                        state,
+                        session,
+                        cmd,
+                        upload_slot,
+                    ))
+                    .await
                 }
                 #[cfg(all(test, feature = "mysql"))]
                 SocketBackend::MySql(state) => {

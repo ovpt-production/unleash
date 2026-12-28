@@ -2,6 +2,7 @@
 //! CLDB-636 : git update-ref doit passer --create-reflog -m unleash:<id> et git worktree add
 //! --lock doit poser --reason unleash:<allocation_id>.
 
+#![allow(clippy::doc_markdown)]
 use std::path::Path;
 use std::process::Command;
 

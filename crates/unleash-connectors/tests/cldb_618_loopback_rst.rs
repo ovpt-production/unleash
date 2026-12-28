@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CLDB-618 : une connexion loopback coupée par RST ne doit pas interrompre l'attente du callback OAuth.
 
-#![expect(
-    clippy::expect_used,
-    reason = "Tests d'intégration CLDB-618 sur l'écouteur OAuth loopback"
-)]
+#![allow(clippy::expect_used)]
 
 use std::time::Duration;
 

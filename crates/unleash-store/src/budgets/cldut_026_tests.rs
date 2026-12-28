@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-#![expect(
-    clippy::unwrap_used,
-    reason = "Assertions deterministes de tests unitaires CLDUT-026"
-)]
+#![allow(clippy::too_many_lines, clippy::similar_names, clippy::clone_on_copy)]
+#![allow(clippy::unwrap_used)]
 
 use rusqlite::{Connection, params};
 use unleash_domain::{

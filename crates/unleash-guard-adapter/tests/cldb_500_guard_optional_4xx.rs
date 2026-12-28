@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests de régression CLDB-500 (`guard_optional` face aux refus explicites 4xx et `InvalidRequest`).
+#![allow(clippy::too_many_lines)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

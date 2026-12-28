@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-#![expect(
-    clippy::unwrap_used,
-    reason = "Assertions deterministes de tests unitaires CLDUT-026"
+#![allow(
+    clippy::too_many_lines,
+    clippy::indexing_slicing,
+    clippy::cloned_ref_to_slice_refs,
+    clippy::similar_names,
+    clippy::too_many_arguments
 )]
+#![allow(clippy::unwrap_used)]
 
 use rusqlite::params;
 use serde_json::{Value, json};

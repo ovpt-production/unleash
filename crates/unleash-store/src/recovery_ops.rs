@@ -430,6 +430,10 @@ pub(crate) fn reconcile_recovered_actions_after_restart_tx(
     Ok(out)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Résolution transactionnelle complète d'une exécution bloquée et cascade mission"
+)]
 fn resolve_blocked_run_tx(
     tx: &Transaction<'_>,
     now_ms: TimestampMs,

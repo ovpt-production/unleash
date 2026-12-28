@@ -2159,6 +2159,10 @@ async fn drain_internal_outbox(state: &Arc<DaemonRuntimeState>) {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Boucle de maintenance WAL, reaping enfants et watchdog arrêt"
+)]
 fn spawn_wal_maintenance_scheduler(
     state: std::sync::Weak<DaemonRuntimeState>,
     mut stop_rx: watch::Receiver<bool>,

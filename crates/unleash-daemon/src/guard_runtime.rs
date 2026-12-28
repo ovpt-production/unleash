@@ -1060,6 +1060,7 @@ impl BrokerJournalPort for GitAuthJournal {
 /// startup pin, and shared `subject_suspensions` governance).
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "Explicit broker intent inputs for GitLocalWrite commands"
 )]
 pub(crate) async fn authorize_git_local_write(

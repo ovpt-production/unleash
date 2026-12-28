@@ -893,10 +893,6 @@ pub(crate) fn tx_prepare_object_deletion(
 }
 
 /// Exécute physiquement `unlink` + `sync_dir` puis finalise `tombstone`/`completed` (avec support `C10c`/`C10d`).
-#[expect(
-    clippy::too_many_lines,
-    reason = "Séquence exacte C10c -> re-vérification -> unlink/quarantaine -> C10d -> finalisation tombstone"
-)]
 pub(crate) fn execute_unlink_and_finalize_deletion(
     config: &StoreConfig,
     writer: &StoreWriterHandle,

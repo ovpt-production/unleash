@@ -2,12 +2,8 @@
 //! CLDB-637 : un brouillon Studio dont la validation echoue ne doit pas etre liste comme
 //! validated dans SearchRegistry ni conserver un validation_report_id en echec.
 
-#![expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "Tests de regression CLDB-637 sur SearchRegistry et ValidateSkill"
-)]
+#![allow(clippy::doc_markdown, clippy::too_many_lines)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::os::unix::fs::PermissionsExt as _;
 

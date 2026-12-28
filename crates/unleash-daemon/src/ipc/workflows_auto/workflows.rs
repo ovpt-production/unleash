@@ -1346,6 +1346,10 @@ impl SimExplorer {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Visiteur AST exhaustif avec jointures, boucles et propagation d'échecs"
+    )]
     fn visit(&mut self, node: &Node, depth: usize) {
         if depth > 48 {
             self.unexplored_branches
@@ -3202,7 +3206,8 @@ mod failed_branch_projection {
                 simulate_ast_paths(&m16_definition(&race(first), &guard), &Map::new(), 0, 8);
             assert_eq!(result.status, StoreSimStatus::Completed);
             assert_eq!(
-                result.trace["completion_satisfied"], !first,
+                result.trace.get("completion_satisfied"),
+                Some(&json!(!first)),
                 "R7 jointure : branche visitée = {first}"
             );
         }

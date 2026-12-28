@@ -3,10 +3,8 @@
 //! (statut JSON `ready`) avant de supprimer la sauvegarde de rollback, et restaurer l'ancienne
 //! version si le nouveau démon répond à `--version` mais échoue ou se dégrade au démarrage.
 
-#![expect(
-    clippy::expect_used,
-    reason = "Tests d'intégration CLDB-624 sur unleash-update, unleash-cli et unleash-gui"
-)]
+#![allow(clippy::indexing_slicing)]
+#![allow(clippy::expect_used)]
 
 use std::collections::HashMap;
 use std::fmt::Write as _;

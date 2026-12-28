@@ -3,12 +3,8 @@
 //! doit pouvoir être suspendu/révoqué dans un second projet, tout en continuant de masquer les
 //! entités (ex. agents) appartenant à un autre projet.
 
-#![expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "Tests d'intégration IPC CLDB-625 sur UnleashDaemon"
-)]
+#![allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::os::unix::fs::PermissionsExt as _;
 

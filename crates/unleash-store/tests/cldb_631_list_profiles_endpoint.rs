@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CLDB-631 : ListProviderProfiles doit exposer le champ endpoint du profil.
 
+#![allow(clippy::doc_markdown, clippy::indexing_slicing)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

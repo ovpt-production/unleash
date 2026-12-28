@@ -3,10 +3,8 @@
 //! `RevokeSecretReference` ne doit jamais enregistrer un état `pending` éternel sans appel distant,
 //! ni masquer l'absence de révocation distante dans le reçu.
 
-#![expect(
-    clippy::expect_used,
-    reason = "Tests d'intégration CLDB-617 sur UnleashDaemon"
-)]
+#![allow(clippy::indexing_slicing, clippy::panic, clippy::too_many_lines)]
+#![allow(clippy::expect_used)]
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

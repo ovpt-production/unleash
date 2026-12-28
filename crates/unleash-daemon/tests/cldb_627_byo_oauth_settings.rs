@@ -3,12 +3,8 @@
 //! (`google_drive` et `onedrive`, sans jamais accepter de secret) afin que `ConnectAccount`
 //! en mode `bring_your_own` produise une URL de consentement avec le `client_id` configuré.
 
-#![expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "Tests d'intégration IPC CLDB-627 sur UnleashDaemon"
-)]
+#![allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::os::unix::fs::PermissionsExt as _;
 

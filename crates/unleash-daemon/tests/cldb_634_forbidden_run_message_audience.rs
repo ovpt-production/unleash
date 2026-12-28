@@ -3,12 +3,8 @@
 //! n2_visible, direct) ne doit ni être accepté en IPC ni réveiller un agent engagé dans un run
 //! d automatisation model_policy=forbidden.
 
-#![expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "Tests de régression CLDB-634 sur SendHumanMessage et consume_pending_manager_wakeups"
-)]
+#![allow(clippy::doc_markdown, clippy::too_many_lines)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::os::unix::fs::PermissionsExt as _;
 

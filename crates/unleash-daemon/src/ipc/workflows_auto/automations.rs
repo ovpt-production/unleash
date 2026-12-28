@@ -3143,8 +3143,7 @@ fn node_unconditionally_fails(node: &Node) -> bool {
         NodeKind::Repeat(rep) => node_unconditionally_fails(rep.body()),
         // Une collection vide n'active ni le corps ni after_batch.
         // Le rejeu à blanc évalue la route effectivement atteinte.
-        NodeKind::ForEach(_) => false,
-        NodeKind::Action(_) | NodeKind::Task(_) => false,
+        NodeKind::ForEach(_) | NodeKind::Action(_) | NodeKind::Task(_) => false,
     }
 }
 
@@ -4767,6 +4766,7 @@ fn t_f019_m16_followup_sample_uses_business_id() {
 // M298-R7-B02
 // T-F019-005 / REQ-AUTO-005. Vérifier un export d'exceptions avec et sans anomalies.
 #[cfg(test)]
+#[allow(clippy::indexing_slicing)]
 mod empty_exception_export {
     use super::*;
 

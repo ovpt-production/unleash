@@ -1648,6 +1648,10 @@ fn payload_terminal_lease_io(
     true
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Construction de l'enveloppe des commandes connecteurs (CLDB-453/456/615)"
+)]
 fn payload_connectors(
     op: OperationName,
     map: &BTreeMap<&'static str, String>,

@@ -2,10 +2,7 @@
 //! CLDB-619 : `extract_cookie` doit ignorer les paires étrangères non ASCII ou non UTF-8
 //! au lieu de rejeter tout l'en-tête `Cookie`, tout en restant fail-closed sur le cookie demandé.
 
-#![expect(
-    clippy::expect_used,
-    reason = "Tests d'intégration CLDB-619 sur unleash-web::security::extract_cookie"
-)]
+#![allow(clippy::expect_used)]
 
 use http::{HeaderMap, HeaderValue};
 use unleash_web::security::extract_cookie;

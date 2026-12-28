@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Local ledger witness for the managed generation start job.
 
+#![allow(clippy::similar_names)]
 use super::decision::GenerationDecisionError;
 use super::{
     GenerationActivity, GenerationExchange, GenerationListenerTarget, GenerationRoute,

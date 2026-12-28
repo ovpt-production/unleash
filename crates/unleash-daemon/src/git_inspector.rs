@@ -1000,23 +1000,22 @@ pub(crate) fn is_unmaterialized_no_checkout_worktree(
     private_gitdir: Option<&Path>,
 ) -> bool {
     let resolved;
-    let gd = match private_gitdir {
-        Some(p) => p,
-        None => {
-            let Ok(raw) = std::fs::read_to_string(worktree.join(".git")) else {
-                return false;
-            };
-            let Some(rel) = raw.lines().next().and_then(|l| l.strip_prefix("gitdir:")) else {
-                return false;
-            };
-            let p = Path::new(rel.trim());
-            resolved = if p.is_absolute() {
-                p.to_path_buf()
-            } else {
-                worktree.join(p)
-            };
-            &resolved
-        }
+    let gd = if let Some(p) = private_gitdir {
+        p
+    } else {
+        let Ok(raw) = std::fs::read_to_string(worktree.join(".git")) else {
+            return false;
+        };
+        let Some(rel) = raw.lines().next().and_then(|l| l.strip_prefix("gitdir:")) else {
+            return false;
+        };
+        let p = Path::new(rel.trim());
+        resolved = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            worktree.join(p)
+        };
+        &resolved
     };
     if !gd.is_dir() || gd.join("index").exists() {
         return false;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+//! CLDB-502: protection insensible à la casse du répertoire .claude.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::path::Path;

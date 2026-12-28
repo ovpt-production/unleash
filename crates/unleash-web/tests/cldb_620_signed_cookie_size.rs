@@ -2,10 +2,7 @@
 //! CLDB-620 : `sign_session_payload` doit appliquer la borne `MAX_SIGNED_COOKIE_BYTES` (3072 octets)
 //! dès l'émission afin que tout cookie de session signé émis soit vérifiable par tous les réplicas.
 
-#![expect(
-    clippy::expect_used,
-    reason = "Tests d'intégration CLDB-620 sur unleash-web::SessionStore"
-)]
+#![allow(clippy::expect_used)]
 
 use std::time::Duration;
 use unleash_web::SessionStore;

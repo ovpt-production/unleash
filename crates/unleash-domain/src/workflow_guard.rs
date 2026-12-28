@@ -56,7 +56,7 @@ enum ProjectionRead<'a> {
     Unknown,
 }
 
-/// Résultats de prédicats du CSV figés à BodyClosed, hors identifiants de nœuds.
+/// Résultats de prédicats du CSV figés à `BodyClosed`, hors identifiants de nœuds.
 pub const ROW_TESTS: &str = "/input/rows";
 
 /// Lignes de la révision ou membre de leur projection.

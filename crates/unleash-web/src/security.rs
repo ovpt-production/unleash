@@ -576,10 +576,16 @@ pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
             let Some(eq) = pair.iter().position(|&b| b == b'=') else {
                 continue;
             };
-            if pair[..eq].trim_ascii() != name_bytes {
+            let Some((raw_name, rest)) = pair.split_at_checked(eq) else {
+                continue;
+            };
+            let Some(raw_val) = rest.strip_prefix(b"=") else {
+                continue;
+            };
+            if raw_name.trim_ascii() != name_bytes {
                 continue;
             }
-            let raw_val = pair[eq + 1..].trim_ascii();
+            let raw_val = raw_val.trim_ascii();
             if raw_val.is_empty() {
                 return None;
             }

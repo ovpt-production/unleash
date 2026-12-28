@@ -124,6 +124,10 @@ fn applicable_accounts(
         .collect::<Result<Vec<_>, _>>()?)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Calcul transactionnel complet de la proposition de réservation budgétaire"
+)]
 pub(crate) fn budget_proposal(
     conn: &Connection,
     config: &StoreConfig,

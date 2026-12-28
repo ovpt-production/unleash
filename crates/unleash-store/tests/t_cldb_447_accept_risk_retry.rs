@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CLDB-447 : ResolveActionOutcome accept_risk_retry sur un tour de conversation en issue inconnue.
+#![allow(clippy::doc_markdown)]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

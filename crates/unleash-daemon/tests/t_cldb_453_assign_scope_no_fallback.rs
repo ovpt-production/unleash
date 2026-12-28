@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CLDB-453 : le daemon ne doit jamais retomber silencieusement sur un autre compte actif
 //! lorsqu'un autre compte non déconnecté (ex. `auth_required`) existe et que `connector_account_id` est omis.
+#![allow(clippy::too_many_lines)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

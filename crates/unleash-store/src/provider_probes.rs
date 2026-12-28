@@ -1195,6 +1195,10 @@ pub(crate) fn reject_unqualified_dispatch(
 }
 
 /// Validate a proposal against the frozen product budget without reserving anything.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Validation cohérente des budgets locaux, distants et tarification stale"
+)]
 pub(crate) fn validate_admission_budgets(
     tx: &Transaction<'_>,
     config: &StoreConfig,
@@ -1223,15 +1227,15 @@ pub(crate) fn validate_admission_budgets(
         let status =
             remote_pricing_status(tx, config, &context.preparation, context.deadline.as_i64())?;
         match status {
-            crate::PricingCheckStatus::Valid => {}
+            crate::PricingCheckStatus::Valid
+            | crate::PricingCheckStatus::Stale {
+                stale_policy_warn: true,
+            } => {}
             crate::PricingCheckStatus::Missing => {
                 return Err(StoreError::PricingUnknown {
                     model_id: context.preparation.resolved_model_id.clone(),
                 });
             }
-            crate::PricingCheckStatus::Stale {
-                stale_policy_warn: true,
-            } => {}
             crate::PricingCheckStatus::Stale {
                 stale_policy_warn: false,
             } => {

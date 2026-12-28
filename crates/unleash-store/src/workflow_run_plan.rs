@@ -616,6 +616,7 @@ pub(crate) fn verify_workflow_version_identity(
 
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "Résolution fermée d'une source AutomationVersion publiée et de sa révision de données"
 )]
 pub(crate) fn resolve_automation_version(

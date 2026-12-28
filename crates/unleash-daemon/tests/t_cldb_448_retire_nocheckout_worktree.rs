@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CLDB-448 : un worktree créé avec --no-checkout par PrepareIntegration doit pouvoir être retiré.
+#![allow(clippy::doc_markdown, clippy::similar_names, clippy::too_many_lines)]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

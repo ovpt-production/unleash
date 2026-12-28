@@ -3,12 +3,8 @@
 //! doit refuser toute revision de donnees dont le rapport de validation est en echec ou cible
 //! une autre version/mode d automatisation.
 
-#![expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "Tests de regression CLDB-642 sur ValidateAutomationData et CreateRun"
-)]
+#![allow(clippy::doc_markdown, clippy::indexing_slicing, clippy::too_many_lines)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::os::unix::fs::PermissionsExt as _;
 

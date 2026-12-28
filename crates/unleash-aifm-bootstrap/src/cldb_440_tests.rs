@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![allow(clippy::indexing_slicing)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::sync::{Arc, Mutex};
@@ -117,11 +118,13 @@ async fn cldb_440_publish_event_retries_503_with_same_idempotency_key_and_bounds
     srv.await.unwrap();
     assert_eq!(receipt.sequence, 1);
     assert!(receipt.accepted);
-    let reqs = seen.lock().unwrap();
-    assert_eq!(reqs.len(), 2);
-    assert_eq!(reqs[0].idem, "idem-440-retry-ok");
-    assert_eq!(reqs[1].idem, "idem-440-retry-ok");
-    assert_eq!(reqs[0].corr, reqs[1].corr);
+    {
+        let reqs = seen.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(reqs[0].idem, "idem-440-retry-ok");
+        assert_eq!(reqs[1].idem, "idem-440-retry-ok");
+        assert_eq!(reqs[0].corr, reqs[1].corr);
+    }
 
     // 2. 503 persistant -> bornee a 4 tentatives (1 + 3 reprises) puis AifmUnavailable.
     let (addr2, seen2, srv2) = spawn_events_server(vec![

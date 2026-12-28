@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Contre-audit BARB2-116 (groupe M-UNL2) : contrat ASCII, lecture lineaire, statuts reels du daemon.
+#![allow(clippy::print_stdout, clippy::option_option)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -97,7 +98,7 @@ fn contre_116_ascii_lineaire_et_standard() {
 /// Ouvre la palette au clavier, tape le nom exact, valide, et rend le projet de la requete emise.
 fn palette(s: &mut TuiState, op: Op) -> Option<Option<ProjectId>> {
     let (tx, mut rx) = mpsc::channel::<BackendCommand>(32);
-    let mut press = |s: &mut TuiState, code, m| {
+    let press = |s: &mut TuiState, code, m| {
         handle_terminal_event(s, Event::Key(KeyEvent::new(code, m)), Some(&tx));
     };
     press(s, KeyCode::Char('p'), KeyModifiers::CONTROL);

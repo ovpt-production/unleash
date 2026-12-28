@@ -2,10 +2,8 @@
 //! CLDB-626 : la purge d'historique doit respecter `events_min_days` configuré sur un projet
 //! et la rotation Q-12 doit respecter `local_backups_daily` / `local_backups_weekly` configurés.
 
-#![expect(
-    clippy::expect_used,
-    reason = "Tests d'intégration CLDB-626 sur unleash-store"
-)]
+#![allow(clippy::too_many_lines, clippy::field_reassign_with_default)]
+#![allow(clippy::expect_used)]
 
 use std::sync::Arc;
 use std::time::Duration;

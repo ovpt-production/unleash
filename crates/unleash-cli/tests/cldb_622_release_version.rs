@@ -3,10 +3,8 @@
 //! refuser l'absence de version explicite en compilation locale (au lieu de supposer `1.0.0`),
 //! et `.github/workflows/release.yml` doit injecter la variable et vérifier `--version`.
 
-#![expect(
-    clippy::expect_used,
-    reason = "Tests d'intégration CLDB-622 sur unleash-cli, unleash-gui et release.yml"
-)]
+#![allow(clippy::indexing_slicing)]
+#![allow(clippy::expect_used)]
 
 use std::collections::HashMap;
 use std::fmt::Write as _;

@@ -2,10 +2,8 @@
 //! CLDB-615 : le terminal (raccourci Settings `o` et formulaire Ctrl+P `ConnectAccount`) doit
 //! transmettre `account_id` lors du renouvellement OAuth d'un compte existant.
 
-#![expect(
-    clippy::expect_used,
-    reason = "Tests d'intégration CLDB-615 sur unleash-tui"
-)]
+#![allow(clippy::panic)]
+#![allow(clippy::expect_used)]
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{Value, json};

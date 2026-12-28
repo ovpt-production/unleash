@@ -1770,6 +1770,9 @@ pub(crate) fn read_subject_governance_status_conn(
 }
 
 /// Vérifie qu'un sujet n'est ni suspendu ni révoqué dans `subject_suspensions`.
+///
+/// # Errors
+/// Retourne une erreur [`StoreError`] si le sujet est suspendu ou révoqué, ou en cas d'erreur `SQLite`.
 pub fn ensure_subject_not_blocked_tx(
     tx: &Connection,
     kind: SubjectKind,

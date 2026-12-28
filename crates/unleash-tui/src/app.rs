@@ -2022,6 +2022,10 @@ fn correlate_csv_update(state: &mut TuiState, other: BackendUpdate) -> Option<Ba
     Some(other)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Routage central des mises à jour backend TUI (inclut M298-BARB2-116)"
+)]
 fn handle_other_backend_update(
     state: &mut TuiState,
     other: BackendUpdate,

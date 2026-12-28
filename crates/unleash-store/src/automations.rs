@@ -3322,6 +3322,10 @@ fn load_version_registry_target_tx(
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Transition transactionnelle complète avec garde d'idempotence et audit"
+)]
 fn transition_version_publication_state_tx(
     tx: &Transaction<'_>,
     cfg: &StoreConfig,

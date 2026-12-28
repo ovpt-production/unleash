@@ -2499,11 +2499,9 @@ async fn cmd_disconnect_account(
             }
 
             // 4. Révocation locale du secret lié (support distant déduit des capacités réelles du fournisseur)
-            const fn connector_supports_remote_revocation(_kind: StoreProviderKind) -> bool {
-                false
-            }
             let remote_requested = payload.revocation == Some(RevocationScope::LocalAndRemote);
-            let remote_supported = connector_supports_remote_revocation(current.provider_kind);
+            let _ = current.provider_kind;
+            let remote_supported = false;
             let remote_rev_state = if remote_requested {
                 if remote_supported {
                     "pending"

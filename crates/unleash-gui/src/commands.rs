@@ -41,6 +41,10 @@ const OPEN_BIN: &str = "xdg-open";
 /// # Errors
 /// Retourne [`GuiError::InvalidInput`] si l'URL n'est pas autorisée ou [`GuiError::Tauri`] si l'ouverture échoue.
 #[tauri::command]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Signature publique de commande Tauri IPC"
+)]
 pub fn gui_open_oauth_consent_url<R: tauri::Runtime>(
     _app: tauri::AppHandle<R>,
     url: String,

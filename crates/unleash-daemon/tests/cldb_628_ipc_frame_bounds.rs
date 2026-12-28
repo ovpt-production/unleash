@@ -3,12 +3,7 @@
 //! `SubscribeEvents` dépassant 8 MiB au lieu de fermer silencieusement la socket, et renvoyer
 //! une erreur IPC explicite (sans couper la connexion) lorsqu'une réponse de requête dépasse 8 MiB.
 
-#![expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "Tests d'intégration IPC CLDB-628 sur UnleashDaemon"
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;

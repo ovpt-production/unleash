@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-#![expect(
-    clippy::unwrap_used,
-    reason = "Assertions deterministes de tests unitaires CLDUT-045"
-)]
+#![allow(clippy::too_many_lines, clippy::indexing_slicing)]
+#![allow(clippy::unwrap_used)]
 
 use std::time::Duration;
 

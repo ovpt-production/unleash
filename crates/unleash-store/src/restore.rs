@@ -839,15 +839,18 @@ fn apply_definition_revocations(
         let mut tf: Vec<serde_json::Value> = serde_json::from_str(&cur).unwrap_or_default();
         let before = tf.len();
         for rf in revs {
-            let (p, v) = (&rf["policy_id"], &rf["version"]);
+            let (Some(p), Some(v)) = (rf.get("policy_id"), rf.get("version")) else {
+                continue;
+            };
             if tf.iter().any(|f| {
-                f["kind"] == "published"
-                    && f["document"]["policy_id"] == *p
-                    && f["document"]["version"] == *v
-            }) && !tf
-                .iter()
-                .any(|f| f["kind"] == "revoked" && f["policy_id"] == *p && f["version"] == *v)
-            {
+                f.get("kind").and_then(serde_json::Value::as_str) == Some("published")
+                    && f.get("document").and_then(|d| d.get("policy_id")) == Some(p)
+                    && f.get("document").and_then(|d| d.get("version")) == Some(v)
+            }) && !tf.iter().any(|f| {
+                f.get("kind").and_then(serde_json::Value::as_str) == Some("revoked")
+                    && f.get("policy_id") == Some(p)
+                    && f.get("version") == Some(v)
+            }) {
                 tf.push(rf.clone());
             }
         }

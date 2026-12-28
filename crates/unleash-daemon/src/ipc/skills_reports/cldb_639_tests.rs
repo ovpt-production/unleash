@@ -2,6 +2,11 @@
 //! CLDB-639 : une erreur de lecture du depot avant update-ref doit echouer en ResourceBusy
 //! reessayable et liberer le bail, sans jamais passer en outcome_unknown.
 
+#![allow(
+    clippy::doc_markdown,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args
+)]
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;

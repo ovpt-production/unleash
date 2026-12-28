@@ -2,6 +2,7 @@
 //! CLDB-631 : `ensure_c14_relay_profile` doit utiliser un identifiant stable déterministe
 //! et ne pas créer de doublon de profil `aifm_relay` au réveil d'un atelier persistant.
 
+#![allow(clippy::too_many_lines, clippy::items_after_statements)]
 use super::*;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::UnixListener;

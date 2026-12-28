@@ -940,15 +940,15 @@ impl UnleashStore {
                 context.deadline.as_i64(),
             )?;
             match pricing_status {
-                PricingCheckStatus::Valid => {}
+                PricingCheckStatus::Valid
+                | PricingCheckStatus::Stale {
+                    stale_policy_warn: true,
+                } => {}
                 PricingCheckStatus::Missing => {
                     return Err(StoreError::PricingUnknown {
                         model_id: context.preparation.resolved_model_id.clone(),
                     });
                 }
-                PricingCheckStatus::Stale {
-                    stale_policy_warn: true,
-                } => {}
                 PricingCheckStatus::Stale {
                     stale_policy_warn: false,
                 } => {

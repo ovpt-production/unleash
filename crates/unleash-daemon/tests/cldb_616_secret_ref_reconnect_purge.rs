@@ -2,10 +2,8 @@
 //! CLDB-616 : remplacer la référence de secret d'un compte connecteur doit marquer
 //! `local_purge_pending = 1` et purger l'ancien secret dans le trousseau (immédiatement ou au redémarrage).
 
-#![expect(
-    clippy::expect_used,
-    reason = "Tests d'intégration CLDB-616 sur UnleashDaemon et KeyringPort"
-)]
+#![allow(clippy::panic, clippy::too_many_lines)]
+#![allow(clippy::expect_used)]
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

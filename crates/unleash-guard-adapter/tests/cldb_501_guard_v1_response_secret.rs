@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+//! CLDB-501: non-fuite de secret dans les réponses Guard v1.
+#![allow(clippy::too_many_lines)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

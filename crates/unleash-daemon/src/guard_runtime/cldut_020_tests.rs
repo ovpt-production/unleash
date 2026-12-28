@@ -2,6 +2,7 @@
 //! AI-Guard absent, refusant ou menteur : jamais d'autorisation, de secret divulgué ni d'écart
 //! avec les paramètres approuvés par l'humain (`REQ-SEC-003`, `REQ-SEC-007`, `REQ-SEC-010`).
 
+#![allow(clippy::indexing_slicing, clippy::semicolon_if_nothing_returned)]
 use std::net::SocketAddr;
 
 use serde_json::{Value, json};

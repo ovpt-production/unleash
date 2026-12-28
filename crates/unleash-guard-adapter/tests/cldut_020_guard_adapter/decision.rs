@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Une décision est liée à la demande, signée de bout en bout, encore valable et bornée.
 
+#![allow(clippy::semicolon_if_nothing_returned)]
 use unleash_guard_adapter::{
     CONTRACT_VERSION_V1_1, DEFAULT_CONTRACT_VERSION, GuardAdapterError, GuardEvaluateResponse,
     GuardEvaluateResponseV1_1, WireGuardDecision,

@@ -3,6 +3,7 @@
 //! à `MAX_RUN_STEP_PROJECTIONS` (1 000 actions les plus récentes, avec total et drapeau de troncature)
 //! et charger leurs sorties `outputs` en lot plutôt qu'une requête par action.
 
+#![allow(clippy::indexing_slicing)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

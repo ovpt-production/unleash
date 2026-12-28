@@ -954,12 +954,11 @@ fn strict_settings_patch(
         .as_object_mut()?
         .remove("connector_oauth_clients")
         .filter(|v| !v.is_null());
-    if terminal.is_some() || budget_account.is_some() || chat_default_profile.is_some() {
-        value
-            .as_object_mut()?
-            .entry("confirm_retention_shortening")
-            .or_insert(Value::Bool(false));
-    } else if oauth.is_some() {
+    if terminal.is_some()
+        || budget_account.is_some()
+        || chat_default_profile.is_some()
+        || oauth.is_some()
+    {
         value
             .as_object_mut()?
             .entry("confirm_retention_shortening")
@@ -7384,8 +7383,7 @@ async fn handle_retire_worktree_command(
                 cmd.expected_revision,
                 &req.command,
                 &reason,
-            )
-            .await);
+            ));
         }
     };
 
@@ -7407,8 +7405,7 @@ async fn handle_retire_worktree_command(
                 cmd.expected_revision,
                 &req.command,
                 &reason,
-            )
-            .await);
+            ));
         }
     };
     match check_worktree_retention_and_reachability(
@@ -7438,8 +7435,7 @@ async fn handle_retire_worktree_command(
                 cmd.expected_revision,
                 &req.command,
                 &obs_err,
-            )
-            .await);
+            ));
         }
     }
 
@@ -7549,7 +7545,7 @@ async fn handle_retire_worktree_command(
     Ok(fin_res)
 }
 
-async fn fail_retire_worktree_unknown(
+fn fail_retire_worktree_unknown(
     state: &DaemonRuntimeState,
     cid: CommandId,
     project_id: ProjectId,

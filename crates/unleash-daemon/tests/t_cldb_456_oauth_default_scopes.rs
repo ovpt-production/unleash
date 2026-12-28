@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CLDB-456 : `ConnectAccount` OAuth PKCE sans `requested_scopes` doit appliquer les scopes
 //! minimaux par fournisseur (`drive.readonly` / `Files.Read`) tout en refusant un scope vide.
+#![allow(clippy::too_many_lines)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

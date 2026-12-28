@@ -2,6 +2,7 @@
 //! CLDB-452 : réimport et reconnexion d'un compte Notion existant dans la TUI doivent
 //! générer des identifiants uniques, utiliser le preset connecteur canonique du daemon
 //! et privilégier la référence active la plus récente au lieu de l'ancien `extras.secret_ref_id`.
+#![allow(clippy::too_many_lines)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

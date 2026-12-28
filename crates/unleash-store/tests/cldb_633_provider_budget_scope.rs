@@ -3,11 +3,8 @@
 //! budgétaire provider (casse, tirets, faute de frappe) et accepter les identifiants canoniques
 //! ProviderKind.
 
-#![expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "Tests de régression CLDB-633 sur BudgetAccountSettingsPatch et SetSettings"
-)]
+#![allow(clippy::doc_markdown)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::{Map, json};
 use unleash_domain::{ActorId, CommandId, RequestId, Revision};
