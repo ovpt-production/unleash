@@ -3328,6 +3328,50 @@ dialog.ovpt-dialog > .space-stack {
   overscroll-behavior: contain;
 }
 
+/* AUI-3068 (temoin-unleash-confirmation) : React Aria <Dialog> rend une <section class="ovpt-dialog ui-modal-dialog">.
+   Isoler le défilement dans .ovpt-confirm-body pour garder les boutons d'action toujours visibles, même à 200 % sur texte long. */
+section.ovpt-dialog.ui-modal-dialog,
+.ovpt-dialog.ui-modal-dialog {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  justify-content: flex-start;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  max-block-size: 100%;
+  overflow: hidden;
+  padding: var(--space-4);
+}
+
+.ovpt-dialog.ui-modal-dialog > .space-stack:not(.ovpt-confirm-layout) {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ovpt-dialog.ui-modal-dialog > .ovpt-confirm-layout {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.ovpt-confirm-title,
+.ovpt-confirm-actions {
+  flex-shrink: 0;
+}
+
+.ovpt-confirm-body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
 dialog:modal {
   overscroll-behavior: contain;
 }

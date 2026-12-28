@@ -114,11 +114,13 @@ export function AgentsSpace({
     opened: boolean;
     mode: "task" | "delegation";
     level: AgentNode["level"];
+    sessionId: number;
     overriddenSeq: number | null;
   }>(() => ({
     opened: !readOnlySession && Boolean(creationRequest),
     mode: creationRequest ? "delegation" : "task",
     level: creationRequest?.level ?? "N",
+    sessionId: 0,
     overriddenSeq: requestSeq,
   }));
   const usesIncomingRequest =
@@ -133,10 +135,14 @@ export function AgentsSpace({
       : localCreation.opened;
   const creationMode = usesIncomingRequest ? "delegation" : localCreation.mode;
   const creationLevel = usesIncomingRequest ? creationRequest.level : localCreation.level;
+  const activeDelegationLevelRef = useRef<AgentNode["level"]>(creationLevel);
+  useEffect(() => {
+    activeDelegationLevelRef.current = creationLevel;
+  }, [creationLevel, usesIncomingRequest, localCreation.sessionId]);
   useEffect(() => {
     if (creationOpened)
       creationPanel.current?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
-  }, [creationOpened, creationLevel, requestSeq]);
+  }, [creationOpened, creationLevel, localCreation.sessionId, requestSeq]);
   const [showDirectory, setShowDirectory] = useState(() => {
     const tab = readUrlSearchParam("agentTab");
     return tab === "directory" || tab === "both";
@@ -443,6 +449,14 @@ export function AgentsSpace({
     [hasExplicitMission, matchedMission, missions],
   );
   const creationDraftKey = `${projectId ?? "none"}:${mission?.id ?? "none"}`;
+  // AUI-5209 : cloisonner les brouillons de délégation par (projet, mission, niveau)
+  // tout en conservant l’instance du formulaire lors d’un changement interne du sélecteur de niveau.
+  const delegationDraftKey = `${creationDraftKey}:${creationLevel}`;
+  const delegationFormKey = `${creationDraftKey}:${
+    usesIncomingRequest
+      ? `req-${String(creationRequest.sequence)}`
+      : `local-${String(localCreation.sessionId)}`
+  }`;
 
   const invocations = useMemo(() => {
     if (invocationsRead.state !== "ready") return [];
@@ -565,6 +579,9 @@ export function AgentsSpace({
     if (missions.length === 0 && !missingMissionTarget) {
       return <p className="space-muted">Préparez une mission pour y rattacher un agent.</p>;
     }
+    const loadedMissionsCountLabel = `${String(missions.length)} ${
+      missions.length > 1 ? "missions chargées" : "mission chargée"
+    } · d’autres pages sont disponibles.`;
     return (
       <div className="space-stack">
         {missingMissionTarget ? (
@@ -596,6 +613,9 @@ export function AgentsSpace({
               >
                 Effacer la sélection
               </Button>
+              {missionsNextCursor ? (
+                <span className="space-muted">{loadedMissionsCountLabel}</span>
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -617,7 +637,8 @@ export function AgentsSpace({
             {mission.title} · {formatEnumLabel(mission.state)}
           </p>
         ) : null}
-        {missionsNextCursor ? (
+        {/* AUI-5208 : une seule commande « Charger les missions suivantes » par sélecteur. */}
+        {missionsNextCursor && !missingMissionTarget ? (
           <div className="space-actions">
             <Button
               className="control-button"
@@ -628,9 +649,7 @@ export function AgentsSpace({
                 ? "Chargement des missions…"
                 : "Charger les missions suivantes"}
             </Button>
-            <span className="space-muted">
-              {missions.length} missions chargées · d’autres pages sont disponibles.
-            </span>
+            <span className="space-muted">{loadedMissionsCountLabel}</span>
           </div>
         ) : null}
         {activeExtraMissions?.error ? (
@@ -655,12 +674,13 @@ export function AgentsSpace({
             aria-expanded={creationOpened}
             onPress={() => {
               if (readOnlySession && !creationOpened) return;
-              setLocalCreation({
+              setLocalCreation((prev) => ({
                 opened: !creationOpened,
                 mode: creationMode,
-                level: creationLevel,
+                level: activeDelegationLevelRef.current,
+                sessionId: prev.sessionId,
                 overriddenSeq: requestSeq,
-              });
+              }));
             }}
           >
             {creationOpened ? "Fermer la création" : "Ajouter un agent"}
@@ -679,12 +699,13 @@ export function AgentsSpace({
                 className="control-button"
                 aria-pressed={creationMode === "task"}
                 onPress={() => {
-                  setLocalCreation({
+                  setLocalCreation((prev) => ({
                     opened: true,
                     mode: "task",
-                    level: creationLevel,
+                    level: activeDelegationLevelRef.current,
+                    sessionId: prev.sessionId,
                     overriddenSeq: requestSeq,
-                  });
+                  }));
                 }}
               >
                 Depuis une tâche
@@ -693,12 +714,13 @@ export function AgentsSpace({
                 className="control-button"
                 aria-pressed={creationMode === "delegation"}
                 onPress={() => {
-                  setLocalCreation({
+                  setLocalCreation((prev) => ({
                     opened: true,
                     mode: "delegation",
-                    level: creationLevel,
+                    level: activeDelegationLevelRef.current,
+                    sessionId: prev.sessionId,
                     overriddenSeq: requestSeq,
-                  });
+                  }));
                 }}
               >
                 Déléguer un mandat
@@ -706,18 +728,19 @@ export function AgentsSpace({
             </div>
             {creationMode === "delegation" && projectId ? (
               <AgentDelegationForm
-                key={`${creationDraftKey}-${creationLevel}`}
+                key={delegationFormKey}
                 transport={transport}
                 projectId={projectId}
                 mission={mission}
                 command={command}
                 attempt={attempt}
                 initialLevel={creationLevel}
-                draft={delegationDrafts.get(creationDraftKey)}
+                draft={delegationDrafts.get(delegationDraftKey)}
                 onDraftChange={(next) => {
+                  activeDelegationLevelRef.current = next.level;
                   setDelegationDrafts((prev) => {
                     const updated = new Map(prev);
-                    updated.set(creationDraftKey, next);
+                    updated.set(`${creationDraftKey}:${next.level}`, next);
                     return updated;
                   });
                 }}
@@ -757,12 +780,14 @@ export function AgentsSpace({
           {...(!readOnlySession
             ? {
                 onCreateAgent: (level: AgentNode["level"] = "N") => {
-                  setLocalCreation({
+                  activeDelegationLevelRef.current = level;
+                  setLocalCreation((prev) => ({
                     opened: true,
                     mode: "delegation",
                     level,
+                    sessionId: prev.sessionId + 1,
                     overriddenSeq: requestSeq,
-                  });
+                  }));
                 },
               }
             : {})}

@@ -166,6 +166,7 @@ export type LocalDraftSnapshot = {
   readonly stage: DraftStage;
   readonly intent: string;
   readonly intentSource: string | null;
+  readonly intentEditedFromChat?: boolean | undefined;
 };
 
 function decodeWorkflows(value: unknown): WorkflowCatalogRow[] {
@@ -603,6 +604,7 @@ function WorkflowActionConfirmModal({
   ariaLabel,
   testId,
   onClose,
+  feedback,
   children,
 }: {
   readonly open: boolean;
@@ -611,6 +613,7 @@ function WorkflowActionConfirmModal({
   readonly ariaLabel: string;
   readonly testId: string;
   readonly onClose: () => void;
+  readonly feedback?: ReactNode;
   readonly children: (safeButtonRef: RefObject<HTMLButtonElement | null>) => ReactNode;
 }) {
   const openerRef = useRef<HTMLElement | null>(null);
@@ -667,6 +670,7 @@ function WorkflowActionConfirmModal({
           </div>
           <div className="ui-modal-body space-stack">
             <p className="space-muted">{description}</p>
+            {feedback}
           </div>
           <div className="ui-modal-footer space-actions">{children(safeButtonRef)}</div>
         </Dialog>
@@ -768,7 +772,10 @@ export function WorkflowDraftsSection({
   const [intentSource, setIntentSource] = useState<string | null>(
     () => initialSnapshot?.intentSource ?? null,
   );
-  const [intentEditedFromChat, setIntentEditedFromChat] = useState(false);
+  // AUI-5216 : restaurer le témoin de retouche manuelle d’une intention issue du chat.
+  const [intentEditedFromChat, setIntentEditedFromChat] = useState(
+    () => initialSnapshot?.intentEditedFromChat ?? false,
+  );
   const [pendingIntentSuggestion, setPendingIntentSuggestion] = useState<string | null>(null);
   const [pendingIntent, setPendingIntent] = useState<{
     text: string;
@@ -893,8 +900,26 @@ export function WorkflowDraftsSection({
     readonly source: string;
     readonly nonce: number;
   } | null>(null);
+  // AUI-5215 : retour explicite sur le téléchargement de sauvegarde locale (.json) dans les dialogues de remplacement.
+  const [backupDownloadStatus, setBackupDownloadStatus] = useState<"idle" | "started" | "failed">(
+    "idle",
+  );
+  const activeBackupDialogKey = pendingPresetReplace
+    ? `preset:${pendingPresetReplace.id}`
+    : confirmResetOpen
+      ? "reset"
+      : pendingImportReplace !== null
+        ? "import"
+        : pendingSwitchDraft
+          ? `switch:${pendingSwitchDraft.targetDraftId}`
+          : pendingCreatedDraftReplace
+            ? `created:${pendingCreatedDraftReplace.id}:${String(pendingCreatedDraftReplace.nonce)}`
+            : null;
+  useEffect(() => {
+    setBackupDownloadStatus("idle");
+  }, [activeBackupDialogKey]);
 
-  // Signale au parent (WorkflowsSpace) l’instantané local pour AUI-0941 (sauf pendant la lecture initiale ?draft=).
+  // Signale au parent (WorkflowsSpace) l’instantané local pour AUI-0941 & AUI-5216 (sauf pendant la lecture initiale ?draft=).
   useEffect(() => {
     if (urlDraftLoadState === "loading" || urlDraftLoadState === "error") return;
     onLocalSnapshotChange?.({
@@ -907,6 +932,7 @@ export function WorkflowDraftsSection({
       stage,
       intent,
       intentSource,
+      intentEditedFromChat,
     });
   }, [
     dirty,
@@ -915,6 +941,7 @@ export function WorkflowDraftsSection({
     draftSource,
     expectedPrevVersion,
     intent,
+    intentEditedFromChat,
     intentSource,
     onLocalSnapshotChange,
     stage,
@@ -959,10 +986,17 @@ export function WorkflowDraftsSection({
   const [runsAttempt, setRunsAttempt] = useState(0);
   const [runsLoadingMore, setRunsLoadingMore] = useState(false);
   const runsProjectRef = useRef<string | null>(activeProject);
+  // AUI-5214 : associer chaque chargement supplémentaire au projet, à la génération et au curseur actifs.
+  const runsEpochRef = useRef(0);
+  const runsCursorRef = useRef<string | null>(null);
+  runsCursorRef.current = runsNextCursor;
 
   useEffect(() => {
+    const epoch = ++runsEpochRef.current;
+    setRunsLoadingMore(false);
     if (!activeProject) {
       runsProjectRef.current = null;
+      runsCursorRef.current = null;
       setRuns([]);
       setRunsNextCursor(null);
       setRunsStatus("idle");
@@ -972,6 +1006,7 @@ export function WorkflowDraftsSection({
     }
     if (runsProjectRef.current !== activeProject) {
       runsProjectRef.current = activeProject;
+      runsCursorRef.current = null;
       setRuns([]);
       setRunsNextCursor(null);
     }
@@ -982,32 +1017,46 @@ export function WorkflowDraftsSection({
     void transport
       .executeQuery("ListRuns", { project_id: activeProject, payload: { page_size: 25 } })
       .then((resp) => {
-        if (!active) return;
+        if (!active || runsEpochRef.current !== epoch) return;
         const page = decodeRunListPage(resp.result);
+        runsCursorRef.current = page.nextCursor;
         setRuns(page.items);
         setRunsNextCursor(page.nextCursor);
         setRunsStatus("ready");
       })
       .catch((err: unknown) => {
-        if (!active) return;
+        if (!active || runsEpochRef.current !== epoch) return;
         setRunsError(extractErrorDetails(err).message);
         setRunsStatus("error");
       });
     return () => {
       active = false;
+      runsEpochRef.current += 1;
     };
   }, [activeProject, attempt, runsAttempt, transport]);
 
   const loadMoreRuns = useCallback(async () => {
-    if (!activeProject || !runsNextCursor || runsLoadingMore) return;
+    const requestedProject = activeProject;
+    const requestedCursor = runsNextCursor;
+    if (!requestedProject || !requestedCursor || runsLoadingMore || runsStatus === "loading")
+      return;
+    const requestedEpoch = runsEpochRef.current;
     setRunsLoadingMore(true);
     setRunsLoadMoreError(null);
     try {
       const resp = await transport.executeQuery("ListRuns", {
-        project_id: activeProject,
-        payload: { page_size: 25, opaque_cursor: runsNextCursor },
+        project_id: requestedProject,
+        payload: { page_size: 25, opaque_cursor: requestedCursor },
       });
+      if (
+        runsEpochRef.current !== requestedEpoch ||
+        runsProjectRef.current !== requestedProject ||
+        runsCursorRef.current !== requestedCursor
+      ) {
+        return;
+      }
       const page = decodeRunListPage(resp.result);
+      runsCursorRef.current = page.nextCursor;
       setRuns((prev) => {
         const seen = new Set(prev.map((r) => r.runId));
         return [...prev, ...page.items.filter((r) => !seen.has(r.runId))];
@@ -1015,11 +1064,20 @@ export function WorkflowDraftsSection({
       setRunsNextCursor(page.nextCursor);
       setRunsStatus("ready");
     } catch (err: unknown) {
+      if (
+        runsEpochRef.current !== requestedEpoch ||
+        runsProjectRef.current !== requestedProject ||
+        runsCursorRef.current !== requestedCursor
+      ) {
+        return;
+      }
       setRunsLoadMoreError(extractErrorDetails(err).message);
     } finally {
-      setRunsLoadingMore(false);
+      if (runsEpochRef.current === requestedEpoch) {
+        setRunsLoadingMore(false);
+      }
     }
-  }, [activeProject, runsLoadingMore, runsNextCursor, transport]);
+  }, [activeProject, runsLoadingMore, runsNextCursor, runsStatus, transport]);
 
   useEffect(() => {
     if (
@@ -1732,6 +1790,7 @@ export function WorkflowDraftsSection({
       setStage(snap.stage);
       setIntent(snap.intent);
       setIntentSource(snap.intentSource);
+      setIntentEditedFromChat(snap.intentEditedFromChat ?? false);
       setSelectedEditorPath(null);
       clearValidation();
       onRestoredSnapshotConsumed?.(restoredSnapshot.nonce);
@@ -2046,11 +2105,43 @@ export function WorkflowDraftsSection({
     setMarkdownExportFailed(!started);
   }
 
-  function downloadLocalBackupJson() {
+  function downloadLocalBackupJson(): void {
     const title = readString(definition ?? {}, "name", workflowLabel(workflowId));
     const slug = sanitizeFilenameSegment(title, "brouillon");
-    downloadJsonFile(`unleash-workflow-${slug}-copie-locale.json`, draftSource);
+    const started = downloadJsonFile(`unleash-workflow-${slug}-copie-locale.json`, draftSource);
+    setBackupDownloadStatus(started ? "started" : "failed");
   }
+
+  const backupDownloadFeedback =
+    backupDownloadStatus === "failed" ? (
+      <div
+        className="space-error-box space-actions"
+        role="alert"
+        data-testid="workflow-backup-download-error"
+      >
+        <span>
+          Impossible de lancer le téléchargement de la copie locale (.json). Vérifiez les
+          autorisations du navigateur ou réessayez avant de remplacer votre brouillon.
+        </span>
+        <Button
+          className="control-button"
+          onPress={() => {
+            downloadLocalBackupJson();
+          }}
+        >
+          Réessayer la sauvegarde (.json)
+        </Button>
+      </div>
+    ) : backupDownloadStatus === "started" ? (
+      <p
+        className="space-muted"
+        role="status"
+        aria-live="polite"
+        data-testid="workflow-backup-download-started"
+      >
+        Téléchargement de la copie locale (.json) lancé.
+      </p>
+    ) : null;
 
   function duplicateCurrentDraft() {
     if (!activeProject || blockingCommand || draftReadBusy || isSamplePlaceholder) return;
@@ -2200,7 +2291,7 @@ export function WorkflowDraftsSection({
         </div>
       </div>
 
-      {/* AUI-0779 & AUI-4597 : dialogue modal accessible avant remplacement par un autre modèle */}
+      {/* AUI-0779, AUI-4597 & AUI-5215 : dialogue modal accessible avant remplacement par un autre modèle */}
       <WorkflowActionConfirmModal
         open={pendingPresetReplace !== null}
         title="Modifications locales non enregistrées"
@@ -2211,6 +2302,7 @@ export function WorkflowDraftsSection({
         }
         ariaLabel="Remplacer les modifications non enregistrées par un modèle"
         testId="workflow-preset-replace-confirm"
+        feedback={backupDownloadFeedback}
         onClose={() => {
           setPendingPresetReplace(null);
         }}
@@ -2260,13 +2352,14 @@ export function WorkflowDraftsSection({
         )}
       </WorkflowActionConfirmModal>
 
-      {/* AUI-1180 & AUI-4597 : dialogue modal accessible avant Nouveau brouillon si dirty */}
+      {/* AUI-1180, AUI-4597 & AUI-5215 : dialogue modal accessible avant Nouveau brouillon si dirty */}
       <WorkflowActionConfirmModal
         open={confirmResetOpen}
         title="Modifications non enregistrées dans ce brouillon"
         description="Créer un nouveau brouillon effacera vos modifications locales non enregistrées."
         ariaLabel="Confirmer la réinitialisation du brouillon"
         testId="workflow-reset-draft-confirm"
+        feedback={backupDownloadFeedback}
         onClose={() => {
           setConfirmResetOpen(false);
         }}
@@ -2312,13 +2405,14 @@ export function WorkflowDraftsSection({
         )}
       </WorkflowActionConfirmModal>
 
-      {/* AUI-4589 : confirmation accessible avant import JSON sur un brouillon modifié */}
+      {/* AUI-4589 & AUI-5215 : confirmation accessible avant import JSON sur un brouillon modifié */}
       <WorkflowActionConfirmModal
         open={pendingImportReplace !== null}
         title="Modifications non enregistrées avant import JSON"
         description="Importer cette définition JSON remplacera votre brouillon courant après création. Choisissez comment traiter vos modifications locales."
         ariaLabel="Confirmer l’import JSON sur un brouillon modifié"
         testId="workflow-import-replace-confirm"
+        feedback={backupDownloadFeedback}
         onClose={() => {
           setPendingImportReplace(null);
         }}
@@ -2376,7 +2470,7 @@ export function WorkflowDraftsSection({
         )}
       </WorkflowActionConfirmModal>
 
-      {/* AUI-4590 : confirmation accessible avant de basculer vers un autre brouillon (y compris le brouillon en conflit) */}
+      {/* AUI-4590 & AUI-5215 : confirmation accessible avant de basculer vers un autre brouillon (y compris le brouillon en conflit) */}
       <WorkflowActionConfirmModal
         open={pendingSwitchDraft !== null}
         title="Modifications non enregistrées avant changement de brouillon"
@@ -2387,6 +2481,7 @@ export function WorkflowDraftsSection({
         }
         ariaLabel="Confirmer le changement de brouillon"
         testId="workflow-switch-draft-confirm"
+        feedback={backupDownloadFeedback}
         onClose={() => {
           setPendingSwitchDraft(null);
         }}
@@ -2436,13 +2531,14 @@ export function WorkflowDraftsSection({
         )}
       </WorkflowActionConfirmModal>
 
-      {/* AUI-4496 : garde défensive si une création externe arrive alors que le brouillon courant est modifié */}
+      {/* AUI-4496 & AUI-5215 : garde défensive si une création externe arrive alors que le brouillon courant est modifié */}
       <WorkflowActionConfirmModal
         open={pendingCreatedDraftReplace !== null}
         title="Un autre brouillon vient d’être créé"
         description="Votre brouillon courant contient des modifications non enregistrées. Voulez-vous ouvrir le nouveau brouillon ou conserver vos modifications locales ?"
         ariaLabel="Confirmer l’ouverture d’un brouillon créé"
         testId="workflow-drafts-created-replace-confirm"
+        feedback={backupDownloadFeedback}
         onClose={() => {
           const cancelled = pendingCreatedDraftReplace;
           setPendingCreatedDraftReplace(null);
@@ -3469,7 +3565,7 @@ export function WorkflowDraftsSection({
                 </span>
                 <Button
                   className="control-button"
-                  isDisabled={runsLoadingMore}
+                  isDisabled={runsLoadingMore || runsStatus === "loading"}
                   isPending={runsLoadingMore}
                   onPress={() => {
                     void loadMoreRuns();

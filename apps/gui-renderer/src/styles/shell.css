@@ -576,6 +576,7 @@
   color: var(--color-nav-muted);
 }
 /* AUI-4626 : largeur lisible du menu déployé des sélecteurs TopBar, bornée au viewport. */
+.smart-field-popover,
 .react-aria-Popover.smart-field-popover {
   inline-size: max(var(--trigger-width, 0px), min(24rem, calc(100vw - 24px)));
   max-inline-size: calc(100vw - 24px);
@@ -655,13 +656,13 @@
   border-color: color-mix(in srgb, var(--color-danger) 40%, var(--color-border));
 }
 .ui-health-popover .ui-health-row[data-tone="warn"] {
-  border-inline-start: 3px solid var(--color-attention);
+  border-color: color-mix(in srgb, var(--color-attention) 45%, var(--color-border));
 }
 .ui-health-popover .ui-health-row[data-tone="error"] {
-  border-inline-start: 3px solid var(--color-danger);
+  border-color: color-mix(in srgb, var(--color-danger) 45%, var(--color-border));
 }
 .ui-health-popover .ui-health-row[data-tone="ok"] {
-  border-inline-start: 3px solid var(--color-success);
+  border-color: color-mix(in srgb, var(--color-success) 40%, var(--color-border));
 }
 .ui-health-popover .ui-health-jump {
   display: inline-flex;

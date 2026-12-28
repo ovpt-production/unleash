@@ -458,6 +458,15 @@ export function AiLogicAssistModal({
     ReadonlyMap<string, QualificationResolution>
   >(() => new Map());
   const pollAbortRef = useRef<AbortController | null>(null);
+  const analysisSeqRef = useRef(0);
+
+  const handleClose = useCallback(() => {
+    analysisSeqRef.current += 1;
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = null;
+    setAnalyzing(false);
+    onClose();
+  }, [onClose]);
 
   const isForbiddenByPolicy = modelPolicy === "forbidden";
   const isLocalOnlyPolicy = modelPolicy === "local_only" || runtime.localOnlyEnforced;
@@ -489,14 +498,16 @@ export function AiLogicAssistModal({
     };
   }, [isEnterpriseLocked, isForbiddenByPolicy, isLocalOnlyPolicy, isOpen]);
 
-  // AUI-0740 : annule toute surveillance en cours au démontage, à la fermeture ou au changement de cible.
+  // AUI-0740 & AUI-5207 : annule toute surveillance en cours au démontage, à la fermeture ou au changement de cible.
   useEffect(() => {
+    analysisSeqRef.current += 1;
     pollAbortRef.current?.abort();
     pollAbortRef.current = null;
     setAnalyzing(false);
     setProposal(null);
     setInvokeNotice(null);
     return () => {
+      analysisSeqRef.current += 1;
       pollAbortRef.current?.abort();
       pollAbortRef.current = null;
     };
@@ -844,10 +855,13 @@ export function AiLogicAssistModal({
     ) {
       return;
     }
+    analysisSeqRef.current += 1;
+    const analysisSeq = analysisSeqRef.current;
     pollAbortRef.current?.abort();
     const controller = new AbortController();
     pollAbortRef.current = controller;
-    const isAborted = (): boolean => controller.signal.aborted;
+    const isStale = (): boolean =>
+      controller.signal.aborted || analysisSeqRef.current !== analysisSeq;
     setAnalyzing(true);
     setInvokeNotice(null);
     try {
@@ -874,7 +888,7 @@ export function AiLogicAssistModal({
           },
         },
       });
-      if (isAborted()) return;
+      if (isStale()) return;
       if (receipt.state === "blocked" || receipt.state === "rejected") {
         setInvokeNotice(
           "La politique de sécurité a bloqué l’appel au modèle. Un diagnostic local sans IA vous est proposé ci-dessous.",
@@ -891,7 +905,7 @@ export function AiLogicAssistModal({
       let modelExplanation: string | null = null;
       let pollOutcome: "received" | "read_error" | "turn_failed" | "timeout" = "timeout";
       for (let attempt = 0; attempt < 45; attempt += 1) {
-        if (isAborted()) return;
+        if (isStale()) return;
         let queryResult: unknown = null;
         try {
           const resp = await transport.executeQuery("GetConversation", {
@@ -903,7 +917,7 @@ export function AiLogicAssistModal({
           pollOutcome = "read_error";
           break;
         }
-        if (isAborted()) return;
+        if (isStale()) return;
         if (queryResult !== null && queryResult !== undefined) {
           const detail = conversationDetail(queryResult);
           const turn = detail.turns[0] ?? null;
@@ -931,11 +945,11 @@ export function AiLogicAssistModal({
         }
         if (attempt < 44) {
           const continued = await waitAbortable(400, controller.signal);
-          if (!continued) return;
+          if (!continued || isStale()) return;
         }
       }
 
-      if (isAborted()) return;
+      if (isStale()) return;
       // AUI-0742 : n’attribuer « ai_model » QUE lorsqu’un message assistant non vide est effectivement reçu.
       if (pollOutcome === "received" && modelExplanation !== null) {
         const structuredAiPatch =
@@ -968,7 +982,7 @@ export function AiLogicAssistModal({
         source: "local_rule",
       });
     } catch {
-      if (isAborted()) return;
+      if (isStale()) return;
       setInvokeNotice(
         "Le modèle n’est pas joignable pour l’instant. Une explication et correction hors-ligne restent disponibles.",
       );
@@ -982,7 +996,7 @@ export function AiLogicAssistModal({
       if (pollAbortRef.current === controller) {
         pollAbortRef.current = null;
       }
-      if (!isAborted()) {
+      if (!isStale()) {
         setAnalyzing(false);
       }
     }
@@ -1021,7 +1035,7 @@ export function AiLogicAssistModal({
       isOpen={isOpen}
       isDismissable
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) handleClose();
       }}
     >
       <Modal className="ui-modal-shell ui-modal-lg">
@@ -1042,7 +1056,7 @@ export function AiLogicAssistModal({
             <Button
               className="shell-icon-button ui-modal-close"
               aria-label="Fermer l’assistant"
-              onPress={onClose}
+              onPress={handleClose}
             >
               <X size={16} strokeWidth={1.85} aria-hidden="true" />
             </Button>
@@ -1138,7 +1152,7 @@ export function AiLogicAssistModal({
                     <Button
                       className="control-button space-mt-2"
                       onPress={() => {
-                        onClose();
+                        handleClose();
                         onConfigureModel();
                       }}
                     >
@@ -1171,8 +1185,21 @@ export function AiLogicAssistModal({
               </div>
             )}
 
+            {analyzing ? (
+              <p
+                className="space-muted"
+                role="status"
+                aria-live="polite"
+                data-testid="ai-logic-assist-recalculating"
+              >
+                {proposal
+                  ? "Recalcul de la proposition en cours… L’application est temporairement désactivée jusqu’à la réception du nouveau résultat."
+                  : "Analyse IA en cours… L’application est temporairement désactivée jusqu’à la fin de l’analyse."}
+              </p>
+            ) : null}
+
             {invokeNotice ? (
-              <p className="space-muted" role="status">
+              <p className="space-muted" role="status" aria-live="polite">
                 {invokeNotice}
               </p>
             ) : null}
@@ -1224,7 +1251,7 @@ export function AiLogicAssistModal({
             <Button
               className="control-button"
               data-testid="ai-logic-assist-cancel"
-              onPress={onClose}
+              onPress={handleClose}
             >
               Annuler
             </Button>
@@ -1232,15 +1259,18 @@ export function AiLogicAssistModal({
               <Button
                 className="control-button control-button-primary"
                 data-testid="ai-logic-assist-apply"
-                isDisabled={!hasRealDiff}
+                isDisabled={analyzing || !hasRealDiff}
                 onPress={() => {
+                  if (analyzing || !hasRealDiff) return;
                   onApplyProposal(displayedProposal.proposedValue);
-                  onClose();
+                  handleClose();
                 }}
               >
-                {displayedProposal.proposalSource === "ai_model"
-                  ? "Appliquer la proposition IA"
-                  : "Appliquer la correction locale"}
+                {analyzing
+                  ? "Recalcul en cours…"
+                  : displayedProposal.proposalSource === "ai_model"
+                    ? "Appliquer la proposition IA"
+                    : "Appliquer la correction locale"}
               </Button>
             ) : null}
           </div>

@@ -176,6 +176,15 @@ function sameAttachmentKeys(
 
 const MAX_OPEN_PROJECTS = 4;
 
+const FOCUSABLE_DRAWER_SELECTOR =
+  'button:not([disabled]):not([tabindex="-1"]), [href]:not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
+
+function listFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_DRAWER_SELECTOR)).filter(
+    (el) => !el.hasAttribute("hidden") && el.getAttribute("aria-hidden") !== "true",
+  );
+}
+
 type TrackedUnknownSend = {
   readonly commandId: string;
   readonly conversationId: string;
@@ -575,6 +584,10 @@ function ScopedChatInner({
   const readOnlyCreateHintId = useId();
   const textbox = useRef<HTMLTextAreaElement>(null);
   const historyToggleRef = useRef<HTMLButtonElement>(null);
+  const mobileDrawerSheetRef = useRef<HTMLDivElement>(null);
+  const mobileCloseButtonRef = useRef<HTMLButtonElement>(null);
+  const wasMobileDrawerOpenRef = useRef(false);
+  const pendingNewQuestionFocusRef = useRef(false);
   const atTriggerCaretRef = useRef<number | null>(null);
   const focusedComposeRequest = useRef<number | undefined>(undefined);
   const modelControls = useRef<HTMLDivElement>(null);
@@ -613,19 +626,45 @@ function ScopedChatInner({
     return undefined;
   }, []);
 
+  const mobileDrawerOpen = historyOpen && isMobileViewport;
+
   useEffect(() => {
-    if (!isMobileViewport || !historyOpen || typeof document === "undefined") return;
+    if (!mobileDrawerOpen || typeof document === "undefined") return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         setHistoryOpen(false);
-        historyToggleRef.current?.focus();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const sheet = mobileDrawerSheetRef.current;
+      if (!sheet) return;
+      const focusables = listFocusableElements(sheet);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        sheet.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const activeEl =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const insideSheet = activeEl !== null && sheet.contains(activeEl);
+      if (event.shiftKey) {
+        if (!insideSheet || activeEl === first) {
+          event.preventDefault();
+          last?.focus();
+        }
+      } else if (!insideSheet || activeEl === last) {
+        event.preventDefault();
+        first?.focus();
       }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [historyOpen, isMobileViewport]);
+  }, [mobileDrawerOpen]);
 
   const handleHistorySearchChange = useCallback(
     (next: ChatHistorySearchState) => {
@@ -636,6 +675,12 @@ function ScopedChatInner({
   );
 
   const enabled = active && daemonReady && !demoMode;
+  // AUI-5217 : distinguer le mode démonstration de l'indisponibilité hors connexion pour l'historique.
+  const historyDisabledReason: "demo" | "offline" | null = demoMode
+    ? "demo"
+    : !daemonReady
+      ? "offline"
+      : null;
   const currentDraftKey = draftStorageKey(projectId, threadId);
   const draft = allDrafts.get(currentDraftKey) ?? EMPTY_DRAFT;
   const pendingRetryMessage = pendingRetryByKey.get(currentDraftKey) ?? null;
@@ -681,6 +726,42 @@ function ScopedChatInner({
   const readOnlyThread =
     readOnlySession ||
     (conversation !== null && (conversation.missionId !== null || conversation.state !== "open"));
+  const readOnlyThreadRef = useRef(readOnlyThread);
+  readOnlyThreadRef.current = readOnlyThread;
+
+  // AUI-5218 : transférer le focus dans le volet mobile à l'ouverture et le restaurer au déclencheur à la fermeture.
+  useLayoutEffect(() => {
+    if (mobileDrawerOpen) {
+      if (!wasMobileDrawerOpenRef.current) {
+        wasMobileDrawerOpenRef.current = true;
+        const sheet = mobileDrawerSheetRef.current;
+        if (!sheet) return;
+        const closeBtn = mobileCloseButtonRef.current;
+        if (closeBtn && !closeBtn.disabled) {
+          closeBtn.focus();
+          return;
+        }
+        const firstFocusable = listFocusableElements(sheet)[0];
+        if (firstFocusable) {
+          firstFocusable.focus();
+        } else {
+          sheet.focus();
+        }
+      }
+      return;
+    }
+    if (wasMobileDrawerOpenRef.current) {
+      wasMobileDrawerOpenRef.current = false;
+      if (pendingNewQuestionFocusRef.current) {
+        pendingNewQuestionFocusRef.current = false;
+        if (textbox.current && !textbox.current.readOnly && !readOnlyThreadRef.current) {
+          textbox.current.focus();
+          return;
+        }
+      }
+      historyToggleRef.current?.focus();
+    }
+  }, [mobileDrawerOpen]);
   const latestCommit = lastCommit?.conversationId === threadId ? lastCommit : null;
   const latestId = latestCommit?.messageId ?? null;
   const sentTurn = detail?.turns.find((turn) => turn.messageId === latestId);
@@ -958,8 +1039,10 @@ function ScopedChatInner({
     if (sender.locked) return;
     if (next === null && readOnlySession) return;
     changeThread(next);
-    if (isMobileViewport) {
+    if (isMobileViewport && historyOpen) {
+      pendingNewQuestionFocusRef.current = next === null;
       setHistoryOpen(false);
+      return;
     }
     if (next === null) textbox.current?.focus();
   }
@@ -1325,7 +1408,10 @@ function ScopedChatInner({
       data-history={historyOpen && !isMobileViewport}
       hidden={!active}
     >
-      <header className="chat-bar">
+      <header
+        className="chat-bar"
+        {...(mobileDrawerOpen ? { inert: true, "aria-hidden": true } : {})}
+      >
         <Button
           ref={historyToggleRef}
           className="chat-text-button chat-history-toggle"
@@ -1375,7 +1461,7 @@ function ScopedChatInner({
           <span>{exportingMarkdown ? "Export en cours…" : "Exporter .md"}</span>
         </Button>
       </header>
-      {historyOpen && isMobileViewport ? (
+      {mobileDrawerOpen ? (
         <div
           className="chat-history-mobile-backdrop"
           data-testid="chat-history-mobile-drawer"
@@ -1383,13 +1469,14 @@ function ScopedChatInner({
           aria-modal="true"
           aria-label="Conversations récentes"
         >
-          <div className="chat-history-mobile-sheet">
+          <div ref={mobileDrawerSheetRef} className="chat-history-mobile-sheet" tabIndex={-1}>
             <ChatHistory
               id={historyId}
               transport={transport}
               projectId={projectId}
               activeId={threadId}
               enabled={enabled}
+              disabledReason={historyDisabledReason}
               selectionLocked={sender.locked}
               canCreate={!readOnlySession}
               refresh={attempt}
@@ -1401,8 +1488,8 @@ function ScopedChatInner({
               }}
               onClose={() => {
                 setHistoryOpen(false);
-                historyToggleRef.current?.focus();
               }}
+              closeButtonRef={mobileCloseButtonRef}
             />
           </div>
           <button
@@ -1412,7 +1499,6 @@ function ScopedChatInner({
             aria-label="Fermer l’historique"
             onClick={() => {
               setHistoryOpen(false);
-              historyToggleRef.current?.focus();
             }}
           />
         </div>
@@ -1423,6 +1509,7 @@ function ScopedChatInner({
           projectId={projectId}
           activeId={threadId}
           enabled={enabled}
+          disabledReason={historyDisabledReason}
           selectionLocked={sender.locked}
           canCreate={!readOnlySession}
           refresh={attempt}
@@ -1434,7 +1521,10 @@ function ScopedChatInner({
           }}
         />
       ) : null}
-      <div className="chat-main">
+      <div
+        className="chat-main"
+        {...(mobileDrawerOpen ? { inert: true, "aria-hidden": true } : {})}
+      >
         {exportError ? (
           <div className="chat-feedback" role="alert" data-testid="chat-export-error">
             <p>{exportError}</p>
