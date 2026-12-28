@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type Ref } from "react";
 import { Button } from "react-aria-components";
 import { Icon } from "../../components/Icons";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
@@ -34,6 +34,7 @@ export function ChatHistory({
   projectId,
   activeId,
   enabled,
+  disabledReason = null,
   selectionLocked,
   canCreate = true,
   readOnlyReason,
@@ -43,12 +44,14 @@ export function ChatHistory({
   onSelect,
   onNew,
   onClose,
+  closeButtonRef,
 }: {
   id: string;
   transport: TransportAdapter;
   projectId: string | null;
   activeId: string | null;
   enabled: boolean;
+  disabledReason?: "demo" | "offline" | null;
   selectionLocked: boolean;
   canCreate?: boolean;
   readOnlyReason?: string;
@@ -58,9 +61,11 @@ export function ChatHistory({
   onSelect: (id: string) => void;
   onNew: () => void;
   onClose?: () => void;
+  closeButtonRef?: Ref<HTMLButtonElement>;
 }) {
   const runtime = useRuntimeContext();
   const isRemote = isRemoteRuntimeSession(runtime);
+  const isDemoDisabled = !enabled && disabledReason === "demo";
   const unavailableId = useId();
   const readOnlyHintId = useId();
   const [localSearch, setLocalSearch] = useState<ChatHistorySearchState>(
@@ -131,6 +136,7 @@ export function ChatHistory({
         </Button>
         {onClose ? (
           <Button
+            {...(closeButtonRef !== undefined ? { ref: closeButtonRef } : {})}
             className="chat-text-button chat-history-close"
             aria-label="Fermer l’historique"
             onPress={onClose}
@@ -149,7 +155,13 @@ export function ChatHistory({
         {...(!enabled ? { "aria-describedby": unavailableId, "data-unavailable": "true" } : {})}
         className="control-input"
         type="search"
-        placeholder={enabled ? "Rechercher…" : "Recherche indisponible hors connexion"}
+        placeholder={
+          enabled
+            ? "Rechercher…"
+            : isDemoDisabled
+              ? "Recherche indisponible en mode démonstration"
+              : "Recherche indisponible hors connexion"
+        }
         value={input}
         disabled={!enabled}
         onChange={(event) => {
@@ -265,9 +277,11 @@ export function ChatHistory({
         </>
       ) : (
         <p id={unavailableId} className="chat-muted">
-          {isRemote
-            ? "L’historique s’ouvre dès que le service de l’espace est connecté."
-            : "L’historique s’ouvre dès que le service local est connecté."}
+          {isDemoDisabled
+            ? "Historique indisponible dans l’aperçu en mode démonstration."
+            : isRemote
+              ? "L’historique s’ouvre dès que le service de l’espace est connecté."
+              : "L’historique s’ouvre dès que le service local est connecté."}
         </p>
       )}
     </aside>

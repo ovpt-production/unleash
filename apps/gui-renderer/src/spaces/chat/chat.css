@@ -907,6 +907,7 @@
   display: flex;
   justify-content: flex-start;
   background: var(--color-overlay-backdrop);
+  overscroll-behavior: contain;
 }
 
 .chat-history-mobile-scrim {
@@ -923,6 +924,7 @@
   block-size: 100dvh;
   flex: 0 0 auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--color-surface);
   border-inline-end: 1px solid var(--color-border);
   box-shadow: var(--shadow-overlay);

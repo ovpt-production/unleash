@@ -96,6 +96,7 @@ type RepairAutomationsPage = {
 };
 
 type ExportedReportArtifact = {
+  readonly exportSeq: number;
   readonly reportId: string;
   readonly projectId: string;
   readonly title: string;
@@ -106,6 +107,10 @@ type ExportedReportArtifact = {
   readonly snapshot: ReportSnapshot | null;
   readonly projectName: string | null;
 };
+
+function exportArtifactKey(artifact: ExportedReportArtifact): string {
+  return `${String(artifact.exportSeq)}:${artifact.reportId}:${artifact.receiptId}:${artifact.resultRef ?? ""}`;
+}
 
 function decodeRepairAutomationsPage(value: unknown): RepairAutomationsPage {
   const seen = new Set<string>();
@@ -553,11 +558,22 @@ export function ReportsSpace({
   );
   const [exportedArtifact, setExportedArtifact] = useState<ExportedReportArtifact | null>(null);
   const [exportDownloadBusy, setExportDownloadBusy] = useState(false);
-  const [exportDownloadError, setExportDownloadError] = useState<string | null>(null);
-  const [exportDownloadNotice, setExportDownloadNotice] = useState<string | null>(null);
+  // AUI-5210 : état unifié de téléchargement (évite d’afficher simultanément succès et échec).
+  const [exportDownloadFeedback, setExportDownloadFeedback] = useState<
+    | { readonly kind: "notice"; readonly message: string }
+    | { readonly kind: "error"; readonly message: string }
+    | null
+  >(null);
   const [exportLocalFallbackOffer, setExportLocalFallbackOffer] = useState(false);
-  const [exportRefCopied, setExportRefCopied] = useState(false);
-  const [exportRefCopyError, setExportRefCopyError] = useState<string | null>(null);
+  // AUI-5211 : lier l’état de copie à la clé du reçu affiché et ignorer les résolutions obsolètes.
+  const exportSeqRef = useRef(0);
+  const currentExportKeyRef = useRef<string | null>(null);
+  const copyAttemptSeqRef = useRef(0);
+  const [exportRefCopyState, setExportRefCopyState] = useState<{
+    readonly key: string;
+    readonly status: "copied" | "error";
+    readonly errorMessage: string | null;
+  } | null>(null);
   const [demoCreateNotice, setDemoCreateNotice] = useState<string | null>(null);
   const [selectedRepairAutomationKey, setSelectedRepairAutomationKey] = useState<string | null>(
     () => readUrlSearchParam("repairAuto"),
@@ -851,11 +867,13 @@ export function ReportsSpace({
     actionsEnabled && automationsRead.state === "ready" && repairAutomationVersionId !== null;
 
   const triggerLocalProjectionDownload = useCallback((artifact: ExportedReportArtifact) => {
-    setExportDownloadError(null);
+    setExportDownloadFeedback(null);
     if (!artifact.snapshot) {
-      setExportDownloadError(
-        "La projection complète du rapport n’est pas disponible pour produire une copie locale.",
-      );
+      setExportDownloadFeedback({
+        kind: "error",
+        message:
+          "La projection complète du rapport n’est pas disponible pour produire une copie locale.",
+      });
       return;
     }
     const content =
@@ -868,21 +886,24 @@ export function ReportsSpace({
         ? downloadJsonFile(`${baseName}.json`, content)
         : downloadMarkdownFile(`${baseName}.md`, content);
     if (!ok) {
-      setExportDownloadError(
-        "Le navigateur n’a pas pu lancer le téléchargement du fichier. Vérifiez les autorisations puis utilisez le bouton de reprise ci-dessous.",
-      );
+      setExportDownloadFeedback({
+        kind: "error",
+        message:
+          "Le navigateur n’a pas pu lancer le téléchargement du fichier. Vérifiez les autorisations puis utilisez le bouton de reprise ci-dessous.",
+      });
       return;
     }
-    setExportDownloadNotice(
-      "Copie locale générée depuis la projection de l’interface (distincte du fichier exporté côté service).",
-    );
+    setExportDownloadFeedback({
+      kind: "notice",
+      message:
+        "Copie locale générée depuis la projection de l’interface (distincte du fichier exporté côté service).",
+    });
   }, []);
 
   const triggerExportDownload = useCallback(
     async (artifact: ExportedReportArtifact) => {
       setExportDownloadBusy(true);
-      setExportDownloadError(null);
-      setExportDownloadNotice(null);
+      setExportDownloadFeedback(null);
       setExportLocalFallbackOffer(false);
       try {
         let content: string | null = null;
@@ -898,35 +919,41 @@ export function ReportsSpace({
             readResult = { kind: "unavailable" };
           }
           if (readResult.kind === "truncated") {
-            setExportDownloadError(
-              `Le document exporté dépasse la limite de lecture navigateur (${String(MAX_EXPORT_ARTIFACT_CHUNKS)} blocs, ${readResult.bytesRead.toLocaleString("fr-FR")} octets lus, suite à l’octet ${String(readResult.nextOffsetBytes)}). Téléchargement interrompu pour éviter un fichier tronqué.`,
-            );
+            setExportDownloadFeedback({
+              kind: "error",
+              message: `Le document exporté dépasse la limite de lecture navigateur (${String(MAX_EXPORT_ARTIFACT_CHUNKS)} blocs, ${readResult.bytesRead.toLocaleString("fr-FR")} octets lus, suite à l’octet ${String(readResult.nextOffsetBytes)}). Téléchargement interrompu pour éviter un fichier tronqué.`,
+            });
             setExportLocalFallbackOffer(artifact.snapshot !== null);
             return;
           }
           if (readResult.kind === "unavailable") {
-            setExportDownloadError(
-              artifact.snapshot
+            setExportDownloadFeedback({
+              kind: "error",
+              message: artifact.snapshot
                 ? "Impossible de relire le document exporté depuis le service. Vous pouvez réessayer la lecture du service ou télécharger explicitement une copie locale générée depuis la projection."
                 : "Le document exporté est enregistré côté service mais sa lecture directe et la projection complète du rapport sont actuellement indisponibles. Réessayez après actualisation.",
-            );
+            });
             setExportLocalFallbackOffer(artifact.snapshot !== null);
             return;
           }
           const extracted = extractExportedReportContent(readResult.text, artifact.format);
           if (extracted.kind === "missing_content") {
-            setExportDownloadError(
-              "L’enveloppe renvoyée par le service ne contient pas le contenu du rapport demandé (report_content absent). Aucun fichier brut n’a été enregistré.",
-            );
+            setExportDownloadFeedback({
+              kind: "error",
+              message:
+                "L’enveloppe renvoyée par le service ne contient pas le contenu du rapport demandé (report_content absent). Aucun fichier brut n’a été enregistré.",
+            });
             setExportLocalFallbackOffer(artifact.snapshot !== null);
             return;
           }
           content = extracted.content;
         } else {
           if (!artifact.snapshot) {
-            setExportDownloadError(
-              "La projection complète du rapport n’est pas disponible pour produire le fichier localement.",
-            );
+            setExportDownloadFeedback({
+              kind: "error",
+              message:
+                "La projection complète du rapport n’est pas disponible pour produire le fichier localement.",
+            });
             return;
           }
           content =
@@ -944,18 +971,23 @@ export function ReportsSpace({
             ? downloadJsonFile(`${baseName}.json`, content)
             : downloadMarkdownFile(`${baseName}.md`, content);
         if (!ok) {
-          setExportDownloadError(
-            "Le navigateur n’a pas pu lancer le téléchargement du fichier. Vérifiez les autorisations puis utilisez le bouton de reprise ci-dessous.",
-          );
+          setExportDownloadFeedback({
+            kind: "error",
+            message:
+              "Le navigateur n’a pas pu lancer le téléchargement du fichier. Vérifiez les autorisations puis utilisez le bouton de reprise ci-dessous.",
+          });
         } else if (!artifact.resultRef?.startsWith("export:")) {
-          setExportDownloadNotice(
-            "Copie locale générée depuis la projection de l’interface (aucune référence d’export distante fournie).",
-          );
+          setExportDownloadFeedback({
+            kind: "notice",
+            message:
+              "Copie locale générée depuis la projection de l’interface (aucune référence d’export distante fournie).",
+          });
         }
       } catch (err) {
-        setExportDownloadError(
-          `Impossible de récupérer le document exporté : ${extractErrorDetails(err).message}`,
-        );
+        setExportDownloadFeedback({
+          kind: "error",
+          message: `Impossible de récupérer le document exporté : ${extractErrorDetails(err).message}`,
+        });
       } finally {
         setExportDownloadBusy(false);
       }
@@ -974,6 +1006,18 @@ export function ReportsSpace({
   const activeExportArtifact =
     exportedArtifact && exportedArtifact.reportId === selectedReport?.reportId
       ? exportedArtifact
+      : null;
+  const activeExportKey = activeExportArtifact ? exportArtifactKey(activeExportArtifact) : null;
+  currentExportKeyRef.current = activeExportKey;
+  const exportRefCopied =
+    activeExportKey !== null &&
+    exportRefCopyState?.key === activeExportKey &&
+    exportRefCopyState.status === "copied";
+  const exportRefCopyError =
+    activeExportKey !== null &&
+    exportRefCopyState?.key === activeExportKey &&
+    exportRefCopyState.status === "error"
+      ? exportRefCopyState.errorMessage
       : null;
 
   const isIndependentDemoReport = Boolean(
@@ -1214,11 +1258,8 @@ export function ReportsSpace({
                         snapshot && snapshot.id === capturedReport.reportId ? snapshot : null;
                       const capturedProjectId = activeProject;
                       const capturedProjectName = projectName;
-                      setExportDownloadError(null);
-                      setExportDownloadNotice(null);
+                      setExportDownloadFeedback(null);
                       setExportLocalFallbackOffer(false);
-                      setExportRefCopied(false);
-                      setExportRefCopyError(null);
                       void (async () => {
                         const receipt = await cmd.submitReceipt("ExportReport", {
                           projectId: capturedProjectId,
@@ -1230,7 +1271,9 @@ export function ReportsSpace({
                           // Ne jamais déclencher de téléchargement tant que le reçu n’est pas confirmé.
                           return;
                         }
+                        exportSeqRef.current += 1;
                         const artifact: ExportedReportArtifact = {
+                          exportSeq: exportSeqRef.current,
                           reportId: capturedReport.reportId,
                           projectId: capturedProjectId,
                           title: capturedReport.title,
@@ -1241,6 +1284,11 @@ export function ReportsSpace({
                           snapshot: capturedSnapshot,
                           projectName: capturedProjectName,
                         };
+                        currentExportKeyRef.current = exportArtifactKey(artifact);
+                        copyAttemptSeqRef.current += 1;
+                        setExportRefCopyState(null);
+                        setExportDownloadFeedback(null);
+                        setExportLocalFallbackOffer(false);
                         setExportedArtifact(artifact);
                         if (
                           isRemoteRuntimeSession(runtime) &&
@@ -1309,34 +1357,60 @@ export function ReportsSpace({
                           onPress={() => {
                             const ref = activeExportArtifact.resultRef;
                             if (!ref) return;
-                            setExportRefCopyError(null);
+                            const targetKey = exportArtifactKey(activeExportArtifact);
+                            copyAttemptSeqRef.current += 1;
+                            const attemptSeq = copyAttemptSeqRef.current;
+                            setExportRefCopyState((prev) =>
+                              prev?.key === targetKey && prev.status === "error" ? null : prev,
+                            );
                             try {
                               const clipboard =
                                 typeof navigator !== "undefined" ? navigator.clipboard : undefined;
                               if (clipboard && typeof clipboard.writeText === "function") {
                                 void clipboard.writeText(ref).then(
                                   () => {
-                                    setExportRefCopied(true);
-                                    setExportRefCopyError(null);
+                                    if (
+                                      copyAttemptSeqRef.current !== attemptSeq ||
+                                      currentExportKeyRef.current !== targetKey
+                                    ) {
+                                      return;
+                                    }
+                                    setExportRefCopyState({
+                                      key: targetKey,
+                                      status: "copied",
+                                      errorMessage: null,
+                                    });
                                   },
                                   () => {
-                                    setExportRefCopied(false);
-                                    setExportRefCopyError(
-                                      "Copie automatique refusée par le navigateur. Sélectionnez et copiez la référence manuellement ci-dessous.",
-                                    );
+                                    if (
+                                      copyAttemptSeqRef.current !== attemptSeq ||
+                                      currentExportKeyRef.current !== targetKey
+                                    ) {
+                                      return;
+                                    }
+                                    setExportRefCopyState({
+                                      key: targetKey,
+                                      status: "error",
+                                      errorMessage:
+                                        "Copie automatique refusée par le navigateur. Sélectionnez et copiez la référence manuellement ci-dessous.",
+                                    });
                                   },
                                 );
                               } else {
-                                setExportRefCopied(false);
-                                setExportRefCopyError(
-                                  "Presse-papiers indisponible dans ce contexte. Sélectionnez et copiez la référence manuellement ci-dessous.",
-                                );
+                                setExportRefCopyState({
+                                  key: targetKey,
+                                  status: "error",
+                                  errorMessage:
+                                    "Presse-papiers indisponible dans ce contexte. Sélectionnez et copiez la référence manuellement ci-dessous.",
+                                });
                               }
                             } catch {
-                              setExportRefCopied(false);
-                              setExportRefCopyError(
-                                "Presse-papiers indisponible dans ce contexte. Sélectionnez et copiez la référence manuellement ci-dessous.",
-                              );
+                              setExportRefCopyState({
+                                key: targetKey,
+                                status: "error",
+                                errorMessage:
+                                  "Presse-papiers indisponible dans ce contexte. Sélectionnez et copiez la référence manuellement ci-dessous.",
+                              });
                             }
                           }}
                         >
@@ -1344,22 +1418,23 @@ export function ReportsSpace({
                         </Button>
                       ) : null}
                     </div>
-                    {exportDownloadNotice ? (
+                    {exportDownloadFeedback?.kind === "notice" ? (
                       <p
                         role="status"
+                        aria-live="polite"
                         className="space-subtitle space-mt-1"
                         data-testid="report-export-download-notice"
                       >
-                        {exportDownloadNotice}
+                        {exportDownloadFeedback.message}
                       </p>
                     ) : null}
-                    {exportDownloadError ? (
+                    {exportDownloadFeedback?.kind === "error" ? (
                       <div
                         role="alert"
                         className="space-error-box space-mt-1"
                         data-testid="report-export-download-error"
                       >
-                        <span>{exportDownloadError}</span>
+                        <span>{exportDownloadFeedback.message}</span>
                       </div>
                     ) : null}
                     {exportRefCopyError && activeExportArtifact.resultRef ? (

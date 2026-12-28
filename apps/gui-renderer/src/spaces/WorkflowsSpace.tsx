@@ -210,7 +210,8 @@ export function WorkflowsSpace({
           existing.dirty === snapshot.dirty &&
           existing.stage === snapshot.stage &&
           existing.intent === snapshot.intent &&
-          existing.intentSource === snapshot.intentSource
+          existing.intentSource === snapshot.intentSource &&
+          (existing.intentEditedFromChat ?? false) === (snapshot.intentEditedFromChat ?? false)
         ) {
           return prev;
         }

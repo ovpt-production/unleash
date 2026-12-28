@@ -452,6 +452,15 @@ export function SkillDraftEditor({
   });
   const saving = useRef<{ name: string; content: string; entryId: string | null } | null>(null);
   const appliedDraftKeyRef = useRef<string | null>(null);
+  const draftSessionKey = resumedDraft
+    ? `${resumedDraft.id}:${String(resumedDraft.nonce)}`
+    : draftId;
+  // AUI-5212 : suivre toute saisie postérieure au montage pour éviter qu'un GetSkillDraft tardif ne l'écrase.
+  const editedSessionRef = useRef<string | null>(null);
+  const latestNameRef = useRef(name);
+  latestNameRef.current = name;
+  const latestContentRef = useRef(content);
+  latestContentRef.current = content;
 
   useEffect(() => {
     const trimmed = receiptSearch.trim();
@@ -510,7 +519,7 @@ export function SkillDraftEditor({
         draftRead.data.entryId ??
         resumedDraft.skillId ??
         handoff?.name ??
-        name;
+        latestNameRef.current;
       const serverContent =
         draftRead.data.content ?? handoff?.savedContent ?? handoff?.content ?? "";
       const nextRev = Math.max(
@@ -525,6 +534,31 @@ export function SkillDraftEditor({
       setDraftEmbeddedReceiptId(draftRead.data.embeddedReceiptId);
       setRevision(nextRev);
       setSaved({ name: serverName, content: serverContent });
+
+      const editedSinceHydration = editedSessionRef.current === draftSessionKey;
+      const serverValidatedRev =
+        draftRead.data.validationReportId !== null || resumedDraft.status === "validated"
+          ? nextRev
+          : (handoff?.validatedRevision ?? null);
+
+      // AUI-5212 : si l'utilisateur a déjà saisi pendant l'attente de GetSkillDraft,
+      // mettre à jour uniquement la référence enregistrée sans écraser les champs courants.
+      if (editedSinceHydration) {
+        const stillDiffersFromServer =
+          latestNameRef.current !== serverName || latestContentRef.current !== serverContent;
+        if (stillDiffersFromServer) {
+          setValidatedRevision(null);
+          setRestoredHandoffBaseline(
+            handoff?.hasUnsavedChanges === true
+              ? { name: serverName, content: serverContent }
+              : null,
+          );
+        } else {
+          setRestoredHandoffBaseline(null);
+          setValidatedRevision(serverValidatedRev);
+        }
+        return;
+      }
 
       // AUI-4488 : si le retour de découverte porte des modifications locales non enregistrées,
       // préserver ces saisies comme brouillon modifié plutôt que de les écraser par le serveur.
@@ -541,11 +575,7 @@ export function SkillDraftEditor({
         setName(serverName);
         setContent(serverContent);
         setRestoredHandoffBaseline(null);
-        setValidatedRevision(
-          draftRead.data.validationReportId !== null || resumedDraft.status === "validated"
-            ? nextRev
-            : (handoff?.validatedRevision ?? null),
-        );
+        setValidatedRevision(serverValidatedRev);
       }
       return;
     }
@@ -553,8 +583,11 @@ export function SkillDraftEditor({
       const key = `${resumedDraft.id}:${String(resumedDraft.nonce)}:handoff`;
       if (appliedDraftKeyRef.current === key) return;
       appliedDraftKeyRef.current = key;
-      setName(handoff.name);
-      setContent(handoff.content);
+      const editedSinceHydration = editedSessionRef.current === draftSessionKey;
+      if (!editedSinceHydration) {
+        setName(handoff.name);
+        setContent(handoff.content);
+      }
       setRevision(handoff.revision);
       setRegistryEntryId(handoff.registryEntryId ?? resumedDraft.skillId ?? null);
       if (handoff.savedName && handoff.savedContent) {
@@ -562,9 +595,13 @@ export function SkillDraftEditor({
       } else if (!handoff.hasUnsavedChanges) {
         setSaved({ name: handoff.name, content: handoff.content });
       }
-      setValidatedRevision(handoff.hasUnsavedChanges ? null : handoff.validatedRevision);
+      setValidatedRevision(
+        handoff.hasUnsavedChanges === true || editedSinceHydration
+          ? null
+          : handoff.validatedRevision,
+      );
     }
-  }, [draftRead, draftReadAttempt, name, resumedDraft]);
+  }, [draftRead, draftReadAttempt, draftSessionKey, resumedDraft]);
 
   useEffect(() => {
     if (initialReceiptId && isValidUuid(initialReceiptId)) {
@@ -855,6 +892,7 @@ export function SkillDraftEditor({
               className="control-button"
               data-testid="skill-draft-revert-server"
               onPress={() => {
+                editedSessionRef.current = null;
                 setName(restoredHandoffBaseline.name);
                 setContent(restoredHandoffBaseline.content);
                 setRestoredHandoffBaseline(null);
@@ -889,7 +927,12 @@ export function SkillDraftEditor({
           options={templates}
           allowCustomValue
           value={name}
-          onValueChange={setName}
+          onValueChange={(nextName) => {
+            if (nextName !== name) {
+              editedSessionRef.current = draftSessionKey;
+              setName(nextName);
+            }
+          }}
           disabled={isReadOnly || busy || commandBlocked || draftBlockedByRead}
         />
         <label className="space-field">
@@ -900,7 +943,11 @@ export function SkillDraftEditor({
             value={content}
             disabled={isReadOnly || busy || commandBlocked || draftBlockedByRead}
             onChange={(event) => {
-              setContent(event.currentTarget.value);
+              const nextContent = event.currentTarget.value;
+              if (nextContent !== content) {
+                editedSessionRef.current = draftSessionKey;
+                setContent(nextContent);
+              }
             }}
           />
         </label>

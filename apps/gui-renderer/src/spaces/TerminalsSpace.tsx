@@ -70,6 +70,11 @@ type EvidenceOption = {
   readonly description: string;
 };
 
+type EvidenceOptionsPage = {
+  readonly items: readonly EvidenceOption[];
+  readonly nextCursor: string | null;
+};
+
 type EvidenceCheckView = {
   readonly availability: string;
   readonly evidenceId: string | null;
@@ -103,11 +108,14 @@ function decodeRecoveryReport(value: unknown): RecoveryReportView {
 }
 
 /**
- * AUI-4524 : worker_evidence.rs enregistre l’agrégat sous `observation_id`, pas `action_id`.
+ * AUI-4524 & AUI-5213 : worker_evidence.rs enregistre l’agrégat sous `observation_id`, pas `action_id`.
  * Filtre côté client les événements `ObservationRecorded` rattachés à `selectedActionId`
- * via `payload.action_id` (ou `aggregate_id` en rétro-compatibilité).
+ * via `payload.action_id` (ou `aggregate_id` en rétro-compatibilité) et conserve `next_cursor`.
  */
-function decodeEvidenceOptions(value: unknown, selectedActionId: string | null): EvidenceOption[] {
+function decodeEvidenceOptionsPage(
+  value: unknown,
+  selectedActionId: string | null,
+): EvidenceOptionsPage {
   const byRef = new Map<string, EvidenceOption>();
   for (const rec of decodeRecordList(value, ["items", "events"])) {
     const payload = asOptionalRecord(rec.payload);
@@ -146,7 +154,11 @@ function decodeEvidenceOptions(value: unknown, selectedActionId: string | null):
       description: occurredAt ? `Observée le ${occurredAt}` : "Preuve d’observation enregistrée",
     });
   }
-  return Array.from(byRef.values());
+  const container = asOptionalRecord(value);
+  return {
+    items: Array.from(byRef.values()),
+    nextCursor: container ? readOptionalString(container, "next_cursor") : null,
+  };
 }
 
 function parseSavedTerminalLogOffset(
@@ -694,25 +706,39 @@ export function TerminalsSpace({
   const reconcileNeedsEvidence = reconcileOutcome === "confirmed_success";
   const resolveNeedsEvidence = humanDisposition === "external_effect_confirmed_by_evidence";
 
-  // AUI-4524 : worker_evidence.rs enregistre l’agrégat sous observation_id, pas action_id.
-  // Interroger SearchEvents par event_type + query (filtré dans payload_json côté daemon), puis filtrer côté client.
+  // AUI-4524 & AUI-5213 : worker_evidence.rs enregistre l’agrégat sous observation_id, pas action_id.
+  // Interroger SearchEvents par event_type + query (filtré dans payload_json côté daemon), filtrer côté client
+  // et conserver next_cursor pour paginer sans perte ni doublon.
   const evidenceActionId = selectedRecoveryItem?.actionId ?? null;
+  const evidenceProjectId = selectedRecoveryItem?.projectId ?? null;
+  const needsEvidenceCatalog = reconcileNeedsEvidence || resolveNeedsEvidence;
+  const evidenceScopeKey = `${evidenceProjectId ?? "global"}:${evidenceActionId ?? "none"}:${String(recoveryAttempt + evidenceAttempt)}`;
+  const currentEvidenceScopeKeyRef = useRef(evidenceScopeKey);
+  currentEvidenceScopeKeyRef.current = evidenceScopeKey;
+  const [extraEvidencePages, setExtraEvidencePages] = useState<{
+    key: string;
+    items: EvidenceOption[];
+    nextCursor: string | null | undefined;
+    loading: boolean;
+    error: string | null;
+  }>({ key: "", items: [], nextCursor: undefined, loading: false, error: null });
+
   const evidenceCatalogReq = useMemo<GuiQueryInput | null>(
     () =>
-      daemonReady && selectedRecoveryItem && (reconcileNeedsEvidence || resolveNeedsEvidence)
+      daemonReady && evidenceActionId && needsEvidenceCatalog
         ? {
-            project_id: selectedRecoveryItem.projectId,
+            project_id: evidenceProjectId,
             payload: {
               event_type: "ObservationRecorded",
-              query: selectedRecoveryItem.actionId,
+              query: evidenceActionId,
               page_size: 50,
             },
           }
         : null,
-    [daemonReady, reconcileNeedsEvidence, resolveNeedsEvidence, selectedRecoveryItem],
+    [daemonReady, evidenceActionId, evidenceProjectId, needsEvidenceCatalog],
   );
   const decodeEvidenceForAction = useCallback(
-    (value: unknown) => decodeEvidenceOptions(value, evidenceActionId),
+    (value: unknown) => decodeEvidenceOptionsPage(value, evidenceActionId),
     [evidenceActionId],
   );
   const evidenceCatalogRead = useIpcRead(
@@ -722,10 +748,99 @@ export function TerminalsSpace({
     decodeEvidenceForAction,
     recoveryAttempt + evidenceAttempt,
   );
-  const evidenceOptions = useMemo(
-    () => (evidenceCatalogRead.state === "ready" ? evidenceCatalogRead.data : []),
-    [evidenceCatalogRead],
-  );
+  const activeExtraEvidence =
+    extraEvidencePages.key === evidenceScopeKey ? extraEvidencePages : null;
+  const evidenceNextCursor =
+    activeExtraEvidence && activeExtraEvidence.nextCursor !== undefined
+      ? activeExtraEvidence.nextCursor
+      : evidenceCatalogRead.state === "ready"
+        ? evidenceCatalogRead.data.nextCursor
+        : null;
+  const evidenceOptions = useMemo(() => {
+    if (evidenceCatalogRead.state !== "ready") return [];
+    const byRef = new Map<string, EvidenceOption>();
+    for (const item of [...evidenceCatalogRead.data.items, ...(activeExtraEvidence?.items ?? [])]) {
+      if (!byRef.has(item.ref)) {
+        byRef.set(item.ref, item);
+      }
+    }
+    return Array.from(byRef.values());
+  }, [activeExtraEvidence?.items, evidenceCatalogRead]);
+  const loadMoreEvidence = useCallback(() => {
+    if (!selectedRecoveryItem || !evidenceNextCursor || activeExtraEvidence?.loading) {
+      return;
+    }
+    const cursorToFetch = evidenceNextCursor;
+    const requestScopeKey = evidenceScopeKey;
+    const targetActionId = selectedRecoveryItem.actionId;
+    setExtraEvidencePages((prev) => ({
+      key: requestScopeKey,
+      items: prev.key === requestScopeKey ? prev.items : [],
+      nextCursor: prev.key === requestScopeKey ? prev.nextCursor : cursorToFetch,
+      loading: true,
+      error: null,
+    }));
+    void transport
+      .executeQuery("SearchEvents", {
+        project_id: selectedRecoveryItem.projectId,
+        payload: {
+          event_type: "ObservationRecorded",
+          query: targetActionId,
+          page_size: 50,
+          opaque_cursor: cursorToFetch,
+        },
+      })
+      .then(
+        ({ result }) => {
+          if (currentEvidenceScopeKeyRef.current !== requestScopeKey) return;
+          const decoded = decodeEvidenceOptionsPage(result, targetActionId);
+          setExtraEvidencePages((prev) => {
+            if (currentEvidenceScopeKeyRef.current !== requestScopeKey) return prev;
+            const existing = prev.key === requestScopeKey ? prev.items : [];
+            const byRef = new Map<string, EvidenceOption>();
+            for (const item of [...existing, ...decoded.items]) {
+              if (!byRef.has(item.ref)) {
+                byRef.set(item.ref, item);
+              }
+            }
+            return {
+              key: requestScopeKey,
+              items: Array.from(byRef.values()),
+              nextCursor: decoded.nextCursor,
+              loading: false,
+              error: null,
+            };
+          });
+        },
+        () => {
+          if (currentEvidenceScopeKeyRef.current !== requestScopeKey) return;
+          setExtraEvidencePages((prev) => {
+            if (currentEvidenceScopeKeyRef.current !== requestScopeKey) return prev;
+            return {
+              key: requestScopeKey,
+              items: prev.key === requestScopeKey ? prev.items : [],
+              nextCursor: cursorToFetch,
+              loading: false,
+              error: "Impossible de charger les observations suivantes.",
+            };
+          });
+        },
+      );
+  }, [
+    activeExtraEvidence?.loading,
+    evidenceNextCursor,
+    evidenceScopeKey,
+    selectedRecoveryItem,
+    transport,
+  ]);
+  const evidenceCatalogLoading =
+    evidenceCatalogRead.state === "loading" || activeExtraEvidence?.loading === true;
+  const evidenceEmptyMessage =
+    evidenceCatalogRead.state === "error"
+      ? "Échec de lecture des observations : saisissez la référence manuellement ou réessayez."
+      : evidenceNextCursor
+        ? "Aucune observation correspondante sur les pages chargées : chargez plus d’observations ou saisissez une référence disponible."
+        : "Aucune observation enregistrée pour cette action : saisissez une référence de preuve disponible.";
 
   const reconcileEvidenceTrimmed = reconcileEvidenceRef.trim();
   const reconcileEvidenceCheckReq = useMemo<GuiQueryInput | null>(
@@ -915,6 +1030,38 @@ export function TerminalsSpace({
   const resolveEvidenceError = resolveNeedsEvidence
     ? renderEvidenceStatusMessage(resolveEvidenceTrimmed, resolveEvidenceCheck)
     : null;
+
+  const renderEvidencePagination = (prefix: "reconcile" | "resolve") => (
+    <>
+      {evidenceNextCursor ? (
+        <div className="space-actions space-mt-1" data-testid={`${prefix}-evidence-pagination`}>
+          <Button
+            className="control-button"
+            isDisabled={activeExtraEvidence?.loading === true}
+            onPress={loadMoreEvidence}
+          >
+            {activeExtraEvidence?.loading === true
+              ? "Chargement des observations…"
+              : "Charger plus d’observations"}
+          </Button>
+          <span className="space-muted" role="status" aria-live="polite">
+            {evidenceOptions.length > 0
+              ? `${String(evidenceOptions.length)} ${evidenceOptions.length > 1 ? "observations chargées" : "observation chargée"} · d’autres pages sont disponibles.`
+              : "Aucune observation sur les pages chargées · d’autres pages sont disponibles."}
+          </span>
+        </div>
+      ) : null}
+      {activeExtraEvidence?.error ? (
+        <div
+          role="alert"
+          className="space-error-box space-mt-1"
+          data-testid={`${prefix}-evidence-page-error`}
+        >
+          <span>{activeExtraEvidence.error} Réessayez avec « Charger plus d’observations ».</span>
+        </div>
+      ) : null}
+    </>
+  );
 
   return (
     <section className="space-stack terminals-space" aria-labelledby={headingId}>
@@ -1650,7 +1797,7 @@ export function TerminalsSpace({
               <SmartField
                 label="Preuve d’observation (réconciliation)"
                 allowCustomValue
-                loading={evidenceCatalogRead.state === "loading"}
+                loading={evidenceCatalogLoading}
                 value={reconcileEvidenceRef}
                 placeholder="Choisir une preuve ou saisir son UUID / sha256:…"
                 options={evidenceOptions.map((ev) => ({
@@ -1659,15 +1806,12 @@ export function TerminalsSpace({
                   description: ev.description,
                   keywords: [ev.ref],
                 }))}
-                emptyMessage={
-                  evidenceCatalogRead.state === "error"
-                    ? "Échec de lecture des observations : saisissez la référence manuellement ou réessayez."
-                    : "Aucune observation enregistrée pour cette action : saisissez une référence de preuve disponible."
-                }
+                emptyMessage={evidenceEmptyMessage}
                 onValueChange={(value) => {
                   updateReconcileDraft({ evidenceRef: value });
                 }}
               />
+              {renderEvidencePagination("reconcile")}
               {evidenceCatalogRead.state === "error" ? (
                 <div
                   role="alert"
@@ -1822,7 +1966,7 @@ export function TerminalsSpace({
               <SmartField
                 label="Preuve externe (décision humaine)"
                 allowCustomValue
-                loading={evidenceCatalogRead.state === "loading"}
+                loading={evidenceCatalogLoading}
                 value={resolveEvidenceRef}
                 placeholder="Choisir une preuve ou saisir son UUID / sha256:…"
                 options={evidenceOptions.map((ev) => ({
@@ -1831,15 +1975,12 @@ export function TerminalsSpace({
                   description: ev.description,
                   keywords: [ev.ref],
                 }))}
-                emptyMessage={
-                  evidenceCatalogRead.state === "error"
-                    ? "Échec de lecture des observations : saisissez la référence manuellement ou réessayez."
-                    : "Aucune observation enregistrée pour cette action : saisissez une référence de preuve disponible."
-                }
+                emptyMessage={evidenceEmptyMessage}
                 onValueChange={(value) => {
                   updateResolveDraft({ evidenceRef: value });
                 }}
               />
+              {renderEvidencePagination("resolve")}
               {evidenceCatalogRead.state === "error" ? (
                 <div
                   role="alert"

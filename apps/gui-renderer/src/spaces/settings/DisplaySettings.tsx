@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_THEME_PREFERENCE,
+  OVPT_THEME_STORAGE_KEY,
   THEME_PREFERENCE_KEY,
   readShortcutModePreference,
   readThemePreference,
@@ -93,7 +94,9 @@ export function DisplaySettings() {
   const [uiScale, setUiScale] = useState<UiScalePercent>(() => readUiScalePreference());
   const [unpersisted, setUnpersisted] = useState<UnpersistedPreferences>(EMPTY_UNPERSISTED);
   const storageUnavailable = hasAnyUnpersisted(unpersisted);
-  const storageUnavailableRef = useRef(false);
+  // AUI-5219 : suivre l'échec de persistance par préférence afin que la synchronisation `storage`
+  // des autres préférences reste active lorsqu'une seule clé échoue.
+  const unpersistedRef = useRef<UnpersistedPreferences>(EMPTY_UNPERSISTED);
   const inMemoryRef = useRef<{
     theme: ThemePreference;
     shortcutMode: SpaceShortcutMode;
@@ -105,8 +108,8 @@ export function DisplaySettings() {
   });
 
   useEffect(() => {
-    storageUnavailableRef.current = storageUnavailable;
-  }, [storageUnavailable]);
+    unpersistedRef.current = unpersisted;
+  }, [unpersisted]);
 
   const markPreferencePersistence = (
     key: keyof UnpersistedPreferences,
@@ -119,7 +122,7 @@ export function DisplaySettings() {
           : key === "uiScale"
             ? { ...prev, uiScale: !persisted }
             : { ...prev, shortcutMode: !persisted };
-      storageUnavailableRef.current = hasAnyUnpersisted(next);
+      unpersistedRef.current = next;
       return next;
     });
   };
@@ -156,27 +159,54 @@ export function DisplaySettings() {
           setShortcutMode(detailShortcut);
           applied = true;
         }
-        if (applied || storageUnavailableRef.current) {
+        if (applied) {
           return;
         }
       }
-      // Si le stockage local est indisponible, conserver les valeurs appliquées en mémoire.
-      if (storageUnavailableRef.current) {
-        return;
+
+      const storageKey = event instanceof StorageEvent ? event.key : null;
+      const locked = unpersistedRef.current;
+
+      const shouldSyncTheme =
+        !locked.theme &&
+        (storageKey === null ||
+          storageKey === THEME_PREFERENCE_KEY ||
+          storageKey === OVPT_THEME_STORAGE_KEY);
+      const shouldSyncScale =
+        !locked.uiScale && (storageKey === null || storageKey === UI_SCALE_STORAGE_KEY);
+      const shouldSyncShortcut =
+        !locked.shortcutMode && (storageKey === null || storageKey === SHORTCUT_MODE_STORAGE_KEY);
+
+      const fromStorageEvent = event?.type === "storage";
+      if (shouldSyncTheme) {
+        const nextTheme = readThemePreference() ?? DEFAULT_THEME_PREFERENCE;
+        inMemoryRef.current.theme = nextTheme;
+        setThemePref(nextTheme);
+        if (fromStorageEvent) {
+          applyDocumentPreferences({ theme: nextTheme });
+        }
       }
-      const nextTheme = readThemePreference() ?? DEFAULT_THEME_PREFERENCE;
-      const nextShortcut = readShortcutModePreference();
-      const nextScale = readUiScalePreference();
-      inMemoryRef.current = {
-        theme: nextTheme,
-        shortcutMode: nextShortcut,
-        uiScale: nextScale,
-      };
-      setThemePref(nextTheme);
-      setShortcutMode(nextShortcut);
-      setUiScale(nextScale);
+      if (shouldSyncScale) {
+        const nextScale = readUiScalePreference();
+        inMemoryRef.current.uiScale = nextScale;
+        setUiScale(nextScale);
+        if (fromStorageEvent) {
+          applyDocumentPreferences({ uiScale: nextScale });
+        }
+      }
+      if (shouldSyncShortcut) {
+        const nextShortcut = readShortcutModePreference();
+        inMemoryRef.current.shortcutMode = nextShortcut;
+        setShortcutMode(nextShortcut);
+        if (fromStorageEvent) {
+          applyDocumentPreferences({ shortcutMode: nextShortcut });
+        }
+      }
     };
     const unsubscribeBridge = subscribeOvptThemeBridge((snapshot) => {
+      if (unpersistedRef.current.theme) {
+        return;
+      }
       inMemoryRef.current.theme = snapshot.preference;
       setThemePref(snapshot.preference);
     });

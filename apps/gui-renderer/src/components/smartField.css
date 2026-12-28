@@ -99,7 +99,7 @@
 
 .smart-field-popover {
   z-index: 20;
-  inline-size: max(var(--trigger-width, 0px), 10rem);
+  inline-size: max(var(--trigger-width, 0px), min(24rem, calc(100vw - 24px)));
   max-inline-size: calc(100vw - 24px);
   max-block-size: min(18rem, 50vh);
   overflow: hidden;

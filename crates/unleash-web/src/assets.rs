@@ -210,6 +210,7 @@ fn is_known_spa_app_route(rel_path: &str) -> bool {
             | "knowledge"
             | "connectors"
             | "workspaces"
+            | "projects"
             | "reports"
             | "terminals"
             | "settings"
@@ -331,9 +332,13 @@ mod tests {
         );
         assert_eq!(js_resp.cache_control, "public, max-age=31536000, immutable");
 
-        // Fallback SPA sur route sans extension
+        // Fallback SPA sur route sans extension et sur /projects/<id.avec.points> (route In-AI-Guard)
         let spa_resp = assets.resolve("/projects/42").expect("spa fallback");
         assert_eq!(spa_resp.content_type, "text/html; charset=utf-8");
+        let spa_dotted_project = assets
+            .resolve("/projects/org.alpha.1")
+            .expect("spa fallback for dotted project route");
+        assert_eq!(spa_dotted_project.content_type, "text/html; charset=utf-8");
 
         // Pas de fallback SPA pour fichier inconnu avec extension, pour /api/* ni pour /healthz|/readyz (M310-07)
         assert!(assets.resolve("/missing.js").is_err());

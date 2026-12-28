@@ -1169,7 +1169,8 @@ a.control-button {
 }
 
 .provider-row[aria-pressed="true"] {
-  box-shadow: inset 3px 0 var(--color-accent-border);
+  outline: 1px solid var(--color-accent-border);
+  outline-offset: -1px;
 }
 
 .provider-row span,
@@ -1398,7 +1399,8 @@ a.control-button {
 }
 
 .space-list-row[data-selected="true"] {
-  box-shadow: inset 3px 0 0 var(--color-accent-border);
+  outline: 1px solid var(--color-accent-border);
+  outline-offset: -1px;
   background-color: var(--color-surface-subtle);
 }
 

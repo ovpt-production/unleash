@@ -219,7 +219,8 @@ button.catalog-row[aria-pressed="true"] {
 }
 
 button.catalog-row[aria-pressed="true"] {
-  box-shadow: inset 3px 0 var(--color-accent-border);
+  outline: 1px solid var(--color-accent-border);
+  outline-offset: -1px;
 }
 
 .catalog-row-name {
