@@ -70,7 +70,7 @@ describe("M309 shard-10 CSS/HTML reconciliation", () => {
   it("AUI-0831: pending step index removes opacity attenuation for WCAG AA contrast", () => {
     expect(ui2026Css).toMatch(/\.ui-flow-live-pill-index\s*\{[^}]*opacity:\s*1;/);
     expect(contrastRatio("#475569", "#f1f5f9")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio("#a7b4c6", "#18202a")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#94a3b8", "#192231")).toBeGreaterThanOrEqual(4.5);
   });
 
   it("AUI-0832: live step pills allow full wrapping without ellipsis truncation", () => {
@@ -136,9 +136,14 @@ describe("M309 shard-10 CSS/HTML reconciliation", () => {
     expect(contrastRatio("#415148", "#f4f7f4")).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("AUI-0873: remote auth card uses canonical 28rem width and --ovpt-shadow-md", () => {
+  it("AUI-0873: remote auth card uses canonical 28rem width, 4px Volt top bar and --ovpt-shadow-md", () => {
     expect(remoteAuthCss).toContain("width: min(100%, 28rem);");
-    expect(remoteAuthCss).toContain("border-top: 4px solid var(--ovpt-accent);");
+    expect(remoteAuthCss).toMatch(
+      /\.remote-auth-card::before\s*\{[^}]*block-size:\s*4px;[^}]*background-color:\s*var\(--ovpt-brand-volt\);/,
+    );
+    expect(ui2026Css).toMatch(
+      /\.ovpt-auth-gate__card::before\s*\{[^}]*block-size:\s*4px;[^}]*background-color:\s*var\(--ovpt-brand-volt\);/,
+    );
     expect(ui2026Css).toMatch(/\.remote-auth-card\s*\{[^}]*box-shadow:\s*var\(--ovpt-shadow-md\);/);
   });
 
@@ -166,7 +171,7 @@ describe("M309 shard-10 CSS/HTML reconciliation", () => {
     }
   });
 
-  it("AUI-1000 / AUI-0986 / AUI-0988 / AUI-0829 / AUI-0839: OVPT v2 palette has zero legacy hex leaks", () => {
+  it("AUI-1000 / AUI-0986 / AUI-0988 / AUI-0829 / AUI-0839: OVPT v2.1 Volt palette has zero legacy or cobalt blue leaks", () => {
     const allCss = [
       smartFieldCss,
       remoteAuthCss,
@@ -175,14 +180,36 @@ describe("M309 shard-10 CSS/HTML reconciliation", () => {
       appCss,
       tokensCss,
       ui2026Css,
-    ].join("\n");
-    expect(allCss.toLowerCase()).not.toContain("#151713");
-    expect(allCss.toLowerCase()).not.toContain("#303422");
-    expect(allCss.toLowerCase()).not.toContain("#e2f471");
-    expect(tokensCss).toContain("--ovpt-accent: #2563eb;");
-    expect(tokensCss).toContain("--xterm-selection: rgba(96, 165, 250, 0.34);");
+    ]
+      .join("\n")
+      .toLowerCase();
+    for (const forbidden of [
+      "#151713",
+      "#161714",
+      "#1c1f19",
+      "#272b23",
+      "#e2f471",
+      "#d6ea56",
+      "#c8de44",
+      "#efffa1",
+      "#171b07",
+      "#303422",
+      "#2563eb",
+      "#3b82f6",
+      "#1d4ed8",
+      "#60a5fa",
+    ]) {
+      expect(allCss).not.toContain(forbidden);
+    }
+    expect(tokensCss).toContain("--ovpt-accent: #0f172a;");
+    expect(tokensCss).toContain("--ovpt-brand-volt: #e2fa66;");
+    expect(tokensCss).toContain("--ovpt-link: #4d5e00;");
+    expect(tokensCss).toContain("--xterm-selection: rgba(226, 250, 102, 0.34);");
     expect(tokensCss).toContain("--chart-series-primary: var(--ovpt-accent);");
-    expect(contrastRatio("#2563eb", "#f0f4fe")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#0f172a", "#ffffff")).toBeGreaterThanOrEqual(17);
+    expect(contrastRatio("#0f172a", "#e2fa66")).toBeGreaterThanOrEqual(15);
+    expect(contrastRatio("#4d5e00", "#ffffff")).toBeGreaterThanOrEqual(7);
+    expect(contrastRatio("#e2fa66", "#090d16")).toBeGreaterThanOrEqual(16);
     expect(contrastRatio("#b91c1c", "#e8d2d6")).toBeGreaterThanOrEqual(4.5);
   });
 
@@ -294,6 +321,6 @@ describe("M309 shard-10 CSS/HTML reconciliation", () => {
     );
     expect(contrastRatio("#64748b", "#f8fafc")).toBeGreaterThanOrEqual(3);
     expect(contrastRatio("#64748b", "#0b0f14")).toBeGreaterThanOrEqual(3);
-    expect(contrastRatio("#64748b", "#18202a")).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio("#64748b", "#192231")).toBeGreaterThanOrEqual(3);
   });
 });

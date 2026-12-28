@@ -106,13 +106,14 @@
   position: relative;
 }
 .hierarchy-node {
+  position: relative;
+  overflow: hidden;
   inline-size: 100%;
   display: grid;
   align-content: start;
   gap: 0.5rem;
   padding: 1rem;
   border: 1px solid var(--color-border);
-  border-top: 3px solid var(--color-control-border);
   border-radius: var(--radius-panel);
   background: var(--color-surface);
   box-shadow: var(--shadow-card);
@@ -127,14 +128,22 @@
     border-color var(--transition-fast),
     box-shadow var(--transition-fast);
 }
-.hierarchy-node[data-agent-level="N+2"] {
-  border-top-color: var(--color-accent-border);
+.hierarchy-node::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  block-size: 3px;
+  background-color: var(--color-control-border);
 }
-.hierarchy-node[data-agent-level="N+1"] {
-  border-top-color: var(--ovpt-focus);
+.hierarchy-node[data-agent-level="N+2"]::before {
+  background-color: var(--color-accent-border);
 }
-.hierarchy-node[data-agent-level="N"] {
-  border-top-color: var(--color-success);
+.hierarchy-node[data-agent-level="N+1"]::before {
+  background-color: var(--ovpt-brand-volt-ui);
+}
+.hierarchy-node[data-agent-level="N"]::before {
+  background-color: var(--color-success);
 }
 .hierarchy-node-top {
   display: flex;

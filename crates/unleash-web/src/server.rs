@@ -4370,18 +4370,20 @@ fn build_error_response_with_cookies(
 }
 
 const OIDC_ERROR_PAGE_CSS: &str = "\
-:root{color-scheme:light dark;--bg:#FAFAF8;--card:#FFFFFF;--border:#E4E4DF;--fg:#101010;--muted:#5C5C57;--accent:#E2F471;--accent-fg:#171B07;--focus:#5555FF;--badge-bg:#FEF2F2;--badge-fg:#991B1B;--badge-bd:#FECACA}\
-@media (prefers-color-scheme:dark){:root{--bg:#151713;--card:#1C1F19;--border:#393A34;--fg:#F2F4EB;--muted:#B9BFAF;--accent:#E2F471;--accent-fg:#171B07;--focus:#8A8AFF;--badge-bg:#350B16;--badge-fg:#FFA0AD;--badge-bd:#7F1D1D}}\
+:root{color-scheme:light dark;--bg:#F8FAFC;--card:#FFFFFF;--border:#E2E8F0;--fg:#0F172A;--muted:#475569;--accent:#0F172A;--accent-hover:#1E293B;--accent-fg:#FFFFFF;--volt:#E2FA66;--focus:#0F172A;--focus-ring:rgba(226,250,102,.65);--badge-bg:#FEF2F2;--badge-fg:#B91C1C;--badge-bd:#DC2626}\
+@media (prefers-color-scheme:dark){:root{--bg:#0B0F14;--card:#131A24;--border:#253244;--fg:#F8FAFC;--muted:#94A3B8;--accent:#E2FA66;--accent-hover:#C5DE3B;--accent-fg:#090D16;--volt:#E2FA66;--focus:#E2FA66;--focus-ring:rgba(226,250,102,.34);--badge-bg:#35121B;--badge-fg:#FCA5A5;--badge-bd:#F87171}}\
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,sans-serif;line-height:1.5}\
-main{width:100%;max-width:460px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:32px;box-shadow:none}\
+main{position:relative;overflow:hidden;width:100%;max-width:460px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:32px;box-shadow:none}\
+main::before{content:'';position:absolute;inset:0 0 auto 0;height:4px;background:var(--volt)}\
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px;letter-spacing:.02em;color:var(--fg);margin-bottom:20px}\
-.dot{width:10px;height:10px;border-radius:999px;background:var(--accent);display:inline-block}\
+.dot{width:10px;height:10px;border-radius:2px;background:var(--volt);display:inline-block}\
 .badge{display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--badge-bg);color:var(--badge-fg);border:1px solid var(--badge-bd);margin-bottom:14px}\
 h1{margin:0 0 10px;font-size:21px;line-height:1.3;font-weight:700}\
 p{margin:0 0 24px;color:var(--muted);font-size:14.5px}\
 .actions{display:flex;gap:12px;flex-wrap:wrap}\
-a.btn{display:inline-flex;align-items:center;justify-content:center;padding:10px 18px;border-radius:10px;background:var(--accent);color:var(--accent-fg);text-decoration:none;font-weight:600;font-size:14px}\
-a.btn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}";
+a.btn{display:inline-flex;align-items:center;justify-content:center;padding:10px 18px;border-radius:8px;background:var(--accent);color:var(--accent-fg);text-decoration:none;font-weight:600;font-size:14px}\
+a.btn:hover{background:var(--accent-hover);box-shadow:0 0 0 2px var(--volt)}\
+a.btn:focus-visible{outline:2px solid var(--focus);outline-offset:2px;box-shadow:0 0 0 4px var(--focus-ring)}";
 
 fn accept_prefers_html(headers: &HeaderMap) -> bool {
     let mut html_q: f32 = 0.0;
@@ -4674,17 +4676,29 @@ mod tests {
     #[test]
     fn obs_m76_05_oidc_error_page_uses_canonical_ovpt_palette() {
         let css = OIDC_ERROR_PAGE_CSS.to_ascii_lowercase();
+        for forbidden in [
+            "#0f766e", "#14b8a6", "#151713", "#161714", "#1c1f19", "#272b23", "#e2f471", "#d6ea56",
+            "#c8de44", "#efffa1", "#171b07", "#2563eb", "#3b82f6", "#1d4ed8", "#60a5fa", "#5555ff",
+            "#8a8aff",
+        ] {
+            assert!(
+                !css.contains(forbidden),
+                "couleur héritée/interdite ({forbidden}) détectée dans OIDC_ERROR_PAGE_CSS"
+            );
+        }
         assert!(
-            !css.contains("#0f766e") && !css.contains("#14b8a6"),
-            "palette sarcelle héritée interdite dans OIDC_ERROR_PAGE_CSS"
+            css.contains("#f8fafc")
+                && css.contains("#0f172a")
+                && css.contains("#ffffff")
+                && css.contains("#e2fa66"),
+            "tokens Light Encre Noire + Volt OVPT v2.1 attendus dans OIDC_ERROR_PAGE_CSS"
         );
         assert!(
-            css.contains("#fafaf8") && css.contains("#e2f471"),
-            "tokens OVPT §0 (#FAFAF8, #E2F471) attendus dans OIDC_ERROR_PAGE_CSS"
-        );
-        assert!(
-            css.contains("#151713") && css.contains("box-shadow:none"),
-            "mode sombre OVPT (#151713) et box-shadow:none attendus"
+            css.contains("#0b0f14")
+                && css.contains("#131a24")
+                && css.contains("#090d16")
+                && css.contains("box-shadow:none"),
+            "mode sombre OVPT v2.1 (#0B0F14/#131A24/#E2FA66/#090D16) et box-shadow:none attendus"
         );
     }
 

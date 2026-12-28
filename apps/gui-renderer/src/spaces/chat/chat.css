@@ -701,8 +701,14 @@
 }
 
 .chat-markdown a {
-  color: inherit;
+  color: var(--ovpt-link);
+  text-decoration-color: var(--ovpt-brand-volt-border);
   text-underline-offset: 3px;
+}
+
+.chat-markdown a:hover {
+  color: var(--ovpt-link-hover);
+  text-decoration-color: currentColor;
 }
 
 .chat-markdown a[target="_blank"]::after {
