@@ -56,11 +56,11 @@ function readTerminalTheme(host: HTMLElement): ITheme {
     const background = readVar(["--ovpt-terminal-bg", "--xterm-bg", "--ovpt-canvas"], "#0b0f14");
     const foreground = readVar(
       ["--ovpt-terminal-fg", "--xterm-fg", "--ovpt-text-primary"],
-      "#f3f6fa",
+      "#f8fafc",
     );
     const selectionBackground = readVar(
       ["--ovpt-terminal-selection", "--xterm-selection"],
-      "rgba(96, 165, 250, 0.34)",
+      "rgba(226, 250, 102, 0.34)",
     );
     return {
       background,
@@ -96,7 +96,7 @@ function readTerminalTheme(host: HTMLElement): ITheme {
   );
   const selectionBackground = readVar(
     ["--ovpt-terminal-selection-light"],
-    "rgba(37, 99, 235, 0.2)",
+    "rgba(226, 250, 102, 0.4)",
   );
   return {
     background,
@@ -116,7 +116,7 @@ function readTerminalTheme(host: HTMLElement): ITheme {
     brightRed: "#b91c1c",
     brightGreen: "#15803d",
     brightYellow: "#92400e",
-    brightBlue: "#1d4ed8",
+    brightBlue: "#1e3a8a",
     brightMagenta: "#7e22ce",
     brightCyan: "#0e7490",
     brightWhite: "#0f172a",

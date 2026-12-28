@@ -534,8 +534,8 @@
 }
 .nav-section .nav-button[data-selected="true"],
 .nav-section .nav-button[aria-current="page"] {
-  border-color: transparent;
-  box-shadow: inset 3px 0 0 var(--ovpt-accent);
+  border-color: var(--ovpt-brand-volt-border);
+  box-shadow: inset 3px 0 0 var(--ovpt-active-bar);
 }
 .redesigned-grid .space-tabpanel > .space-panel.panel-card,
 .redesigned-grid .space-tabpanel > .space-stack > .space-panel.panel-card:first-child {
