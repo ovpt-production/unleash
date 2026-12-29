@@ -84,6 +84,10 @@ fn validate_strict_https_url(url: &Url) -> Result<(), ConnectorError> {
             if lower.is_empty()
                 || lower == "localhost"
                 || lower.ends_with(".localhost")
+                || lower == "metadata.goog"
+                || lower.ends_with(".metadata.goog")
+                || lower == "instance-data"
+                || lower.ends_with(".instance-data")
                 || std::path::Path::new(&lower)
                     .extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("local"))
@@ -141,6 +145,9 @@ fn validate_loopback_test_url(url: &Url) -> Result<(), ConnectorError> {
 pub(crate) const fn is_forbidden_ipv4(ip: Ipv4Addr) -> bool {
     let octets = ip.octets();
     let is_cgnat = octets[0] == 100 && (octets[1] & 0xc0) == 64;
+    let is_this_network = octets[0] == 0;
+    let is_reserved_future = octets[0] >= 240;
+    let is_benchmark = octets[0] == 198 && (octets[1] == 18 || octets[1] == 19);
     ip.is_loopback()
         || ip.is_private()
         || ip.is_link_local()
@@ -149,6 +156,9 @@ pub(crate) const fn is_forbidden_ipv4(ip: Ipv4Addr) -> bool {
         || ip.is_multicast()
         || ip.is_documentation()
         || is_cgnat
+        || is_this_network
+        || is_reserved_future
+        || is_benchmark
 }
 
 pub(crate) const fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
@@ -157,6 +167,7 @@ pub(crate) const fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
     let is_link_local = (segments[0] & 0xffc0) == 0xfe80;
     let is_site_local = (segments[0] & 0xffc0) == 0xfec0;
     let is_6to4 = segments[0] == 0x2002;
+    let is_teredo = segments[0] == 0x2001 && segments[1] == 0x0000;
     let is_ipv4_mapped = segments[0] == 0
         && segments[1] == 0
         && segments[2] == 0
@@ -168,6 +179,12 @@ pub(crate) const fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
         && segments[2] == 0
         && segments[3] == 0
         && segments[4] == 0
+        && segments[5] == 0;
+    let is_siit = segments[0] == 0
+        && segments[1] == 0
+        && segments[2] == 0
+        && segments[3] == 0
+        && segments[4] == 0xffff
         && segments[5] == 0;
     let is_nat64_well_known = segments[0] == 0x0064
         && segments[1] == 0xff9b
@@ -187,8 +204,10 @@ pub(crate) const fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
         || is_link_local
         || is_site_local
         || is_6to4
+        || is_teredo
         || is_ipv4_mapped
         || is_ipv4_compatible
+        || is_siit
         || is_nat64_well_known
         || is_nat64_local
         || mapped_forbidden

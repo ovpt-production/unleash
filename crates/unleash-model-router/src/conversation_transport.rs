@@ -589,13 +589,25 @@ pub struct ConversationExecution {
 }
 
 fn private_host(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost")
-        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
-            std::net::IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local(),
-            std::net::IpAddr::V6(v) => {
-                v.is_loopback() || v.is_unique_local() || v.is_unicast_link_local()
+    let trimmed = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.');
+    if trimmed.eq_ignore_ascii_case("localhost")
+        || trimmed.to_ascii_lowercase().ends_with(".localhost")
+    {
+        return true;
+    }
+    trimmed.parse::<std::net::IpAddr>().is_ok_and(|ip| {
+        let canonical = ip.to_canonical();
+        unleash_protocol::is_loopback_ip(canonical)
+            || unleash_protocol::is_private_network_ip(canonical)
+            || match canonical {
+                std::net::IpAddr::V4(v) => v.is_link_local(),
+                std::net::IpAddr::V6(v) => v.is_unicast_link_local(),
             }
-        })
+    })
 }
 
 #[cfg(test)]

@@ -74,7 +74,8 @@ pub use provider_profile::{
     ProviderDialect, ProviderDialectKind, ProviderKind, ProviderPricing,
     ProviderPricingStalePolicy, ProviderProfileLimits, ProviderProfilePayloadError,
     ProviderServerManagement, ProviderTlsConfig, SetProviderProfilePayload, WireDialect,
-    is_forbidden_extra_header_name, is_forbidden_remote_ip, is_loopback_ip, is_private_network_ip,
+    is_airgap_forbidden_provider_endpoint, is_forbidden_extra_header_name, is_forbidden_remote_ip,
+    is_known_external_cloud_llm_host, is_loopback_ip, is_private_network_ip,
 };
 pub use strict_json::{from_json_str_strict, parse_json_value_strict};
 pub use terminal_reconcile::{

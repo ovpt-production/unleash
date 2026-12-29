@@ -632,8 +632,17 @@ pub fn validate_no_permission_expansion(
     Ok(())
 }
 
+fn reject_nul_bytes(path: &Path) -> Result<(), ActionBrokerError> {
+    if path.as_os_str().as_encoded_bytes().contains(&0) {
+        return Err(ActionBrokerError::ScopeDenied {
+            reason: String::from("Octet NUL interdit dans un chemin de ressource"),
+        });
+    }
+    Ok(())
+}
+
 /// Valide qu'un chemin reste strictement confiné dans l'une des racines `allowed_roots`,
-/// en refusant `..`, `.claude/` et tout lien symbolique pointant hors racine (`REQ-SEC-005`).
+/// en refusant `..`, `.claude/`, tout octet NUL et tout lien symbolique pointant hors racine (`REQ-SEC-005`).
 ///
 /// # Errors
 /// Retourne [`ActionBrokerError::ScopeDenied`] si le chemin est invalide, échappe aux racines ou traverse un symlink sortant.
@@ -646,11 +655,15 @@ pub fn validate_path_within_roots(
             reason: String::from("Chemin de ressource vide"),
         });
     }
+    reject_nul_bytes(candidate)?;
 
     if allowed_roots.is_empty() {
         return Err(ActionBrokerError::ScopeDenied {
             reason: String::from("Aucune racine filesystem autorisée dans le mandat"),
         });
+    }
+    for root in allowed_roots {
+        reject_nul_bytes(root)?;
     }
 
     if candidate
@@ -735,6 +748,7 @@ pub fn validate_authority_mutation_provenance(
 }
 
 fn resolve_with_symlink_boundary(path: &Path) -> Result<PathBuf, ActionBrokerError> {
+    reject_nul_bytes(path)?;
     let lexical = normalize_lexical(path);
     if let Ok(canon) = std::fs::canonicalize(&lexical) {
         return Ok(canon);

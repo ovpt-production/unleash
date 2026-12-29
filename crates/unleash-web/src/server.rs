@@ -1983,6 +1983,20 @@ fn enforce_provider_profile_web_guards(
     payload: &serde_json::Map<String, serde_json::Value>,
     actor_label: &str,
 ) -> Result<(), HttpApiError> {
+    enforce_provider_profile_web_guards_with_flags(
+        payload,
+        actor_label,
+        resolve_local_only_enforced(state, None),
+        is_openrouter_free_only_env(),
+    )
+}
+
+fn enforce_provider_profile_web_guards_with_flags(
+    payload: &serde_json::Map<String, serde_json::Value>,
+    actor_label: &str,
+    local_only_enforced: bool,
+    openrouter_free_only: bool,
+) -> Result<(), HttpApiError> {
     let provider_kind = payload
         .get("provider_kind")
         .and_then(serde_json::Value::as_str)
@@ -1991,10 +2005,6 @@ fn enforce_provider_profile_web_guards(
         .to_ascii_lowercase();
     let placement_class = payload
         .get("placement_class")
-        .and_then(serde_json::Value::as_str)
-        .map(|s| s.trim().to_ascii_lowercase());
-    let locality = payload
-        .get("locality")
         .and_then(serde_json::Value::as_str)
         .map(|s| s.trim().to_ascii_lowercase());
     let endpoint = payload
@@ -2008,28 +2018,30 @@ fn enforce_provider_profile_web_guards(
         .unwrap_or("")
         .trim();
 
-    let is_external_cloud = match placement_class.as_deref() {
-        Some("external_cloud") => true,
-        Some("local_loopback" | "self_hosted_private") => false,
-        _ => {
-            if locality.as_deref() == Some("local_only") {
-                false
-            } else {
-                matches!(
-                    provider_kind.as_str(),
-                    "openai"
-                        | "anthropic"
-                        | "openrouter"
-                        | "google_gemini"
-                        | "google_vertex"
-                        | "azure_openai"
-                        | "bedrock"
-                )
-            }
-        }
-    };
+    let is_cloud_provider_kind = matches!(
+        provider_kind.as_str(),
+        "openai"
+            | "anthropic"
+            | "openrouter"
+            | "google_gemini"
+            | "google_vertex"
+            | "azure_openai"
+            | "bedrock"
+            | "mistral"
+            | "cohere"
+            | "groq"
+            | "together"
+            | "xai"
+            | "deepseek"
+    );
+    let require_loopback = placement_class.as_deref() == Some("local_loopback");
+    let endpoint_forbidden_in_airgap =
+        unleash_protocol::is_airgap_forbidden_provider_endpoint(endpoint, require_loopback);
+    let is_external_cloud = placement_class.as_deref() == Some("external_cloud")
+        || is_cloud_provider_kind
+        || endpoint_forbidden_in_airgap;
 
-    if resolve_local_only_enforced(state, None) && is_external_cloud {
+    if local_only_enforced && is_external_cloud {
         tracing::warn!(
             error_code = "AIRGAP_EXTERNAL_CLOUD_FORBIDDEN",
             actor = %actor_label,
@@ -2043,9 +2055,12 @@ fn enforce_provider_profile_web_guards(
 
     let endpoint_is_openrouter = Url::parse(endpoint)
         .ok()
-        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
+        })
         .is_some_and(|h| h == "openrouter.ai" || h.ends_with(".openrouter.ai"));
-    if is_openrouter_free_only_env() && (provider_kind == "openrouter" || endpoint_is_openrouter) {
+    if openrouter_free_only && (provider_kind == "openrouter" || endpoint_is_openrouter) {
         let is_free = !model.is_empty()
             && (model.ends_with(":free") || model.eq_ignore_ascii_case("openrouter/free"));
         if !is_free {
@@ -4164,6 +4179,9 @@ async fn handle_sse_events(
 
 #[cfg(test)]
 mod cldb_404_tests;
+
+#[cfg(test)]
+mod m314_security_audit_tests;
 
 async fn handle_secret_import_write_only(
     req: Request<Incoming>,

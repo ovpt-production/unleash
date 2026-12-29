@@ -889,6 +889,89 @@ const fn is_private_network_ipv4(ip: std::net::Ipv4Addr) -> bool {
     ip.is_private() || (octets[0] == 100 && (octets[1] & 0xc0) == 64)
 }
 
+/// Returns `true` when `host` (after stripping brackets, whitespace and trailing FQDN dots)
+/// identifies a known external cloud LLM provider domain.
+#[must_use]
+pub fn is_known_external_cloud_llm_host(host: &str) -> bool {
+    const CLOUD_SUFFIXES: &[&str] = &[
+        "openai.com",
+        "anthropic.com",
+        "openrouter.ai",
+        "googleapis.com",
+        "mistral.ai",
+        "cohere.ai",
+        "cohere.com",
+        "groq.com",
+        "together.xyz",
+        "x.ai",
+        "deepseek.com",
+        "azure.com",
+        "amazonaws.com",
+        "fireworks.ai",
+        "perplexity.ai",
+        "replicate.com",
+        "huggingface.co",
+    ];
+    let norm = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if norm.is_empty() {
+        return false;
+    }
+    CLOUD_SUFFIXES
+        .iter()
+        .any(|suffix| norm == *suffix || norm.ends_with(&format!(".{suffix}")))
+}
+
+/// Returns `true` when `endpoint` is forbidden under Airgap / `local_only` mode:
+/// - unparseable URL or missing host (fail-closed) when `endpoint` is non-empty,
+/// - non-loopback host when `require_loopback` is `true`,
+/// - known external cloud LLM domain (including trailing-dot FQDN forms),
+/// - public (non-loopback, non-private) or forbidden metadata IP literal.
+#[must_use]
+pub fn is_airgap_forbidden_provider_endpoint(endpoint: &str, require_loopback: bool) -> bool {
+    let trimmed = endpoint.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Ok(parsed) = url::Url::parse(trimmed) else {
+        return true;
+    };
+    let Some(host_str) = parsed.host_str() else {
+        return true;
+    };
+    let norm = host_str
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if norm.is_empty() {
+        return true;
+    }
+    let is_loopback = norm == "localhost"
+        || norm.ends_with(".localhost")
+        || norm.parse::<std::net::IpAddr>().is_ok_and(is_loopback_ip);
+    if require_loopback && !is_loopback {
+        return true;
+    }
+    if is_known_external_cloud_llm_host(&norm) {
+        return true;
+    }
+    if let Ok(ip) = norm.parse::<std::net::IpAddr>() {
+        if is_forbidden_remote_ip(ip) {
+            return true;
+        }
+        if !is_loopback_ip(ip) && !is_private_network_ip(ip) {
+            return true;
+        }
+    }
+    false
+}
+
 // Vérification uniquement structurelle. Placement, TLS, DNS et autorisation sont serveur.
 fn endpoint_shape(s: &str) -> bool {
     if !s.is_ascii()

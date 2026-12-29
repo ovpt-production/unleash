@@ -471,7 +471,8 @@ impl Assembler {
                     if !tool.ended {
                         return Err(StreamError::Interrupted);
                     }
-                    let Ok(arguments) = serde_json::from_str::<Value>(&tool.arguments) else {
+                    let Ok(arguments) = unleash_protocol::parse_json_value_strict(&tool.arguments)
+                    else {
                         self.terminal = Some(payload.to_owned());
                         return Ok(Some(ModelOutcome::InvalidSchema));
                     };

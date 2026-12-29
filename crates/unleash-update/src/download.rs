@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Téléchargement HTTP(S) borné en taille et en temps avec calcul SHA-256 à la volée (`Q-16`).
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use sha2::{Digest as _, Sha256};
@@ -117,8 +119,99 @@ impl StagedArtifact {
     }
 }
 
+const fn is_forbidden_update_ipv4(ip: Ipv4Addr, allow_loopback: bool) -> bool {
+    let octets = ip.octets();
+    let is_cgnat = octets[0] == 100 && (octets[1] & 0xc0) == 64;
+    let is_this_network = octets[0] == 0;
+    let is_reserved_future = octets[0] >= 240;
+    let is_benchmark = octets[0] == 198 && (octets[1] == 18 || octets[1] == 19);
+    if ip.is_loopback() {
+        return !allow_loopback;
+    }
+    ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || ip.is_documentation()
+        || is_cgnat
+        || is_this_network
+        || is_reserved_future
+        || is_benchmark
+}
+
+const fn is_forbidden_update_ipv6(ip: Ipv6Addr, allow_loopback: bool) -> bool {
+    if ip.is_loopback() {
+        return !allow_loopback;
+    }
+    let s = ip.segments();
+    let is_ula = (s[0] & 0xfe00) == 0xfc00;
+    let is_link_local = (s[0] & 0xffc0) == 0xfe80;
+    let is_site_local = (s[0] & 0xffc0) == 0xfec0;
+    let is_6to4 = s[0] == 0x2002;
+    let is_teredo = s[0] == 0x2001 && s[1] == 0x0000;
+    let is_doc = s[0] == 0x2001 && s[1] == 0x0db8;
+    let is_ipv4_mapped =
+        s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0xffff;
+    let is_ipv4_compatible =
+        s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0;
+    let is_siit = s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0xffff && s[5] == 0;
+    let is_nat64_well_known =
+        s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0;
+    let is_nat64_local = s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0x0001;
+    ip.is_unspecified()
+        || ip.is_multicast()
+        || is_ula
+        || is_link_local
+        || is_site_local
+        || is_6to4
+        || is_teredo
+        || is_doc
+        || is_ipv4_mapped
+        || is_ipv4_compatible
+        || is_siit
+        || is_nat64_well_known
+        || is_nat64_local
+}
+
+const fn is_forbidden_update_ip(ip: IpAddr, allow_loopback: bool) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_forbidden_update_ipv4(v4, allow_loopback),
+        IpAddr::V6(v6) => is_forbidden_update_ipv6(v6, allow_loopback),
+    }
+}
+
+fn is_forbidden_metadata_or_internal_domain(lower_no_dot: &str) -> bool {
+    lower_no_dot.is_empty()
+        || lower_no_dot == "metadata.google.internal"
+        || lower_no_dot == "metadata.goog"
+        || lower_no_dot.ends_with(".metadata.goog")
+        || lower_no_dot == "instance-data"
+        || lower_no_dot.ends_with(".instance-data")
+        || lower_no_dot == "instance-data.ec2.internal"
+        || lower_no_dot.ends_with(".internal")
+        || Path::new(lower_no_dot)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("local"))
+}
+
+fn is_airgap_env() -> bool {
+    let airgap_stack =
+        std::env::var("OVPT_STACK").is_ok_and(|raw| raw.trim().eq_ignore_ascii_case("airgap"));
+    let flag_false = |name: &str| {
+        std::env::var(name).is_ok_and(|raw| {
+            matches!(
+                raw.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "no" | "off"
+            )
+        })
+    };
+    airgap_stack || flag_false("AIFM_ALLOW_EXTERNAL") || flag_false("AIFM_EGRESS_CLOUD_ALLOWED")
+}
+
 /// Valide l'URL de l'artefact en refusant tout schéma non HTTPS (hors loopback autorisé),
-/// les informations d'authentification dans l'autorité et les fragments.
+/// les informations d'authentification dans l'autorité, les fragments et les cibles SSRF
+/// (IMDS, link-local, loopback hors mode test, RFC 1918, CGNAT, ULA, NAT64, IPv4-mapped).
 ///
 /// # Errors
 /// Retourne [`UpdateError::InsecureUrlRejected`] ou [`UpdateError::InvalidManifest`].
@@ -126,27 +219,98 @@ pub fn validate_asset_url(
     raw_url: &str,
     allow_insecure_loopback_http: bool,
 ) -> Result<url::Url, UpdateError> {
+    validate_asset_url_for_policy(raw_url, allow_insecure_loopback_http, false)
+}
+
+/// Valide l'URL de l'artefact avec prise en compte explicite du mode Airgap (`airgap_enforced`).
+/// En mode Airgap, toute URL externe non loopback est refusée fail-closed.
+///
+/// # Errors
+/// Retourne [`UpdateError::InsecureUrlRejected`] ou [`UpdateError::InvalidManifest`].
+pub fn validate_asset_url_for_policy(
+    raw_url: &str,
+    allow_insecure_loopback_http: bool,
+    airgap_enforced: bool,
+) -> Result<url::Url, UpdateError> {
     let parsed = parse_and_validate_base_url(raw_url)?;
     let Some(host) = parsed.host() else {
         return Err(UpdateError::InsecureUrlRejected(String::from(
             "hôte manquant dans l'URL",
         )));
     };
+    let is_loopback = match host {
+        url::Host::Domain(domain) => {
+            let lower = domain.trim_end_matches('.').to_ascii_lowercase();
+            lower == "localhost" || lower.ends_with(".localhost")
+        }
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+    };
     match parsed.scheme() {
-        "https" => Ok(parsed),
-        "http" => {
-            let is_loopback = match host {
-                url::Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
-                url::Host::Ipv4(ip) => ip.is_loopback(),
-                url::Host::Ipv6(ip) => ip.is_loopback(),
-            };
-            if allow_insecure_loopback_http && is_loopback {
-                Ok(parsed)
-            } else {
-                Err(UpdateError::InsecureUrlRejected(raw_url.to_owned()))
+        "https" => {}
+        "http" if allow_insecure_loopback_http && is_loopback => {}
+        _ => return Err(UpdateError::InsecureUrlRejected(raw_url.to_owned())),
+    }
+    if airgap_enforced && !(allow_insecure_loopback_http && is_loopback) {
+        return Err(UpdateError::InsecureUrlRejected(format!(
+            "téléchargement externe interdit en mode Airgap : {raw_url}"
+        )));
+    }
+    match host {
+        url::Host::Domain(domain) => {
+            let lower = domain.trim_end_matches('.').to_ascii_lowercase();
+            if is_loopback {
+                if !allow_insecure_loopback_http {
+                    return Err(UpdateError::InsecureUrlRejected(raw_url.to_owned()));
+                }
+            } else if is_forbidden_metadata_or_internal_domain(&lower) {
+                return Err(UpdateError::InsecureUrlRejected(raw_url.to_owned()));
             }
         }
-        _ => Err(UpdateError::InsecureUrlRejected(raw_url.to_owned())),
+        url::Host::Ipv4(ip) => {
+            if is_forbidden_update_ipv4(ip, allow_insecure_loopback_http) {
+                return Err(UpdateError::InsecureUrlRejected(raw_url.to_owned()));
+            }
+        }
+        url::Host::Ipv6(ip) => {
+            if is_forbidden_update_ipv6(ip, allow_insecure_loopback_http) {
+                return Err(UpdateError::InsecureUrlRejected(raw_url.to_owned()));
+            }
+        }
+    }
+    Ok(parsed)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct UpdateAntiSsrfDnsResolver {
+    allow_loopback: bool,
+}
+
+impl reqwest::dns::Resolve for UpdateAntiSsrfDnsResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let allow_loopback = self.allow_loopback;
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let trimmed = host.trim_start_matches('[').trim_end_matches(']');
+            let candidates: Vec<SocketAddr> = if let Ok(ip) = trimmed.parse::<IpAddr>() {
+                vec![SocketAddr::new(ip, 0)]
+            } else {
+                tokio::net::lookup_host((trimmed, 0)).await?.collect()
+            };
+            let allowed: Vec<SocketAddr> = candidates
+                .into_iter()
+                .filter(|addr| !is_forbidden_update_ip(addr.ip(), allow_loopback))
+                .collect();
+            if allowed.is_empty() {
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "résolution DNS de mise à jour refusée par la politique anti-SSRF",
+                ))
+                    as Box<dyn std::error::Error + Send + Sync>);
+            }
+            let addrs: reqwest::dns::Addrs = Box::new(allowed.into_iter());
+            Ok(addrs)
+        })
     }
 }
 
@@ -258,13 +422,20 @@ pub async fn download_verified_artifact(
             max_bytes: config.max_bytes,
         });
     }
-    let url = validate_asset_url(&manifest.asset_url, config.allow_insecure_loopback_http)?;
+    let url = validate_asset_url_for_policy(
+        &manifest.asset_url,
+        config.allow_insecure_loopback_http,
+        is_airgap_env(),
+    )?;
     let https_only = url.scheme() == "https";
 
     let client = reqwest::Client::builder()
         .tls_backend_rustls()
         .https_only(https_only)
         .no_proxy()
+        .dns_resolver(Arc::new(UpdateAntiSsrfDnsResolver {
+            allow_loopback: config.allow_insecure_loopback_http,
+        }))
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .connect_timeout(config.connect_timeout)

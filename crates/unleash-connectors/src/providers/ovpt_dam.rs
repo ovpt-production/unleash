@@ -37,7 +37,7 @@ use url::{Host, Url};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::policy::{HttpTimeouts, is_forbidden_ipv4, is_forbidden_ipv6};
+use crate::policy::{HttpTimeouts, is_forbidden_ipv4};
 use crate::types::ConnectorError;
 
 /// Contrat service canonique entre Unleash et OVPT-DAM (`INT-015`).
@@ -167,41 +167,90 @@ impl OvptDamEndpointPolicy {
     }
 }
 
+const fn is_forbidden_cluster_dam_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    let is_cgnat = octets[0] == 100 && (octets[1] & 0xc0) == 64;
+    let is_this_network = octets[0] == 0;
+    let is_reserved_future = octets[0] >= 240;
+    ip.is_link_local()
+        || ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+        || ip.is_documentation()
+        || is_cgnat
+        || is_this_network
+        || is_reserved_future
+}
+
+const fn is_forbidden_cluster_dam_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    let s = ip.segments();
+    let is_link_local = (s[0] & 0xffc0) == 0xfe80;
+    let is_site_local = (s[0] & 0xffc0) == 0xfec0;
+    let is_6to4 = s[0] == 0x2002;
+    let is_teredo = s[0] == 0x2001 && s[1] == 0x0000;
+    let is_ipv4_mapped =
+        s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0xffff;
+    let is_ipv4_compatible =
+        s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0;
+    let is_siit = s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0xffff && s[5] == 0;
+    let is_nat64_well_known =
+        s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0;
+    let is_nat64_local = s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0x0001;
+    // Endpoints IMDS IPv6 cloud (AWS Nitro fd00:ec2::254, OCI/cloud fd20:ce::254)
+    let is_cloud_imds_v6 = (s[0] == 0xfd00 && s[1] == 0x0ec2) || (s[0] == 0xfd20 && s[1] == 0x00ce);
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || is_link_local
+        || is_site_local
+        || is_6to4
+        || is_teredo
+        || is_ipv4_mapped
+        || is_ipv4_compatible
+        || is_siit
+        || is_nat64_well_known
+        || is_nat64_local
+        || is_cloud_imds_v6
+}
+
 fn validate_cluster_dam_host(host: &Host<&str>) -> Result<(), ConnectorError> {
     match host {
         Host::Domain(domain) => {
             let lower = domain.trim_end_matches('.').to_ascii_lowercase();
-            if lower.is_empty() || lower == "localhost" || lower.ends_with(".localhost") {
+            if lower.is_empty()
+                || lower == "localhost"
+                || lower.ends_with(".localhost")
+                || lower == "metadata.google.internal"
+                || lower == "metadata.goog"
+                || lower.ends_with(".metadata.goog")
+                || lower == "instance-data"
+                || lower.ends_with(".instance-data")
+                || lower == "instance-data.ec2.internal"
+            {
                 return Err(ConnectorError::ScopeDenied {
-                    reason: "hôte localhost interdit en mode ClusterMtlsHttps".to_owned(),
+                    reason: "hôte localhost ou métadonnées cloud interdit en mode ClusterMtlsHttps"
+                        .to_owned(),
                 });
             }
             Ok(())
         }
         Host::Ipv4(ip) => {
-            if ip.is_link_local()
-                || ip.is_loopback()
-                || ip.is_unspecified()
-                || ip.is_multicast()
-                || ip.is_broadcast()
-                || ip.is_documentation()
-            {
+            if is_forbidden_cluster_dam_ipv4(*ip) {
                 return Err(ConnectorError::ScopeDenied {
-                    reason: "adresse IPv4 IMDS/link-local/loopback/multicast interdite pour DAM"
-                        .to_owned(),
+                    reason:
+                        "adresse IPv4 IMDS/link-local/loopback/CGNAT/réservée interdite pour DAM"
+                            .to_owned(),
                 });
             }
             Ok(())
         }
         Host::Ipv6(ip) => {
-            if ip.is_loopback()
-                || ip.is_unspecified()
-                || ip.is_multicast()
-                || (ip.segments()[0] & 0xffc0) == 0xfe80
-            {
+            if is_forbidden_cluster_dam_ipv6(*ip) {
                 return Err(ConnectorError::ScopeDenied {
-                    reason: "adresse IPv6 link-local/loopback/multicast interdite pour DAM"
-                        .to_owned(),
+                    reason:
+                        "adresse IPv6 IMDS/link-local/loopback/NAT64/6to4/mappée interdite pour DAM"
+                            .to_owned(),
                 });
             }
             Ok(())
@@ -234,20 +283,10 @@ impl reqwest::dns::Resolve for DamDnsResolver {
                     }
                     match ip {
                         IpAddr::V4(v4) => {
-                            !v4.is_link_local()
-                                && !v4.is_loopback()
-                                && !v4.is_unspecified()
-                                && !v4.is_multicast()
-                                && !v4.is_broadcast()
+                            !is_forbidden_cluster_dam_ipv4(v4)
                                 && (!is_forbidden_ipv4(v4) || v4.is_private())
                         }
-                        IpAddr::V6(v6) => {
-                            !v6.is_loopback()
-                                && !v6.is_unspecified()
-                                && !v6.is_multicast()
-                                && (v6.segments()[0] & 0xffc0) != 0xfe80
-                                && !is_forbidden_ipv6(v6)
-                        }
+                        IpAddr::V6(v6) => !is_forbidden_cluster_dam_ipv6(v6),
                     }
                 })
                 .collect();
