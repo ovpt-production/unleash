@@ -111,7 +111,7 @@ fn setup_store() -> (
 fn queue_and_admit(
     store: &UnleashStore,
     project: ProjectId,
-    nonce: u128,
+    seq: u128,
 ) -> (Uuid, unleash_domain::ActionId) {
     let auth = store.daemon_state().unwrap().authority_generation;
     let asst: ConversationAssistantRequest = serde_json::from_value(json!({
@@ -126,10 +126,10 @@ fn queue_and_admit(
         .send_human_message_with_assistant(
             SendHumanMessageRequest {
                 actor_id: generation_fixture::actor(),
-                command_id: CommandId::from_u128(0x4420_1000 + nonce),
-                request_id: RequestId::from_u128(0x4420_2000 + nonce),
+                command_id: CommandId::from_u128(0x4420_1000 + seq),
+                request_id: RequestId::from_u128(0x4420_2000 + seq),
                 authority_generation: auth,
-                conversation_id: Some(Uuid::from_u128(0x4420_3000 + nonce)),
+                conversation_id: Some(Uuid::from_u128(0x4420_3000 + seq)),
                 project_id: Some(project),
                 mission_id: None,
                 subject_kind: ConversationSubjectKind::Project,
@@ -182,11 +182,11 @@ fn simulate_dispatched(
     action_id: unleash_domain::ActionId,
     action_state: &str,
     obs: Option<&ConversationResponseObservation>,
-    nonce: u128,
+    seq: u128,
 ) {
-    let disp = DispatchId::from_u128(0x4420_4000 + nonce);
-    let eval_id = Uuid::from_u128(0x4420_5000 + nonce).to_string();
-    let ev_id = Uuid::from_u128(0x4420_6000 + nonce).to_string();
+    let disp = DispatchId::from_u128(0x4420_4000 + seq);
+    let eval_id = Uuid::from_u128(0x4420_5000 + seq).to_string();
+    let ev_id = Uuid::from_u128(0x4420_6000 + seq).to_string();
     let st = action_state.to_owned();
     let obs_json = obs.map(|o| serde_json::to_string(o).unwrap());
     let phase_json = obs.map(|o| {
@@ -287,7 +287,7 @@ fn cldb_442_conversation_settles_actual_usage_and_releases_observed_failure() {
         assert_eq!(
             b.spent_micros.as_u64(),
             20,
-            "CLDB-442: le reglement doit debiter l'usage reel (20 micros) et non le plafond reserve ({reserved1})"
+            "CLDB-442: le reglement doit debiter l'usage reel (20 micros) et non le plafond reserve"
         );
         assert_eq!(b.reserved_micros, MicrosAmount::ZERO);
     }
