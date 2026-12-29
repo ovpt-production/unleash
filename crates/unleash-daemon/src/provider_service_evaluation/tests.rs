@@ -1094,7 +1094,7 @@ fn launch_permit_starts_packaged_host() -> TestResult {
     Ok(())
 }
 
-fn wait_child_exited(child: &unleash_platform::ProcessIdentity) -> TestResult {
+fn wait_child_exited(child: &unleash_platform::OsProcessIdentity) -> TestResult {
     let exit_deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         if matches!(
