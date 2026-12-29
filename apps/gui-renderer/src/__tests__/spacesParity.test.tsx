@@ -247,7 +247,9 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     for (const tab of tabs) {
       await user.click(tab);
       expect(tab).toHaveAttribute("aria-selected", "true");
-      expect(await banner.findByText(/Connexion locale · connecté/)).toHaveClass("badge-success");
+      const tabStatusBadge = await banner.findByTestId("connection-status-badge");
+      expect(tabStatusBadge).toHaveTextContent(/Connexion locale · connecté/);
+      expect(tabStatusBadge).toHaveClass("badge-success");
       expect(document.getElementById(tab.getAttribute("aria-controls") ?? "")).toHaveAttribute(
         "role",
         "tabpanel",
