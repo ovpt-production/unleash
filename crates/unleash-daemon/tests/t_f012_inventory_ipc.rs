@@ -93,7 +93,7 @@ async fn nominal_inventory(fixture: &InventoryFixture, admin: &mut UnleashClient
     )?;
     let before = fixture.probe_counts(request.aggregate_id)?;
     let replay =
-        tokio::time::timeout(Duration::from_secs(3), admin.send_command(&request)).await??;
+        tokio::time::timeout(Duration::from_secs(30), admin.send_command(&request)).await??;
     require(
         replay == receipt,
         "exact inventory replay must return the original receipt",

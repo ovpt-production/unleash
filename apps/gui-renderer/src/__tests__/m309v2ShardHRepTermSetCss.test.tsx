@@ -412,7 +412,7 @@ describe("M309v2 Shard H — Reports, Diff & Comparison", () => {
 
     // AUI-4833: two distinct disclosure titles (no duplicate "Détails techniques")
     expect(screen.getByText("Références et métadonnées du rapport")).toBeVisible();
-    expect(screen.getByText("Détails du rendu")).toBeVisible();
+    expect(await screen.findByText("Détails du rendu")).toBeVisible();
 
     // AUI-4834: export form row uses aligned-end class
     expect(container.querySelector(".space-actions-align-end")).not.toBeNull();
