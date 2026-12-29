@@ -59,8 +59,47 @@ function isUsableProfile(profile: ProviderProfileRow): boolean {
   return profile.subjectStatus !== "revoked" && profile.subjectStatus !== "suspended";
 }
 
-function decodeAnyItemExists(value: unknown): boolean {
-  return decodeRecordList(value, ["items", "runs", "conversations"]).length > 0;
+function matchesEnterpriseModelProfile(profile: ProviderProfileRow, target: string): boolean {
+  const normalized = target.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return (
+    profile.id.trim().toLowerCase() === normalized ||
+    profile.model.trim().toLowerCase() === normalized ||
+    profile.reference.trim().toLowerCase() === normalized
+  );
+}
+
+// R2-V1-AUI-3103 : ne valider "Première action" que sur une exécution réellement terminée
+// ou une conversation contenant au moins un message envoyé.
+function decodeCompletedRunExists(value: unknown): boolean {
+  return decodeRecordList(value, ["items", "runs"]).some((rec) => {
+    const state = typeof rec.state === "string" ? rec.state.trim().toLowerCase() : "";
+    return state === "succeeded" || state === "completed";
+  });
+}
+
+function decodeActiveConversationExists(value: unknown): boolean {
+  return decodeRecordList(value, ["items", "conversations"]).some((rec) => {
+    const msgCount =
+      typeof rec.message_count === "number"
+        ? rec.message_count
+        : typeof rec.messages_count === "number"
+          ? rec.messages_count
+          : typeof rec.turn_count === "number"
+            ? rec.turn_count
+            : typeof rec.turns_count === "number"
+              ? rec.turns_count
+              : null;
+    if (msgCount !== null) {
+      return msgCount > 0;
+    }
+    if (Array.isArray(rec.messages)) {
+      return rec.messages.length > 0;
+    }
+    return Boolean(rec.last_message_at ?? rec.last_message_at_ms ?? rec.last_user_message_at);
+  });
 }
 
 function pushGuidedSetupHistory(open: boolean, draftId: string | null): void {
@@ -133,22 +172,24 @@ export function OverviewSpace({
   const [showGuidedSetup, setShowGuidedSetup] = useState(
     () => readUrlSearchParam("guidedSetup") === "1" || Boolean(readUrlSearchParam("guidedDraft")),
   );
-  const [resumeDraftTarget, setResumeDraftTarget] = useState<GuidedResumeTarget | null>(() => {
+  const [resumeDraftState, setResumeDraftState] = useState<{
+    readonly projectId: string | null;
+    readonly target: GuidedResumeTarget;
+  } | null>(() => {
     const draftId = readUrlSearchParam("guidedDraft");
     return draftId
       ? {
-          draftId,
-          name: "",
-          templateVersionId: "",
-          revision: 0,
-          state: "draft",
-          nonce: 1,
+          projectId: null,
+          target: {
+            draftId,
+            name: "",
+            templateVersionId: "",
+            revision: 0,
+            state: "draft",
+            nonce: 1,
+          },
         }
       : null;
-  });
-  useUrlSearchParamSync({
-    guidedSetup: showGuidedSetup ? "1" : null,
-    guidedDraft: showGuidedSetup ? (resumeDraftTarget?.draftId ?? null) : null,
   });
 
   const [showResolvedAlerts, setShowResolvedAlerts] = useState(false);
@@ -171,16 +212,19 @@ export function OverviewSpace({
       setShowGuidedSetup(nextOpen);
       if (nextOpen && nextDraftId) {
         resumeNonce.current += 1;
-        setResumeDraftTarget({
-          draftId: nextDraftId,
-          name: "",
-          templateVersionId: "",
-          revision: 0,
-          state: "draft",
-          nonce: resumeNonce.current,
+        setResumeDraftState({
+          projectId: null,
+          target: {
+            draftId: nextDraftId,
+            name: "",
+            templateVersionId: "",
+            revision: 0,
+            state: "draft",
+            nonce: resumeNonce.current,
+          },
         });
       } else if (!nextOpen) {
-        setResumeDraftTarget(null);
+        setResumeDraftState(null);
       }
     };
     window.addEventListener("popstate", onPopState);
@@ -220,6 +264,38 @@ export function OverviewSpace({
   const isLoaded = !daemonDisconnected && (loadedExplicitly || autoLoad);
   const projectsDir = useProjectDirectory(transport, null, effectiveAttempt, isLoaded);
   const projectId = projectsDir.selectedProjectId;
+  const previousProjectIdRef = useRef<string | null>(projectId);
+
+  // R2-V1-AUI-1162 : purger resumeDraftTarget dès que projectId change vers un autre projet.
+  useEffect(() => {
+    const prevProjectId = previousProjectIdRef.current;
+    previousProjectIdRef.current = projectId;
+    if (prevProjectId !== null && projectId !== prevProjectId) {
+      setResumeDraftState((current) => {
+        if (current === null) {
+          return null;
+        }
+        if (current.projectId !== null && current.projectId === projectId) {
+          return current;
+        }
+        return null;
+      });
+    }
+  }, [projectId]);
+
+  const resumeDraftTarget =
+    resumeDraftState !== null &&
+    (resumeDraftState.projectId === null ||
+      projectId === null ||
+      resumeDraftState.projectId === projectId)
+      ? resumeDraftState.target
+      : null;
+
+  useUrlSearchParamSync({
+    guidedSetup: showGuidedSetup ? "1" : null,
+    guidedDraft: showGuidedSetup ? (resumeDraftTarget?.draftId ?? null) : null,
+  });
+
   const global = isLoaded ? GLOBAL_REQUEST : null;
 
   // AUI-0805 : filtre les alertes actives par défaut et gère la pagination par curseur.
@@ -381,16 +457,34 @@ export function OverviewSpace({
         isUsableProfile(profile) &&
         (profile.qualification === "qualified" || profile.qualification === "ready"),
     );
+  // R2-V1-AUI-3102 : vérifier la qualification du profil exact désigné par enterpriseModelLabel.
+  const enterpriseModelDirectlyQualified = Boolean(
+    enterpriseModelLabel &&
+    profilesData !== null &&
+    profilesData.some(
+      (profile) =>
+        isUsableProfile(profile) &&
+        (profile.qualification === "qualified" || profile.qualification === "ready") &&
+        matchesEnterpriseModelProfile(profile, enterpriseModelLabel),
+    ),
+  );
+  const needsProfileProbe =
+    !hasDirectlyQualifiedModel ||
+    Boolean(enterpriseModelLabel && !enterpriseModelDirectlyQualified);
 
   const unverifiedCandidates = useMemo(
     () =>
-      usableScopedProfiles && !hasDirectlyQualifiedModel
+      usableScopedProfiles && needsProfileProbe
         ? usableScopedProfiles.filter(
             ({ profile }) =>
-              profile.qualification !== "qualified" && profile.qualification !== "ready",
+              profile.qualification !== "qualified" &&
+              profile.qualification !== "ready" &&
+              (!hasDirectlyQualifiedModel ||
+                (enterpriseModelLabel !== null &&
+                  matchesEnterpriseModelProfile(profile, enterpriseModelLabel))),
           )
         : [],
-    [hasDirectlyQualifiedModel, usableScopedProfiles],
+    [enterpriseModelLabel, hasDirectlyQualifiedModel, needsProfileProbe, usableScopedProfiles],
   );
   const pendingProbeSignature = useMemo(
     () =>
@@ -409,7 +503,7 @@ export function OverviewSpace({
     if (
       !isLoaded ||
       !usableScopedProfiles ||
-      hasDirectlyQualifiedModel ||
+      !needsProfileProbe ||
       pendingProbeSignature.length === 0
     ) {
       return;
@@ -448,8 +542,8 @@ export function OverviewSpace({
     };
   }, [
     effectiveAttempt,
-    hasDirectlyQualifiedModel,
     isLoaded,
+    needsProfileProbe,
     pendingProbeSignature,
     transport,
     unverifiedCandidates,
@@ -477,8 +571,23 @@ export function OverviewSpace({
   );
   const hasVerifiedQualifiedModel =
     profilesData !== null && profilesData.some(isOverviewProfileQualified);
+  const enterpriseModelVerified = Boolean(
+    enterpriseModelLabel &&
+    profilesData !== null &&
+    profilesData.some(
+      (profile) =>
+        isOverviewProfileQualified(profile) &&
+        matchesEnterpriseModelProfile(profile, enterpriseModelLabel),
+    ),
+  );
 
-  // AUI-1068 : ne conclure à l’absence de modèle qu’après vérification complète de toutes les portées.
+  // R2-V1-AUI-1068 : inclure l'état de chargement des deux portées de profils dans
+  // modelVerificationUnknown même lorsque la liste des projets est vide.
+  const profilesStillLoading =
+    isLoaded &&
+    (profilesRead.state === "loading" ||
+      (projectId !== null && projectProfilesRead.state === "loading") ||
+      !probeSettledForSignature);
   const modelVerificationComplete =
     userProfilesComplete &&
     projectProfilesComplete &&
@@ -491,6 +600,7 @@ export function OverviewSpace({
     !hasVerifiedQualifiedModel &&
     !modelVerificationComplete &&
     (anyProfileReadError ||
+      profilesStillLoading ||
       probeFailedCount > 0 ||
       probeTruncatedCount > 0 ||
       profilesRead.state === "ready" ||
@@ -498,17 +608,16 @@ export function OverviewSpace({
 
   const showQuickstart = isLoaded && (projectsKnownEmpty || modelsKnownUnconfigured);
 
-  // AUI-3103 : vérifie la première action à partir d’exécutions (actives ou terminées),
-  // d’une automatisation appliquée ou d’une conversation existante — jamais d’un simple objectif ou brouillon.
+  // R2-V1-AUI-3103 : vérifie la première action à partir d’une exécution réellement terminée,
+  // d’une automatisation appliquée ou d’une conversation ayant effectivement reçu un message.
   const hasFirstActionFromOverview = Boolean(
     displayedOverview &&
-    (displayedOverview.activeRunsCount > 0 ||
-      displayedOverview.guidedSetupDrafts.some((draft) => draft.state === "applied")),
+    displayedOverview.guidedSetupDrafts.some((draft) => draft.state === "applied"),
   );
   const firstActionProbeReq = useMemo<GuiQueryInput | null>(
     () =>
       showQuickstart && !hasFirstActionFromOverview && projectId !== null
-        ? { project_id: projectId, payload: { page_size: 1 } }
+        ? { project_id: projectId, payload: { page_size: 20 } }
         : null,
     [hasFirstActionFromOverview, projectId, showQuickstart],
   );
@@ -516,14 +625,14 @@ export function OverviewSpace({
     transport,
     "ListRuns",
     firstActionProbeReq,
-    decodeAnyItemExists,
+    decodeCompletedRunExists,
     effectiveAttempt,
   );
   const anyConvRead = useIpcRead(
     transport,
     "ListConversations",
     firstActionProbeReq,
-    decodeAnyItemExists,
+    decodeActiveConversationExists,
     effectiveAttempt,
   );
   const hasFirstActionDone =
@@ -624,18 +733,24 @@ export function OverviewSpace({
       ]
     : [];
 
-  const modelStepMessage = hasVerifiedQualifiedModel
-    ? enterpriseManaged
-      ? enterpriseModelLabel
+  const modelStepMessage = enterpriseManaged
+    ? enterpriseModelLabel
+      ? enterpriseModelVerified
         ? `Modèle gouverné vérifié : ${enterpriseModelLabel}.`
-        : "Un modèle gouverné vérifié est prêt."
-      : "Un modèle prêt à l’emploi est disponible."
-    : enterpriseManaged && enterpriseRelayConfigured
-      ? enterpriseModelLabel
-        ? `Relais d’entreprise configuré (${enterpriseModelLabel}) — disponibilité non vérifiée.`
-        : "Relais d’entreprise configuré — disponibilité non vérifiée."
-      : enterpriseManaged
-        ? "Modèles gérés par l’organisation — aucun relais ni profil vérifié (disponibilité inconnue)."
+        : hasVerifiedQualifiedModel
+          ? "Un profil gouverné est prêt ; le modèle d’organisation configuré n’est pas encore vérifié."
+          : enterpriseRelayConfigured
+            ? `Relais d’entreprise configuré (${enterpriseModelLabel}) — disponibilité non vérifiée.`
+            : "Modèles gérés par l’organisation — aucun relais ni profil vérifié (disponibilité inconnue)."
+      : hasVerifiedQualifiedModel
+        ? "Un modèle gouverné vérifié est prêt."
+        : enterpriseRelayConfigured
+          ? "Relais d’entreprise configuré — disponibilité non vérifiée."
+          : "Modèles gérés par l’organisation — aucun relais ni profil vérifié (disponibilité inconnue)."
+    : hasVerifiedQualifiedModel
+      ? "Un modèle prêt à l’emploi est disponible."
+      : profilesStillLoading && !anyProfileReadError
+        ? "Vérification des modèles en cours…"
         : modelVerificationUnknown
           ? "Disponibilité des modèles non vérifiée (lecture partielle ou indisponible)."
           : "Ajoutez un modèle local ou cloud pour démarrer.";
@@ -643,7 +758,7 @@ export function OverviewSpace({
   const handleToggleGuidedSetup = useCallback(() => {
     const nextOpen = !showGuidedSetup;
     if (nextOpen) {
-      setResumeDraftTarget(null);
+      setResumeDraftState(null);
     }
     setShowGuidedSetup(nextOpen);
     pushGuidedSetupHistory(nextOpen, null);
@@ -883,9 +998,9 @@ export function OverviewSpace({
               <Skeleton variant="space" label="Chargement de l’assistant d’automatisation…" />
             }
           >
-            {/* AUI-1162 : isole l’état embarqué d’AutomationsSpace lors d’un changement de projet. */}
+            {/* R2-V1-AUI-1162 : isole l’état embarqué d’AutomationsSpace lors d’un changement de projet. */}
             <AutomationsSpace
-              key={projectId ?? "all"}
+              key={projectId ?? "none"}
               transport={transport}
               projectId={projectId}
               showParityDrawer={false}
@@ -954,38 +1069,89 @@ export function OverviewSpace({
                 </p>
               ) : null}
               <div className="ui-analytics-grid" aria-label="Visualisations d’activité et capacité">
-                <OverviewActivityChart
-                  data={[
-                    { label: "Projets", count: displayedOverview.projectsCount, tone: "primary" },
-                    {
-                      label: "Objectifs",
-                      count: displayedOverview.activeGoalsCount,
-                      tone: "indigo",
-                    },
-                    {
-                      label: "Missions",
-                      count: displayedOverview.activeMissionsCount,
-                      tone: "success",
-                    },
-                    {
-                      label: "Exécutions",
-                      count: displayedOverview.activeRunsCount,
-                      tone: "amber",
-                    },
-                  ]}
-                  qualifiedModels={qualifiedModelsCount}
-                  totalModels={totalModelsCount}
-                  modelsStatus={chartModelsStatus}
-                  scopeTitle="Activité · tous les projets"
-                  modelsScopeLabel={modelsScopeLabel}
-                />
-                <CapacityGaugeChart
-                  activeSlots={activePoolSlots}
-                  configuredLimit={configuredPoolLimit}
-                  hardMaxLimit={hardPoolLimit}
-                  controlReservedUnits={controlReserveSlots}
-                  compact
-                />
+                {displayedOverview.projectsCount +
+                  displayedOverview.activeGoalsCount +
+                  displayedOverview.activeMissionsCount +
+                  displayedOverview.activeRunsCount ===
+                0 ? (
+                  <section
+                    className="overview-activity-empty"
+                    data-testid="overview-activity-empty"
+                    aria-label="Activité · tous les projets"
+                  >
+                    <div className="overview-capacity-header">
+                      <strong>Activité · tous les projets</strong>
+                      <span className="space-muted">{modelsScopeLabel}</span>
+                    </div>
+                    <p className="space-muted">
+                      Aucune activité enregistrée pour le moment. Créez un projet ou posez une
+                      question pour suivre vos objectifs, missions et exécutions ici.
+                    </p>
+                  </section>
+                ) : (
+                  <OverviewActivityChart
+                    data={[
+                      { label: "Projets", count: displayedOverview.projectsCount, tone: "primary" },
+                      {
+                        label: "Objectifs",
+                        count: displayedOverview.activeGoalsCount,
+                        tone: "indigo",
+                      },
+                      {
+                        label: "Missions",
+                        count: displayedOverview.activeMissionsCount,
+                        tone: "success",
+                      },
+                      {
+                        label: "Exécutions",
+                        count: displayedOverview.activeRunsCount,
+                        tone: "amber",
+                      },
+                    ]}
+                    qualifiedModels={qualifiedModelsCount}
+                    totalModels={totalModelsCount}
+                    modelsStatus={chartModelsStatus}
+                    scopeTitle="Activité · tous les projets"
+                    modelsScopeLabel={modelsScopeLabel}
+                  />
+                )}
+                {(activePoolSlots ?? 0) === 0 ? (
+                  <section
+                    className="overview-capacity-card"
+                    data-testid="overview-capacity-card"
+                    aria-label={`Capacité d’admission : 0 / ${String(configuredPoolLimit)} actives`}
+                  >
+                    <div className="overview-capacity-header">
+                      <strong>Capacité d’admission</strong>
+                      <span className="space-muted">Plafond : {String(hardPoolLimit)}</span>
+                    </div>
+                    <div className="overview-capacity-metric">
+                      0 / {String(configuredPoolLimit)} actives
+                    </div>
+                    <div
+                      className="overview-capacity-bar-track"
+                      role="progressbar"
+                      aria-valuenow={0}
+                      aria-valuemin={0}
+                      aria-valuemax={configuredPoolLimit}
+                      aria-label={`Capacité d’admission : 0 / ${String(configuredPoolLimit)} actives`}
+                    >
+                      <div className="overview-capacity-bar-fill" style={{ width: "0%" }} />
+                    </div>
+                    <p className="space-muted">
+                      Aucune exécution active actuellement ({String(configuredPoolLimit)} places
+                      disponibles).
+                    </p>
+                  </section>
+                ) : (
+                  <CapacityGaugeChart
+                    activeSlots={activePoolSlots}
+                    configuredLimit={configuredPoolLimit}
+                    hardMaxLimit={hardPoolLimit}
+                    controlReservedUnits={controlReserveSlots}
+                    compact
+                  />
+                )}
               </div>
             </section>
           ) : !counterError ? (
@@ -1050,13 +1216,16 @@ export function OverviewSpace({
             onResumeDraft={(draft) => {
               if (draft.projectId) projectsDir.setSelectedProjectId(draft.projectId);
               resumeNonce.current += 1;
-              setResumeDraftTarget({
-                draftId: draft.draftId,
-                name: draft.name,
-                templateVersionId: draft.templateVersionId,
-                revision: draft.revision,
-                state: draft.state,
-                nonce: resumeNonce.current,
+              setResumeDraftState({
+                projectId: draft.projectId ?? projectId,
+                target: {
+                  draftId: draft.draftId,
+                  name: draft.name,
+                  templateVersionId: draft.templateVersionId,
+                  revision: draft.revision,
+                  state: draft.state,
+                  nonce: resumeNonce.current,
+                },
               });
               setShowGuidedSetup(true);
               pushGuidedSetupHistory(true, draft.draftId);

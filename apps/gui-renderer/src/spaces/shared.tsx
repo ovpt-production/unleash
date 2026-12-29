@@ -2086,8 +2086,135 @@ function defaultPayloadTemplate(operation: OperationName, projectId: string | nu
       return JSON.stringify({ backup_id: "" }, null, 2);
     case "RestoreBackup":
       return JSON.stringify({ backup_id: "", confirm_exclusive_recovery: true }, null, 2);
+    case "SearchEvents":
+      return JSON.stringify({ query: "", page_size: 25 }, null, 2);
+    case "SearchKnowledge":
+    case "SearchSkills":
+    case "SearchRoles":
+    case "SearchConversations":
+    case "SearchAutomations":
+      return JSON.stringify({ query: "", page_size: 25 }, null, 2);
+    case "ListProcesses":
+    case "ListRuns":
+    case "ListWorkflows":
+    case "ListReports":
+      return JSON.stringify({ page_size: 25 }, null, 2);
+    case "ListProviderProfiles":
+      return JSON.stringify({ limit: 50, after_profile_id: null }, null, 2);
+    case "ReadEvidence":
+      return JSON.stringify({ evidence_id: "" }, null, 2);
+    case "StopProcess":
+      return JSON.stringify(
+        { terminal_id: "", process_run_uuid: "", reason: "Arrêt demandé par l’opérateur" },
+        null,
+        2,
+      );
+    case "ExportBundle":
+      return JSON.stringify({ format: "json" }, null, 2);
     default:
       return "{}";
+  }
+}
+
+type GuidedParityActionSpec = {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  readonly operation: OperationName;
+  readonly fieldLabel?: string;
+  readonly fieldPlaceholder?: string;
+  readonly buildPayload: (value: string, projectId: string | null) => Record<string, unknown>;
+};
+
+function guidedParityActionsForSpace(spaceId: SpaceId): readonly GuidedParityActionSpec[] {
+  switch (spaceId) {
+    case "activity":
+      return [
+        {
+          id: "search-events",
+          label: "Rechercher dans le journal",
+          description: "Interroge les événements du projet sans saisir de JSON.",
+          operation: "SearchEvents",
+          fieldLabel: "Mot-clé (optionnel)",
+          fieldPlaceholder: "ex. Terminal, Erreur, Run…",
+          buildPayload: (value) => ({
+            ...(value.trim() ? { query: value.trim() } : {}),
+            page_size: 25,
+          }),
+        },
+        {
+          id: "inspect-receipt",
+          label: "Vérifier un reçu de commande",
+          description: "Consulte l’état exact d’une commande par son identifiant.",
+          operation: "GetCommandReceipt",
+          fieldLabel: "Identifiant de commande",
+          fieldPlaceholder: "UUID de la commande",
+          buildPayload: (value) => ({ command_id: value.trim() }),
+        },
+      ];
+    case "settings":
+      return [
+        {
+          id: "read-settings",
+          label: "Consulter les réglages effectifs",
+          description: "Lit la configuration active pour le projet ou le profil courant.",
+          operation: "ReadSettings",
+          buildPayload: (_value, projectId) =>
+            projectId
+              ? { scope_kind: "project", scope_id: projectId }
+              : { scope_kind: "user", scope_id: "default" },
+        },
+        {
+          id: "validate-backup",
+          label: "Vérifier une sauvegarde",
+          description: "Contrôle l’intégrité d’une sauvegarde existante.",
+          operation: "ValidateBackup",
+          fieldLabel: "Identifiant de sauvegarde",
+          fieldPlaceholder: "Identifiant de sauvegarde",
+          buildPayload: (value) => ({ backup_id: value.trim() }),
+        },
+      ];
+    case "workflows":
+      return [
+        {
+          id: "get-run",
+          label: "Consulter une exécution",
+          description: "Affiche l’état détaillé d’une exécution par son identifiant.",
+          operation: "GetRun",
+          fieldLabel: "Identifiant d’exécution",
+          fieldPlaceholder: "UUID de l’exécution",
+          buildPayload: (value) => ({ run_id: value.trim() }),
+        },
+        {
+          id: "list-workflows",
+          label: "Lister les workflows publiés",
+          description: "Récupère la liste courante des workflows du projet.",
+          operation: "ListWorkflows",
+          buildPayload: () => ({ page_size: 25 }),
+        },
+      ];
+    default:
+      return [
+        {
+          id: "daemon-status",
+          label: "Vérifier l’état du service",
+          description: "Consulte la disponibilité et la révision courante du service.",
+          operation: "GetDaemonStatus",
+          buildPayload: () => ({}),
+        },
+        {
+          id: "search-events-default",
+          label: "Rechercher dans le journal",
+          description: "Interroge les derniers événements sans saisir de JSON.",
+          operation: "SearchEvents",
+          fieldLabel: "Mot-clé (optionnel)",
+          fieldPlaceholder: "ex. Mission, Workflow…",
+          buildPayload: (value) => ({
+            ...(value.trim() ? { query: value.trim() } : {}),
+            page_size: 25,
+          }),
+        },
+      ];
   }
 }
 
@@ -2154,6 +2281,8 @@ export function ParityOperationDrawer({
   const allGroups = getParityGroupsForSpace(spaceId);
   const groups = groupFilter ? allGroups.filter((g) => groupFilter.includes(g.id)) : allGroups;
   const [expertMode, setExpertMode] = useState(false);
+  const [guidedInputs, setGuidedInputs] = useState<Record<string, string>>({});
+  const [guidedRunningId, setGuidedRunningId] = useState<string | null>(null);
   const [selectedOp, setSelectedOp] = useState<MappedOperation | null>(null);
   const [projectInput, setProjectInput] = useState(projectId ?? "");
   const [aggregateInput, setAggregateInput] = useState(defaultAggregateId ?? "");
@@ -2423,20 +2552,55 @@ export function ParityOperationDrawer({
     }
   };
 
+  const guidedActions = guidedParityActionsForSpace(spaceId);
+
+  const runGuidedAction = async (action: GuidedParityActionSpec): Promise<void> => {
+    if (guidedRunningId !== null) return;
+    setValidationError(null);
+    setFieldErrors({});
+    setGuidedRunningId(action.id);
+    const reqSeq = ++querySeqRef.current;
+    const rawValue = guidedInputs[action.id] ?? "";
+    const effectiveProject = projectId ?? (projectInput.trim() || null);
+    try {
+      const response = await transport.executeQuery(action.operation, {
+        project_id: effectiveProject,
+        payload: action.buildPayload(rawValue, effectiveProject),
+      });
+      if (!mountedRef.current || reqSeq !== querySeqRef.current) {
+        return;
+      }
+      setQueryPreview({ operation: action.operation, data: response.result });
+    } catch (error) {
+      if (!mountedRef.current || reqSeq !== querySeqRef.current) {
+        return;
+      }
+      const details = extractErrorDetails(error);
+      setValidationError(`${action.label} → erreur : ${details.message}`);
+    } finally {
+      if (mountedRef.current) {
+        setGuidedRunningId(null);
+      }
+    }
+  };
+
   return (
     <details
       className="space-parity-drawer"
       onToggle={(event) => {
-        if (!event.currentTarget.open && streamSubRef.current) {
+        if (!event.currentTarget.open) {
           stopStream();
+          querySeqRef.current += 1;
         }
       }}
     >
       <summary>Commandes avancées</summary>
       <div className="panel-header space-mt-1">
         <p className="space-muted">
-          Actions complémentaires · {groups.length} catégories ·{" "}
-          {groups.reduce((acc, g) => acc + g.operations.length, 0)} opérations
+          Actions guidées disponibles ·{" "}
+          {expertMode
+            ? `${String(groups.length)} catégories · ${String(groups.reduce((acc, g) => acc + g.operations.length, 0))} opérations techniques`
+            : "catalogue technique masqué par défaut"}
           <span className="sr-only"> (Parité catalogue)</span>
         </p>
         <label className="space-checkbox">
@@ -2445,11 +2609,51 @@ export function ParityOperationDrawer({
             checked={expertMode}
             data-testid="parity-expert-mode-toggle"
             onChange={(event) => {
-              setExpertMode(event.currentTarget.checked);
+              const next = event.currentTarget.checked;
+              setExpertMode(next);
+              if (!next) {
+                closeEditor();
+              }
             }}
           />
-          <span>Mode expert (affichage visible des noms techniques)</span>
+          <span>Mode développeur (catalogue technique et JSON brut)</span>
         </label>
+      </div>
+      <div className="space-parity-guided" data-testid="parity-guided-actions">
+        {guidedActions.map((action) => (
+          <div key={action.id} className="space-parity-group">
+            <div className="header-meta">
+              <strong>{action.label}</strong>
+              <span className="space-muted">{action.description}</span>
+            </div>
+            <div className="space-inline-form">
+              {action.fieldLabel ? (
+                <label className="space-field">
+                  <span>{action.fieldLabel}</span>
+                  <input
+                    className="control-input"
+                    placeholder={action.fieldPlaceholder}
+                    value={guidedInputs[action.id] ?? ""}
+                    onChange={(event) => {
+                      const nextValue = event.currentTarget.value;
+                      setGuidedInputs((prev) => ({ ...prev, [action.id]: nextValue }));
+                    }}
+                  />
+                </label>
+              ) : null}
+              <Button
+                className="control-button"
+                isDisabled={guidedRunningId !== null}
+                isPending={guidedRunningId === action.id}
+                onPress={() => {
+                  void runGuidedAction(action);
+                }}
+              >
+                {guidedRunningId === action.id ? "Exécution…" : action.label}
+              </Button>
+            </div>
+          </div>
+        ))}
       </div>
       {readOnlySession ? (
         <p className="space-muted space-mt-1" role="status" data-testid="parity-readonly-notice">
@@ -2477,54 +2681,54 @@ export function ParityOperationDrawer({
           </Button>
         </div>
       ) : null}
-      <div className="space-parity-list">
-        {groups.map((group) => (
-          <div key={group.id} className="space-parity-group">
-            <div className="header-meta">
-              {expertMode ? <span className="badge mono">{group.id}</span> : null}
-              <span>{group.title}</span>
+      {expertMode ? (
+        <div className="space-parity-list" data-testid="parity-raw-catalog">
+          {groups.map((group) => (
+            <div key={group.id} className="space-parity-group">
+              <div className="header-meta">
+                <span className="badge mono">{group.id}</span>
+                <span>{group.title}</span>
+              </div>
+              <div className="space-parity-ops">
+                {group.operations.map((op) => {
+                  const blockedReadOnly = readOnlySession && op.kind === "command";
+                  const businessTitle = formatParityOperationTitle(op.operation);
+                  return (
+                    <Button
+                      key={`${group.id}-${op.operation}`}
+                      className="control-button mono"
+                      data-operation={op.operation}
+                      data-tauri-command={op.tauriCommand}
+                      isDisabled={blockedReadOnly}
+                      onPress={() => {
+                        if (!blockedReadOnly) {
+                          selectOperation(op);
+                        }
+                      }}
+                    >
+                      <span>{businessTitle}</span>
+                      <span className="mono space-muted">
+                        {" "}
+                        {op.operation} ({op.tauriCommand})
+                      </span>
+                    </Button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="space-parity-ops">
-              {group.operations.map((op) => {
-                const blockedReadOnly = readOnlySession && op.kind === "command";
-                const businessTitle = formatParityOperationTitle(op.operation);
-                return (
-                  <Button
-                    key={`${group.id}-${op.operation}`}
-                    className={expertMode ? "control-button mono" : "control-button"}
-                    data-operation={op.operation}
-                    data-tauri-command={op.tauriCommand}
-                    isDisabled={blockedReadOnly}
-                    onPress={() => {
-                      if (!blockedReadOnly) {
-                        selectOperation(op);
-                      }
-                    }}
-                  >
-                    <span>{businessTitle}</span>
-                    <span className={expertMode ? "mono space-muted" : "sr-only"}>
-                      {" "}
-                      {op.operation} ({op.tauriCommand})
-                    </span>
-                  </Button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      ) : null}
 
-      {selectedOp ? (
+      {expertMode && selectedOp ? (
         <section className="space-parity-editor" aria-labelledby={editorTitleId}>
           <div className="panel-header">
             <h4 id={editorTitleId} className="panel-title">
               {formatParityOperationTitle(selectedOp.operation)}
-              {expertMode ? (
-                <span className="mono space-muted">
-                  {" "}
-                  — {selectedOp.operation} ({selectedOp.kind} · {selectedOp.tauriCommand})
-                </span>
-              ) : null}
+              <span className="mono space-muted">
+                {" "}
+                — {selectedOp.operation} ({selectedOp.kind} · {selectedOp.tauriCommand})
+              </span>
             </h4>
             <Button className="control-button" onPress={closeEditor}>
               Fermer éditeur
@@ -2534,9 +2738,7 @@ export function ParityOperationDrawer({
           <div className="space-form-grid">
             {knownProjects.length > 0 ? (
               <fieldset className="space-field" data-testid="parity-project-fieldset">
-                <legend>
-                  {expertMode ? "Projet · project_id (UUID ou vide)" : "Projet cible (optionnel)"}
-                </legend>
+                <legend>Projet · project_id (UUID ou vide)</legend>
                 <label className="space-field" htmlFor={projectSelectId}>
                   <span>Choisir un projet connu</span>
                   <select
@@ -2557,11 +2759,7 @@ export function ParityOperationDrawer({
                   </select>
                 </label>
                 <label className="space-field" htmlFor={projectInputId}>
-                  <span>
-                    {expertMode
-                      ? "Identifiant libre · project_id (UUID)"
-                      : "Saisir un identifiant de projet (UUID)"}
-                  </span>
+                  <span>Identifiant libre · project_id (UUID)</span>
                   <input
                     id={projectInputId}
                     className="control-input mono"
@@ -2583,9 +2781,7 @@ export function ParityOperationDrawer({
               </fieldset>
             ) : (
               <label className="space-field" htmlFor={projectInputId}>
-                <span>
-                  {expertMode ? "Projet · project_id (UUID ou vide)" : "Projet cible (optionnel)"}
-                </span>
+                <span>Projet · project_id (UUID ou vide)</span>
                 <input
                   id={projectInputId}
                   className="control-input mono"
@@ -2607,11 +2803,7 @@ export function ParityOperationDrawer({
             )}
             {selectedOp.kind !== "query" ? (
               <label className="space-field">
-                <span>
-                  {expertMode
-                    ? "Cible · aggregate_id (UUID non nul)"
-                    : "Identifiant de la cible (UUID non nul)"}
-                </span>
+                <span>Cible · aggregate_id (UUID non nul)</span>
                 <input
                   className="control-input mono"
                   aria-invalid={fieldErrors.aggregate ? "true" : undefined}
@@ -2632,11 +2824,7 @@ export function ParityOperationDrawer({
             ) : null}
             {selectedOp.kind === "command" ? (
               <label className="space-field">
-                <span>
-                  {expertMode
-                    ? "Révision attendue · expected_revision (entier >= 0)"
-                    : "Révision attendue (entier >= 0, obligatoire)"}
-                </span>
+                <span>Révision attendue · expected_revision (entier &gt;= 0)</span>
                 <input
                   type="number"
                   min={0}
@@ -2661,7 +2849,7 @@ export function ParityOperationDrawer({
 
           {selectedOp.kind !== "stream" ? (
             <label className="space-field">
-              <span>{expertMode ? "Payload JSON typé" : "Paramètres complémentaires (JSON)"}</span>
+              <span>Payload JSON typé</span>
               <textarea
                 className="control-input mono"
                 rows={4}

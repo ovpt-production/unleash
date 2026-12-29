@@ -52,8 +52,8 @@
   text-overflow: ellipsis;
 }
 
-.smart-field-input:focus {
-  outline: none;
+.smart-field-input:focus:not(:focus-visible) {
+  outline-color: transparent;
 }
 
 .smart-field-input:focus-visible,

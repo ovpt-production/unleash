@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { Activity, ArrowRight, Cpu, RefreshCw, ShieldCheck, Wifi } from "lucide-react";
 import type { ConnectionNoticeState } from "../HomeConnectionNotice";
@@ -149,14 +149,18 @@ export function GlobalHealthPill({
   connectionState,
   enabled,
   refreshSignal,
+  healthChangeSignal = 0,
   sharedGuardHealth,
+  connectionStatusSummary = null,
   onReconnect,
 }: {
   readonly transport: TransportAdapter;
   readonly connectionState: ConnectionNoticeState;
   readonly enabled: boolean;
   readonly refreshSignal: number;
+  readonly healthChangeSignal?: number;
   readonly sharedGuardHealth?: "healthy" | "degraded" | "unavailable" | "unknown" | null;
+  readonly connectionStatusSummary?: string | null;
   readonly onReconnect?: () => void;
 }) {
   const runtime = useRuntimeContext();
@@ -173,14 +177,25 @@ export function GlobalHealthPill({
     runtime.remoteSession?.auth_mode === "persistent_confined_ui" ||
     runtime.persistentWorkspace !== null;
 
-  // AUD-P5-UNLEASH-012 : exécuter les sondes de santé dès que `enabled` est vrai
-  // (jamais uniquement quand le popover est ouvert), afin que la pastille reflète
-  // immédiatement une panne de garde ou des validations en attente.
+  // AUD-P5-UNLEASH-012 + R2-V1-AUI-0875 : exécuter les sondes de santé dès que `enabled` est vrai
+  // et réagir immédiatement aux changements détectés par la sonde autonome d'App (`healthChangeSignal`).
   // UNLEASH-UX-53 : réutiliser sharedGuardHealth quand App.tsx a déjà sondé ReadGuardHealth.
-  const effectiveRefresh = refreshSignal + localRefresh;
+  const effectiveRefresh = refreshSignal + healthChangeSignal + localRefresh;
   const req = enabled ? EMPTY_REQ : null;
   const guardReq = enabled && sharedGuardHealth === undefined ? EMPTY_REQ : null;
   const profilesReq = enabled ? PROFILES_REQ : null;
+
+  useEffect(() => {
+    if (!open || !enabled) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setLocalRefresh((n) => n + 1);
+    }, STALE_DIAGNOSTIC_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [enabled, open]);
 
   const healthRead = useIpcRead(transport, "GetHealth", req, decodeHealth, effectiveRefresh);
   const guardRead = useIpcRead(
@@ -212,12 +227,20 @@ export function GlobalHealthPill({
     approvalsRead.state !== "loading" &&
     profilesRead.state !== "loading" &&
     (guardReq === null || guardRead.state !== "loading");
+  const anyProbeErrored =
+    enabled &&
+    (healthRead.state === "error" ||
+      approvalsRead.state === "error" ||
+      profilesRead.state === "error" ||
+      (guardReq !== null && guardRead.state === "error") ||
+      (sharedGuardHealth !== undefined && sharedGuardHealth === "unavailable"));
 
   useEffect(() => {
-    if (probesSettled) {
+    if (probesSettled && !anyProbeErrored) {
       setLastCheckedAtMs(Date.now());
     }
   }, [
+    anyProbeErrored,
     probesSettled,
     effectiveRefresh,
     healthRead.state,
@@ -318,14 +341,18 @@ export function GlobalHealthPill({
       guardHealthLabel = "Protection locale active";
     }
 
+    // R2-V1-AUI-0876 : ne jamais masquer une erreur courante d'approvalsRead derrière un ancien compteur positif.
     let approvalsTone: HealthTone = "ok";
     let approvalsLabel: string | null = null;
-    if (pendingApprovals !== null && pendingApprovals > 0) {
+    if (approvalsErrored) {
+      approvalsTone = "warn";
+      approvalsLabel =
+        approvalsRead.previousData !== undefined && approvalsRead.previousData > 0
+          ? `Approbations indisponibles (dernier relevé périmé : ${String(approvalsRead.previousData)})`
+          : "Approbations indisponibles";
+    } else if (pendingApprovals !== null && pendingApprovals > 0) {
       approvalsTone = "warn";
       approvalsLabel = `${String(pendingApprovals)} ${pendingApprovals > 1 ? "validations en attente" : "validation en attente"}`;
-    } else if (approvalsErrored) {
-      approvalsTone = "warn";
-      approvalsLabel = "Approbations indisponibles";
     } else if (approvalsLoading) {
       approvalsTone = "warn";
       approvalsLabel = "Vérification des approbations…";
@@ -357,7 +384,13 @@ export function GlobalHealthPill({
     let modelsTone: HealthTone;
     let modelsLabel: string;
     if (enterpriseManaged) {
-      if (runtime.hasAifmConfigured || distinctReadyModels > 0) {
+      if (enabled && profilesRead.state === "error") {
+        modelsTone = "warn";
+        modelsLabel =
+          distinctReadyModels > 0
+            ? "Catalogue des modèles entreprise indisponible (données périmées)"
+            : "Catalogue des modèles entreprise indisponible";
+      } else if (runtime.hasAifmConfigured || distinctReadyModels > 0) {
         modelsTone = "ok";
         modelsLabel =
           distinctReadyModels > 0
@@ -365,9 +398,6 @@ export function GlobalHealthPill({
               ? `Au moins ${String(distinctReadyModels)} ${distinctReadyModels > 1 ? "modèles entreprise prêts" : "modèle entreprise prêt"}`
               : `${String(distinctReadyModels)} ${distinctReadyModels > 1 ? "modèles entreprise prêts" : "modèle entreprise prêt"}`
             : "Modèles entreprise actifs";
-      } else if (enabled && profilesRead.state === "error") {
-        modelsTone = "warn";
-        modelsLabel = "Catalogue des modèles entreprise indisponible";
       } else if (enabled && profilesRead.state === "loading" && !profilesRead.previousData) {
         modelsTone = "warn";
         modelsLabel = "Vérification des modèles entreprise…";
@@ -427,8 +457,10 @@ export function GlobalHealthPill({
       modelsLabel,
       totalProfiles: profiles.length,
       webStreamReconnecting,
+      hasProbeError: anyProbeErrored,
     };
   }, [
+    anyProbeErrored,
     approvalsRead,
     connectionState,
     enabled,
@@ -467,13 +499,25 @@ export function GlobalHealthPill({
     }
   };
 
+  const pillButtonRef = useRef<HTMLButtonElement | null>(null);
+  const pillTitle = connectionStatusSummary
+    ? `Santé globale · ${connectionStatusSummary}`
+    : `Santé globale : ${summary.unleashLabel}`;
+
+  useEffect(() => {
+    if (pillButtonRef.current) {
+      pillButtonRef.current.title = pillTitle;
+    }
+  }, [pillTitle]);
+
   return (
     <DialogTrigger isOpen={open} onOpenChange={handleOpenChange}>
       <Button
+        ref={pillButtonRef}
         className="ui-health-pill"
         data-testid="global-health-pill"
         data-tone={summary.overallTone}
-        aria-label={`Santé globale : Unleash ${summary.unleashLabel}, Garde ${summary.guardLabel}, Modèles ${summary.modelsLabel}${summary.webStreamReconnecting ? ", Flux temps réel en reconnexion" : ""}`}
+        aria-label={`Santé globale${connectionStatusSummary ? ` (${connectionStatusSummary})` : ""} : Unleash ${summary.unleashLabel}, Garde ${summary.guardLabel}, Modèles ${summary.modelsLabel}${summary.webStreamReconnecting ? ", Flux temps réel en reconnexion" : ""}`}
       >
         <Activity size={14} strokeWidth={2} className="ui-health-icon" aria-hidden="true" />
         <span className="ui-health-dot" data-tone={summary.overallTone} aria-hidden="true" />
@@ -495,9 +539,22 @@ export function GlobalHealthPill({
                   : "Action requise"}
             </span>
           </div>
-          <div className="ui-health-popover-head" data-testid="global-health-freshness">
-            <span className="space-muted">
-              {lastCheckedAtMs !== null ? (
+          <div
+            className="ui-health-popover-head"
+            data-testid="global-health-freshness"
+            data-stale={summary.hasProbeError ? "true" : undefined}
+          >
+            <span className="space-muted" role={summary.hasProbeError ? "status" : undefined}>
+              {summary.hasProbeError ? (
+                lastCheckedAtMs !== null ? (
+                  <>
+                    Lecture en erreur · fraîcheur périmée (dernier relevé valide :{" "}
+                    <HumanTime value={lastCheckedAtMs} />)
+                  </>
+                ) : (
+                  "Lecture en erreur · fraîcheur périmée"
+                )
+              ) : lastCheckedAtMs !== null ? (
                 <>
                   Dernière vérification : <HumanTime value={lastCheckedAtMs} />
                 </>

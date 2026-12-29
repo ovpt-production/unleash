@@ -778,3 +778,275 @@ html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] > .project-topbar 
     height: 44px;
   }
 }
+
+/* ==========================================================================
+   M313 — R2-VIS-B-016 / R2-VIS-B-017 / R2-VIS-B-021
+   Header Airgap/Cloud sans débordement, select paddé, tiroir mobile complet,
+   états de bandeau honnêtes et cartes Vue d'ensemble t=0.
+   ========================================================================== */
+
+.ovpt-select,
+.project-topbar select.control-input {
+  padding-inline-end: 2.25rem;
+  background-color: var(--ovpt-surface);
+  color: var(--ovpt-text-primary);
+}
+
+.project-topbar .shell-context-choice .smart-field-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.15;
+  font-size: 0.6875rem;
+}
+
+.app-shell:not([data-compact-nav="true"])
+  > header.top-header.project-topbar[data-single-row-mobile="true"]
+  .shell-context-v2 {
+  grid-template-columns: minmax(168px, 1.08fr) minmax(168px, 1fr);
+  gap: 10px;
+  max-inline-size: 38rem;
+  align-items: center;
+}
+
+.app-shell:not([data-compact-nav="true"])
+  > header.top-header.project-topbar[data-single-row-mobile="true"]
+  .shell-context-v2:has(.shell-git-status) {
+  grid-template-columns: minmax(156px, 1.05fr) minmax(156px, 1fr) max-content;
+}
+
+.app-shell:not([data-compact-nav="true"])
+  > header.top-header.project-topbar[data-single-row-mobile="true"]
+  .shell-context-choice
+  .smart-field-control {
+  min-block-size: 30px;
+  block-size: 30px;
+}
+
+.app-shell:not([data-compact-nav="true"])
+  > header.top-header.project-topbar[data-single-row-mobile="true"]
+  .shell-context-choice
+  .shell-icon-button {
+  width: 30px;
+  height: 30px;
+  align-self: end;
+}
+
+.project-topbar .connection-popover-trigger[data-merged-with-health="true"] {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 2px;
+}
+
+.project-topbar .connection-popover-trigger[data-merged-with-health="true"] .badge {
+  min-block-size: 28px;
+  padding-inline: 7px;
+  gap: 4px;
+}
+
+@media (max-width: 1520px) and (min-width: 1201px) {
+  .app-shell:not([data-compact-nav="true"])
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    .remote-logout-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .app-shell:not([data-compact-nav="true"])
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    .remote-logout-button {
+    min-width: 34px;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+  }
+
+  .app-shell:not([data-compact-nav="true"])
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    .ui-user-name {
+    max-width: 108px;
+  }
+}
+
+@media (max-width: 640px) {
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 1fr;
+    align-items: center;
+    min-height: 52px;
+    max-height: 64px;
+    padding: 4px 10px;
+    column-gap: 8px;
+    row-gap: 0;
+    overflow: hidden;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-identity {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-context,
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-context-v2 {
+    display: none;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools {
+    grid-column: 2;
+    grid-row: 1;
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    width: auto;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
+    > [data-testid="data-workspace-scope-badge"],
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
+    > .shell-palette-trigger,
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
+    > .connection-popover,
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
+    > .remote-session-controls {
+    display: none;
+  }
+}
+
+.persistent-workspace-badge[data-tone="error"] {
+  color: var(--ovpt-danger-ink);
+}
+
+.persistent-workspace-badge[data-tone="error"] svg {
+  color: var(--ovpt-danger-ink);
+}
+
+.persistent-workspace-badge[data-tone="warn"] {
+  color: var(--ovpt-warn-ink);
+}
+
+.persistent-workspace-badge[data-tone="warn"] svg {
+  color: var(--ovpt-warn-ink);
+}
+
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.drawer-header .drawer-close {
+  margin-bottom: 0;
+  min-height: 44px;
+}
+
+.drawer-mobile-context {
+  display: grid;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.drawer-account-footer {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.drawer-account-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.drawer-account-name {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawer-logout-button,
+.drawer-return-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  width: 100%;
+  text-decoration: none;
+}
+
+.overview-capacity-card,
+.overview-activity-empty {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+}
+
+.overview-capacity-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.overview-capacity-metric {
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+}
+
+.overview-capacity-bar-track {
+  height: 8px;
+  width: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--chart-track);
+  overflow: hidden;
+}
+
+.overview-capacity-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--ovpt-accent);
+  transition: width var(--transition-fast);
+}

@@ -8,14 +8,18 @@ import {
   useState,
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
 } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, LogOut } from "lucide-react";
 import { Dialog, Modal, ModalOverlay } from "react-aria-components";
 import { buildCanonicalUrl, readDemoPreserveQuery } from "../ipc/router";
-import type { SpaceId } from "../ipc/types";
+import type { SpaceId, ThemeMode } from "../ipc/types";
 import { buildFallbackProductVersion, type ProductVersionInfo } from "../ipc/version";
+import { sanitizeHttpsUrl, type WebAuthStatus } from "../ipc/webBridge";
 import { getSpaceDefinition } from "../spaces/registry";
+import { BrandLogo } from "./BrandLogo";
 import { ShellIcon } from "./ShellIcon";
+import { resolveHumanActor } from "./ui/humanIdentity";
 import { VersionBadge } from "./VersionBadge";
 
 export type Destination = SpaceId | "chat" | "automations" | "connectors";
@@ -29,18 +33,18 @@ const sections: ReadonlyArray<{ title: string; items: readonly Destination[] }> 
 
 export const ENTERPRISE_PRIMARY_DESTINATIONS: readonly Destination[] = [
   "chat",
-  "workspaces",
   "skills",
+  "workspaces",
   "workflows",
-  "reports",
+  "activity",
 ];
 
 export const ENTERPRISE_ADVANCED_DESTINATIONS: readonly Destination[] = [
   "overview",
+  "reports",
   "conversations",
   "agents",
   "knowledge",
-  "activity",
   "connectors",
   "settings",
 ];
@@ -59,8 +63,10 @@ export function destinationLabel(id: Destination): string {
 
 function enterpriseDestinationLabel(id: Destination): string {
   if (id === "chat") return "Chat";
-  if (id === "workspaces") return "Dossier";
   if (id === "skills") return "Compétences";
+  if (id === "workspaces") return "Dossier";
+  if (id === "workflows") return "Workflows";
+  if (id === "activity") return "Activité";
   return destinationLabel(id);
 }
 
@@ -69,6 +75,12 @@ export const ShellNavigation = memo(function ShellNavigation({
   narrow,
   expanded,
   enterpriseMode = false,
+  unifiedNav = false,
+  theme = "light",
+  remoteSession = null,
+  onLogout,
+  loggingOut = false,
+  mobileContext,
   versionInfo,
   onSelect,
   onClose,
@@ -78,11 +90,18 @@ export const ShellNavigation = memo(function ShellNavigation({
   narrow: boolean;
   expanded: boolean;
   enterpriseMode?: boolean;
+  unifiedNav?: boolean;
+  theme?: ThemeMode;
+  remoteSession?: WebAuthStatus | null;
+  onLogout?: () => void;
+  loggingOut?: boolean;
+  mobileContext?: ReactNode;
   versionInfo?: ProductVersionInfo;
   onSelect: (id: Destination) => void;
   onClose: () => void;
   onAdvancedOpenChange?: (open: boolean) => void;
 }) {
+  const isUnifiedNav = enterpriseMode || unifiedNav;
   const resolvedVersion = useMemo(
     () => versionInfo ?? buildFallbackProductVersion(),
     [versionInfo],
@@ -91,28 +110,40 @@ export const ShellNavigation = memo(function ShellNavigation({
   const skillsDescId = useId();
   const activeTab = active === "automations" ? "workflows" : active;
   const activeIsAdvanced = ENTERPRISE_ADVANCED_DESTINATIONS.includes(activeTab);
-  const [advancedOpen, setAdvancedOpen] = useState<boolean>(
-    () => enterpriseMode && activeIsAdvanced,
-  );
+  const [advancedOpen, setAdvancedOpen] = useState<boolean>(() => isUnifiedNav && activeIsAdvanced);
 
   useEffect(() => {
-    if (enterpriseMode && activeIsAdvanced) {
+    if (isUnifiedNav && activeIsAdvanced) {
       setAdvancedOpen(true);
     }
-  }, [activeIsAdvanced, enterpriseMode]);
+  }, [activeIsAdvanced, isUnifiedNav]);
 
   useEffect(() => {
-    onAdvancedOpenChange?.(enterpriseMode ? advancedOpen : true);
-  }, [advancedOpen, enterpriseMode, onAdvancedOpenChange]);
+    onAdvancedOpenChange?.(isUnifiedNav ? advancedOpen : true);
+  }, [advancedOpen, isUnifiedNav, onAdvancedOpenChange]);
 
   const visibleNavigationDestinations = useMemo<readonly Destination[]>(() => {
-    if (!enterpriseMode) {
+    if (!isUnifiedNav) {
       return navigationDestinations;
     }
     return advancedOpen
       ? [...ENTERPRISE_PRIMARY_DESTINATIONS, ...ENTERPRISE_ADVANCED_DESTINATIONS]
       : ENTERPRISE_PRIMARY_DESTINATIONS;
-  }, [advancedOpen, enterpriseMode]);
+  }, [advancedOpen, isUnifiedNav]);
+
+  const resolvedActor =
+    remoteSession && remoteSession.authenticated && remoteSession.auth_mode !== "none"
+      ? resolveHumanActor(remoteSession)
+      : null;
+  const safeReturnUrl = remoteSession?.persistent_workspace?.return_url
+    ? sanitizeHttpsUrl(remoteSession.persistent_workspace.return_url)
+    : null;
+  const showDrawerLogout =
+    Boolean(onLogout) &&
+    remoteSession !== null &&
+    remoteSession.authenticated &&
+    remoteSession.auth_mode !== "none" &&
+    remoteSession.auth_mode !== "trusted_proxy";
 
   const activeIsVisible = visibleNavigationDestinations.includes(activeTab);
   const firstVisibleDestination = visibleNavigationDestinations[0] ?? null;
@@ -224,17 +255,25 @@ export const ShellNavigation = memo(function ShellNavigation({
       id="shell-navigation"
       className="sidebar-nav"
       aria-label="Espaces principaux OVPT · Unleash"
-      data-enterprise-mode={enterpriseMode ? "true" : undefined}
+      data-enterprise-mode={isUnifiedNav ? "true" : undefined}
     >
       <span id={skillsDescId} className="sr-only">
         Inclut la gestion des compétences, des rôles et des contrats
       </span>
       {narrow && (
-        <button className="drawer-close" type="button" onClick={onClose}>
-          Fermer le menu
-        </button>
+        <div className="drawer-header" data-testid="mobile-drawer-brand">
+          <BrandLogo theme={theme} size="sm" />
+          <button className="drawer-close" type="button" onClick={onClose}>
+            Fermer le menu
+          </button>
+        </div>
       )}
-      {enterpriseMode ? (
+      {narrow && mobileContext ? (
+        <div className="drawer-mobile-context" data-testid="mobile-drawer-context">
+          {mobileContext}
+        </div>
+      ) : null}
+      {isUnifiedNav ? (
         <div className="nav-list">
           <div
             role="tablist"
@@ -304,6 +343,42 @@ export const ShellNavigation = memo(function ShellNavigation({
           ))}
         </div>
       )}
+      {narrow && resolvedActor ? (
+        <div className="drawer-account-footer" data-testid="mobile-drawer-account">
+          <div className="drawer-account-identity">
+            <span className="ui-user-avatar" aria-hidden="true">
+              {resolvedActor.initials}
+            </span>
+            <span className="drawer-account-name">{resolvedActor.displayName}</span>
+          </div>
+          {safeReturnUrl ? (
+            <a
+              href={safeReturnUrl}
+              rel="noopener noreferrer"
+              className="control-button drawer-return-link"
+              data-testid="mobile-drawer-return-link"
+            >
+              <ArrowLeft size={14} strokeWidth={2} aria-hidden="true" />
+              <span>Retour AI-Guard</span>
+            </a>
+          ) : null}
+          {showDrawerLogout ? (
+            <button
+              type="button"
+              className="control-button drawer-logout-button"
+              data-testid="mobile-drawer-logout"
+              disabled={loggingOut}
+              onClick={() => {
+                onClose();
+                onLogout?.();
+              }}
+            >
+              <LogOut size={15} strokeWidth={1.85} aria-hidden="true" />
+              <span>{loggingOut ? "Déconnexion…" : "Se déconnecter"}</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="sidebar-version-footer">
         <VersionBadge version={resolvedVersion} />
       </div>

@@ -256,9 +256,9 @@ describe("M306 Vague 2B — Routeur UX-30, Shell OVPT v2 & AuthGate OIDC silenci
       "href",
       `${BASE_PREFIX}/workflows`,
     );
-    expect(within(primary).getByRole("tab", { name: "Rapports" })).toHaveAttribute(
+    expect(within(primary).getByRole("tab", { name: "Activité" })).toHaveAttribute(
       "href",
-      `${BASE_PREFIX}/reports`,
+      `${BASE_PREFIX}/activity`,
     );
     expect(screen.getByTestId("nav-advanced-toggle")).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByTestId("nav-advanced-section")).not.toBeInTheDocument();
@@ -488,7 +488,12 @@ describe("M306 Vague 2B — Routeur UX-30, Shell OVPT v2 & AuthGate OIDC silenci
           activeDataWorkspace="ws-rh"
           onSelectDataWorkspace={vi.fn()}
         />
-        <PersistentWorkspaceBanner workspace={ws} connected guardHealthStatus="healthy" />
+        <PersistentWorkspaceBanner
+          workspace={ws}
+          connected
+          guardHealthStatus="healthy"
+          modelsCatalogStatus="available"
+        />
       </>,
     );
 

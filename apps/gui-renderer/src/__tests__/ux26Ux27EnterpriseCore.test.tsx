@@ -68,14 +68,19 @@ function okQuery(result: unknown): QueryResponse {
   return { request_id: "ux26-ux27-test", result };
 }
 
-function okReceipt(commandId: string, aggregateId: string, rev = 2): CommandReceipt {
+function okReceipt(
+  commandId: string,
+  aggregateId: string,
+  rev = 2,
+  resultRef: string | null = null,
+): CommandReceipt {
   return {
     receipt_id: aggregateId,
     command_id: commandId,
     aggregate_id: aggregateId,
     new_revision: rev,
     state: "completed",
-    result_ref: null,
+    result_ref: resultRef,
     event_cursor: { stream_id: aggregateId, sequence: rev },
     accepted_at: "2026-12-26T10:00:00Z",
     operation_id: null,
@@ -878,7 +883,7 @@ describe("UX-27 — Dossier persistant K8s auto-monté & Compétences centralis�
     expect(screen.queryByText("Nouveau rôle")).not.toBeInTheDocument();
 
     const aifmLink = within(view).getByRole("link", {
-      name: /Gérer dans l’Atelier Compétences AIFM/i,
+      name: /Ouvrir l’Atelier Compétences AIFM/i,
     });
     expect(aifmLink).toHaveAttribute("href", "https://aifm.qa.k8s.home.arpa/skills");
     expect(aifmLink).toHaveAttribute("rel", "noopener noreferrer");
@@ -922,10 +927,12 @@ describe("UX-27 — Dossier persistant K8s auto-monté & Compétences centralis�
           status: "published",
           content_hash: HASH,
         }),
+        GetEvaluationReport: okQuery({ result: "passed" }),
       },
       commands: {
         CreateSkillDraft: ({ command_id, aggregate_id }) => okReceipt(command_id, aggregate_id, 1),
-        ValidateSkill: ({ command_id, aggregate_id }) => okReceipt(command_id, aggregate_id, 2),
+        ValidateSkill: ({ command_id, aggregate_id }) =>
+          okReceipt(command_id, aggregate_id, 2, `evaluation-report:${DRAFT_ID}`),
         PublishSkillVersion: ({ command_id, aggregate_id }) =>
           okReceipt(command_id, aggregate_id, 3),
       },
@@ -971,7 +978,9 @@ describe("UX-27 — Dossier persistant K8s auto-monté & Compétences centralis�
     await user.click(screen.getByRole("button", { name: "Créer le brouillon" }));
     await user.click(screen.getByRole("button", { name: "Vérifier le brouillon" }));
     const publishBtn = screen.getByRole("button", { name: "Publier la compétence" });
-    expect(publishBtn).toBeEnabled();
+    await waitFor(() => {
+      expect(publishBtn).toBeEnabled();
+    });
     await user.click(publishBtn);
     expect(transport.commands("PublishSkillVersion")).toHaveLength(1);
 

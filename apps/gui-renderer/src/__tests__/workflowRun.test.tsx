@@ -156,7 +156,21 @@ it("T-F014-012 (renderer) — annule un run en pause avec le contrat IPC v2", as
   });
   const invoke = vi.fn((command: string, { input }: { input: GuiQueryInput | GuiCommandInput }) => {
     if (command === "op_get_daemon_status") return Promise.resolve(response({ mode: "ready" }));
-    if (command === "op_list_runs") return Promise.resolve(runListPage(projectId, [], null));
+    if (command === "op_list_runs")
+      return Promise.resolve(
+        runListPage(
+          projectId,
+          [
+            {
+              ...run,
+              run_id: "00000000-0000-4000-8000-000000000099",
+              workflow_version_id: "workflow.archive@1",
+              state: "succeeded",
+            },
+          ],
+          null,
+        ),
+      );
     switch (command) {
       case "op_list_projects":
         return Promise.resolve(response([{ project_id: projectId, name: "Atlas" }]));
@@ -418,7 +432,20 @@ it("T-F005-001 (renderer) — lit la version engagée et l’état du run demand
   const invoke = vi.fn((command: string, { input }: { input: GuiQueryInput }) => {
     if (command === "op_get_daemon_status") return Promise.resolve(response({ mode: "ready" }));
     if (command === "op_list_runs")
-      return Promise.resolve(runListPage(input.project_id ?? projectId, [], null));
+      return Promise.resolve(
+        runListPage(
+          input.project_id ?? projectId,
+          [
+            {
+              ...run,
+              run_id: "00000000-0000-4000-8000-000000000099",
+              workflow_version_id: "workflow.archive@1",
+              state: "succeeded",
+            },
+          ],
+          null,
+        ),
+      );
     if (command === "op_list_projects") {
       return Promise.resolve(response([{ project_id: projectId, name: "Atlas" }]));
     }
@@ -463,7 +490,21 @@ it("T-F005-001 (renderer) — ignore la réponse tardive après le changement de
   const invoke = vi.fn((command: string, { input }: { input: GuiQueryInput }) => {
     if (command === "op_get_daemon_status") return Promise.resolve(response({ mode: "ready" }));
     if (command === "op_list_runs")
-      return Promise.resolve(runListPage(input.project_id ?? projectId, [], null));
+      return Promise.resolve(
+        runListPage(
+          input.project_id ?? projectId,
+          [
+            {
+              ...run,
+              project_id: input.project_id ?? projectId,
+              run_id: "00000000-0000-4000-8000-000000000099",
+              workflow_version_id: "workflow.archive@1",
+              state: "succeeded",
+            },
+          ],
+          null,
+        ),
+      );
     if (command === "op_list_projects") {
       return Promise.resolve(
         response([
@@ -679,7 +720,20 @@ it("T-F005-004 (renderer) — démarre le run exact et relit son état engagé",
   const invoke = vi.fn((command: string, { input }: { input: GuiQueryInput | GuiCommandInput }) => {
     if (command === "op_get_daemon_status") return Promise.resolve(response({ mode: "ready" }));
     if (command === "op_list_runs")
-      return Promise.resolve(runListPage(input.project_id ?? projectId, [], null));
+      return Promise.resolve(
+        runListPage(
+          input.project_id ?? projectId,
+          [
+            {
+              ...run,
+              run_id: "00000000-0000-4000-8000-000000000099",
+              workflow_version_id: "workflow.archive@1",
+              state: "succeeded",
+            },
+          ],
+          null,
+        ),
+      );
     switch (command) {
       case "op_list_projects":
         return Promise.resolve(response([{ project_id: projectId, name: "Atlas" }]));
@@ -761,7 +815,20 @@ it("T-F005-009 (renderer) — relit un démarrage incertain sans renvoyer de com
   const invoke = vi.fn((command: string, { input }: { input: GuiQueryInput | GuiCommandInput }) => {
     if (command === "op_get_daemon_status") return Promise.resolve(response({ mode: "ready" }));
     if (command === "op_list_runs")
-      return Promise.resolve(runListPage(input.project_id ?? projectId, [], null));
+      return Promise.resolve(
+        runListPage(
+          input.project_id ?? projectId,
+          [
+            {
+              ...run,
+              run_id: "00000000-0000-4000-8000-000000000099",
+              workflow_version_id: "workflow.archive@1",
+              state: "succeeded",
+            },
+          ],
+          null,
+        ),
+      );
     switch (command) {
       case "op_list_projects":
         return Promise.resolve(response([{ project_id: projectId, name: "Atlas" }]));
@@ -813,7 +880,20 @@ it("T-F005-001 (renderer) — relit la révision après un conflit de démarrage
   const invoke = vi.fn((command: string, { input }: { input: GuiQueryInput | GuiCommandInput }) => {
     if (command === "op_get_daemon_status") return Promise.resolve(response({ mode: "ready" }));
     if (command === "op_list_runs")
-      return Promise.resolve(runListPage(input.project_id ?? projectId, [], null));
+      return Promise.resolve(
+        runListPage(
+          input.project_id ?? projectId,
+          [
+            {
+              ...run,
+              run_id: "00000000-0000-4000-8000-000000000099",
+              workflow_version_id: "workflow.archive@1",
+              state: "succeeded",
+            },
+          ],
+          null,
+        ),
+      );
     switch (command) {
       case "op_list_projects":
         return Promise.resolve(response([{ project_id: projectId, name: "Atlas" }]));
@@ -857,7 +937,20 @@ it("T-F005-009 (renderer) — conserve l’identité d’une reprise autorisée 
   const invoke = vi.fn((command: string, { input }: { input: GuiQueryInput | GuiCommandInput }) => {
     if (command === "op_get_daemon_status") return Promise.resolve(response({ mode: "ready" }));
     if (command === "op_list_runs")
-      return Promise.resolve(runListPage(input.project_id ?? projectId, [], null));
+      return Promise.resolve(
+        runListPage(
+          input.project_id ?? projectId,
+          [
+            {
+              ...run,
+              run_id: "00000000-0000-4000-8000-000000000099",
+              workflow_version_id: "workflow.archive@1",
+              state: "succeeded",
+            },
+          ],
+          null,
+        ),
+      );
     switch (command) {
       case "op_list_projects":
         return Promise.resolve(response([{ project_id: projectId, name: "Atlas" }]));
@@ -911,7 +1004,21 @@ it("T-F005-004 (renderer) — affiche le budget épuisé comme un refus de déma
   };
   const invoke = vi.fn((command: string) => {
     if (command === "op_get_daemon_status") return Promise.resolve(response({ mode: "ready" }));
-    if (command === "op_list_runs") return Promise.resolve(runListPage(projectId, [], null));
+    if (command === "op_list_runs")
+      return Promise.resolve(
+        runListPage(
+          projectId,
+          [
+            {
+              ...run,
+              run_id: "00000000-0000-4000-8000-000000000099",
+              workflow_version_id: "workflow.archive@1",
+              state: "succeeded",
+            },
+          ],
+          null,
+        ),
+      );
     switch (command) {
       case "op_list_projects":
         return Promise.resolve(response([{ project_id: projectId, name: "Atlas" }]));
@@ -1414,7 +1521,20 @@ it("T-F005-001 M16 — relit un aperçu périmé avant confirmation explicite", 
   const invoke = vi.fn((command: string, { input }: { input: GuiQueryInput | GuiCommandInput }) => {
     if (command === "op_get_daemon_status") return Promise.resolve(response({ mode: "ready" }));
     if (command === "op_list_runs")
-      return Promise.resolve(runListPage(input.project_id ?? projectId, [], null));
+      return Promise.resolve(
+        runListPage(
+          input.project_id ?? projectId,
+          [
+            {
+              ...run,
+              run_id: "00000000-0000-4000-8000-000000000099",
+              workflow_version_id: "workflow.archive@1",
+              state: "succeeded",
+            },
+          ],
+          null,
+        ),
+      );
     switch (command) {
       case "op_list_projects":
         return Promise.resolve(response([{ project_id: projectId, name: "Atlas" }]));

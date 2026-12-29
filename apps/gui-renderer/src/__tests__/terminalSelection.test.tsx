@@ -74,7 +74,7 @@ it("distingue les sessions homonymes, même lorsque leurs identifiants courts se
   const user = userEvent.setup();
   render(<TerminalsSpace transport={transport} />);
   const picker = await screen.findByRole("combobox", { name: "Session" });
-  await user.click(screen.getByRole("button", { name: "Afficher les choix Session" }));
+  await user.click(screen.getByRole("button", { name: "Afficher les choix pour Session" }));
   expect(await screen.findByRole("option", { name: "alpha · 0c037c8f4" })).toBeVisible();
   expect(screen.getByRole("option", { name: "bravo" })).toBeVisible();
   await user.click(screen.getByRole("option", { name: "alpha · 0c037c8f5" }));
@@ -87,7 +87,7 @@ it("distingue les sessions homonymes, même lorsque leurs identifiants courts se
 
   reversed = true;
   await user.click(screen.getByRole("button", { name: "Actualiser les sessions" }));
-  await user.click(await screen.findByRole("button", { name: "Afficher les choix Session" }));
+  await user.click(await screen.findByRole("button", { name: "Afficher les choix pour Session" }));
   expect(await screen.findByRole("option", { name: "alpha · 0c037c8f5" })).toBeVisible();
   await user.click(screen.getByRole("option", { name: "alpha · 0c037c8f4" }));
   await waitFor(() => {

@@ -962,11 +962,9 @@ describe("M309v2 Shard H — TerminalsSpace, TerminalPanel & BackupsPanel", () =
       <TerminalsSpace transport={transport} demoMode showActivityHeading />,
     );
 
-    // AUI-4733: activity heading & sections subtitle announcing Terminal + Journal du projet
-    expect(screen.getByRole("heading", { name: "Activité et terminaux" })).toBeVisible();
-    expect(screen.getByTestId("activity-sections-subtitle")).toHaveTextContent(
-      /Journal du projet/i,
-    );
+    // R2-VIS-B-018: un seul h1 Activité et terminaux sans phrase méta de scroll
+    expect(screen.getByRole("heading", { level: 1, name: "Activité et terminaux" })).toBeVisible();
+    expect(screen.queryByTestId("activity-sections-subtitle")).toBeNull();
 
     // AUI-4734: demo provenance notice on TerminalPanel
     expect(await screen.findByTestId("terminal-demo-provenance-notice")).toBeVisible();
@@ -1106,7 +1104,7 @@ describe("M309v2 Shard H — TerminalsSpace, TerminalPanel & BackupsPanel", () =
     // AUI-4570: create two backups in same session -> distinct labels (#ref / ordinal)
     await user.click(screen.getByRole("button", { name: "Créer une sauvegarde" }));
     await user.click(screen.getByRole("button", { name: "Créer une sauvegarde" }));
-    await user.click(screen.getByRole("button", { name: /Afficher les choix Sauvegarde/i }));
+    await user.click(screen.getByRole("button", { name: /Afficher les choix pour Sauvegarde/i }));
     const listboxOptions = screen.getAllByRole("option").map((el) => el.textContent);
     expect(listboxOptions.length).toBeGreaterThanOrEqual(2);
     expect(new Set(listboxOptions).size).toBe(listboxOptions.length);
@@ -1487,19 +1485,19 @@ describe("M309v2 Shard H — SettingsSpace & Settings Panels", () => {
     expect(screen.getByTestId("capacity-limit-error")).toHaveTextContent(/Champ requis/i);
     expect(screen.getByRole("button", { name: "Enregistrer la capacité" })).toBeDisabled();
 
-    // AUI-4543: with empty budget input, chart does NOT say "Aperçu des paliers du plafond saisi"
+    // AUI-4543 & AUI-1013: with empty budget input, chart displays persisted service ceiling (not modification preview)
     expect(screen.getByTestId("budget-chart-source-caption")).toHaveTextContent(
-      /plafond confirmé par le service/i,
+      /plafond actuel enregistré sur le service.*25,00/i,
     );
     expect(screen.getByTestId("budget-allocation-chart")).not.toHaveTextContent(
-      /Aperçu des paliers du plafond saisi/i,
+      /Aperçu de modification des paliers/i,
     );
 
     // AUI-4542: retryable failure then retryPreserved succeeds with preserved amount
     const budgetInput = screen.getByLabelText("Nouveau plafond en USD");
     await user.type(budgetInput, "42");
     expect(screen.getByTestId("budget-chart-source-caption")).toHaveTextContent(
-      /aperçu de la nouvelle saisie/i,
+      /aperçu de modification/i,
     );
     await user.click(screen.getByRole("button", { name: "Enregistrer le budget" }));
     const retryBtn = await screen.findByRole("button", {

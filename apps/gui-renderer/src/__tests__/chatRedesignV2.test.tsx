@@ -612,7 +612,9 @@ describe("T-F014-004 · conversation IA réelle projetée", () => {
         "La version du modèle par défaut n’est plus disponible. Choisissez un profil.",
       ),
     ).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Afficher les choix Profil de modèle" }));
+    await user.click(
+      screen.getByRole("button", { name: "Afficher les choix pour Profil de modèle" }),
+    );
     await user.click(await screen.findByRole("option", { name: /local-test/ }));
     await user.keyboard("{Escape}");
     await waitFor(() => {

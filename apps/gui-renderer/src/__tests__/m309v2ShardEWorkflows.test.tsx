@@ -1941,7 +1941,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
     expect(await screen.findByTestId("csv-revision-summary")).toHaveTextContent("2 lignes");
 
     await user.click(
-      await screen.findByRole("button", { name: /Afficher les choix Version à examiner/i }),
+      await screen.findByRole("button", { name: /Afficher les choix pour Version à examiner/i }),
     );
     await user.click(await screen.findByRole("option", { name: /Auto csv/i }));
     await user.click(screen.getByText("Reprendre une révision CSV enregistrée"));
@@ -2042,7 +2042,8 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
 
     // AUI-4576 : cible réelle affiche « Cible proposée » avant coche puis « Cible confirmée » après coche.
     await user.click(screen.getByText("Brouillon, publication et références avancées"));
-    fireEvent.change(screen.getByRole("combobox", { name: "Brouillon à évaluer ou publier" }), {
+    await user.click(screen.getByText("Saisir un identifiant technique (UUID) de brouillon"));
+    fireEvent.change(screen.getByLabelText("Identifiant UUID du brouillon"), {
       target: { value: DRAFT_A },
     });
     await user.selectOptions(screen.getByLabelText(/Cible d.évaluation/i), "live");
@@ -2075,7 +2076,8 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
       </RuntimeContext.Provider>,
     );
     await user.click(screen.getByText("Brouillon, publication et références avancées"));
-    fireEvent.change(screen.getByRole("combobox", { name: "Brouillon à évaluer ou publier" }), {
+    await user.click(screen.getByText("Saisir un identifiant technique (UUID) de brouillon"));
+    fireEvent.change(screen.getByLabelText("Identifiant UUID du brouillon"), {
       target: { value: DRAFT_A },
     });
     await user.selectOptions(screen.getByLabelText(/Cible d.évaluation/i), "test_service");
@@ -2130,7 +2132,8 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
       />,
     );
     await user.click(screen.getByText("Brouillon, publication et références avancées"));
-    const draftField = screen.getByRole("combobox", { name: "Brouillon à évaluer ou publier" });
+    await user.click(screen.getByText("Saisir un identifiant technique (UUID) de brouillon"));
+    const draftField = screen.getByLabelText("Identifiant UUID du brouillon");
     fireEvent.change(draftField, { target: { value: DRAFT_A } });
     expect(await screen.findByTestId("draft-discovery-status")).toBeVisible();
 
@@ -2291,7 +2294,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
       expect(screen.queryByTestId("guided-profiles-error")).toBeNull();
     });
     await user.click(
-      await screen.findByRole("button", { name: /Afficher les choix Profil fournisseur/i }),
+      await screen.findByRole("button", { name: /Afficher les choix pour Profil fournisseur/i }),
     );
     expect(await screen.findByRole("option", { name: /model-51-page2/i })).toBeVisible();
   });
@@ -2430,7 +2433,14 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
           parameters: {},
           model_policy: "forbidden",
         }),
-        GetGuidedSetupValidation: () => Promise.reject(rpcError("NotFound", "none")),
+        GetGuidedSetupValidation: ok({
+          validation_id: VAL_1,
+          draft_id: DRAFT_A,
+          draft_revision: 1,
+          status: "valid",
+          diagnostics: [],
+          missing_prerequisites: [],
+        }),
         GetSetupPreview: ok({
           draft_id: DRAFT_A,
           draft_revision: 1,
@@ -2455,14 +2465,12 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
     expect(await screen.findAllByText("Effet unique prévu")).toHaveLength(1);
     expect(screen.getAllByText(/Incertitude unique/)).toHaveLength(1);
 
-    // AUI-4586 : modifier l’objectif puis revenir à l’étape 4 désactive Prévisualiser et affiche l’alerte.
+    // AUI-4586 & AUI-1156 : modifier l’objectif verrouille immédiatement l’étape 4 (Aperçu) tant que non réenregistré/validé.
     await user.click(screen.getByRole("button", { name: /Étape 1/i }));
     fireEvent.change(screen.getByLabelText("Objectif de l’automatisation"), {
       target: { value: "Objectif local non enregistré" },
     });
-    await user.click(screen.getByRole("button", { name: /Étape 4/i }));
-    expect(await screen.findByTestId("guided-preview-unsaved-warning")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Prévisualiser" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Étape 4/i })).toBeDisabled();
     v1.unmount();
 
     // AUI-4639 : WorkflowStartChoices reflète error (relance), loading (désactivé), empty (désactivé), ready (actif).

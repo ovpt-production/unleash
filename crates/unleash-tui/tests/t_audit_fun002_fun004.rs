@@ -562,9 +562,11 @@ fn connected_populated_state() -> TuiState {
                             run_id: RunId::from_u128(0xFEED_1001),
                             mission_id: MissionId::from_u128(MISSION),
                             workflow_version_id: String::from("demo.workflow:1"),
+                            workflow_name: None,
                             state: RunState::Running,
                             revision: Revision::new(2),
                             purpose: RunPurpose::Operational,
+                            updated_at_ms: None,
                         }],
                         next_cursor: None,
                         coverage: RunPageCoverage {

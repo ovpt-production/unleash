@@ -33,7 +33,7 @@ import {
 } from "../../ipc/providerProfileViews";
 import { probeReasonLabel } from "../../ipc/providerProbePresentation";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
-import type { GuiCommandInput, TransportAdapter } from "../../ipc/types";
+import type { CommandReceipt, GuiCommandInput, TransportAdapter } from "../../ipc/types";
 import { usdToMicros } from "../../ipc/usdAmount";
 import { newUuid } from "../../ipc/uuid";
 import {
@@ -566,12 +566,26 @@ function ProviderSetupWizardSession({
     version: number;
     signature: string;
   }>({ version: 0, signature: "" });
+  const inFlightProfileWriteRef = useRef<Promise<unknown> | null>(null);
+  const dismissedDuringWriteRef = useRef(false);
+  const dismissHandlingCleanupRef = useRef(false);
+
+  function invalidateActiveProbe() {
+    activeProbeTokenRef.current += 1;
+    probingLockRef.current = false;
+    setDetectedResult({ serverSignature: "", models: [] });
+    setProbeFeedback({ kind: "idle" });
+  }
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       activeProbeTokenRef.current += 1;
+      probingLockRef.current = false;
+      if (inFlightProfileWriteRef.current !== null && !savedFinalRef.current) {
+        dismissedDuringWriteRef.current = true;
+      }
     };
   }, []);
 
@@ -1155,7 +1169,16 @@ function ProviderSetupWizardSession({
       expected_revision: committedStateRef.current.version,
       payload: built.payload,
     };
-    const receipt = await transport.submitCommand("SetProviderProfile", command);
+    const writePromise = transport.submitCommand("SetProviderProfile", command);
+    inFlightProfileWriteRef.current = writePromise;
+    let receipt: CommandReceipt;
+    try {
+      receipt = await writePromise;
+    } finally {
+      if (inFlightProfileWriteRef.current === writePromise) {
+        inFlightProfileWriteRef.current = null;
+      }
+    }
     if (receipt.state === "blocked" || receipt.state === "rejected") {
       return {
         error:
@@ -1165,6 +1188,33 @@ function ProviderSetupWizardSession({
     const nextVersion =
       receipt.new_revision > 0 ? receipt.new_revision : committedStateRef.current.version + 1;
     committedStateRef.current = { version: nextVersion, signature };
+    // AUI-1131 : si l'assistant a été démonté/annulé pendant la création en vol sans gestion active
+    // par handleDismiss, lancer immédiatement la révocation différée pour éviter tout profil orphelin.
+    if (
+      (dismissedDuringWriteRef.current || !mountedRef.current) &&
+      !savedFinalRef.current &&
+      !dismissHandlingCleanupRef.current
+    ) {
+      const tempId = profileIdRef.current;
+      committedStateRef.current = { version: 0, signature: "" };
+      void transport
+        .submitCommand("RevokeSubject", {
+          project_id: scope,
+          aggregate_id: tempId,
+          command_id: newUuid(),
+          expected_revision: 0,
+          payload: {
+            subject_kind: "provider_profile",
+            subject_id: tempId,
+            scope_kind: scope ? "project" : "global",
+            scope_id: scope ?? "global",
+            reason: "Nettoyage automatique après annulation de l’assistant fournisseur",
+          },
+        })
+        .catch(() => {
+          // Assistant déjà démonté : la tentative différée a été émise.
+        });
+    }
     return { version: nextVersion };
   }
 
@@ -1443,7 +1493,29 @@ function ProviderSetupWizardSession({
     activeProbeTokenRef.current += 1;
     probingLockRef.current = false;
     clearWizardDraft(scope);
-    // AUD-P5-UNLEASH-017 / AUI-1131 : nettoyer le profil temporaire avec retour vérifiable.
+    // AUD-P5-UNLEASH-017 / AUI-1131 : suivre aussi une création en vol (version === 0) pour déclencher
+    // la suppression différée dès réception du reçu et afficher tout échec de nettoyage.
+    const pendingWrite = inFlightProfileWriteRef.current;
+    if (pendingWrite !== null && !savedFinalRef.current) {
+      dismissedDuringWriteRef.current = true;
+      dismissHandlingCleanupRef.current = true;
+      setCleaningUp(true);
+      setCleanupError(null);
+      try {
+        await pendingWrite;
+      } catch {
+        // Si la création en vol a échoué, aucun profil orphelin n'a été créé.
+      }
+      // Laisser micro-tâche à persistProfileRevision pour mettre à jour committedStateRef.
+      await Promise.resolve();
+      dismissHandlingCleanupRef.current = false;
+      if (!mountedRef.current) return;
+      if (committedStateRef.current.version === 0) {
+        setCleaningUp(false);
+        onClose();
+        return;
+      }
+    }
     if (committedStateRef.current.version > 0 && !savedFinalRef.current) {
       const tempId = profileIdRef.current;
       setCleaningUp(true);
@@ -1804,8 +1876,7 @@ function ProviderSetupWizardSession({
                       value={endpoint}
                       onChange={(event) => {
                         setEndpoint(event.currentTarget.value);
-                        setDetectedResult({ serverSignature: "", models: [] });
-                        setProbeFeedback({ kind: "idle" });
+                        invalidateActiveProbe();
                         setStep2Error(null);
                         setStep2ErrorField(null);
                       }}
@@ -1824,7 +1895,7 @@ function ProviderSetupWizardSession({
                         next === "external_cloud"
                       ) {
                         setPlacement(next);
-                        setDetectedResult({ serverSignature: "", models: [] });
+                        invalidateActiveProbe();
                         setStep2Error(null);
                         setStep2ErrorField(null);
                         if (next === "external_cloud") setAuthChoice("secret_ref");
@@ -1880,6 +1951,7 @@ function ProviderSetupWizardSession({
                     onChange={(next) => {
                       if (next === "none" || next === "secret_ref") {
                         setAuthChoice(next);
+                        invalidateActiveProbe();
                         setStep2Error(null);
                       }
                     }}
@@ -1994,7 +2066,7 @@ function ProviderSetupWizardSession({
                         compact
                         onApplyProposal={(nextEndpoint) => {
                           setEndpoint(nextEndpoint);
-                          setProbeFeedback({ kind: "idle" });
+                          invalidateActiveProbe();
                         }}
                       />
                     </div>

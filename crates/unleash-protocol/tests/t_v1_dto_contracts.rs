@@ -285,6 +285,7 @@ fn domain_1_core_admin_13_operations_roundtrip_and_deny_unknown() {
             title: String::from("Vérifier contrats"),
             state: String::from("ready"),
             mission_id: Some(mid.to_string()),
+            revision: Some(2),
         }],
         alerts: vec![OverviewAlertSummary {
             alert_id: String::from("al-1"),
@@ -1343,13 +1344,30 @@ fn domain_3_workflows_auto_29_operations_roundtrip_and_deny_unknown() {
     assert_roundtrip_and_reject_unknown(&SearchAutomationsResponse {
         items: vec![AutomationSummaryItem {
             automation_id: String::from("auto.csv"),
+            name: Some(String::from("Réconciliation CSV")),
+            draft_id: None,
             version: 1,
+            revision: None,
             mode: AutomationMode::Replay,
             model_policy: ModelPolicy::Forbidden,
             status: String::from("published"),
+            updated_at_ms: Some(1_700_000_000_000),
         }],
         next_cursor: None,
     });
+    // Compatibilité rétroactive des payloads sans champs optionnels (AUI-0927 / AUI-1149).
+    let minimal_auto: AutomationSummaryItem = serde_json::from_value(serde_json::json!({
+        "automation_id": "auto.csv",
+        "version": 1,
+        "mode": "replay",
+        "model_policy": "forbidden",
+        "status": "published"
+    }))
+    .expect("minimal AutomationSummaryItem must deserialize");
+    assert_eq!(minimal_auto.name, None);
+    assert_eq!(minimal_auto.draft_id, None);
+    assert_eq!(minimal_auto.revision, None);
+    assert_eq!(minimal_auto.updated_at_ms, None);
 }
 
 #[test]

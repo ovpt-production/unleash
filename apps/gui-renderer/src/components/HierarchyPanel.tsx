@@ -295,8 +295,9 @@ function ScopedHierarchyPanel({
     key: string;
     items: HierarchyAgent[];
     exhausted: boolean;
+    truncated: boolean;
     error: boolean;
-  }>({ key: "", items: [], exhausted: false, error: false });
+  }>({ key: "", items: [], exhausted: false, truncated: false, error: false });
 
   useEffect(() => {
     if (!hasMissingParents || ancestorsRead.state !== "ready") return;
@@ -356,6 +357,7 @@ function ScopedHierarchyPanel({
           key: ancestorScopeKey,
           items: collected,
           exhausted: !nextCursor || pagesFetched >= MAX_EXTRA_PAGES,
+          truncated: Boolean(nextCursor && pagesFetched >= MAX_EXTRA_PAGES && hasStillUnresolved()),
           error: failed,
         });
       }
@@ -382,38 +384,42 @@ function ScopedHierarchyPanel({
     items: HierarchyAgent[];
     loading: boolean;
     complete: boolean;
+    truncated: boolean;
     error: string | null;
-  }>({ key: "", items: [], loading: false, complete: false, error: null });
+  }>({ key: "", items: [], loading: false, complete: false, truncated: false, error: null });
   const activeSearchCache = projectSearchCache.key === searchScopeKey ? projectSearchCache : null;
 
   const loadAllProjectAgentsForSearch = useCallback(() => {
     if (
       !enabled ||
       demo ||
-      !page?.nextCursor ||
+      (!page?.nextCursor && cursorHistory.length === 0) ||
       activeSearchCache?.loading ||
       activeSearchCache?.complete
     ) {
       return;
     }
-    const startCursor = page.nextCursor;
     setProjectSearchCache({
       key: searchScopeKey,
       items: [],
       loading: true,
       complete: false,
+      truncated: false,
       error: null,
     });
     void (async () => {
       const collected: HierarchyAgent[] = [];
-      const seen = new Set(page.items.map(({ node }) => node.id));
-      let nextCursor: string | null = startCursor;
+      const seen = new Set<string>();
+      // AUI-1025 : toujours démarrer depuis le curseur initial (null) pour inclure les pages antérieures
+      let nextCursor: string | null = null;
       let pagesFetched = 0;
       try {
-        while (nextCursor && pagesFetched < MAX_EXTRA_PAGES) {
+        while (pagesFetched < MAX_EXTRA_PAGES) {
           const { result } = await transport.executeQuery("ListAgents", {
             project_id: projectId,
-            payload: { page_size: PAGE_SIZE, opaque_cursor: nextCursor },
+            payload: nextCursor
+              ? { page_size: PAGE_SIZE, opaque_cursor: nextCursor }
+              : { page_size: PAGE_SIZE },
           });
           const decoded = decodeHierarchyAgentPage(result);
           for (const item of decoded.items) {
@@ -422,14 +428,19 @@ function ScopedHierarchyPanel({
               collected.push(item);
             }
           }
-          nextCursor = decoded.nextCursor;
           pagesFetched += 1;
+          if (!decoded.nextCursor || decoded.nextCursor === nextCursor) {
+            nextCursor = null;
+            break;
+          }
+          nextCursor = decoded.nextCursor;
         }
         setProjectSearchCache({
           key: searchScopeKey,
           items: collected,
           loading: false,
           complete: true,
+          truncated: nextCursor !== null,
           error: null,
         });
       } catch {
@@ -438,6 +449,7 @@ function ScopedHierarchyPanel({
           items: collected,
           loading: false,
           complete: false,
+          truncated: false,
           error: "Impossible de charger les pages suivantes pour la recherche.",
         });
       }
@@ -445,9 +457,10 @@ function ScopedHierarchyPanel({
   }, [
     activeSearchCache?.complete,
     activeSearchCache?.loading,
+    cursorHistory.length,
     demo,
     enabled,
-    page,
+    page?.nextCursor,
     projectId,
     searchScopeKey,
     transport,
@@ -464,7 +477,7 @@ function ScopedHierarchyPanel({
       : page.items;
   }, [activeExtraAncestors?.items, ancestorsRead, demoAgents, globalRequest, page]);
 
-  const searchableAgents = useMemo(() => {
+  const baseSearchableAgents = useMemo(() => {
     if (!activeSearchCache || activeSearchCache.items.length === 0) return allAgents;
     const seen = new Set(allAgents.map(({ node }) => node.id));
     const merged = [...allAgents];
@@ -477,11 +490,66 @@ function ScopedHierarchyPanel({
     return merged;
   }, [activeSearchCache, allAgents]);
 
+  // AUI-1027 : lecture ciblée GetAgent lorsqu’un lien direct ?agent= vise un agent hors de la page courante
+  const directAgentTargetId =
+    enabled &&
+    !demo &&
+    agentsRead.state === "ready" &&
+    (resolvedSelection?.kind === "agent" || resolvedSelection?.kind === "link") &&
+    !baseSearchableAgents.some(({ node }) => node.id === resolvedSelection.id)
+      ? resolvedSelection.id
+      : null;
+  const directAgentRequest = useMemo<GuiQueryInput | null>(
+    () =>
+      directAgentTargetId
+        ? {
+            project_id: projectId,
+            payload: { agent_id: directAgentTargetId },
+          }
+        : null,
+    [directAgentTargetId, projectId],
+  );
+  const decodeDirectAgent = useCallback((value: unknown): HierarchyAgent | null => {
+    const decoded = decodeHierarchyAgentPage({ items: [value] });
+    return decoded.items[0] ?? null;
+  }, []);
+  const directAgentRead = useIpcRead(
+    transport,
+    "GetAgent",
+    directAgentRequest,
+    decodeDirectAgent,
+    effectiveAttempt,
+  );
+  const directResolvedAgent =
+    directAgentRequest !== null &&
+    directAgentRead.state === "ready" &&
+    directAgentRead.data !== null &&
+    directAgentRead.data.node.id === directAgentTargetId
+      ? directAgentRead.data
+      : null;
+
+  const searchableAgents = useMemo(() => {
+    if (
+      !directResolvedAgent ||
+      baseSearchableAgents.some(({ node }) => node.id === directResolvedAgent.node.id)
+    ) {
+      return baseSearchableAgents;
+    }
+    return [...baseSearchableAgents, directResolvedAgent];
+  }, [baseSearchableAgents, directResolvedAgent]);
+
+  // AUI-1026 : compte tous les ancêtres non résolus sur l’ensemble des niveaux de filiation (parents, grands-parents, etc.)
   const unresolvedParentsCount = useMemo(() => {
     if (!hasMissingParents || ancestorsRead.state === "loading") return 0;
     const loadedIds = new Set(allAgents.map(({ node }) => node.id));
-    return missingParentIds.filter((id) => !loadedIds.has(id)).length;
-  }, [allAgents, ancestorsRead.state, hasMissingParents, missingParentIds]);
+    const unresolved = new Set<string>();
+    for (const { node } of allAgents) {
+      if (node.parentId && !loadedIds.has(node.parentId)) {
+        unresolved.add(node.parentId);
+      }
+    }
+    return unresolved.size;
+  }, [allAgents, ancestorsRead.state, hasMissingParents]);
 
   const event =
     resolvedSelection?.kind === "event" &&
@@ -610,7 +678,7 @@ function ScopedHierarchyPanel({
                   }
                 : {})}
               onInputChange={(text) => {
-                if (text.trim().length > 0 && hasMorePages && !activeSearchCache?.complete) {
+                if (text.trim().length > 0 && isPaginatedProject && !activeSearchCache?.complete) {
                   loadAllProjectAgentsForSearch();
                 }
               }}
@@ -625,7 +693,7 @@ function ScopedHierarchyPanel({
                 keywords: [node.id, formatEnumLabel(node.logicalState)],
               }))}
             />
-            {hasMorePages && !activeSearchCache?.complete ? (
+            {isPaginatedProject && !activeSearchCache?.complete ? (
               <div className="space-actions">
                 <Button
                   className="control-button"
@@ -637,6 +705,17 @@ function ScopedHierarchyPanel({
                     : "Rechercher sur tout le projet"}
                 </Button>
               </div>
+            ) : null}
+            {activeSearchCache?.truncated ? (
+              <p
+                className="space-warning-box"
+                role="status"
+                data-testid="hierarchy-search-truncated"
+              >
+                Recherche limitée aux {String(MAX_EXTRA_PAGES)} premières pages du projet (
+                {String(searchableAgents.length)} agents indexés) : certains agents des pages
+                suivantes peuvent ne pas apparaître.
+              </p>
             ) : null}
             {activeSearchCache?.error ? (
               <p className="space-muted" role="alert">
@@ -665,11 +744,22 @@ function ScopedHierarchyPanel({
               Réessayer
             </Button>
           </div>
+        ) : activeExtraAncestors?.truncated && unresolvedParentsCount > 0 ? (
+          <p
+            className="space-warning-box"
+            role="status"
+            data-testid="hierarchy-ancestors-truncated"
+          >
+            Résolution des ancêtres interrompue après {String(MAX_EXTRA_PAGES)} pages :{" "}
+            {unresolvedParentsCount === 1
+              ? "1 ancêtre externe reste non résolu."
+              : `${String(unresolvedParentsCount)} ancêtres externes restent non résolus.`}
+          </p>
         ) : unresolvedParentsCount > 0 ? (
           <p className="space-muted" role="status">
             {unresolvedParentsCount === 1
-              ? "1 rattachement parent externe n’a pas pu être résolu (données incomplètes)."
-              : `${String(unresolvedParentsCount)} rattachements parents externes n’ont pas pu être résolus (données incomplètes).`}
+              ? "1 rattachement ancêtre externe n’a pas pu être résolu (données incomplètes)."
+              : `${String(unresolvedParentsCount)} rattachements ancêtres externes n’ont pas pu être résolus (données incomplètes).`}
           </p>
         ) : null}
         {visibleAgents.length < allAgents.length || showAllAgents ? (
@@ -781,6 +871,28 @@ function ScopedHierarchyPanel({
               {() => null}
             </QueryStateView>
           )}
+          {directAgentRequest && !directResolvedAgent && directAgentRead.state === "loading" ? (
+            <p className="space-muted" role="status" data-testid="hierarchy-direct-agent-loading">
+              Recherche de l’agent demandé hors de la page courante…
+            </p>
+          ) : null}
+          {directAgentRequest &&
+          !directResolvedAgent &&
+          (directAgentRead.state === "error" || directAgentRead.state === "ready") ? (
+            <div
+              className="space-warning-box space-actions"
+              role="status"
+              data-testid="hierarchy-direct-agent-missing"
+            >
+              <span>
+                L’agent demandé (<code className="mono">{directAgentTargetId}</code>) est
+                introuvable ou hors de cette portée.
+              </span>
+              <Button className="control-button" onPress={closeInspector}>
+                Fermer la sélection
+              </Button>
+            </div>
+          ) : null}
           {demo ? null : organizationGraph}
           {enabled &&
           !demo &&

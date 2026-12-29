@@ -49,6 +49,47 @@ import { CommandFeedbackBox, useSpaceCommand } from "../shared";
 import type { AssistantRequest, AssistantTurn, ChatReference } from "./chatViews";
 import { useChatProfilePreference } from "./useChatProfilePreference";
 
+export function formatFriendlyModelLabel(rawName: string, rawId?: string): string {
+  const trimmed = rawName.trim();
+  const idTrimmed = (rawId ?? rawName).trim();
+  const candidateLower = trimmed.toLowerCase();
+  const idLower = idTrimmed.toLowerCase();
+  if (
+    candidateLower === "sovereign default" ||
+    candidateLower === "sovereign-default" ||
+    candidateLower === "sovereign_default" ||
+    idLower === "sovereign default" ||
+    idLower === "sovereign-default" ||
+    idLower === "sovereign_default"
+  ) {
+    return "Modèle par défaut (Souverain)";
+  }
+  if (
+    /^(?:nvidia\/)?nvidia[-_ ]nemotron[-_ ]3\.5[-_ ]bolt[-_ ](?:e2b[-_ ]2gb|2b)$/i.test(trimmed) ||
+    /^(?:nvidia\/)?nvidia[-_ ]nemotron[-_ ]3\.5[-_ ]bolt[-_ ](?:e2b[-_ ]2gb|2b)$/i.test(idTrimmed)
+  ) {
+    return "Nemotron 3.5 Bolt 2B";
+  }
+  const slashIdx = trimmed.indexOf("/");
+  if (slashIdx > 0) {
+    const org = trimmed.slice(0, slashIdx).trim();
+    const rest = trimmed.slice(slashIdx + 1).trim();
+    const escapedOrg = org.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const redundantPrefix = new RegExp(`^${escapedOrg}[-_ ]+`, "i");
+    if (redundantPrefix.test(rest)) {
+      const stripped = rest
+        .replace(redundantPrefix, "")
+        .replace(/[-_]+E(\d+B)[-_]+\d+GB$/i, " $1")
+        .replace(/[-_]+/g, " ")
+        .trim();
+      if (stripped.length > 0) {
+        return stripped;
+      }
+    }
+  }
+  return trimmed;
+}
+
 function chatProviderLabel(provider: string): string {
   const placement = PROVIDER_DEFAULT_PLACEMENTS.get(provider);
   if (placement === "external_cloud") return `${providerLabel(provider)} · API`;
@@ -335,16 +376,17 @@ function EnterpriseChatModelPicker({
   const displayNameCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const entry of activeModels) {
-      counts.set(entry.display_name, (counts.get(entry.display_name) ?? 0) + 1);
+      const friendly = formatFriendlyModelLabel(entry.display_name, entry.id);
+      counts.set(friendly, (counts.get(friendly) ?? 0) + 1);
     }
     return counts;
   }, [activeModels]);
 
   const visibleModelName = useCallback(
-    (entry: DynamicModelEntry): string =>
-      (displayNameCounts.get(entry.display_name) ?? 0) > 1
-        ? `${entry.display_name} (${entry.id})`
-        : entry.display_name,
+    (entry: DynamicModelEntry): string => {
+      const friendly = formatFriendlyModelLabel(entry.display_name, entry.id);
+      return (displayNameCounts.get(friendly) ?? 0) > 1 ? `${friendly} (${entry.id})` : friendly;
+    },
     [displayNameCounts],
   );
 
@@ -543,11 +585,12 @@ function EnterpriseChatModelPicker({
     if (!needle) return activeModels;
     return activeModels.filter(
       (item) =>
+        normalizeSearchText(visibleModelName(item)).includes(needle) ||
         normalizeSearchText(item.display_name).includes(needle) ||
         normalizeSearchText(item.id).includes(needle) ||
         normalizeSearchText(item.provider).includes(needle),
     );
-  }, [activeModels, filter]);
+  }, [activeModels, filter, visibleModelName]);
 
   const selectedLabel = selectedModel ? visibleModelName(selectedModel) : null;
   const triggerText =
@@ -570,7 +613,9 @@ function EnterpriseChatModelPicker({
           aria-label={selectedLabel ? `Choisir un modèle, ${selectedLabel}` : "Choisir un modèle"}
         >
           <Icon name="cloud" />
-          <span className="chat-model-pill-name">{triggerText}</span>
+          <span className="chat-model-pill-name" title={selectedModel?.id}>
+            {triggerText}
+          </span>
           <Icon name="chevron-down" />
         </Button>
         <Popover
@@ -709,6 +754,7 @@ function EnterpriseChatModelPicker({
                                 : "chat-quick-model-item"
                             }
                             data-testid={`model-combobox-option-${modelOptionSlug(entry.id)}`}
+                            title={entry.id}
                             aria-pressed={isCurrent}
                             disabled={!hasCompatibleProfile}
                             onClick={() => {
@@ -1305,12 +1351,20 @@ function LocalChatModelPicker({
           className="chat-model-pill"
           data-testid="chat-quick-model-trigger"
           isDisabled={writeLocked}
-          aria-label={selected ? `Choisir un modèle, ${selected.model}` : "Choisir un modèle"}
+          aria-label={
+            selected
+              ? `Choisir un modèle, ${formatFriendlyModelLabel(selected.model)}`
+              : "Choisir un modèle"
+          }
           {...(!validOutputLimit || selected !== null ? { "aria-describedby": readinessId } : {})}
         >
           <Icon name={selected?.dataLocality === "local_only" ? "local" : "cloud"} />
-          <span className="chat-model-pill-name">
-            {selected?.model ?? (loading ? "Lecture des modèles…" : "Modèle")}
+          <span className="chat-model-pill-name" title={selected?.model}>
+            {selected
+              ? formatFriendlyModelLabel(selected.model)
+              : loading
+                ? "Lecture des modèles…"
+                : "Modèle"}
           </span>
           {!validOutputLimit ? (
             <span id={readinessId} className="chat-model-readiness" data-invalid="true">
@@ -1374,18 +1428,19 @@ function LocalChatModelPicker({
                 <SmartField
                   label="Profil de modèle"
                   options={choices.map((profile) => {
-                    const placement = placementBadgeLabel(
-                      profile.placementClass,
-                      profile.dataLocality,
-                    );
-                    const tls = tlsBadgeLabel(profile.tls);
-                    const extras = [placement, tls].filter((item): item is string => item !== null);
-                    const extraSuffix = extras.length > 0 ? ` · ${extras.join(" · ")}` : "";
+                    const availability =
+                      profile.subjectStatus === "suspended"
+                        ? "Suspendu"
+                        : qualificationLabel(profile.qualification);
                     return {
                       value: profile.reference,
-                      label: profile.model,
-                      description: `${chatProviderLabel(profile.provider)} · ${(profile === selected ? selectedScope : profile.projectId) === null ? "Personnel" : "Projet"} · ${localityLabel(profile.dataLocality, profile.placementClass)}${extraSuffix}`,
-                      keywords: [profileDisplayName(profile), providerLabel(profile.provider)],
+                      label: formatFriendlyModelLabel(profile.model),
+                      description: availability,
+                      keywords: [
+                        profile.model,
+                        profileDisplayName(profile),
+                        providerLabel(profile.provider),
+                      ],
                     };
                   })}
                   value={selected?.reference ?? ""}
@@ -1411,39 +1466,14 @@ function LocalChatModelPicker({
             )}
             {selected && exact ? (
               <>
-                <p className="chat-model-full-name">{selected.model}</p>
+                <p className="chat-model-full-name" title={selected.model}>
+                  {formatFriendlyModelLabel(selected.model)}
+                </p>
                 <p className="chat-muted">
-                  {chatProviderLabel(selected.provider)} ·{" "}
-                  {localityLabel(
-                    exact.dataLocality,
-                    exact.placementClass ?? selected.placementClass,
-                  )}{" "}
-                  ·{" "}
                   {isProfileDetailQualified(exact)
                     ? "Prêt"
                     : qualificationLabel(exact.qualification)}
                 </p>
-                {placementBadgeLabel(
-                  exact.placementClass ?? selected.placementClass,
-                  exact.dataLocality,
-                ) || tlsBadgeLabel(exact.tls ?? selected.tls) ? (
-                  <p className="provider-badges">
-                    {placementBadgeLabel(
-                      exact.placementClass ?? selected.placementClass,
-                      exact.dataLocality,
-                    ) ? (
-                      <span className="badge">
-                        {placementBadgeLabel(
-                          exact.placementClass ?? selected.placementClass,
-                          exact.dataLocality,
-                        )}
-                      </span>
-                    ) : null}
-                    {tlsBadgeLabel(exact.tls ?? selected.tls) ? (
-                      <span className="badge">{tlsBadgeLabel(exact.tls ?? selected.tls)}</span>
-                    ) : null}
-                  </p>
-                ) : null}
                 <ProviderProbeOutcome outcome={exact.latestProbeOutcome} />
                 {detectedModels?.length ? (
                   <details className="chat-technical">
@@ -1483,6 +1513,34 @@ function LocalChatModelPicker({
                 )}
                 <details className="chat-technical" data-testid="chat-profile-admin">
                   <summary>Administration du profil &amp; inventaire</summary>
+                  <p className="chat-muted">
+                    {chatProviderLabel(selected.provider)} ·{" "}
+                    {localityLabel(
+                      exact.dataLocality,
+                      exact.placementClass ?? selected.placementClass,
+                    )}
+                  </p>
+                  {placementBadgeLabel(
+                    exact.placementClass ?? selected.placementClass,
+                    exact.dataLocality,
+                  ) || tlsBadgeLabel(exact.tls ?? selected.tls) ? (
+                    <p className="provider-badges">
+                      {placementBadgeLabel(
+                        exact.placementClass ?? selected.placementClass,
+                        exact.dataLocality,
+                      ) ? (
+                        <span className="badge">
+                          {placementBadgeLabel(
+                            exact.placementClass ?? selected.placementClass,
+                            exact.dataLocality,
+                          )}
+                        </span>
+                      ) : null}
+                      {tlsBadgeLabel(exact.tls ?? selected.tls) ? (
+                        <span className="badge">{tlsBadgeLabel(exact.tls ?? selected.tls)}</span>
+                      ) : null}
+                    </p>
+                  ) : null}
                   {available.length > 1 ? (
                     <label className="chat-probe-mandate">
                       Autorisation de test

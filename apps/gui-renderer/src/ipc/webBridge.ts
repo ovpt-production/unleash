@@ -255,13 +255,19 @@ export function sanitizeScribePublicUrl(rawUrl: string): string | null {
 }
 
 const UUID_V4_LIKE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RAW_WORKSPACE_SLUG_RE = /^[a-z0-9][a-z0-9_-]*$/;
 
 export function formatReadableWorkspaceLabel(label?: string | null, slug?: string | null): string {
   const cleanLabel = typeof label === "string" ? label.trim() : "";
-  if (cleanLabel.length > 0 && !UUID_V4_LIKE_RE.test(cleanLabel)) {
+  const cleanSlug = typeof slug === "string" ? slug.trim() : "";
+  const labelIsRawSlug =
+    cleanLabel.length > 0 &&
+    cleanSlug.length > 0 &&
+    cleanLabel === cleanSlug &&
+    RAW_WORKSPACE_SLUG_RE.test(cleanLabel);
+  if (cleanLabel.length > 0 && !UUID_V4_LIKE_RE.test(cleanLabel) && !labelIsRawSlug) {
     return cleanLabel;
   }
-  const cleanSlug = typeof slug === "string" ? slug.trim() : "";
   if (cleanSlug.length === 0 || UUID_V4_LIKE_RE.test(cleanSlug)) {
     return "Workspace actif";
   }

@@ -347,6 +347,15 @@ describe("FUN-002 — Cycle complet du démarrage guidé Q-20 (ApplyGuidedSetup)
     const transport = new FixtureTransport({
       queries: {
         ListGuidedTemplates: okQuery(TEMPLATES),
+        GetGuidedSetupValidation: () =>
+          okQuery({
+            validation_id: VALIDATION_ID_V1,
+            draft_id: draftId,
+            draft_revision: 1,
+            status: "valid",
+            diagnostics: [],
+            missing_prerequisites: [],
+          }),
         GetSetupPreview: () =>
           okQuery({
             draft_id: draftId,
@@ -361,14 +370,18 @@ describe("FUN-002 — Cycle complet du démarrage guidé Q-20 (ApplyGuidedSetup)
           draftId = aggregate_id;
           return okReceipt(command_id, aggregate_id, 1, "guided-draft:" + aggregate_id);
         },
+        ValidateGuidedSetup: ({ command_id, aggregate_id }) =>
+          okReceipt(command_id, aggregate_id, 1, `guided-validation:${VALIDATION_ID_V1}`),
       },
     });
 
     render(<AutomationsSpace transport={transport} projectId={PROJECT_ID} />);
     await screen.findByText("Rapprocher deux fichiers CSV");
     await user.click(screen.getByRole("button", { name: /Enregistrer et continuer/i }));
+    await user.click(screen.getByRole("button", { name: "Étape 3 · Vérifier" }));
+    await user.click(screen.getByRole("button", { name: /^Valider$/i }));
+    await screen.findByRole("heading", { name: "Aperçu avant application" });
     transport.hold("GetSetupPreview");
-    await user.click(screen.getByRole("button", { name: "Étape 4 · Aperçu" }));
     await user.click(screen.getByRole("button", { name: "Prévisualiser" }));
     expect(transport.queries("GetSetupPreview")[0]?.request).toMatchObject({
       project_id: PROJECT_ID,
@@ -702,8 +715,7 @@ describe("FUN-002 — Cycle complet du démarrage guidé Q-20 (ApplyGuidedSetup)
     await screen.findByText(/^Rapprocher deux fichiers CSV$/);
 
     await user.click(screen.getByRole("button", { name: /Enregistrer et continuer/i }));
-    await user.click(screen.getByRole("button", { name: /Étape 4/i }));
-    await user.click(screen.getByRole("button", { name: /^Prévisualiser$/i }));
+    expect(screen.getByRole("button", { name: /Étape 4/i })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: /Étape 3/i }));
 
     const validateBtn = screen.getByRole("button", { name: /^Valider$/i });

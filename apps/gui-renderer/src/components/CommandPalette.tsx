@@ -11,6 +11,7 @@ import {
   Sparkles,
   Terminal,
 } from "lucide-react";
+import { isEnterprisePolicyLocked, isK8sManagedWorkspace } from "../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { ThemeMode } from "../ipc/types";
 import { getSpaceDefinition, PARITY_GROUPS } from "../spaces/registry";
@@ -85,12 +86,17 @@ export function CommandPalette({
     searchInputRef.current?.focus();
   }, []);
 
+  // R2-V1-AUI-1117 : aligner strictement sur ProviderProfilesPanel (y compris espace géré K8s).
   const isEnterpriseLocked =
-    runtime.remoteSession?.enterprise_policy_locked === true ||
-    runtime.remoteSession?.auth_mode === "persistent_confined_ui" ||
+    isEnterprisePolicyLocked(runtime.remoteSession) ||
+    isK8sManagedWorkspace(runtime.remoteSession) ||
+    runtime.persistentWorkspace !== null ||
     !runtime.allowLocalApiKeys;
   const canAddProvider =
-    (allowAddProvider ?? !isEnterpriseLocked) && !readOnly && Boolean(onAddProvider);
+    (allowAddProvider ?? !isEnterpriseLocked) &&
+    !isEnterpriseLocked &&
+    !readOnly &&
+    Boolean(onAddProvider);
 
   const matchingPaletteGroups = useMemo(() => {
     const needle = normalizeSearchText(paletteQuery);
@@ -186,12 +192,13 @@ export function CommandPalette({
       });
     } else if (
       !readOnly &&
-      isEnterpriseLocked &&
+      (isEnterpriseLocked || allowAddProvider === false) &&
       (onOpenEnterpriseModels || runtime.openProviderSettings)
     ) {
       items.push({
         id: "enterprise-models",
-        label: "Modèles IA de votre entreprise",
+        label: "Voir les modèles de l’organisation",
+        keywords: ["modeles", "entreprise", "organisation", "fournisseur", "provider"],
         testId: "command-palette-enterprise-models",
         icon: "cpu",
         run: () => {
@@ -265,6 +272,7 @@ export function CommandPalette({
     }
     return items;
   }, [
+    allowAddProvider,
     canAddProvider,
     closePalette,
     isEnterpriseLocked,

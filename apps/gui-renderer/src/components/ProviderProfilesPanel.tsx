@@ -2464,7 +2464,17 @@ function ScopedProfiles({
   const activeProfiles = useMemo(
     () =>
       allProfiles.filter(
-        (profile) => profile.subjectStatus !== "revoked" && !optimisticRevokedIds.has(profile.id),
+        (profile) =>
+          profile.subjectStatus !== "revoked" &&
+          profile.subjectStatus !== "suspended" &&
+          !optimisticRevokedIds.has(profile.id),
+      ),
+    [allProfiles, optimisticRevokedIds],
+  );
+  const suspendedProfiles = useMemo(
+    () =>
+      allProfiles.filter(
+        (profile) => profile.subjectStatus === "suspended" && !optimisticRevokedIds.has(profile.id),
       ),
     [allProfiles, optimisticRevokedIds],
   );
@@ -2491,13 +2501,6 @@ function ScopedProfiles({
       ).length,
     [activeProfiles, observedQualifiedRefs],
   );
-  const qualifiedSummary =
-    activeProfiles.length > 0
-      ? `${String(qualifiedCount)} / ${String(activeProfiles.length)} ${activeProfiles.length > 1 ? "profils qualifiés" : "profil qualifié"}`
-      : "Aucun profil actif";
-  const selectedIsRevoked =
-    selectedProfile !== null &&
-    (selectedProfile.subjectStatus === "revoked" || optimisticRevokedIds.has(selectedProfile.id));
   const checkedReferences = useMemo(() => {
     const refs = new Set<string>(cachedEagerDetails.keys());
     if (selectedProfile && selectedDetailRead.state === "ready") {
@@ -2505,6 +2508,31 @@ function ScopedProfiles({
     }
     return refs;
   }, [cachedEagerDetails, selectedDetailRead.state, selectedProfile]);
+  const verifiedActiveCount = useMemo(
+    () =>
+      activeProfiles.filter(
+        (profile) =>
+          profile.qualification === "not_required" ||
+          profile.qualification === "qualified" ||
+          profile.qualification === "ready" ||
+          observedQualifiedRefs.has(profile.reference) ||
+          checkedReferences.has(profile.reference),
+      ).length,
+    [activeProfiles, checkedReferences, observedQualifiedRefs],
+  );
+  const qualifiedSummary =
+    activeProfiles.length > 0
+      ? verifiedActiveCount < activeProfiles.length
+        ? `${String(qualifiedCount)} prêt${qualifiedCount > 1 ? "s" : ""} sur ${String(verifiedActiveCount)} ${verifiedActiveCount > 1 ? "profils vérifiés" : "profil vérifié"} (${String(activeProfiles.length)} actifs)`
+        : `${String(qualifiedCount)} / ${String(activeProfiles.length)} ${activeProfiles.length > 1 ? "profils qualifiés" : "profil qualifié"}`
+      : "Aucun profil actif";
+  const selectedIsRevoked =
+    selectedProfile !== null &&
+    (selectedProfile.subjectStatus === "revoked" || optimisticRevokedIds.has(selectedProfile.id));
+  const selectedIsSuspended =
+    selectedProfile !== null &&
+    selectedProfile.subjectStatus === "suspended" &&
+    !optimisticRevokedIds.has(selectedProfile.id);
 
   async function duplicateProfile(profile: ProviderProfileRow) {
     if (mutatingRow || readOnlySession || managedModelsOnly) {
@@ -2868,6 +2896,7 @@ function ScopedProfiles({
                 profiles={activeProfiles}
                 qualifiedReferences={observedQualifiedRefs}
                 checkedReferences={checkedReferences}
+                suspendedCount={suspendedProfiles.length}
               />
             ) : null}
             <ModelCostComparisonChart profiles={activeProfiles} />
@@ -2911,6 +2940,19 @@ function ScopedProfiles({
           <span>
             Le profil ciblé (« {profileDisplayName(selectedProfile)} ») a été retiré : consultation
             seule disponible.
+          </span>
+        </div>
+      ) : null}
+
+      {selectedIsSuspended ? (
+        <div
+          className="space-warning-box"
+          role="status"
+          data-testid="provider-suspended-target-notice"
+        >
+          <span>
+            Le profil ciblé (« {profileDisplayName(selectedProfile)} ») est actuellement suspendu et
+            exclu de la flotte active.
           </span>
         </div>
       ) : null}
@@ -3008,6 +3050,25 @@ function ScopedProfiles({
               </ul>
             )
           ) : null}
+          {suspendedProfiles.length > 0 ? (
+            <details
+              className="local-disclosure space-mt-2"
+              open
+              data-testid="provider-suspended-profiles"
+            >
+              <summary>Suspendus ({String(suspendedProfiles.length)})</summary>
+              <ul className="space-list space-mt-1" aria-label="Profils suspendus">
+                {suspendedProfiles.map((p) => (
+                  <li key={p.reference} className="space-list-row">
+                    <span>
+                      {profileDisplayName(p)} · {providerLabel(p.provider)}
+                    </span>
+                    <span className="badge badge-attention">Suspendu</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
           {revokedProfiles.length > 0 ? (
             <details className="local-disclosure space-mt-2">
               <summary>Profils retirés ({String(revokedProfiles.length)})</summary>
@@ -3086,6 +3147,7 @@ function ScopedProfiles({
                 profiles={activeProfiles}
                 qualifiedReferences={observedQualifiedRefs}
                 checkedReferences={checkedReferences}
+                suspendedCount={suspendedProfiles.length}
               />
             ) : null}
             <ModelCostComparisonChart profiles={activeProfiles} />

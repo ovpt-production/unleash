@@ -1336,22 +1336,25 @@ describe("M309 Shard 06 — AgentCreationForm (AUI-1028 P1, AUI-1029, AUI-1030, 
     await user.click(screen.getByRole("button", { name: /Afficher les choix/ }));
     await user.click(await screen.findByRole("option", { name: /revue-code/ }));
 
-    // AUI-1030: shows retryable revision error, then recovers automatically
+    // AUI-1030: shows retryable revision error, then recovers automatically without manual revision field
     expect(
       await screen.findByText(/Impossible de lire automatiquement la révision/i),
     ).toBeVisible();
     failRev = false;
     await user.click(screen.getByRole("button", { name: "Réessayer la lecture de la révision" }));
-    const revInput = screen.getByLabelText("Révision de tâche *");
-    await vi.waitFor(() => {
-      expect(revInput).toHaveValue(6);
-    });
+    expect(await screen.findByTestId("agent-task-resolved-revision")).toHaveTextContent("6");
+    expect(screen.queryByLabelText("Révision de tâche *")).not.toBeInTheDocument();
 
-    // AUI-3097: clearing the revision input keeps it empty (no snap-back to 6)
-    await user.clear(revInput);
-    expect(revInput).toHaveValue(null);
-    await user.type(revInput, "9");
-    expect(revInput).toHaveValue(9);
+    // AUI-3097: clearing the optional technical revision input keeps it empty (no snap-back)
+    await user.click(screen.getByText("Détails techniques de la tâche"));
+    const techTaskInput = screen.getByLabelText("Tâche associée (identifiant technique)");
+    await user.clear(techTaskInput);
+    await user.type(techTaskInput, TASK_OLD_A);
+    const techRevInput = screen.getByLabelText("Révision technique (optionnel)");
+    await user.clear(techRevInput);
+    expect(techRevInput).toHaveValue(null);
+    await user.type(techRevInput, "9");
+    expect(techRevInput).toHaveValue(9);
   });
 });
 

@@ -375,6 +375,9 @@ pub struct OverviewTaskSummary {
     /// Mission associée si présente.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission_id: Option<String>,
+    /// Révision optimiste courante de la tâche.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
 }
 
 /// Résumé d'alerte dans la vue `GetOverview`.

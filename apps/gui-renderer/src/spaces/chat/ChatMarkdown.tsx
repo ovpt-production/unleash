@@ -109,11 +109,28 @@ function Blocks({
     switch (block.kind) {
       case "heading": {
         const content = <InlineContent nodes={block.children} newTabHintId={newTabHintId} />;
-        const shifted = Math.min(Math.max(block.level + 2, 3), 6);
-        if (shifted === 3) return <h3 key={index}>{content}</h3>;
-        if (shifted === 4) return <h4 key={index}>{content}</h4>;
-        if (shifted === 5) return <h5 key={index}>{content}</h5>;
-        return <h6 key={index}>{content}</h6>;
+        const targetLevel = Math.max(block.level + 2, 3);
+        if (targetLevel === 3) return <h3 key={index}>{content}</h3>;
+        if (targetLevel === 4) return <h4 key={index}>{content}</h4>;
+        if (targetLevel === 5) return <h5 key={index}>{content}</h5>;
+        if (targetLevel === 6) {
+          return (
+            <h6 key={index} className="chat-heading-level-6">
+              {content}
+            </h6>
+          );
+        }
+        return (
+          // eslint-disable-next-line jsx-a11y/no-redundant-roles -- AUI-0944 : preserve ARIA heading hierarchy (levels 7-8) on h6 for Markdown levels 5-6.
+          <h6
+            key={index}
+            role="heading"
+            aria-level={targetLevel}
+            className={`chat-heading-level-${String(targetLevel)}`}
+          >
+            {content}
+          </h6>
+        );
       }
       case "paragraph":
         return (

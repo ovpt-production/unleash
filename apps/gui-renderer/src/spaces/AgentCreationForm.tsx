@@ -337,7 +337,7 @@ export function AgentCreationForm({
       : undefined;
   const resolvedRevision = task?.revision ?? observedRevision;
   const taskRevision =
-    technicalRevision !== null
+    technicalTaskId.trim().length > 0 && technicalRevision !== null
       ? technicalRevision.trim() !== ""
         ? Number(technicalRevision)
         : undefined
@@ -350,6 +350,9 @@ export function AgentCreationForm({
         : "";
   const isResolvingRevision = Boolean(eventRequest && taskEvents.state === "loading");
   const revisionReadFailed = Boolean(eventRequest && taskEvents.state === "error");
+  const revisionUnavailableAfterRead = Boolean(
+    eventRequest && taskEvents.state === "ready" && resolvedRevision === undefined,
+  );
 
   // AUI-4552 : rejeter également les missions terminées (cohérent avec AgentDelegationForm).
   const canCreate = Boolean(
@@ -471,36 +474,29 @@ export function AgentCreationForm({
         <p className="space-muted" role="status">
           Récupération automatique de la révision de la tâche…
         </p>
-      ) : revisionReadFailed ? (
+      ) : revisionReadFailed || revisionUnavailableAfterRead ? (
         <div className="space-error-box" role="alert">
-          <span>Impossible de lire automatiquement la révision de cette tâche.</span>
+          <span>
+            {revisionReadFailed
+              ? "Impossible de lire automatiquement la révision de cette tâche."
+              : "La révision de cette tâche n’a pas encore été renvoyée par le service."}
+          </span>
           <Button
             className="control-button"
             onPress={() => {
+              setLocalRetry((n) => n + 1);
               setRevisionRetry((n) => n + 1);
             }}
           >
             Réessayer la lecture de la révision
           </Button>
         </div>
-      ) : resolvedRevision !== undefined && technicalRevision === null ? (
-        <p className="space-muted">
-          Révision de tâche détectée automatiquement : {String(resolvedRevision)}.
+      ) : resolvedRevision !== undefined ? (
+        <p className="space-muted" data-testid="agent-task-resolved-revision">
+          Révision de tâche détectée automatiquement :{" "}
+          <span className="tabular-nums">{String(resolvedRevision)}</span>.
         </p>
       ) : null}
-      <label className="space-field">
-        <span>Révision de tâche *</span>
-        <input
-          type="number"
-          min={1}
-          required
-          className="control-input mono"
-          value={revisionInputValue}
-          onChange={(event) => {
-            updateDraft({ technicalRevision: event.currentTarget.value });
-          }}
-        />
-      </label>
       <details className="ovpt-disclosure space-muted">
         <summary>Détails techniques de la tâche</summary>
         <div className="space-form-grid">
@@ -518,6 +514,20 @@ export function AgentCreationForm({
               }}
             />
           </label>
+          {technicalTaskId.trim().length > 0 ? (
+            <label className="space-field">
+              <span>Révision technique (optionnel)</span>
+              <input
+                type="number"
+                min={1}
+                className="control-input mono"
+                value={revisionInputValue}
+                onChange={(event) => {
+                  updateDraft({ technicalRevision: event.currentTarget.value });
+                }}
+              />
+            </label>
+          ) : null}
         </div>
       </details>
       {!canCreate ? (
@@ -530,9 +540,7 @@ export function AgentCreationForm({
                 ? "Choisissez une tâche associée pour activer la création."
                 : isResolvingRevision
                   ? "Attente de la confirmation de révision de la tâche…"
-                  : revisionReadFailed
-                    ? "Relancez la lecture de la révision ou ajustez-la si elle est connue."
-                    : "Renseignez une révision de tâche valide (>= 1) ou relancez la lecture pour activer la création."}
+                  : "Relancez la lecture du catalogue pour synchroniser la révision de cette tâche."}
         </p>
       ) : null}
       <div className="space-actions">

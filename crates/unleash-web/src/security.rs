@@ -1092,4 +1092,167 @@ mod tests {
             "same-host proxy Origin MUST be accepted"
         );
     }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn test_r2_vis_b_014_demo_public_origin_cloud_and_airgap_and_rejects_home_arpa() {
+        use crate::config::validate_https_return_url;
+        use http::StatusCode;
+
+        let bound: SocketAddr = "127.0.0.1:7432".parse().expect("bound");
+        let cases = [
+            (
+                "https://ws-ai-guard.cloud.demo.ovpt.ai",
+                "ws-ai-guard.cloud.demo.ovpt.ai",
+                "https://ws-ai-guard.airgap.demo.ovpt.ai",
+                "https://ai-guard.cloud.demo.ovpt.ai/workspaces",
+            ),
+            (
+                "https://ws-ai-guard.airgap.demo.ovpt.ai",
+                "ws-ai-guard.airgap.demo.ovpt.ai",
+                "https://ws-ai-guard.cloud.demo.ovpt.ai",
+                "https://ai-guard.airgap.demo.ovpt.ai/workspaces",
+            ),
+        ];
+
+        for (demo_origin_str, demo_host, sibling_origin_str, return_url_str) in cases {
+            let public_origin =
+                NormalizedOrigin::parse(demo_origin_str, false).expect("demo public_origin valid");
+            assert_eq!(public_origin.serialized, demo_origin_str);
+            assert!(
+                validate_https_return_url(return_url_str).is_ok(),
+                "return_url {return_url_str} must be accepted"
+            );
+
+            // Host header matching public_origin or confined internal host on bound port succeeds.
+            let mut hdr_host_check = HeaderMap::new();
+            hdr_host_check.insert(HOST, HeaderValue::from_str(demo_host).expect("host"));
+            assert!(
+                validate_host_header_for_mode(&hdr_host_check, Some(&public_origin), bound, true)
+                    .is_ok(),
+                "Host {demo_host} must be accepted for {demo_origin_str}"
+            );
+
+            // 1) HTTP POST (require_origin = true) with same-origin succeeds.
+            let mut hdr_http_post = HeaderMap::new();
+            hdr_http_post.insert(ORIGIN, HeaderValue::from_str(demo_origin_str).expect("hdr"));
+            hdr_http_post.insert(
+                SEC_FETCH_SITE_HEADER,
+                HeaderValue::from_static("same-origin"),
+            );
+            assert!(
+                validate_origin_and_fetch_site_for_mode(
+                    &hdr_http_post,
+                    Some(&public_origin),
+                    bound,
+                    true,
+                    true,
+                    true,
+                )
+                .is_ok(),
+                "HTTP POST from {demo_origin_str} must succeed"
+            );
+
+            // 2) HTTP GET / SSE (require_origin = false) with same-origin succeeds.
+            let mut hdr_sse_get = HeaderMap::new();
+            hdr_sse_get.insert(ORIGIN, HeaderValue::from_str(demo_origin_str).expect("hdr"));
+            hdr_sse_get.insert(
+                SEC_FETCH_SITE_HEADER,
+                HeaderValue::from_static("same-origin"),
+            );
+            hdr_sse_get.insert(
+                http::header::ACCEPT,
+                HeaderValue::from_static("text/event-stream"),
+            );
+            assert!(
+                validate_origin_and_fetch_site_for_mode(
+                    &hdr_sse_get,
+                    Some(&public_origin),
+                    bound,
+                    true,
+                    false,
+                    true,
+                )
+                .is_ok(),
+                "SSE GET from {demo_origin_str} must succeed"
+            );
+
+            // 3) WebSocket upgrade (require_origin = true) with same-origin succeeds.
+            let mut hdr_ws_upgrade = HeaderMap::new();
+            hdr_ws_upgrade.insert(ORIGIN, HeaderValue::from_str(demo_origin_str).expect("hdr"));
+            hdr_ws_upgrade.insert(
+                SEC_FETCH_SITE_HEADER,
+                HeaderValue::from_static("same-origin"),
+            );
+            hdr_ws_upgrade.insert(http::header::UPGRADE, HeaderValue::from_static("websocket"));
+            hdr_ws_upgrade.insert(
+                http::header::CONNECTION,
+                HeaderValue::from_static("Upgrade"),
+            );
+            assert!(
+                validate_origin_and_fetch_site_for_mode(
+                    &hdr_ws_upgrade,
+                    Some(&public_origin),
+                    bound,
+                    true,
+                    true,
+                    true,
+                )
+                .is_ok(),
+                "WebSocket upgrade from {demo_origin_str} must succeed"
+            );
+
+            // 4) Rejects .home.arpa origins, sibling demo origin, and any foreign origin with 403.
+            for rejected_origin in [
+                "https://ws-ai-guard.qa.k8s.home.arpa",
+                "https://ws-ai-guard-airgap.qa.k8s.home.arpa",
+                sibling_origin_str,
+                "https://evil-cross-site.example",
+            ] {
+                for require_origin in [true, false] {
+                    let mut bad = HeaderMap::new();
+                    bad.insert(
+                        ORIGIN,
+                        HeaderValue::from_str(rejected_origin).expect("rejected origin hdr"),
+                    );
+                    bad.insert(
+                        SEC_FETCH_SITE_HEADER,
+                        HeaderValue::from_static("same-origin"),
+                    );
+                    let err = validate_origin_and_fetch_site_for_mode(
+                        &bad,
+                        Some(&public_origin),
+                        bound,
+                        true,
+                        require_origin,
+                        true,
+                    )
+                    .expect_err("foreign or home.arpa Origin MUST be rejected");
+                    assert_eq!(
+                        err.status,
+                        StatusCode::FORBIDDEN,
+                        "expected 403 for {rejected_origin} against {demo_origin_str} (require_origin={require_origin})"
+                    );
+                }
+            }
+
+            // 5) Rejects cross-site Sec-Fetch-Site even when Origin matches.
+            let mut cross_site = HeaderMap::new();
+            cross_site.insert(ORIGIN, HeaderValue::from_str(demo_origin_str).expect("hdr"));
+            cross_site.insert(
+                SEC_FETCH_SITE_HEADER,
+                HeaderValue::from_static("cross-site"),
+            );
+            let err = validate_origin_and_fetch_site_for_mode(
+                &cross_site,
+                Some(&public_origin),
+                bound,
+                true,
+                true,
+                true,
+            )
+            .expect_err("cross-site Sec-Fetch-Site MUST be rejected");
+            assert_eq!(err.status, StatusCode::FORBIDDEN);
+        }
+    }
 }

@@ -118,9 +118,11 @@ fn example_page() -> RunPage {
             run_id: example_id("00000000-0000-4000-8000-000000000021"),
             mission_id: example_id("00000000-0000-4000-8000-000000000031"),
             workflow_version_id: "demo.reconcile.csv:1".to_owned(),
+            workflow_name: None,
             state: RunState::Prepared,
             revision: Revision::new(1),
             purpose: RunPurpose::Operational,
+            updated_at_ms: None,
         }],
         next_cursor: Some("fixture-next-page".to_owned()),
         coverage: RunPageCoverage {

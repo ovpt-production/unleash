@@ -4,8 +4,18 @@
   display: grid;
   align-content: start;
   gap: var(--space-5);
+  width: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.studio-page {
+  width: 100%;
+  max-width: 100%;
+}
+
+.studio-page > .catalog-pane {
+  width: 100%;
 }
 
 .catalog-page h3,

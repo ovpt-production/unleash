@@ -52,9 +52,19 @@ function readInitialWorkflowView(initialView: WorkflowView, initialIntent?: stri
   return parseWorkflowViewFromLocation() ?? initialView;
 }
 
+const WORKFLOW_SUBVIEW_PATH_RE = /\/workflows(?:\/(?:runs|drafts|automations|timeline))?\/?$/;
+
+function resolveWorkflowPathname(pathname: string, nextView: WorkflowView): string {
+  if (WORKFLOW_SUBVIEW_PATH_RE.test(pathname)) {
+    return pathname.replace(WORKFLOW_SUBVIEW_PATH_RE, `/workflows/${nextView}`);
+  }
+  return pathname;
+}
+
 function pushWorkflowTabHistory(nextView: WorkflowView): void {
   if (typeof window === "undefined") return;
   try {
+    const nextPathname = resolveWorkflowPathname(window.location.pathname, nextView);
     const params = new URLSearchParams(window.location.search);
     if (nextView === "runs") {
       params.delete("tab");
@@ -62,7 +72,7 @@ function pushWorkflowTabHistory(nextView: WorkflowView): void {
       params.set("tab", nextView);
     }
     const nextSearch = params.toString();
-    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`;
+    const nextUrl = `${nextPathname}${nextSearch ? `?${nextSearch}` : ""}`;
     if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
       window.history.pushState(window.history.state, "", nextUrl);
     }
@@ -207,6 +217,8 @@ export function WorkflowsSpace({
           existing.draftId === snapshot.draftId &&
           existing.draftRevision === snapshot.draftRevision &&
           existing.draftSource === snapshot.draftSource &&
+          existing.workflowId === snapshot.workflowId &&
+          existing.expectedPrevVersion === snapshot.expectedPrevVersion &&
           existing.dirty === snapshot.dirty &&
           existing.stage === snapshot.stage &&
           existing.intent === snapshot.intent &&
@@ -222,6 +234,11 @@ export function WorkflowsSpace({
     },
     [projectKey],
   );
+
+  const subViewRef = useRef<WorkflowView>(subView);
+  subViewRef.current = subView;
+  const currentProjectDirtyRef = useRef<boolean>(currentProjectSnapshot?.dirty === true);
+  currentProjectDirtyRef.current = currentProjectSnapshot?.dirty === true;
 
   const navigateSubView = useCallback(
     (next: WorkflowView, options?: { readonly skipDirtyPrompt?: boolean }) => {
@@ -240,11 +257,33 @@ export function WorkflowsSpace({
     [currentProjectSnapshot?.dirty, subView],
   );
 
-  // AUI-0940 : écouter popstate pour restaurer la sous-vue précédente au Retour navigateur.
+  // R2-V1-AUI-0940 + R2-V1-AUI-0941 : écouter popstate pour restaurer la sous-vue au Retour navigateur
+  // tout en protégeant un brouillon modifié par confirmation explicite.
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onPopState = () => {
       const fromLocation = parseWorkflowViewFromLocation() ?? "runs";
+      if (
+        subViewRef.current === "drafts" &&
+        currentProjectDirtyRef.current &&
+        fromLocation !== "drafts"
+      ) {
+        try {
+          const restoredPath = resolveWorkflowPathname(window.location.pathname, "drafts");
+          const params = new URLSearchParams(window.location.search);
+          params.set("tab", "drafts");
+          const search = params.toString();
+          window.history.replaceState(
+            window.history.state,
+            "",
+            `${restoredPath}${search ? `?${search}` : ""}`,
+          );
+        } catch {
+          // Ignore les environnements sans History API
+        }
+        setPendingSubViewChange(fromLocation);
+        return;
+      }
       setSubView(fromLocation);
     };
     window.addEventListener("popstate", onPopState);

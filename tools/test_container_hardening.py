@@ -1253,6 +1253,55 @@ class ContainerHardeningTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertNotIn("redirectRegex", airgap_demo_route)
 
+    def test_r2_vis_b_014_qa_demo_traefik_routing_and_clear_site_data(self) -> None:
+        """R2-VIS-B-014: qa-demo Traefik routing preserves 302 redirect to AI-Guard Cloud demo,
+        strips Clear-Site-Data via unleash-web-demo-headers, and leaks zero .home.arpa hosts.
+        """
+        route_path = (
+            REPO_ROOT / "deploy" / "k8s" / "overlays" / "qa-demo" / "traefik-routing-demo.yaml"
+        )
+        raw = route_path.read_text(encoding="utf-8")
+        self.assertNotIn("home.arpa", raw, "qa-demo traefik-routing-demo.yaml must not leak .home.arpa")
+        self.assertIn("name: unleash-web-demo-headers", raw)
+        self.assertIn('Clear-Site-Data: ""', raw)
+        self.assertIn("name: unleash-web-demo-redirect-to-aiguard", raw)
+        self.assertIn("https://ai-guard.cloud.demo.ovpt.ai/workspaces?launch=unleash", raw)
+        self.assertIn("permanent: false", raw)
+        self.assertIn("Host(`unleash.cloud.demo.ovpt.ai`)", raw)
+        self.assertIn("- demo-websecure", raw)
+
+        if yaml is not None:
+            docs = [d for d in yaml.safe_load_all(raw) if isinstance(d, dict)]
+            mws = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Middleware"}
+            routes = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "IngressRoute"}
+
+            self.assertIn("unleash-web-demo-headers", mws)
+            headers_spec = mws["unleash-web-demo-headers"]["spec"]["headers"]
+            self.assertEqual(headers_spec["customResponseHeaders"].get("Clear-Site-Data"), "")
+            self.assertEqual(headers_spec["customResponseHeaders"].get("X-Powered-By"), "")
+            for stripped_req in ("Forwarded", "X-Forwarded-User", "X-Forwarded-Groups", "X-Forwarded-Email"):
+                self.assertEqual(headers_spec["customRequestHeaders"].get(stripped_req), "")
+
+            self.assertIn("unleash-web-demo-redirect-to-aiguard", mws)
+            rr = mws["unleash-web-demo-redirect-to-aiguard"]["spec"]["redirectRegex"]
+            self.assertEqual(
+                rr["replacement"],
+                "https://ai-guard.cloud.demo.ovpt.ai/workspaces?launch=unleash",
+            )
+            self.assertIs(rr["permanent"], False)
+            self.assertRegex("https://unleash.cloud.demo.ovpt.ai/chat", rr["regex"])
+
+            self.assertIn("unleash-web-demo", routes)
+            demo_route = routes["unleash-web-demo"]["spec"]
+            self.assertEqual(demo_route["entryPoints"], ["websecure", "demo-websecure"])
+            route_rule = demo_route["routes"][0]
+            self.assertEqual(route_rule["match"], "Host(`unleash.cloud.demo.ovpt.ai`)")
+            mw_names = [m["name"] for m in route_rule["middlewares"]]
+            self.assertEqual(
+                mw_names,
+                ["unleash-web-demo-headers", "unleash-web-demo-redirect-to-aiguard"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

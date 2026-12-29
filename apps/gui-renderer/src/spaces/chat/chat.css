@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 .chat-space {
+  width: 100%;
+  max-width: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
@@ -15,7 +17,7 @@
 }
 
 .chat-space[data-history="true"] {
-  grid-template-columns: minmax(11rem, 15rem) minmax(0, 1fr);
+  grid-template-columns: minmax(13rem, 16.5rem) minmax(0, 1fr);
 }
 
 .chat-bar {
@@ -33,9 +35,15 @@
   grid-column: 2;
 }
 
+.chat-space[data-history="true"] .chat-bar {
+  padding-block-start: var(--space-4);
+}
+
 .chat-space[data-history="true"] .chat-history {
   grid-column: 1;
   grid-row: 1 / span 2;
+  align-self: stretch;
+  padding: var(--space-4);
 }
 
 .chat-history-toggle {
@@ -110,6 +118,24 @@
   flex-wrap: wrap;
   gap: var(--space-2);
   justify-content: center;
+}
+
+@media (min-width: 1024px) {
+  .chat-intentions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+    gap: var(--space-2);
+  }
+
+  .chat-intention-wrapper {
+    display: flex;
+    min-inline-size: 0;
+  }
+
+  .chat-intention {
+    width: 100%;
+  }
 }
 
 .chat-intention,
@@ -680,10 +706,36 @@
   margin-block-start: var(--space-2);
 }
 
-.chat-markdown h3,
-.chat-markdown h4 {
-  font-size: 1.125rem;
+.chat-markdown h3 {
+  font-size: 1.1875rem;
   margin-block: var(--space-5) var(--space-2);
+}
+
+.chat-markdown h4 {
+  font-size: 1.0625rem;
+  margin-block: var(--space-4) var(--space-2);
+}
+
+.chat-markdown h5 {
+  font-size: 0.975rem;
+  margin-block: var(--space-4) var(--space-1);
+}
+
+.chat-markdown h6,
+.chat-markdown .chat-heading-level-6 {
+  font-size: 0.9125rem;
+  margin-block: var(--space-3) var(--space-1);
+}
+
+.chat-markdown .chat-heading-level-7 {
+  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+}
+
+.chat-markdown .chat-heading-level-8 {
+  font-size: 0.8125rem;
+  letter-spacing: 0.01em;
+  color: var(--color-text-secondary);
 }
 
 .chat-markdown p {
@@ -837,7 +889,7 @@
   padding-block: var(--space-2);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1023px) {
   .chat-space[data-history="true"] {
     grid-template-columns: minmax(0, 1fr);
   }

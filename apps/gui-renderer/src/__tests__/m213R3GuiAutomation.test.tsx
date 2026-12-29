@@ -286,8 +286,9 @@ describe("Mandat M213 (Astra 185-R3) — Outils d’automatisation et éditeur C
     });
 
     await clickNode("Brouillon, publication et références avancées");
+    await clickNode("Saisir un identifiant technique (UUID) de brouillon");
     await act(async () => {
-      fireEvent.change(screen.getByRole("combobox", { name: "Brouillon à évaluer ou publier" }), {
+      fireEvent.change(screen.getByLabelText("Identifiant UUID du brouillon"), {
         target: { value: REVISION_M },
       });
       await Promise.resolve();

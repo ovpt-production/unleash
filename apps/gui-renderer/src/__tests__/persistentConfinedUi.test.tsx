@@ -184,7 +184,14 @@ describe("Mandat 42 — Mode Workspace Persistant Confiné (AI-Guard / AIFM)", (
     const ws = makePersistentAuthStatus().persistent_workspace;
     expect(ws).toBeTruthy();
     if (!ws) return;
-    render(<PersistentWorkspaceBanner workspace={ws} connected={true} />);
+    render(
+      <PersistentWorkspaceBanner
+        workspace={ws}
+        connected={true}
+        guardHealthStatus="healthy"
+        modelsCatalogStatus="available"
+      />,
+    );
 
     expect(screen.getByTestId("persistent-workspace-banner")).toBeInTheDocument();
     expect(screen.getByTestId("persistent-workspace-badge")).toHaveTextContent(
@@ -263,7 +270,9 @@ describe("Mandat 42 — Mode Workspace Persistant Confiné (AI-Guard / AIFM)", (
         "https://hector.qa.k8s.home.arpa/workspaces",
       );
       expect(screen.queryByTestId("remote-logout-button")).not.toBeInTheDocument();
-      expect(screen.getByTestId("remote-proxy-session-note")).toHaveTextContent(
+      // R2-V1-AUI-0861 : mention « Confiné par AI-Guard » dédupliquée de TopBar (unique autorité dans PersistentWorkspaceBanner)
+      expect(screen.queryByTestId("remote-proxy-session-note")).not.toBeInTheDocument();
+      expect(screen.getByTestId("persistent-workspace-badge")).toHaveTextContent(
         "Confiné par AI-Guard",
       );
       await waitFor(() => {

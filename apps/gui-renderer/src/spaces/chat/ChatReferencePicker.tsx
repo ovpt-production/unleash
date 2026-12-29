@@ -49,12 +49,25 @@ type ExtraPageState = {
   error: boolean;
 };
 
+type ExtraKnowledgePageState = ExtraPageState & {
+  coverageStatuses: string[];
+  freshnessStatuses: string[];
+  limitations: string[];
+};
+
 const INITIAL_EXTRA_PAGE: ExtraPageState = {
   items: [],
   nextCursor: null,
   loaded: false,
   loading: false,
   error: false,
+};
+
+const INITIAL_EXTRA_KNOWLEDGE_PAGE: ExtraKnowledgePageState = {
+  ...INITIAL_EXTRA_PAGE,
+  coverageStatuses: [],
+  freshnessStatuses: [],
+  limitations: [],
 };
 
 function projectReferences(value: unknown): ChatReference[] {
@@ -183,7 +196,9 @@ export function ChatReferencePicker({
   });
   const [extraWorkflows, setExtraWorkflows] = useState<ExtraPageState>(INITIAL_EXTRA_PAGE);
   const [extraSkills, setExtraSkills] = useState<ExtraPageState>(INITIAL_EXTRA_PAGE);
-  const [extraKnowledge, setExtraKnowledge] = useState<ExtraPageState>(INITIAL_EXTRA_PAGE);
+  const [extraKnowledge, setExtraKnowledge] = useState<ExtraKnowledgePageState>(
+    INITIAL_EXTRA_KNOWLEDGE_PAGE,
+  );
 
   const workflowsGenRef = useRef(0);
   const skillsGenRef = useRef(0);
@@ -201,7 +216,7 @@ export function ChatReferencePicker({
 
   useEffect(() => {
     knowledgeGenRef.current += 1;
-    setExtraKnowledge(INITIAL_EXTRA_PAGE);
+    setExtraKnowledge(INITIAL_EXTRA_KNOWLEDGE_PAGE);
   }, [projectId, term, attempts.knowledge]);
 
   useEffect(() => {
@@ -344,6 +359,18 @@ export function ChatReferencePicker({
       setExtraKnowledge((prev) => ({
         items: [...prev.items, ...page.items],
         nextCursor: page.nextCursor,
+        coverageStatuses:
+          page.coverageStatus && !prev.coverageStatuses.includes(page.coverageStatus)
+            ? [...prev.coverageStatuses, page.coverageStatus]
+            : prev.coverageStatuses,
+        freshnessStatuses:
+          page.freshnessStatus && !prev.freshnessStatuses.includes(page.freshnessStatus)
+            ? [...prev.freshnessStatuses, page.freshnessStatus]
+            : prev.freshnessStatuses,
+        limitations: [
+          ...prev.limitations,
+          ...page.limitations.filter((lim) => !prev.limitations.includes(lim)),
+        ],
         loaded: true,
         loading: false,
         error: false,
@@ -368,19 +395,32 @@ export function ChatReferencePicker({
   );
 
   const knowledgeWarnings: string[] = [];
-  if (projectId !== null && knowledge.state === "ready") {
-    const covLabel = knowledge.data.coverageStatus
-      ? COVERAGE_LABELS.get(knowledge.data.coverageStatus)
-      : undefined;
-    if (covLabel) knowledgeWarnings.push(covLabel);
-    const freshLabel = knowledge.data.freshnessStatus
-      ? FRESHNESS_LABELS.get(knowledge.data.freshnessStatus)
-      : undefined;
-    if (freshLabel && !knowledgeWarnings.some((w) => w.includes(freshLabel))) {
-      knowledgeWarnings.push(`connaissances : ${freshLabel}`);
+  const pushUniqueWarning = (warning: string) => {
+    if (!knowledgeWarnings.includes(warning)) {
+      knowledgeWarnings.push(warning);
     }
-    for (const lim of knowledge.data.limitations) {
-      knowledgeWarnings.push(lim);
+  };
+  if (projectId !== null && knowledge.state === "ready") {
+    const allCoverageStatuses = [
+      ...(knowledge.data.coverageStatus ? [knowledge.data.coverageStatus] : []),
+      ...extraKnowledge.coverageStatuses,
+    ];
+    for (const status of allCoverageStatuses) {
+      const covLabel = COVERAGE_LABELS.get(status);
+      if (covLabel) pushUniqueWarning(covLabel);
+    }
+    const allFreshnessStatuses = [
+      ...(knowledge.data.freshnessStatus ? [knowledge.data.freshnessStatus] : []),
+      ...extraKnowledge.freshnessStatuses,
+    ];
+    for (const status of allFreshnessStatuses) {
+      const freshLabel = FRESHNESS_LABELS.get(status);
+      if (freshLabel && !knowledgeWarnings.some((w) => w.includes(freshLabel))) {
+        pushUniqueWarning(`connaissances : ${freshLabel}`);
+      }
+    }
+    for (const lim of [...knowledge.data.limitations, ...extraKnowledge.limitations]) {
+      pushUniqueWarning(lim);
     }
   }
 

@@ -285,9 +285,9 @@ describe("profil du fil Chat restauré", () => {
         screen.getByRole("button", { name: "Choisir un modèle, local-test-version-3" }),
       );
       const dialog = within(screen.getByRole("dialog", { name: "Choisir un modèle" }));
-      expect(
-        await dialog.findByText("Profil du fil · Local uniquement · À qualifier"),
-      ).toBeVisible();
+      expect(await dialog.findByText(/À qualifier/u)).toBeVisible();
+      await user.click(dialog.getByText(/Administration du profil/i));
+      expect(await dialog.findByText("Profil du fil · Local uniquement")).toBeVisible();
     },
   );
 });

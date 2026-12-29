@@ -159,6 +159,13 @@ export function OverviewProjectControls({
   });
   // AUI-0804 : conserve les brouillons locaux par objectif lors d’un changement de sélection.
   const goalDraftsRef = useRef<Map<string, GoalDraftEntry>>(new Map());
+  const saveCurrentGoalDraftRef = useRef<() => void>(() => {});
+  const selectGoalPreservingDraft = useCallback((nextGoalId: string | null) => {
+    if (syncedGoalRef.current?.goalId !== nextGoalId) {
+      saveCurrentGoalDraftRef.current();
+    }
+    setSelectedGoalId(nextGoalId);
+  }, []);
   const [reasons, setReasons] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [directGoalRetry, setDirectGoalRetry] = useState(0);
   const [conflictTarget, setConflictTarget] = useState<"project" | "goal" | null>(null);
@@ -322,10 +329,10 @@ export function OverviewProjectControls({
   useEffect(() => {
     if (requestedKind !== "goal" && requestedKind !== "project") return;
     setActiveGoalsOnly(target?.filter === "active");
-    if (requestedKind === "goal" && target?.id) setSelectedGoalId(target.id);
+    if (requestedKind === "goal" && target?.id) selectGoalPreservingDraft(target.id);
     catalogRef.current?.focus({ preventScroll: true });
     catalogRef.current?.scrollIntoView({ block: "start" });
-  }, [requestedKind, target?.nonce, target?.id, target?.filter]);
+  }, [requestedKind, selectGoalPreservingDraft, target?.nonce, target?.id, target?.filter]);
 
   const editGoalReason = selectedGoal
     ? (reasons.get(selectedGoal.goalId) ?? "Révision depuis Vue d'ensemble")
@@ -437,6 +444,7 @@ export function OverviewProjectControls({
       goalDraftsRef.current.delete(currentId);
     }
   }, [dirtyGoalFields, editGoalDefRef, editGoalPolicy]);
+  saveCurrentGoalDraftRef.current = saveCurrentGoalDraftIfDirty;
 
   const hasDirtyProject = Boolean(
     dirtyProjectFields.name || dirtyProjectFields.description || dirtyProjectFields.weight,
@@ -783,8 +791,7 @@ export function OverviewProjectControls({
                         if (goal.projectId && goal.projectId !== projectsDir.selectedProjectId) {
                           projectsDir.setSelectedProjectId(goal.projectId);
                         }
-                        saveCurrentGoalDraftIfDirty();
-                        setSelectedGoalId(goal.goalId);
+                        selectGoalPreservingDraft(goal.goalId);
                         setShowInlineRevise(true);
                       }}
                     >
@@ -1256,17 +1263,38 @@ export function OverviewProjectControls({
 
               {goals.length > 0 && selectedGoal ? (
                 <div className="space-form-grid space-mt-3">
-                  <SmartField
-                    label="Objectif sélectionné"
-                    options={goals.map((goal) => ({ value: goal.goalId, label: goal.title }))}
-                    value={selectedGoal.goalId}
-                    onValueChange={(id) => {
-                      saveCurrentGoalDraftIfDirty();
-                      setSelectedGoalId(id);
-                      syncGoalFormFields(goals.find((goal) => goal.goalId === id) ?? null);
-                      setConflictTarget((previous) => (previous === "goal" ? null : previous));
-                    }}
-                  />
+                  <div className="space-stack">
+                    <SmartField
+                      label="Objectif sélectionné"
+                      options={goals.map((goal) => ({ value: goal.goalId, label: goal.title }))}
+                      value={selectedGoal.goalId}
+                      onValueChange={(id) => {
+                        selectGoalPreservingDraft(id);
+                        syncGoalFormFields(goals.find((goal) => goal.goalId === id) ?? null);
+                        setConflictTarget((previous) => (previous === "goal" ? null : previous));
+                      }}
+                    />
+                    {goalsNextCursor ? (
+                      <div className="space-actions">
+                        <Button
+                          className="control-button"
+                          data-testid="project-detail-load-more-goals"
+                          isPending={scopedExtraGoals?.loading === true}
+                          isDisabled={scopedExtraGoals?.loading === true}
+                          onPress={() => {
+                            void loadMoreGoals();
+                          }}
+                        >
+                          Charger plus d’objectifs
+                        </Button>
+                        {scopedExtraGoals?.error ? (
+                          <span role="alert" className="space-muted">
+                            Impossible de charger les objectifs suivants.
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
                   <details className="ovpt-disclosure space-muted">
                     <summary>Référence technique de l’objectif</summary>
                     <label className="space-field">
@@ -1285,7 +1313,7 @@ export function OverviewProjectControls({
                   <label className="space-field">
                     <span>Politique de clôture</span>
                     <select
-                      className="control-input"
+                      className="control-input ovpt-select"
                       value={editGoalPolicy}
                       onChange={(e) => {
                         const val = e.currentTarget.value;
@@ -1315,6 +1343,25 @@ export function OverviewProjectControls({
                       }}
                     />
                   </label>
+                </div>
+              ) : goalsNextCursor ? (
+                <div className="space-actions space-mt-3">
+                  <Button
+                    className="control-button"
+                    data-testid="project-detail-load-more-goals"
+                    isPending={scopedExtraGoals?.loading === true}
+                    isDisabled={scopedExtraGoals?.loading === true}
+                    onPress={() => {
+                      void loadMoreGoals();
+                    }}
+                  >
+                    Charger plus d’objectifs
+                  </Button>
+                  {scopedExtraGoals?.error ? (
+                    <span role="alert" className="space-muted">
+                      Impossible de charger les objectifs suivants.
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
 

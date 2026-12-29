@@ -379,6 +379,14 @@ function isGuidedStaleError(details: {
   );
 }
 
+function normalizeTemplateSearch(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLocaleLowerCase("fr");
+}
+
 export function AutomationsSpace({
   transport,
   projectId = null,
@@ -502,6 +510,20 @@ export function AutomationsSpace({
     availableTemplates?.find((tpl) => tpl.recommended) ?? availableTemplates?.[0];
   const selectedTemplate = templateChoice ?? defaultTemplate?.id ?? "template.reconcile-csv";
   const selectedTemplateRow = availableTemplates?.find((tpl) => tpl.id === selectedTemplate);
+  const normalizedTemplateQuery = useMemo(
+    () => normalizeTemplateSearch(templateSearch),
+    [templateSearch],
+  );
+  const selectedTemplateHiddenByFilter = useMemo(() => {
+    if (!normalizedTemplateQuery || !availableTemplates || !selectedTemplateRow) {
+      return false;
+    }
+    return !availableTemplates.some(
+      (tpl) =>
+        tpl.id === selectedTemplateRow.id &&
+        normalizeTemplateSearch(`${tpl.label} ${tpl.summary}`).includes(normalizedTemplateQuery),
+    );
+  }, [availableTemplates, normalizedTemplateQuery, selectedTemplateRow]);
   const refresh = useCallback(() => {
     setAttempt((n) => n + 1);
     setProfilesAttempt((n) => n + 1);
@@ -528,6 +550,15 @@ export function AutomationsSpace({
     (target: StepNumber): boolean => {
       if (target === 1) return true;
       if (draftState === "uncreated") return false;
+      if (target === 4) {
+        return (
+          draftState === "applied" ||
+          (setupDraftRevision > 0 &&
+            !hasUnsavedEdits &&
+            validationId !== null &&
+            isValidationPassing)
+        );
+      }
       if (target === 5) {
         return (
           draftState === "applied" ||
@@ -561,38 +592,30 @@ export function AutomationsSpace({
     autoTools: showDataTools ? "csv" : null,
   });
 
-  const navigateToStep = useCallback((nextStep: StepNumber, pushHistory = true) => {
-    setStep(nextStep);
-    if (pushHistory && typeof window !== "undefined") {
-      try {
-        const params = new URLSearchParams(window.location.search);
-        if (nextStep === 1) {
-          params.delete("autoStep");
-        } else {
-          params.set("autoStep", String(nextStep));
+  const navigateToStep = useCallback(
+    (nextStep: StepNumber, pushHistory = true) => {
+      setStep(nextStep);
+      if (pushHistory && typeof window !== "undefined") {
+        try {
+          const params = new URLSearchParams(window.location.search);
+          if (nextStep === 1) {
+            params.delete("autoStep");
+          } else {
+            params.set("autoStep", String(nextStep));
+          }
+          if (draftState !== "uncreated" && activeDraftIdRef.current) {
+            params.set("autoDraft", activeDraftIdRef.current);
+          }
+          const search = params.toString();
+          const url = `${window.location.pathname}${search ? `?${search}` : ""}`;
+          window.history.pushState(window.history.state, "", url);
+        } catch {
+          // Ignore environments without History API
         }
-        const search = params.toString();
-        const url = `${window.location.pathname}${search ? `?${search}` : ""}`;
-        window.history.pushState(window.history.state, "", url);
-      } catch {
-        // Ignore environments without History API
       }
-    }
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-    const handlePopState = () => {
-      const target = parseStepParam(readUrlSearchParam("autoStep"));
-      setStep(target);
-    };
-    window.addEventListener("popstate", handlePopState);
-    return () => {
-      window.removeEventListener("popstate", handlePopState);
-    };
-  }, []);
+    },
+    [draftState],
+  );
 
   useEffect(() => {
     if (!autoFocusHeading) {
@@ -920,6 +943,26 @@ export function AutomationsSpace({
     },
     [applySnapshotToForm, projectId, selectedTemplate, transport],
   );
+
+  // AUI-1167 : réconcilie autoDraft et autoStep sur popstate et hydrate les métadonnées manquantes
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const handlePopState = () => {
+      const targetStep = parseStepParam(readUrlSearchParam("autoStep"));
+      const rawDraft = readUrlSearchParam("autoDraft");
+      const urlDraftId = rawDraft && isValidUuid(rawDraft) ? rawDraft.trim() : null;
+      setStep(targetStep);
+      if (urlDraftId && urlDraftId !== activeDraftIdRef.current) {
+        void hydrateDraftFromDaemon(urlDraftId, null, { explicitRequest: true });
+      }
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [hydrateDraftFromDaemon]);
 
   // AUI-1162 : isole l'état du formulaire par projet sans fuite lors d'une bascule A -> B sans démontage
   const savedProjectStatesRef = useRef<Map<string, SavedProjectDraftState>>(new Map());
@@ -1701,7 +1744,12 @@ export function AutomationsSpace({
 
   const handleStepSaveAndContinue = useCallback(
     async (nextStep: StepNumber) => {
-      if (formValidationError || hydrationBlocking || readOnlySession) {
+      if (
+        formValidationError ||
+        hydrationBlocking ||
+        readOnlySession ||
+        (effectiveStep === 1 && selectedTemplateHiddenByFilter)
+      ) {
         return;
       }
       if (draftState === "uncreated") {
@@ -1722,6 +1770,7 @@ export function AutomationsSpace({
     },
     [
       draftState,
+      effectiveStep,
       formValidationError,
       handleCreateDraft,
       handleSaveDraft,
@@ -1729,6 +1778,7 @@ export function AutomationsSpace({
       hydrationBlocking,
       navigateToStep,
       readOnlySession,
+      selectedTemplateHiddenByFilter,
     ],
   );
 
@@ -2469,7 +2519,7 @@ export function AutomationsSpace({
         {effectiveStep === 1 ? (
           <>
             <h3 ref={stepHeadingRef} tabIndex={-1}>
-              Choisir un modèle et l’objectif
+              Choisir un gabarit et l’objectif
             </h3>
             <GuidedTemplatePicker
               reading={templatesRead}
@@ -2519,7 +2569,8 @@ export function AutomationsSpace({
                   readOnlySession ||
                   hydrationBlocking ||
                   Boolean(formValidationError) ||
-                  !selectedTemplateRow
+                  !selectedTemplateRow ||
+                  selectedTemplateHiddenByFilter
                 }
                 onPress={() => {
                   void handleStepSaveAndContinue(2);
@@ -2528,6 +2579,16 @@ export function AutomationsSpace({
                 Enregistrer et continuer
               </Button>
             </div>
+            {selectedTemplateHiddenByFilter ? (
+              <p
+                className="space-muted space-mt-1"
+                role="status"
+                data-testid="guided-save-hidden-template-blocked"
+              >
+                Enregistrement bloqué : le gabarit sélectionné est masqué par le filtre de
+                recherche. Sélectionnez un gabarit affiché ou effacez le filtre.
+              </p>
+            ) : null}
           </>
         ) : null}
 
@@ -2841,6 +2902,27 @@ export function AutomationsSpace({
             <h3 ref={stepHeadingRef} tabIndex={-1}>
               Aperçu avant application
             </h3>
+            {!canReachStep(4) ? (
+              <div
+                className="space-warning-box space-stack space-mt-2"
+                role="status"
+                data-testid="guided-preview-validation-required"
+              >
+                <span>
+                  Validez d’abord le brouillon à l’étape 3 sans erreur avant de consulter l’aperçu.
+                </span>
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      navigateToStep(3);
+                    }}
+                  >
+                    Aller à l’étape 3 · Vérifier
+                  </Button>
+                </div>
+              </div>
+            ) : null}
             {hasUnsavedEdits ? (
               <div
                 className="space-warning-box space-stack space-mt-2"
