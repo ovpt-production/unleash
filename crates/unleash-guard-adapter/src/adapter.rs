@@ -1831,6 +1831,8 @@ fn parse_approval_v1_correlation_constraint(
                 | "subject_key"
                 | "expires_at_ms"
                 | "mission_id"
+                | "data_workspace_id"
+                | "data_workspace_slug"
         ) {
             return Err(GuardAdapterError::MalformedResponse {
                 detail: String::from("paramètre inconnu dans unleash.approval_v1.request"),
@@ -2312,5 +2314,47 @@ mod tests {
                 ))
             );
         }
+    }
+
+    #[test]
+    fn m314_w3_approval_v1_accepts_data_workspace_id_and_slug_parameters() {
+        let cfg = GuardAdapterConfig::new("https://guard.internal:8443").unwrap();
+        let mut params = std::collections::BTreeMap::new();
+        params.insert(
+            String::from("profile"),
+            String::from(APPROVAL_V1_PROFILE_ID),
+        );
+        params.insert(
+            String::from("approval_request_id"),
+            String::from("apr-m314-w3-1"),
+        );
+        params.insert(
+            String::from("approval_digest"),
+            format!("sha256:{}", "c".repeat(64)),
+        );
+        params.insert(String::from("evaluation_id"), String::from("eval-w3-1"));
+        params.insert(String::from("tenant_id"), String::from("tenant-a"));
+        params.insert(String::from("subject_key"), String::from("principal:alice"));
+        params.insert(String::from("expires_at_ms"), String::from("1767225900000"));
+        params.insert(
+            String::from("data_workspace_id"),
+            String::from("11111111-1111-4111-8111-111111111111"),
+        );
+        params.insert(String::from("data_workspace_slug"), String::from("finance"));
+        let constraint = GuardConstraint {
+            constraint_id: String::from("apr-m314-w3-1"),
+            kind: String::from(APPROVAL_V1_CONSTRAINT_KIND),
+            parameters: params,
+            continuous: false,
+            contradiction_group: None,
+        };
+        let parsed = parse_approval_v1_correlation_constraint(
+            &constraint,
+            "eval-w3-1",
+            Some("eval-w3-1"),
+            &cfg,
+        )
+        .expect("M314-W3: data_workspace_id and data_workspace_slug must be accepted");
+        assert_eq!(parsed.approval_request_id, "apr-m314-w3-1");
     }
 }

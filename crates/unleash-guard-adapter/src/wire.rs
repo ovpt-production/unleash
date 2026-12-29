@@ -194,7 +194,10 @@ impl GuardEvaluateRequest {
             &mut attributes,
         )?;
 
-        // Vérifier toutes les références de ressource contre les marqueurs sensibles avant sérialisation.
+        // M314-W3: Per F017 contract, v1 transmits exact `resource_count` and caps total
+        // attributes at MAX_ATTRIBUTE_COUNT (AI-Guard enforces unconditional
+        // TRUNCATED_RESOURCES_REVIEW whenever resource_count > listed resources across all
+        // profiles/modes). Still inspect EVERY resource_ref (including beyond cutoff) for secrets.
         for (idx, resource) in req.resource_refs.iter().enumerate() {
             let field = format!("resource_ref_{idx}");
             check_no_sensitive_text(&field, resource)?;
@@ -781,14 +784,20 @@ impl GuardEvaluateRequestV1_1 {
             })
             .transpose()?;
 
-        let mut resources = Vec::with_capacity(req.resource_refs.len().min(MAX_WIRE_RESOURCES));
+        // M314-W3: Per CLDUT-020 contract, v1.1 caps the wire `resources` list at
+        // MAX_WIRE_RESOURCES (64) while ALWAYS transmitting the exact `resource_count`
+        // (which AI-Guard enforces as unconditional TRUNCATED_RESOURCES_REVIEW across all
+        // profiles/modes). Still inspect EVERY resource_ref (including >64) for secrets.
         for (idx, resource) in req.resource_refs.iter().enumerate() {
             let field = format!("resource_ref_{idx}");
             check_no_sensitive_text(&field, resource)?;
-            if resources.len() < MAX_WIRE_RESOURCES {
-                resources.push(resource.clone());
-            }
         }
+        let resources: Vec<String> = req
+            .resource_refs
+            .iter()
+            .take(MAX_WIRE_RESOURCES)
+            .cloned()
+            .collect();
         let resource_count = u64::try_from(req.resource_refs.len()).map_err(|_| {
             GuardAdapterError::InvalidRequest {
                 reason: String::from("resource_count hors plage u64"),
@@ -3108,5 +3117,112 @@ mod tests {
             req.validate(),
             Err(GuardAdapterError::InvalidRequest { .. })
         ));
+    }
+
+    #[test]
+    fn m314_w3_v1_and_v1_1_reject_resource_inventory_truncation_fail_closed() {
+        use std::collections::BTreeSet;
+        use unleash_action_broker::{EffectsClass, IsolationMode, IsolationRequirements};
+        use unleash_domain::{
+            ActorId, AuthorizationEvaluationId, Revision, Sha256Digest, TimestampMs,
+        };
+
+        let mut broker_req = BrokerGuardEvaluateRequest {
+            evaluation_id: AuthorizationEvaluationId::from_u128(314),
+            previous_evaluation_id: None,
+            action_id: ActionId::from_u128(314),
+            subject: GuardSubjectSnapshot {
+                kind: SubjectKind::ControlPlane,
+                principal_id: ActorId::new("alice").unwrap(),
+                cause_ref: String::from("cmd:m314"),
+                invocation_id: None,
+                attempt_id: None,
+                replay_worker_id: None,
+                agent_id: None,
+                role_version: None,
+                skill_version: None,
+                mission_id: None,
+            },
+            project_id: None,
+            scope_revision: Revision::new(1),
+            verb: String::from("fs.read"),
+            resource_refs: (0..65)
+                .map(|i| {
+                    if i == 64 {
+                        String::from("path:/workspace/.env")
+                    } else {
+                        format!("path:/workspace/file_{i}.txt")
+                    }
+                })
+                .collect(),
+            payload_digest: Sha256Digest::from_bytes(b"{\"m314\":\"w3\"}"),
+            effects_class: EffectsClass::LocalWrite,
+            policy_revision: Revision::new(1),
+            action_deadline: TimestampMs::new(1_767_225_900_000),
+            isolation_requirements: IsolationRequirements {
+                mode: IsolationMode::Standard,
+                require_process_confinement: false,
+                required_capabilities: BTreeSet::new(),
+            },
+            approval_resolution: None,
+            data_workspace_id: None,
+            data_workspace_slug: None,
+        };
+        // v1 preserves exact resource_count="65" per F017 so AI-Guard detects truncation,
+        // AND v1.1 preserves resource_count=65 > resources.len()=64 per CLDUT-020.
+        let v1_trunc = GuardEvaluateRequest::from_broker_request(
+            &broker_req,
+            "unleash.guard.v1",
+            String::from("req-w3-v1"),
+            "unleash.guard_mapping.none_accepted.v1",
+        )
+        .expect("v1 must preserve exact resource_count for AI-Guard truncation gate");
+        assert_eq!(
+            v1_trunc
+                .attributes
+                .get("resource_count")
+                .map(String::as_str),
+            Some("65")
+        );
+        let v11_trunc = GuardEvaluateRequestV1_1::from_broker_request(
+            &broker_req,
+            "unleash.guard.v1.1",
+            String::from("req-w3-v11"),
+            "unleash.guard_mapping.approval_v1",
+        )
+        .expect("v1.1 must preserve resource_count > resources.len() for AI-Guard truncation gate");
+        assert_eq!(v11_trunc.resources.len(), MAX_WIRE_RESOURCES);
+        assert_eq!(v11_trunc.resource_count, 65);
+        // Secret placed at index 64 (beyond wire cutoff) MUST still be rejected fail-closed in BOTH v1 and v1.1!
+        broker_req.resource_refs[64] = String::from("path:/workspace/Bearer secret_token_value");
+        assert!(matches!(
+            GuardEvaluateRequest::from_broker_request(
+                &broker_req,
+                "unleash.guard.v1",
+                String::from("req-w3-v1-secret"),
+                "unleash.guard_mapping.none_accepted.v1",
+            ),
+            Err(GuardAdapterError::SensitiveAttributeRejected { .. })
+        ));
+        assert!(matches!(
+            GuardEvaluateRequestV1_1::from_broker_request(
+                &broker_req,
+                "unleash.guard.v1.1",
+                String::from("req-w3-v11-secret"),
+                "unleash.guard_mapping.approval_v1",
+            ),
+            Err(GuardAdapterError::SensitiveAttributeRejected { .. })
+        ));
+        // Exactly 64 clean resources in v1.1 succeeds with exact count parity.
+        broker_req.resource_refs.truncate(MAX_WIRE_RESOURCES);
+        let ok_v11 = GuardEvaluateRequestV1_1::from_broker_request(
+            &broker_req,
+            "unleash.guard.v1.1",
+            String::from("req-w3-v11-ok"),
+            "unleash.guard_mapping.approval_v1",
+        )
+        .expect("64 resources must fit in v1.1");
+        assert_eq!(ok_v11.resources.len(), MAX_WIRE_RESOURCES);
+        assert_eq!(ok_v11.resource_count, MAX_WIRE_RESOURCES as u64);
     }
 }
