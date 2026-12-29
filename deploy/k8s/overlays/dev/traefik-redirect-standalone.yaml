@@ -13,5 +13,5 @@ metadata:
 spec:
   redirectRegex:
     regex: "^https://unleash\\.dev\\.k8s\\.home\\.arpa(?:/.*)?$"
-    replacement: "https://ai-guard.dev.k8s.home.arpa/workspaces"
+    replacement: "https://ai-guard.dev.k8s.home.arpa/workspaces?launch=unleash"
     permanent: false

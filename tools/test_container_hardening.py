@@ -1193,7 +1193,7 @@ class ContainerHardeningTests(unittest.TestCase):
             mw_text = (odir / "traefik-redirect-standalone.yaml").read_text(encoding="utf-8")
             self.assertIn("name: unleash-web-redirect-to-aiguard", mw_text)
             self.assertIn("redirectRegex:", mw_text)
-            self.assertIn(f"https://{target_host}/workspaces", mw_text)
+            self.assertIn(f"https://{target_host}/workspaces?launch=unleash", mw_text)
             patch_text = (odir / f"patches-{env_name}.yaml").read_text(encoding="utf-8")
             self.assertIn("name: unleash-web-redirect-to-aiguard", patch_text)
             if kubectl_bin is not None:
@@ -1209,18 +1209,19 @@ class ContainerHardeningTests(unittest.TestCase):
                     mws = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Middleware"}
                     self.assertIn("unleash-web-redirect-to-aiguard", mws)
                     rr = mws["unleash-web-redirect-to-aiguard"]["spec"]["redirectRegex"]
-                    self.assertEqual(rr["replacement"], f"https://{target_host}/workspaces")
+                    self.assertEqual(rr["replacement"], f"https://{target_host}/workspaces?launch=unleash")
+                    self.assertIs(rr["permanent"], False)
                     routes = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "IngressRoute"}
                     mw_names = [m["name"] for m in routes["unleash-web"]["spec"]["routes"][0]["middlewares"]]
                     self.assertIn("unleash-web-headers", mw_names)
                     self.assertIn("unleash-web-redirect-to-aiguard", mw_names)
 
-        # qa-demo also attaches demo RedirectRegex -> https://ai-guard.cloud.demo.ovpt.ai/workspaces
+        # qa-demo also attaches demo RedirectRegex -> https://ai-guard.cloud.demo.ovpt.ai/workspaces?launch=unleash
         qa_demo_route = (
             REPO_ROOT / "deploy" / "k8s" / "overlays" / "qa-demo" / "traefik-routing-demo.yaml"
         ).read_text(encoding="utf-8")
         self.assertIn("name: unleash-web-demo-redirect-to-aiguard", qa_demo_route)
-        self.assertIn("https://ai-guard.cloud.demo.ovpt.ai/workspaces", qa_demo_route)
+        self.assertIn("https://ai-guard.cloud.demo.ovpt.ai/workspaces?launch=unleash", qa_demo_route)
         if kubectl_bin is not None:
             res = subprocess.run(
                 [kubectl_bin, "kustomize", str(REPO_ROOT / "deploy" / "k8s" / "overlays" / "qa-demo")],
@@ -1231,12 +1232,26 @@ class ContainerHardeningTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, f"kubectl kustomize failed for qa-demo: {res.stderr}")
             if yaml is not None:
                 docs = [d for d in yaml.safe_load_all(res.stdout) if isinstance(d, dict)]
+                mws = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Middleware"}
+                self.assertIn("unleash-web-demo-redirect-to-aiguard", mws)
+                demo_rr = mws["unleash-web-demo-redirect-to-aiguard"]["spec"]["redirectRegex"]
+                self.assertEqual(
+                    demo_rr["replacement"],
+                    "https://ai-guard.cloud.demo.ovpt.ai/workspaces?launch=unleash",
+                )
+                self.assertIs(demo_rr["permanent"], False)
                 routes = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "IngressRoute"}
                 demo_mws = [m["name"] for m in routes["unleash-web-demo"]["spec"]["routes"][0]["middlewares"]]
                 self.assertIn("unleash-web-demo-headers", demo_mws)
                 self.assertIn("unleash-web-demo-redirect-to-aiguard", demo_mws)
                 lan_mws = [m["name"] for m in routes["unleash-web"]["spec"]["routes"][0]["middlewares"]]
                 self.assertIn("unleash-web-redirect-to-aiguard", lan_mws)
+
+        # Airgap demo keeps direct routing (no redirectRegex to AI-Guard Cloud).
+        airgap_demo_route = (
+            REPO_ROOT / "deploy" / "k8s" / "overlays" / "homelab-qa-airgap-demo" / "traefik-routing-demo.yaml"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("redirectRegex", airgap_demo_route)
 
 
 if __name__ == "__main__":
