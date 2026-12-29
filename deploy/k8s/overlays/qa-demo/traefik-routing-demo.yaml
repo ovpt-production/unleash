@@ -37,7 +37,7 @@ metadata:
 spec:
   redirectRegex:
     regex: "^https://unleash\\.cloud\\.demo\\.ovpt\\.ai(?:/.*)?$"
-    replacement: "https://ai-guard.cloud.demo.ovpt.ai/workspaces"
+    replacement: "https://ai-guard.cloud.demo.ovpt.ai/workspaces?launch=unleash"
     permanent: false
 ---
 apiVersion: traefik.io/v1alpha1
