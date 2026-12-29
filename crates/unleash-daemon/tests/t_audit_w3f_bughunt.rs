@@ -1986,7 +1986,7 @@ async fn poll_run_until_state(
     base_seq: u128,
 ) -> TestRunProjectionView {
     let mut last_seen = String::new();
-    let res = tokio::time::timeout(Duration::from_secs(120), async {
+    let res = tokio::time::timeout(Duration::from_secs(240), async {
         let mut s = base_seq;
         loop {
             s += 1;

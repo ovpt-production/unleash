@@ -213,7 +213,7 @@ async fn interruption_of_the_exact_running_worker_does_not_block_daemon_drain() 
         .expect("an interrupted, reaped worker must not retain daemon drain")
         .unwrap();
     assert_eq!(report.outcome, StopOutcome::Complete);
-    assert_reconciliation(database, *admission, start).await;
+    assert_reconciliation_after_interruption(database, *admission, start).await;
 }
 
 #[tokio::test]
@@ -334,12 +334,12 @@ async fn request_stop(handle: &DaemonHandle) {
     assert_eq!(receipt.state, ReceiptState::Accepted);
 }
 
-async fn assert_reconciliation(
+async fn fetch_reconciliation_observation(
     database: std::path::PathBuf,
     admission: unleash_store::AdmissionCommit,
     start: unleash_protocol::EventCursor,
-) {
-    let observed = tokio::task::spawn_blocking(move || {
+) -> (String, String, String, i64, i64, bool) {
+    tokio::task::spawn_blocking(move || {
         let reader = rusqlite::Connection::open_with_flags(
             database,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -383,7 +383,15 @@ async fn assert_reconciliation(
             .unwrap()
     })
     .await
-    .unwrap();
+    .unwrap()
+}
+
+async fn assert_reconciliation(
+    database: std::path::PathBuf,
+    admission: unleash_store::AdmissionCommit,
+    start: unleash_protocol::EventCursor,
+) {
+    let observed = fetch_reconciliation_observation(database, admission, start).await;
     assert_eq!(
         observed,
         (
@@ -394,5 +402,39 @@ async fn assert_reconciliation(
             1,
             true
         )
+    );
+}
+
+async fn assert_reconciliation_after_interruption(
+    database: std::path::PathBuf,
+    admission: unleash_store::AdmissionCommit,
+    start: unleash_protocol::EventCursor,
+) {
+    // CLDB-435: RequestInterruption notifies the supervisor to neutralize the interrupted worker
+    // and release its capacity slot ("waiting_durable", "ended", "released"); if daemon drain
+    // races the interruption signal first, the drain-reconciliation tuple ("reconciling",
+    // "reconciling", "held") is also valid. Both must record InvocationReconciling before
+    // DaemonStopped with process_exit_observed=1.
+    let observed = fetch_reconciliation_observation(database, admission, start).await;
+    assert!(
+        observed
+            == (
+                "waiting_durable".into(),
+                "ended".into(),
+                "released".into(),
+                1,
+                1,
+                true,
+            )
+            || observed
+                == (
+                    "reconciling".into(),
+                    "reconciling".into(),
+                    "held".into(),
+                    1,
+                    1,
+                    true,
+                ),
+        "unexpected post-interruption reconciliation tuple: {observed:?}"
     );
 }
