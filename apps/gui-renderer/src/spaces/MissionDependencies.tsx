@@ -24,23 +24,36 @@ type CursorPair = {
 
 const MAX_PEER_CONCURRENCY = 4;
 
+type DependencyRow = {
+  readonly id: string;
+  readonly source: string;
+  readonly destination: string;
+  readonly state: string;
+  readonly evidence: string | null;
+  readonly resource: string | null;
+};
+
+function decodeSingleDependency(value: unknown): DependencyRow | null {
+  const record = asOptionalRecord(value);
+  if (!record) return null;
+  const id = readOptionalString(record, "dependency_id");
+  const source = readOptionalString(record, "producer_mission_id");
+  const destination = readOptionalString(record, "consumer_mission_id");
+  if (!id || !source || !destination) return null;
+  return {
+    id,
+    source,
+    destination,
+    state: readString(record, "state", "unknown"),
+    evidence: readOptionalString(record, "satisfied_evidence_id"),
+    resource: readOptionalString(record, "expected_resource_ref"),
+  };
+}
+
 function decodeDependencies(value: unknown) {
   const rows = decodeRecordList(value, ["items"]).flatMap((record) => {
-    const id = readOptionalString(record, "dependency_id");
-    const source = readOptionalString(record, "producer_mission_id");
-    const destination = readOptionalString(record, "consumer_mission_id");
-    return id && source && destination
-      ? [
-          {
-            id,
-            source,
-            destination,
-            state: readString(record, "state", "unknown"),
-            evidence: readOptionalString(record, "satisfied_evidence_id"),
-            resource: readOptionalString(record, "expected_resource_ref"),
-          },
-        ]
-      : [];
+    const decoded = decodeSingleDependency(record);
+    return decoded ? [decoded] : [];
   });
   return { rows, nextCursor: readOptionalString(asRecord(value), "next_cursor") };
 }
@@ -92,19 +105,32 @@ export function MissionDependencies({
       Boolean(readUrlSearchParam("missionDependency")) ||
       readUrlSearchParam("missionDependencies") === "1",
   );
-  // AUI-1039 : conserve l’historique des paires de curseurs pour revenir page par page.
-  const [cursorHistory, setCursorHistory] = useState<readonly CursorPair[]>([
-    { from: null, to: null },
-  ]);
+  // AUI-1039 & AUI-1040 : conserve l’historique des paires de curseurs et restaure les curseurs URL si présents.
+  const [cursorHistory, setCursorHistory] = useState<readonly CursorPair[]>(() => {
+    const initialFrom = readUrlSearchParam("missionDepFrom");
+    const initialTo = readUrlSearchParam("missionDepTo");
+    if (initialFrom || initialTo) {
+      return [
+        { from: null, to: null },
+        { from: initialFrom, to: initialTo },
+      ];
+    }
+    return [{ from: null, to: null }];
+  });
   const [resolvedPeers, setResolvedPeers] = useState<
     ReadonlyMap<string, { readonly title: string; readonly state: string }>
   >(() => new Map());
   const [failedPeers, setFailedPeers] = useState<ReadonlySet<string>>(() => new Set());
   const inFlightPeersRef = useRef<Set<string>>(new Set());
 
+  const page = cursorHistory.length - 1;
+  const currentCursors = cursorHistory[page] ?? { from: null, to: null };
+
   useUrlSearchParamSync({
     missionDependency: selectedId || null,
     missionDependencies: opened ? "1" : null,
+    missionDepFrom: currentCursors.from,
+    missionDepTo: currentCursors.to,
   });
 
   useEffect(() => {
@@ -117,15 +143,22 @@ export function MissionDependencies({
       if (nextDep || readUrlSearchParam("missionDependencies") === "1") {
         setOpened(true);
       }
+      const nextFrom = readUrlSearchParam("missionDepFrom");
+      const nextTo = readUrlSearchParam("missionDepTo");
+      if (nextFrom || nextTo) {
+        setCursorHistory([
+          { from: null, to: null },
+          { from: nextFrom, to: nextTo },
+        ]);
+      } else {
+        setCursorHistory([{ from: null, to: null }]);
+      }
     };
     window.addEventListener("popstate", onPopState);
     return () => {
       window.removeEventListener("popstate", onPopState);
     };
   }, []);
-
-  const page = cursorHistory.length - 1;
-  const currentCursors = cursorHistory[page] ?? { from: null, to: null };
 
   const from = useMemo<GuiQueryInput | null>(
     () =>
@@ -187,11 +220,42 @@ export function MissionDependencies({
     return map;
   }, [allMissions, mission, missions]);
 
+  const selectedInPage = rows.find((row) => row.id === selectedId) ?? null;
+
+  // AUI-1040 : lecture ciblée GetDependency lorsqu’une dépendance sélectionnée par URL est hors page courante
+  const directDepRequest = useMemo<GuiQueryInput | null>(
+    () =>
+      opened && selectedId.trim().length > 0 && !selectedInPage
+        ? {
+            project_id: mission.projectId,
+            payload: { dependency_id: selectedId.trim() },
+          }
+        : null,
+    [mission.projectId, opened, selectedId, selectedInPage],
+  );
+  const directDepRead = useIpcRead(
+    transport,
+    "GetDependency",
+    directDepRequest,
+    decodeSingleDependency,
+    attempt,
+  );
+  const directSelected = useMemo(() => {
+    if (!directDepRequest || directDepRead.state !== "ready" || !directDepRead.data) {
+      return null;
+    }
+    const row = directDepRead.data;
+    return row.source === mission.id || row.destination === mission.id ? row : null;
+  }, [directDepRead, directDepRequest, mission.id]);
+
+  const selected = selectedInPage ?? directSelected ?? undefined;
+
   // AUI-1038 / AUI-4553 / AUI-4554 : résout les missions liées absentes avec concurrence bornée,
   // mise à jour progressive et possibilité de reprise après annulation ou erreur.
   const missingPeerIds = useMemo(() => {
     const ids = new Set<string>();
-    for (const row of rows) {
+    const allVisibleRows = directSelected ? [...rows, directSelected] : rows;
+    for (const row of allVisibleRows) {
       for (const peerId of [row.source, row.destination]) {
         if (
           peerId !== mission.id &&
@@ -205,7 +269,7 @@ export function MissionDependencies({
       }
     }
     return [...ids];
-  }, [failedPeers, knownMissions, mission.id, resolvedPeers, rows]);
+  }, [directSelected, failedPeers, knownMissions, mission.id, resolvedPeers, rows]);
 
   useEffect(() => {
     if (!opened || missingPeerIds.length === 0) {
@@ -269,7 +333,6 @@ export function MissionDependencies({
     };
   }, [mission.projectId, missingPeerIds, opened, transport]);
 
-  const selected = rows.find((row) => row.id === selectedId);
   const otherMissionId = selected
     ? selected.source === mission.id
       ? selected.destination
@@ -361,6 +424,34 @@ export function MissionDependencies({
                 </li>
               ))}
             </ul>
+          ) : null}
+          {directDepRequest && !selected && directDepRead.state === "loading" ? (
+            <p role="status" className="space-muted" data-testid="dependency-direct-loading">
+              Chargement du détail de la dépendance demandée…
+            </p>
+          ) : null}
+          {directDepRequest &&
+          !selected &&
+          (directDepRead.state === "error" || directDepRead.state === "ready") ? (
+            <div
+              className="space-warning-box space-actions"
+              role="status"
+              data-testid="dependency-direct-missing"
+            >
+              <span>
+                La dépendance demandée (<code className="mono">{selectedId}</code>) est introuvable
+                dans cette mission.
+              </span>
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setSelectedId("");
+                  pushDependencyHistoryParam(null);
+                }}
+              >
+                Fermer
+              </Button>
+            </div>
           ) : null}
           {selected ? (
             <section className="space-subcard space-stack" aria-label="Détail de la dépendance">

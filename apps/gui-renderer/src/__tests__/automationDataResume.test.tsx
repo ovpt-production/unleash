@@ -74,7 +74,7 @@ async function open(transport: FixtureTransport) {
     />,
   );
   await user.click(
-    await screen.findByRole("button", { name: /Afficher les choix Version à examiner/ }),
+    await screen.findByRole("button", { name: /Afficher les choix pour Version à examiner/ }),
   );
   await user.click(await screen.findByRole("option", { name: /Auto csv · v1/ }));
   await user.click(screen.getByText("Reprendre une révision CSV enregistrée"));
@@ -97,7 +97,9 @@ it("T-F019-CSV — affiche la version CSV sélectionnée et actualise la relectu
   await user.click(restore);
   expect(await screen.findByTestId("csv-restored-revision")).toBeVisible();
 
-  await user.click(screen.getByRole("button", { name: /Afficher les choix Version à examiner/ }));
+  await user.click(
+    screen.getByRole("button", { name: /Afficher les choix pour Version à examiner/ }),
+  );
   await user.click(await screen.findByRole("option", { name: /Auto reprise csv ventes · v12/ }));
   expect(version).toHaveValue("Auto reprise csv ventes · v12");
   expect(screen.getByText("Auto reprise csv ventes · Version 12")).toBeVisible();

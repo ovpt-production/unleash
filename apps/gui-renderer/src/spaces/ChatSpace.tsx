@@ -538,11 +538,18 @@ function ScopedChatInner({
   onIsolateUnknownSend: (record: TrackedUnknownSend) => void;
 }) {
   const [historyOpen, setHistoryOpen] = useState(
-    () => window.matchMedia("(min-width: 1000px)").matches,
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(min-width: 1024px)").matches,
   );
   const [isMobileViewport, setIsMobileViewport] = useState(
-    () => window.matchMedia("(max-width: 768px)").matches,
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(max-width: 1023px)").matches,
   );
+  const wasNarrowViewportRef = useRef(isMobileViewport);
   const [historySearchState, setHistorySearchState] = useState<ChatHistorySearchState>(() =>
     loadSavedHistorySearch(projectId),
   );
@@ -598,10 +605,12 @@ function ScopedChatInner({
     threadId: string | null;
     initialized: boolean;
     messageId: string | null;
+    announcementSeq: number;
   }>({
     threadId: null,
     initialized: false,
     messageId: null,
+    announcementSeq: 0,
   });
   const transcript = useRef<HTMLDivElement>(null);
   const revealingHistory = useRef(false);
@@ -612,11 +621,20 @@ function ScopedChatInner({
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(max-width: 768px)");
+    const mq = window.matchMedia("(max-width: 1023px)");
     const update = () => {
-      setIsMobileViewport(mq.matches);
+      const isNarrow = mq.matches;
+      setIsMobileViewport(isNarrow);
+      if (isNarrow && !wasNarrowViewportRef.current) {
+        setHistoryOpen(false);
+      }
+      wasNarrowViewportRef.current = isNarrow;
     };
-    update();
+    if (mq.matches) {
+      setIsMobileViewport(true);
+      setHistoryOpen(false);
+      wasNarrowViewportRef.current = true;
+    }
     if (typeof mq.addEventListener === "function") {
       mq.addEventListener("change", update);
       return () => {
@@ -793,6 +811,7 @@ function ScopedChatInner({
         threadId,
         initialized: false,
         messageId: null,
+        announcementSeq: 0,
       };
     }
     if (threadId === null || reading.state !== "ready" || detail === undefined) {
@@ -805,6 +824,7 @@ function ScopedChatInner({
         threadId,
         initialized: true,
         messageId: lastAssistantId,
+        announcementSeq: 0,
       };
       return;
     }
@@ -812,12 +832,21 @@ function ScopedChatInner({
       lastAssistantId !== null &&
       lastAnnouncedAssistantRef.current.messageId !== lastAssistantId
     ) {
+      const nextSeq = lastAnnouncedAssistantRef.current.announcementSeq + 1;
+      const assistantCount = detail.messages.filter((msg) => msg.author === "assistant").length;
+      const turnNumber = Math.max(assistantCount, nextSeq);
+      const snippet = lastAssistant?.body.replace(/\s+/g, " ").trim().slice(0, 60) ?? "";
       lastAnnouncedAssistantRef.current = {
         threadId,
         initialized: true,
         messageId: lastAssistantId,
+        announcementSeq: nextSeq,
       };
-      setLiveAnnouncement("Nouvelle réponse de l’assistant reçue.");
+      setLiveAnnouncement(
+        snippet.length > 0
+          ? `Nouvelle réponse de l’assistant reçue. Tour ${String(turnNumber)} (#${String(nextSeq)}) : ${snippet}`
+          : `Nouvelle réponse de l’assistant reçue. Tour ${String(turnNumber)} (#${String(nextSeq)}).`,
+      );
     }
   }, [detail, reading.state, threadId]);
 
@@ -1295,8 +1324,13 @@ function ScopedChatInner({
     selectedModel === null &&
     enterprisePickerStatus.kind !== "loading";
   const pinnedProfile = detail?.turns.at(-1);
+  const hasExportableMessages = messageCount > 0;
   const canExportMarkdown =
-    threadId !== null && reading.state === "ready" && detail !== undefined && !exportingMarkdown;
+    threadId !== null &&
+    reading.state === "ready" &&
+    detail !== undefined &&
+    hasExportableMessages &&
+    !exportingMarkdown;
   const effectiveModelOpenRequest =
     (modelSwitchRequest ?? 0) + localModelOpenRequest > 0
       ? (modelSwitchRequest ?? 0) + localModelOpenRequest
@@ -1444,22 +1478,24 @@ function ScopedChatInner({
             ) : null}
           </div>
         ) : null}
-        <Button
-          className="chat-text-button"
-          {...(active ? { "data-testid": "chat-export-markdown" } : {})}
-          aria-label={
-            exportingMarkdown
-              ? "Export de la conversation en cours"
-              : "Exporter la conversation en Markdown"
-          }
-          isDisabled={!canExportMarkdown}
-          onPress={() => {
-            void exportCurrentChatMarkdown();
-          }}
-        >
-          <Download size={15} strokeWidth={1.85} aria-hidden="true" />
-          <span>{exportingMarkdown ? "Export en cours…" : "Exporter .md"}</span>
-        </Button>
+        {hasExportableMessages ? (
+          <Button
+            className="chat-text-button"
+            {...(active ? { "data-testid": "chat-export-markdown" } : {})}
+            aria-label={
+              exportingMarkdown
+                ? "Export de la conversation en cours"
+                : "Exporter la conversation en Markdown"
+            }
+            isDisabled={!canExportMarkdown}
+            onPress={() => {
+              void exportCurrentChatMarkdown();
+            }}
+          >
+            <Download size={15} strokeWidth={1.85} aria-hidden="true" />
+            <span>{exportingMarkdown ? "Export en cours…" : "Exporter .md"}</span>
+          </Button>
+        ) : null}
       </header>
       {mobileDrawerOpen ? (
         <div

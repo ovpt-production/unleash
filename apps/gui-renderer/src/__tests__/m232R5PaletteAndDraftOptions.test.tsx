@@ -74,7 +74,7 @@ describe("M232 185-R5 — FIAB-1062 & FIAB-1159", () => {
         expect(transport.queries("SearchAutomations").length).toBeGreaterThanOrEqual(1);
       });
       fireEvent.click(
-        screen.getByRole("button", { name: /Afficher les choix Identifiant du brouillon/i }),
+        screen.getByRole("button", { name: /Afficher les choix pour Identifiant du brouillon/i }),
       );
       const options = await screen.findAllByRole("option");
       expect(options).toHaveLength(50);

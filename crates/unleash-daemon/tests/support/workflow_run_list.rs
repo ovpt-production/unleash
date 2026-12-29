@@ -198,16 +198,17 @@ async fn check_pages_and_open_selected_run(
         .unwrap_or_else(|error| panic!("ListRuns must return its first page: {error}"));
     assert_eq!(first.project_id, project);
     assert_eq!(first.coverage.status, RunCoverageStatus::Complete);
-    assert_eq!(
-        first.items,
-        [RunListEntry {
-            run_id: PINNED_RUN,
-            mission_id: MISSION,
-            workflow_version_id: PUBLISHED.to_owned(),
-            state: RunState::Prepared,
-            revision: Revision::new(1),
-            purpose: RunPurpose::Operational,
-        }]
+    assert_eq!(first.items.len(), 1);
+    let first_item = first.items.first().unwrap();
+    assert_eq!(first_item.run_id, PINNED_RUN);
+    assert_eq!(first_item.mission_id, MISSION);
+    assert_eq!(first_item.workflow_version_id, PUBLISHED);
+    assert_eq!(first_item.state, RunState::Prepared);
+    assert_eq!(first_item.revision, Revision::new(1));
+    assert_eq!(first_item.purpose, RunPurpose::Operational);
+    assert!(
+        first_item.updated_at_ms.is_some(),
+        "R2-V1-AUI-1066: ListRuns must project updated_at_ms"
     );
     let cursor = first.next_cursor.as_deref().unwrap();
     assert!(!cursor.is_empty());

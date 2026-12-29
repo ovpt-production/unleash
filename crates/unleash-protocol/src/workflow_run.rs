@@ -200,12 +200,18 @@ pub struct RunListEntry {
     pub mission_id: MissionId,
     /// Exact key of the workflow version engaged by the run.
     pub workflow_version_id: String,
+    /// Human-readable business name of the engaged workflow, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_name: Option<String>,
     /// Durable state of the run.
     pub state: RunState,
     /// Current revision of the run.
     pub revision: Revision,
     /// Purpose of the run.
     pub purpose: RunPurpose,
+    /// Last update (or start) UTC timestamp in milliseconds, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at_ms: Option<i64>,
 }
 
 impl RunListEntry {
@@ -230,9 +236,13 @@ struct RawRunListEntry {
     run_id: RunId,
     mission_id: MissionId,
     workflow_version_id: String,
+    #[serde(default)]
+    workflow_name: Option<String>,
     state: RunState,
     revision: Revision,
     purpose: RunPurpose,
+    #[serde(default)]
+    updated_at_ms: Option<i64>,
 }
 
 impl TryFrom<WireObject<RawRunListEntry>> for RunListEntry {
@@ -243,9 +253,11 @@ impl TryFrom<WireObject<RawRunListEntry>> for RunListEntry {
             run_id: entry.run_id,
             mission_id: entry.mission_id,
             workflow_version_id: entry.workflow_version_id,
+            workflow_name: entry.workflow_name,
             state: entry.state,
             revision: entry.revision,
             purpose: entry.purpose,
+            updated_at_ms: entry.updated_at_ms,
         };
         entry.validate_wire()?;
         Ok(entry)

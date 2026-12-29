@@ -726,7 +726,7 @@ describe("T-F014 — organisation et échanges alimentés par les projections du
     expect(await screen.findByText("Point d’avancement")).toBeVisible();
     const conversationField = screen.getByRole("combobox", { name: "Conversation" });
     expect(conversationField).toHaveProperty("value", expect.stringMatching(/^Fil du .+2026/));
-    await user.click(screen.getByRole("button", { name: /Afficher les choix Conversation/ }));
+    await user.click(screen.getByRole("button", { name: /Afficher les choix pour Conversation/ }));
     expect(
       await screen.findByRole("option", { name: /Fil du .+2026/, selected: true }),
     ).toBeVisible();

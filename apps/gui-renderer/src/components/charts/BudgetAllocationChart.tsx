@@ -44,11 +44,15 @@ function formatBudgetAxisTick(usdValue: number): string {
 export function BudgetAllocationChart({
   previewLimitUsd = null,
   previewLimitMicros = null,
+  currentLimitMicros = null,
   modelPolicyCount,
+  policyReadState = "complete",
 }: {
   readonly previewLimitUsd?: number | null;
   readonly previewLimitMicros?: number | null;
-  readonly modelPolicyCount: number;
+  readonly currentLimitMicros?: number | null;
+  readonly modelPolicyCount: number | null;
+  readonly policyReadState?: "complete" | "loading" | "error" | "partial";
 }) {
   const animate = !prefersReducedMotion();
   const requested =
@@ -57,9 +61,24 @@ export function BudgetAllocationChart({
       ? Math.round(previewLimitUsd * 1_000_000)
       : null);
   const isPreview = requested !== null && requested >= 0 && Number.isSafeInteger(requested);
-  const micros = isPreview ? requested : 10_000_000;
+  const hasPersistedCurrent =
+    currentLimitMicros !== null &&
+    currentLimitMicros >= 0 &&
+    Number.isSafeInteger(currentLimitMicros);
+  const micros = isPreview ? requested : hasPersistedCurrent ? currentLimitMicros : 10_000_000;
   const baseLimit = micros / 1_000_000;
   const display = formatUsdMicros(micros);
+
+  const policyPillLabel =
+    policyReadState === "error" || policyReadState === "partial" || modelPolicyCount === null
+      ? policyReadState === "loading"
+        ? "Lecture en cours…"
+        : "Indisponible / partiel"
+      : `${String(modelPolicyCount)} ${modelPolicyCount > 1 ? "versions de politique lues" : "version de politique lue"}`;
+  const policyPillUnavailable =
+    policyReadState === "error" ||
+    policyReadState === "partial" ||
+    (modelPolicyCount === null && policyReadState !== "loading");
 
   // AUI-4898 : progression cohérente des paliers de vigilance (avertissement -> critique -> plafond).
   const data = [
@@ -94,17 +113,23 @@ export function BudgetAllocationChart({
         <div>
           <span className="ui-chart-kicker">
             {isPreview
-              ? "Aperçu des paliers du plafond saisi"
-              : "Modèle de paliers budgétaires (réf. 10 $)"}
+              ? "Aperçu de modification des paliers"
+              : hasPersistedCurrent
+                ? "Plafond actuel (enregistré)"
+                : "Modèle de paliers budgétaires (réf. 10 $)"}
           </span>
           <div className="ui-chart-metric-row">
-            <strong className="ui-chart-metric-value">{display}</strong>
+            <strong className="ui-chart-metric-value tabular-nums">{display}</strong>
             <span className="ui-chart-metric-unit">plafond global USD</span>
           </div>
         </div>
-        <span className="ui-chart-pill">
-          {modelPolicyCount} politique{modelPolicyCount > 1 ? "s" : ""} active
-          {modelPolicyCount > 1 ? "s" : ""}
+        <span
+          className="ui-chart-pill tabular-nums"
+          data-testid={
+            policyPillUnavailable ? "budget-policy-pill-unavailable" : "budget-policy-pill"
+          }
+        >
+          {policyPillLabel}
         </span>
       </div>
 

@@ -410,6 +410,27 @@ pub struct RetentionShorteningNotice {
     pub shortened_fields: Vec<String>,
 }
 
+/// Projection en lecture seule du compte budgétaire actif associé à la portée lue (`budget_accounts`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingsBudgetAccountView {
+    /// Identifiant du compte budgétaire.
+    pub account_id: AccountId,
+    /// Portée budgétaire (`global`, `project`, `provider`).
+    pub scope_type: BudgetScopeType,
+    /// Identifiant de portée (`global`, UUID projet, ...).
+    pub scope_id: String,
+    /// Devise (`USD`).
+    pub currency: String,
+    /// Plafond configuré en micro-USD.
+    pub limit_micros: u64,
+    /// Montant déjà consommé en micro-USD.
+    pub spent_micros: u64,
+    /// Montant actuellement réservé en micro-USD.
+    pub reserved_micros: u64,
+    /// Révision optimiste du compte budgétaire.
+    pub revision: Revision,
+}
+
 /// État complet retourné par `ReadSettings`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SettingsRecord {
@@ -434,6 +455,12 @@ pub struct SettingsRecord {
     pub model_policy_versions: Vec<crate::ModelPolicyVersion>,
     /// Profil exact choisi pour les nouvelles questions, sans autorisation implicite.
     pub chat_default_profile: Option<unleash_protocol::dto::ChatDefaultProfile>,
+    /// Compte budgétaire actif rattaché à la portée lue (`global` pour `user`, `project` sinon), si configuré.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_account: Option<SettingsBudgetAccountView>,
+    /// Plafond budgétaire global actif en micro-USD (portée `user`), si configuré (R2-V1-AUI-1013).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub global_budget_limit_micros: Option<u64>,
     /// Champs typés additionnels.
     pub extra_typed: Map<String, Value>,
     /// Date de dernière mise à jour.
@@ -1047,10 +1074,58 @@ fn parse_settings_row(
         model_selection_bindings: serde_json::from_str(&bindings_s)?,
         model_policy_versions: crate::model_policy_versions::parse(&policies_s)?,
         chat_default_profile: chat_default_profile::read(&extra_typed)?,
+        budget_account: None,
+        global_budget_limit_micros: None,
         extra_typed,
         updated_at_ms: TimestampMs::new(updated_at),
         updated_by_actor,
     })
+}
+
+fn read_scoped_budget_account_conn(
+    conn: &Connection,
+    scope_kind: SettingsScopeKind,
+    scope_id: &str,
+) -> Result<Option<SettingsBudgetAccountView>, StoreError> {
+    let (target_scope_type, target_scope_id) = match scope_kind {
+        SettingsScopeKind::User => (BudgetScopeType::Global, "global"),
+        SettingsScopeKind::Project => (BudgetScopeType::Project, scope_id.trim()),
+        SettingsScopeKind::Repository | SettingsScopeKind::Workspace => return Ok(None),
+    };
+    let row: Option<(String, String, String, i64, i64, i64, i64)> = conn
+        .query_row(
+            "SELECT account_id, scope_id, currency, limit_micros, spent_micros, reserved_micros, revision
+             FROM budget_accounts
+             WHERE scope_type = ?1 AND scope_id = ?2 AND currency = 'USD'
+             LIMIT 1",
+            rusqlite::params![target_scope_type.as_str(), target_scope_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(StoreError::from_rusqlite)?;
+    let Some((account_id_s, stored_scope_id, currency, limit, spent, reserved, rev)) = row else {
+        return Ok(None);
+    };
+    Ok(Some(SettingsBudgetAccountView {
+        account_id: account_id_s.parse()?,
+        scope_type: target_scope_type,
+        scope_id: stored_scope_id,
+        currency,
+        limit_micros: u64::try_from(limit).unwrap_or(0),
+        spent_micros: u64::try_from(spent).unwrap_or(0),
+        reserved_micros: u64::try_from(reserved).unwrap_or(0),
+        revision: Revision::new(u64::try_from(rev).unwrap_or(0)),
+    }))
 }
 
 /// Lit les paramètres typés d'une portée, en synthétisant les défauts Q-15/Q-12 si vierge.
@@ -1107,9 +1182,9 @@ pub(crate) fn read_settings_conn(
         .optional()
         .map_err(StoreError::from_rusqlite)?;
 
-    match row {
-        Some(t) => parse_settings_row(scope_kind, scope_id, now_ms, t),
-        None => Ok(SettingsRecord {
+    let mut record = match row {
+        Some(t) => parse_settings_row(scope_kind, scope_id, now_ms, t)?,
+        None => SettingsRecord {
             scope_kind,
             scope_id: scope_id.to_owned(),
             revision: Revision::INITIAL,
@@ -1120,11 +1195,21 @@ pub(crate) fn read_settings_conn(
             model_selection_bindings: vec![],
             model_policy_versions: vec![],
             chat_default_profile: None,
+            budget_account: None,
+            global_budget_limit_micros: None,
             extra_typed: Map::new(),
             updated_at_ms: TimestampMs::new(0),
             updated_by_actor: "system".to_owned(),
-        }),
-    }
+        },
+    };
+    let budget_account = read_scoped_budget_account_conn(conn, scope_kind, scope_id)?;
+    record.global_budget_limit_micros = if scope_kind == SettingsScopeKind::User {
+        budget_account.as_ref().map(|b| b.limit_micros)
+    } else {
+        None
+    };
+    record.budget_account = budget_account;
+    Ok(record)
 }
 
 pub(crate) fn resolve_effective_retention_tx(
@@ -1493,3 +1578,107 @@ mod chat_default_profile;
 #[cfg(test)]
 #[path = "projects_settings/workspace_adoption_tests.rs"]
 mod workspace_adoption_tests;
+
+#[cfg(test)]
+mod r2_v1_aui_1013_tests {
+    use super::*;
+    use crate::commands::{AggregateKind, CommandMutation, CommitCommandRequest};
+    use crate::policies_secrets::{CallerAuthority, CallerRole};
+    use crate::{StoreConfig, UnleashStore};
+    use serde_json::json;
+    use unleash_domain::{ActorId, CommandId, RequestId};
+    use unleash_protocol::{CommandEnvelope, ProtocolVersion, ReceiptState};
+    use unleash_testkit::local_test_dir;
+    use uuid::Uuid;
+
+    #[test]
+    fn test_r2_v1_aui_1013_read_settings_exposes_persisted_budget_ceiling()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = local_test_dir("r2-v1-aui-1013-budget-settings")?;
+        let store = UnleashStore::open(StoreConfig::new(dir.path()))?;
+        let auth = store.active_authority_generation()?;
+        let actor = ActorId::new("uid:1000")?;
+        store.register_principal("p-aui-1013", "user", actor.as_str())?;
+
+        // Avant configuration budgétaire : champs optionnels absents du JSON.
+        let initial = store.read_settings(SettingsScopeKind::User, "default")?;
+        assert_eq!(initial.global_budget_limit_micros, None);
+        assert_eq!(initial.budget_account, None);
+        let initial_wire = serde_json::to_value(&initial)?;
+        assert!(initial_wire.get("global_budget_limit_micros").is_none());
+        assert!(initial_wire.get("budget_account").is_none());
+
+        // Enregistrement d'un plafond budgétaire global via SetSettings (25,50 USD = 25_500_000 micros).
+        let mut extra = Map::new();
+        extra.insert(
+            "budget_account".to_owned(),
+            json!({
+                "scope_type": "global",
+                "scope_id": "global",
+                "currency": "USD",
+                "limit_micros": 25_500_000_u64,
+            }),
+        );
+        store.commit_command(CommitCommandRequest {
+            actor_id: actor.clone(),
+            envelope: CommandEnvelope {
+                protocol_version: ProtocolVersion,
+                request_id: RequestId::from_u128(0x1013_0001),
+                command_id: CommandId::from_u128(0x1013_0001),
+                authority_generation: auth,
+                actor_ref: None,
+                project_id: None,
+                aggregate_id: Uuid::from_u128(0x1013_0002),
+                expected_revision: Revision::INITIAL,
+                command_type: "SetSettings".to_owned(),
+                payload: Map::new(),
+            },
+            target_aggregate: AggregateKind::Settings,
+            operation_id: None,
+            receipt_state: ReceiptState::Completed,
+            result_ref: None,
+            retention_days_override: None,
+            fence_assertion: None,
+            mutation: CommandMutation::SetSettings {
+                scope_kind: SettingsScopeKind::User,
+                scope_id: "default".to_owned(),
+                caller: CallerAuthority {
+                    actor_id: actor,
+                    role: CallerRole::HumanOperator,
+                },
+                patch: SettingsPatch {
+                    execution_pool: None,
+                    retention_policy: None,
+                    confirm_retention_shortening: false,
+                    analyzer_paths: None,
+                    extra_typed: Some(extra),
+                },
+            },
+            events: Vec::new(),
+            capacity_reservations: Vec::new(),
+            budget_reservations: Vec::new(),
+        })?;
+
+        let updated = store.read_settings(SettingsScopeKind::User, "default")?;
+        assert_eq!(updated.global_budget_limit_micros, Some(25_500_000));
+        let acct = updated
+            .budget_account
+            .as_ref()
+            .ok_or("budget_account attendu dans SettingsRecord")?;
+        assert_eq!(acct.scope_type, BudgetScopeType::Global);
+        assert_eq!(acct.scope_id, "global");
+        assert_eq!(acct.currency, "USD");
+        assert_eq!(acct.limit_micros, 25_500_000);
+        let wire = serde_json::to_value(&updated)?;
+        assert_eq!(
+            wire.get("global_budget_limit_micros"),
+            Some(&json!(25_500_000))
+        );
+        assert_eq!(
+            wire.pointer("/budget_account/limit_micros"),
+            Some(&json!(25_500_000))
+        );
+        store.shutdown()?;
+        Ok(())
+    }
+}

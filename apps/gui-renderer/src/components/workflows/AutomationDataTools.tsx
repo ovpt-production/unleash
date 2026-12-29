@@ -99,9 +99,24 @@ type CatalogLoadState =
 type KnownAutomationDraft = {
   readonly draftId: string;
   readonly entryId: string;
+  readonly name?: string | null;
   readonly revision: number;
   readonly state: string;
 };
+
+type RemoteDraftsLoadState =
+  | { readonly state: "idle"; readonly items: readonly KnownAutomationDraft[] }
+  | { readonly state: "loading"; readonly items: readonly KnownAutomationDraft[] }
+  | {
+      readonly state: "ready";
+      readonly items: readonly KnownAutomationDraft[];
+      readonly nextCursor: string | null;
+    }
+  | {
+      readonly state: "error";
+      readonly items: readonly KnownAutomationDraft[];
+      readonly message: string;
+    };
 
 type CsvRevisionView = {
   readonly dataRevisionId: string;
@@ -266,6 +281,42 @@ function decodeAutomationsPage(value: unknown): AutomationsPage {
   return { items, nextCursor };
 }
 
+function decodeAutomationDraftsPage(value: unknown): {
+  readonly items: readonly KnownAutomationDraft[];
+  readonly nextCursor: string | null;
+} {
+  const rows = decodeRecordList(value, ["automations", "items"]);
+  const nextCursor =
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? readOptionalString(value as Record<string, unknown>, "next_cursor")
+      : null;
+  const items = rows.flatMap((row): KnownAutomationDraft[] => {
+    const draftId = readOptionalString(row, "draft_id");
+    const entryId = readOptionalString(row, "automation_id") ?? readOptionalString(row, "id");
+    if (!draftId || !entryId) return [];
+    const name = readOptionalString(row, "name");
+    const revision = readNumber(row, "revision", readNumber(row, "version", 1));
+    const state = readString(row, "status", "draft");
+    return [{ draftId, entryId, name, revision, state }];
+  });
+  return { items, nextCursor };
+}
+
+function estimateCsvTableBytes(table: ParsedCsvTable): number {
+  let bytes = 0;
+  for (let c = 0; c < table.headers.length; c += 1) {
+    bytes += utf8ByteLength(table.headers[c] ?? "") + 1;
+  }
+  for (let r = 0; r < table.rows.length; r += 1) {
+    const row = table.rows[r];
+    if (!row) continue;
+    for (let c = 0; c < row.length; c += 1) {
+      bytes += utf8ByteLength(row[c] ?? "") + 1;
+    }
+  }
+  return bytes;
+}
+
 function decodeCsvSources(value: unknown): string[] {
   const project = decodeProjectList([value])[0];
   if (!project) return [];
@@ -412,6 +463,7 @@ export function AutomationDataTools({
   const inlineImport = useRef(true);
   const [csvContent, setCsvContent] = useState("");
   const [editedTable, setEditedTable] = useState<ParsedCsvTable | null>(null);
+  const [editedCsvBytes, setEditedCsvBytes] = useState<number | null>(null);
   const [tableEditVersion, setTableEditVersion] = useState(0);
   const [csvPage, setCsvPage] = useState(0);
   const [showAllCsvIssues, setShowAllCsvIssues] = useState(false);
@@ -457,6 +509,12 @@ export function AutomationDataTools({
   const [knownDrafts, setKnownDrafts] = useState<readonly KnownAutomationDraft[]>(() =>
     loadKnownDrafts(transport, projectId),
   );
+  const [draftSearchQuery, setDraftSearchQuery] = useState("");
+  const [remoteDraftsLoad, setRemoteDraftsLoad] = useState<RemoteDraftsLoadState>({
+    state: "idle",
+    items: [],
+  });
+  const [publishVersionWarning, setPublishVersionWarning] = useState<string | null>(null);
   const [stepId, setStepId] = useState("");
   const [stepRevision, setStepRevision] = useState("");
   const [automationVersionId, setAutomationVersionId] = useState("");
@@ -552,6 +610,46 @@ export function AutomationDataTools({
       cancelled = true;
     };
   }, [active, attempt, catalogAttempt, projectId, transport]);
+
+  // AUI-1149 : charge les brouillons d’automatisation depuis SearchAutomations(status="draft") côté daemon
+  useEffect(() => {
+    if (!active || !projectId) {
+      setRemoteDraftsLoad({ state: "idle", items: [] });
+      return;
+    }
+    let cancelled = false;
+    setRemoteDraftsLoad((prev) => ({ state: "loading", items: prev.items }));
+    const queryTerm = draftSearchQuery.trim();
+    void transport
+      .executeQuery("SearchAutomations", {
+        project_id: projectId,
+        payload: {
+          status: "draft",
+          page_size: 100,
+          ...(queryTerm ? { query: queryTerm } : {}),
+        },
+      })
+      .then((response) => {
+        if (cancelled) return;
+        const page = decodeAutomationDraftsPage(response.result);
+        setRemoteDraftsLoad({
+          state: "ready",
+          items: page.items,
+          nextCursor: page.nextCursor,
+        });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setRemoteDraftsLoad((prev) => ({
+          state: "error",
+          items: prev.items,
+          message: extractErrorDetails(error).message,
+        }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, attempt, catalogAttempt, draftSearchQuery, projectId, transport]);
 
   const catalog = useMemo(
     () => (catalogLoad.state === "ready" ? catalogLoad.items : []),
@@ -1100,13 +1198,13 @@ export function AutomationDataTools({
     return { ok: true, value: num, error: null };
   }, [csvMaxRowsText, parsedCsvSchema.schema?.max_rows]);
 
-  const effectiveSerializedCsv = useMemo(
-    () => (editedTable !== null ? serializeCsvTable(editedTable, csvSeparator) : csvContent),
-    [csvContent, csvSeparator, editedTable],
-  );
+  // AUI-1141 : évite toute sérialisation complète O(N) lors des frappes en grille (>200 lignes)
   const effectiveCsvBytes = useMemo(
-    () => utf8ByteLength(effectiveSerializedCsv),
-    [effectiveSerializedCsv],
+    () =>
+      editedTable !== null
+        ? (editedCsvBytes ?? estimateCsvTableBytes(editedTable))
+        : utf8ByteLength(csvContent),
+    [csvContent, editedCsvBytes, editedTable],
   );
 
   const csvIssues = useMemo(() => {
@@ -1192,19 +1290,29 @@ export function AutomationDataTools({
   }, [parsedCsv]);
 
   const commitTableMutation = useCallback(
-    (nextTable: ParsedCsvTable) => {
+    (nextTable: ParsedCsvTable, byteDelta?: number) => {
       ++localFileRead.current;
       setLocalFileLoadState({ kind: "idle" });
       if (nextTable.rows.length <= CSV_INLINE_SYNC_ROW_THRESHOLD) {
         setEditedTable(null);
+        setEditedCsvBytes(null);
         setCsvContent(serializeCsvTable(nextTable, csvSeparator));
       } else {
         // AUI-1141 : évite de re-sérialiser + re-parser des milliers de lignes à chaque frappe
         setEditedTable(nextTable);
+        setEditedCsvBytes((prev) => {
+          if (byteDelta !== undefined && prev !== null) {
+            return Math.max(0, prev + byteDelta);
+          }
+          if (byteDelta !== undefined && editedTable === null) {
+            return Math.max(0, utf8ByteLength(csvContent) + byteDelta);
+          }
+          return estimateCsvTableBytes(nextTable);
+        });
         setTableEditVersion((v) => v + 1);
       }
     },
-    [csvSeparator],
+    [csvContent, csvSeparator, editedTable],
   );
 
   const getEffectiveCsvContent = useCallback((): string => {
@@ -1221,12 +1329,15 @@ export function AutomationDataTools({
       }
       const targetRow = parsedCsv.table.rows[rowIdx];
       if (!targetRow) return;
-      const updatedRow = targetRow.map((cell, cIdx) =>
-        cIdx === colIdx ? editedCsvCell(cell, nextValue) : cell,
-      );
+      const oldCell = targetRow[colIdx] ?? "";
+      const nextCell = editedCsvCell(oldCell, nextValue);
+      const updatedRow = targetRow.map((cell, cIdx) => (cIdx === colIdx ? nextCell : cell));
       const nextRows = parsedCsv.table.rows.slice();
       nextRows[rowIdx] = updatedRow;
-      commitTableMutation({ headers: parsedCsv.table.headers, rows: nextRows });
+      commitTableMutation(
+        { headers: parsedCsv.table.headers, rows: nextRows },
+        utf8ByteLength(nextCell) - utf8ByteLength(oldCell),
+      );
     },
     [commitTableMutation, parsedCsv],
   );
@@ -1448,17 +1559,21 @@ export function AutomationDataTools({
     ],
   );
 
-  // AUI-1146 : résout la version précédente maximale sur toutes les pages avant publication
+  // AUI-1146 : délègue la résolution de la dernière version publiée au service avant publication
   const handlePublishVersion = useCallback(async () => {
     if (!projectId || !evalId || !evalRevision || !canPublishDraft) return;
+    setPublishVersionWarning(null);
     const entry = readString(evalDraft ?? {}, "entry_id");
     let previousVersion = Math.max(
       0,
-      ...catalog.filter((row) => row.id === entry).map((row) => row.version),
+      ...catalog
+        .filter((row) => row.id === entry && row.status !== "draft")
+        .map((row) => row.version),
     );
-    if (catalogLoad.state === "ready" && catalogLoad.truncated && entry) {
+    if (entry) {
       let cursor: string | null = null;
       let pages = 0;
+      let resolutionTruncated = false;
       try {
         while (pages < MAX_CATALOG_PAGES) {
           const response = await transport.executeQuery("SearchAutomations", {
@@ -1467,16 +1582,33 @@ export function AutomationDataTools({
           });
           const page = decodeAutomationsPage(response.result);
           for (const row of page.items) {
-            if (row.id === entry && row.version > previousVersion) {
+            if (row.id === entry && row.status !== "draft" && row.version > previousVersion) {
               previousVersion = row.version;
             }
           }
           pages += 1;
-          if (!page.nextCursor || page.nextCursor === cursor) break;
+          if (!page.nextCursor || page.nextCursor === cursor) {
+            cursor = null;
+            break;
+          }
           cursor = page.nextCursor;
         }
+        if (cursor !== null) {
+          resolutionTruncated = true;
+        }
       } catch {
-        // Repli sur le catalogue déjà chargé
+        if (catalogLoad.state === "ready" && catalogLoad.truncated) {
+          setPublishVersionWarning(
+            "Impossible de confirmer la dernière version publiée sur un catalogue tronqué : publication suspendue par sécurité.",
+          );
+          return;
+        }
+      }
+      if (resolutionTruncated) {
+        setPublishVersionWarning(
+          `Résolution de la dernière version de « ${entry} » tronquée au-delà de ${String(MAX_CATALOG_PAGES)} pages : publication suspendue par sécurité.`,
+        );
+        return;
       }
     }
     publishing.current = { entry, version: previousVersion + 1 };
@@ -1498,16 +1630,26 @@ export function AutomationDataTools({
     transport,
   ]);
 
-  const draftPickerOptions = useMemo(
-    () =>
-      knownDrafts.map((item) => ({
+  const draftPickerOptions = useMemo(() => {
+    const merged = new Map<string, KnownAutomationDraft>();
+    for (const item of remoteDraftsLoad.items) {
+      merged.set(item.draftId, item);
+    }
+    for (const item of knownDrafts) {
+      if (!merged.has(item.draftId)) {
+        merged.set(item.draftId, item);
+      }
+    }
+    return Array.from(merged.values(), (item) => {
+      const displayName = item.name?.trim() || workflowLabel(item.entryId);
+      return {
         value: item.draftId,
-        label: `${workflowLabel(item.entryId)} · rév ${String(item.revision)} (${formatEnumLabel(item.state)})`,
+        label: `${displayName} · rév ${String(item.revision)} (${formatEnumLabel(item.state)})`,
         description: item.entryId,
-        keywords: [item.draftId, item.entryId, workflowLabel(item.entryId)],
-      })),
-    [knownDrafts],
-  );
+        keywords: [item.draftId, item.entryId, displayName, workflowLabel(item.entryId)],
+      };
+    });
+  }, [knownDrafts, remoteDraftsLoad.items]);
 
   const selectedDraftHumanLabel = evalDraftEntryId
     ? `${workflowLabel(evalDraftEntryId)} · rév ${String(evalRevision)}`
@@ -1547,6 +1689,18 @@ export function AutomationDataTools({
             setAutomationVersionId("");
           }}
         />
+        {catalogLoad.state === "ready" && catalogLoad.truncated ? (
+          <p
+            className="space-warning-box"
+            role="status"
+            data-testid="automation-catalog-truncated-warning"
+          >
+            Catalogue partiel : plus de {String(MAX_CATALOG_PAGES)} pages d’automatisations existent
+            dans ce projet ({String(catalog.length)} entrées chargées). Certaines versions anciennes
+            peuvent ne pas apparaître dans ce sélecteur ; la publication interroge le service pour
+            vérifier la dernière version.
+          </p>
+        ) : null}
         {modes.length > 1 ? (
           <SmartField
             label="Mode de la version"
@@ -1681,12 +1835,24 @@ export function AutomationDataTools({
                   return;
                 }
                 const request = ++localFileRead.current;
+                // AUI-1194 : réinitialise immédiatement l’ancienne révision avant même la fin de lecture locale
+                csvRevisionReadSequence.current += 1;
+                setDataRevisionId("");
+                setCsvRevisionView(null);
+                setCsvRevisionQueryError(null);
+                setValidatedData(null);
+                setImportedOrigin(null);
+                setSourceBindingId("");
+                setParentDataRevisionId("");
+                setRestoredData(null);
+                setRestoreError(null);
                 setLocalFileLoadState({ kind: "reading", fileName: file.name });
                 void file
                   .text()
                   .then((text) => {
                     if (request !== localFileRead.current) return;
                     setEditedTable(null);
+                    setEditedCsvBytes(null);
                     setCsvContent(text);
                     setCsvPage(0);
                     setLastRemovedRow(null);
@@ -1722,6 +1888,7 @@ export function AutomationDataTools({
                   if (editedTable !== null) {
                     setCsvContent(serializeCsvTable(editedTable, csvSeparator));
                     setEditedTable(null);
+                    setEditedCsvBytes(null);
                   }
                   setLastRemovedRow(null);
                   setCsvParserProfile(v);
@@ -1798,29 +1965,43 @@ export function AutomationDataTools({
             ) : null}
           </div>
         ) : null}
-        <label className="space-field space-mt-2">
-          <span>Contenu CSV à éditer</span>
-          <textarea
-            className="control-input mono"
-            rows={4}
-            placeholder={"id,qty,currency\narticle-1,2,EUR"}
-            value={
-              editedTable !== null
-                ? serializeCsvTable(editedTable, csvSeparator).replace(/\r\n?/g, "\n")
-                : csvContent.replace(/\r\n?/g, "\n")
-            }
-            onChange={(e) => {
-              ++localFileRead.current;
-              setLocalFileLoadState({ kind: "idle" });
-              const baseText =
-                editedTable !== null ? serializeCsvTable(editedTable, csvSeparator) : csvContent;
-              setEditedTable(null);
-              setLastRemovedRow(null);
-              setCsvContent(editedCsvCell(baseText, e.currentTarget.value));
-              setCsvPage(0);
-            }}
-          />
-        </label>
+        {editedTable !== null ? (
+          <div className="space-actions space-mt-2" data-testid="csv-raw-text-deferred">
+            <span className="space-muted" role="status">
+              Mode grille actif ({String(editedTable.rows.length)} lignes) : la synchronisation en
+              texte brut est différée jusqu’à l’enregistrement ou la demande explicite.
+            </span>
+            <Button
+              className="control-button"
+              onPress={() => {
+                setCsvContent(serializeCsvTable(editedTable, csvSeparator));
+                setEditedTable(null);
+                setEditedCsvBytes(null);
+              }}
+            >
+              Éditer en texte brut
+            </Button>
+          </div>
+        ) : (
+          <label className="space-field space-mt-2">
+            <span>Contenu CSV à éditer</span>
+            <textarea
+              className="control-input mono"
+              rows={4}
+              placeholder={"id,qty,currency\narticle-1,2,EUR"}
+              value={csvContent.replace(/\r\n?/g, "\n")}
+              onChange={(e) => {
+                ++localFileRead.current;
+                setLocalFileLoadState({ kind: "idle" });
+                setEditedTable(null);
+                setEditedCsvBytes(null);
+                setLastRemovedRow(null);
+                setCsvContent(editedCsvCell(csvContent, e.currentTarget.value));
+                setCsvPage(0);
+              }}
+            />
+          </label>
+        )}
 
         {!hasCsvPayload ? (
           <p className="space-empty-note">
@@ -2612,10 +2793,39 @@ export function AutomationDataTools({
             label="Brouillon à évaluer ou publier"
             options={draftPickerOptions}
             value={automationDraftRef}
+            loading={remoteDraftsLoad.state === "loading"}
+            onInputChange={setDraftSearchQuery}
             onValueChange={setAutomationDraftRef}
-            allowCustomValue
-            placeholder="Choisir un brouillon ou saisir sa référence"
+            clearable
+            emptyMessage={
+              remoteDraftsLoad.state === "error"
+                ? "Impossible de lire les brouillons du projet."
+                : "Aucun brouillon trouvé dans ce projet."
+            }
+            placeholder="Rechercher un brouillon par nom…"
           />
+          <details
+            className="ovpt-disclosure space-field"
+            data-testid="automation-draft-uuid-details"
+          >
+            <summary>Saisir un identifiant technique (UUID) de brouillon</summary>
+            <label className="space-field space-mt-1">
+              <span>Identifiant UUID du brouillon</span>
+              <input
+                className="control-input mono"
+                placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                value={automationDraftRef}
+                onChange={(event) => {
+                  setAutomationDraftRef(event.currentTarget.value);
+                }}
+              />
+            </label>
+          </details>
+          {publishVersionWarning ? (
+            <p className="space-warning-box" role="alert" data-testid="publish-version-warning">
+              {publishVersionWarning}
+            </p>
+          ) : null}
           {draftRead.state === "error" && draftRequest ? (
             <p className="space-muted" role="status">
               Brouillon indisponible dans ce projet.

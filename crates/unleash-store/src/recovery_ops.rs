@@ -171,6 +171,12 @@ pub struct RecoveryItem {
     pub last_receipt_hash: Option<String>,
     /// Motif descriptif de l'état de récupération.
     pub reason: String,
+    /// Résumé lisible et sans secret de la commande ou opération externe (R2-V1-AUI-0959).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_summary: Option<String>,
+    /// Résumé lisible et sans secret de la cible ou portée affectée (R2-V1-AUI-0959).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_summary: Option<String>,
     /// Opérations publiques applicables sur cet item.
     pub allowed_operations: Vec<String>,
     /// Révision optimiste de l'action.
@@ -1495,92 +1501,145 @@ pub(crate) fn inspect_recovery_conn(
 
     let mut items = Vec::new();
     {
+        struct ActionRecoveryRow {
+            action_id: String,
+            run_id: Option<String>,
+            invocation_id: Option<String>,
+            project_id: Option<String>,
+            scope_key: Option<String>,
+            action_type: String,
+            state: String,
+            reconcile_strategy: String,
+            reconciliation_status: Option<String>,
+            disposition: Option<String>,
+            disposition_reason: Option<String>,
+            approval_scope: Option<String>,
+            subject_kind: Option<String>,
+            subject_id: Option<String>,
+            payload_hash: String,
+            revision: i64,
+            last_dispatch_id: Option<String>,
+            last_receipt_hash: Option<String>,
+            last_adapter_id: Option<String>,
+            manifest_verb: Option<String>,
+            manifest_target: Option<String>,
+            manifest_command_summary: Option<String>,
+            manifest_target_summary: Option<String>,
+        }
+
         let mut stmt = conn
             .prepare(
                 "SELECT a.action_id, a.run_id, a.invocation_id, a.project_id, a.scope_key,
-                        a.state, a.reconcile_strategy, a.reconciliation_status, a.disposition,
-                        a.disposition_reason, a.approval_scope, a.payload_hash, a.revision,
+                        a.action_type, a.state, a.reconcile_strategy, a.reconciliation_status,
+                        a.disposition, a.disposition_reason, a.approval_scope,
+                        a.subject_kind, a.subject_id, a.payload_hash, a.revision,
                         (SELECT d.dispatch_id FROM action_dispatches d
                          WHERE d.action_id = a.action_id ORDER BY d.ordinal DESC LIMIT 1),
                         (SELECT d.receipt_hash FROM action_dispatches d
-                         WHERE d.action_id = a.action_id ORDER BY d.ordinal DESC LIMIT 1)
+                         WHERE d.action_id = a.action_id ORDER BY d.ordinal DESC LIMIT 1),
+                        (SELECT d.adapter_id FROM action_dispatches d
+                         WHERE d.action_id = a.action_id ORDER BY d.ordinal DESC LIMIT 1),
+                        json_extract(b.intent_json, '$.manifest.verb'),
+                        json_extract(b.intent_json, '$.manifest.target'),
+                        json_extract(b.intent_json, '$.manifest.command_summary'),
+                        json_extract(b.intent_json, '$.manifest.target_summary')
                  FROM actions a
+                 LEFT JOIN broker_intents b ON b.action_id = a.action_id
                  ORDER BY a.created_at_ms ASC, a.action_id ASC",
             )
             .map_err(StoreError::from_rusqlite)?;
         let rows = stmt
             .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, String>(6)?,
-                    r.get::<_, Option<String>>(7)?,
-                    r.get::<_, Option<String>>(8)?,
-                    r.get::<_, Option<String>>(9)?,
-                    r.get::<_, Option<String>>(10)?,
-                    r.get::<_, String>(11)?,
-                    r.get::<_, i64>(12)?,
-                    r.get::<_, Option<String>>(13)?,
-                    r.get::<_, Option<String>>(14)?,
-                ))
+                Ok(ActionRecoveryRow {
+                    action_id: r.get(0)?,
+                    run_id: r.get(1)?,
+                    invocation_id: r.get(2)?,
+                    project_id: r.get(3)?,
+                    scope_key: r.get(4)?,
+                    action_type: r.get(5)?,
+                    state: r.get(6)?,
+                    reconcile_strategy: r.get(7)?,
+                    reconciliation_status: r.get(8)?,
+                    disposition: r.get(9)?,
+                    disposition_reason: r.get(10)?,
+                    approval_scope: r.get(11)?,
+                    subject_kind: r.get(12)?,
+                    subject_id: r.get(13)?,
+                    payload_hash: r.get(14)?,
+                    revision: r.get(15)?,
+                    last_dispatch_id: r.get(16)?,
+                    last_receipt_hash: r.get(17)?,
+                    last_adapter_id: r.get(18)?,
+                    manifest_verb: r.get(19)?,
+                    manifest_target: r.get(20)?,
+                    manifest_command_summary: r.get(21)?,
+                    manifest_target_summary: r.get(22)?,
+                })
             })
             .map_err(StoreError::from_rusqlite)?;
         for row in rows {
-            let (
-                aid_s,
-                rid_s,
-                iid_s,
-                pid_s,
-                scope_key,
-                state_s,
-                strat,
-                rec_st,
-                disp_s,
-                disp_reason,
-                app_scope,
-                ph_s,
-                rev,
-                last_disp,
-                last_rcpt_hash,
-            ) = row.map_err(StoreError::from_rusqlite)?;
-
-            let state = parse_action_state(&state_s)?;
-            let (classification, allowed_operations) =
-                classify_action_for_recovery(state, rec_st.as_deref(), last_disp.is_some());
-            let reason_text = disp_reason
-                .clone()
-                .unwrap_or_else(|| rec_st.clone().unwrap_or_else(|| format!("state:{state_s}")));
+            let row = row.map_err(StoreError::from_rusqlite)?;
+            let state = parse_action_state(&row.state)?;
+            let (classification, allowed_operations) = classify_action_for_recovery(
+                state,
+                row.reconciliation_status.as_deref(),
+                row.last_dispatch_id.is_some(),
+            );
+            let reason_text = row.disposition_reason.clone().unwrap_or_else(|| {
+                row.reconciliation_status
+                    .clone()
+                    .unwrap_or_else(|| format!("state:{}", row.state))
+            });
+            let command_summary = build_recovery_command_summary(
+                &row.action_type,
+                row.last_adapter_id.as_deref(),
+                row.manifest_command_summary.as_deref(),
+                row.manifest_verb.as_deref(),
+            );
+            let target_summary = build_recovery_target_summary(
+                row.subject_kind.as_deref(),
+                row.subject_id.as_deref(),
+                row.approval_scope.as_deref(),
+                row.manifest_target_summary.as_deref(),
+                row.manifest_target.as_deref(),
+                row.scope_key.as_deref(),
+                row.project_id.as_deref(),
+            );
 
             items.push(RecoveryItem {
                 provenance: None,
-                action_id: aid_s.parse::<ActionId>()?,
-                run_id: rid_s.as_deref().map(str::parse::<RunId>).transpose()?,
-                invocation_id: iid_s
+                action_id: row.action_id.parse::<ActionId>()?,
+                run_id: row.run_id.as_deref().map(str::parse::<RunId>).transpose()?,
+                invocation_id: row
+                    .invocation_id
                     .as_deref()
                     .map(str::parse::<InvocationId>)
                     .transpose()?,
-                project_id: pid_s.as_deref().map(str::parse::<ProjectId>).transpose()?,
-                scope_key,
+                project_id: row
+                    .project_id
+                    .as_deref()
+                    .map(str::parse::<ProjectId>)
+                    .transpose()?,
+                scope_key: row.scope_key,
                 state,
                 classification,
-                reconcile_strategy: strat,
-                reconciliation_status: rec_st,
-                disposition: disp_s
+                reconcile_strategy: row.reconcile_strategy,
+                reconciliation_status: row.reconciliation_status,
+                disposition: row
+                    .disposition
                     .as_deref()
                     .map(ActionOutcomeDisposition::parse)
                     .transpose()?,
-                disposition_reason: disp_reason,
-                approval_scope: app_scope,
-                payload_hash: ph_s.parse::<Sha256Digest>()?,
-                last_dispatch_id: last_disp,
-                last_receipt_hash: last_rcpt_hash,
+                disposition_reason: row.disposition_reason,
+                approval_scope: row.approval_scope,
+                payload_hash: row.payload_hash.parse::<Sha256Digest>()?,
+                last_dispatch_id: row.last_dispatch_id,
+                last_receipt_hash: row.last_receipt_hash,
                 reason: reason_text,
+                command_summary,
+                target_summary,
                 allowed_operations,
-                revision: Revision::new(u64::try_from(rev).unwrap_or(0)),
+                revision: Revision::new(u64::try_from(row.revision).unwrap_or(0)),
             });
         }
     }
@@ -1652,6 +1711,8 @@ pub(crate) fn inspect_recovery_conn(
                 last_receipt_hash: dispatch
                     .and_then(|d| d.receipt_hash.as_ref().map(ToString::to_string)),
                 reason: "post_snapshot_parent_absent".to_owned(),
+                command_summary: dispatch.and_then(|d| sanitize_recovery_summary(&d.adapter_id)),
+                target_summary: sanitize_recovery_summary(&action.scope_id),
                 // L'absence du parent n'accorde aucune autorité pour recréer son intention.
                 allowed_operations: vec![],
                 revision: Revision::new(action.source_revision),
@@ -1673,6 +1734,147 @@ pub(crate) fn inspect_recovery_conn(
         items,
         truncation_warning: None,
     })
+}
+
+const MAX_RECOVERY_SUMMARY_CHARS: usize = 160;
+
+/// Nettoie et borne un résumé d'opération ou de cible pour l'affichage humain sans jamais
+/// exposer de secret (`INV-052` : suppression des informations d'authentification URL,
+/// requêtes `?…`, caractères de contrôle et jetons sensibles).
+fn sanitize_recovery_summary(raw: &str) -> Option<String> {
+    let collapsed: String = raw
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+
+    let mut clean_tokens = Vec::new();
+    let mut mask_next = false;
+    for token in collapsed.split(' ') {
+        if mask_next {
+            clean_tokens.push("[REDACTED]".to_owned());
+            mask_next = false;
+            continue;
+        }
+        let lower = token.to_ascii_lowercase();
+        if lower == "bearer" || lower == "basic" {
+            clean_tokens.push("[REDACTED]".to_owned());
+            mask_next = true;
+            continue;
+        }
+        if let Some(scheme_pos) = token.find("://") {
+            let after_scheme = token.get(scheme_pos + 3..).unwrap_or("");
+            let without_query = after_scheme
+                .split(['?', '#'])
+                .next()
+                .unwrap_or(after_scheme);
+            let host_and_path = match without_query.find('@') {
+                Some(at_idx) => {
+                    let prefix = without_query.get(..at_idx).unwrap_or("");
+                    if prefix.contains('/') {
+                        without_query
+                    } else {
+                        without_query.get(at_idx + 1..).unwrap_or("")
+                    }
+                }
+                None => without_query,
+            };
+            let scheme = token.get(..scheme_pos).unwrap_or("https");
+            clean_tokens.push(format!("{scheme}://{host_and_path}"));
+            continue;
+        }
+        let looks_secret = lower.starts_with("sk-")
+            || lower.starts_with("ghp_")
+            || lower.starts_with("gho_")
+            || lower.starts_with("dckr_")
+            || lower.starts_with("xoxb-")
+            || lower.starts_with("eyj")
+            || lower.contains("password=")
+            || lower.contains("passwd=")
+            || lower.contains("token=")
+            || lower.contains("secret=")
+            || lower.contains("api_key=")
+            || lower.contains("apikey=")
+            || lower.contains("authorization:")
+            || lower.contains("private_key");
+        if looks_secret {
+            clean_tokens.push("[REDACTED]".to_owned());
+        } else {
+            clean_tokens.push(token.to_owned());
+        }
+    }
+
+    let joined = clean_tokens.join(" ");
+    let trimmed = joined.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let bounded: String = trimmed.chars().take(MAX_RECOVERY_SUMMARY_CHARS).collect();
+    Some(bounded)
+}
+
+fn build_recovery_command_summary(
+    action_type: &str,
+    last_adapter_id: Option<&str>,
+    manifest_command_summary: Option<&str>,
+    manifest_verb: Option<&str>,
+) -> Option<String> {
+    if let Some(explicit) = manifest_command_summary.and_then(sanitize_recovery_summary) {
+        return Some(explicit);
+    }
+    let verb = manifest_verb
+        .and_then(sanitize_recovery_summary)
+        .or_else(|| sanitize_recovery_summary(action_type))?;
+    if let Some(adapter) = last_adapter_id.and_then(sanitize_recovery_summary)
+        && !verb.eq_ignore_ascii_case(&adapter)
+        && !verb.contains(&adapter)
+    {
+        return sanitize_recovery_summary(&format!("{verb} ({adapter})"));
+    }
+    Some(verb)
+}
+
+fn build_recovery_target_summary(
+    subject_kind: Option<&str>,
+    subject_id: Option<&str>,
+    approval_scope: Option<&str>,
+    manifest_target_summary: Option<&str>,
+    manifest_target: Option<&str>,
+    scope_key: Option<&str>,
+    project_id: Option<&str>,
+) -> Option<String> {
+    if let Some(explicit) = manifest_target_summary.and_then(sanitize_recovery_summary) {
+        return Some(explicit);
+    }
+    if let (Some(kind), Some(id)) = (
+        subject_kind.and_then(sanitize_recovery_summary),
+        subject_id.and_then(sanitize_recovery_summary),
+    ) {
+        let subject = format!("{kind}:{id}");
+        if let Some(app) = approval_scope.and_then(sanitize_recovery_summary)
+            && !app.eq_ignore_ascii_case(&subject)
+        {
+            return sanitize_recovery_summary(&format!("{app} · {subject}"));
+        }
+        return Some(subject);
+    }
+    if let Some(app) = approval_scope.and_then(sanitize_recovery_summary) {
+        return Some(app);
+    }
+    if let Some(target) = manifest_target.and_then(sanitize_recovery_summary) {
+        return Some(target);
+    }
+    if let Some(scope) = scope_key.and_then(sanitize_recovery_summary) {
+        return Some(scope);
+    }
+    project_id
+        .and_then(sanitize_recovery_summary)
+        .map(|pid| format!("project:{pid}"))
 }
 
 struct JsonByteCounter(usize);
@@ -2263,6 +2465,8 @@ mod tests {
             last_dispatch_id: None,
             last_receipt_hash: None,
             reason: String::from("q14-test"),
+            command_summary: None,
+            target_summary: None,
             allowed_operations,
             revision: Revision::new(1),
         }
@@ -2329,6 +2533,86 @@ mod tests {
         );
         assert!(report.truncation_warning.is_some());
         assert!(encoded_json_bytes(&report).expect("encode bounded") <= tight_budget);
+    }
+
+    #[test]
+    fn test_r2_v1_aui_0959_recovery_item_projects_command_and_target_summary() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg = StoreConfig::new(dir.path());
+        let store = UnleashStore::open(cfg).expect("open store");
+        store
+            .register_principal("p-aui-0959", "user", "user:aui-0959")
+            .expect("register principal");
+        let tgt_auth = store.active_authority_generation().expect("auth gen");
+        let action_id = ActionId::from_u128(0x0959_0001);
+        let payload_hash = Sha256Digest::from_bytes(b"aui-0959-payload");
+        let req_hash = Sha256Digest::from_bytes(b"aui-0959-dispatch");
+        let action_id_str = action_id.to_string();
+        let authority_str = tgt_auth.to_string();
+        let payload_digest_str = payload_hash.as_prefixed_str();
+        let request_digest_str = req_hash.as_prefixed_str();
+
+        store
+            .execute_in_writer_tx(crate::WriteCriticality::Normal, move |tx, now| {
+                let ts = now.as_i64();
+                tx.execute(
+                    "INSERT INTO actions(
+                        action_id, origin_kind, control_principal_id, action_type, payload_hash,
+                        policy_revision, authority_generation, daemon_epoch, fence,
+                        state, reconcile_strategy, revision, created_at_ms, updated_at_ms,
+                        scope_key, approval_scope, subject_kind, subject_id
+                     ) VALUES(
+                        ?1, 'control_plane', 'p-aui-0959', 'git.push', ?2,
+                        1, ?3, 1, 1, 'approval_required', 'observe_then_decide', 1, ?4, ?4,
+                        'repo:unleash', 'git.push:origin/dev', 'worktree', 'wt-main'
+                     )",
+                    rusqlite::params![action_id_str, payload_digest_str, authority_str, ts],
+                )?;
+                tx.execute(
+                    "INSERT INTO action_dispatches(
+                        dispatch_id, action_id, ordinal, adapter_id, request_hash,
+                        started_at_ms, transport_state
+                     ) VALUES('disp-aui-0959', ?1, 1, 'git_cli', ?2, ?3, 'dispatched')",
+                    rusqlite::params![action_id_str, request_digest_str, ts],
+                )?;
+                Ok(())
+            })
+            .expect("seed action and dispatch");
+
+        let report = store.inspect_recovery().expect("inspect recovery");
+        let item = report
+            .items
+            .iter()
+            .find(|i| i.action_id == action_id)
+            .expect("seeded action present");
+        let wire = serde_json::to_value(item).expect("serialize RecoveryItem");
+        let cmd_sum = wire
+            .get("command_summary")
+            .and_then(Value::as_str)
+            .expect("R2-V1-AUI-0959: RecoveryItem must project non-empty command_summary");
+        let target_sum = wire
+            .get("target_summary")
+            .and_then(Value::as_str)
+            .expect("R2-V1-AUI-0959: RecoveryItem must project non-empty target_summary");
+        assert!(
+            cmd_sum.contains("git.push") && cmd_sum.contains("git_cli"),
+            "command_summary={cmd_sum}"
+        );
+        assert!(
+            target_sum.contains("worktree:wt-main") || target_sum.contains("git.push:origin/dev"),
+            "target_summary={target_sum}"
+        );
+
+        // INV-052 : aucune fuite de secret dans command_summary / target_summary.
+        let redacted = sanitize_recovery_summary(
+            "http.post https://alice:supersecret@api.example.com/v1/hook?token=abc Bearer eyJhbGciOiJIUzI1NiJ9 sk-live-999",
+        )
+        .expect("sanitized summary");
+        assert!(redacted.contains("https://api.example.com/v1/hook"));
+        assert!(!redacted.contains("supersecret"));
+        assert!(!redacted.contains("token=abc"));
+        assert!(!redacted.contains("eyJhbGciOiJIUzI1NiJ9"));
+        assert!(!redacted.contains("sk-live-999"));
     }
 }
 

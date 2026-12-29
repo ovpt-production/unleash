@@ -111,6 +111,35 @@ export function workflowLabel(id: string): string {
   return leafLabels.get(id) ?? cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
+/**
+ * AUI-1189 : construit un libellé accessible distinctif pour les boutons « Voir le graphe »,
+ * incluant un suffixe court pour les identifiants génériques (`wf.intent.*`, `wv-auto-*`, UUID).
+ */
+export function workflowAccessibleName(
+  id: string,
+  version: number,
+  versionId?: string | null,
+): string {
+  const isUuid = UUID_PATTERN.test(id);
+  const baseTitle = isUuid ? "Workflow publié" : workflowLabel(id);
+  const needsSuffix =
+    isUuid ||
+    /^wf\.intent\./u.test(id) ||
+    /^wv[-_.]auto[-_.]/iu.test(id) ||
+    /^wv[-_.]qual[-_.]/iu.test(id);
+  if (!needsSuffix) {
+    return `${baseTitle} v${String(version)}`;
+  }
+  const shortRef = isUuid
+    ? id.slice(0, 8)
+    : id.slice(-8) || (versionId ? versionId.slice(0, 8) : "");
+  return shortRef
+    ? `${baseTitle} v${String(version)} — Référence ${shortRef}`
+    : `${baseTitle} v${String(version)}`;
+}
+
 export function workflowStateLabel(state: string): string {
   return stateLabels.get(state) ?? workflowLabel(state);
 }

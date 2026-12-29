@@ -2559,9 +2559,11 @@ fn v1_09_s02_s03_s04_project_goal_edit_approvals_guard_connectors_and_activity_e
                         run_id,
                         mission_id,
                         workflow_version_id: String::from("demo.reconcile.csv:2"),
+                        workflow_name: None,
                         state: RunState::Succeeded,
                         revision: Revision::new(4),
                         purpose: RunPurpose::Operational,
+                        updated_at_ms: None,
                     }],
                     next_cursor: None,
                     coverage: RunPageCoverage {

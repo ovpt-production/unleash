@@ -967,10 +967,9 @@ describe("M309 v2 Shard B — Core Shell, Routing, TopBar, Auth, Palette, Health
     const chatTab = screen.getByRole("tab", { name: "Chat" });
     expect(chatTab.getAttribute("href")).toContain("?demo=1");
 
-    // AUI-4856 : Compétences affiche le sous-libellé Compétences & rôles et aria-describedby
+    // R2-VIS-B-021 : sous-libellé redondant « Compétences & rôles » retiré sous Compétences
     const skillsTab = screen.getByRole("tab", { name: "Compétences" });
-    expect(skillsTab).toHaveTextContent("Compétences & rôles");
-    expect(skillsTab).toHaveAttribute("aria-describedby");
+    expect(skillsTab).not.toHaveTextContent("Compétences & rôles");
 
     // AUI-3450 + AUI-3449 : bouton Avancé nommé et repli conserve un onglet tabIndex=0 visible
     const advBtn = screen.getByTestId("nav-advanced-toggle");
@@ -1479,10 +1478,10 @@ describe("M309 v2 Shard B — Core Shell, Routing, TopBar, Auth, Palette, Health
     );
 
     await user.click(screen.getByText("Commandes avancées"));
-    // AUI-4539 : libellé explicite du mode expert et attributs data-operation / data-tauri-command
-    expect(
-      screen.getByLabelText(/Mode expert \(affichage visible des noms techniques\)/i),
-    ).toBeInTheDocument();
+    // R2-V1-AUI-0982 : mode développeur opt-in pour afficher le catalogue technique
+    const devToggle = screen.getByTestId("parity-expert-mode-toggle");
+    expect(devToggle).not.toBeChecked();
+    await user.click(devToggle);
     const subBtn = screen.getByRole("button", { name: /SubscribeEvents/i });
     expect(subBtn).toHaveAttribute("data-operation", "SubscribeEvents");
 
@@ -1491,10 +1490,9 @@ describe("M309 v2 Shard B — Core Shell, Routing, TopBar, Auth, Palette, Health
     // AUI-4538 : select et input ont chacun leur propre label explicite dans le fieldset
     expect(screen.getByTestId("parity-project-fieldset")).toBeInTheDocument();
     expect(screen.getByLabelText("Choisir un projet connu")).toHaveProperty("tagName", "SELECT");
-    expect(screen.getByLabelText(/Saisir un identifiant de projet/i)).toHaveProperty(
-      "tagName",
-      "INPUT",
-    );
+    expect(
+      screen.getByLabelText(/Identifiant libre · project_id|Saisir un identifiant de projet/i),
+    ).toHaveProperty("tagName", "INPUT");
 
     await user.click(screen.getByRole("button", { name: "Exécuter l'opération" }));
     const searchEventsButtons = screen.getAllByRole("button", { name: /SearchEvents/i });
@@ -1523,7 +1521,7 @@ describe("M309 v2 Shard B — Core Shell, Routing, TopBar, Auth, Palette, Health
 
     // Basculer sur AcquireTerminal pendant qu'ExportBundle est en vol : reste désactivé et conserve le payload saisi
     await user.click(screen.getByRole("button", { name: /AcquireTerminal/i }));
-    const payloadArea = screen.getByLabelText(/Paramètres complémentaires/i);
+    const payloadArea = screen.getByLabelText(/Payload JSON typé|Paramètres complémentaires/i);
     fireEvent.change(payloadArea, { target: { value: '{"keep":"yes"}' } });
     expect(screen.getByRole("button", { name: "Envoi en cours…" })).toBeDisabled();
 

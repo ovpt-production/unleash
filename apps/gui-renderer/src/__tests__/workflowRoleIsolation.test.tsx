@@ -91,7 +91,7 @@ async function edition(
     await user.click(screen.getByRole("button", { name: /^Arrêt explicite/ }));
     expect(screen.queryByRole("button", { name: /^Sud · Étape agent/ })).toBeNull();
   }
-  await user.click(panel.getByRole("button", { name: "Afficher les choix Rôle de l’étape" }));
+  await user.click(panel.getByRole("button", { name: "Afficher les choix pour Rôle de l’étape" }));
   await user.click(await screen.findByRole("option", { name: "Role controle" }));
   expect(panel.getByRole("combobox", { name: "Rôle de l’étape" })).toHaveValue("Role controle");
   const read = () =>

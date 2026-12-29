@@ -37,6 +37,8 @@ export function computeInitials(label: string): string {
     .trim()
     .replace(/@.*$/, "")
     .replace(/[._-]+/g, " ")
+    .replace(/(\p{L})(\p{N})/gu, "$1 $2")
+    .replace(/(\p{N})(\p{L})/gu, "$1 $2")
     .trim();
   const parts = cleaned.split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {

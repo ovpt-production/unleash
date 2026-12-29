@@ -3556,7 +3556,13 @@ impl UnleashStore {
         allowed_projects: Option<&HashSet<ProjectId>>,
     ) -> Result<SnapshotProjection<RunPage>, StoreError> {
         self.project_snapshot(|conn| {
-            crate::workflow_run_projection::list_runs_conn(conn, page, project, allowed_projects)
+            crate::workflow_run_projection::list_runs_conn(
+                conn,
+                &self.config,
+                page,
+                project,
+                allowed_projects,
+            )
         })
     }
 

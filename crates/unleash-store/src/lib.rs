@@ -185,8 +185,8 @@ pub use policies_secrets::{
 pub use projects_settings::{
     AnalyzerPathConfig, BudgetAccountSettingsPatch, ExecutionPoolSettings, ProjectRecord,
     ProjectRepositorySpec, ProjectSourceSpec, RETENTION_SHORTENING_NOTICE_MS, RetentionClass,
-    RetentionPolicySettings, RetentionShorteningNotice, SettingsPatch, SettingsRecord,
-    SettingsScopeKind,
+    RetentionPolicySettings, RetentionShorteningNotice, SettingsBudgetAccountView, SettingsPatch,
+    SettingsRecord, SettingsScopeKind,
 };
 pub use provider_probe_connect::{
     ClaimProviderProbeConnectRequest, ProviderConnectPolicySnapshot, ProviderProbeConnectClaim,

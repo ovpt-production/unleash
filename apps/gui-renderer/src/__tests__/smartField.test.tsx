@@ -156,7 +156,7 @@ describe("SmartField", () => {
     );
 
     const input = screen.getByRole("combobox", { name: "Nom de modèle" });
-    await user.click(screen.getByRole("button", { name: "Afficher les choix Nom de modèle" }));
+    await user.click(screen.getByRole("button", { name: "Afficher les choix pour Nom de modèle" }));
     await user.click(screen.getByRole("option", { name: "Modèle Observé" }));
     expect(onValueChange).not.toHaveBeenCalled();
 

@@ -450,10 +450,13 @@ export function AiLogicAssistModal({
   const [proposal, setProposal] = useState<AiLogicAssistProposal | null>(null);
   const [invokeNotice, setInvokeNotice] = useState<string | null>(null);
   const [profileAttempt, setProfileAttempt] = useState(0);
+  const [enterpriseCatalogAttempt, setEnterpriseCatalogAttempt] = useState(0);
   const [enterpriseCatalog, setEnterpriseCatalog] = useState<{
+    readonly state: "idle" | "loading" | "ready" | "error";
     readonly models: readonly DynamicModelEntry[];
     readonly defaultModelId: string | null;
-  }>({ models: [], defaultModelId: null });
+    readonly errorMessage: string | null;
+  }>({ state: "idle", models: [], defaultModelId: null, errorMessage: null });
   const [qualificationById, setQualificationById] = useState<
     ReadonlyMap<string, QualificationResolution>
   >(() => new Map());
@@ -474,29 +477,53 @@ export function AiLogicAssistModal({
   useEffect(() => {
     if (!isOpen || !isEnterpriseLocked || isForbiddenByPolicy || isLocalOnlyPolicy) {
       setEnterpriseCatalog((prev) =>
-        prev.models.length === 0 && prev.defaultModelId === null
+        prev.state === "idle" &&
+        prev.models.length === 0 &&
+        prev.defaultModelId === null &&
+        prev.errorMessage === null
           ? prev
-          : { models: [], defaultModelId: null },
+          : { state: "idle", models: [], defaultModelId: null, errorMessage: null },
       );
       return;
     }
     const controller = new AbortController();
+    setEnterpriseCatalog({
+      state: "loading",
+      models: [],
+      defaultModelId: null,
+      errorMessage: null,
+    });
     void fetchDynamicModels({ signal: controller.signal })
       .then((catalog) => {
         if (!controller.signal.aborted) {
           setEnterpriseCatalog({
+            state: "ready",
             models: catalog.models.filter(isAdmissibleEnterpriseModel),
             defaultModelId: catalog.default_model_id ?? null,
+            errorMessage: null,
           });
         }
       })
       .catch(() => {
-        // Repli silencieux sur les profils du daemon ou le diagnostic hors-ligne.
+        if (!controller.signal.aborted) {
+          setEnterpriseCatalog({
+            state: "error",
+            models: [],
+            defaultModelId: null,
+            errorMessage: "Impossible de lire le catalogue de modèles entreprise.",
+          });
+        }
       });
     return () => {
       controller.abort();
     };
-  }, [isEnterpriseLocked, isForbiddenByPolicy, isLocalOnlyPolicy, isOpen]);
+  }, [
+    enterpriseCatalogAttempt,
+    isEnterpriseLocked,
+    isForbiddenByPolicy,
+    isLocalOnlyPolicy,
+    isOpen,
+  ]);
 
   // AUI-0740 & AUI-5207 : annule toute surveillance en cours au démontage, à la fermeture ou au changement de cible.
   useEffect(() => {
@@ -686,10 +713,17 @@ export function AiLogicAssistModal({
     return false;
   }, [qualificationById]);
 
+  const enterpriseCatalogExpected =
+    isOpen && isEnterpriseLocked && !isForbiddenByPolicy && !isLocalOnlyPolicy;
+  const enterpriseCatalogLoading =
+    enterpriseCatalogExpected &&
+    (enterpriseCatalog.state === "loading" || enterpriseCatalog.state === "idle");
+
   const inventoryLoading =
     !isForbiddenByPolicy &&
     ((profileReq !== null && profilesRead.state === "loading") ||
       (personalProfileReq !== null && personalProfilesRead.state === "loading") ||
+      enterpriseCatalogLoading ||
       hasLoadingQualification);
 
   const scopeErrors = useMemo(() => {
@@ -706,8 +740,24 @@ export function AiLogicAssistModal({
         message: personalProfilesRead.message ?? "Erreur de lecture des profils personnels.",
       });
     }
+    if (enterpriseCatalogExpected && enterpriseCatalog.state === "error") {
+      errors.push({
+        scope: "Catalogue entreprise",
+        message:
+          enterpriseCatalog.errorMessage ?? "Erreur de lecture du catalogue de modèles entreprise.",
+      });
+    }
     return errors;
-  }, [personalProfileReq, personalProfilesRead, profileReq, profilesRead, projectId]);
+  }, [
+    enterpriseCatalog.errorMessage,
+    enterpriseCatalog.state,
+    enterpriseCatalogExpected,
+    personalProfileReq,
+    personalProfilesRead,
+    profileReq,
+    profilesRead,
+    projectId,
+  ]);
 
   const excludedRevokedCount = useMemo(() => {
     let count = 0;
@@ -1139,6 +1189,7 @@ export function AiLogicAssistModal({
                       className="control-button space-mt-2"
                       onPress={() => {
                         setProfileAttempt((n) => n + 1);
+                        setEnterpriseCatalogAttempt((n) => n + 1);
                       }}
                     >
                       Réessayer la lecture

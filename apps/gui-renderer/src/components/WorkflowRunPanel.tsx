@@ -451,6 +451,11 @@ function classifyInspectedRunReceipt(
   return "inconclusive";
 }
 
+type RunControlStatusUpdater =
+  | RunControlFeedbackState
+  | null
+  | ((prev: RunControlFeedbackState | null) => RunControlFeedbackState | null);
+
 function RunDetail({
   headingId,
   read,
@@ -460,6 +465,8 @@ function RunDetail({
   transport,
   daemonReady = false,
   onMutation,
+  externalControlStatus,
+  onExternalControlStatusChange,
 }: {
   headingId: string;
   read: Reading<ReturnType<typeof runDetails>>;
@@ -469,12 +476,29 @@ function RunDetail({
   transport: TransportAdapter;
   daemonReady?: boolean;
   onMutation?: (() => void) | undefined;
+  externalControlStatus?: RunControlFeedbackState | null | undefined;
+  onExternalControlStatusChange?: ((next: RunControlStatusUpdater) => void) | undefined;
 }) {
   const { remoteSession } = useRuntimeContext();
   const readOnlySession = remoteSession?.read_only === true;
   const [feedback, setFeedback] = useState<StartFeedback | null>(null);
   const [startReconcileNotice, setStartReconcileNotice] = useState<string | null>(null);
-  const [controlStatus, setControlStatus] = useState<RunControlFeedbackState | null>(null);
+  const [localControlStatus, setLocalControlStatus] = useState<RunControlFeedbackState | null>(
+    null,
+  );
+  const controlStatus = onExternalControlStatusChange
+    ? (externalControlStatus ?? null)
+    : localControlStatus;
+  const setControlStatus = useCallback(
+    (next: RunControlStatusUpdater) => {
+      if (onExternalControlStatusChange) {
+        onExternalControlStatusChange(next);
+      } else {
+        setLocalControlStatus(next);
+      }
+    },
+    [onExternalControlStatusChange],
+  );
   const [controlling, setControlling] = useState(false);
   const [batchKey, setBatchKey] = useState("");
   const controlLockRef = useRef(false);
@@ -762,7 +786,7 @@ function RunDetail({
           <label className="space-field" style={{ minWidth: 0, maxWidth: "100%" }}>
             <span>Lot du diagramme</span>
             <select
-              className="control-input"
+              className="control-input ovpt-select"
               style={{ width: "100%", maxWidth: "100%", minWidth: 0, textOverflow: "ellipsis" }}
               value={selected?.key ?? ""}
               onChange={(event) => {
@@ -1237,6 +1261,7 @@ function WorkflowRunList({
   onOpen,
   onDescribeWorkflow,
   onCreateWorkflow,
+  onRunCountChange,
   attempt,
   refresh,
   transport,
@@ -1248,6 +1273,7 @@ function WorkflowRunList({
   onOpen: (runId: string) => void;
   onDescribeWorkflow?: (() => void) | undefined;
   onCreateWorkflow?: (() => void) | undefined;
+  onRunCountChange?: ((count: number) => void) | undefined;
   attempt: number;
   refresh: () => void;
   transport: TransportAdapter;
@@ -1321,6 +1347,14 @@ function WorkflowRunList({
   const totalOnPage = page?.items.length ?? 0;
   const hasTextFilter = normalizedNameFilter.length > 0;
   const filtersUnavailable = read.state === "error" && page === null;
+  const showFilters =
+    filtersUnavailable || totalOnPage > 0 || cursor !== null || hasTextFilter || showActive;
+
+  useEffect(() => {
+    if (page !== null) {
+      onRunCountChange?.(page.items.length);
+    }
+  }, [onRunCountChange, page]);
 
   return (
     <section className="workflow-run-list" id={id} aria-label="Exécutions du projet">
@@ -1339,32 +1373,34 @@ function WorkflowRunList({
           )}
         </div>
       ) : null}
-      <div className="space-form-grid">
-        <label className="space-checkbox">
-          <input
-            type="checkbox"
-            checked={showActive}
-            disabled={filtersUnavailable}
-            onChange={(event) => {
-              setShowActive(event.target.checked);
-            }}
-          />{" "}
-          Exécutions non terminées
-        </label>
-        <label className="space-field">
-          <span>Filtrer par nom ou état</span>
-          <input
-            type="search"
-            className="control-input"
-            value={nameFilter}
-            disabled={filtersUnavailable}
-            placeholder="Nom du workflow ou état…"
-            onChange={(event) => {
-              setNameFilter(event.currentTarget.value);
-            }}
-          />
-        </label>
-      </div>
+      {showFilters ? (
+        <div className="space-form-grid" data-testid="workflow-run-filters">
+          <label className="space-checkbox">
+            <input
+              type="checkbox"
+              checked={showActive}
+              disabled={filtersUnavailable}
+              onChange={(event) => {
+                setShowActive(event.target.checked);
+              }}
+            />{" "}
+            Exécutions non terminées
+          </label>
+          <label className="space-field">
+            <span>Filtrer par nom ou état</span>
+            <input
+              type="search"
+              className="control-input"
+              value={nameFilter}
+              disabled={filtersUnavailable}
+              placeholder="Nom du workflow ou état…"
+              onChange={(event) => {
+                setNameFilter(event.currentTarget.value);
+              }}
+            />
+          </label>
+        </div>
+      ) : null}
       {filtersUnavailable ? (
         <p
           className="space-muted"
@@ -1520,6 +1556,297 @@ function WorkflowRunList({
   );
 }
 
+type AllProjectsRunItem = {
+  readonly id: string;
+  readonly projectId: string;
+  readonly projectName: string;
+  readonly version: string;
+  readonly displayName: string;
+  readonly state: string;
+  readonly rawState: string;
+  readonly rowNumber: number;
+};
+
+function AllProjectsWorkflowRunList({
+  id,
+  projects,
+  activeOnly = false,
+  attempt,
+  refresh,
+  transport,
+  onOpen,
+  onLimitToCurrentProject,
+  onDescribeWorkflow,
+  onCreateWorkflow,
+  onRunCountChange,
+  hasActiveProject,
+}: {
+  id: string;
+  projects: readonly { readonly id: string; readonly name: string }[];
+  activeOnly?: boolean;
+  attempt: number;
+  refresh: () => void;
+  transport: TransportAdapter;
+  onOpen: (runProjectId: string, runId: string) => void;
+  onLimitToCurrentProject: () => void;
+  onDescribeWorkflow?: (() => void) | undefined;
+  onCreateWorkflow?: (() => void) | undefined;
+  onRunCountChange?: ((count: number) => void) | undefined;
+  hasActiveProject: boolean;
+}) {
+  const { remoteSession } = useRuntimeContext();
+  const readOnlySession = remoteSession?.read_only === true;
+  const [showActive, setShowActive] = useState<boolean>(activeOnly);
+  const [nameFilter, setNameFilter] = useState<string>("");
+  const [state, setState] = useState<{
+    readonly status: "loading" | "ready" | "error";
+    readonly items: readonly AllProjectsRunItem[];
+    readonly partialFailure: boolean;
+  }>({ status: "loading", items: [], partialFailure: false });
+
+  useEffect(() => {
+    setShowActive(activeOnly);
+  }, [activeOnly]);
+
+  const projectSignature = useMemo(
+    () => projects.map((p) => `${p.id}:${p.name}`).join("|"),
+    [projects],
+  );
+
+  useEffect(() => {
+    let active = true;
+    if (projects.length === 0) {
+      setState({ status: "ready", items: [], partialFailure: false });
+      onRunCountChange?.(0);
+      return;
+    }
+    setState((prev) => ({ ...prev, status: "loading" }));
+    void Promise.allSettled(
+      projects.map(async (proj) => {
+        const res = await transport.executeQuery("ListRuns", {
+          project_id: proj.id,
+          payload: { page_size: 20 },
+        });
+        const decoded = runPage(res.result, proj.id);
+        let versionNames: Map<string, string> | null = null;
+        if (decoded.items.length > 0) {
+          try {
+            const wfRes = await transport.executeQuery("ListWorkflows", {
+              project_id: proj.id,
+              payload: { page_size: 50 },
+            });
+            versionNames = decodeVersionNames(wfRes.result);
+          } catch {
+            versionNames = null;
+          }
+        }
+        return { project: proj, items: decoded.items, versionNames };
+      }),
+    ).then((results) => {
+      if (!active) return;
+      const aggregated: AllProjectsRunItem[] = [];
+      let failures = 0;
+      let rowCounter = 0;
+      for (const settled of results) {
+        if (settled.status === "rejected") {
+          failures += 1;
+          continue;
+        }
+        const { project, items, versionNames } = settled.value;
+        for (const run of items) {
+          rowCounter += 1;
+          const displayName =
+            versionNames?.get(run.version) ??
+            (isValidUuid(run.version)
+              ? `Exécution ${String(rowCounter)}`
+              : workflowLabel(run.version));
+          aggregated.push({
+            id: run.id,
+            projectId: project.id,
+            projectName: project.name,
+            version: run.version,
+            displayName,
+            state: run.state,
+            rawState: run.rawState,
+            rowNumber: rowCounter,
+          });
+        }
+      }
+      const allFailed = failures === projects.length;
+      setState({
+        status: allFailed ? "error" : "ready",
+        items: aggregated,
+        partialFailure: !allFailed && failures > 0,
+      });
+      if (!allFailed) {
+        onRunCountChange?.(aggregated.length);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [attempt, onRunCountChange, projectSignature, projects, transport]);
+
+  const normalizedNameFilter = nameFilter
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLocaleLowerCase("fr");
+  const rows = state.items.filter((run) => {
+    if (showActive && ["succeeded", "failed", "cancelled"].includes(run.rawState)) return false;
+    if (!normalizedNameFilter) return true;
+    return `${run.displayName} ${run.projectName} Exécution ${String(run.rowNumber)} ${run.state} ${run.id}`
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLocaleLowerCase("fr")
+      .includes(normalizedNameFilter);
+  });
+  const totalLoaded = state.items.length;
+  const hasTextFilter = normalizedNameFilter.length > 0;
+  const filtersUnavailable = state.status === "error" && totalLoaded === 0;
+  const showFilters = filtersUnavailable || totalLoaded > 0 || hasTextFilter || showActive;
+
+  return (
+    <section className="workflow-run-list" id={id} aria-label="Exécutions de tous les projets">
+      <div className="space-actions" data-testid="workflow-run-scope-banner">
+        <span className="badge">Portée : Tous les projets ({String(projects.length)})</span>
+        {hasActiveProject ? (
+          <Button className="control-button" onPress={onLimitToCurrentProject}>
+            Limiter au projet actif
+          </Button>
+        ) : null}
+      </div>
+      {state.status === "loading" ? (
+        <p role="status">Lecture des exécutions sur tous les projets…</p>
+      ) : null}
+      {state.status === "error" ? (
+        <div>
+          <p role="alert">Impossible de lire les exécutions des projets.</p>
+          <Button className="control-button" onPress={refresh}>
+            Relire la page
+          </Button>
+        </div>
+      ) : null}
+      {state.partialFailure ? (
+        <p className="space-muted" role="status">
+          Certains projets n’ont pas pu être interrogés ; les résultats affichés peuvent être
+          partiels.
+        </p>
+      ) : null}
+      {showFilters ? (
+        <div className="space-form-grid" data-testid="workflow-run-filters">
+          <label className="space-checkbox">
+            <input
+              type="checkbox"
+              checked={showActive}
+              disabled={filtersUnavailable}
+              onChange={(event) => {
+                setShowActive(event.target.checked);
+              }}
+            />{" "}
+            Exécutions non terminées
+          </label>
+          <label className="space-field">
+            <span>Filtrer par nom, projet ou état</span>
+            <input
+              type="search"
+              className="control-input"
+              value={nameFilter}
+              disabled={filtersUnavailable}
+              placeholder="Nom du workflow, projet ou état…"
+              onChange={(event) => {
+                setNameFilter(event.currentTarget.value);
+              }}
+            />
+          </label>
+        </div>
+      ) : null}
+      {state.status === "ready" && rows.length === 0 ? (
+        <EmptyState
+          compact
+          icon={<GitBranch size={18} strokeWidth={1.75} />}
+          title={
+            showActive
+              ? "Aucune exécution active sur l’ensemble des projets."
+              : "Aucune exécution enregistrée."
+          }
+          description="Lancez une exécution dans un projet ou affichez toutes les exécutions pour consulter l’historique."
+          {...(!readOnlySession && (onDescribeWorkflow || onCreateWorkflow)
+            ? {
+                action: (
+                  <div className="space-actions">
+                    {showActive && totalLoaded > 0 ? (
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setShowActive(false);
+                        }}
+                      >
+                        Afficher toutes les exécutions
+                      </Button>
+                    ) : null}
+                    {onDescribeWorkflow ? (
+                      <Button
+                        className="control-button control-button-primary"
+                        onPress={onDescribeWorkflow}
+                      >
+                        Décrire un workflow
+                      </Button>
+                    ) : null}
+                  </div>
+                ),
+              }
+            : {})}
+        />
+      ) : null}
+      {state.status === "ready" && rows.length > 0 ? (
+        // eslint-disable-next-line jsx-a11y/no-redundant-roles -- WebKit omet les listes sans puces de l’arbre d’accessibilité.
+        <ul className="workflow-run-rows" role="list">
+          {rows.map((run) => (
+            <li key={`${run.projectId}/${run.id}`}>
+              <div className="workflow-run-row">
+                <div className="workflow-run-row-text">
+                  <details className="ovpt-disclosure workflow-run-identity">
+                    <summary>
+                      <span className="workflow-run-identity-marker" aria-hidden="true" />
+                      <strong>{run.displayName}</strong>
+                    </summary>
+                    <dl>
+                      <dt>Projet</dt>
+                      <dd>{run.projectName}</dd>
+                      <dt>Identifiant de l’exécution</dt>
+                      <dd>
+                        <code>{run.id}</code>
+                      </dd>
+                      <dt>Référence de la version</dt>
+                      <dd>
+                        <code>{run.version}</code>
+                      </dd>
+                    </dl>
+                  </details>
+                  <span className="space-muted">
+                    <span className="badge">{run.projectName}</span> · Exécution{" "}
+                    {String(run.rowNumber)} · <span>{run.state}</span>
+                  </span>
+                </div>
+                <Button
+                  className="control-button"
+                  aria-label={`Ouvrir ${run.displayName} · ${run.projectName} · ${run.state} · ${run.id.slice(-8)}`}
+                  onPress={() => {
+                    onOpen(run.projectId, run.id);
+                  }}
+                >
+                  Ouvrir
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 export function WorkflowRunPanel({
   transport,
   daemonReady = false,
@@ -1541,6 +1868,13 @@ export function WorkflowRunPanel({
   const listId = `${formId}-runs`;
   const navigation = useContext(NavigationTargetContext);
   const [targetValue, setTarget] = useState<RunTarget | null>(null);
+  const [controlStatusByRun, setControlStatusByRun] = useState<
+    ReadonlyMap<string, RunControlFeedbackState>
+  >(() => new Map());
+  const [knownRunCount, setKnownRunCount] = useState(0);
+  const [allProjectsScope, setAllProjectsScope] = useState<boolean>(
+    () => navigation?.kind === "run" && navigation.projectId === null && !navigation.id,
+  );
   const [pendingUrlRun, setPendingUrlRun] = useState<{
     readonly runId: string;
     readonly projectId: string | null;
@@ -1555,16 +1889,53 @@ export function WorkflowRunPanel({
   const useLocalContext = useContext(ProjectContext) === null;
   const { projects, projectsRead, selectedProjectId, setSelectedProjectId } = useProjectDirectory(
     transport,
-    null,
+    pendingUrlRun?.projectId ?? null,
     projectsAttempt,
-    useLocalContext,
+    useLocalContext || allProjectsScope || Boolean(pendingUrlRun?.projectId),
   );
   const projectId = selectedProjectId ?? "";
   const previousProjectIdRef = useRef<string>("");
+  const urlSyncingProjectRef = useRef<string | null>(null);
+  const attemptedUrlProjectSyncRef = useRef<string | null>(null);
+  const lastNavNonceRef = useRef<number | undefined>(navigation?.nonce);
+
+  const updateRunControlStatus = useCallback((runKey: string, next: RunControlStatusUpdater) => {
+    setControlStatusByRun((prev) => {
+      const current = prev.get(runKey) ?? null;
+      const resolved = typeof next === "function" ? next(current) : next;
+      if (resolved === current) return prev;
+      const updated = new Map(prev);
+      if (resolved === null) {
+        updated.delete(runKey);
+      } else {
+        updated.set(runKey, resolved);
+      }
+      return updated;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (navigation?.nonce === lastNavNonceRef.current) return;
+    lastNavNonceRef.current = navigation?.nonce;
+    if (navigation?.kind === "run" && navigation.projectId === null && !navigation.id) {
+      setAllProjectsScope(true);
+    } else if (navigation?.kind === "run" && navigation.projectId !== null) {
+      setAllProjectsScope(false);
+    }
+  }, [navigation]);
 
   useEffect(() => {
     if (!projectId) return;
-    if (previousProjectIdRef.current !== "" && previousProjectIdRef.current !== projectId) {
+    const isUrlDrivenSwitch =
+      urlSyncingProjectRef.current === projectId ||
+      (pendingUrlRun !== null && pendingUrlRun.projectId === projectId);
+    if (
+      previousProjectIdRef.current !== "" &&
+      previousProjectIdRef.current !== projectId &&
+      !isUrlDrivenSwitch
+    ) {
+      setAllProjectsScope(false);
+      setKnownRunCount(0);
       setTarget(null);
       setPendingUrlRun(null);
       syncUrlSearchParams({
@@ -1575,21 +1946,51 @@ export function WorkflowRunPanel({
       });
     }
     previousProjectIdRef.current = projectId;
-  }, [projectId]);
+  }, [pendingUrlRun, projectId]);
 
   useEffect(() => {
-    if (!projectId || pendingUrlRun === null) return;
-    if (pendingUrlRun.projectId !== null && pendingUrlRun.projectId !== projectId) {
-      setPendingUrlRun(null);
+    if (pendingUrlRun === null) {
+      attemptedUrlProjectSyncRef.current = null;
       return;
     }
+    const requestedProject = pendingUrlRun.projectId;
+    if (requestedProject !== null && requestedProject !== projectId) {
+      if (projectsRead.state === "loading") {
+        return;
+      }
+      if (
+        projectsRead.state === "ready" &&
+        projects.length > 0 &&
+        !projects.some((p) => p.id === requestedProject)
+      ) {
+        urlSyncingProjectRef.current = null;
+        setPendingUrlRun(null);
+        return;
+      }
+      const syncKey = `${requestedProject}:${pendingUrlRun.runId}`;
+      if (attemptedUrlProjectSyncRef.current !== syncKey) {
+        attemptedUrlProjectSyncRef.current = syncKey;
+        urlSyncingProjectRef.current = requestedProject;
+        setSelectedProjectId(requestedProject);
+      }
+      return;
+    }
+    if (!projectId) return;
+    urlSyncingProjectRef.current = null;
     setTarget((prev) =>
-      prev?.projectId === projectId
+      prev?.projectId === projectId && prev.runId === pendingUrlRun.runId
         ? prev
         : { projectId, runId: pendingUrlRun.runId, navigationNonce: navigation?.nonce },
     );
     setPendingUrlRun(null);
-  }, [navigation?.nonce, pendingUrlRun, projectId]);
+  }, [
+    navigation?.nonce,
+    pendingUrlRun,
+    projectId,
+    projects,
+    projectsRead.state,
+    setSelectedProjectId,
+  ]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1605,6 +2006,7 @@ export function WorkflowRunPanel({
         setTarget({ projectId, runId: nextRunId, navigationNonce: navigation?.nonce });
         setPendingUrlRun(null);
       } else {
+        attemptedUrlProjectSyncRef.current = null;
         setPendingUrlRun({ runId: nextRunId, projectId: nextRunProject });
       }
     };
@@ -1636,10 +2038,20 @@ export function WorkflowRunPanel({
     [navigation?.nonce, pendingUrlRun, projectId, requestedTarget, targetValue],
   );
   const target =
-    requestedTarget ?? (targetValue?.projectId === projectId ? targetValue : null) ?? urlTarget;
+    requestedTarget ??
+    (allProjectsScope || targetValue?.projectId === projectId ? targetValue : null) ??
+    urlTarget;
+  const activeRunKey = target ? `${target.projectId}/${target.runId}` : null;
+  const handleActiveRunControlStatusChange = useCallback(
+    (next: RunControlStatusUpdater) => {
+      if (!activeRunKey) return;
+      updateRunControlStatus(activeRunKey, next);
+    },
+    [activeRunKey, updateRunControlStatus],
+  );
   useUrlSearchParamSync({
-    run: target?.runId ?? null,
-    runProject: target ? target.projectId : null,
+    run: target?.runId ?? pendingUrlRun?.runId ?? null,
+    runProject: target ? target.projectId : (pendingUrlRun?.projectId ?? null),
   });
   const refreshRuns = useCallback(() => {
     setRunsAttempt((attempt) => attempt + 1);
@@ -1730,30 +2142,36 @@ export function WorkflowRunPanel({
                 setTarget({ projectId, runId: createdRunId, navigationNonce: navigation?.nonce });
               }}
             />
-            <details key={`${projectId}-lookup`} className="ovpt-disclosure workflow-run-expert">
-              <summary>Ouvrir par identifiant</summary>
-              <form className="workflow-run-form" onSubmit={submit}>
-                <label className="workflow-run-field" htmlFor={`${formId}-run`}>
-                  Identifiant de l’exécution
-                  <input
-                    id={`${formId}-run`}
-                    name="runId"
-                    className="control-input"
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    pattern={UUID_PATTERN}
-                    required
-                  />
-                </label>
-                <Button className="control-button" type="submit" isPending={readingRun}>
-                  Consulter l’exécution
-                </Button>
-              </form>
-            </details>
+            {knownRunCount > 0 || target !== null ? (
+              <details
+                key={`${projectId}-lookup`}
+                className="ovpt-disclosure workflow-run-expert"
+                data-testid="workflow-run-open-by-id"
+              >
+                <summary>Ouvrir par identifiant</summary>
+                <form className="workflow-run-form" onSubmit={submit}>
+                  <label className="workflow-run-field" htmlFor={`${formId}-run`}>
+                    Identifiant de l’exécution
+                    <input
+                      id={`${formId}-run`}
+                      name="runId"
+                      className="control-input"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      pattern={UUID_PATTERN}
+                      required
+                    />
+                  </label>
+                  <Button className="control-button" type="submit" isPending={readingRun}>
+                    Consulter l’exécution
+                  </Button>
+                </form>
+              </details>
+            ) : null}
           </div>
         </>
-      ) : (
+      ) : allProjectsScope ? null : (
         <p className="space-empty-note">Choisissez un projet pour afficher ses exécutions.</p>
       )}
       <div
@@ -1776,6 +2194,10 @@ export function WorkflowRunPanel({
             daemonReady={daemonReady}
             onMutation={onMutation}
             refresh={refreshDetail}
+            externalControlStatus={
+              activeRunKey ? (controlStatusByRun.get(activeRunKey) ?? null) : null
+            }
+            onExternalControlStatusChange={handleActiveRunControlStatusChange}
           />
         ) : null}
         {target !== null && read.state === "error" ? (
@@ -1791,7 +2213,33 @@ export function WorkflowRunPanel({
           </div>
         ) : null}
       </div>
-      {hasProject ? (
+      {allProjectsScope ? (
+        <AllProjectsWorkflowRunList
+          key={`all:${String(navigation?.nonce ?? 0)}`}
+          id={listId}
+          projects={projects}
+          activeOnly={navigation?.kind === "run" && navigation.filter === "active"}
+          attempt={runsAttempt}
+          refresh={refreshRuns}
+          transport={transport}
+          hasActiveProject={hasProject}
+          onRunCountChange={setKnownRunCount}
+          onLimitToCurrentProject={() => {
+            setAllProjectsScope(false);
+          }}
+          {...(onPublishWorkflow ? { onDescribeWorkflow: onPublishWorkflow } : {})}
+          {...(onCreateWorkflow ? { onCreateWorkflow } : {})}
+          onOpen={(selectedProject, selectedRun) => {
+            const selection = {
+              projectId: selectedProject,
+              runId: selectedRun,
+              navigationNonce: navigation?.nonce,
+            };
+            requestedFocus.current = selection;
+            setTarget(selection);
+          }}
+        />
+      ) : hasProject ? (
         <WorkflowRunList
           key={projectId + ":" + String(navigation?.nonce ?? 0)}
           id={listId}
@@ -1800,6 +2248,7 @@ export function WorkflowRunPanel({
           attempt={runsAttempt}
           refresh={refreshRuns}
           transport={transport}
+          onRunCountChange={setKnownRunCount}
           {...(onPublishWorkflow ? { onDescribeWorkflow: onPublishWorkflow } : {})}
           {...(onCreateWorkflow ? { onCreateWorkflow } : {})}
           onOpen={(selectedRun) => {

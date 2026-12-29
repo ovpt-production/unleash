@@ -560,7 +560,7 @@ function DemoTimelinePanel({
             <Label className="filter-label">Filtrer</Label>
             <Input
               className="control-input"
-              placeholder="Type, lot, séquence..."
+              placeholder="Type, lot, séquence…"
               data-testid="timeline-filter-input"
               onCompositionStart={() => {
                 setIsComposing(true);
@@ -810,9 +810,7 @@ function ConnectedTimelinePanel({
     const onPopState = () => {
       const nextEventId = readUrlSearchParam("timelineEvent");
       setInspectedEventId(nextEventId);
-      if (!nextEventId) {
-        setInspectedItem(null);
-      }
+      setInspectedItem(null);
       const nextFilter = readUrlSearchParam("timelineFilter") ?? "";
       setFilterInput(nextFilter);
       setCommittedFilter(nextFilter);
@@ -1177,13 +1175,62 @@ function ConnectedTimelinePanel({
     [compact, items],
   );
 
+  const localInspectedMatch = useMemo(
+    () =>
+      inspectedEventId
+        ? (items.find((entry) => entry.envelope.event_id === inspectedEventId) ?? null)
+        : null,
+    [inspectedEventId, items],
+  );
+
+  // AUI-1081 : lecture ciblée SearchEvents lorsqu’un lien direct ?timelineEvent= vise un événement hors page chargée
+  const directEventReq = useMemo<GuiQueryInput | null>(
+    () =>
+      shouldRead &&
+      inspectedEventId !== null &&
+      inspectedEventId.trim().length > 0 &&
+      inspectedItem?.envelope.event_id !== inspectedEventId &&
+      localInspectedMatch === null &&
+      !isLoading
+        ? {
+            project_id: projectId,
+            payload: { query: inspectedEventId.trim(), page_size: 20 },
+          }
+        : null,
+    [
+      inspectedEventId,
+      inspectedItem?.envelope.event_id,
+      isLoading,
+      localInspectedMatch,
+      projectId,
+      shouldRead,
+    ],
+  );
+  const directEventRead = useIpcRead(
+    dummyTransport,
+    "SearchEvents",
+    directEventReq,
+    decodeSearchEventsPage,
+    effectiveAttempt + readRevision,
+  );
+  const remoteInspectedMatch = useMemo(() => {
+    if (!directEventReq || directEventRead.state !== "ready" || !inspectedEventId) {
+      return null;
+    }
+    return (
+      directEventRead.data.items.find((entry) => entry.envelope.event_id === inspectedEventId) ??
+      null
+    );
+  }, [directEventRead, directEventReq, inspectedEventId]);
+
   const resolvedInspectedItem = useMemo(
     () =>
-      inspectedItem ??
-      (inspectedEventId
-        ? (items.find((entry) => entry.envelope.event_id === inspectedEventId) ?? null)
-        : null),
-    [inspectedEventId, inspectedItem, items],
+      (inspectedItem && inspectedItem.envelope.event_id === inspectedEventId
+        ? inspectedItem
+        : null) ??
+      localInspectedMatch ??
+      remoteInspectedMatch,
+    [inspectedEventId, inspectedItem, localInspectedMatch, remoteInspectedMatch],
   );
 
   const openInspector = useCallback((item: TimelineEventItem) => {
@@ -1301,7 +1348,7 @@ function ConnectedTimelinePanel({
             <Label className="filter-label">Filtrer</Label>
             <Input
               className="control-input"
-              placeholder="Type, acteur, contenu..."
+              placeholder="Type, acteur, contenu…"
               data-testid="timeline-filter-input"
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !isComposing) {
@@ -1540,6 +1587,28 @@ function ConnectedTimelinePanel({
           </span>
         )}
       </div>
+      {directEventReq && !resolvedInspectedItem && directEventRead.state === "loading" ? (
+        <p className="space-muted" role="status" data-testid="timeline-event-lookup-status">
+          Recherche de l’événement demandé hors de la page courante…
+        </p>
+      ) : null}
+      {directEventReq &&
+      !resolvedInspectedItem &&
+      (directEventRead.state === "error" || directEventRead.state === "ready") ? (
+        <div
+          className="space-warning-box space-actions"
+          role="status"
+          data-testid="timeline-event-not-found"
+        >
+          <span>
+            L’événement demandé (<code className="mono">{inspectedEventId}</code>) est introuvable
+            sur cette page du journal.
+          </span>
+          <Button className="control-button" onPress={closeInspector}>
+            Fermer
+          </Button>
+        </div>
+      ) : null}
       {resolvedInspectedItem ? (
         <StructuredDetailModal
           isOpen

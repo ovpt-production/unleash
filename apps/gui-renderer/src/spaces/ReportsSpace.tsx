@@ -2,11 +2,14 @@
 
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { NavigationTargetContext } from "../ipc/navigationTarget";
+import { FileText } from "lucide-react";
 import { Button } from "react-aria-components";
 import { DiffAndReportPanel } from "../components/DiffAndReportPanel";
 import { SmartField } from "../components/SmartField";
+import { EmptyState } from "../components/ui/EmptyState";
 import { buildInitialReportAst, buildTenThousandLineDiff } from "../data/m0Fixtures";
 import { reportSnapshotToMarkdownAst } from "../ipc/connectedProjections";
+import { pushUnleashRoute } from "../ipc/router";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type {
   DiffDocument,
@@ -88,6 +91,7 @@ type RepairAutomationOption = {
   readonly mode: string | null;
   readonly version: number;
   readonly status: string;
+  readonly updatedAtMs: number | null;
 };
 
 type RepairAutomationsPage = {
@@ -124,10 +128,12 @@ function decodeRepairAutomationsPage(value: unknown): RepairAutomationsPage {
     if (seen.has(key)) continue;
     seen.add(key);
     const rawName =
-      readOptionalString(row, "name") ??
-      readOptionalString(row, "title") ??
-      readOptionalString(row, "display_name");
+      readOptionalString(row, "name")?.trim() ||
+      readOptionalString(row, "title")?.trim() ||
+      readOptionalString(row, "display_name")?.trim() ||
+      null;
     const mode = readOptionalString(row, "mode");
+    const updatedAtMs = readOptionalNumber(row, "updated_at_ms");
     rows.push({
       key,
       entryId,
@@ -135,6 +141,7 @@ function decodeRepairAutomationsPage(value: unknown): RepairAutomationsPage {
       mode,
       version,
       status,
+      updatedAtMs: updatedAtMs !== null && updatedAtMs > 0 ? updatedAtMs : null,
     });
   }
   const container = asOptionalRecord(value);
@@ -1142,7 +1149,7 @@ export function ReportsSpace({
           ) : (
             <QueryStateView
               reading={reportsRead}
-              emptyCheck={() => reports.length === 0}
+              emptyCheck={() => false}
               emptyLabel="Aucun rapport pour ce projet."
               loadingLabel="Chargement des rapports…"
               errorLabel="Impossible de charger les rapports."
@@ -1150,30 +1157,54 @@ export function ReportsSpace({
                 setAttempt((n) => n + 1);
               }}
             >
-              {({ next }) => (
-                <>
-                  <ReportList
-                    reports={reports}
-                    selectedReport={selectedReport}
-                    projectName={projectName}
-                    onSelect={setSelectedReportId}
-                  />
-                  {next && next !== page?.cursor ? (
-                    <Button
-                      className="control-button"
-                      onPress={() => {
-                        setContinuation({
-                          project: activeProject,
-                          cursor: next,
-                          previous: reports,
-                        });
-                      }}
-                    >
-                      Charger les rapports suivants
-                    </Button>
-                  ) : null}
-                </>
-              )}
+              {({ next }) =>
+                reports.length === 0 ? (
+                  <div data-testid="reports-empty-state">
+                    <EmptyState
+                      icon={<FileText size={20} strokeWidth={1.75} />}
+                      title="Aucun rapport pour ce projet."
+                      description="Les rapports capturent les résultats, verdicts et métriques de vos missions pour suivre la qualité et comparer vos exécutions."
+                      action={
+                        <Button
+                          className="control-button control-button-primary"
+                          data-testid="reports-empty-launch-mission"
+                          onPress={() => {
+                            if (typeof window !== "undefined") {
+                              pushUnleashRoute({ destination: "conversations" });
+                              window.dispatchEvent(new PopStateEvent("popstate"));
+                            }
+                          }}
+                        >
+                          Lancer une mission pour générer un rapport
+                        </Button>
+                      }
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <ReportList
+                      reports={reports}
+                      selectedReport={selectedReport}
+                      projectName={projectName}
+                      onSelect={setSelectedReportId}
+                    />
+                    {next && next !== page?.cursor ? (
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setContinuation({
+                            project: activeProject,
+                            cursor: next,
+                            previous: reports,
+                          });
+                        }}
+                      >
+                        Charger les rapports suivants
+                      </Button>
+                    ) : null}
+                  </>
+                )
+              }
             </QueryStateView>
           )}
         </section>
@@ -1458,7 +1489,8 @@ export function ReportsSpace({
                     ) : null}
                   </div>
                 ) : null}
-                {activeProject && reports.length > 1 ? (
+                {activeProject &&
+                (reports.length > 1 || Boolean(readUrlSearchParam("compareReport"))) ? (
                   <ReportComparison
                     key={selectedReport.reportId}
                     transport={transport}
@@ -1530,16 +1562,22 @@ export function ReportsSpace({
                     <SmartField
                       label="Automatisation à réparer"
                       disabled={automationsRead.state === "error"}
-                      options={repairTargets.map((item) => ({
-                        value: item.key,
-                        label: `${item.displayName} · v${String(item.version)}${
-                          item.mode ? ` · ${formatEnumLabel(item.mode)}` : ""
-                        }`,
-                        description: `${formatEnumLabel(item.status)}${
-                          item.displayName !== item.entryId ? ` · ${item.entryId}` : ""
-                        }`,
-                        keywords: [item.entryId, item.displayName, item.mode ?? ""],
-                      }))}
+                      options={repairTargets.map((item) => {
+                        const updatedLabel = compactReportDate(item.updatedAtMs);
+                        const descriptionParts = [
+                          formatEnumLabel(item.status),
+                          ...(updatedLabel ? [`Mis à jour le ${updatedLabel}`] : []),
+                          ...(item.displayName !== item.entryId ? [item.entryId] : []),
+                        ];
+                        return {
+                          value: item.key,
+                          label: `${item.displayName} · v${String(item.version)}${
+                            item.mode ? ` · ${formatEnumLabel(item.mode)}` : ""
+                          }`,
+                          description: descriptionParts.join(" · "),
+                          keywords: [item.entryId, item.displayName, item.mode ?? ""],
+                        };
+                      })}
                       value={selectedRepairTarget?.key ?? ""}
                       onValueChange={(value) => {
                         setSelectedRepairAutomationKey(value || null);

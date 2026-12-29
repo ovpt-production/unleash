@@ -193,7 +193,7 @@ describe("M241 185-R6 — Synchronie des formulaires et registre (FIAB-1326..133
 
     async function pick(title: string) {
       await user.click(
-        screen.getByRole("button", { name: "Afficher les choix Objectif sélectionné" }),
+        screen.getByRole("button", { name: "Afficher les choix pour Objectif sélectionné" }),
       );
       await user.click(await screen.findByRole("option", { name: title }));
     }
@@ -267,7 +267,7 @@ describe("M241 185-R6 — Synchronie des formulaires et registre (FIAB-1326..133
     await user.click(screen.getByRole("button", { name: "Enregistrer l’objectif" }));
     expect(transport.commands("ReviseGoal")[0]?.request.aggregate_id).toBe(goals[0]?.goal_id);
     await user.click(
-      screen.getByRole("button", { name: "Afficher les choix Objectif sélectionné" }),
+      screen.getByRole("button", { name: "Afficher les choix pour Objectif sélectionné" }),
     );
     await user.click(await screen.findByRole("option", { name: "Bêta" }));
     await act(() => transport.release("ReviseGoal"));

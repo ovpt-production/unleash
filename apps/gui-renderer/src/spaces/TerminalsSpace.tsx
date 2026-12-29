@@ -851,9 +851,7 @@ export function TerminalsSpace({
       isValidEvidenceRef(reconcileEvidenceTrimmed)
         ? {
             project_id: selectedRecoveryItem.projectId,
-            payload: isValidUuid(reconcileEvidenceTrimmed)
-              ? { evidence_id: reconcileEvidenceTrimmed }
-              : { digest: reconcileEvidenceTrimmed },
+            payload: { evidence_id: reconcileEvidenceTrimmed },
           }
         : null,
     [daemonReady, reconcileEvidenceTrimmed, reconcileNeedsEvidence, selectedRecoveryItem],
@@ -880,9 +878,7 @@ export function TerminalsSpace({
       isValidEvidenceRef(resolveEvidenceTrimmed)
         ? {
             project_id: selectedRecoveryItem.projectId,
-            payload: isValidUuid(resolveEvidenceTrimmed)
-              ? { evidence_id: resolveEvidenceTrimmed }
-              : { digest: resolveEvidenceTrimmed },
+            payload: { evidence_id: resolveEvidenceTrimmed },
           }
         : null,
     [daemonReady, resolveEvidenceTrimmed, resolveNeedsEvidence, selectedRecoveryItem],
@@ -1065,20 +1061,28 @@ export function TerminalsSpace({
 
   return (
     <section className="space-stack terminals-space" aria-labelledby={headingId}>
-      <div className="local-page-header">
-        <div>
-          <h2 id={headingId} className="local-page-heading">
-            {showActivityHeading ? "Activité et terminaux" : "Terminaux"}
-          </h2>
-          {showActivityHeading ? (
-            <p className="space-subtitle" data-testid="activity-sections-subtitle">
-              Sections disponibles : Terminal actif ci-dessous et Journal du projet en bas de page.
-            </p>
-          ) : null}
+      {showActivityHeading ? (
+        <div className="local-page-header">
+          <h1 id={headingId} className="local-page-heading">
+            Activité et terminaux
+          </h1>
+          <Button className="control-button" onPress={refreshAll}>
+            Actualiser les sessions
+          </Button>
         </div>
-        <Button className="control-button" onPress={refreshAll}>
-          Actualiser les sessions
-        </Button>
+      ) : null}
+      <div className="local-page-header terminals-section-header">
+        <h2
+          {...(!showActivityHeading ? { id: headingId } : {})}
+          className="terminals-section-heading"
+        >
+          Terminaux
+        </h2>
+        {!showActivityHeading ? (
+          <Button className="control-button" onPress={refreshAll}>
+            Actualiser les sessions
+          </Button>
+        ) : null}
       </div>
       {externalTarget && processesRead.state === "ready" && !selectedProcess ? (
         <div role="status" className="space-warning-box" data-testid="terminal-target-missing">
@@ -1636,8 +1640,10 @@ export function TerminalsSpace({
 
       <details className="ovpt-disclosure panel-card space-panel local-disclosure terminal-support">
         <summary>
-          Actions à réconcilier{" "}
-          {recoveryItems.length > 0 ? `(${String(recoveryItems.length)})` : ""}
+          Actions à réconcilier
+          {recoveryItems.length > 0
+            ? ` (${String(recoveryItems.length)} en attente de vérification)`
+            : " (aucune en attente)"}
         </summary>
         <section
           className="terminal-recovery"

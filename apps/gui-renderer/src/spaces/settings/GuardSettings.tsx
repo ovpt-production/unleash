@@ -15,8 +15,14 @@ import {
 } from "../../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import { formatReadableWorkspaceLabel, formatWorkspaceScopeTooltip } from "../../ipc/webBridge";
-import type { GuiQueryInput, OperationName, TransportAdapter } from "../../ipc/types";
+import type {
+  GuiQueryInput,
+  OperationName,
+  QueryResponse,
+  TransportAdapter,
+} from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
+import { newUuid } from "../../ipc/uuid";
 import {
   CommandFeedbackBox,
   InlineConfirmDialog,
@@ -45,6 +51,43 @@ const DEFAULT_EVALUATE_TIMEOUT_MS = 2000;
 const DEFAULT_HEALTH_CHECK_INTERVAL_S = 30;
 const DEFAULT_DECISION_CACHE_MAX_AGE_S = 300;
 const MAX_GUARD_ENDPOINT_LEN = 1024;
+const MAX_SUBJECT_DIRECTORY_PAGES = 10;
+const CANONICAL_SUBJECT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/;
+
+const UUID_ONLY_SUBJECT_KINDS: ReadonlySet<SubjectKindChoice> = new Set([
+  "agent",
+  "provider_account",
+  "connector_account",
+]);
+
+function isValidSubjectIdentifier(kind: SubjectKindChoice, raw: string): boolean {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return false;
+  if (UUID_ONLY_SUBJECT_KINDS.has(kind)) {
+    return isValidUuid(trimmed);
+  }
+  return isValidUuid(trimmed) || CANONICAL_SUBJECT_ID_RE.test(trimmed);
+}
+
+function subjectIdPlaceholder(kind: SubjectKindChoice): string {
+  if (UUID_ONLY_SUBJECT_KINDS.has(kind)) {
+    return "00000000-0000-4000-8000-000000000000";
+  }
+  switch (kind) {
+    case "workflow":
+      return "ex. wf.audit-rgpd ou UUID…";
+    case "skill":
+      return "ex. skill.synthese ou UUID…";
+    case "automation":
+      return "ex. auto.rapport ou UUID…";
+    case "actor":
+      return "ex. user:alice ou UUID…";
+    case "client":
+      return "ex. client-cli ou UUID…";
+    default:
+      return "Identifiant du sujet…";
+  }
+}
 
 type SubjectKindChoice =
   | "agent"
@@ -431,7 +474,7 @@ function decodeSubjectDirectory(kind: SubjectKindChoice, value: unknown): Subjec
         (id ? `${SUBJECT_KIND_LABELS[kind]} #${id.slice(-8)}` : null);
       detail = readOptionalString(rec, "event_type");
     }
-    if (!id || !isValidUuid(id) || byId.has(id)) continue;
+    if (!id || !isValidSubjectIdentifier(kind, id) || byId.has(id)) continue;
     byId.set(id, {
       id,
       label:
@@ -440,6 +483,75 @@ function decodeSubjectDirectory(kind: SubjectKindChoice, value: unknown): Subjec
     });
   }
   return Array.from(byId.values());
+}
+
+const SUBJECT_LIST_KEYS = [
+  "items",
+  "agents",
+  "profiles",
+  "accounts",
+  "connectors",
+  "skills",
+  "automations",
+  "workflows",
+  "events",
+] as const;
+
+async function loadPaginatedSubjectDirectory(
+  op: OperationName,
+  transport: TransportAdapter,
+  request: GuiQueryInput,
+  isCurrent: () => boolean,
+): Promise<QueryResponse> {
+  const collected: unknown[] = [];
+  const seenCursors = new Set<string>();
+  let cursor: string | null = null;
+  let lastResponse: QueryResponse | null = null;
+  const usesProfileCursor = op === "ListProviderProfiles";
+
+  for (let page = 0; page < MAX_SUBJECT_DIRECTORY_PAGES; page += 1) {
+    const pagePayload: Record<string, unknown> = {
+      ...request.payload,
+      ...(usesProfileCursor
+        ? { after_profile_id: cursor }
+        : cursor !== null
+          ? { opaque_cursor: cursor }
+          : {}),
+    };
+    const response = await transport.executeQuery(op, {
+      project_id: request.project_id,
+      payload: pagePayload,
+    });
+    lastResponse = response;
+    if (!isCurrent()) {
+      return response;
+    }
+    const rows = decodeRecordList(response.result, [...SUBJECT_LIST_KEYS]);
+    for (const row of rows) {
+      collected.push(row);
+    }
+    const root = asOptionalRecord(response.result);
+    const nextCursor = usesProfileCursor
+      ? root
+        ? readOptionalString(root, "next_after_profile_id")
+        : null
+      : root
+        ? (readOptionalString(root, "next_cursor") ?? readOptionalString(root, "opaque_cursor"))
+        : null;
+    if (!nextCursor || seenCursors.has(nextCursor)) {
+      break;
+    }
+    seenCursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+
+  if (!lastResponse) {
+    throw new Error("Lecture du catalogue de sujets incomplète");
+  }
+  return {
+    ...lastResponse,
+    result: { items: collected },
+  };
 }
 
 function parseBoundedInt(raw: string, min: number, max: number): number | null {
@@ -620,10 +732,18 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   const stateLabel = formatEnumLabel(rawState || "résolue");
                   const disp = readOptionalString(found, "disposition");
                   const dispReason = readOptionalString(found, "disposition_reason");
+                  const actorId =
+                    readOptionalString(found, "resolved_by_actor_id") ??
+                    readOptionalString(found, "actor_id");
+                  // R2-V1-AUI-0960 : ne jamais présumer « un autre opérateur » sans actor_id backend.
                   setApprovalResolutionNotice(
-                    `Cette demande a déjà été tranchée par un autre opérateur : état = ${stateLabel}${
-                      disp ? ` (${formatEnumLabel(disp)})` : ""
-                    }${dispReason ? ` · motif : ${dispReason}` : ""}.`,
+                    actorId
+                      ? `Cette demande a déjà été tranchée par ${actorId} (état : ${stateLabel}${
+                          disp ? ` · ${formatEnumLabel(disp)}` : ""
+                        })${dispReason ? ` · motif : ${dispReason}` : ""}.`
+                      : `Cette demande a déjà été tranchée (état : ${stateLabel}${
+                          disp ? ` · ${formatEnumLabel(disp)}` : ""
+                        })${dispReason ? ` · motif : ${dispReason}` : ""}.`,
                   );
                 }
               } else {
@@ -786,12 +906,18 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
     (value: unknown) => decodeSubjectDirectory(subjectKind, value),
     [subjectKind],
   );
+  const loadSubjectsForOp = useCallback(
+    (ipcTransport: TransportAdapter, req: GuiQueryInput, isCurrent: () => boolean) =>
+      loadPaginatedSubjectDirectory(subjectDirectoryOp, ipcTransport, req, isCurrent),
+    [subjectDirectoryOp],
+  );
   const subjectDirectoryRead = useIpcRead(
     transport,
     subjectDirectoryOp,
     subjectDirectoryReq,
     decodeSubjectsForKind,
     attempt,
+    loadSubjectsForOp,
   );
   const subjectOptions = useMemo(
     () => (subjectDirectoryRead.state === "ready" ? subjectDirectoryRead.data : []),
@@ -801,6 +927,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
     () => subjectOptions.find((entry) => entry.id === subjectId.trim()) ?? null,
     [subjectId, subjectOptions],
   );
+  const subjectIdValid = isValidSubjectIdentifier(subjectKind, subjectId);
 
   const submittingCmd = cmd.state.kind === "submitting";
   const pendingOperation = cmd.state.kind === "submitting" ? cmd.state.operation : null;
@@ -1373,7 +1500,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             <label className="space-field">
               <span>Portée de l’isolation</span>
               <select
-                className="control-input"
+                className="control-input ovpt-select"
                 value={policyScopeKind}
                 onChange={(event) => {
                   const value = event.currentTarget.value;
@@ -1390,7 +1517,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             <label className="space-field">
               <span>Mode d&apos;isolation cible</span>
               <select
-                className="control-input"
+                className="control-input ovpt-select"
                 value={targetIsolation}
                 onChange={(e) => {
                   const v = e.currentTarget.value;
@@ -1463,7 +1590,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 <span>Mode AI-Guard</span>
                 <select
                   aria-label="Mode AI-Guard"
-                  className="control-input mono"
+                  className="control-input ovpt-select mono"
                   value={effectiveGuardMode}
                   onChange={(e) => {
                     const nextMode = normalizeGuardMode(e.currentTarget.value);
@@ -1482,7 +1609,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 <span>Transport AI-Guard</span>
                 <select
                   aria-label="Transport AI-Guard"
-                  className="control-input"
+                  className="control-input ovpt-select"
                   value={effectiveGuardMode === "broker_only" ? "none" : effectiveGuardTransport}
                   disabled={effectiveGuardMode === "broker_only"}
                   required={requiresExternalGuard}
@@ -1506,7 +1633,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 <span>Traitement des approbations AI-Guard</span>
                 <select
                   aria-label="Traitement des approbations AI-Guard"
-                  className="control-input mono"
+                  className="control-input ovpt-select mono"
                   value={
                     effectiveGuardMode === "broker_only"
                       ? "none_accepted"
@@ -1907,7 +2034,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               <span>Type de sujet</span>
               <select
                 aria-label="Type de sujet à suspendre"
-                className="control-input"
+                className="control-input ovpt-select"
                 value={subjectKind}
                 disabled={readOnlySession || submittingCmd}
                 onChange={(event) => {
@@ -1963,13 +2090,17 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               }}
             />
             <label className="space-field">
-              <span>Identifiant UUID du sujet</span>
+              <span>
+                {UUID_ONLY_SUBJECT_KINDS.has(subjectKind)
+                  ? "Identifiant UUID du sujet"
+                  : "Identifiant du sujet"}
+              </span>
               <input
                 aria-label="Identifiant du sujet"
                 className="control-input mono"
                 value={subjectId}
                 disabled={readOnlySession || submittingCmd}
-                placeholder="00000000-0000-4000-8000-000000000000"
+                placeholder={subjectIdPlaceholder(subjectKind)}
                 onChange={(event) => {
                   setSubjectId(event.currentTarget.value);
                   setConfirmSuspendOpen(false);
@@ -1999,15 +2130,10 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             className="control-button space-mt-2"
             isPending={pendingOperation === "SuspendSubject"}
             isDisabled={
-              readOnlySession || submittingCmd || !isValidUuid(subjectId) || !suspendReason.trim()
+              readOnlySession || submittingCmd || !subjectIdValid || !suspendReason.trim()
             }
             onPress={() => {
-              if (
-                readOnlySession ||
-                submittingCmd ||
-                !isValidUuid(subjectId) ||
-                !suspendReason.trim()
-              ) {
+              if (readOnlySession || submittingCmd || !subjectIdValid || !suspendReason.trim()) {
                 return;
               }
               setConfirmSuspendOpen(true);
@@ -2016,7 +2142,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             Suspendre le sujet (portée globale)
           </Button>
           <InlineConfirmDialog
-            open={confirmSuspendOpen && !readOnlySession && isValidUuid(subjectId)}
+            open={confirmSuspendOpen && !readOnlySession && subjectIdValid}
             title="Confirmer la suspension globale ?"
             description={`Type : ${SUBJECT_KIND_LABELS[subjectKind]} · Cible : ${
               resolvedSubject
@@ -2028,23 +2154,19 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             testId="guard-suspend-confirm-dialog"
             onConfirm={() => {
               setConfirmSuspendOpen(false);
-              if (
-                readOnlySession ||
-                submittingCmd ||
-                !isValidUuid(subjectId) ||
-                !suspendReason.trim()
-              ) {
+              const trimmedSubjectId = subjectId.trim();
+              if (readOnlySession || submittingCmd || !subjectIdValid || !suspendReason.trim()) {
                 return;
               }
-              // AUD-P5-UNLEASH-009 : transmettre `subject_kind` obligatoire + `expectedRevision: 0`
-              // pour une nouvelle suspension (au lieu de 1 codé en dur sans subject_kind).
+              // AUD-P5-UNLEASH-009 + R2-V1-AUI-0968 : transmettre `subject_kind` obligatoire + `expectedRevision: 0`
+              // et un aggregateId UUID même lorsque `subject_id` est un identifiant canonique non-UUID.
               void cmd.submit("SuspendSubject", {
                 projectId: null,
-                aggregateId: subjectId.trim(),
+                aggregateId: isValidUuid(trimmedSubjectId) ? trimmedSubjectId : newUuid(),
                 expectedRevision: 0,
                 payload: {
                   subject_kind: subjectKind,
-                  subject_id: subjectId.trim(),
+                  subject_id: trimmedSubjectId,
                   scope_kind: "global",
                   scope_id: "global",
                   reason: suspendReason.trim(),
@@ -2055,10 +2177,12 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               setConfirmSuspendOpen(false);
             }}
           />
-          {!readOnlySession && (!isValidUuid(subjectId) || !suspendReason.trim()) ? (
+          {!readOnlySession && (!subjectIdValid || !suspendReason.trim()) ? (
             <p className="space-muted">
-              {!isValidUuid(subjectId)
-                ? "Saisissez ou sélectionnez un identifiant UUID valide pour activer la suspension."
+              {!subjectIdValid
+                ? UUID_ONLY_SUBJECT_KINDS.has(subjectKind)
+                  ? "Saisissez ou sélectionnez un identifiant UUID valide pour activer la suspension."
+                  : "Saisissez ou sélectionnez un identifiant valide pour activer la suspension."
                 : "Renseignez un motif de suspension."}
             </p>
           ) : null}

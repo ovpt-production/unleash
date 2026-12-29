@@ -15,12 +15,18 @@ import {
   isSyncedSkillsReadError,
   isSyncedSkillsTruncated,
   isSyncedSkillsWriteFailed,
+  resolveAiGuardConsoleUrl,
   resolveAifmSkillsUrl,
   syncAifmSkills,
   type SyncedSkillsCatalog,
 } from "../ipc/enterpriseCatalog";
 import { parseUnleashRoute, pushUnleashRoute } from "../ipc/router";
 import { useRuntimeContext } from "../ipc/runtimeContext";
+import {
+  sanitizeHttpsUrl,
+  type PersistentWorkspaceStatus,
+  type WebAuthStatus,
+} from "../ipc/webBridge";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { newUuid } from "../ipc/uuid";
@@ -287,6 +293,40 @@ function normalizeSkillSearch(value: string): string {
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
+}
+
+function deriveAifmSkillsCtaUrl(
+  remoteSession: WebAuthStatus | null | undefined,
+  persistentWorkspace: PersistentWorkspaceStatus | null | undefined,
+  syncedCatalog: SyncedSkillsCatalog | null,
+): string | null {
+  const direct = resolveAifmSkillsUrl(remoteSession, syncedCatalog);
+  if (direct) return direct;
+  const rawReturn =
+    remoteSession?.persistent_workspace?.return_url ?? persistentWorkspace?.return_url ?? null;
+  if (typeof rawReturn === "string") {
+    const safeReturn = sanitizeHttpsUrl(rawReturn);
+    if (safeReturn) {
+      try {
+        const parsed = new URL(safeReturn);
+        if (parsed.pathname.includes("/skills")) {
+          return safeReturn;
+        }
+        return `${parsed.origin}/skills`;
+      } catch {
+        return null;
+      }
+    }
+  }
+  const consoleUrl = resolveAiGuardConsoleUrl(remoteSession);
+  if (consoleUrl) {
+    try {
+      return `${new URL(consoleUrl).origin}/skills`;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 function readInitialSkillRouteId(): string | null {
@@ -815,7 +855,11 @@ export function StudioSpace({
     [projectsDir.projects],
   );
 
-  const aifmSkillsUrl = resolveAifmSkillsUrl(runtime.remoteSession, syncedCatalog);
+  const aifmSkillsUrl = deriveAifmSkillsCtaUrl(
+    runtime.remoteSession,
+    runtime.persistentWorkspace,
+    syncedCatalog,
+  );
   const syncedSkillsList = useMemo(() => syncedCatalog?.skills ?? [], [syncedCatalog]);
   const filteredSyncedSkills = useMemo(() => {
     const needle = normalizeSkillSearch(search.trim());
@@ -958,7 +1002,7 @@ export function StudioSpace({
                   className="control-button control-button-primary"
                   data-testid="aifm-skills-external-cta"
                 >
-                  <span>Gérer dans l’Atelier Compétences AIFM</span>
+                  <span>Ouvrir l’Atelier Compétences AIFM ↗</span>
                   <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
                 </a>
               ) : null}
@@ -1097,7 +1141,7 @@ export function StudioSpace({
                     rel="noopener noreferrer"
                     className="control-button control-button-primary"
                   >
-                    <span>Ouvrir l’Atelier Compétences AIFM</span>
+                    <span>Ouvrir l’Atelier Compétences AIFM ↗</span>
                     <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
                   </a>
                 ) : undefined
@@ -1701,6 +1745,38 @@ export function StudioSpace({
               >
                 {(page) => renderSkillsList(page)}
               </QueryStateView>
+              {skillsRead.state === "error" &&
+              (skillPagination.cursor || skillPagination.history.length > 0) ? (
+                <div
+                  className="space-actions"
+                  aria-label="Retour aux pages précédentes des compétences"
+                  data-testid="studio-skills-error-pagination"
+                >
+                  {skillPagination.history.length > 0 ? (
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        setSkillPagination((prev) => ({
+                          cursor: prev.history.at(-1) ?? null,
+                          history: prev.history.slice(0, -1),
+                        }));
+                      }}
+                    >
+                      Page précédente
+                    </Button>
+                  ) : null}
+                  {skillPagination.cursor ? (
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        setSkillPagination({ cursor: null, history: [] });
+                      }}
+                    >
+                      Première page
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               {debouncedSearch &&
               skillsRead.state === "ready" &&
               skillsRead.data.items.length === 0 ? (
@@ -1778,6 +1854,38 @@ export function StudioSpace({
               >
                 {(page) => renderRolesList(page)}
               </QueryStateView>
+              {rolesRead.state === "error" &&
+              (rolePagination.cursor || rolePagination.history.length > 0) ? (
+                <div
+                  className="space-actions"
+                  aria-label="Retour aux pages précédentes des rôles"
+                  data-testid="studio-roles-error-pagination"
+                >
+                  {rolePagination.history.length > 0 ? (
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        setRolePagination((prev) => ({
+                          cursor: prev.history.at(-1) ?? null,
+                          history: prev.history.slice(0, -1),
+                        }));
+                      }}
+                    >
+                      Page précédente
+                    </Button>
+                  ) : null}
+                  {rolePagination.cursor ? (
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        setRolePagination({ cursor: null, history: [] });
+                      }}
+                    >
+                      Première page
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               {debouncedSearch &&
               rolesRead.state === "ready" &&
               rolesRead.data.items.length === 0 ? (

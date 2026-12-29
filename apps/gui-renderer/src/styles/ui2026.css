@@ -23,6 +23,19 @@
   max-width: 1380px;
 }
 
+.redesigned-grid[data-space="chat"] .main-column {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+
+.app-shell:not([data-compact-nav="true"])
+  .redesigned-grid[data-space="chat"]
+  .main-column:has(.chat-space[data-history="true"]) {
+  padding-inline-start: 0;
+  padding-block-start: 0;
+}
+
 .redesigned-grid:has(> .inspector-disclosure) .main-column {
   padding-bottom: 16px;
 }
@@ -1405,7 +1418,15 @@ html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] .ui-user-menu {
   height: 100%;
   display: flex;
   flex-direction: column;
-  outline: none;
+}
+
+.ui-drawer-dialog:focus:not(:focus-visible) {
+  outline-color: transparent;
+}
+
+.ui-drawer-dialog:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
 }
 
 .ui-drawer-header {
@@ -1487,7 +1508,7 @@ html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] .ui-user-menu {
 }
 
 .ui-palette-input:focus:not(:focus-visible) {
-  outline: none;
+  outline-color: transparent;
 }
 
 .ui-palette-input:focus-visible {
@@ -1943,7 +1964,15 @@ details.local-disclosure:not(.panel-card):not([open]) {
   flex-direction: column;
   max-height: 90dvh;
   min-height: 0;
-  outline: none;
+}
+
+.ui-modal-dialog:focus:not(:focus-visible) {
+  outline-color: transparent;
+}
+
+.ui-modal-dialog:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
 }
 
 .ui-modal-header {
@@ -2101,7 +2130,15 @@ details.local-disclosure:not(.panel-card):not([open]) {
   font: inherit;
   font-size: 0.875rem;
   padding: 8px 2px;
-  outline: none;
+}
+
+.ui-fselect-input:focus:not(:focus-visible) {
+  outline-color: transparent;
+}
+
+.ui-fselect-input:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
 }
 
 .ui-fselect-btn {
@@ -2160,15 +2197,26 @@ details.local-disclosure:not(.panel-card):not([open]) {
   padding: 6px;
   display: grid;
   gap: 2px;
-  outline: none;
+}
+
+.ui-fselect-listbox:focus:not(:focus-visible) {
+  outline-color: transparent;
+}
+
+.ui-fselect-listbox:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
 }
 
 .ui-fselect-option {
   padding: 8px 10px;
   border-radius: var(--radius-control);
   cursor: pointer;
-  outline: none;
   transition: background var(--transition-fast);
+}
+
+.ui-fselect-option:focus:not(:focus-visible) {
+  outline-color: transparent;
 }
 
 .ui-fselect-option[data-hovered] {
@@ -2769,7 +2817,20 @@ details.local-disclosure:not(.panel-card):not([open]) {
   display: grid;
   gap: 12px;
   padding: 14px 16px;
-  outline: none;
+}
+
+.ui-health-popover:focus:not(:focus-visible) {
+  outline-color: transparent;
+}
+
+.ui-health-popover:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
+}
+
+select.ovpt-select,
+.ovpt-select {
+  padding-inline-end: 2.25rem;
 }
 
 .ui-health-popover-head {

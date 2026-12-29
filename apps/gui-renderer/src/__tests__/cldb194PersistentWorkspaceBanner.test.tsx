@@ -35,9 +35,8 @@ describe("CLDB-194 — Indicateur bandeau C14 sans jeton d’atelier", () => {
 
     const pill = screen.getByTestId("persistent-workspace-c14-pill");
     expect(pill.textContent).toContain("Modèle non raccordé");
-    expect(pill.getAttribute("title")).toBe(
-      "Modèle non raccordé — relais C14 sans jeton d’atelier",
-    );
+    expect(pill.getAttribute("title")).not.toContain("C14");
+    expect(pill.getAttribute("title")).toContain("Modèle non raccordé");
     expect(pill.className).not.toContain("persistent-workspace-pill-ok");
   });
 
@@ -47,6 +46,7 @@ describe("CLDB-194 — Indicateur bandeau C14 sans jeton d’atelier", () => {
         workspace={makeWorkspace({ c14_relay_configured: true })}
         connected={true}
         guardHealthStatus="healthy"
+        modelsCatalogStatus="available"
       />,
     );
 

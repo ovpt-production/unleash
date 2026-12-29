@@ -24,6 +24,14 @@
   letter-spacing: -0.035em;
 }
 
+.terminals-section-heading {
+  margin: 0;
+  font-size: clamp(1.125rem, 1.5vw, 1.375rem);
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
 .settings-tablist {
   display: flex;
   flex-wrap: wrap;
@@ -60,7 +68,7 @@
 
 .settings-tabs:focus:not(:focus-visible),
 .settings-tabpanel:focus:not(:focus-visible) {
-  outline: none;
+  outline-color: transparent;
 }
 
 .settings-tabs:focus-visible,
@@ -260,6 +268,48 @@
 
 .terminal-recovery {
   min-inline-size: 0;
+}
+
+/* R2-VIS-B-018 : alignement bas barre d'outils Journal, badges bornés et pagination désactivée lisible */
+.readable-timeline .panel-header,
+.readable-timeline .panel-header > .header-meta {
+  align-items: flex-end;
+}
+
+.readable-timeline .panel-header [data-rac] {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.readable-timeline .timeline-measured-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.readable-timeline .timeline-measured-row .workflow-timeline-caption {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+}
+
+.readable-timeline .timeline-measured-row .workflow-timeline-time {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
+.readable-timeline .badge,
+.terminals-space .badge {
+  width: fit-content;
+  flex: 0 0 auto;
+  justify-self: start;
+}
+
+.readable-timeline .timeline-pagination .control-button:disabled,
+.terminals-space .control-button:disabled {
+  opacity: 0.48;
+  border-color: var(--color-border);
+  cursor: not-allowed;
 }
 
 .guard-policy-selectors {

@@ -28,14 +28,19 @@ function result(value: unknown): QueryResponse {
   return { request_id: STREAM, watermark, result: value };
 }
 
-function completed(commandId: string, aggregateId: string, revision: number): CommandReceipt {
+function completed(
+  commandId: string,
+  aggregateId: string,
+  revision: number,
+  resultRef: string | null = null,
+): CommandReceipt {
   return {
     receipt_id: STREAM,
     command_id: commandId,
     aggregate_id: aggregateId,
     new_revision: revision,
     state: "completed",
-    result_ref: null,
+    result_ref: resultRef,
     event_cursor: watermark,
     accepted_at: "2026-12-04T20:00:00Z",
     operation_id: null,
@@ -166,10 +171,12 @@ describe("Exploration et configuration guidées", () => {
             },
           ],
         }),
+        GetEvaluationReport: result({ result: "passed" }),
       },
       commands: {
         CreateSkillDraft: ({ command_id, aggregate_id }) => completed(command_id, aggregate_id, 1),
-        ValidateSkill: ({ command_id, aggregate_id }) => completed(command_id, aggregate_id, 2),
+        ValidateSkill: ({ command_id, aggregate_id }) =>
+          completed(command_id, aggregate_id, 2, `evaluation-report:${STREAM}`),
         PublishSkillVersion: ({ command_id, aggregate_id }) =>
           completed(command_id, aggregate_id, 3),
       },
@@ -183,7 +190,11 @@ describe("Exploration et configuration guidées", () => {
     await user.click(screen.getByRole("combobox", { name: "Reçu de découverte" }));
     await user.keyboard("{ArrowDown}");
     await user.click(await screen.findByRole("option", { name: "Création consignée" }));
-    await user.click(screen.getByRole("button", { name: "Publier la compétence" }));
+    const publishBtn = screen.getByRole("button", { name: "Publier la compétence" });
+    await waitFor(() => {
+      expect(publishBtn).toBeEnabled();
+    });
+    await user.click(publishBtn);
     expect(transport.commands("PublishSkillVersion")[0]?.request).toMatchObject({
       expected_revision: 2,
       payload: { discovery_receipt_id: DISCOVERY },

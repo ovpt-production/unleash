@@ -1198,7 +1198,7 @@ describe("M309 v2 Shard G — Agents, Missions, Vue d’ensemble, Workspaces & G
     );
 
     // Passer sur Fil Un, paginer vers p2 (AUI-4557), puis changer vers Fil Deux (AUI-4555)
-    await user.click(screen.getByRole("button", { name: /Afficher les choix Conversation/ }));
+    await user.click(screen.getByRole("button", { name: /Afficher les choix pour Conversation/ }));
     await user.click(await screen.findByRole("option", { name: /Fil Un/ }));
     expect(await screen.findByText("Page 1 auteur B")).toBeVisible();
     const authorBLabelPage1 = `Participant ${authorB.slice(0, 8)}`;
@@ -1208,7 +1208,7 @@ describe("M309 v2 Shard G — Agents, Missions, Vue d’ensemble, Workspaces & G
     expect(screen.getByText(authorBLabelPage1)).toBeVisible();
 
     // Changer de fil vers Fil Deux : msgCursor ne doit pas être transmis à Fil Deux
-    await user.click(screen.getByRole("button", { name: /Afficher les choix Conversation/ }));
+    await user.click(screen.getByRole("button", { name: /Afficher les choix pour Conversation/ }));
     await user.click(await screen.findByRole("option", { name: /Fil Deux/ }));
     expect(await screen.findByText("Fil 2 page 1")).toBeVisible();
     const fil2Calls = convTransport
@@ -1594,9 +1594,12 @@ describe("M309 v2 Shard G — Agents, Missions, Vue d’ensemble, Workspaces & G
         <WorkspacesSpace transport={transport} daemonReady />
       </RuntimeContext.Provider>,
     );
-    expect(await screen.findByTestId("persistent-workspace-storage-gauge")).toHaveTextContent(
-      /10 000 entrées.*profondeur 16/i,
+    const storageCaption = await screen.findByTestId("persistent-workspace-storage-caption");
+    expect(storageCaption).toHaveAttribute(
+      "title",
+      expect.stringMatching(/10 000 entrées.*profondeur 16/i),
     );
+    expect(storageCaption).toHaveTextContent(/Occupation estimée/i);
   });
 
   it("AUI-3527, AUI-3635, AUI-3984, AUI-4567 & AUI-4568 : actualisation jauge, identifiant complet, retour dossier persistant et cibles nav", async () => {

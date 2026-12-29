@@ -99,7 +99,7 @@ describe("M309 shard-10 CSS/HTML reconciliation", () => {
       /\.ui-palette-search-bar:focus-within\s*\{[^}]*border-bottom-color:\s*var\(--ovpt-focus\);/,
     );
     expect(ui2026Css).toMatch(
-      /\.ui-palette-input:focus:not\(:focus-visible\)\s*\{[^}]*outline:\s*none;/,
+      /\.ui-palette-input:focus:not\(:focus-visible\)\s*\{[^}]*outline-color:\s*transparent;/,
     );
     expect(ui2026Css).toMatch(
       /\.ui-palette-input:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ovpt-focus\);/,

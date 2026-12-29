@@ -78,7 +78,7 @@ it("V2-40 place préparation et consultation avant les titres longs et le détai
     name: new RegExp(`^Ouvrir .*${ids[0].slice(-8)}$`),
   });
   for (const title of ["Préparer une exécution", "Ouvrir par identifiant"]) {
-    const summary = screen.getByText(title, { exact: true });
+    const summary = await screen.findByText(title, { exact: true });
     expect(
       summary.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -110,7 +110,8 @@ it("V2-40 garde les actions repliables disponibles dans un projet sans run", asy
   await user.click(summary);
   expect(summary.closest("details")).toHaveAttribute("open");
   expect(transport.commands("CreateRun")).toHaveLength(0);
-  expect(screen.getByText("Ouvrir par identifiant", { exact: true })).toBeVisible();
+  // R2-VIS-B-021 : « Ouvrir par identifiant » masqué tant qu’aucune exécution n’existe
+  expect(screen.queryByText("Ouvrir par identifiant", { exact: true })).not.toBeInTheDocument();
 });
 
 it("V2-40 expose les noms longs homonymes et les références intégrales par dépliage", async () => {

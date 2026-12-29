@@ -169,7 +169,8 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     );
 
     const banner = within(screen.getByRole("banner"));
-    const statusBadge = await banner.findByText(/Connexion locale · connecté/);
+    const statusBadge = await banner.findByTestId("connection-status-badge");
+    expect(statusBadge).toHaveTextContent(/Connexion locale · connecté/);
     expect(statusBadge).toHaveAttribute("aria-live", "polite");
     expect(statusBadge).toHaveClass("badge", "badge-success");
 
@@ -246,7 +247,9 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     for (const tab of tabs) {
       await user.click(tab);
       expect(tab).toHaveAttribute("aria-selected", "true");
-      expect(await banner.findByText(/Connexion locale · connecté/)).toHaveClass("badge-success");
+      const tabStatusBadge = await banner.findByTestId("connection-status-badge");
+      expect(tabStatusBadge).toHaveTextContent(/Connexion locale · connecté/);
+      expect(tabStatusBadge).toHaveClass("badge-success");
       expect(document.getElementById(tab.getAttribute("aria-controls") ?? "")).toHaveAttribute(
         "role",
         "tabpanel",
@@ -658,10 +661,27 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
             template_id: "template.reconcile-csv",
             planned_effects: ["Création mission mécanique (aucun agent)"],
           }),
+        GetGuidedSetupValidation: ({ payload }) =>
+          okQuery({
+            validation_id: VALIDATION_REPORT_ID,
+            draft_id: payload.draft_id,
+            draft_revision: 1,
+            status: "valid",
+            diagnostics: [],
+            missing_prerequisites: [],
+          }),
       },
       commands: {
         CreateGuidedSetupDraft: ({ command_id, aggregate_id }) =>
           okReceipt(command_id, aggregate_id, "completed", 1),
+        ValidateGuidedSetup: ({ command_id, aggregate_id }) =>
+          okReceipt(
+            command_id,
+            aggregate_id,
+            "completed",
+            1,
+            `guided-validation:${VALIDATION_REPORT_ID}`,
+          ),
         CreateAutomationDraft: ({ command_id, aggregate_id }) => {
           automationDraftId = aggregate_id;
           return okReceipt(command_id, aggregate_id, "completed", 1);
@@ -687,8 +707,10 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
       mode: "forbidden",
     });
 
-    // GetSetupPreview affiche réellement sa projection dans un bloc aria-live="polite"
-    await user.click(screen.getByRole("button", { name: /Étape 4/i }));
+    // Étape 3 -> Valider puis Étape 4 -> GetSetupPreview affiche réellement sa projection dans un bloc aria-live="polite"
+    await user.click(screen.getByRole("button", { name: /Étape 3/i }));
+    await user.click(screen.getByRole("button", { name: /^Valider$/i }));
+    await screen.findByRole("heading", { name: "Aperçu avant application" });
     await user.click(screen.getByRole("button", { name: /^Prévisualiser$/i }));
     const previewRegion = await screen.findByTestId("setup-preview-panel");
     expect(previewRegion).toHaveAttribute("aria-live", "polite");
@@ -835,7 +857,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     await user.click(screen.getByRole("button", { name: "Ajouter un agent" }));
     await user.click(screen.getByText("Détails techniques de la tâche"));
     await user.type(screen.getByLabelText(/Tâche associée \(identifiant technique\)/i), ACTION_ID);
-    await user.type(screen.getByLabelText(/Révision de tâche/i), "1");
+    await user.type(screen.getByLabelText(/Révision technique/i), "1");
     await user.click(screen.getByRole("button", { name: /Créer agent/i }));
     expect(transport.commands("CreateAgent")[0]?.request).toMatchObject({
       project_id: PROJECT_ID,
@@ -888,12 +910,19 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
             },
           ],
         }),
+        GetEvaluationReport: okQuery({ result: "passed" }),
       },
       commands: {
         CreateSkillDraft: ({ command_id, aggregate_id }) =>
           okReceipt(command_id, aggregate_id, "accepted", 1),
         ValidateSkill: ({ command_id, aggregate_id }) =>
-          okReceipt(command_id, aggregate_id, "completed", 2),
+          okReceipt(
+            command_id,
+            aggregate_id,
+            "completed",
+            2,
+            `evaluation-report:${VALIDATION_REPORT_ID}`,
+          ),
         PublishSkillVersion: ({ command_id, aggregate_id }) =>
           okReceipt(command_id, aggregate_id, "completed", 3),
         RevokeSkillVersion: ({ command_id, aggregate_id }) =>
@@ -915,7 +944,11 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     await user.click(screen.getByRole("combobox", { name: "Reçu de découverte" }));
     await user.keyboard("{ArrowDown}");
     await user.click(await screen.findByRole("option", { name: "Création consignée" }));
-    await user.click(screen.getByRole("button", { name: "Publier la compétence" }));
+    const publishSkillBtn = screen.getByRole("button", { name: "Publier la compétence" });
+    await waitFor(() => {
+      expect(publishSkillBtn).toBeEnabled();
+    });
+    await user.click(publishSkillBtn);
     expect(transport.commands("PublishSkillVersion")).toHaveLength(1);
 
     await user.click(screen.getByText("Gérer skill.tdd · version 1", { selector: "summary" }));
@@ -1374,7 +1407,9 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     await user.click(screen.getByRole("button", { name: "Connecter le compte" }));
     expect(transport.commands("ConnectAccount")).toHaveLength(1);
 
-    await user.click(screen.getByRole("button", { name: "Synchroniser les documents" }));
+    await user.click(
+      screen.getByRole("button", { name: "Actualiser le premier document admissible" }),
+    );
     expect(transport.commands("RefreshResource")).toHaveLength(1);
   });
 
@@ -1429,7 +1464,9 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     await user.click(screen.getByText("Réparation d’automatisation", { selector: "summary" }));
     // AUI-0927 : sélection explicite de l'automatisation publiée avant réparation
     await user.click(
-      await screen.findByRole("button", { name: /Afficher les choix Automatisation à réparer/i }),
+      await screen.findByRole("button", {
+        name: /Afficher les choix pour Automatisation à réparer/i,
+      }),
     );
     await user.click(await screen.findByRole("option", { name: /v1/i }));
     await waitFor(() => {
@@ -1587,6 +1624,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     await user.click(screen.getByRole("button", { name: "Maintenance" }));
 
     await user.click(screen.getByText("Commandes avancées", { selector: "summary" }));
+    await user.click(screen.getByTestId("parity-expert-mode-toggle"));
 
     // Cliquer un verbe destructif (PurgeHistory) ouvre l'inspecteur sans lancer de commande aveugle
     await user.click(screen.getByRole("button", { name: /PurgeHistory \(op_purge_history\)/i }));
@@ -1608,6 +1646,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     // Test SubscribeEvents via Activity drawer (reste ouvert et reçoit les notifications jusqu'à Arrêter)
     render(<TerminalsSpace transport={transport} terminal={M0_TERMINAL_INITIAL} />);
     await user.click(screen.getByText("Commandes avancées", { selector: "summary" }));
+    await user.click(screen.getByTestId("parity-expert-mode-toggle"));
     await user.click(
       screen.getByRole("button", { name: /SubscribeEvents \(op_subscribe_events\)/i }),
     );

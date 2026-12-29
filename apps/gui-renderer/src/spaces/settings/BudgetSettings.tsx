@@ -58,10 +58,50 @@ function extractPersistedGlobalBudgetMicros(value: unknown): number | null {
   return null;
 }
 
+type PersistedBudgetAccountSummary = {
+  readonly limitMicros: number;
+  readonly spentMicros: number | null;
+  readonly reservedMicros: number | null;
+  readonly currency: string;
+  readonly revision: number | null;
+};
+
+function extractPersistedBudgetAccount(value: unknown): PersistedBudgetAccountSummary | null {
+  const rec = asOptionalRecord(value);
+  if (!rec) return null;
+  const extraTyped = asOptionalRecord(rec.extra_typed);
+  const candidates = [
+    asOptionalRecord(rec.budget_account),
+    asOptionalRecord(rec.global_budget_account),
+    extraTyped ? asOptionalRecord(extraTyped.budget_account) : null,
+  ];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const limit = readOptionalNumber(candidate, "limit_micros");
+    if (limit !== null && Number.isSafeInteger(limit) && limit >= 0) {
+      return {
+        limitMicros: limit,
+        spentMicros: readOptionalNumber(candidate, "spent_micros"),
+        reservedMicros: readOptionalNumber(candidate, "reserved_micros"),
+        currency:
+          typeof candidate.currency === "string" && candidate.currency.trim()
+            ? candidate.currency
+            : "USD",
+        revision: readOptionalNumber(candidate, "revision"),
+      };
+    }
+  }
+  return null;
+}
+
 function decodeSettingsWithBudget(value: unknown) {
+  const budgetAccount = extractPersistedBudgetAccount(value);
+  const persistedBudgetMicros =
+    extractPersistedGlobalBudgetMicros(value) ?? budgetAccount?.limitMicros ?? null;
   return {
     ...decodeSettings(value),
-    persistedBudgetMicros: extractPersistedGlobalBudgetMicros(value),
+    persistedBudgetMicros,
+    budgetAccount,
   };
 }
 
@@ -149,14 +189,20 @@ export function BudgetSettings({
     limitText.trim() !== "" && Number.isInteger(limit) && limit >= 1 && limit <= 50;
   const budgetMicros = usdToMicros(budgetText);
   const persistedBudgetMicros = settings?.persistedBudgetMicros ?? null;
+  const persistedBudgetAccount = settings?.budgetAccount ?? null;
+  const effectiveCurrentBudgetMicros = persistedBudgetMicros ?? sessionSavedBudgetMicros;
   const budgetChartSourceCaption =
     budgetMicros !== null
-      ? `Source du graphique : aperçu de la nouvelle saisie (${formatUsdMicros(budgetMicros)}).`
+      ? `Source du graphique : aperçu de modification (${formatUsdMicros(budgetMicros)})${
+          effectiveCurrentBudgetMicros !== null
+            ? ` · plafond actuel : ${formatUsdMicros(effectiveCurrentBudgetMicros)}`
+            : ""
+        }.`
       : persistedBudgetMicros !== null
-        ? `Source du graphique : répartition indicative par défaut (plafond confirmé par le service : ${formatUsdMicros(persistedBudgetMicros)}).`
+        ? `Source du graphique : plafond actuel enregistré sur le service (${formatUsdMicros(persistedBudgetMicros)}).`
         : sessionSavedBudgetMicros !== null
-          ? `Source du graphique : répartition indicative par défaut (dernier plafond enregistré en session : ${formatUsdMicros(sessionSavedBudgetMicros)}).`
-          : "Source du graphique : répartition indicative par défaut (référence 10,00 $).";
+          ? `Source du graphique : dernier plafond enregistré en session (${formatUsdMicros(sessionSavedBudgetMicros)}).`
+          : "Source du graphique : modèle de référence indicative (10,00 $US) en l’absence de plafond enregistré.";
   const command = useSpaceCommand(
     transport,
     () => {
@@ -382,40 +428,60 @@ export function BudgetSettings({
           </div>
         </div>
         <div className="space-receipt-card space-mb-2" data-testid="active-budget-summary">
-          {settings?.persistedBudgetMicros !== null &&
-          settings?.persistedBudgetMicros !== undefined ? (
-            <p className="space-subtitle">
-              <strong>
-                Plafond global en vigueur (service) :{" "}
-                {formatUsdMicros(settings.persistedBudgetMicros)}
-              </strong>
-              {budgetMicros !== null
-                ? ` · Aperçu du nouveau plafond saisi : ${formatUsdMicros(budgetMicros)}`
-                : ""}
-            </p>
+          {persistedBudgetMicros !== null ? (
+            <div className="space-stack" data-testid="budget-current-limit">
+              <p className="space-subtitle">
+                <strong>
+                  Plafond actuel (enregistré sur le service) :{" "}
+                  <span className="tabular-nums">{formatUsdMicros(persistedBudgetMicros)}</span>
+                </strong>
+                {persistedBudgetAccount &&
+                (persistedBudgetAccount.spentMicros !== null ||
+                  persistedBudgetAccount.reservedMicros !== null) ? (
+                  <>
+                    {" · "}
+                    <span className="tabular-nums">
+                      Dépensé : {formatUsdMicros(persistedBudgetAccount.spentMicros ?? 0)}
+                    </span>
+                    {" · "}
+                    <span className="tabular-nums">
+                      Réservé : {formatUsdMicros(persistedBudgetAccount.reservedMicros ?? 0)}
+                    </span>
+                  </>
+                ) : null}
+              </p>
+            </div>
           ) : sessionSavedBudgetMicros !== null ? (
-            <p className="space-subtitle">
+            <p className="space-subtitle" data-testid="budget-current-limit">
               <strong>
-                Dernier plafond enregistré dans cette session :{" "}
-                {formatUsdMicros(sessionSavedBudgetMicros)}
+                Plafond actuel (enregistré dans cette session) :{" "}
+                <span className="tabular-nums">{formatUsdMicros(sessionSavedBudgetMicros)}</span>
               </strong>{" "}
-              (source : session locale, le service n’expose pas encore ce plafond en relecture).
-              {budgetMicros !== null ? ` · Aperçu saisi : ${formatUsdMicros(budgetMicros)}` : ""}
+              (relecture serveur en attente).
             </p>
           ) : settingsRead.state === "error" ? (
-            <p role="alert" className="space-subtitle">
-              Plafond global enregistré indisponible : la lecture des réglages a échoué.
+            <p role="alert" className="space-subtitle" data-testid="budget-current-limit">
+              Plafond actuel indisponible : la lecture des réglages a échoué.
             </p>
           ) : settingsRead.state === "loading" ? (
-            <p role="status" className="space-subtitle">
-              Lecture du plafond global en cours…
+            <p role="status" className="space-subtitle" data-testid="budget-current-limit">
+              Lecture du plafond actuel en cours…
             </p>
           ) : (
-            <p className="space-subtitle">
-              Plafond global en vigueur non exposé par le service (référence indicative de 10,00 $
-              affichée tant qu’aucun montant n’est saisi).
+            <p className="space-subtitle" data-testid="budget-current-limit">
+              Plafond actuel : aucun plafond global enregistré sur le service (le modèle de
+              référence 10,00 $US est affiché à titre indicatif).
             </p>
           )}
+          {budgetMicros !== null ? (
+            <p className="space-subtitle space-mt-1" data-testid="budget-preview-limit">
+              <strong>
+                Aperçu de modification :{" "}
+                <span className="tabular-nums">{formatUsdMicros(budgetMicros)}</span>
+              </strong>{" "}
+              (non encore enregistré).
+            </p>
+          ) : null}
           <div className="space-mt-1" data-testid="model-policy-versions-status">
             {policiesReadHasError ? (
               <div role="alert" className="space-error-box">
@@ -457,7 +523,11 @@ export function BudgetSettings({
           <div className="space-stack">
             <BudgetAllocationChart
               previewLimitMicros={budgetMicros}
-              modelPolicyCount={totalModelPolicyCount}
+              currentLimitMicros={effectiveCurrentBudgetMicros}
+              modelPolicyCount={policiesReadComplete ? totalModelPolicyCount : null}
+              policyReadState={
+                policiesReadHasError ? "error" : policiesReadComplete ? "complete" : "loading"
+              }
             />
             <p className="space-muted" data-testid="budget-chart-source-caption">
               {budgetChartSourceCaption}

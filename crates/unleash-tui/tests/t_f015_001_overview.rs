@@ -354,9 +354,11 @@ fn t_f015_001_overview_pause_survives_workflows_navigation() {
                         run_id,
                         mission_id: MissionId::from_u128(MISSION),
                         workflow_version_id: VERSION.to_owned(),
+                        workflow_name: None,
                         state: RunState::Succeeded,
                         revision: Revision::new(1),
                         purpose: RunPurpose::Operational,
+                        updated_at_ms: None,
                     }],
                     next_cursor: None,
                     coverage: RunPageCoverage {

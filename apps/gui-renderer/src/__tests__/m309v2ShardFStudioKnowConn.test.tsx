@@ -269,10 +269,11 @@ describe("M309v2 Shard F — SkillDraftEditor (AUI-3409, AUI-4487, AUI-4488, AUI
           revision: 2,
           validation_report_id: "val-2",
         }),
+        GetEvaluationReport: okQuery({ result: "passed" }),
       },
       commands: {
         CreateSkillDraft: (input) => okReceipt(input, 1),
-        ValidateSkill: (input) => okReceipt(input, 2),
+        ValidateSkill: (input) => okReceipt(input, 2, `evaluation-report:${STREAM_ID}`),
         PublishSkillVersion: (input) => okReceipt(input, 3),
       },
     });
@@ -305,10 +306,16 @@ describe("M309v2 Shard F — SkillDraftEditor (AUI-3409, AUI-4487, AUI-4488, AUI
     await user.click(receiptInput);
     await user.keyboard("{ArrowDown}");
     await user.click(await screen.findByRole("option", { name: "Création consignée" }));
-    expect(screen.getByTestId("skill-discovery-requirement-notice")).toHaveTextContent(
-      /Reçu de découverte sélectionné et brouillon vérifié/i,
-    );
-    await user.click(screen.getByRole("button", { name: "Publier la compétence" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("skill-discovery-requirement-notice")).toHaveTextContent(
+        /Reçu de découverte sélectionné et brouillon vérifié/i,
+      );
+    });
+    const publishSkillBtn = screen.getByRole("button", { name: "Publier la compétence" });
+    await waitFor(() => {
+      expect(publishSkillBtn).toBeEnabled();
+    });
+    await user.click(publishSkillBtn);
     await waitFor(() => {
       expect(transport.commands("PublishSkillVersion")[0]?.request.payload).toMatchObject({
         discovery_receipt_id: RECEIPT_1,
@@ -1629,10 +1636,12 @@ describe("M309v2 Shard F — ConnectorsSpace, ConnectorSetup & catalogPresentati
     expect(bobOption).not.toHaveTextContent("Déjà autorisé");
     await user.keyboard("{Escape}");
 
-    // AUI-4512 : compte déconnecté -> bouton Synchroniser désactivé + explication.
+    // AUI-4512 : compte déconnecté -> bouton Actualiser le premier document admissible désactivé + explication.
     await user.click(screen.getByRole("button", { name: /Notion.*Notion-Off/i }));
     expect(await screen.findByTestId("connector-sync-inactive-notice")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Synchroniser les documents" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Actualiser le premier document admissible" }),
+    ).toBeDisabled();
   });
 
   it("AUI-4559, AUI-4673, AUI-4674 & AUI-4260 : retire OAuth navigateur pour Notion si remote_oauth=false, isole les relances comptes/dossiers, rappelle le préalable de compte et mémoïse les comptes", async () => {

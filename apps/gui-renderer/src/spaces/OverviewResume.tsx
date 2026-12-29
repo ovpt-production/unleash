@@ -27,7 +27,9 @@ type OpenRunItem = {
   readonly id: string;
   readonly state: string;
   readonly workflowLabel: string;
-  readonly meta: string | null;
+  readonly updatedAtIso: string | null;
+  readonly updatedAtLabel: string | null;
+  readonly metaTail: string | null;
 };
 
 type OpenRunsScanResult = {
@@ -38,7 +40,9 @@ type OpenRunsScanResult = {
 
 function formatRunWorkflowLabel(record: Record<string, unknown>): string {
   const explicitName =
-    readOptionalString(record, "workflow_name") ?? readOptionalString(record, "title");
+    readOptionalString(record, "workflow_name")?.trim() ||
+    readOptionalString(record, "title")?.trim() ||
+    null;
   if (explicitName) {
     return explicitName;
   }
@@ -49,27 +53,42 @@ function formatRunWorkflowLabel(record: Record<string, unknown>): string {
   return "Workflow";
 }
 
-function formatRunMeta(record: Record<string, unknown>, id: string): string | null {
-  const parts: string[] = [];
-  const rawTs =
-    readOptionalNumber(record, "updated_at_ms") ??
-    readOptionalNumber(record, "created_at_ms") ??
-    readOptionalString(record, "updated_at") ??
-    readOptionalString(record, "created_at");
-  if (rawTs !== null) {
-    const parsed = typeof rawTs === "number" ? new Date(rawTs) : new Date(rawTs);
+function parseRunTimestamp(record: Record<string, unknown>): {
+  readonly iso: string | null;
+  readonly label: string | null;
+} {
+  const numericTs =
+    readOptionalNumber(record, "updated_at_ms") ?? readOptionalNumber(record, "created_at_ms");
+  if (numericTs !== null && Number.isFinite(numericTs) && numericTs > 0) {
+    const parsed = new Date(numericTs);
     if (Number.isFinite(parsed.getTime())) {
-      parts.push(RUN_TIME_FORMAT.format(parsed));
+      return { iso: parsed.toISOString(), label: RUN_TIME_FORMAT.format(parsed) };
     }
   }
+  const stringTs =
+    readOptionalString(record, "updated_at") ?? readOptionalString(record, "created_at");
+  if (stringTs !== null) {
+    const parsed = new Date(stringTs);
+    if (Number.isFinite(parsed.getTime())) {
+      return { iso: parsed.toISOString(), label: RUN_TIME_FORMAT.format(parsed) };
+    }
+  }
+  return { iso: null, label: null };
+}
+
+function formatRunMetaTail(
+  record: Record<string, unknown>,
+  id: string,
+  hasTimestamp: boolean,
+): string | null {
   const revision = readOptionalNumber(record, "revision");
   if (revision !== null) {
-    parts.push(`rév. ${String(revision)}`);
+    return `rév. ${String(revision)}`;
   }
-  if (parts.length === 0) {
-    parts.push(id.slice(0, 8));
+  if (!hasTimestamp) {
+    return id.slice(0, 8);
   }
-  return parts.join(" · ");
+  return null;
 }
 
 function extractOpenRuns(value: unknown): {
@@ -84,12 +103,15 @@ function extractOpenRuns(value: unknown): {
     if (!id || !state || !OPEN_RUN_STATES.has(state)) {
       return [];
     }
+    const ts = parseRunTimestamp(record);
     return [
       {
         id,
         state,
         workflowLabel: formatRunWorkflowLabel(record),
-        meta: formatRunMeta(record, id),
+        updatedAtIso: ts.iso,
+        updatedAtLabel: ts.label,
+        metaTail: formatRunMetaTail(record, id, ts.label !== null),
       },
     ];
   });
@@ -272,7 +294,15 @@ export function OverviewResume({
                     }[run.state]
                   }
                 </span>
-                {run.meta ? <span className="space-muted">{run.meta}</span> : null}
+                {run.updatedAtLabel || run.metaTail ? (
+                  <span className="space-muted tabular-nums" data-testid="overview-resume-run-meta">
+                    {run.updatedAtLabel && run.updatedAtIso ? (
+                      <time dateTime={run.updatedAtIso}>{run.updatedAtLabel}</time>
+                    ) : null}
+                    {run.updatedAtLabel && run.metaTail ? " · " : null}
+                    {run.metaTail}
+                  </span>
+                ) : null}
               </span>
               <Icon name="arrow-up-right" className="overview-resume-arrow" />
             </Button>

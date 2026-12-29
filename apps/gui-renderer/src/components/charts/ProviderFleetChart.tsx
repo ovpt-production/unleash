@@ -15,10 +15,12 @@ export function ProviderFleetChart({
   profiles,
   qualifiedReferences,
   checkedReferences,
+  suspendedCount = 0,
 }: {
   readonly profiles: readonly ProviderProfileRow[];
   readonly qualifiedReferences?: ReadonlySet<string> | undefined;
   readonly checkedReferences?: ReadonlySet<string> | undefined;
+  readonly suspendedCount?: number;
 }) {
   const animate = !prefersReducedMotion();
   let localReady = 0;
@@ -58,6 +60,7 @@ export function ProviderFleetChart({
   const totalReady = localReady + selfHostedReady + cloudReady;
   const totalPending = localPending + selfHostedPending + cloudPending;
   const totalUnchecked = localUnchecked + selfHostedUnchecked + cloudUnchecked;
+  const totalChecked = profiles.length - totalUnchecked;
   const totalSovereign =
     localReady +
     localPending +
@@ -83,23 +86,25 @@ export function ProviderFleetChart({
     <figure
       className="ui-chart-card ui-chart-card-compact"
       data-testid="provider-fleet-chart"
-      aria-label={`Flotte de ${String(profiles.length)} profils IA : ${String(totalReady)} prêts, ${String(totalPending)} à qualifier${totalUnchecked > 0 ? `, ${String(totalUnchecked)} non vérifiés` : ""}, ${String(sovereignPct)} pour cent souverains`}
+      aria-label={`Flotte de ${String(profiles.length)} profils IA actifs : ${String(totalReady)} prêts${totalUnchecked > 0 ? ` sur ${String(totalChecked)} profils vérifiés` : ""}, ${String(totalPending)} à qualifier${totalUnchecked > 0 ? `, ${String(totalUnchecked)} non vérifiés` : ""}${suspendedCount > 0 ? `, ${String(suspendedCount)} suspendus` : ""}, ${String(sovereignPct)} pour cent souverains`}
     >
       <div className="ui-chart-header">
         <div>
           <span className="ui-chart-kicker">Souveraineté &amp; qualification de la flotte IA</span>
           <div className="ui-chart-metric-row">
-            <strong className="ui-chart-metric-value">
-              {totalReady} / {profiles.length}
+            <strong className="ui-chart-metric-value tabular-nums">
+              {totalUnchecked > 0
+                ? `${String(totalReady)} / ${String(totalChecked)}`
+                : `${String(totalReady)} / ${String(profiles.length)}`}
             </strong>
             <span className="ui-chart-metric-unit">
               {totalUnchecked > 0
-                ? "profils qualifiés (vérification partielle)"
+                ? `prêts sur ${String(totalChecked)} ${totalChecked > 1 ? "profils vérifiés" : "profil vérifié"} (${String(profiles.length)} au total)`
                 : "profils qualifiés"}
             </span>
           </div>
         </div>
-        <span className="ui-chart-pill">{sovereignPct}% local / auto-hébergé</span>
+        <span className="ui-chart-pill tabular-nums">{sovereignPct}% local / auto-hébergé</span>
       </div>
 
       <ChartFrame height={152} defaultWidth={340}>
@@ -176,6 +181,12 @@ export function ProviderFleetChart({
           <span className="ui-chart-legend-item">
             <span className="ui-chart-dot" aria-hidden="true" />
             Non vérifiés : {totalUnchecked}
+          </span>
+        ) : null}
+        {suspendedCount > 0 ? (
+          <span className="ui-chart-legend-item">
+            <span className="ui-chart-dot" aria-hidden="true" />
+            Suspendus : {suspendedCount}
           </span>
         ) : null}
       </figcaption>

@@ -501,7 +501,7 @@ export function RemoteAuthGate({
     setSilentSsoFallbackReady(true);
     const manualUrl = buildOidcLoginTarget(effectiveOidcLoginUrl, {
       silent: false,
-      returnTo: readCurrentRelativeReturnTo(),
+      returnTo: urlQueryState.currentRelPath,
     });
     navigateTo(manualUrl);
   };

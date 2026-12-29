@@ -316,6 +316,7 @@ describe("Certification UI/UX 2026 — Human-first, Dataviz & Console Zéro Erre
                 status: "inventory_observed",
                 result_ref: `provider-probe:${pPending}`,
                 observed_at_ms: 1795348800000,
+                inventory: { models: [] },
               },
             ],
             latest_probe_outcome: {

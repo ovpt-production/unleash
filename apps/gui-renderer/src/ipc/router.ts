@@ -178,10 +178,10 @@ function buildItemSegments(
   itemId: string,
   reservedSegments: ReadonlySet<string> = RESERVED_ITEM_MARKER,
 ): string {
-  // AUI-3051 : isoler les identifiants portant un nom réservé de sous-vue sous /item/.
+  // AUI-3051 : isoler les identifiants portant un nom réservé de sous-vue (insensible à la casse) sous /item/.
   // AUI-3048 : les identifiants contenant des points (ex. wf.palier1.debutant, skill.audit-secu)
   // conservent le chemin canonique UX-30 grâce au fallback SPA d'assets.rs sur les préfixes applicatifs.
-  if (reservedSegments.has(itemId)) {
+  if (reservedSegments.has(itemId.toLowerCase())) {
     return `${base}/item/${encodeSegment(itemId)}`;
   }
   return `${base}/${encodeSegment(itemId)}`;
@@ -319,18 +319,19 @@ function parseSegments(
       if (tail.length === 0) {
         return { destination: "workflows", itemId: null, subView: null, usedAlias };
       }
-      if (second === "runs") {
+      const secondLower = second?.toLowerCase() ?? null;
+      if (secondLower === "runs") {
         const runId = parseOptionalItemTail(tail.slice(1));
         if (runId === undefined) {
           return null;
         }
         return { destination: "workflows", itemId: runId, subView: "runs", usedAlias };
       }
-      if (second === "drafts" || second === "new" || second === "timeline") {
+      if (secondLower === "drafts" || secondLower === "new" || secondLower === "timeline") {
         if (tail.length > 1) {
           return null;
         }
-        return { destination: "workflows", itemId: null, subView: second, usedAlias };
+        return { destination: "workflows", itemId: null, subView: secondLower, usedAlias };
       }
       const itemId = parseOptionalItemTail(tail);
       if (itemId === undefined) {

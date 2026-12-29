@@ -178,10 +178,12 @@ pub(super) async fn query_search_automations(
     let store = Arc::clone(&state.store);
 
     let (resp, cursor) = tokio::task::spawn_blocking(move || -> Result<_, StoreError> {
+        let store_ref = Arc::clone(&store);
         store.read_snapshot(|conn, _| {
             let watermark = read_watermark_conn(conn, stream_id)?;
             let all_items = collect_scoped_automation_summaries_conn(
                 conn,
+                &store_ref,
                 &SearchFilterParams {
                     scope_kind: scope_kind_filter.as_deref(),
                     req_proj,
@@ -227,41 +229,172 @@ struct SearchFilterParams<'a> {
     allowed: Option<&'a HashSet<ProjectId>>,
 }
 
-fn escape_sql_like(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len() + 2);
-    out.push('%');
-    for ch in raw.chars() {
-        match ch {
-            '%' | '_' | '\\' => {
-                out.push('\\');
-                out.push(ch);
-            }
-            c => out.push(c),
+fn extract_automation_business_name(store: &UnleashStore, content_hash: &str) -> Option<String> {
+    let digest: Sha256Digest = content_hash.parse().ok()?;
+    let bytes = store.read_verified_object_bytes(digest).ok()?;
+    let doc: Value = serde_json::from_slice(&bytes).ok()?;
+    for key in ["name", "title", "display_name"] {
+        if let Some(name) = doc
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(name.to_owned());
         }
     }
-    out.push('%');
-    out
+    for container in ["workflow", "definition", "metadata"] {
+        if let Some(obj) = doc.get(container).and_then(Value::as_object) {
+            for key in ["name", "title", "display_name"] {
+                if let Some(name) = obj
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    return Some(name.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_draft_modes(raw_json: &str) -> Vec<StoreAutomationMode> {
+    let parsed: Vec<String> = serde_json::from_str(raw_json).unwrap_or_default();
+    let mut modes = Vec::new();
+    for item in parsed {
+        match item.as_str() {
+            "replay" if !modes.contains(&StoreAutomationMode::Replay) => {
+                modes.push(StoreAutomationMode::Replay);
+            }
+            "supervised" if !modes.contains(&StoreAutomationMode::Supervised) => {
+                modes.push(StoreAutomationMode::Supervised);
+            }
+            _ => {}
+        }
+    }
+    if modes.is_empty() {
+        modes.push(StoreAutomationMode::Replay);
+    }
+    modes
+}
+
+fn text_matches_automation(
+    needle_lower: Option<&str>,
+    entry_id: &str,
+    secondary_id: &str,
+    business_name: Option<&str>,
+) -> bool {
+    let Some(needle) = needle_lower else {
+        return true;
+    };
+    entry_id.to_lowercase().contains(needle)
+        || secondary_id.to_lowercase().contains(needle)
+        || business_name.is_some_and(|n| n.to_lowercase().contains(needle))
+}
+
+fn collect_scoped_automation_draft_summaries_conn(
+    conn: &Connection,
+    store: &UnleashStore,
+    filter: &SearchFilterParams<'_>,
+) -> Result<Vec<AutomationSummaryItem>, StoreError> {
+    if filter.scope_kind.is_some_and(|sk| sk != "project") {
+        return Ok(Vec::new());
+    }
+    let req_owner_key = filter.req_proj.map(|p| p.to_string());
+    let needle_lower = filter.text_query.map(str::to_lowercase);
+    let mut stmt = conn.prepare(
+        "SELECT draft_id, project_id, entry_id, content_hash, supported_modes_json,
+                state, revision, updated_at_ms
+         FROM automation_drafts
+         WHERE (?1 IS NULL OR project_id = ?1)
+           AND (
+             (?2 = 'draft' AND state IN ('draft', 'validated'))
+             OR state = ?2
+           )
+         ORDER BY updated_at_ms DESC, draft_id ASC",
+    )?;
+    let rows = stmt.query_map(params![req_owner_key, filter.status], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, String>(4)?,
+            r.get::<_, String>(5)?,
+            r.get::<_, i64>(6)?,
+            r.get::<_, i64>(7)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for item in rows {
+        let (draft_id, proj_str, entry_id, content_hash, modes_json, state, rev_i64, updated_at_ms) =
+            item?;
+        if !automation_scope_visible("project", &proj_str, filter.req_proj, filter.allowed)? {
+            continue;
+        }
+        let modes = parse_draft_modes(&modes_json);
+        let selected_mode = match filter.mode_filter {
+            Some(wanted) => {
+                if modes.contains(&wanted) {
+                    wanted
+                } else {
+                    continue;
+                }
+            }
+            None => modes
+                .first()
+                .copied()
+                .unwrap_or(StoreAutomationMode::Replay),
+        };
+        let name = extract_automation_business_name(store, &content_hash);
+        if !text_matches_automation(
+            needle_lower.as_deref(),
+            &entry_id,
+            &draft_id,
+            name.as_deref(),
+        ) {
+            continue;
+        }
+        let draft_revision = u64::try_from(rev_i64).unwrap_or(1);
+        out.push(AutomationSummaryItem {
+            automation_id: entry_id,
+            name,
+            draft_id: Some(draft_id),
+            version: u32::try_from(draft_revision).unwrap_or(1),
+            revision: Some(draft_revision),
+            mode: automation_mode_from_store(selected_mode),
+            model_policy: required_policy_for_mode(selected_mode),
+            status: state,
+            updated_at_ms: Some(updated_at_ms),
+        });
+    }
+    Ok(out)
 }
 
 fn collect_scoped_automation_summaries_conn(
     conn: &Connection,
+    store: &UnleashStore,
     filter: &SearchFilterParams<'_>,
 ) -> Result<Vec<AutomationSummaryItem>, StoreError> {
-    let text_like = filter.text_query.map(escape_sql_like);
+    if matches!(filter.status, Some("draft" | "validated")) {
+        return collect_scoped_automation_draft_summaries_conn(conn, store, filter);
+    }
     let req_owner_key = filter.req_proj.map(|p| p.to_string());
+    let needle_lower = filter.text_query.map(str::to_lowercase);
     let mut stmt = conn.prepare(
         "SELECT av.automation_version_id, rv.entry_id, rv.scope_kind, rv.scope_owner_key,
-                rv.version, rv.publication_state
+                rv.version, rv.publication_state, av.content_hash, rv.published_at_ms
          FROM automation_versions av
          JOIN registry_versions rv ON rv.registry_version_id = av.registry_version_id
          WHERE (?1 IS NULL OR rv.scope_kind = ?1)
            AND (?2 IS NULL OR rv.scope_owner_key = ?2)
            AND (?3 IS NULL OR rv.publication_state = ?3)
-           AND (?4 IS NULL OR rv.entry_id LIKE ?4 ESCAPE '\\' OR av.automation_version_id LIKE ?4 ESCAPE '\\')
          ORDER BY rv.published_at_ms DESC, av.automation_version_id ASC",
     )?;
     let rows = stmt.query_map(
-        params![filter.scope_kind, req_owner_key, filter.status, text_like],
+        params![filter.scope_kind, req_owner_key, filter.status],
         |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -270,19 +403,34 @@ fn collect_scoped_automation_summaries_conn(
                 r.get::<_, String>(3)?,
                 r.get::<_, i64>(4)?,
                 r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, i64>(7)?,
             ))
         },
     )?;
 
     let mut out = Vec::new();
     for item in rows {
-        let (av_id, entry_id, scope_kind, scope_owner_key, ver_i64, pub_state) = item?;
+        let (
+            av_id,
+            entry_id,
+            scope_kind,
+            scope_owner_key,
+            ver_i64,
+            pub_state,
+            content_hash,
+            published_at_ms,
+        ) = item?;
         if !automation_scope_visible(
             &scope_kind,
             &scope_owner_key,
             filter.req_proj,
             filter.allowed,
         )? {
+            continue;
+        }
+        let name = extract_automation_business_name(store, &content_hash);
+        if !text_matches_automation(needle_lower.as_deref(), &entry_id, &av_id, name.as_deref()) {
             continue;
         }
         let modes = load_version_modes_conn(conn, &av_id)?;
@@ -293,10 +441,14 @@ fn collect_scoped_automation_summaries_conn(
             }
             out.push(AutomationSummaryItem {
                 automation_id: entry_id.clone(),
+                name: name.clone(),
+                draft_id: None,
                 version,
+                revision: None,
                 mode: automation_mode_from_store(mode),
                 model_policy: required_policy_for_mode(mode),
                 status: pub_state.clone(),
+                updated_at_ms: Some(published_at_ms),
             });
         }
     }
