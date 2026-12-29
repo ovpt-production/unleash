@@ -2,7 +2,7 @@
 
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
-import { FolderCheck, HardDrive } from "lucide-react";
+import { FolderCheck, FolderUp, GitBranch, HardDrive } from "lucide-react";
 import { DiffAndReportPanel } from "../components/DiffAndReportPanel";
 import { SmartField } from "../components/SmartField";
 import { buildInitialReportAst, buildTenThousandLineDiff } from "../data/m0Fixtures";
@@ -13,6 +13,7 @@ import {
   resolvePersistentWorkspaceInfo,
 } from "../ipc/enterpriseCatalog";
 import { NavigationTargetContext } from "../ipc/navigationTarget";
+import { pushUnleashRoute } from "../ipc/router";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import { readWebBasePath } from "../ipc/webBridge";
 import type {
@@ -190,6 +191,21 @@ function ownershipLabel(state: string) {
   return "Propriété inconnue";
 }
 
+function normalizeFsPath(raw: string | null | undefined): string {
+  return (raw ?? "").trim().replace(/[\\/]+$/, "");
+}
+
+function formatPersistentWorkspaceSummary(label: string | null): string {
+  const trimmed = label?.trim() ?? "";
+  if (trimmed.length === 0 || /^espace\s+persistant$/i.test(trimmed)) {
+    return "Votre dossier persistant est monté automatiquement. Vos fichiers et dépôts enregistrés dans ce dossier survivent aux mises en veille et redémarrages.";
+  }
+  if (/^espace\b/i.test(trimmed)) {
+    return `« ${trimmed} » est monté automatiquement. Vos fichiers et dépôts enregistrés dans ce dossier survivent aux mises en veille et redémarrages.`;
+  }
+  return `Volume « ${trimmed} » monté automatiquement. Vos fichiers et dépôts enregistrés dans ce dossier survivent aux mises en veille et redémarrages.`;
+}
+
 function dirtyStateDescription(dirty: string | undefined): string {
   if (dirty === "dirty") return "avec modifications locales non intégrées";
   if (dirty === "clean") return "propre (aucune modification locale)";
@@ -241,6 +257,7 @@ export function WorkspacesSpace({
   const [initialMeasuredAt] = useState<Date>(() => new Date());
   const [storageRefreshLoading, setStorageRefreshLoading] = useState(false);
   const [storageRefreshError, setStorageRefreshError] = useState<string | null>(null);
+  const [quickGuideMode, setQuickGuideMode] = useState<"import" | "clone" | null>(null);
 
   const headingId = useId();
   const [attempt, setAttempt] = useState(0);
@@ -683,11 +700,26 @@ export function WorkspacesSpace({
     );
   }, [activeRepoId, preferredWorktree?.path, retiredIds, workspaceRows, worktrees]);
 
+  const repoRootPath = normalizeFsPath(selectedRepo?.rootPath);
+  const selectedWorktreePath = normalizeFsPath(preferredWorktree?.path);
+  // AUI-1093 : même sans copie gérée active, un worktree externe dont le chemin diffère de la
+  // racine du dépôt ne peut pas être ciblé par GetWorkspaceDiff({ repo_id }) sans risquer d'afficher
+  // le diff de la racine du dépôt à la place de la copie externe choisie.
+  const isNonRootExternalWorktree = Boolean(
+    preferredWorktree &&
+    diffWorktreeId === null &&
+    !isSelectedRetired &&
+    ((repoRootPath.length > 0 && selectedWorktreePath !== repoRootPath) ||
+      (repoRootPath.length === 0 &&
+        preferredWorktree.ownership === "external" &&
+        worktrees.length > 1)),
+  );
+
   const externalDiffAmbiguous = Boolean(
     preferredWorktree &&
     diffWorktreeId === null &&
     !isSelectedRetired &&
-    hasOtherActiveManagedWorktree,
+    (hasOtherActiveManagedWorktree || isNonRootExternalWorktree),
   );
 
   const diffRequest = useMemo<GuiQueryInput | null>(
@@ -825,7 +857,7 @@ export function WorkspacesSpace({
     <section className="catalog-page exploration-page workspaces-page" aria-labelledby={headingId}>
       <CatalogHeader
         id={headingId}
-        title="Espaces de travail"
+        title="Dossier de travail"
         description={
           k8sManaged
             ? effectiveDirConfirmed
@@ -897,9 +929,7 @@ export function WorkspacesSpace({
           </div>
           <p className="space-subtitle">
             {effectiveDirConfirmed
-              ? persistentInfo.label
-                ? `Espace « ${persistentInfo.label} » monté automatiquement. Vos fichiers et dépôts enregistrés dans ce dossier survivent aux mises en veille et redémarrages.`
-                : "Votre volume de travail est monté automatiquement. Vos fichiers survivent aux mises en veille et redémarrages."
+              ? formatPersistentWorkspaceSummary(persistentInfo.label)
               : `Emplacement par défaut attendu (${effectiveWorkspaceDir}) : le montage effectif n’est pas encore confirmé par le service.`}
           </p>
           {persistentWorkspaceRow &&
@@ -950,9 +980,15 @@ export function WorkspacesSpace({
                         aria-label="Occupation estimée du dossier de travail persistant"
                       />
                     ) : null}
-                    <span className="catalog-caption">
-                      Estimation plafonnée à 10 000 entrées (profondeur 16) · relevé à{" "}
-                      {storageClockFormat.format(storageMeasuredAt)}
+                    <span
+                      className="catalog-caption"
+                      title="Estimation plafonnée à 10 000 entrées (profondeur 16)"
+                      data-testid="persistent-workspace-storage-caption"
+                    >
+                      Occupation estimée · relevé à{" "}
+                      <span className="tabular-nums">
+                        {storageClockFormat.format(storageMeasuredAt)}
+                      </span>
                     </span>
                   </>
                 )}
@@ -975,6 +1011,81 @@ export function WorkspacesSpace({
               </dd>
             </div>
           </dl>
+          {!readOnlySession ? (
+            <div className="space-actions space-mt-2" data-testid="persistent-workspace-quick-ctas">
+              <Button
+                className="control-button control-button-primary"
+                onPress={() => {
+                  setQuickGuideMode((current) => (current === "import" ? null : "import"));
+                }}
+              >
+                <FolderUp size={15} strokeWidth={1.85} aria-hidden="true" />
+                <span>Importer des fichiers</span>
+              </Button>
+              <Button
+                className="control-button"
+                onPress={() => {
+                  setQuickGuideMode((current) => (current === "clone" ? null : "clone"));
+                }}
+              >
+                <GitBranch size={15} strokeWidth={1.85} aria-hidden="true" />
+                <span>Cloner un dépôt Git</span>
+              </Button>
+            </div>
+          ) : null}
+          {quickGuideMode === "import" ? (
+            <div
+              className="space-receipt-card space-mt-2"
+              role="region"
+              aria-label="Importer des fichiers dans le dossier persistant"
+              data-testid="workspace-quick-import-guide"
+            >
+              <p className="space-subtitle">
+                Déposez vos fichiers directement dans{" "}
+                <code className="mono">{effectiveWorkspaceDir}</code> via une conversation (pièces
+                jointes) ou un connecteur documentaire.
+              </p>
+              <div className="space-actions space-mt-1">
+                <Button
+                  className="control-button control-button-primary"
+                  onPress={() => {
+                    if (typeof window !== "undefined") {
+                      pushUnleashRoute({ destination: "chat" });
+                      window.dispatchEvent(new PopStateEvent("popstate"));
+                    }
+                  }}
+                >
+                  Ouvrir le Chat pour déposer des fichiers
+                </Button>
+              </div>
+            </div>
+          ) : quickGuideMode === "clone" ? (
+            <div
+              className="space-receipt-card space-mt-2"
+              role="region"
+              aria-label="Cloner un dépôt Git dans le dossier persistant"
+              data-testid="workspace-quick-clone-guide"
+            >
+              <p className="space-subtitle">
+                Ouvrez un terminal dans <code className="mono">{effectiveWorkspaceDir}</code> pour
+                cloner un dépôt Git (<code className="mono">git clone &lt;url&gt;</code>) et suivre
+                ses copies de travail ici.
+              </p>
+              <div className="space-actions space-mt-1">
+                <Button
+                  className="control-button control-button-primary"
+                  onPress={() => {
+                    if (typeof window !== "undefined") {
+                      pushUnleashRoute({ destination: "activity" });
+                      window.dispatchEvent(new PopStateEvent("popstate"));
+                    }
+                  }}
+                >
+                  Ouvrir un terminal
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </section>
       ) : null}
       {!k8sManaged && !readOnlySession && activeProject && showAdd ? (
@@ -1412,7 +1523,9 @@ export function WorkspacesSpace({
               diffLoading
                 ? "Comparaison des modifications en cours…"
                 : externalDiffAmbiguous && preferredWorktree
-                  ? `La comparaison directe de la copie externe « ${preferredWorktree.path} » est indisponible tant qu’une copie gérée active existe sur ce dépôt (le service résout prioritairement la copie gérée). Sélectionnez une copie gérée pour consulter son diff.`
+                  ? hasOtherActiveManagedWorktree
+                    ? `La comparaison directe de la copie externe « ${preferredWorktree.path} » est indisponible tant qu’une copie gérée active existe sur ce dépôt (le service résout prioritairement la copie gérée). Sélectionnez une copie gérée pour consulter son diff.`
+                    : `La comparaison directe de la copie externe « ${preferredWorktree.path} » est indisponible sans identifiant de copie gérée : le service résout la racine du dépôt${selectedRepo?.rootPath ? ` (« ${selectedRepo.rootPath} »)` : ""} au lieu de ce chemin externe. Sélectionnez la racine du dépôt ou une copie gérée pour consulter son diff.`
                   : diffOutcome?.kind === "empty"
                     ? diffOutcome.emptyLabel
                     : "Aucune comparaison visible pour cet espace."

@@ -47,6 +47,7 @@ const DECISION_KIND_LABELS: ReadonlyMap<string, string> = new Map([
 type PersistedMissionView = {
   readonly missionId: string;
   readonly activeOnly: boolean | null;
+  readonly allProjects: boolean | null;
   readonly showExchanges: boolean | null;
   readonly showDecisions: boolean;
 };
@@ -224,7 +225,15 @@ export function MissionsSpace({
   const [allProjectsOverride, setAllProjectsOverride] = useState<{
     all: boolean;
     nonce: number | null;
-  } | null>(null);
+  } | null>(() => {
+    const fromUrl = readUrlSearchParam("missionAllProjects");
+    if (fromUrl === "1") return { all: true, nonce: null };
+    if (fromUrl === "0") return { all: false, nonce: null };
+    if (persistedInitial?.allProjects !== null && persistedInitial?.allProjects !== undefined) {
+      return { all: persistedInitial.allProjects, nonce: null };
+    }
+    return null;
+  });
   const [extraMissions, setExtraMissions] = useState<{
     readonly scopeKey: string;
     readonly items: readonly MissionRow[];
@@ -285,6 +294,12 @@ export function MissionsSpace({
       const exch = readUrlSearchParam("missionExchanges");
       setShowExchanges(exch === "1" ? true : exch === "0" ? false : null);
       setShowDecisions(readUrlSearchParam("missionDecisions") === "1");
+      const allProj = readUrlSearchParam("missionAllProjects");
+      setAllProjectsOverride(
+        allProj === "1" || allProj === "0"
+          ? { all: allProj === "1", nonce: missionTarget?.nonce ?? null }
+          : null,
+      );
     };
     window.addEventListener("popstate", onPopState);
     return () => {
@@ -439,14 +454,23 @@ export function MissionsSpace({
     SESSION_MISSION_VIEW.set(transport, {
       missionId: selectedMissionId,
       activeOnly: filterOverride ? filterOverride.active : null,
+      allProjects: allProjectsOverride ? allProjectsOverride.all : null,
       showExchanges,
       showDecisions,
     });
-  }, [filterOverride, selectedMissionId, showDecisions, showExchanges, transport]);
+  }, [
+    allProjectsOverride,
+    filterOverride,
+    selectedMissionId,
+    showDecisions,
+    showExchanges,
+    transport,
+  ]);
 
   useUrlSearchParamSync({
     mission: selectedMissionId || null,
     missionActive: activeOnly ? "1" : null,
+    missionAllProjects: allProjectsMode ? "1" : allProjectsOverride?.all === false ? "0" : null,
     missionExchanges: showExchanges === null ? null : showExchanges ? "1" : "0",
     missionDecisions: showDecisions ? "1" : null,
   });
@@ -580,7 +604,10 @@ export function MissionsSpace({
     setConfirmed(null);
     setReasonDraft(null);
     setVerdict("accept");
-    pushMissionHistoryParams({ mission: id || null });
+    pushMissionHistoryParams({
+      mission: id || null,
+      ...(id !== selectedMissionId ? { conversation: null, msgCursor: null } : {}),
+    });
   }
 
   // AUI-3063 : construit le motif exact de désactivation depuis la garde qui bloque.
@@ -697,10 +724,12 @@ export function MissionsSpace({
                 type="checkbox"
                 checked={allProjectsMode}
                 onChange={(event) => {
+                  const nextAll = event.currentTarget.checked;
                   setAllProjectsOverride({
-                    all: event.currentTarget.checked,
+                    all: nextAll,
                     nonce: missionTarget?.nonce ?? null,
                   });
+                  pushMissionHistoryParams({ missionAllProjects: nextAll ? "1" : null });
                 }}
               />
               <span>Missions de tous les projets</span>
@@ -887,7 +916,7 @@ export function MissionsSpace({
       <div id={exchangesId} hidden={!showExchanges}>
         {showExchanges !== null ? (
           <MissionExchanges
-            key={projectId ?? "none"}
+            key={`${projectId ?? "none"}/${mission?.id ?? "none"}`}
             transport={transport}
             projectId={mission?.projectId || projectId}
             mission={mission}

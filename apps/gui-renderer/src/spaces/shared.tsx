@@ -2725,12 +2725,10 @@ export function ParityOperationDrawer({
           <div className="panel-header">
             <h4 id={editorTitleId} className="panel-title">
               {formatParityOperationTitle(selectedOp.operation)}
-              {expertMode ? (
-                <span className="mono space-muted">
-                  {" "}
-                  — {selectedOp.operation} ({selectedOp.kind} · {selectedOp.tauriCommand})
-                </span>
-              ) : null}
+              <span className="mono space-muted">
+                {" "}
+                — {selectedOp.operation} ({selectedOp.kind} · {selectedOp.tauriCommand})
+              </span>
             </h4>
             <Button className="control-button" onPress={closeEditor}>
               Fermer éditeur
@@ -2740,9 +2738,7 @@ export function ParityOperationDrawer({
           <div className="space-form-grid">
             {knownProjects.length > 0 ? (
               <fieldset className="space-field" data-testid="parity-project-fieldset">
-                <legend>
-                  {expertMode ? "Projet · project_id (UUID ou vide)" : "Projet cible (optionnel)"}
-                </legend>
+                <legend>Projet · project_id (UUID ou vide)</legend>
                 <label className="space-field" htmlFor={projectSelectId}>
                   <span>Choisir un projet connu</span>
                   <select
@@ -2763,11 +2759,7 @@ export function ParityOperationDrawer({
                   </select>
                 </label>
                 <label className="space-field" htmlFor={projectInputId}>
-                  <span>
-                    {expertMode
-                      ? "Identifiant libre · project_id (UUID)"
-                      : "Saisir un identifiant de projet (UUID)"}
-                  </span>
+                  <span>Identifiant libre · project_id (UUID)</span>
                   <input
                     id={projectInputId}
                     className="control-input mono"
@@ -2789,9 +2781,7 @@ export function ParityOperationDrawer({
               </fieldset>
             ) : (
               <label className="space-field" htmlFor={projectInputId}>
-                <span>
-                  {expertMode ? "Projet · project_id (UUID ou vide)" : "Projet cible (optionnel)"}
-                </span>
+                <span>Projet · project_id (UUID ou vide)</span>
                 <input
                   id={projectInputId}
                   className="control-input mono"
@@ -2813,11 +2803,7 @@ export function ParityOperationDrawer({
             )}
             {selectedOp.kind !== "query" ? (
               <label className="space-field">
-                <span>
-                  {expertMode
-                    ? "Cible · aggregate_id (UUID non nul)"
-                    : "Identifiant de la cible (UUID non nul)"}
-                </span>
+                <span>Cible · aggregate_id (UUID non nul)</span>
                 <input
                   className="control-input mono"
                   aria-invalid={fieldErrors.aggregate ? "true" : undefined}
@@ -2838,11 +2824,7 @@ export function ParityOperationDrawer({
             ) : null}
             {selectedOp.kind === "command" ? (
               <label className="space-field">
-                <span>
-                  {expertMode
-                    ? "Révision attendue · expected_revision (entier >= 0)"
-                    : "Révision attendue (entier >= 0, obligatoire)"}
-                </span>
+                <span>Révision attendue · expected_revision (entier &gt;= 0)</span>
                 <input
                   type="number"
                   min={0}
@@ -2867,7 +2849,7 @@ export function ParityOperationDrawer({
 
           {selectedOp.kind !== "stream" ? (
             <label className="space-field">
-              <span>{expertMode ? "Payload JSON typé" : "Paramètres complémentaires (JSON)"}</span>
+              <span>Payload JSON typé</span>
               <textarea
                 className="control-input mono"
                 rows={4}

@@ -989,8 +989,8 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
             {hiddenStepsCount > 0 ? (
               <div className="space-actions space-mt-2" data-testid="workflow-step-pagination">
                 <span className="space-muted">
-                  Affichage de {String(visibleSteps.length)} sur {String(filteredSteps.length)}{" "}
-                  étapes
+                  Affichage de {String(visibleSteps.length)} sur{" "}
+                  {pluralizeFr(filteredSteps.length, "étape")}
                 </span>
                 <Button
                   className="control-button"
@@ -998,7 +998,12 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                     setVisibleLimit((n) => n + STEP_PAGE_SIZE);
                   }}
                 >
-                  Afficher {String(Math.min(STEP_PAGE_SIZE, hiddenStepsCount))} étapes suivantes
+                  Afficher{" "}
+                  {pluralizeFr(
+                    Math.min(STEP_PAGE_SIZE, hiddenStepsCount),
+                    "étape suivante",
+                    "étapes suivantes",
+                  )}
                 </Button>
                 <Button
                   className="control-button"

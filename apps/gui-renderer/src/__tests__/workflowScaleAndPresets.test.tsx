@@ -731,7 +731,7 @@ describe("Mission B — Non-régression GuardSettings (zéro UUID façade) & Ove
         initialSubView="budgets"
       />,
     );
-    expect(await screen.findByText("1 politique active")).toBeVisible();
+    expect(await screen.findByText("1 version de politique lue")).toBeVisible();
   });
 
   it("tous les presets 1-clic sont autonomes (aucun demo.data.reconcile sans CSV ni champ safe_to_continue absent)", () => {

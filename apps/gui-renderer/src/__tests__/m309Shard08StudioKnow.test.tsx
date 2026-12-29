@@ -129,10 +129,11 @@ describe("M309 Shard 08 — StudioSpace, SkillDraftEditor & RegistryPreview", ()
           validation_report_id: null,
         }),
         SearchKnowledge: okQuery({ items: [], next_cursor: null }),
+        GetEvaluationReport: okQuery({ result: "passed" }),
       },
       commands: {
         SaveSkillDraft: (input) => okReceipt(input, 3),
-        ValidateSkill: (input) => okReceipt(input, 3),
+        ValidateSkill: (input) => okReceipt(input, 3, `evaluation-report:${STREAM_ID}`),
         PublishSkillVersion: (input) => okReceipt(input, 4),
       },
     });
@@ -207,10 +208,11 @@ describe("M309 Shard 08 — StudioSpace, SkillDraftEditor & RegistryPreview", ()
                 ],
                 next_cursor: "p_50",
               }),
+        GetEvaluationReport: okQuery({ result: "passed" }),
       },
       commands: {
         CreateSkillDraft: (input) => okReceipt(input, 1),
-        ValidateSkill: (input) => okReceipt(input, 2),
+        ValidateSkill: (input) => okReceipt(input, 2, `evaluation-report:${STREAM_ID}`),
         PublishSkillVersion: (input) => okReceipt(input, 3),
       },
     });
@@ -258,7 +260,11 @@ describe("M309 Shard 08 — StudioSpace, SkillDraftEditor & RegistryPreview", ()
     await user.click(receiptSelect);
     await user.keyboard("{ArrowDown}");
     await user.click(await screen.findByRole("option", { name: "Réutilisation consignée" }));
-    await user.click(screen.getByRole("button", { name: "Publier la compétence" }));
+    const publishSkillBtn = screen.getByRole("button", { name: "Publier la compétence" });
+    await waitFor(() => {
+      expect(publishSkillBtn).toBeEnabled();
+    });
+    await user.click(publishSkillBtn);
     await waitFor(() => {
       expect(transport.commands("PublishSkillVersion")[0]?.request.payload).toMatchObject({
         discovery_receipt_id: RECEIPT_2,
@@ -287,10 +293,11 @@ describe("M309 Shard 08 — StudioSpace, SkillDraftEditor & RegistryPreview", ()
           coverage: { status: "complete", limitations: [] },
           warnings: [],
         }),
+        GetEvaluationReport: okQuery({ result: "passed" }),
       },
       commands: {
         CreateSkillDraft: (input) => okReceipt(input, 1),
-        ValidateSkill: (input) => okReceipt(input, 2),
+        ValidateSkill: (input) => okReceipt(input, 2, `evaluation-report:${STREAM_ID}`),
         DeclareWorkIntent: (input) => okReceipt(input, 1),
         DiscoverResources: (input) => okReceipt(input, 1, `discovery-query:${input.aggregate_id}`),
         RecordDiscoveryDecision: (input) => okReceipt(input, 1, `discovery-receipt:${RECEIPT_1}`),

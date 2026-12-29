@@ -190,21 +190,37 @@ describe("M309 Shard 05 — ProviderProfilesPanel (AUI-0717, AUI-0729, AUI-0731 
       qualification: "required",
       subject_status: "suspended",
     };
-    let failDetailForProf2 = false;
+    const errorDetailProfileId = "00000000-0000-4000-8000-0000000000f3";
+    const errorDetailProfile = {
+      profile_id: errorDetailProfileId,
+      profile_version: 1,
+      profile_version_ref: `provider-profile:${errorDetailProfileId}:1`,
+      provider_kind: "ollama",
+      model: "broken-detail-model",
+      data_locality: "local_only",
+      placement_class: "local_loopback",
+      qualification: "required",
+    };
+    let failDetailForBroken = true;
     const transport = new FixtureTransport({
       queries: {
         ListProjects: ok([]),
         GetDaemonStatus: ok({ authority_generation: GEN1, owner_uid: 501, revision: 1 }),
         ReadSettings: ok({ revision: 3, chat_default_profile: null }),
         ListProviderProfiles: ok({
-          profiles: [lmStudioProfile, suspendedProfile],
+          profiles: [lmStudioProfile, suspendedProfile, errorDetailProfile],
           next_after_profile_id: null,
         }),
         GetProviderProfile: ({ payload }) => {
-          if (payload.profile_id === PROF2 && failDetailForProf2) {
+          if (payload.profile_id === errorDetailProfileId && failDetailForBroken) {
             throw new Error("Lecture détail en échec");
           }
-          const base = payload.profile_id === PROF2 ? suspendedProfile : lmStudioProfile;
+          const base =
+            payload.profile_id === PROF2
+              ? suspendedProfile
+              : payload.profile_id === errorDetailProfileId
+                ? errorDetailProfile
+                : lmStudioProfile;
           return ok({
             ...base,
             configuration_receipt_id: GEN1,
@@ -235,12 +251,12 @@ describe("M309 Shard 05 — ProviderProfilesPanel (AUI-0717, AUI-0729, AUI-0731 
     render(<ProviderProfilesPanel transport={transport} />);
     await screen.findByRole("button", { name: /^qwen3-8b-instruct/ });
 
-    // AUI-0728 : profil suspendu identifié et contrôles désactivés
-    expect(screen.getByText("Suspendu")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Tester suspended-model" })).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: "Définir suspended-model par défaut" }),
-    ).toBeDisabled();
+    // AUI-0728 : profil suspendu isolé hors flotte active dans Suspendus, sans actions Tester / Par défaut
+    const suspendedSection = screen.getByTestId("provider-suspended-profiles");
+    expect(within(suspendedSection).getByText(/suspended-model/)).toBeVisible();
+    expect(within(suspendedSection).getByText("Suspendu")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Tester suspended-model" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Définir suspended-model par défaut" })).toBeNull();
 
     // AUI-0720 : sélectionner qwen3-8b-instruct réutilise le détail déjà chargé (zéro 2e lecture)
     const readsBeforeSelect = transport.queries("GetProviderProfile").length;
@@ -289,8 +305,8 @@ describe("M309 Shard 05 — ProviderProfilesPanel (AUI-0717, AUI-0729, AUI-0731 
     expect(transport.commands("RevokeSubject")).toHaveLength(0);
 
     // AUI-0725 : Fiche complète en erreur affiche Indisponible au lieu de Chargement…
-    failDetailForProf2 = true;
-    await user.click(screen.getByRole("button", { name: "Actions pour suspended-model" }));
+    failDetailForBroken = true;
+    await user.click(screen.getByRole("button", { name: "Actions pour broken-detail-model" }));
     await user.click(await screen.findByRole("menuitem", { name: "Fiche complète" }));
     const errModal = await screen.findByTestId("structured-detail-modal");
     expect(within(errModal).queryByText("Chargement…")).toBeNull();

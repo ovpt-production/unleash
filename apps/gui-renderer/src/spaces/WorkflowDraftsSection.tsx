@@ -41,6 +41,7 @@ import {
 } from "../components/workflows/workflowTierPresets";
 import {
   parseWorkflowSource,
+  workflowAccessibleName,
   workflowLabel,
   workflowStateLabel,
 } from "../components/workflows/workflowGraphModel";
@@ -808,6 +809,11 @@ export function WorkflowDraftsSection({
   const [draftConflict, setDraftConflict] = useState<DraftConflictState | null>(null);
   const [dirty, setDirty] = useState(() => initialSnapshot?.dirty ?? false);
   const [published, setPublished] = useState(false);
+  const [publishedSnapshot, setPublishedSnapshot] = useState<{
+    readonly draftId: string;
+    readonly revision: number;
+    readonly source: string;
+  } | null>(null);
   const [createAttemptFailed, setCreateAttemptFailed] = useState(false);
   const [libraryFilter, setLibraryFilter] = useState(
     () => readUrlSearchParam("workflowFilter") ?? "",
@@ -1186,6 +1192,7 @@ export function WorkflowDraftsSection({
     setPendingIntentSuggestion(null);
     setRequestedUrlDraftId(null);
     setUrlDraftLoadState("idle");
+    setPublishedSnapshot(null);
     pendingValidateAfterSaveRef.current = false;
     clearValidation();
   }, [clearValidation, workflowId]);
@@ -1229,6 +1236,9 @@ export function WorkflowDraftsSection({
         setSelectedEditorPath(null);
         setRequestedUrlDraftId(null);
         setUrlDraftLoadState("loaded");
+        setPublishedSnapshot((prev) =>
+          prev && prev.draftId === target && prev.revision === latestRevision ? prev : null,
+        );
         // AUI-1172 & AUI-1173 : rattacher la relecture au conflit du MÊME brouillon uniquement.
         setDraftConflict((prev) => {
           if (!prev) return null;
@@ -1478,6 +1488,11 @@ export function WorkflowDraftsSection({
         }
       } else if (op === "PublishWorkflowVersion") {
         setPublished(true);
+        setPublishedSnapshot({
+          draftId: latestDraftIdRef.current,
+          revision: latestRevisionRef.current,
+          source: draftSource,
+        });
         onMutation?.();
       }
       refresh();
@@ -1640,10 +1655,15 @@ export function WorkflowDraftsSection({
     validationReport.validationReportId === validationReportId.trim() &&
     (!validationReport.normalizedDigest ||
       validationReport.normalizedDigest === normalizedDigest.trim());
-  // AUI-1188 : désactiver la republication d’une révision déjà publiée.
+  // AUI-1188 : désactiver la republication d’une révision déjà publiée ou sans diff effectif.
+  const unchangedSincePublish =
+    publishedSnapshot !== null &&
+    publishedSnapshot.draftId === draftId &&
+    (draftRevision <= publishedSnapshot.revision || draftSource === publishedSnapshot.source);
   const canPublish =
     !readOnlySession &&
     !published &&
+    !unchangedSincePublish &&
     Boolean(activeProject) &&
     draftRevision > 0 &&
     !dirty &&
@@ -1715,7 +1735,9 @@ export function WorkflowDraftsSection({
   );
 
   // AUI-1178 & AUI-1179 : distinguer l’écran initial sur l’exemple wf.sample d’un vrai brouillon choisi.
-  const isSamplePlaceholder = draftRevision === 0 && !dirty && stage === "goal";
+  // AUI-1179 : étendre la garde d’exemple à tous les stades (y compris draftStage=graph).
+  const isSamplePlaceholder =
+    draftRevision === 0 && !dirty && draftSource.trim() === DEFAULT_WORKFLOW_DRAFT_SOURCE.trim();
 
   const updateSource = (source: string) => {
     const parsed = parseWorkflowSource(source);
@@ -3022,7 +3044,7 @@ export function WorkflowDraftsSection({
                   <Button
                     className="control-button"
                     onPress={() => {
-                      setPublished(false);
+                      clearValidation();
                       setStage("graph");
                     }}
                   >
@@ -3359,11 +3381,13 @@ export function WorkflowDraftsSection({
             ? "Validation, simulation et publication sont désactivées en lecture seule."
             : published
               ? `Cette révision (${String(draftRevision)}) est déjà publiée. Ouvrez Exécutions pour lancer une exécution ou préparez une nouvelle révision.`
-              : dirty
-                ? "Enregistrez vos modifications avant de valider, simuler ou publier."
-                : !validationPassed
-                  ? "Validez le brouillon sans erreur pour activer la simulation et la publication."
-                  : "Vérifiez les informations du workflow pour activer la publication."}
+              : unchangedSincePublish
+                ? "Modifiez puis enregistrez une nouvelle révision du brouillon avant de publier une nouvelle version."
+                : dirty
+                  ? "Enregistrez vos modifications avant de valider, simuler ou publier."
+                  : !validationPassed
+                    ? "Validez le brouillon sans erreur pour activer la simulation et la publication."
+                    : "Vérifiez les informations du workflow pour activer la publication."}
         </p>
       ) : null}
 
@@ -3873,6 +3897,11 @@ export function WorkflowDraftsSection({
                       const isShown =
                         selectedVersion?.id === wf.versionId && selectedVersion.visible;
                       const actionVerb = isShown ? "Masquer le graphe" : "Voir le graphe";
+                      const accessibleWorkflowTitle = workflowAccessibleName(
+                        wf.id,
+                        wf.version,
+                        wf.versionId,
+                      );
                       return (
                         <li key={`${wf.id}-${String(wf.version)}`} className="space-list-row">
                           <strong title={wf.id}>
@@ -3888,7 +3917,7 @@ export function WorkflowDraftsSection({
                             <Button
                               className="control-button"
                               aria-pressed={isShown}
-                              aria-label={`${actionVerb} — ${displayTitle} v${String(wf.version)}`}
+                              aria-label={`${actionVerb} — ${accessibleWorkflowTitle}`}
                               onPress={() => {
                                 if (
                                   navigationTarget?.kind === "workflow" &&

@@ -1485,19 +1485,19 @@ describe("M309v2 Shard H — SettingsSpace & Settings Panels", () => {
     expect(screen.getByTestId("capacity-limit-error")).toHaveTextContent(/Champ requis/i);
     expect(screen.getByRole("button", { name: "Enregistrer la capacité" })).toBeDisabled();
 
-    // AUI-4543: with empty budget input, chart does NOT say "Aperçu des paliers du plafond saisi"
+    // AUI-4543 & AUI-1013: with empty budget input, chart displays persisted service ceiling (not modification preview)
     expect(screen.getByTestId("budget-chart-source-caption")).toHaveTextContent(
-      /plafond confirmé par le service/i,
+      /plafond actuel enregistré sur le service.*25,00/i,
     );
     expect(screen.getByTestId("budget-allocation-chart")).not.toHaveTextContent(
-      /Aperçu des paliers du plafond saisi/i,
+      /Aperçu de modification des paliers/i,
     );
 
     // AUI-4542: retryable failure then retryPreserved succeeds with preserved amount
     const budgetInput = screen.getByLabelText("Nouveau plafond en USD");
     await user.type(budgetInput, "42");
     expect(screen.getByTestId("budget-chart-source-caption")).toHaveTextContent(
-      /aperçu de la nouvelle saisie/i,
+      /aperçu de modification/i,
     );
     await user.click(screen.getByRole("button", { name: "Enregistrer le budget" }));
     const retryBtn = await screen.findByRole("button", {

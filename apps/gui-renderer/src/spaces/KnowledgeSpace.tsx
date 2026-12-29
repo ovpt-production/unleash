@@ -11,6 +11,7 @@ import type {
   DiffDocument,
   GuiQueryInput,
   MarkdownDocumentAst,
+  QueryResponse,
   TransportAdapter,
 } from "../ipc/types";
 import { useRuntimeContext } from "../ipc/runtimeContext";
@@ -237,25 +238,79 @@ type ConnectorAccountSummary = {
   readonly alias: string | null;
 };
 
+const MAX_CONNECTOR_ACCOUNT_PAGES = 20;
+
 function decodeActiveConnectorAccounts(value: unknown): readonly ConnectorAccountSummary[] {
-  return decodeRecordList(value, ["accounts", "connectors", "items"]).flatMap((record) => {
+  const byId = new Map<string, ConnectorAccountSummary>();
+  for (const record of decodeRecordList(value, ["accounts", "connectors", "items"])) {
     const id = readOptionalString(record, "account_id");
-    if (!id) return [];
+    if (!id || byId.has(id)) continue;
     const status = readString(record, "status", "unknown");
-    if (status !== "active" && status !== "connected") return [];
+    if (status !== "active" && status !== "connected") continue;
     const alias =
       readOptionalString(record, "tenant_or_workspace_id") ??
       readOptionalString(record, "principal_subject_id") ??
       readOptionalString(record, "profile_ref");
-    return [
-      {
-        id,
-        provider: readString(record, "provider", "unknown"),
-        status,
-        alias,
-      },
-    ];
-  });
+    byId.set(id, {
+      id,
+      provider: readString(record, "provider", "unknown"),
+      status,
+      alias,
+    });
+  }
+  return [...byId.values()];
+}
+
+// AUI-0788 : pagine ListConnectorAccounts via next_cursor afin d'exposer tous les comptes actifs.
+async function loadAllConnectorAccountPages(
+  transport: TransportAdapter,
+  firstRequest: GuiQueryInput,
+  current: () => boolean,
+): Promise<QueryResponse> {
+  const firstReply = await transport.executeQuery("ListConnectorAccounts", firstRequest);
+  if (!current()) return firstReply;
+  const firstPage = asOptionalRecord(firstReply.result);
+  let nextCursor = firstPage ? readOptionalString(firstPage, "next_cursor") : null;
+  if (!nextCursor) return firstReply;
+
+  const collected: Record<string, unknown>[] = [
+    ...decodeRecordList(firstReply.result, ["accounts", "connectors", "items"]),
+  ];
+  const seenIds = new Set<string>(
+    collected.flatMap((record) => {
+      const id = readOptionalString(record, "account_id");
+      return id ? [id] : [];
+    }),
+  );
+  const seenCursors = new Set<string>();
+  let lastReply = firstReply;
+
+  for (let page = 1; page < MAX_CONNECTOR_ACCOUNT_PAGES && nextCursor !== null; page += 1) {
+    if (seenCursors.has(nextCursor)) break;
+    seenCursors.add(nextCursor);
+    const reply = await transport.executeQuery("ListConnectorAccounts", {
+      ...firstRequest,
+      payload: { ...firstRequest.payload, opaque_cursor: nextCursor },
+    });
+    if (!current()) return firstReply;
+    lastReply = reply;
+    for (const record of decodeRecordList(reply.result, ["accounts", "connectors", "items"])) {
+      const id = readOptionalString(record, "account_id");
+      if (id && seenIds.has(id)) continue;
+      if (id) seenIds.add(id);
+      collected.push(record);
+    }
+    const pageRec = asOptionalRecord(reply.result);
+    nextCursor = pageRec ? readOptionalString(pageRec, "next_cursor") : null;
+  }
+
+  return {
+    ...lastReply,
+    result: {
+      accounts: collected,
+      next_cursor: nextCursor,
+    },
+  };
 }
 
 function IndexStatus({ data }: { data: KnowledgeData }) {
@@ -444,13 +499,15 @@ export function KnowledgeSpace({
     [activeProject, committedFilter.kind, committedFilter.query, daemonReady, effectiveCursor],
   );
 
-  // AUI-0788 : ne charger les comptes connecteurs qu'à l'ouverture de « Documents connectés » (P1-UI-04).
+  // AUI-0788 : ne charger les comptes connecteurs qu'à l'ouverture de « Documents connectés » (P1-UI-04),
+  // en paginant toutes les pages via next_cursor pour ne masquer aucun compte actif.
   const connectorAccountsRead = useIpcRead(
     transport,
     "ListConnectorAccounts",
     resourcesOpen && daemonReady && activeProject ? EMPTY_ACCOUNTS_REQ : null,
     decodeActiveConnectorAccounts,
     resourcesAttempt,
+    loadAllConnectorAccountPages,
   );
   const activeAccounts = useMemo(
     () =>

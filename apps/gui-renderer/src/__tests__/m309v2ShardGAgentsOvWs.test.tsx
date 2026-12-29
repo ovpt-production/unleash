@@ -1594,9 +1594,12 @@ describe("M309 v2 Shard G — Agents, Missions, Vue d’ensemble, Workspaces & G
         <WorkspacesSpace transport={transport} daemonReady />
       </RuntimeContext.Provider>,
     );
-    expect(await screen.findByTestId("persistent-workspace-storage-gauge")).toHaveTextContent(
-      /10 000 entrées.*profondeur 16/i,
+    const storageCaption = await screen.findByTestId("persistent-workspace-storage-caption");
+    expect(storageCaption).toHaveAttribute(
+      "title",
+      expect.stringMatching(/10 000 entrées.*profondeur 16/i),
     );
+    expect(storageCaption).toHaveTextContent(/Occupation estimée/i);
   });
 
   it("AUI-3527, AUI-3635, AUI-3984, AUI-4567 & AUI-4568 : actualisation jauge, identifiant complet, retour dossier persistant et cibles nav", async () => {

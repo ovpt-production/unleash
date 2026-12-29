@@ -820,6 +820,7 @@ export function WorkflowGraph({
                     height,
                     transform: `scale(${String(zoom)})`,
                     "--graph-zoom": String(zoom),
+                    "--wf-zoom": String(zoom),
                   } as CSSProperties
                 }
               >

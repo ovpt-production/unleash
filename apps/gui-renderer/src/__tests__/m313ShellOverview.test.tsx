@@ -507,7 +507,7 @@ describe("M313 Phase 1 — Shell / TopBar / PersistentWorkspaceBanner / Overview
     );
     const c14PillUnconfigured = screen.getByTestId("persistent-workspace-c14-pill");
     expect(c14PillUnconfigured.getAttribute("title") ?? "").not.toMatch(/\bC14\b/);
-    expect(c14PillUnconfigured.textContent ?? "").not.toMatch(/\bC14\b/);
+    expect(c14PillUnconfigured.textContent).not.toMatch(/\bC14\b/);
   });
 
   it("R2-VIS-B-021: unifie la navigation Cloud/Airgap (Chat, Compétences, Dossier, Workflows, Activité), retire Compétences & rôles, ajoute profil/Déconnexion au tiroir mobile, affiche 0 / 5 actives et masque filtres/Ouvrir par identifiant à 0 run", async () => {
@@ -534,7 +534,7 @@ describe("M313 Phase 1 — Shell / TopBar / PersistentWorkspaceBanner / Overview
     expect(
       within(primaryCloud)
         .getAllByRole("tab")
-        .map((el) => el.textContent?.trim()),
+        .map((el) => el.textContent.trim()),
     ).toEqual(["Chat", "Compétences", "Dossier", "Workflows", "Activité"]);
 
     rerender(
@@ -554,7 +554,7 @@ describe("M313 Phase 1 — Shell / TopBar / PersistentWorkspaceBanner / Overview
     expect(
       within(primaryAirgap)
         .getAllByRole("tab")
-        .map((el) => el.textContent?.trim()),
+        .map((el) => el.textContent.trim()),
     ).toEqual(["Chat", "Compétences", "Dossier", "Workflows", "Activité"]);
     expect(screen.getByTestId("mobile-drawer-brand")).toBeInTheDocument();
     expect(screen.getByTestId("mobile-drawer-account")).toHaveTextContent("Alice Martin");
@@ -671,7 +671,7 @@ describe("M313 Phase 1 — Shell / TopBar / PersistentWorkspaceBanner / Overview
       </RuntimeContext.Provider>,
     );
 
-    const occurrences = (container.textContent ?? "").match(/Confiné par AI-Guard/g) ?? [];
+    const occurrences = container.textContent.match(/Confiné par AI-Guard/g) ?? [];
     expect(occurrences).toHaveLength(1);
     expect(within(screen.getByRole("banner")).queryByText("Confiné par AI-Guard")).toBeNull();
   });

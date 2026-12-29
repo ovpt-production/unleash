@@ -172,7 +172,7 @@ describe("M313 Phase 1 — WorkflowsSpace / WorkflowRunPanel / GuardSettings", (
 
     // Déclencher un Retour navigateur (popstate vers /workflows/timeline) sans perdre le brouillon silencieusement
     window.history.replaceState(null, "", "/workflows/timeline");
-    await act(async () => {
+    act(() => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
 

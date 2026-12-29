@@ -238,7 +238,7 @@ describe("Mandat M213 (Astra 185-R3) — Correctifs GUI cœur", () => {
       const numeric = Number(normalizeSpaces(metric).split(" ")[0]?.replace(",", ".") ?? "NaN");
       expect(numeric).toBe(expected);
       if (text === "0" || text === "0,00") {
-        expect(figure.textContent).toContain("Aperçu des paliers du plafond saisi");
+        expect(figure.textContent).toContain("Aperçu de modification des paliers");
         expect(aria).not.toContain("10,00");
       }
     }
@@ -326,7 +326,7 @@ describe("Mandat M213 (Astra 185-R3) — Correctifs GUI cœur", () => {
     fireEvent.change(field, { target: { value: "0" } });
     const shown = readMetric();
     const label = figure.getAttribute("aria-label") ?? "";
-    expect(figure.textContent).toContain("Aperçu des paliers du plafond saisi");
+    expect(figure.textContent).toContain("Aperçu de modification des paliers");
 
     await clickNode("Enregistrer le budget");
     const patch = bus.commands("SetSettings")[0]?.request.payload.patch as

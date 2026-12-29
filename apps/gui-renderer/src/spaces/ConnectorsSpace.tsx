@@ -1080,7 +1080,7 @@ export function ConnectorsSpace({
                 >
                   {selectedResource
                     ? `Synchroniser « ${selectedResource.title} »`
-                    : "Synchroniser les documents"}
+                    : "Actualiser le premier document admissible"}
                 </Button>
               </div>
               {!selectedActiveAccount ? (

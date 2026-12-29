@@ -13,6 +13,7 @@ import {
   reportReference,
   reportDate,
   reportSectionLabel,
+  reportTitle,
   type ReportChoice,
   type ReportSnapshot,
 } from "./reportPresentation";
@@ -155,15 +156,14 @@ export function ReportComparison({
   const [detailsOpen, setDetailsOpen] = useState(() => {
     const initialRightId = readUrlSearchParam("compareReport");
     return Boolean(
-      initialRightId &&
-      initialRightId !== reportId &&
-      reports.some((report) => report.reportId === initialRightId),
+      initialRightId && initialRightId.trim().length > 0 && initialRightId !== reportId,
     );
   });
   const [retry, setRetry] = useState(0);
   const [snapshotRetry, setSnapshotRetry] = useState(0);
   const candidates = reports.filter((report) => report.reportId !== reportId);
-  const rightSelected = candidates.some((report) => report.reportId === rightId);
+  // AUI-1073 : résoudre le second rapport par identifiant même s'il n'est pas encore dans la page courante.
+  const rightSelected = rightId.trim().length > 0 && rightId !== reportId;
   useUrlSearchParamSync({
     compareReport: rightSelected ? rightId : null,
     compareCursor: rightSelected ? cursor : null,
@@ -218,12 +218,28 @@ export function ReportComparison({
       <div className="catalog-details-body">
         <SmartField
           label="Rapport de comparaison"
-          options={candidates.map((report) => ({
-            value: report.reportId,
-            label: reportChoiceLabel(report, projectName),
-            description: reportDate(report.capturedAt),
-            keywords: [report.reportId],
-          }))}
+          options={[
+            ...candidates.map((report) => ({
+              value: report.reportId,
+              label: reportChoiceLabel(report, projectName),
+              description: reportDate(report.capturedAt),
+              keywords: [report.reportId],
+            })),
+            ...(rightSelected && !candidates.some((report) => report.reportId === rightId)
+              ? [
+                  {
+                    value: rightId,
+                    label: rightSnapshot
+                      ? reportTitle(rightSnapshot.title, rightSnapshot.scope, rightId, projectName)
+                      : reportReference(rightId),
+                    description: rightSnapshot
+                      ? reportDate(rightSnapshot.capturedAt)
+                      : "Sélectionné depuis l’URL (hors page courante)",
+                    keywords: [rightId],
+                  },
+                ]
+              : []),
+          ]}
           value={rightSelected ? rightId : ""}
           onValueChange={(id) => {
             setSelection({ rightId: id, cursor: null, cursorHistory: [] });

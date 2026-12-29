@@ -210,6 +210,32 @@ type DecodedSkillDraft = {
   readonly structuredBase: StructuredSkillBundleBase | null;
 };
 
+function extractEvaluationReportIdFromRef(ref: string | null | undefined): string | null {
+  if (!ref) return null;
+  const trimmed = ref.trim();
+  const raw = trimmed.startsWith("evaluation-report:")
+    ? trimmed.slice("evaluation-report:".length).trim()
+    : trimmed;
+  return isValidUuid(raw) ? raw : null;
+}
+
+function decodeEvaluationVerdict(value: unknown): "passed" | "failed" | "unknown" {
+  const rec = asOptionalRecord(value);
+  if (!rec) return "unknown";
+  const result = readOptionalString(rec, "result")?.trim().toLowerCase();
+  if (result === "passed") return "passed";
+  if (result === "failed") return "failed";
+  const judgment = asOptionalRecord(rec.judgment);
+  const verdict = judgment ? readOptionalString(judgment, "verdict")?.trim().toLowerCase() : null;
+  if (verdict === "passed") return "passed";
+  if (verdict === "failed") return "failed";
+  const structural = asOptionalRecord(rec.structural_validation);
+  if (structural && typeof structural.passed === "boolean") {
+    return structural.passed ? "passed" : "failed";
+  }
+  return "unknown";
+}
+
 function readValidReceiptUuid(value: unknown): string | null {
   return typeof value === "string" && isValidUuid(value) ? value.trim() : null;
 }
@@ -621,8 +647,84 @@ export function SkillDraftEditor({
     onDirtyChange?.(hasUnsavedChanges);
   }, [hasUnsavedChanges, onDirtyChange]);
 
+  const [validationVerdictState, setValidationVerdictState] = useState<
+    | { readonly kind: "idle" }
+    | { readonly kind: "checking"; readonly revision: number }
+    | { readonly kind: "failed"; readonly revision: number; readonly message: string }
+    | {
+        readonly kind: "error";
+        readonly revision: number;
+        readonly reportId: string | null;
+        readonly message: string;
+      }
+  >({ kind: "idle" });
+  const validationCheckSeqRef = useRef(0);
+
+  const verifyValidationReportVerdict = (reportId: string | null, validatedRev: number) => {
+    validationCheckSeqRef.current += 1;
+    const seq = validationCheckSeqRef.current;
+    if (!reportId) {
+      setValidatedRevision(null);
+      setValidationVerdictState({
+        kind: "error",
+        revision: validatedRev,
+        reportId: null,
+        message:
+          "Aucun identifiant de rapport de validation renvoyé par le service : impossible de confirmer le verdict « passed » avant publication.",
+      });
+      return;
+    }
+    setValidatedRevision(null);
+    setValidationVerdictState({ kind: "checking", revision: validatedRev });
+    void transport
+      .executeQuery("GetEvaluationReport", {
+        project_id: projectId,
+        payload: { evaluation_report_id: reportId },
+      })
+      .then(
+        (response) => {
+          if (validationCheckSeqRef.current !== seq) return;
+          const verdict = decodeEvaluationVerdict(response.result);
+          if (verdict === "passed") {
+            setValidatedRevision(validatedRev);
+            setValidationVerdictState({ kind: "idle" });
+          } else if (verdict === "failed") {
+            setValidatedRevision(null);
+            setValidationVerdictState({
+              kind: "failed",
+              revision: validatedRev,
+              message:
+                "La vérification du brouillon a échoué (verdict : failed). Corrigez les consignes puis relancez la vérification avant de publier.",
+            });
+          } else {
+            setValidatedRevision(null);
+            setValidationVerdictState({
+              kind: "error",
+              revision: validatedRev,
+              reportId,
+              message:
+                "Le verdict du rapport de validation est indisponible ou non confirmé : la publication reste bloquée.",
+            });
+          }
+        },
+        () => {
+          if (validationCheckSeqRef.current !== seq) return;
+          setValidatedRevision(null);
+          setValidationVerdictState({
+            kind: "error",
+            revision: validatedRev,
+            reportId,
+            message:
+              "Impossible de lire le rapport de validation pour confirmer le verdict « passed ».",
+          });
+        },
+      );
+  };
+
   const command = useSpaceCommand(transport, (operation, receipt) => {
     if (operation === "CreateSkillDraft" || operation === "SaveSkillDraft") {
+      validationCheckSeqRef.current += 1;
+      setValidationVerdictState({ kind: "idle" });
       setRevision(receipt.new_revision);
       if (saving.current) {
         setSaved({ name: saving.current.name, content: saving.current.content });
@@ -635,7 +737,14 @@ export function SkillDraftEditor({
       setValidatedRevision(null);
     } else if (operation === "ValidateSkill") {
       setRevision(receipt.new_revision);
-      setValidatedRevision(receipt.state === "completed" ? receipt.new_revision : null);
+      if (receipt.state !== "completed") {
+        setValidatedRevision(null);
+        setValidationVerdictState({ kind: "idle" });
+      } else {
+        // AUI-0816 : inspecter le verdict métier du rapport (passed vs failed) avant d'autoriser la publication.
+        const reportId = extractEvaluationReportIdFromRef(receipt.result_ref);
+        verifyValidationReportVerdict(reportId, receipt.new_revision);
+      }
     }
     onChange();
   });
@@ -1014,6 +1123,43 @@ export function SkillDraftEditor({
               <p className="catalog-caption">
                 Enregistrez vos modifications avant de vérifier ou de publier.
               </p>
+            ) : validationVerdictState.kind === "checking" ? (
+              <p
+                className="catalog-caption"
+                role="status"
+                data-testid="skill-validation-checking-notice"
+              >
+                Vérification du verdict du rapport de validation…
+              </p>
+            ) : validationVerdictState.kind === "failed" ? (
+              <div
+                className="space-error-box"
+                role="alert"
+                data-testid="skill-validation-failed-alert"
+              >
+                <span>{validationVerdictState.message}</span>
+              </div>
+            ) : validationVerdictState.kind === "error" ? (
+              <div
+                className="space-error-box"
+                role="alert"
+                data-testid="skill-validation-verdict-error"
+              >
+                <span>{validationVerdictState.message}</span>
+                {validationVerdictState.reportId ? (
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      verifyValidationReportVerdict(
+                        validationVerdictState.reportId,
+                        validationVerdictState.revision,
+                      );
+                    }}
+                  >
+                    Relire le rapport de validation
+                  </Button>
+                ) : null}
+              </div>
             ) : !isValidated ? (
               <p className="catalog-caption" data-testid="skill-validation-required-notice">
                 Vérifiez cette révision du brouillon avant de pouvoir la publier.

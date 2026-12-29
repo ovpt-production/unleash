@@ -125,12 +125,6 @@ function installResponsiveMatchMedia(initialWidth: number) {
       },
       media: query,
       onchange: null,
-      addListener: (cb: () => void) => {
-        listeners.add(cb);
-      },
-      removeListener: (cb: () => void) => {
-        listeners.delete(cb);
-      },
       addEventListener: (_type: string, cb: EventListenerOrEventListenerObject) => {
         if (typeof cb === "function") listeners.add(cb as () => void);
       },
@@ -138,7 +132,7 @@ function installResponsiveMatchMedia(initialWidth: number) {
         if (typeof cb === "function") listeners.delete(cb as () => void);
       },
       dispatchEvent: () => true,
-    } as MediaQueryList;
+    } as unknown as MediaQueryList;
   });
 
   Object.defineProperty(window, "matchMedia", {
@@ -244,7 +238,7 @@ describe("M313 Phase 1 — Chat, Terminals, CSS, A11y, Identity & Router (16 ano
         }),
         SearchEvents: okQuery({ items: [], next_cursor: null }),
         ReadEvidence: ({ payload }) => {
-          seenReadEvidencePayloads.push(payload as Record<string, unknown>);
+          seenReadEvidencePayloads.push(payload);
           return okQuery({
             evidence: {
               evidence_id: (payload as { evidence_id?: string }).evidence_id ?? SHA_EVIDENCE,
@@ -571,15 +565,15 @@ describe("M313 Phase 1 — Chat, Terminals, CSS, A11y, Identity & Router (16 ano
     replyStep = 1;
     await user.click(screen.getByRole("button", { name: "Actualiser" }));
     await screen.findByText("Première nouvelle réponse");
-    const firstAnnouncement = liveRegion?.textContent?.trim() ?? "";
+    const firstAnnouncement = liveRegion?.textContent.trim() ?? "";
     expect(firstAnnouncement).toContain("Nouvelle réponse de l’assistant reçue.");
 
     replyStep = 2;
     await user.click(screen.getByRole("button", { name: "Actualiser" }));
     await waitFor(() => {
-      expect(liveRegion?.textContent?.trim()).not.toBe(firstAnnouncement);
+      expect(liveRegion?.textContent.trim()).not.toBe(firstAnnouncement);
     });
-    const secondAnnouncement = liveRegion?.textContent?.trim() ?? "";
+    const secondAnnouncement = liveRegion?.textContent.trim() ?? "";
     expect(secondAnnouncement).toContain("Nouvelle réponse de l’assistant reçue.");
     expect(secondAnnouncement).not.toBe(firstAnnouncement);
   });
@@ -648,7 +642,7 @@ describe("M313 Phase 1 — Chat, Terminals, CSS, A11y, Identity & Router (16 ano
 
     const options = screen.getAllByRole("option");
     expect(options).toHaveLength(2);
-    const optionsText = options.map((opt) => opt.textContent ?? "").join(" | ");
+    const optionsText = options.map((opt) => opt.textContent).join(" | ");
     expect(optionsText).toContain("qwen3:8b");
     expect(optionsText).toContain("Prêt");
     expect(optionsText).toContain("llama-3.3-70b");
@@ -658,8 +652,10 @@ describe("M313 Phase 1 — Chat, Terminals, CSS, A11y, Identity & Router (16 ano
       /Local uniquement|Auto-hébergé|CA privée|mTLS|· serveur|· API/i,
     );
 
-    await user.click(options[1]!);
-    const adminDetails = dialog.getByTestId("chat-profile-admin") as HTMLDetailsElement;
+    const secondOption = options[1];
+    expect(secondOption).toBeDefined();
+    if (secondOption) await user.click(secondOption);
+    const adminDetails = dialog.getByTestId<HTMLDetailsElement>("chat-profile-admin");
     expect(adminDetails.open).toBe(false);
     expect(within(adminDetails).getByText("Auto-hébergé")).toBeInTheDocument();
     expect(within(adminDetails).getByText("CA privée + mTLS")).toBeInTheDocument();
@@ -772,6 +768,12 @@ describe("M313 Phase 1 — Chat, Terminals, CSS, A11y, Identity & Router (16 ano
     const user = userEvent.setup();
     const closeSpy = vi.fn();
     let resolveSub: ((sub: StreamSubscription) => void) | null = null;
+    const subscribeEventsSpy = vi.fn(
+      () =>
+        new Promise<StreamSubscription>((resolve) => {
+          resolveSub = resolve;
+        }),
+    );
     const transport: TransportAdapter = {
       executeQuery: vi.fn().mockResolvedValue(okQuery({ items: [] })),
       submitCommand: vi.fn().mockResolvedValue({
@@ -785,12 +787,7 @@ describe("M313 Phase 1 — Chat, Terminals, CSS, A11y, Identity & Router (16 ano
         result_ref: null,
         event_cursor: { stream_id: STREAM_ID, sequence: 1 },
       } satisfies CommandReceipt),
-      subscribeEvents: vi.fn(
-        () =>
-          new Promise<StreamSubscription>((resolve) => {
-            resolveSub = resolve;
-          }),
-      ),
+      subscribeEvents: subscribeEventsSpy,
       renderMarkdownAst: vi.fn().mockResolvedValue({ blocks: [], truncated: false }),
       listExposedOperations: () => Promise.resolve([]),
     };
@@ -806,7 +803,8 @@ describe("M313 Phase 1 — Chat, Terminals, CSS, A11y, Identity & Router (16 ano
       </RuntimeContext.Provider>,
     );
 
-    const details = container.querySelector("details.space-parity-drawer") as HTMLDetailsElement;
+    const details = container.querySelector<HTMLDetailsElement>("details.space-parity-drawer");
+    expect(details).not.toBeNull();
     await user.click(screen.getByText("Commandes avancées", { selector: "summary" }));
     // Si mode développeur requis pour accéder à SubscribeEvents brut, l'activer si besoin
     if (!screen.queryByRole("button", { name: /SubscribeEvents/i })) {
@@ -814,11 +812,13 @@ describe("M313 Phase 1 — Chat, Terminals, CSS, A11y, Identity & Router (16 ano
     }
     await user.click(screen.getByRole("button", { name: /SubscribeEvents/i }));
     await user.click(screen.getByRole("button", { name: /Exécuter l'opération/i }));
-    expect(transport.subscribeEvents).toHaveBeenCalledTimes(1);
+    expect(subscribeEventsSpy).toHaveBeenCalledTimes(1);
 
     // Replier le tiroir AVANT que subscribeEvents ne résolve et laisser l'événement toggle s'exécuter
-    details.open = false;
-    fireEvent(details, new Event("toggle"));
+    if (details) {
+      details.open = false;
+      fireEvent(details, new Event("toggle"));
+    }
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });

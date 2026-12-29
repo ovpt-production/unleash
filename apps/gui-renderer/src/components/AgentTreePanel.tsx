@@ -302,7 +302,7 @@ export function AgentTreePanel({
           <Label className="filter-label">Filtre agents</Label>
           <Input
             className="control-input"
-            placeholder="Nom, rôle, état, modèle..."
+            placeholder="Nom, rôle, état, modèle…"
             data-testid="agent-filter-input"
             onCompositionStart={() => {
               setIsComposing(true);

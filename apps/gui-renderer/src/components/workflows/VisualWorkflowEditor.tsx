@@ -229,6 +229,13 @@ export function VisualWorkflowEditor({
     readonly bindingKey: string;
     readonly entry: RoleRegistryEntry;
   } | null>(null);
+  const [seenRolesByChoice, setSeenRolesByChoice] = useState<
+    ReadonlyMap<string, RoleRegistryEntry>
+  >(() => new Map());
+  const [crossPageMatches, setCrossPageMatches] = useState<{
+    readonly key: string;
+    readonly entries: readonly RoleRegistryEntry[];
+  }>({ key: "", entries: [] });
   const activeRoleCursor = roleCursors.at(-1) ?? null;
   const query = useMemo<GuiQueryInput | null>(
     () =>
@@ -247,8 +254,29 @@ export function VisualWorkflowEditor({
   );
   const rolesRead = useIpcRead(transport, "SearchRoles", query, decodeRoleSearchPage, rolesAttempt);
   const rolePage = rolesRead.state === "ready" ? rolesRead.data : null;
-  const roles = rolePage?.items ?? [];
+  const roles = useMemo(() => rolePage?.items ?? [], [rolePage]);
   const nextRoleCursor = rolePage?.nextCursor ?? null;
+
+  // AUI-0896 : accumule les rôles vus sur les pages parcourues pour détecter les homonymes multi-pages
+  useEffect(() => {
+    if (roles.length === 0) return;
+    setSeenRolesByChoice((prev) => {
+      let changed = false;
+      const next = new Map(prev);
+      for (const entry of roles) {
+        if (!next.has(entry.choiceKey)) {
+          next.set(entry.choiceKey, entry);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [roles]);
+
+  useEffect(() => {
+    setSeenRolesByChoice(new Map());
+    setCrossPageMatches({ key: "", entries: [] });
+  }, [projectId]);
   const node = document && selectedPath ? workflowNodeAt(document, selectedPath) : null;
   const currentNodeId = readString(node ?? {}, "id");
   const otherStepIds = useMemo(
@@ -277,11 +305,107 @@ export function VisualWorkflowEditor({
   const role = asOptionalRecord(asOptionalRecord(bindings[binding])?.role);
   const roleId = readString(role ?? {}, "id");
   const roleVersion = readNumber(role ?? {}, "version", 0);
+
+  // AUI-0896 : vérifie sur les pages suivantes si le rôle sélectionné possède des homonymes dans d’autres portées
+  useEffect(() => {
+    if (
+      !projectId ||
+      !roleId ||
+      roleVersion <= 0 ||
+      (!nextRoleCursor && roleCursors.length === 0)
+    ) {
+      return;
+    }
+    const checkKey = `${projectId}:${roleId}@${String(roleVersion)}`;
+    if (crossPageMatches.key === checkKey) {
+      return;
+    }
+    const state = { cancelled: false };
+    void (async () => {
+      const found = new Map<string, RoleRegistryEntry>();
+      for (const entry of roles) {
+        if (entry.id === roleId && entry.version === roleVersion) {
+          found.set(entry.choiceKey, entry);
+        }
+      }
+      let cursor: string | null = nextRoleCursor;
+      let pages = 0;
+      try {
+        while (cursor && pages < 10) {
+          const resp = await transport.executeQuery("SearchRoles", {
+            project_id: projectId,
+            payload: {
+              query: roleId,
+              status: "published",
+              page_size: 100,
+              opaque_cursor: cursor,
+            },
+          });
+          if (state.cancelled) return;
+          const decoded = decodeRoleSearchPage(resp.result);
+          for (const entry of decoded.items) {
+            if (entry.id === roleId && entry.version === roleVersion) {
+              found.set(entry.choiceKey, entry);
+            }
+          }
+          pages += 1;
+          if (!decoded.nextCursor || decoded.nextCursor === cursor) break;
+          cursor = decoded.nextCursor;
+        }
+      } catch {
+        // Ignore transient lookup failures; page-level detection remains active
+      }
+      if (!state.cancelled) {
+        setCrossPageMatches({ key: checkKey, entries: Array.from(found.values()) });
+      }
+    })();
+    return () => {
+      state.cancelled = true;
+    };
+  }, [
+    crossPageMatches.key,
+    nextRoleCursor,
+    projectId,
+    roleCursors.length,
+    roleId,
+    roleVersion,
+    roles,
+    transport,
+  ]);
+
+  const knownRolePool = useMemo(() => {
+    const merged = new Map<string, RoleRegistryEntry>();
+    for (const entry of seenRolesByChoice.values()) {
+      merged.set(entry.choiceKey, entry);
+    }
+    for (const entry of roles) {
+      merged.set(entry.choiceKey, entry);
+    }
+    if (crossPageMatches.key === `${projectId ?? ""}:${roleId}@${String(roleVersion)}`) {
+      for (const entry of crossPageMatches.entries) {
+        merged.set(entry.choiceKey, entry);
+      }
+    }
+    return Array.from(merged.values());
+  }, [crossPageMatches, projectId, roleId, roleVersion, roles, seenRolesByChoice]);
+
   const roleKeyCounts = new Map<string, number>();
-  for (const entry of roles) {
+  for (const entry of knownRolePool) {
     const pairKey = `${entry.id}@${String(entry.version)}`;
     roleKeyCounts.set(pairKey, (roleKeyCounts.get(pairKey) ?? 0) + 1);
   }
+  const homonymScopesForSelected = useMemo(() => {
+    if (!roleId || roleVersion <= 0) return [] as string[];
+    return knownRolePool
+      .filter((entry) => entry.id === roleId && entry.version === roleVersion)
+      .map((entry) => {
+        const scope = entry.scopeKind ? (SCOPE_LABELS[entry.scopeKind] ?? entry.scopeKind) : "";
+        const ns = entry.namespace;
+        const vid = entry.versionId ? `#${entry.versionId.slice(0, 8)}` : "";
+        return [scope, ns, vid].filter(Boolean).join(" · ");
+      })
+      .filter(Boolean);
+  }, [knownRolePool, roleId, roleVersion]);
   const visibleRoles: readonly RoleRegistryEntry[] = (() => {
     const base = [...roles];
     if (
@@ -717,10 +841,34 @@ export function VisualWorkflowEditor({
                   </div>
                 ) : null}
                 {roleSelectionAmbiguous ? (
-                  <p className="space-muted" role="status">
-                    Plusieurs espaces de noms publient « {roleId} » v{String(roleVersion)} : le
-                    format de liaison de workflow ne distingue pas l’espace de noms et résoudra la
-                    portée prioritaire du projet.
+                  <p
+                    className="space-warning-box"
+                    role="status"
+                    data-testid="role-selection-ambiguous"
+                  >
+                    Plusieurs espaces de noms publient « {roleId} » v{String(roleVersion)}
+                    {homonymScopesForSelected.length > 0
+                      ? ` (${homonymScopesForSelected.join(" ; ")})`
+                      : ""}
+                    {" : "}le format de liaison de workflow ne distingue pas l’espace de noms et
+                    résoudra la portée prioritaire du projet.
+                  </p>
+                ) : null}
+                {selectedRoleEntry &&
+                (selectedRoleEntry.scopeKind || selectedRoleEntry.versionId) ? (
+                  <p className="space-muted" data-testid="role-selection-qualification">
+                    Portée qualifiée :{" "}
+                    {[
+                      selectedRoleEntry.scopeKind
+                        ? (SCOPE_LABELS[selectedRoleEntry.scopeKind] ?? selectedRoleEntry.scopeKind)
+                        : "",
+                      selectedRoleEntry.namespace,
+                      selectedRoleEntry.versionId
+                        ? `version_id ${selectedRoleEntry.versionId.slice(0, 8)}`
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </p>
                 ) : null}
                 <p className="space-muted">

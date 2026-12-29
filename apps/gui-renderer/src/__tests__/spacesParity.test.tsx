@@ -658,10 +658,27 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
             template_id: "template.reconcile-csv",
             planned_effects: ["Création mission mécanique (aucun agent)"],
           }),
+        GetGuidedSetupValidation: ({ payload }) =>
+          okQuery({
+            validation_id: VALIDATION_REPORT_ID,
+            draft_id: payload.draft_id,
+            draft_revision: 1,
+            status: "valid",
+            diagnostics: [],
+            missing_prerequisites: [],
+          }),
       },
       commands: {
         CreateGuidedSetupDraft: ({ command_id, aggregate_id }) =>
           okReceipt(command_id, aggregate_id, "completed", 1),
+        ValidateGuidedSetup: ({ command_id, aggregate_id }) =>
+          okReceipt(
+            command_id,
+            aggregate_id,
+            "completed",
+            1,
+            `guided-validation:${VALIDATION_REPORT_ID}`,
+          ),
         CreateAutomationDraft: ({ command_id, aggregate_id }) => {
           automationDraftId = aggregate_id;
           return okReceipt(command_id, aggregate_id, "completed", 1);
@@ -687,8 +704,10 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
       mode: "forbidden",
     });
 
-    // GetSetupPreview affiche réellement sa projection dans un bloc aria-live="polite"
-    await user.click(screen.getByRole("button", { name: /Étape 4/i }));
+    // Étape 3 -> Valider puis Étape 4 -> GetSetupPreview affiche réellement sa projection dans un bloc aria-live="polite"
+    await user.click(screen.getByRole("button", { name: /Étape 3/i }));
+    await user.click(screen.getByRole("button", { name: /^Valider$/i }));
+    await screen.findByRole("heading", { name: "Aperçu avant application" });
     await user.click(screen.getByRole("button", { name: /^Prévisualiser$/i }));
     const previewRegion = await screen.findByTestId("setup-preview-panel");
     expect(previewRegion).toHaveAttribute("aria-live", "polite");
@@ -835,7 +854,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     await user.click(screen.getByRole("button", { name: "Ajouter un agent" }));
     await user.click(screen.getByText("Détails techniques de la tâche"));
     await user.type(screen.getByLabelText(/Tâche associée \(identifiant technique\)/i), ACTION_ID);
-    await user.type(screen.getByLabelText(/Révision de tâche/i), "1");
+    await user.type(screen.getByLabelText(/Révision technique/i), "1");
     await user.click(screen.getByRole("button", { name: /Créer agent/i }));
     expect(transport.commands("CreateAgent")[0]?.request).toMatchObject({
       project_id: PROJECT_ID,
@@ -888,12 +907,19 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
             },
           ],
         }),
+        GetEvaluationReport: okQuery({ result: "passed" }),
       },
       commands: {
         CreateSkillDraft: ({ command_id, aggregate_id }) =>
           okReceipt(command_id, aggregate_id, "accepted", 1),
         ValidateSkill: ({ command_id, aggregate_id }) =>
-          okReceipt(command_id, aggregate_id, "completed", 2),
+          okReceipt(
+            command_id,
+            aggregate_id,
+            "completed",
+            2,
+            `evaluation-report:${VALIDATION_REPORT_ID}`,
+          ),
         PublishSkillVersion: ({ command_id, aggregate_id }) =>
           okReceipt(command_id, aggregate_id, "completed", 3),
         RevokeSkillVersion: ({ command_id, aggregate_id }) =>
@@ -915,7 +941,11 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     await user.click(screen.getByRole("combobox", { name: "Reçu de découverte" }));
     await user.keyboard("{ArrowDown}");
     await user.click(await screen.findByRole("option", { name: "Création consignée" }));
-    await user.click(screen.getByRole("button", { name: "Publier la compétence" }));
+    const publishSkillBtn = screen.getByRole("button", { name: "Publier la compétence" });
+    await waitFor(() => {
+      expect(publishSkillBtn).toBeEnabled();
+    });
+    await user.click(publishSkillBtn);
     expect(transport.commands("PublishSkillVersion")).toHaveLength(1);
 
     await user.click(screen.getByText("Gérer skill.tdd · version 1", { selector: "summary" }));
@@ -1374,7 +1404,9 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     await user.click(screen.getByRole("button", { name: "Connecter le compte" }));
     expect(transport.commands("ConnectAccount")).toHaveLength(1);
 
-    await user.click(screen.getByRole("button", { name: "Synchroniser les documents" }));
+    await user.click(
+      screen.getByRole("button", { name: "Actualiser le premier document admissible" }),
+    );
     expect(transport.commands("RefreshResource")).toHaveLength(1);
   });
 
