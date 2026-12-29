@@ -127,9 +127,11 @@ impl NotionConnector {
         }
         let bot_scopes_vec = user.bot.as_ref().and_then(|b| b.scopes.clone());
         let bot_scope_str = user.bot.as_ref().and_then(|b| b.scope.clone());
-        let workspace = user
-            .bot
-            .and_then(|bot| bot.workspace_name.or(bot.workspace_id));
+        let workspace = user.bot.and_then(|bot| {
+            bot.workspace_id
+                .filter(|id| !id.trim().is_empty())
+                .or(bot.workspace_name)
+        });
         let clean_base = url_without_query(&self.base.base_url);
         let issuer = self.base.redact_uri(None, &clean_base);
         let binding = ProviderPrincipalBinding::new(

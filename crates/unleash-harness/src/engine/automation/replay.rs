@@ -381,7 +381,7 @@ pub trait ReplayActionPort {
     }
 
     /// Transmet au port la projection immuable des résultats de nœuds à la clôture du corps
-    /// (`BodyClosed`), avant l'évaluation de `completion.success_when` (`FIAB-1394`).
+    /// (`BodyClosed`), avant restitution de `completion.success_when` (`FIAB-1394`).
     fn on_body_closed_results(&mut self, _results: &BTreeMap<String, Value>) {}
 
     /// Trace optionnelle de fin d'activation d'un nœud AST (ex. qualification dry-run).
@@ -1100,8 +1100,32 @@ pub fn execute_mechanical_replay_with_context<A: ReplayActionPort, P: ModelCallP
     };
 
     ctx.execute_node(definition.body(), &ExecutionFrame::Root)?;
+    let done = evaluate_completion_guard(definition, &ctx);
+    if ctx.has_automation_rows && matches!(done, Err(AutomationError::GuardUnknown { .. })) {
+        use unleash_domain::workflow_guard::{ROW_TESTS, is_row_path};
+        let mut tests = serde_json::Map::new();
+        crate::compiler::guard_paths::for_each_guard_path(
+            definition.success_when(),
+            "",
+            &mut |guard, path, pointer| {
+                if is_row_path(path.as_str()) {
+                    let truth = match evaluate_guard(guard, &|p| ctx.read_projection(p)) {
+                        Ok(GuardTruth::True) => Value::Bool(true),
+                        Ok(GuardTruth::False) => Value::Bool(false),
+                        _ => Value::Null,
+                    };
+                    let _ = tests.insert(pointer, truth);
+                }
+            },
+        );
+        if !tests.is_empty() {
+            let _ = ctx
+                .results
+                .insert(ROW_TESTS.to_owned(), Value::Object(tests));
+        }
+    }
     ctx.action_port.on_body_closed_results(&ctx.results);
-    evaluate_completion_guard(definition, &ctx)?;
+    done?;
 
     Ok(ForEachExecutionResult {
         item_count: ctx.total_items,
@@ -1210,7 +1234,9 @@ fn resolve_input_collection_for_preflight<'a>(
             None => None,
         };
     }
-    Some(Ok(items))
+    // Les données CSV décrivent rows uniquement. Les autres listes restent facultatives
+    // tant que leur branche n'a pas été choisie.
+    (!has_automation_rows).then_some(Ok(items))
 }
 
 fn estimate_for_each_steps(
@@ -1575,7 +1601,12 @@ impl<A: ReplayActionPort> ReplayAstContext<'_, A> {
         let (root_seg, suffix) = raw.split_once('/').unwrap_or((raw, ""));
         let base: Option<&Value> = match (path.root(), root_seg) {
             (Root::Input, "input") => {
-                if let Some(inputs) = self.pinned_inputs_value.as_ref() {
+                // Une révision active dessert la boucle et ses conditions, même en cas
+                // de réutilisation des paramètres d'un export antérieur.
+                if let Some(inputs) = self.pinned_inputs_value.as_ref()
+                    && !(self.has_automation_rows
+                        && (suffix == "rows" || suffix.starts_with("rows/")))
+                {
                     if suffix.is_empty() {
                         return ProjectionRead::Present(inputs);
                     }
@@ -1584,6 +1615,13 @@ impl<A: ReplayActionPort> ReplayAstContext<'_, A> {
                     }
                 }
                 if suffix == "rows" {
+                    // Sans révision ni lignes externes, les entrées épinglées font foi.
+                    if self.pinned_inputs_value.is_some()
+                        && !self.has_automation_rows
+                        && self.top_items.is_empty()
+                    {
+                        return ProjectionRead::Absent;
+                    }
                     return ProjectionRead::Present(&self.top_items_value);
                 }
                 if let Some(sub) = suffix.strip_prefix("rows/") {
@@ -2171,7 +2209,7 @@ impl<A: ReplayActionPort> ReplayAstContext<'_, A> {
                 );
                 return Ok((arr, self.item_scopes.is_empty(), rev_ref, digest));
             }
-            if self.pinned_inputs_value.is_some() {
+            if self.pinned_inputs_value.is_some() || self.has_automation_rows {
                 match self.read_projection(path) {
                     ProjectionRead::Present(Value::Array(arr)) => {
                         let cloned = arr.clone();

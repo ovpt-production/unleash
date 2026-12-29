@@ -39,6 +39,12 @@ struct GoTestEvent {
     import_path: Option<String>,
     #[serde(rename = "FailedBuild")]
     _failed_build: Option<String>,
+    #[serde(rename = "Key")]
+    _key: Option<String>,
+    #[serde(rename = "Value")]
+    _value: Option<String>,
+    #[serde(rename = "Path")]
+    _path: Option<String>,
 }
 
 struct TestState {
@@ -170,7 +176,7 @@ pub fn parse_go_test_json(bytes: &[u8]) -> ParsedTestReport {
                 );
             };
             match ev.action.as_str() {
-                "run" | "pause" | "cont" | "bench" => {}
+                "run" | "pause" | "cont" | "bench" | "attr" | "artifacts" => {}
                 "output" => {
                     if let Some(out) = ev.output.as_deref() {
                         let prev_len = test_entry.output.len();
@@ -254,6 +260,7 @@ pub fn parse_go_test_json(bytes: &[u8]) -> ParsedTestReport {
         );
     }
 
+    tests.retain(|test| test.outcome.is_some() || !test.name.starts_with("Benchmark"));
     for test in &tests {
         if test.outcome.is_none() {
             return bad_report(

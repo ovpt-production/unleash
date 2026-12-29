@@ -1507,6 +1507,41 @@ where
     Ok((AdmissionOutcome::Admitted(Box::new(commit)), report))
 }
 
+pub(crate) fn can_attest_manager_wakeup_tx(
+    tx: &Transaction<'_>,
+    daemon: &DaemonStateRow,
+    now: TimestampMs,
+    invocation_id: InvocationId,
+) -> Result<bool, StoreError> {
+    let proj_opt: Option<Option<String>> = tx
+        .query_row(
+            "SELECT a.project_id FROM invocations i JOIN agents a ON a.agent_id = i.agent_id WHERE i.invocation_id = ?1",
+            [invocation_id.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(proj_raw) = proj_opt else {
+        return Ok(false);
+    };
+    let project_id = proj_raw
+        .as_deref()
+        .map(str::parse::<ProjectId>)
+        .transpose()?;
+    let unit = AdmissionUnit::Invocation(invocation_id);
+    let candidate = AdmissionCandidate {
+        unit,
+        revision: Revision::new(1),
+        project_id,
+        class: AdmissionClass::Control,
+        queued_at: Some(now),
+        eligibility_evidence: None,
+        eligibility_valid_until: None,
+        urgency: AdmissionUrgency::UrgentControl,
+    };
+    Ok(validate_candidate(tx, &candidate, daemon, now).is_ok()
+        && validate_scope_and_subjects(tx, unit, project_id).is_ok())
+}
+
 fn validate_candidate(
     tx: &Transaction<'_>,
     candidate: &AdmissionCandidate,
@@ -2028,6 +2063,11 @@ pub(crate) fn ensure_no_inflight_local_model_call(
                   FROM model_calls m
                   JOIN actions a ON a.action_id = m.action_id
                  WHERE m.{column} = ?1
+                   AND NOT (
+                       a.action_type = 'model.conversation.remote'
+                       AND a.state = 'outcome_unknown'
+                       AND m.state = 'outcome_unknown'
+                   )
                    AND (
                        m.state IN ('dispatching', 'in_flight', 'streaming', 'running', 'outcome_unknown')
                        OR a.state IN ('dispatching', 'in_flight', 'cancel_requested', 'outcome_unknown')
@@ -2127,7 +2167,7 @@ pub(crate) fn complete_checkpoint(
     }
     tx_release_lease(tx, observation.lease_id)?;
     tx_release_capacity_reservation_verified(tx, now, reservation)?;
-    append_event(
+    let c = append_event(
         tx,
         config,
         &daemon,
@@ -2141,7 +2181,11 @@ pub(crate) fn complete_checkpoint(
             AdmissionUnit::Probe(_) => "ProviderProbeCheckpointed",
         },
         &json!({"reservation_id":reservation,"checkpoint_evidence":observation.checkpoint_published,"neutralization_evidence":observation.continuation_neutralized,"wait_reason":reason}),
-    )
+    )?;
+    if let AdmissionUnit::Invocation(id) = observation.unit {
+        crate::workflow_simulations::settle_agent_runs_tx(tx, (config, &daemon, now), Some(id))?;
+    }
+    Ok(c)
 }
 
 pub(crate) fn requeue(
@@ -2192,3 +2236,6 @@ pub(crate) fn requeue(
         &json!({"resumed_after_checkpoint":true}),
     )
 }
+
+#[cfg(test)]
+mod cldut_033_tests;

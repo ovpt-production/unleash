@@ -554,6 +554,7 @@ impl UnleashStore {
     pub fn check_retire_worktree_preconditions(
         &self,
         request: &RetireWorktreeRequest,
+        allow_reconcile: bool,
     ) -> Result<WorktreeRecord, StoreError> {
         validate_non_empty(&request.reason, "reason")?;
         validate_non_empty(&request.retention_policy, "retention_policy")?;
@@ -567,7 +568,7 @@ impl UnleashStore {
                     command_id: Some(req_owned.command.command_id),
                 });
             }
-            ensure_retire_guards_conn(conn, &req_owned)
+            ensure_retire_guards_conn(conn, &req_owned, allow_reconcile)
         })
     }
 
@@ -580,6 +581,47 @@ impl UnleashStore {
         &self,
         request: RetireWorktreeRequest,
         principal_id: String,
+    ) -> Result<PreparedRetireWorktreeIntent, StoreError> {
+        self.prepare_retire_intent_mode_authorized(request, principal_id, false, None)
+    }
+
+    /// Prépare une intention de retrait en autorisant ou non les états de réconciliation.
+    ///
+    /// # Errors
+    /// Refuse révision obsolète, `dirty`, processus actif, sujet suspendu/révoqué ou conflit d'idempotence.
+    pub fn prepare_retire_intent_mode(
+        &self,
+        request: RetireWorktreeRequest,
+        principal_id: String,
+        allow: bool,
+    ) -> Result<PreparedRetireWorktreeIntent, StoreError> {
+        self.prepare_retire_intent_mode_authorized(request, principal_id, allow, None)
+    }
+
+    /// Variante de [`Self::prepare_retire_worktree_intent`] enregistrant atomiquement la référence
+    /// d'autorisation et la révision de politique issues du courtier d'actions.
+    ///
+    /// # Errors
+    /// Refuse révision obsolète, `dirty`, processus actif, sujet suspendu/révoqué ou conflit d'idempotence.
+    pub fn prepare_retire_worktree_intent_authorized(
+        &self,
+        request: RetireWorktreeRequest,
+        principal_id: String,
+        broker_auth: Option<(String, u64)>,
+    ) -> Result<PreparedRetireWorktreeIntent, StoreError> {
+        self.prepare_retire_intent_mode_authorized(request, principal_id, false, broker_auth)
+    }
+
+    /// Variante combinée (`CLDB-384` + `CLDB-450`) gérant réconciliation et autorisation courtier atomique.
+    ///
+    /// # Errors
+    /// Refuse révision obsolète, `dirty`, processus actif, sujet suspendu/révoqué ou conflit d'idempotence.
+    pub fn prepare_retire_intent_mode_authorized(
+        &self,
+        request: RetireWorktreeRequest,
+        principal_id: String,
+        allow: bool,
+        broker_auth: Option<(String, u64)>,
     ) -> Result<PreparedRetireWorktreeIntent, StoreError> {
         validate_non_empty(&request.reason, "reason")?;
         validate_non_empty(&request.retention_policy, "retention_policy")?;
@@ -596,7 +638,15 @@ impl UnleashStore {
                     replayed: Some(res),
                 });
             }
-            tx_prepare_retire_worktree_intent(tx, &config, now, &request, &principal_id)
+            tx_prepare_retire_worktree_intent(
+                tx,
+                &config,
+                now,
+                &request,
+                &principal_id,
+                allow,
+                broker_auth.as_ref(),
+            )
         })
     }
 
@@ -947,7 +997,14 @@ fn tx_publish_integration(
 fn ensure_retire_guards_conn(
     conn: &Connection,
     req: &RetireWorktreeRequest,
+    allow_reconcile: bool,
 ) -> Result<WorktreeRecord, StoreError> {
+    crate::policies_secrets::ensure_subject_not_blocked_tx(
+        conn,
+        crate::SubjectKind::Actor,
+        req.command.actor_id.as_str(),
+        Some(req.project_id),
+    )?;
     let worktree = read_worktree_conn(conn, req.project_id, req.worktree_id)?;
     ensure_revision(
         worktree.revision,
@@ -960,7 +1017,7 @@ fn ensure_retire_guards_conn(
             message: format!("worktree '{}' déjà retiré", req.worktree_id),
         });
     }
-    if matches!(worktree.state.as_str(), "needs_reconciliation" | "retiring") {
+    if !allow_reconcile && matches!(worktree.state.as_str(), "needs_reconciliation" | "retiring") {
         return Err(StoreError::ContractViolation {
             reason: Some(ReasonCode::GitOutcomeUnknown),
             message: format!(
@@ -1089,7 +1146,7 @@ fn tx_retire_worktree(
     req: &RetireWorktreeRequest,
     digest: Sha256Digest,
 ) -> Result<RetireWorktreeResult, StoreError> {
-    let worktree = ensure_retire_guards_conn(tx, req)?;
+    let worktree = ensure_retire_guards_conn(tx, req, false)?;
     commit_worktree_retired_tx(tx, config, now, req, digest, worktree, None)
 }
 
@@ -1099,8 +1156,10 @@ fn tx_prepare_retire_worktree_intent(
     now: TimestampMs,
     req: &RetireWorktreeRequest,
     principal_id: &str,
+    allow_reconcile: bool,
+    broker_auth: Option<&(String, u64)>,
 ) -> Result<PreparedRetireWorktreeIntent, StoreError> {
-    let mut worktree = ensure_retire_guards_conn(tx, req)?;
+    let mut worktree = ensure_retire_guards_conn(tx, req, allow_reconcile)?;
     let daemon = read_daemon_state_tx(tx)?;
     let action_id = ActionId::from_uuid(config.id_generator.new_uuid());
     let wt_str = req.worktree_id.to_string();
@@ -1112,6 +1171,8 @@ fn tx_prepare_retire_worktree_intent(
     }))?
     .as_prefixed_str();
     let scope_id = format!("repo:{}", worktree.repo_id);
+    let auth_ref = broker_auth.map(|a| a.0.as_str());
+    let policy_rev = broker_auth.map_or(0, |a| i64::try_from(a.1).unwrap_or(0));
     tx.execute(
         "INSERT INTO actions(
             action_id, origin_kind, control_principal_id, run_id, step_id,
@@ -1123,7 +1184,7 @@ fn tx_prepare_retire_worktree_intent(
          ) VALUES(
             ?1, 'control_plane', ?2, NULL, NULL,
             NULL, NULL, NULL, 'RetireWorktree', ?3,
-            NULL, 0, NULL, ?4,
+            ?10, ?11, NULL, ?4,
             ?5, 0, 'dispatching', 'observe_then_decide', NULL,
             1, ?6, ?7, ?8, 'worktree', ?9,
             ?6
@@ -1138,6 +1199,8 @@ fn tx_prepare_retire_worktree_intent(
             req.project_id.to_string(),
             scope_id,
             wt_str,
+            auth_ref,
+            policy_rev,
         ],
     )?;
     tx.execute(

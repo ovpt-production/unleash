@@ -2993,3 +2993,60 @@ fn invalid_arg(message: impl Into<String>) -> StoreError {
         message: message.into(),
     }
 }
+
+/// Valide la decision, l expiration et la portee projet d un recu de decouverte avant publication Studio.
+///
+/// # Errors
+/// Retourne ContractViolation(DiscoveryRequired) si le recu est non favorable, expire ou hors projet.
+pub fn verify_publish_discovery_receipt_details_tx(
+    tx: &Connection,
+    receipt_id: unleash_domain::DiscoveryReceiptId,
+    expected_project_id: Option<ProjectId>,
+    now: TimestampMs,
+    require_details: bool,
+) -> Result<(), StoreError> {
+    let disc_err = |msg: &str| StoreError::ContractViolation {
+        reason: Some(ReasonCode::DiscoveryRequired),
+        message: msg.to_owned(),
+    };
+    let row: Option<(String, Option<String>, Option<i64>, Option<String>)> = tx
+        .query_row(
+            "SELECT r.decision, d.project_id, d.valid_until_ms, q.project_id
+               FROM discovery_receipts r
+               LEFT JOIN discovery_receipt_details d ON d.discovery_receipt_id = r.discovery_receipt_id
+               LEFT JOIN discovery_queries q ON q.query_id = d.query_id
+              WHERE r.discovery_receipt_id = ?1",
+            [receipt_id.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((decision, detail_proj, valid_until, query_proj)) = row else {
+        return Err(disc_err("reçu de découverte F009 absent pour publication"));
+    };
+    if !matches!(decision.as_str(), "create" | "proceed") {
+        return Err(disc_err(
+            "décision de découverte non favorable à la publication",
+        ));
+    }
+    let (Some(d_proj), Some(until)) = (detail_proj, valid_until) else {
+        return if require_details {
+            Err(disc_err(
+                "détails du reçu de découverte incomplets pour publication",
+            ))
+        } else {
+            Ok(())
+        };
+    };
+    if until < now.as_i64() {
+        return Err(disc_err("reçu de découverte expiré pour publication"));
+    }
+    if let Some(pid) = expected_project_id {
+        let p_str = pid.to_string();
+        if d_proj != p_str || query_proj.as_deref().is_some_and(|qp| qp != p_str) {
+            return Err(disc_err(
+                "reçu de découverte hors projet cible pour publication",
+            ));
+        }
+    }
+    Ok(())
+}

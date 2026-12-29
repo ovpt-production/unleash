@@ -421,6 +421,9 @@ pub(crate) fn validate_origin_and_fetch_site_for_mode(
     Ok(())
 }
 
+#[cfg(test)]
+mod cldut_013_tests;
+
 /// Applique les en-têtes de sécurité obligatoires à chaque réponse HTTP d'`unleash-web`.
 pub fn apply_security_headers(headers: &mut HeaderMap, is_secure: bool, clear_site_data: bool) {
     headers.insert(
@@ -567,26 +570,40 @@ pub fn format_clear_oidc_tx_cookie(is_secure: bool) -> String {
 #[must_use]
 pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     let mut matched: Option<&str> = None;
+    let name_bytes = name.as_bytes();
     for hdr in headers.get_all(http::header::COOKIE) {
-        let Ok(raw) = hdr.to_str() else {
-            continue;
-        };
-        for pair in raw.split(';') {
-            let trimmed = pair.trim();
-            if let Some((k, v)) = trimmed.split_once('=')
-                && k.trim() == name
+        for pair in hdr.as_bytes().split(|&b| b == b';') {
+            let Some(eq) = pair.iter().position(|&b| b == b'=') else {
+                continue;
+            };
+            let Some((raw_name, rest)) = pair.split_at_checked(eq) else {
+                continue;
+            };
+            let Some(raw_val) = rest.strip_prefix(b"=") else {
+                continue;
+            };
+            if raw_name.trim_ascii() != name_bytes {
+                continue;
+            }
+            let raw_val = raw_val.trim_ascii();
+            if raw_val.is_empty() {
+                return None;
+            }
+            let Ok(val) = std::str::from_utf8(raw_val) else {
+                return None;
+            };
+            if !val
+                .bytes()
+                .all(|b| b == b'\t' || (0x20..=0x7e).contains(&b))
             {
-                let val = v.trim();
-                if val.is_empty() {
+                return None;
+            }
+            if let Some(prev) = matched {
+                if prev != val {
                     return None;
                 }
-                if let Some(prev) = matched {
-                    if prev != val {
-                        return None;
-                    }
-                } else {
-                    matched = Some(val);
-                }
+            } else {
+                matched = Some(val);
             }
         }
     }

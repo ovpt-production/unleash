@@ -194,6 +194,40 @@ impl ProviderPrincipalBinding {
         });
         Ok(canonical_sha256(&payload)?)
     }
+
+    /// Vérifie la liaison observée face au compte stocké, avec repli borné pour un compte Notion
+    /// hérité (ancien libellé non-UUID), sous contrôle d'intégrité des empreintes.
+    #[must_use]
+    pub fn matches_stored_binding(
+        &self,
+        provider_kind: ConnectorProviderKind,
+        existing: &Self,
+        existing_digest: &str,
+        observed_digest: &str,
+    ) -> bool {
+        if self == existing && observed_digest == existing_digest {
+            return true;
+        }
+        if provider_kind != ConnectorProviderKind::Notion
+            || self.principal_issuer != existing.principal_issuer
+            || self.principal_subject_type != existing.principal_subject_type
+            || self.principal_subject_id != existing.principal_subject_id
+            || self.tenant_or_workspace_id == existing.tenant_or_workspace_id
+        {
+            return false;
+        }
+        let digests_ok = existing
+            .compute_binding_digest(provider_kind)
+            .is_ok_and(|d| d.as_prefixed_str() == existing_digest)
+            && self
+                .compute_binding_digest(provider_kind)
+                .is_ok_and(|d| d.as_prefixed_str() == observed_digest);
+        let existing_is_uuid = existing
+            .tenant_or_workspace_id
+            .as_deref()
+            .is_some_and(|w| uuid::Uuid::parse_str(w).is_ok());
+        digests_ok && !existing_is_uuid
+    }
 }
 
 /// État durable d'un compte connecteur dans `connector_accounts`.
@@ -1938,6 +1972,12 @@ impl UnleashStore {
                    JOIN connector_accounts a ON a.connector_account_id = w.connector_account_id
                   WHERE w.state = 'active'
                     AND a.state = 'active'
+                    AND NOT EXISTS (
+                        SELECT 1 FROM subject_suspensions s
+                         WHERE s.subject_kind = 'connector_account'
+                           AND s.subject_id = a.connector_account_id
+                           AND s.status IN ('suspended', 'revoked')
+                    )
                     AND (w.last_poll_at_ms IS NULL
                          OR (w.last_poll_at_ms + (w.poll_interval_s * 1000)) <= ?1)
                   ORDER BY COALESCE(w.last_poll_at_ms, 0) ASC, w.watch_id ASC",
@@ -3233,8 +3273,12 @@ fn apply_attributed_active_proof_tx(
         });
     }
     let computed_str = computed_digest.as_prefixed_str();
-    if verif.observed_binding != current.principal_binding || computed_str != current.binding_digest
-    {
+    if !verif.observed_binding.matches_stored_binding(
+        current.provider_kind,
+        &current.principal_binding,
+        &current.binding_digest,
+        &computed_str,
+    ) {
         return Err(StoreError::CapabilityDenied {
             reason: ReasonCode::AccountIdentityMismatch,
             message: String::from("identité distante divergente de la liaison enregistrée"),
@@ -5173,7 +5217,15 @@ fn ensure_active_account_conn(
     let account = read_connector_account_conn(conn, account_id)?
         .ok_or_else(|| StoreError::NotFound("compte connecteur".to_owned()))?;
     match account.state {
-        ConnectorAccountState::Active => Ok(account),
+        ConnectorAccountState::Active => {
+            crate::policies_secrets::ensure_subject_not_blocked_tx(
+                conn,
+                crate::policies_secrets::SubjectKind::ConnectorAccount,
+                account_id,
+                None,
+            )?;
+            Ok(account)
+        }
         ConnectorAccountState::AccessRevoked => Err(StoreError::CapabilityDenied {
             reason: ReasonCode::ConnectorAccessRevoked,
             message: format!("accès révoqué sur le compte '{account_id}'"),
@@ -5284,6 +5336,31 @@ fn validate_assignment_policy_and_snapshot_tx(
                 message: "le snapshot épinglé appartient à une autre ressource".to_owned(),
             });
         }
+    }
+    let has_deleting: bool = if let Some(snap_id) = pinned_snapshot_id {
+        tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM connector_resource_snapshots s JOIN object_records o ON o.object_hash = s.content_hash WHERE s.snapshot_id = ?1 AND o.state = 'deleting')",
+            [snap_id],
+            |r| r.get(0),
+        )?
+    } else if let Some(res_id) = expected_resource_id {
+        tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM connector_resource_snapshots s JOIN object_records o ON o.object_hash = s.content_hash WHERE s.connector_account_id = ?1 AND s.resource_id = ?2 AND o.state = 'deleting')",
+            params![account_id, res_id],
+            |r| r.get(0),
+        )?
+    } else {
+        tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM connector_resource_snapshots s JOIN object_records o ON o.object_hash = s.content_hash WHERE s.connector_account_id = ?1 AND o.state = 'deleting')",
+            [account_id],
+            |r| r.get(0),
+        )?
+    };
+    if has_deleting {
+        return Err(StoreError::ContractViolation {
+            reason: Some(ReasonCode::ContractRejected),
+            message: "document référencé en cours de suppression (deleting)".to_owned(),
+        });
     }
     Ok(())
 }

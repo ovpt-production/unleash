@@ -250,7 +250,9 @@ export function WorkflowGuardFields({
                       ? Number.isSafeInteger(guard.value)
                         ? guard.value
                         : 0
-                      : (guard.value ?? true),
+                      : guard.value === undefined
+                        ? true
+                        : guard.value,
                   },
             );
           }}

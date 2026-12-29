@@ -554,7 +554,13 @@ function ProviderSetupWizardSession({
   const mountedRef = useRef(true);
   const savingLockRef = useRef(false);
   const savedFinalRef = useRef(false);
-  const secretCapturedRef = useRef(false);
+  const capturedSecretRef = useRef<{
+    profileId: string;
+    revision: number;
+    providerKind: string;
+    endpoint: string;
+    authChoice: AuthChoice;
+  } | null>(null);
   const stableObservedAtRef = useRef<number>(Date.now());
   const committedStateRef = useRef<{
     version: number;
@@ -971,7 +977,7 @@ function ProviderSetupWizardSession({
       }
       pricingPayload = {
         kind: "user_declared",
-        stale_policy: "warn",
+        stale_policy: "block",
         entry: {
           currency: "USD",
           input_micros_per_million: inputMicros,
@@ -1033,11 +1039,21 @@ function ProviderSetupWizardSession({
   async function ensureSecretCapturedIfNeeded(): Promise<string | null> {
     const requiresSecret = authChoice === "secret_ref" || placement === "external_cloud";
     if (!requiresSecret) return null;
-    if (secretCapturedRef.current) return null;
     if (!transport.completeNativeSecretImport) {
       return "Les clés API cloud ne sont pas saisies dans le navigateur ; elles doivent être provisionnées côté hôte ou dans AI-Guard.";
     }
     const profileId = profileIdRef.current;
+    const trimmedEndpoint = endpoint.trim();
+    const existingSecret = capturedSecretRef.current;
+    if (
+      existingSecret &&
+      existingSecret.profileId === profileId &&
+      existingSecret.providerKind === preset.providerKind &&
+      existingSecret.endpoint === trimmedEndpoint &&
+      existingSecret.authChoice === authChoice
+    ) {
+      return null;
+    }
     const importSessionId = newUuid();
     const beginReceipt = await transport.submitCommand("BeginSecretImport", {
       project_id: scope,
@@ -1065,12 +1081,14 @@ function ProviderSetupWizardSession({
     if (outcome.state !== "completed") {
       return "Import de clé annulé ou non confirmé.";
     }
+    const expectedSecretRevision =
+      existingSecret && existingSecret.profileId === profileId ? existingSecret.revision : 0;
     try {
       const bindReceipt = await transport.submitCommand("SetSecretReference", {
         project_id: scope,
         aggregate_id: profileId,
         command_id: newUuid(),
-        expected_revision: 0,
+        expected_revision: expectedSecretRevision,
         payload: {
           secret_ref_id: profileId,
           opaque_secret_ref: outcome.secret_ref_id,
@@ -1083,14 +1101,27 @@ function ProviderSetupWizardSession({
         return "L’association de la clé API dans le coffre a été refusée par la politique active.";
       }
       if (bindReceipt.state === "completed") {
-        secretCapturedRef.current = true;
+        capturedSecretRef.current = {
+          profileId,
+          revision:
+            bindReceipt.new_revision > 0 ? bindReceipt.new_revision : expectedSecretRevision + 1,
+          providerKind: preset.providerKind,
+          endpoint: trimmedEndpoint,
+          authChoice,
+        };
         return null;
       }
     } catch {
       // Vérifie la liaison effective avant de conclure.
     }
     if (await isSecretReferenceLinked(transport, scope, profileId)) {
-      secretCapturedRef.current = true;
+      capturedSecretRef.current = {
+        profileId,
+        revision: expectedSecretRevision + 1,
+        providerKind: preset.providerKind,
+        endpoint: trimmedEndpoint,
+        authChoice,
+      };
       return null;
     }
     return "L’association de la clé API au profil reste à confirmer avant d’enregistrer.";

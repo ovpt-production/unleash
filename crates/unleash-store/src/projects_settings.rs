@@ -369,6 +369,15 @@ impl BudgetAccountSettingsPatch {
                         "un compte budgétaire fournisseur exige la portée user",
                     ));
                 }
+                if serde_json::from_value::<unleash_protocol::ProviderKind>(Value::String(
+                    target_scope.to_owned(),
+                ))
+                .is_err()
+                {
+                    return Err(invalid_arg(
+                        "scope_id du compte fournisseur inconnu : identifiant canonique ProviderKind requis",
+                    ));
+                }
             }
         }
         Ok(())

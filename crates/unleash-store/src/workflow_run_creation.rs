@@ -337,7 +337,8 @@ impl UnleashStore {
         ),
         StoreError,
     > {
-        self.read_snapshot(|conn, _| {
+        let mut deferred = None;
+        let (inputs, mut plan, epoch, prov) = self.read_snapshot(|conn, _| {
             let daemon = read_daemon_state_conn(conn)?;
             let (project, mission_revision) = verify_target(
                 conn,
@@ -349,12 +350,18 @@ impl UnleashStore {
             )?;
             let (inputs, automation) =
                 request.normalize(conn, self.config(), project, mission_revision)?;
+            ensure_subject_not_blocked_tx(
+                conn,
+                SubjectKind::Workflow,
+                &inputs.workflow_version_id,
+                Some(project),
+            )?;
             let source_provenance = workflow_publication::read_run_provenance(
                 conn,
                 project,
                 &inputs.workflow_version_id,
             )?;
-            let (mut plan, sources) = workflow_run_plan::resolve(
+            let (plan, sources) = workflow_run_plan::resolve(
                 conn,
                 self.config(),
                 &PlanSource {
@@ -370,14 +377,17 @@ impl UnleashStore {
             )?;
             if !sources.is_empty() {
                 require_run_access(conn, project, caller)?;
-                let record = source_project(conn, project, &plan, envelope)?;
-                for (id, path) in sources {
-                    plan.reconciliation_sources
-                        .insert(id, read_source(&record, &path)?);
-                }
+                deferred = Some((source_project(conn, project, &plan, envelope)?, sources));
             }
             Ok((inputs, plan, daemon.daemon_epoch, source_provenance))
-        })
+        })?;
+        if let Some((rec, sources)) = deferred {
+            for (id, path) in sources {
+                plan.reconciliation_sources
+                    .insert(id, read_source(&rec, &path)?);
+            }
+        }
+        Ok((inputs, plan, epoch, prov))
     }
 }
 
@@ -521,6 +531,10 @@ fn require_run_access(
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Commit transactionnel complet de création d'exécution avec vérification de sujet et d'intégrité"
+)]
 pub(crate) fn commit_tx(
     tx: &Transaction<'_>,
     (config, daemon, now): (&StoreConfig, &DaemonStateRow, TimestampMs),
@@ -543,6 +557,12 @@ pub(crate) fn commit_tx(
         });
     }
     require_run_access(tx, project, &publication.caller)?;
+    ensure_subject_not_blocked_tx(
+        tx,
+        SubjectKind::Workflow,
+        &inputs.workflow_version_id,
+        Some(project),
+    )?;
     if !publication.plan.reconciliation_sources.is_empty() {
         source_project(tx, project, &publication.plan, envelope)?;
     }

@@ -167,9 +167,15 @@ pub struct WorkflowRunProjection {
     /// Replay workers attached to the run.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub replay_workers: Vec<ReplayWorkerProjection>,
-    /// Replay actions recorded for the run.
+    /// Replay actions recorded for the run (plafonnées aux `MAX_RUN_STEP_PROJECTIONS` plus récentes).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub replay_actions: Vec<ReplayActionProjection>,
+    /// Nombre total d'actions de rejeu enregistrées sur le run lorsqu'il est non nul.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_actions_total: Option<u64>,
+    /// Indique que `replay_actions` a été tronquée au plafond `MAX_RUN_STEP_PROJECTIONS`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replay_actions_truncated: bool,
 }
 
 /// Computes the canonical preview digest binding a prepared run to its immutable plan,
@@ -278,6 +284,8 @@ pub(crate) fn get_run_conn(
         for_each_cursors: replay.for_each_cursors,
         replay_workers: replay.replay_workers,
         replay_actions: replay.replay_actions,
+        replay_actions_total: replay.replay_actions_total,
+        replay_actions_truncated: replay.replay_actions_truncated,
     })
 }
 
@@ -433,6 +441,8 @@ struct ReplayRunProjectionDetails {
     for_each_cursors: Vec<ForEachCursorProjection>,
     replay_workers: Vec<ReplayWorkerProjection>,
     replay_actions: Vec<ReplayActionProjection>,
+    replay_actions_total: Option<u64>,
+    replay_actions_truncated: bool,
 }
 
 fn load_replay_run_projection_details(
@@ -516,12 +526,15 @@ fn load_replay_run_projection_details(
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let replay_actions = load_replay_action_projection(conn, &run_str, project)?;
+    let (replay_actions, replay_actions_total, replay_actions_truncated) =
+        load_replay_action_projection(conn, &run_str, project)?;
     Ok(ReplayRunProjectionDetails {
         automation,
         for_each_cursors,
         replay_workers,
         replay_actions,
+        replay_actions_total,
+        replay_actions_truncated,
     })
 }
 
@@ -529,7 +542,14 @@ fn load_replay_action_projection(
     conn: &Connection,
     run: &str,
     project: ProjectId,
-) -> Result<Vec<ReplayActionProjection>, StoreError> {
+) -> Result<(Vec<ReplayActionProjection>, Option<u64>, bool), StoreError> {
+    let cap = i64::from(MAX_RUN_STEP_PROJECTIONS);
+    let total_i64: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM actions WHERE run_id=?1 AND origin_kind='replay'",
+        [run],
+        |r| r.get(0),
+    )?;
+    let total = u64::try_from(total_i64).unwrap_or(0);
     let mut act_stmt = conn.prepare(
         "SELECT a.action_id, COALESCE(a.step_id, ''), COALESCE(a.replay_worker_id, ''), a.action_type,
                 a.provider_idempotency_key, a.state, a.fence, a.revision,
@@ -552,10 +572,10 @@ fn load_replay_action_projection(
            AND json_extract(e.payload_json,'$.step_id')=a.step_id
            AND json_extract(e.payload_json,'$.state')=a.state
            AND json_extract(d.payload_json,'$.fence')=a.fence
-         WHERE a.run_id=?1 AND a.origin_kind='replay' ORDER BY a.rowid",
+         WHERE a.run_id=?1 AND a.origin_kind='replay' ORDER BY a.rowid DESC LIMIT ?3",
     )?;
     let mut replay_actions = act_stmt
-        .query_map(params![run, project.to_string()], |row| {
+        .query_map(params![run, project.to_string(), cap], |row| {
             let started_at: Option<i64> = row.get(9)?;
             let finished_at: Option<i64> = row.get(10)?;
             Ok(ReplayActionProjection {
@@ -575,11 +595,38 @@ fn load_replay_action_projection(
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    for action in &mut replay_actions {
-        action.outputs =
-            crate::mechanical_replay::read_replay_action_outputs_conn(conn, &action.action_id)?;
+    replay_actions.reverse();
+    if !replay_actions.is_empty() {
+        let mut out_stmt = conn.prepare(
+            "SELECT e.aggregate_id, json_extract(e.payload_json,'$.outputs')
+             FROM events e
+             JOIN (
+                 SELECT action_id FROM actions
+                 WHERE run_id=?1 AND origin_kind='replay'
+                 ORDER BY rowid DESC LIMIT ?2
+             ) a ON a.action_id = e.aggregate_id
+             WHERE e.aggregate_type='action'
+               AND e.event_type='ActionObservedSuccess'
+               AND e.payload_state='full'
+               AND json_type(e.payload_json,'$.outputs')='object'
+             ORDER BY e.sequence ASC",
+        )?;
+        let mut outputs = std::collections::HashMap::<String, Value>::new();
+        for row in out_stmt.query_map(params![run, cap], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })? {
+            let (aid, raw) = row?;
+            outputs.insert(aid, serde_json::from_str(&raw)?);
+        }
+        for action in &mut replay_actions {
+            action.outputs = outputs.remove(&action.action_id);
+        }
     }
-    Ok(replay_actions)
+    Ok((
+        replay_actions,
+        (total > 0).then_some(total),
+        total > u64::from(MAX_RUN_STEP_PROJECTIONS),
+    ))
 }
 
 /// Length, in bytes, of a run page cursor before its hexadecimal rendering.

@@ -2078,6 +2078,7 @@ fn apply_resume_run_tx(
         Some(ctx.project_id),
         run_id,
     )?;
+    crate::automations::ensure_automation_not_revoked_tx(tx, run_id)?;
     ensure_no_unknown_actions_for_run_tx(tx, run_id)?;
     let next_state = transition_run(ctx.state, RunEvent::ResumeRun)?;
     let new_rev = ctx.revision.next();
@@ -2546,7 +2547,7 @@ fn list_pending_reconciliation_actions(
     let mut stmt = tx.prepare(
         "SELECT action_id FROM actions
          WHERE run_id = ?1
-           AND state IN ('dispatching', 'in_flight', 'outcome_unknown', 'cancel_requested')
+           AND (state IN ('dispatching', 'in_flight', 'cancel_requested') OR (state = 'outcome_unknown' AND disposition IS NULL))
          ORDER BY created_at_ms ASC, action_id ASC",
     )?;
     let rows = stmt.query_map([run_id.to_string()], |r| r.get::<_, String>(0))?;
@@ -2556,6 +2557,64 @@ fn list_pending_reconciliation_actions(
         out.push(id_str.parse()?);
     }
     Ok(out)
+}
+
+pub(crate) fn settle_agent_runs_tx(
+    tx: &Transaction<'_>,
+    (cfg, d, now): (&StoreConfig, &DaemonStateRow, TimestampMs),
+    inv: Option<InvocationId>,
+) -> Result<(), StoreError> {
+    let mut st = tx.prepare("SELECT r.run_id,r.state,r.revision,m.project_id FROM workflow_runs r JOIN missions m ON m.mission_id=r.mission_id WHERE r.state IN ('cancelling','blocked') AND ((?1 IS NOT NULL AND r.run_id=(SELECT run_id FROM invocations WHERE invocation_id=?1)) OR (?1 IS NULL AND NOT EXISTS (SELECT 1 FROM replay_workers w WHERE w.run_id=r.run_id))) ORDER BY r.rowid ASC")?;
+    let rows: Vec<(String, String, i64, String)> = st
+        .query_map([inv.map(|i| i.to_string())], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    drop(st);
+    for (rs, st_s, rv, ps) in rows {
+        let rid: RunId = rs.parse()?;
+        if has_active_run_activities_tx(tx, rid)?
+            || !list_pending_reconciliation_actions(tx, rid)?.is_empty()
+        {
+            continue;
+        }
+        let pid: ProjectId = ps.parse()?;
+        let nrev = Revision::new(u64::try_from(rv).unwrap_or(0).saturating_add(1));
+        let (tgt, end, ev, pl) = if st_s == "cancelling" {
+            cancel_run_children_tx(tx, cfg, d, now, rid, pid, "agent cancel")?;
+            let t = transition_run(RunState::Cancelling, RunEvent::CancellationReconciled)?;
+            let pl = json!({"run_id": rid, "state": "cancelled", "ended_at_ms": now});
+            (t, Some(now.as_i64()), "RunTerminated", pl)
+        } else {
+            let p: Option<bool> = tx.query_row("SELECT json_extract(payload_json,'$.code') IS NULL AND (json_extract(payload_json,'$.pause_requested')=1 OR json_extract(payload_json,'$.has_active_activities')=1) FROM events WHERE aggregate_type='workflow_run' AND aggregate_id=?1 AND event_type='RunBlocked' ORDER BY sequence DESC LIMIT 1", [&rs], |r| r.get(0)).optional()?;
+            if p != Some(true) {
+                continue;
+            }
+            let t = transition_run(
+                RunState::Blocked,
+                RunEvent::ResolveBlock {
+                    resolved_guard: None,
+                    pause_requested: true,
+                },
+            )?;
+            let pl = json!({"run_id": rid, "state": "paused", "reason": "pause_requested"});
+            (t, None, "RunPaused", pl)
+        };
+        tx.execute("UPDATE workflow_runs SET state=?1,revision=?2,ended_at_ms=COALESCE(ended_at_ms,?3) WHERE run_id=?4 AND state=?5 AND revision=?6", params![tgt.to_string(), rev_to_i64(nrev)?, end, rs, st_s, rv])?;
+        let _ = crate::mechanical_replay::append_internal_event(
+            tx,
+            cfg,
+            d,
+            now,
+            "workflow_run",
+            rid.as_uuid(),
+            nrev,
+            Some(pid),
+            ev,
+            &pl,
+        )?;
+    }
+    Ok(())
 }
 
 fn has_active_run_activities_tx(tx: &Transaction<'_>, run_id: RunId) -> Result<bool, StoreError> {
@@ -2590,7 +2649,7 @@ fn ensure_no_unknown_actions_for_step_tx(
 ) -> Result<(), StoreError> {
     let unknown: Option<String> = tx
         .query_row(
-            "SELECT action_id FROM actions WHERE step_id = ?1 AND state = 'outcome_unknown' LIMIT 1",
+            "SELECT action_id FROM actions WHERE step_id = ?1 AND state = 'outcome_unknown' AND disposition IS NULL LIMIT 1",
             [step_id.to_string()],
             |r| r.get(0),
         )
@@ -2610,7 +2669,7 @@ fn ensure_no_unknown_actions_for_run_tx(
 ) -> Result<(), StoreError> {
     let unknown: Option<String> = tx
         .query_row(
-            "SELECT action_id FROM actions WHERE run_id = ?1 AND state = 'outcome_unknown' LIMIT 1",
+            "SELECT action_id FROM actions WHERE run_id = ?1 AND state = 'outcome_unknown' AND disposition IS NULL LIMIT 1",
             [run_id.to_string()],
             |r| r.get(0),
         )
@@ -3008,3 +3067,7 @@ fn t_f006_normalization_replay_keeps_one_revision() -> Result<(), StoreError> {
     ));
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "cldb_432_tests.rs"]
+mod cldb_432_tests;

@@ -22,7 +22,7 @@ use unleash_harness::engine::automation::evaluator::{
 };
 use unleash_harness::engine::automation::replay::{
     BatchSummary, EffectBarrierRegistry, EffectStatus, ReplayActionPort, ReplayExecutionBudget,
-    TargetObservation, execute_mechanical_replay_with_capabilities,
+    ReplayExecutionContext, TargetObservation, execute_mechanical_replay_with_context,
 };
 use unleash_harness::engine::automation::{
     AutomationError, ExecutionMode, ModelDispatchGate, NullModelPort, builtin_replay_capabilities,
@@ -2721,23 +2721,54 @@ fn validate_oracles_for_q20(
 }
 
 struct V12DryRunPort<'a> {
-    definition: &'a ast::Definition,
+    operations: HashMap<&'a str, &'a str>,
+    observations: HashSet<String>,
     executed_steps: Vec<(String, bool)>,
+}
+
+impl V12DryRunPort<'_> {
+    fn record_output(&mut self, step_id: &str, key: &str) {
+        if self.operations.get(step_id).copied() == Some("demo.data.observe") {
+            self.observations.insert(key.to_owned());
+        }
+    }
 }
 
 impl ReplayActionPort for V12DryRunPort<'_> {
     fn validate_action_implementation(&self, leaf_id: &str) -> Result<(), AutomationError> {
-        if let Some(node) = self
-            .definition
-            .body()
-            .walk()
-            .find(|node| node.id().as_str() == leaf_id)
-            && let NodeKind::Action(action) = node.kind()
-        {
-            super::replay_driver::validate_builtin_replay_action_implementation(
-                action.operation().id.as_str(),
-            )?;
+        if let Some(operation) = self.operations.get(leaf_id) {
+            super::replay_driver::validate_builtin_replay_action_implementation(operation)?;
         }
+        Ok(())
+    }
+
+    fn observed_outputs(&self, effect_key: &str) -> Option<Value> {
+        self.observations
+            .contains(effect_key)
+            .then(|| json!({"mutation_count": 0}))
+    }
+
+    fn execute_item_with_key(
+        &mut self,
+        step_id: &str,
+        index: usize,
+        item: &Value,
+        scope_key: &str,
+        effect_key: &str,
+    ) -> Result<ActionInvocationOutcomeProxy, AutomationError> {
+        let outcome = self.execute_item(step_id, index, item, scope_key)?;
+        self.record_output(step_id, effect_key);
+        Ok(outcome)
+    }
+
+    fn execute_batch_hook_with_key(
+        &mut self,
+        step_id: &str,
+        batch: &BatchSummary,
+        effect_key: &str,
+    ) -> Result<(), AutomationError> {
+        self.execute_batch_hook(step_id, batch)?;
+        self.record_output(step_id, effect_key);
         Ok(())
     }
 
@@ -2965,7 +2996,15 @@ fn execute_v1_2_replay_dry_run(
     executed_steps: &mut Vec<(String, bool)>,
 ) -> bool {
     let mut port = V12DryRunPort {
-        definition: def,
+        operations: def
+            .body()
+            .walk()
+            .filter_map(|node| match node.kind() {
+                NodeKind::Action(a) => Some((node.id().as_str(), a.operation().id.as_str())),
+                _ => None,
+            })
+            .collect(),
+        observations: HashSet::new(),
         executed_steps: Vec::new(),
     };
     let mut null_port = NullModelPort;
@@ -2989,9 +3028,14 @@ fn execute_v1_2_replay_dry_run(
             items
         };
     let caps = builtin_replay_capabilities();
-    let res = execute_mechanical_replay_with_capabilities(
+    let context = ReplayExecutionContext {
+        has_automation_rows: has_explicit_sample,
+        ..Default::default()
+    };
+    let res = execute_mechanical_replay_with_context(
         def,
         effective_items,
+        &context,
         &budget,
         &mut port,
         &mut gate,
@@ -3097,11 +3141,9 @@ fn node_unconditionally_fails(node: &Node) -> bool {
                 && node_unconditionally_fails(ch.otherwise())
         }
         NodeKind::Repeat(rep) => node_unconditionally_fails(rep.body()),
-        NodeKind::ForEach(fe) => {
-            node_unconditionally_fails(fe.body())
-                || fe.after_batch().is_some_and(node_unconditionally_fails)
-        }
-        NodeKind::Action(_) | NodeKind::Task(_) => false,
+        // Une collection vide n'active ni le corps ni after_batch.
+        // Le rejeu à blanc évalue la route effectivement atteinte.
+        NodeKind::ForEach(_) | NodeKind::Action(_) | NodeKind::Task(_) => false,
     }
 }
 
@@ -4543,6 +4585,50 @@ fn t_f019_m16_empty_sample_is_not_a_synthetic_row() {
     }
 }
 
+// T-F019-005. Une qualification sur CSV seul n'apporte pas de liste de destinations.
+#[test]
+fn t_f019_005_sample_only_populates_rows() -> Result<(), Box<dyn std::error::Error>> {
+    let sample = LoadedEvalDataSample {
+        schema: None,
+        bytes: b"id,status\nA12,CHECK\n".to_vec(),
+        profile: CsvParseProfile::default(),
+    };
+    let (items, valid) = extract_v1_2_sample_items(Some(&sample), &mut vec![]);
+    assert!(valid);
+    for (path, expected) in [("/input/rows", true), ("/input/destinations", false)] {
+        let mut body = super::workflows::m16_batch_body();
+        let Some(slot) = body.pointer_mut("/items/path") else {
+            return Err("chemin de fixture absent".into());
+        };
+        *slot = json!(path);
+        let def = super::workflows::m16_definition(
+            &body,
+            &json!({"op":"eq","path":"/results/rows/outputs/completed_count","value":1}),
+        );
+        let mut steps = Vec::new();
+        let mut checks = vec![];
+        let passed =
+            execute_v1_2_replay_dry_run(&def, &items, true, &mut checks, &mut 0, &mut steps);
+        assert_eq!(
+            passed, expected,
+            "R8/collection {path} {steps:?} {checks:?}"
+        );
+        if expected {
+            assert!(steps.contains(&("row".to_owned(), true)));
+        } else {
+            assert!(
+                steps.is_empty()
+                    && checks
+                        .first()
+                        .and_then(|c| c.get("detail"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| s.contains(path))
+            );
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn t_f019_m16_render_is_not_qualified_without_a_producer() {
     let def = super::workflows::m16_definition(
@@ -4560,6 +4646,108 @@ fn t_f019_m16_render_is_not_qualified_without_a_producer() {
     );
 }
 
+// T-F019-003. Le compteur d’une observation a le même sens en ligne et en fin de lot.
+#[cfg(test)]
+mod observation_output_tests {
+    use super::super::workflows::m16_definition;
+    use super::*;
+
+    fn choose(after: bool, guard: &Value, expected: &str) {
+        let action = |id: &str| {
+            json!({
+                "id":id,"kind":"action","operation":{"id":"demo.data.observe","version":1},
+                "contract_profile":{"id":"demo.contract.observe","version":1},"scope_key":"selected.exports",
+                "inputs":{},"timeout_seconds":5,"max_attempts":1,"retry_policy":"never"
+            })
+        };
+        let read = json!({"id":"read","kind":"choice",
+            "cases":[{"when":guard,"then":action("yes")}],"otherwise":action("no")});
+        let sequence = json!({"id":"report","kind":"sequence","steps":[action("lookup"),read]});
+        let (body, hook) = if after {
+            (action("row"), sequence)
+        } else {
+            (sequence, action("close"))
+        };
+        let sales = json!({"id":"sales","kind":"for_each","items":{"source":"path","path":"/input/rows"},
+            "max_items":3,"batch_size":2,"body":body,"after_batch":hook});
+        let def = m16_definition(
+            &sales,
+            &json!({"op":"eq","path":"/results/sales/outputs/completed_count","value":3}),
+        );
+        let mut steps = Vec::new();
+        let mut checks = Vec::new();
+        let ok = execute_v1_2_replay_dry_run(
+            &def,
+            &[json!(1), json!(2), json!(3)],
+            true,
+            &mut checks,
+            &mut 0,
+            &mut steps,
+        );
+        let selected: Vec<_> = steps
+            .iter()
+            .filter_map(|(id, success)| {
+                (matches!(id.as_str(), "yes" | "no") && *success).then_some(id.as_str())
+            })
+            .collect();
+        assert_eq!(
+            selected,
+            vec![expected; if after { 2 } else { 3 }],
+            "R8/observation {guard} {checks:?}"
+        );
+        assert!(ok);
+    }
+
+    #[test]
+    fn zero_is_read_for_each_closed_batch() {
+        choose(
+            true,
+            &json!({"op":"eq","path":"/results/lookup/outputs/mutation_count","value":0}),
+            "yes",
+        );
+    }
+
+    #[test]
+    fn a_row_does_not_observe_a_synthetic_target() {
+        choose(
+            false,
+            &json!({"op":"exists","path":"/results/lookup/outputs/target_id"}),
+            "no",
+        );
+    }
+
+    #[test]
+    fn batch_boundaries_are_not_observation_fields() {
+        choose(
+            true,
+            &json!({"op":"exists","path":"/results/lookup/outputs/batch_start"}),
+            "no",
+        );
+    }
+
+    #[test]
+    fn zero_mutations_do_not_equal_one() {
+        for after in [false, true] {
+            choose(
+                after,
+                &json!({"op":"eq","path":"/results/lookup/outputs/mutation_count","value":1}),
+                "no",
+            );
+        }
+    }
+
+    #[test]
+    fn successful_observations_keep_their_status() {
+        for after in [false, true] {
+            choose(
+                after,
+                &json!({"op":"eq","path":"/results/lookup/status","value":"succeeded"}),
+                "yes",
+            );
+        }
+    }
+}
+
 #[test]
 fn t_f019_m16_followup_sample_uses_business_id() {
     let sample = LoadedEvalDataSample {
@@ -4574,3 +4762,100 @@ fn t_f019_m16_followup_sample_uses_business_id() {
     assert!(ok);
     assert_eq!(items.first().unwrap().get("row_id").unwrap(), "invoice-a");
 }
+
+// M298-R7-B02
+// T-F019-005 / REQ-AUTO-005. Vérifier un export d'exceptions avec et sans anomalies.
+#[cfg(test)]
+#[allow(clippy::indexing_slicing)]
+mod empty_exception_export {
+    use super::*;
+
+    fn exceptions(after: bool) -> ast::Definition {
+        let mut body = super::super::workflows::m16_batch_body();
+        let stop = json!({"id":"exception","kind":"fail","code":"ROW_FOUND","message":"Anomalie à revoir"});
+        if after {
+            body["after_batch"] = stop;
+        } else {
+            body["body"] = stop;
+            body.as_object_mut().unwrap().remove("after_batch");
+        }
+        let guard = json!({"op":"eq","path":"/results/rows/outputs/item_count","value":0});
+        super::super::workflows::m16_definition(&body, &guard)
+    }
+
+    fn dry_run(def: &ast::Definition, bytes: &[u8]) -> bool {
+        let sample = LoadedEvalDataSample {
+            schema: None,
+            bytes: bytes.to_vec(),
+            profile: CsvParseProfile::default(),
+        };
+        let mut checks = vec![];
+        let (items, valid) = extract_v1_2_sample_items(Some(&sample), &mut checks);
+        assert!(valid);
+        let mut steps = vec![];
+        let ok = execute_v1_2_replay_dry_run(def, &items, true, &mut checks, &mut 0, &mut steps);
+        if items.is_empty() {
+            assert!(steps.is_empty());
+        } else {
+            assert!(steps.contains(&("exception".to_owned(), false)));
+        }
+        ok
+    }
+
+    #[test]
+    fn header_only_csv_does_not_execute_a_failing_body() {
+        let def = exceptions(false);
+        assert!(dry_run(&def, b"id\n"));
+        assert_eq!(
+            node_unconditionally_fails(def.body()).then_some("static_ast_fail"),
+            None,
+            "R7 export vide : corps non atteint"
+        );
+    }
+
+    #[test]
+    fn header_only_csv_has_no_after_batch_failure() {
+        let def = exceptions(true);
+        assert!(dry_run(&def, b"id\n"));
+        assert_eq!(
+            node_unconditionally_fails(def.body()).then_some("static_ast_fail"),
+            None,
+            "R7 export vide : aucun lot à clôturer"
+        );
+    }
+
+    #[test]
+    fn one_exception_still_reaches_the_declared_failure() {
+        for after in [false, true] {
+            assert!(!dry_run(&exceptions(after), b"id\nA12\n"));
+        }
+    }
+
+    #[test]
+    fn unconditionally_failing_siblings_still_reject_the_definition() {
+        let stop = json!({"id":"stop","kind":"fail","code":"INVALID","message":"Arrêt"});
+        let mut body = super::super::workflows::m16_batch_body();
+        body["body"] = json!({"id":"condition","kind":"fail","code":"ROWS","message":"Lignes"});
+        let seq = json!({"id":"seq","kind":"sequence","steps":[body,stop]});
+        for node in [stop, seq] {
+            let def = super::super::workflows::m16_definition(
+                &node,
+                &json!({"op":"exists","path":"/input/ok"}),
+            );
+            assert!(node_unconditionally_fails(def.body()));
+        }
+    }
+
+    #[test]
+    fn mandatory_first_repeat_still_fails_before_its_condition() {
+        let stop = json!({"id":"stop","kind":"fail","code":"INVALID","message":"Arrêt"});
+        let repeat = json!({"id":"recherche","kind":"repeat","max_iterations":1,"body":stop,
+             "until":{"op":"exists","path":"/input/ok"}});
+        let def = super::super::workflows::m16_definition(
+            &repeat,
+            &json!({"op":"exists","path":"/input/ok"}),
+        );
+        assert!(node_unconditionally_fails(def.body()));
+    }
+}
+// M298-R7-FIN-B02

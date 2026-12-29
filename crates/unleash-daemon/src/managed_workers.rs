@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Owns invocation workers admitted by the daemon until their controller is closed.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 #[cfg(test)]
 use std::time::Duration;
 
@@ -36,6 +37,7 @@ use unleash_scheduler::{CheckpointEligibility, Decision};
 #[derive(Clone, Default)]
 pub(crate) struct ManagedWorkers(Arc<WorkerSet>);
 
+type InterruptMap = Arc<StdMutex<HashMap<InvocationId, watch::Sender<bool>>>>;
 #[derive(Default)]
 struct WorkerSet {
     tasks: Mutex<WorkerTasks>,
@@ -43,6 +45,7 @@ struct WorkerSet {
     checkpoint_port: Arc<DefaultCheckpointExecutorPort>,
     event_sink: OnceLock<WorkerEventSink>,
     supported_execution_versions: OnceLock<ExecutionVersionsAvailability>,
+    interrupts: InterruptMap,
 }
 
 #[derive(Default)]
@@ -114,6 +117,13 @@ impl ManagedWorkers {
         let _ = self.0.supported_execution_versions.set(availability);
     }
 
+    pub(crate) fn request_interrupt_invocations(&self, ids: &[InvocationId]) {
+        if let Ok(m) = self.0.interrupts.lock() {
+            ids.iter().filter_map(|i| m.get(i)).for_each(|tx| {
+                let _ = tx.send(true);
+            });
+        }
+    }
     pub(crate) fn supported_execution_versions(&self) -> ExecutionVersionsAvailability {
         self.0
             .supported_execution_versions
@@ -135,6 +145,7 @@ impl ManagedWorkers {
         let event_sink = self.event_sink();
         let versions = self.supported_execution_versions();
         let checkpoint_port = self.checkpoint_port();
+        let interrupts = Arc::clone(&self.0.interrupts);
         self.track(&gate, move |reply| {
             run_worker(
                 store,
@@ -144,6 +155,7 @@ impl ManagedWorkers {
                 event_sink,
                 versions,
                 checkpoint_port,
+                interrupts,
                 move |start| {
                     let _ = reply.send(start);
                 },
@@ -196,6 +208,7 @@ impl ManagedWorkers {
         let event_sink = self.event_sink();
         let versions = self.supported_execution_versions();
         let checkpoint_port = self.checkpoint_port();
+        let interrupts = Arc::clone(&self.0.interrupts);
         self.track(&gate, move |reply| async move {
             if *draining.borrow() {
                 let _ = reply.send(Err(WorkerLaunchError::Draining));
@@ -228,6 +241,7 @@ impl ManagedWorkers {
                 event_sink,
                 versions,
                 checkpoint_port,
+                interrupts,
                 move |start| {
                     let _ = reply.send(Ok(InvocationWorkerStep::Admitted { admission, start }));
                 },
@@ -307,6 +321,7 @@ async fn run_worker(
     event_sink: Option<WorkerEventSink>,
     supported_execution_versions: ExecutionVersionsAvailability,
     checkpoint_port: Arc<DefaultCheckpointExecutorPort>,
+    interrupts: InterruptMap,
     report: impl FnOnce(Result<Started, WorkerLaunchError>),
 ) -> Result<(), WorkerLaunchError> {
     if *draining.borrow() {
@@ -391,6 +406,7 @@ async fn run_worker(
         store,
         worker,
         &mut draining,
+        interrupts,
         invocation_id,
         sink_for_settlement,
     )
@@ -401,12 +417,28 @@ async fn collect_and_close_worker(
     store: Arc<UnleashStore>,
     mut worker: crate::worker_launch::RunningInvocationWorker,
     draining: &mut watch::Receiver<bool>,
+    interrupts: InterruptMap,
     invocation_id: Option<InvocationId>,
     sink_for_settlement: Option<WorkerEventSink>,
 ) -> Result<(), WorkerLaunchError> {
+    let mut int_rx = invocation_id.map(|id| {
+        let (tx, rx) = watch::channel(false);
+        if let Ok(mut m) = interrupts.lock() {
+            m.insert(id, tx);
+        }
+        rx
+    });
     let mut output_failed = false;
-    let outcome = match worker
-        .collect_output_outcome_until_shutdown(wait_for_drain(draining))
+    let mut outcome = match worker
+        .collect_output_outcome_until_shutdown(async {
+            tokio::select! {
+                () = wait_for_drain(draining) => {}
+                () = async {
+                    if let Some(rx) = int_rx.as_mut() { let _ = rx.wait_for(|&r| r).await; }
+                    else { std::future::pending::<()>().await; }
+                } => {}
+            }
+        })
         .await
     {
         Ok(outcome) => outcome,
@@ -416,6 +448,17 @@ async fn collect_and_close_worker(
             OutputCollection::ChannelClosed
         }
     };
+    if let Some(id) = invocation_id
+        && let Ok(mut m) = interrupts.lock()
+    {
+        m.remove(&id);
+    }
+    if matches!(outcome, OutputCollection::Shutdown)
+        && !*draining.borrow()
+        && int_rx.is_some_and(|rx| *rx.borrow())
+    {
+        outcome = OutputCollection::Interrupted;
+    }
     let closed_res = worker.close_with_outcome_signal(outcome).await;
     match closed_res {
         Ok(exit_signal) => {
@@ -457,7 +500,8 @@ async fn handle_worker_close_outcome(
     let channel_closed = matches!(outcome, OutputCollection::ChannelClosed);
     let ctrl_settled =
         settle_control_wakeup_turn(store, inv_id, output_failed, channel_closed, event_sink).await;
-    if !ctrl_settled && exit_signal.is_some() {
+    if !ctrl_settled && (exit_signal.is_some() || matches!(outcome, OutputCollection::Interrupted))
+    {
         neutralize_signaled_worker_checkpoint(store, inv_id, exit_signal, event_sink).await;
     }
 }

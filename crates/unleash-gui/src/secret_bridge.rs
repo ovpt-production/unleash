@@ -217,6 +217,7 @@ pub const SECRET_IMPORT_SESSION_TTL_MS: u64 = 600_000;
 #[derive(Debug, Default, Clone)]
 struct BoundImportSession {
     bound_secret_ref_id: Option<String>,
+    compat_secret_ref_id: Option<String>,
     expected_purpose: Option<String>,
     expires_at_ms: u64,
     in_flight: bool,
@@ -347,6 +348,34 @@ impl SecretImportSessionRegistry {
         )
     }
 
+    pub(crate) fn register_begin_session_with_compat(
+        &mut self,
+        import_session_id: &str,
+        secret_ref_id: &str,
+        compat_ref: Option<&str>,
+        expected_purpose: &str,
+    ) -> Result<(), GuiError> {
+        if let Some(compat) = compat_ref {
+            validate_bounded_text(compat, "target_id", MAX_SECRET_IDENTIFIER_BYTES, true)?;
+            validate_safe_secret_identifier(compat, "target_id")?;
+            if let Some(entry) = self.sessions.get(import_session_id)
+                && let Some(existing) = &entry.compat_secret_ref_id
+                && existing != compat
+            {
+                return Err(GuiError::InvalidInput {
+                    detail: String::from("import_session_id déjà lié à un autre target_id"),
+                });
+            }
+        }
+        self.register_begin_session(import_session_id, secret_ref_id, expected_purpose)?;
+        if let Some(compat) = compat_ref
+            && let Some(entry) = self.sessions.get_mut(import_session_id)
+        {
+            entry.compat_secret_ref_id = Some(compat.to_owned());
+        }
+        Ok(())
+    }
+
     fn preflight_and_claim(&mut self, spec: &NativeSecretImportSpec) -> Result<(), GuiError> {
         self.preflight_and_claim_at(spec, crate::state::current_unix_ms_nonneg())
     }
@@ -382,7 +411,11 @@ impl SecretImportSessionRegistry {
                 ),
             });
         };
-        if expected_ref != &spec.secret_ref_id {
+        let matches_compat = entry
+            .compat_secret_ref_id
+            .as_deref()
+            .is_some_and(|compat| compat == spec.secret_ref_id);
+        if expected_ref != &spec.secret_ref_id && !matches_compat {
             return Err(GuiError::InvalidInput {
                 detail: String::from(
                     "secret_ref_id divergent de la liaison BeginSecretImport de la session",

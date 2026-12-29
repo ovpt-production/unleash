@@ -66,9 +66,14 @@ fn sign_session_payload(
     msg.extend_from_slice(body_b64.as_bytes());
     let tag = hmac::sign(&key, &msg);
     let sig_b64 = URL_SAFE_NO_PAD.encode(tag.as_ref());
-    Ok(Zeroizing::new(format!(
-        "{SIGNED_SESSION_PREFIX}{body_b64}.{sig_b64}"
-    )))
+    let token = Zeroizing::new(format!("{SIGNED_SESSION_PREFIX}{body_b64}.{sig_b64}"));
+    if token.len() > MAX_SIGNED_COOKIE_BYTES {
+        return Err(WebError::Server(format!(
+            "cookie de session signé trop volumineux ({} octets > {MAX_SIGNED_COOKIE_BYTES})",
+            token.len()
+        )));
+    }
+    Ok(token)
 }
 
 fn verify_signed_session_payload(
@@ -103,6 +108,9 @@ fn verify_signed_session_payload(
     }
     Some(payload)
 }
+
+#[cfg(test)]
+mod cldut_013_tests;
 
 /// Génère un jeton aléatoire cryptographique de 256 bits encodé en base64url sans padding.
 ///
@@ -1222,6 +1230,7 @@ impl SessionStore {
         signing_key: &[u8],
         raw_token: &str,
         key: [u8; 32],
+        now: Instant,
         now_unix: i64,
     ) -> Option<SharedLookupCandidate> {
         let mut guard = self
@@ -1233,7 +1242,8 @@ impl SessionStore {
                 guard.remove(&key);
                 return None;
             };
-            if exp <= now_unix {
+            if exp <= now_unix || now.saturating_duration_since(entry.created_at) >= entry.lifetime
+            {
                 guard.remove(&key);
                 return None;
             }
@@ -1422,7 +1432,7 @@ impl SessionStore {
         let key = sha256_digest(raw_token.as_bytes());
         let now_unix = self.now_unix();
         let Some(candidate) =
-            self.resolve_shared_lookup_candidate(signing_key, raw_token, key, now_unix)
+            self.resolve_shared_lookup_candidate(signing_key, raw_token, key, now, now_unix)
         else {
             return Ok(None);
         };
@@ -1874,28 +1884,34 @@ impl SessionStore {
         let now_unix = self.now_unix();
         let idle_secs = self.idle_timeout_secs();
 
+        let mut local_expired = Vec::new();
         let candidates: Vec<([u8; 32], String, i64)> = {
-            let guard = self
+            let mut guard = self
                 .sessions
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard
-                .iter()
-                .filter_map(|(k, entry)| {
-                    let exp = entry.signed_expiry.unwrap_or(now_unix);
-                    let looks_abs_expired = exp <= now_unix;
-                    let looks_idle = now_unix.saturating_sub(entry.last_seen_unix) >= idle_secs
-                        || now.saturating_duration_since(entry.last_seen) >= self.idle_timeout;
-                    if looks_abs_expired || looks_idle {
-                        Some((*k, entry.session_id.clone(), exp))
-                    } else {
-                        None
-                    }
-                })
-                .collect()
+            let mut out = Vec::new();
+            for (k, entry) in guard.iter() {
+                let exp = entry.signed_expiry.unwrap_or(now_unix);
+                let local_abs_expired = exp <= now_unix
+                    || now.saturating_duration_since(entry.created_at) >= entry.lifetime;
+                if local_abs_expired {
+                    local_expired.push(*k);
+                    continue;
+                }
+                let looks_idle = now_unix.saturating_sub(entry.last_seen_unix) >= idle_secs
+                    || now.saturating_duration_since(entry.last_seen) >= self.idle_timeout;
+                if looks_idle {
+                    out.push((*k, entry.session_id.clone(), exp));
+                }
+            }
+            for k in &local_expired {
+                guard.remove(k);
+            }
+            out
         };
 
-        let mut removed = 0_usize;
+        let mut removed = local_expired.len();
         for (key, sid, signed_expiry) in candidates {
             if self.evaluate_shared_idle_candidate(
                 registry.as_ref(),
@@ -2031,6 +2047,9 @@ impl SessionStore {
         map.retain(|_, entry| !self.expire_locally(entry, now));
     }
 }
+
+#[cfg(test)]
+mod cldb_406_tests;
 
 fn prune_shared_state(
     state: &mut SharedSessionRegistryState,

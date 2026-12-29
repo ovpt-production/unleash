@@ -411,7 +411,7 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
     expect(secondSpec?.secret_ref_id).toBe(secondBegin?.aggregate_id);
     expect(transport.commands("SetSecretReference")[0]?.request.payload).toMatchObject({
       secret_ref_id: secondBegin?.aggregate_id,
-      opaque_secret_ref: expect.stringMatching(/^os-secret:/) as unknown,
+      opaque_secret_ref: secondBegin?.aggregate_id,
       target_id: secondBegin?.aggregate_id,
     });
     // AUI-1101 : le statut nomme désormais explicitement la cible enregistrée dans le coffre

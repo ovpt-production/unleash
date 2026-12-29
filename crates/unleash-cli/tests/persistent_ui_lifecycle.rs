@@ -4,7 +4,8 @@
 //! 1. Pré-vol Zero-Secret (refus `OPENAI_API_KEY`) et `GuardPort` obligatoire (refus `guard_optional`) ;
 //! 2. Cycle réel complet `start → CreateProject + /workspace/tache-x.txt + contrôle GuardRequired & C14
 //!    → SIGTERM pause (< 3 s, exit 0) → resume → PRAGMA integrity_check + persistance totale` ;
-//! 3. Refus fail-closed au démarrage si `unleash-authority.db` est corrompue.
+//! 3. Refus fail-closed au démarrage si `unleash-authority.db` est corrompue ;
+//! 4. Refus au démarrage si AI-Guard n'a pas monté l'identité `GuardPort` de l'atelier (CLDB-114).
 
 #![allow(
     clippy::unwrap_used,
@@ -13,6 +14,7 @@
     clippy::too_many_lines
 )]
 
+use std::io::Read as _;
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -51,6 +53,52 @@ fn free_loopback_port() -> u16 {
 fn write_hmac_key_file(dir: &Path, key: &[u8]) -> PathBuf {
     let p = dir.join("ui-proxy-hmac.key");
     std::fs::write(&p, hex::encode(key)).expect("write hmac key");
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o400)).expect("chmod 400");
+    p
+}
+
+/// Certificat client et autorité, comme AI-Guard les monte dans l'atelier (clé fabriquée ici).
+fn write_mtls_files(dir: &Path) {
+    let system = Path::new("/usr/bin/openssl");
+    let out = Command::new(if system.is_file() {
+        system
+    } else {
+        Path::new("openssl")
+    })
+    .args([
+        "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+    ])
+    .args([
+        "-subj",
+        "/CN=atelier",
+        "-keyout",
+        "tls.key",
+        "-out",
+        "tls.crt",
+    ])
+    .current_dir(dir)
+    .output()
+    .expect("run openssl");
+    assert!(
+        out.status.success(),
+        "openssl : {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::copy(dir.join("tls.crt"), dir.join("ca.crt")).expect("write ca.crt");
+}
+
+/// Identité `GuardPort` de l'atelier, montée par AI-Guard à côté de `tls.crt`.
+const GUARD_IDENTITY_FILES: [&str; 2] = ["workspace-guard.token", "workspace-guard-hmac.key"];
+
+fn write_guard_identity(dir: &Path) {
+    for name in GUARD_IDENTITY_FILES {
+        std::fs::write(dir.join(name), "valeur-factice-".repeat(3)).expect("write identity");
+    }
+}
+
+fn write_c14_relay_token(dir: &Path, token: &str) -> PathBuf {
+    let p = dir.join("c14-relay.token");
+    std::fs::write(&p, token).expect("write c14 relay token");
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o400)).expect("chmod 400");
     p
 }
@@ -137,6 +185,7 @@ fn base_persistent_ui_cmd(
             "https://gateway-mtls.ai-guard.svc:8443",
         )
         .env("UNLEASH_GUARD_MODE", "required_fail_closed")
+        .env("UNLEASH_MTLS_DIR", key_file.parent().expect("secrets dir"))
         .env("UNLEASH_C14_RELAY_URL", "https://aifm-c14.internal/v1")
         .env("UNLEASH_MODEL_PROFILE", "sovereign-c14-mistral")
         .env(
@@ -199,6 +248,9 @@ async fn t_m42_persistent_ui_zero_secret_guard_required_and_start_pause_resume_l
 
     let hmac_key = [0x33u8; 32];
     let key_file = write_hmac_key_file(&secrets_dir, &hmac_key);
+    write_mtls_files(&secrets_dir);
+    write_guard_identity(&secrets_dir);
+    let c14_token_file = write_c14_relay_token(&secrets_dir, "c14-atelier-secret-token-fixture\n");
     let dist_dir = make_dist_dir(sandbox.path());
     let tenant_id = Uuid::from_u128(0x2222_3333_4444_5555_6666_7777_8888_9999);
     let workspace_id = Uuid::from_u128(0x0042_0042_0042_0042_0042_0042_0042_0042);
@@ -257,6 +309,7 @@ async fn t_m42_persistent_ui_zero_secret_guard_required_and_start_pause_resume_l
         workspace_id,
         &base_path,
     )
+    .env("UNLEASH_C14_RELAY_TOKEN_FILE", &c14_token_file)
     .stdout(Stdio::null())
     .stderr(Stdio::inherit())
     .spawn()
@@ -456,6 +509,7 @@ async fn t_m42_persistent_ui_zero_secret_guard_required_and_start_pause_resume_l
         workspace_id,
         &base_path,
     )
+    .env("UNLEASH_C14_RELAY_TOKEN_FILE", &c14_token_file)
     .stdout(Stdio::null())
     .stderr(Stdio::inherit())
     .spawn()
@@ -551,5 +605,214 @@ async fn t_m42_persistent_ui_zero_secret_guard_required_and_start_pause_resume_l
     assert!(
         !corrupt_out.status.success(),
         "une base SQLite corrompue doit échouer fail-closed au démarrage"
+    );
+}
+
+#[tokio::test]
+async fn cldb_114_atelier_sans_identite_guardport_ne_s_ouvre_pas_et_dit_pourquoi() {
+    let sandbox = local_test_dir("cldb114").expect("sandbox");
+    let workspace_dir = sandbox.path().join("workspace");
+    let secrets_dir = sandbox.path().join("secrets");
+    std::fs::create_dir_all(&workspace_dir).expect("mkdir workspace");
+    std::fs::create_dir_all(&secrets_dir).expect("mkdir secrets");
+    let key_file = write_hmac_key_file(&secrets_dir, &[0x33u8; 32]);
+    let dist_dir = make_dist_dir(sandbox.path());
+    let workspace_id = Uuid::from_u128(0xC114);
+    let start = |port: u16, stderr: Stdio| {
+        base_persistent_ui_cmd(
+            &workspace_dir,
+            &key_file,
+            &dist_dir,
+            port,
+            Uuid::from_u128(0x2222),
+            workspace_id,
+            &format!("/ui-proxy/workspaces/{workspace_id}"),
+        )
+        .stdout(Stdio::null())
+        .stderr(stderr)
+        .spawn()
+        .expect("spawn persistent-ui")
+    };
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .expect("reqwest client");
+
+    // Certificats seuls : AI-Guard refuserait chaque action, l'atelier ne s'ouvre pas.
+    write_mtls_files(&secrets_dir);
+    let port = free_loopback_port();
+    let mut refused = start(port, Stdio::piped());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = refused.try_wait().expect("try_wait") {
+            break status;
+        }
+        let opened = http
+            .get(format!("http://127.0.0.1:{port}/api/v1/healthz"))
+            .send()
+            .await
+            .is_ok_and(|resp| resp.status().is_success());
+        if opened || Instant::now() >= deadline {
+            send_sigterm(refused.id());
+            refused.wait().expect("wait refused");
+            panic!("atelier ouvert ({opened}) alors qu'AI-Guard refusera chacune de ses actions");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let mut reason = String::new();
+    refused
+        .stderr
+        .take()
+        .expect("stderr")
+        .read_to_string(&mut reason)
+        .expect("read stderr");
+    assert!(!status.success(), "{reason}");
+    assert!(reason.contains("identité GuardPort"), "{reason}");
+
+    // Avec l'identité l'atelier s'ouvre ; une fois réglé, il rouvre même si AI-Guard la retire.
+    write_guard_identity(&secrets_dir);
+    for identity_mounted in [true, false] {
+        if !identity_mounted {
+            for name in GUARD_IDENTITY_FILES {
+                std::fs::remove_file(secrets_dir.join(name)).expect("remove identity");
+            }
+        }
+        let port = free_loopback_port();
+        let mut opened = start(port, Stdio::inherit());
+        wait_healthz_ready(&http, port).await;
+        send_sigterm(opened.id());
+        assert!(opened.wait().expect("wait opened").success());
+    }
+}
+
+#[tokio::test]
+async fn cldb_194_atelier_sans_jeton_c14_ne_declare_aucun_relais_anonyme() {
+    let sandbox = local_test_dir("cldb194-notok").expect("sandbox");
+    let workspace_dir = sandbox.path().join("workspace");
+    let secrets_dir = sandbox.path().join("secrets");
+    std::fs::create_dir_all(&workspace_dir).expect("mkdir workspace");
+    std::fs::create_dir_all(&secrets_dir).expect("mkdir secrets");
+
+    let hmac_key = [0x44u8; 32];
+    let key_file = write_hmac_key_file(&secrets_dir, &hmac_key);
+    write_mtls_files(&secrets_dir);
+    write_guard_identity(&secrets_dir);
+    let dist_dir = make_dist_dir(sandbox.path());
+    let tenant_id = Uuid::from_u128(0x2222_3333_4444_5555_6666_7777_8888_9999);
+    let workspace_id = Uuid::from_u128(0x0194_0194_0194_0194_0194_0194_0194_0194);
+    let base_path = format!("/ui-proxy/workspaces/{workspace_id}");
+
+    let port = free_loopback_port();
+    let mut child = base_persistent_ui_cmd(
+        &workspace_dir,
+        &key_file,
+        &dist_dir,
+        port,
+        tenant_id,
+        workspace_id,
+        &base_path,
+    )
+    .stdout(Stdio::null())
+    .stderr(Stdio::inherit())
+    .spawn()
+    .expect("spawn persistent-ui without c14 token");
+
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .expect("reqwest client");
+    wait_healthz_ready(&http, port).await;
+
+    let status_val = recv_json(
+        signed_client_req(
+            http.get(format!(
+                "http://127.0.0.1:{port}{base_path}/api/v1/auth/status"
+            )),
+            &hmac_key,
+            tenant_id,
+            "alice-ent-a",
+            "Alice Martin",
+            workspace_id,
+            1,
+        )
+        .send()
+        .await
+        .expect("auth status"),
+    )
+    .await;
+    let csrf = status_val
+        .get("csrf_token")
+        .and_then(Value::as_str)
+        .expect("csrf")
+        .to_owned();
+    let c14_configured = status_val
+        .get("persistent_workspace")
+        .and_then(|w| w.get("c14_relay_configured"))
+        .and_then(Value::as_bool);
+
+    let providers_val = recv_json(
+        signed_client_req(
+            http.post(format!(
+                "http://127.0.0.1:{port}{base_path}/api/v1/query/ListProviderProfiles"
+            ))
+            .header("Origin", "https://ai-guard.qa.k8s.home.arpa")
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("X-Unleash-CSRF", &csrf)
+            .header("Content-Type", "application/json")
+            .body(json!({ "project_id": null, "payload": {} }).to_string()),
+            &hmac_key,
+            tenant_id,
+            "alice-ent-a",
+            "Alice Martin",
+            workspace_id,
+            1,
+        )
+        .send()
+        .await
+        .expect("ListProviderProfiles"),
+    )
+    .await;
+
+    #[cfg(unix)]
+    send_sigterm(child.id());
+    assert!(child.wait().expect("wait child").success());
+
+    assert_eq!(
+        c14_configured,
+        Some(false),
+        "CLDB-194: sans jeton C14 monté, c14_relay_configured doit valoir false"
+    );
+    let profiles = providers_val
+        .get("result")
+        .and_then(|r| r.get("profiles").or_else(|| r.get("items")))
+        .and_then(Value::as_array)
+        .expect("profiles array");
+    assert!(
+        !profiles
+            .iter()
+            .any(|p| p.get("provider_kind").and_then(Value::as_str) == Some("aifm_relay")),
+        "CLDB-194: aucun profil aifm_relay anonyme ne doit être enregistré sans jeton C14 : {profiles:?}"
+    );
+
+    // Un fichier jeton C14 explicitement configuré mais vide doit échouer fail-closed au démarrage.
+    let empty_token = secrets_dir.join("empty-c14.token");
+    std::fs::write(&empty_token, "   \n").expect("write empty c14 token");
+    let bad_tok_out = base_persistent_ui_cmd(
+        &workspace_dir,
+        &key_file,
+        &dist_dir,
+        free_loopback_port(),
+        tenant_id,
+        workspace_id,
+        &base_path,
+    )
+    .env("UNLEASH_C14_RELAY_TOKEN_FILE", &empty_token)
+    .output()
+    .expect("run empty c14 token check");
+    assert!(
+        !bad_tok_out.status.success(),
+        "CLDB-194: UNLEASH_C14_RELAY_TOKEN_FILE vide doit échouer fail-closed au démarrage"
     );
 }

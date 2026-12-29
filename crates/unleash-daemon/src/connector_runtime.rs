@@ -139,6 +139,7 @@ pub struct VerificationAccountInput {
     pub(crate) runtime: Arc<ConnectorRuntimeRegistry>,
     /// Détail d'authentification demandé par l'appelant (ex. `auth_mode`).
     pub detail_hint: Option<String>,
+    pub(crate) store: Option<Arc<UnleashStore>>,
 }
 
 impl fmt::Debug for VerificationAccountInput {
@@ -294,6 +295,51 @@ fn compile_time_official_microsoft_client() -> Option<ConnectorOAuthClientConfig
         security_policy: EndpointSecurityPolicy::StrictHttps,
         timeouts: HttpTimeouts::default(),
     })
+}
+
+pub(crate) fn apply_byo_oauth_clients(
+    mut cfg: Option<&mut ConnectorRuntimeConfig>,
+    raw: &serde_json::Value,
+) -> Option<()> {
+    for it in raw.as_array().filter(|xs| xs.len() <= 32)? {
+        let o = it.as_object().filter(|o| o.len() == 3)?;
+        let p = o.get("provider")?.as_str()?.trim();
+        let pr = o.get("profile_ref")?.as_str()?.trim();
+        let cid = o.get("client_id")?.as_str()?.trim();
+        let g = p == "google_drive";
+        let ok = (g || matches!(p, "onedrive" | "microsoft_graph"))
+            && (1..=128).contains(&pr.len())
+            && (1..=512).contains(&cid.len());
+        ok.then_some(())?;
+        if let Some(target) = cfg.as_deref_mut() {
+            let spec = if g {
+                "https://accounts.google.com/o/oauth2/v2/auth https://oauth2.googleapis.com/token https://www.googleapis.com/oauth2/v3/certs https://openidconnect.googleapis.com/v1/userinfo https://www.googleapis.com/drive/v3"
+            } else {
+                "https://login.microsoftonline.com/common/oauth2/v2.0/authorize https://login.microsoftonline.com/common/oauth2/v2.0/token https://login.microsoftonline.com/common/discovery/v2.0/keys https://graph.microsoft.com/oidc/userinfo https://graph.microsoft.com/v1.0"
+            };
+            let mut u = spec.split(' ');
+            let map = if g {
+                &mut target.byo_google
+            } else {
+                &mut target.byo_microsoft
+            };
+            map.entry(pr.into())
+                .or_insert_with(|| ConnectorOAuthClientConfig {
+                    client_id: cid.into(),
+                    public_client_credential: None,
+                    authorization_endpoint: u.next().unwrap_or_default().into(),
+                    token_endpoint: u.next().unwrap_or_default().into(),
+                    jwks_endpoint: u.next().map(str::to_owned),
+                    static_jwks: None,
+                    userinfo_endpoint: u.next().map(str::to_owned),
+                    api_base_url: u.next().unwrap_or_default().into(),
+                    expected_issuer: None,
+                    security_policy: EndpointSecurityPolicy::StrictHttps,
+                    timeouts: HttpTimeouts::default(),
+                });
+        }
+    }
+    Some(())
 }
 
 type RuntimeKey = (DaemonInstanceId, AuthorityGeneration);
@@ -726,11 +772,19 @@ pub(crate) fn resolve_pkce_oauth_setup(
         }
     };
 
-    if requested_scopes.is_empty() || requested_scopes.iter().any(|s| s.trim().is_empty()) {
+    if requested_scopes.iter().any(|s| s.trim().is_empty()) {
         return Err(invalid_rule_err(
-            "ConnectAccount PKCE exige au moins un scope non vide dans requested_scopes",
+            "ConnectAccount PKCE exige des scopes non vides dans requested_scopes",
         ));
     }
+    let effective_scopes: Vec<String> = if requested_scopes.is_empty() {
+        default_minimal_scopes(connectors_provider)
+    } else {
+        requested_scopes
+            .iter()
+            .map(|s| s.trim().to_owned())
+            .collect()
+    };
 
     let (resolved_profile, effective_profile_ref, client_cfg) = resolve_pkce_client_config(
         config,
@@ -742,10 +796,7 @@ pub(crate) fn resolve_pkce_oauth_setup(
 
     validate_oauth_client_endpoints(&client_cfg)?;
 
-    let mut auth_scopes: Vec<String> = requested_scopes
-        .iter()
-        .map(|s| s.trim().to_owned())
-        .collect();
+    let mut auth_scopes: Vec<String> = effective_scopes.clone();
     if !auth_scopes.iter().any(|s| s == "openid") {
         auth_scopes.insert(0, "openid".to_owned());
     }
@@ -761,11 +812,16 @@ pub(crate) fn resolve_pkce_oauth_setup(
         effective_profile_ref,
         client: client_cfg,
         auth_scopes,
-        required_scopes: requested_scopes
-            .iter()
-            .map(|s| s.trim().to_owned())
-            .collect(),
+        required_scopes: effective_scopes,
     })
+}
+
+fn default_minimal_scopes(provider: ConnectorProvider) -> Vec<String> {
+    vec![match provider {
+        ConnectorProvider::GoogleDrive => "drive.readonly".to_owned(),
+        ConnectorProvider::OneDrive => "Files.Read".to_owned(),
+        ConnectorProvider::Notion => "read_content".to_owned(),
+    }]
 }
 
 fn validate_oauth_client_endpoints(client: &ConnectorOAuthClientConfig) -> Result<(), StoreError> {
@@ -1759,9 +1815,12 @@ fn evaluate_observed_against_account(
     let Ok((_, observed_binding, computed_digest)) = to_store_binding(&obs.binding) else {
         return degraded_unverified_or_mismatch(acc.state, "échec de canonisation d'identité");
     };
-    if observed_binding != acc.principal_binding
-        || computed_digest.as_prefixed_str() != acc.binding_digest
-    {
+    if !observed_binding.matches_stored_binding(
+        acc.provider_kind,
+        &acc.principal_binding,
+        &acc.binding_digest,
+        &computed_digest.as_prefixed_str(),
+    ) {
         return verdict_only(
             ConnectorAccountTestOutcome::IdentityMismatch,
             "identité fournisseur divergente de la liaison enregistrée",
@@ -1924,11 +1983,7 @@ async fn verify_oauth_provider_account(
     };
 
     let required_scopes: Vec<String> = if acc.consented_scopes.is_empty() {
-        vec![match provider {
-            ConnectorProvider::GoogleDrive => "drive.readonly".to_owned(),
-            ConnectorProvider::OneDrive => "Files.Read".to_owned(),
-            ConnectorProvider::Notion => "read_content".to_owned(),
-        }]
+        default_minimal_scopes(provider)
     } else {
         acc.consented_scopes.clone()
     };
@@ -1952,6 +2007,53 @@ async fn verify_oauth_provider_account(
         &required_scopes,
     )
     .await
+}
+
+pub(crate) async fn purge_if_inactive(i: &VerificationAccountInput, fb: Option<SecretRef>) -> bool {
+    let Some(st) = i.store.clone() else {
+        return false;
+    };
+    let (kr, rt, acc, auth_gen) = (
+        Arc::clone(&i.keyring),
+        Arc::clone(&i.runtime),
+        i.account.connector_account_id.clone(),
+        i.account.auth_generation,
+    );
+    let fb = fb.or_else(|| {
+        i.opaque_secret_ref
+            .as_deref()
+            .and_then(|s| SecretRef::new(s).ok())
+    });
+    tokio::task::spawn_blocking(move || {
+        use rusqlite::OptionalExtension as _;
+        let q = "SELECT a.state, a.auth_generation, s.opaque_secret_ref, s.status FROM connector_accounts a LEFT JOIN secret_references s ON s.secret_ref_id = a.secret_ref_id WHERE a.connector_account_id = ?1";
+        let row: Option<(String, i64, Option<String>, Option<String>)> = st.read_snapshot(|c, _| Ok(c.query_row(q, [&acc], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?)).ok().flatten();
+        let inact = row.as_ref().is_none_or(|(s, _, _, sec)| s == "disconnected" || sec.as_deref() != Some("active"));
+        let stale = row.as_ref().is_some_and(|(_, g, _, _)| i64::try_from(auth_gen).ok() != Some(*g));
+        if inact {
+            let _ = row.and_then(|(_, _, o, _)| o).and_then(|o| SecretRef::new(&o).ok()).map(|r| kr.delete(&r));
+            let _ = fb.as_ref().map(|r| kr.delete(r));
+            rt.evict_account_tokens(&acc);
+        } else if stale && let Some(ref r) = fb && row.as_ref().and_then(|(_, _, o, _)| o.as_deref()) != Some(r.to_string().as_str()) {
+            let _ = kr.delete(r);
+        }
+        inact || stale
+    })
+    .await
+    .unwrap_or(true)
+}
+
+async fn abort_if_inactive(
+    i: &VerificationAccountInput,
+    fb: &SecretRef,
+) -> Result<(), AccountVerificationVerdict> {
+    if purge_if_inactive(i, Some(fb.clone())).await {
+        return Err(verdict_only(
+            ConnectorAccountTestOutcome::AuthRequired,
+            "compte ou secret révoqué",
+        ));
+    }
+    Ok(())
 }
 
 async fn refresh_and_rotate(
@@ -2002,6 +2104,7 @@ async fn refresh_and_rotate(
         None
     };
 
+    abort_if_inactive(input, secret_ref).await?;
     // specs/connectors.md:30 : rotation atomique du refresh_token dans le coffre AVANT usage.
     if let Some(new_rt) = tokens.refresh_token.take().filter(|s| !s.is_empty())
         && let Err(kerr) =
@@ -2019,6 +2122,7 @@ async fn refresh_and_rotate(
         });
     }
 
+    abort_if_inactive(input, secret_ref).await?;
     let scopes = tokens
         .scope
         .as_deref()
@@ -2870,3 +2974,6 @@ async fn collect_watch_page_changes(
     }
     Ok(specs)
 }
+
+#[cfg(test)]
+mod cldb_391_tests;

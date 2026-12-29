@@ -1085,16 +1085,30 @@ fn launch_permit_starts_packaged_host() -> TestResult {
     assert_eq!(replay.event_cursor, outcome.commit.event_cursor);
     assert_eq!(fixture.counts()?, (4, 1, 0));
     host.reap()?;
-    assert!(matches!(
-        unleash_platform::verify_process_identity(&child)?,
-        unleash_platform::ProcessVerification::Exited
-    ));
+    wait_child_exited(&child)?;
     assert!(
         registry
             .active_hosts_for_other_root(&rendezvous, &different_root)?
             .is_none()
     );
     Ok(())
+}
+
+fn wait_child_exited(child: &unleash_platform::OsProcessIdentity) -> TestResult {
+    let exit_deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if matches!(
+            unleash_platform::verify_process_identity(child)?,
+            unleash_platform::ProcessVerification::Exited
+        ) {
+            return Ok(());
+        }
+        assert!(
+            std::time::Instant::now() < exit_deadline,
+            "child process did not reach Exited state after host reap"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 struct TestOwnedServiceHost {
@@ -1104,9 +1118,12 @@ struct TestOwnedServiceHost {
 
 impl TestOwnedServiceHost {
     fn reap(&mut self) -> std::io::Result<()> {
-        // The service is a finite sleep. Give it time to exit before reaping
-        // the test's retained process-host, including on assertion failures.
-        std::thread::sleep(Duration::from_secs(4));
+        // The service is a finite sleep (4s). Poll for natural exit before killing
+        // the retained process-host so macOS CI load does not leave the grandchild alive.
+        let deadline = std::time::Instant::now() + Duration::from_secs(12);
+        while self.host.try_wait()?.is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
         if self.host.try_wait()?.is_none() {
             self.host.child.kill()?;
             self.host.child.wait()?;

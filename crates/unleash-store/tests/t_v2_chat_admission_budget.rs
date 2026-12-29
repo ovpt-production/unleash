@@ -1087,13 +1087,14 @@ fn bug_p0_1_reconcile_and_resolve_action_outcome_free_chat_slot_local_server_and
             + 64 * 2;
         dispatch_chat_turn_to_unknown(&store, &admitted1, None, 0xcd00 + idx * 10);
 
-        // Before fix: slot leaked, agent blocked, follow-up message refused!
+        // Remote turn in outcome_unknown releases its execution slot immediately (CLDB-446),
+        // while keeping the agent blocked and budget reserved until reconciliation.
         assert_eq!(
             store
                 .execution_pool_state(pool::POOL)
                 .unwrap()
                 .current_occupation,
-            1
+            0
         );
         assert!(send_same_conv(&store, conv_id, 0xcc11 + idx * 10).is_err());
 
@@ -1369,4 +1370,233 @@ fn sec_p2_3_conversation_remote_rejects_imds_link_local_and_unspecified_ips() {
         );
     }
     store.shutdown().unwrap();
+}
+
+#[test]
+fn cldb_446_remote_outcome_unknown_releases_slot_and_profile_while_local_keeps_it() {
+    // 1. Cinq tours cloud (approved_remote) en outcome_unknown sur un profil max_inflight=4
+    //    et un pool de 5 places doivent libérer la capacité et la limite du profil tout en
+    //    conservant les 5 réserves financières en 'unknown'.
+    let dir = tempfile::Builder::new()
+        .prefix("c446")
+        .rand_bytes(3)
+        .tempdir()
+        .unwrap();
+    let clock = Arc::new(ManualClock::new(10_000));
+    let mut config = StoreConfig::new(dir.path());
+    config.clock = clock;
+    let store = UnleashStore::open(config).unwrap();
+    store
+        .configure_execution_pool(ExecutionPoolParams::default())
+        .unwrap();
+    store
+        .execute_in_writer_tx(WriteCriticality::Normal, |tx, now| {
+            tx.execute(
+                "INSERT INTO projects(project_id,name,weight,state,revision,created_at_ms,updated_at_ms) VALUES(?1,'Remote chat',1,'active',1,?2,?2)",
+                rusqlite::params![PROJECT.to_string(), now.as_i64()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    store
+        .register_principal("user:profile", "user", "user:profile")
+        .unwrap();
+    let mut prepared = profile::prepare(&store, 1, Some(PROJECT), "bounded-chat-4");
+    let mut payload = serde_json::to_value(&prepared.configuration.payload).unwrap();
+    payload["provider_kind"] = json!("openai_compatible");
+    payload["endpoint"] = json!("https://fixture.invalid/v1");
+    payload["locality"] = json!("approved_remote");
+    payload["limits"]["max_inflight"] = json!(4);
+    payload["pricing"] = json!({"kind":"user_declared","entry":{
+        "currency":"USD","input_micros_per_million":1_000_000,
+        "cached_input_micros_per_million":3_000_000,"cache_write_micros_per_million":2_000_000,
+        "output_micros_per_million":2_000_000,"observed_at_ms":0,"valid_until_ms":120_000,"source_url":null
+    },"stale_policy":"block"});
+    prepared.configuration.payload = serde_json::from_value(payload).unwrap();
+    prepared.content_object_hash = profile::publish(&store, &prepared.configuration);
+    store
+        .commit_command(profile::request(&store, prepared, 0x4460_0001))
+        .unwrap();
+    budgets(&store, 1_000_000);
+
+    for idx in 0_u128..5 {
+        let conv_id = Uuid::from_u128(0x4461_0000 + idx);
+        let turn = send_same_conv(&store, conv_id, 0x4461_1000 + idx * 10).unwrap();
+        let admitted = admit(&store, turn)
+            .unwrap_or_else(|e| panic!("CLDB-446: admission #{idx} refusée à tort: {e:?}"))
+            .unwrap();
+        dispatch_chat_turn_to_unknown(&store, &admitted, None, 0x4461_2000 + idx * 10);
+    }
+
+    assert_eq!(
+        store
+            .execution_pool_state(pool::POOL)
+            .unwrap()
+            .current_occupation,
+        0,
+        "CLDB-446: cinq tours cloud en outcome_unknown ne doivent pas saturer le pool d'exécution"
+    );
+
+    let unknown_budgets: i64 = store
+        .read_snapshot(|db, _| {
+            Ok(db.query_row(
+                "SELECT COUNT(*) FROM budget_reservations WHERE state = 'unknown'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(
+        unknown_budgets, 15,
+        "CLDB-446: les 5 tours cloud gardent leurs réserves financières en 'unknown' (3 comptes x 5)"
+    );
+
+    // Un sixième tour cloud doit être admis sans blocage de pool ni de limite max_inflight=4.
+    let sixth_conv = Uuid::from_u128(0x4461_0099);
+    let sixth_turn = send_same_conv(&store, sixth_conv, 0x4461_9000).unwrap();
+    let sixth_admitted = admit(&store, sixth_turn)
+        .expect(
+            "CLDB-446: un sixième tour cloud ne doit pas être bloqué par max_inflight ou le pool",
+        )
+        .expect("CLDB-446: la sixième admission doit réussir");
+    store
+        .finish_conversation_turn(sixth_admitted.turn_id, "clean_sixth".into())
+        .unwrap();
+    assert_eq!(
+        store
+            .execution_pool_state(pool::POOL)
+            .unwrap()
+            .current_occupation,
+        0
+    );
+
+    // 1b. Une ancienne réservation cloud 'reconciling' héritée d'une époque antérieure doit
+    //     aussi être neutralisée et libérée au redémarrage (neutralization.rs + admission.rs).
+    let legacy_conv = Uuid::from_u128(0x4461_009a);
+    let legacy_turn = send_same_conv(&store, legacy_conv, 0x4461_9100).unwrap();
+    let legacy_adm = admit(&store, legacy_turn).unwrap().unwrap();
+    dispatch_chat_turn_to_unknown(&store, &legacy_adm, None, 0x4461_9200);
+    let legacy_inv = legacy_adm.context.invocation_id.to_string();
+    store
+        .execute_in_writer_tx(WriteCriticality::Normal, move |tx, _| {
+            tx.execute(
+                "UPDATE capacity_reservations SET state='reconciling' WHERE owner_id=?1",
+                [legacy_inv.clone()],
+            )?;
+            tx.execute(
+                "UPDATE resource_leases SET state='reconciling' WHERE owner_id=?1",
+                [legacy_inv],
+            )?;
+            tx.execute(
+                "UPDATE daemon_state SET daemon_epoch = daemon_epoch + 1, mode = 'ready'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let targets = store
+        .read_reconciling_invocations_for_neutralization(true, None)
+        .unwrap();
+    assert_eq!(targets.len(), 1);
+    let target = targets.into_iter().next().unwrap();
+    let neut = store
+        .record_verified_worker_neutralization(
+            unleash_store::VerifiedWorkerNeutralization {
+                expected_target: target.clone(),
+                invocation_id: target.invocation_id,
+                reservation_id: Some(target.reservation_id),
+                process_exit_observed: true,
+                exit_code: None,
+                exit_signal: None,
+                verification: "prior_epoch_remote_outcome_unknown".into(),
+                reason: "cldb_446 prior epoch remote".into(),
+            },
+            unleash_domain::WaitReason::WaitingOwner,
+            true,
+        )
+        .unwrap();
+    assert!(
+        matches!(
+            neut,
+            unleash_store::WorkerNeutralizationOutcome::CompletedPriorEpoch { .. }
+        ),
+        "CLDB-446: une réservation cloud reconciling d'époque antérieure doit être neutralisée, obtenu {neut:?}"
+    );
+    assert_eq!(
+        store
+            .execution_pool_state(pool::POOL)
+            .unwrap()
+            .current_occupation,
+        0,
+        "CLDB-446: la neutralisation d'époque antérieure doit rendre la place du pool"
+    );
+    store.shutdown().unwrap();
+
+    // 2. Témoin local_only : une issue inconnue Ollama locale conserve bien sa place d'exécution.
+    let ldir = tempfile::Builder::new()
+        .prefix("c446")
+        .rand_bytes(3)
+        .tempdir()
+        .unwrap();
+    let lclock = Arc::new(ManualClock::new(10_000));
+    let mut lconfig = StoreConfig::new(ldir.path());
+    lconfig.clock = lclock;
+    let local_store = UnleashStore::open(lconfig).unwrap();
+    local_store
+        .configure_execution_pool(ExecutionPoolParams::default())
+        .unwrap();
+    local_store
+        .execute_in_writer_tx(WriteCriticality::Normal, |tx, now| {
+            tx.execute(
+                "INSERT INTO projects(project_id,name,weight,state,revision,created_at_ms,updated_at_ms) VALUES(?1,'Local chat',1,'active',1,?2,?2)",
+                rusqlite::params![PROJECT.to_string(), now.as_i64()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    local_store
+        .register_principal("user:profile", "user", "user:profile")
+        .unwrap();
+    let mut lprepared = profile::prepare(&local_store, 1, Some(PROJECT), "qwen-local-446");
+    let mut lpayload = serde_json::to_value(&lprepared.configuration.payload).unwrap();
+    lpayload["provider_kind"] = json!("ollama");
+    lpayload["dialect"] = json!({"kind": "ollama_chat", "version": 1});
+    lpayload["endpoint"] = json!("http://127.0.0.1:1234/");
+    lpayload["limits"]["max_inflight"] = json!(4);
+    lprepared.configuration.payload = serde_json::from_value(lpayload).unwrap();
+    lprepared.content_object_hash = profile::publish(&local_store, &lprepared.configuration);
+    local_store
+        .commit_command(profile::request(&local_store, lprepared, 0x4462_0001))
+        .unwrap();
+
+    let local_conv = Uuid::from_u128(0x4462_0010);
+    let local_turn = send_same_conv(&local_store, local_conv, 0x4462_1000).unwrap();
+    let peer = UserManagedLocalPeerObservation {
+        endpoint: "127.0.0.1:1234".parse().unwrap(),
+        process: ProviderServiceProcessIdentity {
+            pid: 4242,
+            pgid: 4242,
+            owner_uid: 501,
+            boot_identity: "boot-cldb-446".into(),
+            start_identity: "start-cldb-446".into(),
+        },
+        identity_backend: "macos_proc_pidinfo".into(),
+        executable_basename: "ollama".into(),
+        executable_digest: None,
+        observed_at_ms: TimestampMs::new(10_000),
+    };
+    local_store
+        .bind_conversation_local_server(local_turn, peer.clone())
+        .unwrap();
+    let local_admitted = admit(&local_store, local_turn).unwrap().unwrap();
+    dispatch_chat_turn_to_unknown(&local_store, &local_admitted, Some(&peer), 0x4462_2000);
+    assert_eq!(
+        local_store
+            .execution_pool_state(pool::POOL)
+            .unwrap()
+            .current_occupation,
+        1,
+        "CLDB-446: un tour local_only en outcome_unknown doit conserver sa place d'exécution"
+    );
+    local_store.shutdown().unwrap();
 }

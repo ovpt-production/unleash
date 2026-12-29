@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { M0_PROJECT } from "../data/m0Fixtures";
+import { reportNodeCount } from "./connectedProjections";
 import type {
   CommandReceipt,
   EventCursor,
@@ -260,7 +261,7 @@ export function buildSafeFallbackMarkdownAst(markdown: string): MarkdownDocument
 
   return {
     truncated: false,
-    total_nodes: blocks.length,
+    total_nodes: reportNodeCount(blocks),
     blocked_raw_html_count: blockedRawHtml,
     blocked_url_count: blockedUrls,
     blocks,
@@ -517,6 +518,10 @@ export function createTauriTransportAdapter(options?: { demoMode?: boolean }): T
       return tauri.invoke<NativeSecretImportOutcome>("gui_complete_native_secret_import", {
         input: spec,
       });
+    },
+    async openOAuthConsentUrl(url: string): Promise<void> {
+      const tauri = getTauriInternals();
+      if (tauri) await tauri.invoke<undefined>("gui_open_oauth_consent_url", { url });
     },
   };
 }

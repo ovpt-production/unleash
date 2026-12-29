@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
 import { isK8sManagedWorkspace, resolvePersistentWorkspaceInfo } from "../ipc/enterpriseCatalog";
@@ -85,6 +85,7 @@ const permissionLabelsMap: ReadonlyMap<string, string> = new Map(Object.entries(
 const readScopes = new Set([
   "read:metadata",
   "read:content",
+  "read_content",
   "https://www.googleapis.com/auth/drive.readonly",
   "drive.readonly",
   "https://www.googleapis.com/auth/drive.metadata.readonly",
@@ -445,14 +446,24 @@ export function ConnectorsSpace({
       : null;
 
   const resourceScopeKey = `${activeProject ?? ""}|${selectedActiveAccount?.id ?? ""}`;
+  const prevActiveAccountIdRef = useRef<string | null>(null);
 
-  // AUI-4511 & AUI-4514 : réinitialiser pagination de ressources et dossier préparé au changement de source.
+  // AUI-4511, AUI-4514 & CLDB-453 : réinitialiser la pagination de ressources au changement de source ;
+  // ne vider le dossier préparé que si l'on quitte un compte actif déjà sélectionné (AUI-4514),
+  // afin de préserver un chemin saisi avant la sélection d'un compte actif (CLDB-453).
   useEffect(() => {
     setResourcesCursor(null);
     setSelectedResourceId("");
-    setAllowedRoot("");
+    const nextActiveId = selectedActiveAccount?.id ?? null;
+    if (
+      prevActiveAccountIdRef.current !== null &&
+      prevActiveAccountIdRef.current !== nextActiveId
+    ) {
+      setAllowedRoot("");
+    }
+    prevActiveAccountIdRef.current = nextActiveId;
     setAccumulatedResources({ scopeKey: resourceScopeKey, items: [] });
-  }, [resourceScopeKey]);
+  }, [resourceScopeKey, selectedActiveAccount?.id]);
 
   const accountResourcesReq = useMemo<GuiQueryInput | null>(
     () =>
@@ -647,7 +658,13 @@ export function ConnectorsSpace({
         title="Connecteurs"
         description="Reliez vos documents à Unleash et choisissez les dossiers du projet."
         actions={
-          <Button className="control-button" onPress={refreshAccounts}>
+          <Button
+            className="control-button"
+            onPress={() => {
+              refreshAccounts();
+              refreshConnection();
+            }}
+          >
             Actualiser les comptes
           </Button>
         }
@@ -711,7 +728,9 @@ export function ConnectorsSpace({
                           onPress={() => {
                             setSelectedAccountId(account.id);
                             setSelectedResourceId("");
-                            setAllowedRoot("");
+                            if (selectedActiveAccount && selectedActiveAccount.id !== account.id) {
+                              setAllowedRoot("");
+                            }
                             setResourcesCursor(null);
                           }}
                         >
@@ -863,19 +882,39 @@ export function ConnectorsSpace({
                       ) : null}
                       {data.state === "user_action_required" ? (
                         data.consentUrl && remoteOauthAllowed ? (
-                          <div className="space-actions">
-                            <a
-                              href={data.consentUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="control-button control-button-primary"
-                              data-testid="connector-consent-link"
-                            >
-                              Poursuivre l’autorisation dans le navigateur
-                            </a>
-                            <Button className="control-button" onPress={refreshConnection}>
-                              Vérifier l’avancement
-                            </Button>
+                          <div className="catalog-stack">
+                            <div className="space-actions">
+                              {transport.openOAuthConsentUrl ? (
+                                <Button
+                                  className="control-button control-button-primary"
+                                  onPress={() => {
+                                    if (data.consentUrl && transport.openOAuthConsentUrl) {
+                                      void transport.openOAuthConsentUrl(data.consentUrl);
+                                    }
+                                  }}
+                                >
+                                  Ouvrir la page d’autorisation
+                                </Button>
+                              ) : null}
+                              <a
+                                href={data.consentUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="control-button control-button-primary"
+                                data-testid="connector-consent-link"
+                              >
+                                Poursuivre l’autorisation dans le navigateur
+                              </a>
+                              <Button className="control-button" onPress={refreshConnection}>
+                                Vérifier l’avancement
+                              </Button>
+                            </div>
+                            <input
+                              aria-label="Adresse d’autorisation OAuth"
+                              className="control-input mono"
+                              readOnly
+                              value={data.consentUrl}
+                            />
                           </div>
                         ) : (
                           <p
@@ -898,9 +937,12 @@ export function ConnectorsSpace({
                         </p>
                       ) : null}
                       {data.failureReasonCode ? (
-                        <CatalogDetails title="Détails techniques de la tentative">
-                          <CatalogMeta rows={[["Code d’échec", data.failureReasonCode]]} />
-                        </CatalogDetails>
+                        <p
+                          className="catalog-caption mono"
+                          data-testid="connector-failure-reason-code"
+                        >
+                          Code d’échec : {data.failureReasonCode}
+                        </p>
                       ) : null}
                       {isTerminal ? (
                         <div className="space-actions">
@@ -1127,19 +1169,28 @@ export function ConnectorsSpace({
                   <>
                     {activeAssignments.length > 0 ? (
                       <ul className="catalog-list" aria-label="Affectations actives">
-                        {activeAssignments.map((item) => (
-                          <li key={item.id} className="catalog-row">
-                            <div className="catalog-row-name">
-                              <strong>{item.root}</strong>
-                              <span className="catalog-caption">
-                                {item.targetKind === "resource"
-                                  ? "Ressource individuelle"
-                                  : "Dossier autorisé"}
-                              </span>
-                            </div>
-                            <CatalogStatus label={accessModeLabel(item.mode)} tone="success" />
-                          </li>
-                        ))}
+                        {activeAssignments.map((item) => {
+                          const linkedAccount = item.connectorAccountId
+                            ? allKnownAccounts.find((acc) => acc.id === item.connectorAccountId)
+                            : undefined;
+                          const accountCaption = linkedAccount
+                            ? connectorAccountDisplayName(linkedAccount, allKnownAccounts)
+                            : item.connectorAccountId;
+                          return (
+                            <li key={item.id} className="catalog-row">
+                              <div className="catalog-row-name">
+                                <strong>{item.root}</strong>
+                                <span className="catalog-caption">
+                                  {item.targetKind === "resource"
+                                    ? "Ressource individuelle"
+                                    : "Dossier autorisé"}
+                                  {accountCaption ? ` · ${accountCaption}` : ""}
+                                </span>
+                              </div>
+                              <CatalogStatus label={accessModeLabel(item.mode)} tone="success" />
+                            </li>
+                          );
+                        })}
                       </ul>
                     ) : (
                       <p className="space-empty-note">Aucun dossier actif pour ce projet.</p>
@@ -1290,7 +1341,7 @@ export function ConnectorsSpace({
                       value={allowedRoot}
                       onValueChange={setAllowedRoot}
                       allowCustomValue
-                      disabled={!selectedActiveAccount || busy || commandBlocked}
+                      disabled={busy || commandBlocked}
                     />
                     {!selectedActiveAccount ? (
                       <p

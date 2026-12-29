@@ -156,6 +156,24 @@ fn t_f002_010_refuses_a_backup_with_incompatible_catalogue_before_restore_writes
         snapshot
             .execute_batch("CREATE TABLE different_catalogue (id INTEGER PRIMARY KEY) STRICT;")?;
     }
+    // CLDB-392 : resceller empreinte/taille dans manifest.json pour simuler une sauvegarde
+    // intègre portant un catalogue incompatible (sans affaiblir le contrôle SHA-256).
+    {
+        let db_bytes = std::fs::read(backup_dir.join("db.sqlite"))?;
+        let manifest_path = backup_dir.join("manifest.json");
+        let mut manifest_json: Value = serde_json::from_slice(&std::fs::read(&manifest_path)?)?;
+        if let Some(obj) = manifest_json.as_object_mut() {
+            obj.insert(
+                "db_sha256".to_owned(),
+                Value::from(unleash_domain::Sha256Digest::from_bytes(&db_bytes).as_prefixed_str()),
+            );
+            obj.insert(
+                "db_byte_length".to_owned(),
+                Value::from(db_bytes.len() as u64),
+            );
+        }
+        std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest_json)?)?;
+    }
     let source_bytes = std::fs::read(&source.db_path)?;
     let target_root = target.data_root.clone();
     assert!(!target_root.try_exists()?);
@@ -226,10 +244,19 @@ fn t_f002_010_refuses_a_backup_of_another_schema_number_before_restore_writes()
         let snapshot = rusqlite::Connection::open(backup_dir.join("db.sqlite"))?;
         snapshot.pragma_update(None, "user_version", other_number)?;
     }
+    let db_bytes = std::fs::read(backup_dir.join("db.sqlite"))?;
     let manifest_path = backup_dir.join("manifest.json");
     let mut manifest_json: Value = serde_json::from_slice(&std::fs::read(&manifest_path)?)?;
     if let Some(obj) = manifest_json.as_object_mut() {
         obj.insert("schema_version".to_owned(), Value::from(other_number));
+        obj.insert(
+            "db_sha256".to_owned(),
+            Value::from(unleash_domain::Sha256Digest::from_bytes(&db_bytes).as_prefixed_str()),
+        );
+        obj.insert(
+            "db_byte_length".to_owned(),
+            Value::from(db_bytes.len() as u64),
+        );
     }
     std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest_json)?)?;
     let source_bytes = std::fs::read(&source.db_path)?;

@@ -83,9 +83,9 @@ export function PersistentWorkspaceBanner({
           ? "Protection à vérifier"
           : "Protection requise"
     : "Protection AI-Guard";
-
-  // AUI-3445 : ne déclarer les modèles entreprise actifs (classe positive) que lorsque le service
-  // est connecté et que la disponibilité des modèles n'est pas vide, en cours ou en erreur.
+  // AUI-3445 + CLDB-194 : ne déclarer les modèles entreprise actifs (classe positive) que lorsque le service
+  // est connecté et que la disponibilité des modèles n'est pas vide, en cours ou en erreur ;
+  // sans relais C14 configuré, afficher explicitement « Modèle non raccordé ».
   const modelsVerifiedActive =
     workspace.c14_relay_configured &&
     connected &&
@@ -98,7 +98,7 @@ export function PersistentWorkspaceBanner({
       ? "offline"
       : (modelsCatalogStatus ?? "available");
   const modelsTooltip = !workspace.c14_relay_configured
-    ? "Modèles gérés par votre organisation"
+    ? "Modèle non raccordé — relais C14 sans jeton d’atelier"
     : !connected
       ? workspace.model_profile_id
         ? `Relais IA entreprise configuré (${workspace.model_profile_id}) — connexion au service requise`
@@ -113,7 +113,7 @@ export function PersistentWorkspaceBanner({
               ? `Relais IA entreprise · ${workspace.model_profile_id}`
               : "Relais IA entreprise actif";
   const modelsVisibleLabel = !workspace.c14_relay_configured
-    ? "Modèles entreprise"
+    ? "Modèle non raccordé"
     : !connected
       ? "Relais configuré (hors ligne)"
       : modelsCatalogStatus === "loading"

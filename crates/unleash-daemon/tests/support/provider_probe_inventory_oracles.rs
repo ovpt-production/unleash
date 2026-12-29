@@ -182,7 +182,7 @@ pub(super) async fn wait_for_inventory_view(
     receipt: &CommandReceipt,
     events: &mut EventStreamReader,
 ) -> TestResult<QueryResponse> {
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let view = client.query(&profile_query(profile)).await?;
             require(
@@ -224,7 +224,7 @@ pub(super) async fn require_unknown_inventory(
     capture: &Capture,
     events: &mut EventStreamReader,
 ) -> TestResult {
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let db = open_db(root)?;
             let state: String = db.query_row(

@@ -5,10 +5,12 @@
 use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use unleash_domain::{
-    ActorId, GuardMode, IdGeneratorPort, ProjectId, Revision, SecretRef, Sha256Digest, TimestampMs,
+    ActorId, CommandId, GuardMode, IdGeneratorPort, ProjectId, Revision, SecretRef, Sha256Digest,
+    TimestampMs,
 };
 use unleash_protocol::{ReasonCode, canonical_sha256};
 
+use crate::commands::read_command_receipt_inspection;
 use crate::error::StoreError;
 
 /// Rôle effectif de l'appelant résolu côté serveur pour le contrôle d'autorité.
@@ -1541,7 +1543,13 @@ fn broker_subject_sql_candidates(canonical_key: &str) -> Vec<(&str, &str)> {
     } else if let Some(rest) = canonical_key.strip_prefix("role:") {
         vec![("role", rest), ("role_version", rest)]
     } else if let Some(rest) = canonical_key.strip_prefix("skill:") {
-        vec![("skill", rest), ("skill_version", rest)]
+        let mut out = vec![("skill", rest), ("skill_version", rest)];
+        if let Some((base, _)) = rest.split_once('@')
+            && !base.is_empty()
+        {
+            out.push(("skill", base));
+        }
+        out
     } else if let Some(id) = canonical_key.strip_prefix("agent:") {
         vec![("agent", id)]
     } else if let Some(id) = canonical_key.strip_prefix("invocation:") {
@@ -1761,7 +1769,11 @@ pub(crate) fn read_subject_governance_status_conn(
     .map_err(StoreError::from_rusqlite)
 }
 
-pub(crate) fn ensure_subject_not_blocked_tx(
+/// Vérifie qu'un sujet n'est ni suspendu ni révoqué dans `subject_suspensions`.
+///
+/// # Errors
+/// Retourne une erreur [`StoreError`] si le sujet est suspendu ou révoqué, ou en cas d'erreur `SQLite`.
+pub fn ensure_subject_not_blocked_tx(
     tx: &Connection,
     kind: SubjectKind,
     subject_id: &str,
@@ -1773,7 +1785,7 @@ pub(crate) fn ensure_subject_not_blocked_tx(
             "SELECT status, reason FROM subject_suspensions
              WHERE subject_kind = ?1 AND subject_id = ?2
                AND status IN ('suspended', 'revoked')
-               AND (scope_kind = 'global' OR (scope_kind = 'project' AND scope_id = ?3))
+               AND (scope_kind = 'global' OR (scope_kind = 'project' AND (scope_id = ?3 OR (?1 = 'connector_account' AND ?3 = ''))))
              ORDER BY CASE status WHEN 'revoked' THEN 0 ELSE 1 END
              LIMIT 1",
             rusqlite::params![kind.as_str(), subject_id, proj_str],
@@ -1797,6 +1809,32 @@ pub(crate) fn ensure_subject_not_blocked_tx(
         });
     }
     Ok(())
+}
+
+/// Refuse la commande d'un auteur suspendu ou révoqué, globalement ou sur `project_id`
+/// (AC-F017-009).
+///
+/// L'opérateur local `uid:` possède le daemon et sa base : le bloquer ici ne protégerait rien et
+/// pourrait laisser l'instance sans opérateur. Un reçu déjà engagé reste relisible : il ne
+/// produit aucun nouvel effet.
+///
+/// # Errors
+/// Retourne `CapabilityDenied` (`SUBJECT_SUSPENDED` ou `SUBJECT_REVOKED`), ou l'erreur de lecture.
+pub fn ensure_command_author_not_blocked(
+    conn: &Connection,
+    author: &ActorId,
+    command_id: CommandId,
+    project_id: Option<ProjectId>,
+) -> Result<(), StoreError> {
+    if author.as_str().starts_with("uid:") {
+        return Ok(());
+    }
+    let verdict =
+        ensure_subject_not_blocked_tx(conn, SubjectKind::Actor, author.as_str(), project_id);
+    if verdict.is_err() && read_command_receipt_inspection(conn, author, command_id).is_ok() {
+        return Ok(());
+    }
+    verdict
 }
 
 fn validate_opaque_secret_ref(secret_ref: &SecretRef) -> Result<(), StoreError> {
@@ -1828,6 +1866,7 @@ fn validate_opaque_secret_ref(secret_ref: &SecretRef) -> Result<(), StoreError> 
 struct ExistingSecretRefRow {
     revision: i64,
     created_at_ms: i64,
+    opaque_secret_ref: String,
     namespace: String,
     purpose: String,
     target_kind: String,
@@ -1842,21 +1881,22 @@ fn load_existing_secret_ref(
     secret_ref_id: &str,
 ) -> Result<Option<ExistingSecretRefRow>, StoreError> {
     tx.query_row(
-        "SELECT revision, created_at_ms, namespace, purpose, target_kind, target_id,
-                scope_kind, scope_id, status
+        "SELECT revision, created_at_ms, opaque_secret_ref, namespace, purpose, target_kind,
+                target_id, scope_kind, scope_id, status
          FROM secret_references WHERE secret_ref_id = ?1",
         [secret_ref_id],
         |r| {
             Ok(ExistingSecretRefRow {
                 revision: r.get(0)?,
                 created_at_ms: r.get(1)?,
-                namespace: r.get(2)?,
-                purpose: r.get(3)?,
-                target_kind: r.get(4)?,
-                target_id: r.get(5)?,
-                scope_kind: r.get(6)?,
-                scope_id: r.get(7)?,
-                status: r.get(8)?,
+                opaque_secret_ref: r.get(2)?,
+                namespace: r.get(3)?,
+                purpose: r.get(4)?,
+                target_kind: r.get(5)?,
+                target_id: r.get(6)?,
+                scope_kind: r.get(7)?,
+                scope_id: r.get(8)?,
+                status: r.get(9)?,
             })
         },
     )
@@ -1866,6 +1906,7 @@ fn load_existing_secret_ref(
 
 fn verify_secret_reference_immutability(
     existing: &ExistingSecretRefRow,
+    new_opaque_secret_ref: &str,
     new_binding: (&str, &str, &str, &str, &str, &str),
 ) -> Result<(), StoreError> {
     if existing.status != "active" {
@@ -1889,6 +1930,13 @@ fn verify_secret_reference_immutability(
         return Err(StoreError::InvalidArgument {
             reason: None,
             message: "le ciblage et la portée d'une référence secrète existante (namespace/purpose/target/scope) sont immuables"
+                .to_owned(),
+        });
+    }
+    if existing.opaque_secret_ref != new_opaque_secret_ref {
+        return Err(StoreError::InvalidArgument {
+            reason: None,
+            message: "la référence opaque (opaque_secret_ref) d'une référence secrète existante est immuable ; créez une nouvelle référence pour effectuer une rotation"
                 .to_owned(),
         });
     }
@@ -1930,6 +1978,7 @@ pub(crate) fn tx_set_secret_reference(
     if let Some(ref prev) = existing {
         verify_secret_reference_immutability(
             prev,
+            input.secret_ref.as_opaque_str(),
             (
                 &namespace,
                 &purpose,
@@ -2576,3 +2625,6 @@ pub(crate) fn list_alerts_conn(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod cldut_026_tests;

@@ -1122,6 +1122,18 @@ async fn t_m183_int015_mandated_grant_budget_ai_guard_and_zero_storage_creds() {
         .await
         .expect("read_content PASS");
     assert!(matches!(out2, DamGrantExecutionOutcome::Executed { .. }));
+    // INT-015: compare the byte totals after reopening the local receipt.
+    let receipts = tempfile::tempdir().expect("receipt directory");
+    let file = receipts.path().join("read.json");
+    ledger.save_atomic(&file).expect("save accepted reads");
+    let reopened = DamGrantExecutionLedger::load(&file).expect("reload accepted reads");
+    let usage = reopened.grant(grant_id).expect("recorded reads");
+    assert_eq!(
+        (usage.used_actions, usage.used_bytes),
+        (2, 512 + 2048),
+        "bytes charged for the selected DAM version"
+    );
+    // End of receipt checks.
 
     // AI-Guard 409 GUARD_APPROVAL_REQUIRED -> suspended cleanly, 0 action budget consumed
     state.lock().unwrap().require_approval_remaining = 1;

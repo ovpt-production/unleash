@@ -210,7 +210,10 @@ impl Fixture {
         client.send_command(&command).await.unwrap()
     }
 
-    async fn restart_after_fixture_consumer_ack(&mut self) -> UnleashClient {
+    async fn restart_after_fixture_consumer_ack(
+        &mut self,
+        advance_after_tag: Duration,
+    ) -> UnleashClient {
         self.handle
             .shutdown_graceful("validate-retention-fixture")
             .await
@@ -253,7 +256,7 @@ impl Fixture {
             let keeps: i64 = store
                 .read_snapshot(|conn, _| {
                     Ok(conn.query_row(
-                        "SELECT COUNT(*) FROM object_records WHERE keep_by_policy=1",
+                        "SELECT COUNT(*) FROM object_records WHERE keep_by_policy=1 AND state='live'",
                         [],
                         |row| row.get(0),
                     )?)
@@ -278,6 +281,7 @@ impl Fixture {
         })
         .await
         .unwrap();
+        self.clock.advance(advance_after_tag);
         let DaemonStartOutcome::Started(handle) = UnleashDaemon::start(DaemonConfig {
             data_root: Some(self.data.path().to_path_buf()),
             rendezvous_dir: Some(self.rendezvous.path().to_path_buf()),
@@ -832,8 +836,9 @@ async fn t_f012_013_validate_config_latest_proof_survives_event_retention_or_fai
     client.send_command(&first).await.unwrap();
     let latest = validation(&client, profile, 1, 7003, &source);
     let receipt = client.send_command(&latest).await.unwrap();
-    fixture.clock.advance(Duration::from_secs(400 * 86_400));
-    client = fixture.restart_after_fixture_consumer_ack().await;
+    client = fixture
+        .restart_after_fixture_consumer_ack(Duration::from_secs(400 * 86_400))
+        .await;
     let purge = envelope(
         &client,
         Uuid::from_u128(7004),

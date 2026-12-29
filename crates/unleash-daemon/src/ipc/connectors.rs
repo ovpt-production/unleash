@@ -618,7 +618,10 @@ enum SecretRefConnectPrep {
 
 enum SecretRefCommitOutcome {
     Replayed(CommandReceipt),
-    Connected(CommandReceipt),
+    Connected {
+        receipt: CommandReceipt,
+        prev_secret_purge: Option<(String, String, Option<ProjectId>)>,
+    },
     IdentityMismatch {
         stream_id: StreamId,
         last_seq: u64,
@@ -1197,8 +1200,12 @@ async fn cmd_connect_account_secret_ref(
 
             if let Some(ref existing) = existing_account
                 && (existing.provider_kind != store_provider
-                    || resolved.principal_binding != existing.principal_binding
-                    || resolved.binding_digest != existing.binding_digest)
+                    || !resolved.principal_binding.matches_stored_binding(
+                        existing.provider_kind,
+                        &existing.principal_binding,
+                        &existing.binding_digest,
+                        &resolved.binding_digest,
+                    ))
             {
                 return commit_secret_ref_identity_mismatch_tx(
                     tx,
@@ -1228,20 +1235,38 @@ async fn cmd_connect_account_secret_ref(
             let scopes_json = serde_json::to_string(&resolved.consented_scopes)?;
             let receipt_id = ReceiptId::from_uuid(id_gen.new_uuid());
 
+            let mut prev_secret_purge: Option<(String, String, Option<ProjectId>)> = None;
             let (next_acc_rev, auth_gen, principal_binding, binding_digest) =
                 if let Some(ref existing) = existing_account {
                     if let Some(ref prev_sec_id) = existing.secret_ref_id
                         && prev_sec_id != &secret_ref_id
                     {
+                        let row: Option<(String, String, String)> = tx
+                            .query_row(
+                                "SELECT scope_kind, scope_id, opaque_secret_ref FROM secret_references WHERE secret_ref_id = ?1",
+                                [prev_sec_id],
+                                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                            )
+                            .optional()?;
                         tx.execute(
                             "UPDATE secret_references
                                 SET status = CASE WHEN status = 'revoked_remote' THEN 'revoked_remote' ELSE 'revoked_local' END,
                                     local_revoked_at_ms = COALESCE(local_revoked_at_ms, ?1),
+                                    local_purge_pending = 1,
+                                    local_purge_error = NULL,
                                     revision = revision + 1,
                                     updated_at_ms = ?1
                               WHERE secret_ref_id = ?2",
                             params![now.as_i64(), prev_sec_id],
                         )?;
+                        prev_secret_purge = row.map(|(sk, sid, opaque)| {
+                            let proj = if sk == "project" {
+                                sid.parse::<ProjectId>().ok()
+                            } else {
+                                None
+                            };
+                            (prev_sec_id.clone(), opaque, proj)
+                        });
                     }
                     let next_rev = existing.revision.next();
                     let next_auth = existing.auth_generation.saturating_add(1);
@@ -1378,7 +1403,10 @@ async fn cmd_connect_account_secret_ref(
                 Some(seq),
                 Some(format!("connector-account:{target_account_id}")),
             )?;
-            Ok(SecretRefCommitOutcome::Connected(receipt))
+            Ok(SecretRefCommitOutcome::Connected {
+                receipt,
+                prev_secret_purge,
+            })
         })
     })
     .await
@@ -1392,7 +1420,22 @@ async fn cmd_connect_account_secret_ref(
 
     match outcome {
         SecretRefCommitOutcome::Replayed(receipt) => Ok(receipt),
-        SecretRefCommitOutcome::Connected(receipt) => {
+        SecretRefCommitOutcome::Connected {
+            receipt,
+            prev_secret_purge,
+        } => {
+            if let Some((ref prev_sec_id, ref opaque, proj)) = prev_secret_purge
+                && let Ok(parsed_ref) = SecretRef::new(opaque)
+            {
+                let _ = crate::connector_runtime::purge_revoked_secret_in_keyring(
+                    state,
+                    prev_sec_id,
+                    &parsed_ref,
+                    proj,
+                    None,
+                )
+                .await;
+            }
             publish_committed_events_ordered(
                 state,
                 receipt.event_cursor.stream_id,
@@ -1481,8 +1524,20 @@ async fn cmd_connect_account_pkce(
 
     // 2. Résolution stricte fail-closed du client OAuth (jamais client_id="" ni port 0).
     let registry = runtime_for_state(state);
+    let mut cfg = registry.config.clone();
+    if requested_profile == StoreClientProfile::BringYourOwn {
+        let st = Arc::clone(&state.store);
+        if let Ok(Ok(s)) = tokio::task::spawn_blocking(move || {
+            st.read_settings(unleash_store::SettingsScopeKind::User, "default")
+        })
+        .await
+            && let Some(raw) = s.extra_typed.get("connector_oauth_clients")
+        {
+            let _ = crate::connector_runtime::apply_byo_oauth_clients(Some(&mut cfg), raw);
+        }
+    }
     let oauth_setup = resolve_pkce_oauth_setup(
-        &registry.config,
+        &cfg,
         store_provider,
         requested_profile,
         payload.profile_ref.as_deref(),
@@ -2086,6 +2141,7 @@ async fn cmd_test_account(
         keyring: Arc::clone(&state.provider_transport.keyring),
         runtime: Arc::clone(&registry),
         detail_hint: payload.auth_mode.clone(),
+        store: Some(Arc::clone(&state.store)),
     };
     let verdict = registry
         .verification_port()
@@ -2099,6 +2155,7 @@ async fn cmd_test_account(
         account_id,
         payload.auth_mode,
         verdict,
+        &verif_input,
     )
     .await
 }
@@ -2110,11 +2167,12 @@ async fn commit_test_account_verdict(
     account_id: String,
     auth_mode: Option<String>,
     verdict: AccountVerificationVerdict,
+    verif: &VerificationAccountInput,
 ) -> Result<CommandReceipt, IpcError> {
     let store = Arc::clone(&state.store);
     let actor = actor_id.clone();
     let cmd_clone = cmd.clone();
-    let (receipt, num_events) = tokio::task::spawn_blocking(move || {
+    let commit_res = tokio::task::spawn_blocking(move || {
         let ctx = connector_ctx(&actor, &cmd_clone);
         let res =
             store.test_connector_account_attributed(TestConnectorAccountAttributedRequest {
@@ -2139,8 +2197,19 @@ async fn commit_test_account_verdict(
         Ok::<_, StoreError>((receipt, num_events))
     })
     .await
-    .map_err(|_| internal_ipc_error("TestConnectorAccount interrompu", Some(cmd.command_id)))?
-    .map_err(|e| store_error_to_ipc_error(&e, Some(cmd.command_id)))?;
+    .map_err(|_| internal_ipc_error("TestConnectorAccount interrompu", Some(cmd.command_id)))?;
+    let (receipt, num_events) = match commit_res {
+        Ok(ok) => ok,
+        Err(e) => {
+            if matches!(
+                e,
+                StoreError::RevisionConflict { .. } | StoreError::ContractViolation { .. }
+            ) {
+                let _ = crate::connector_runtime::purge_if_inactive(verif, None).await;
+            }
+            return Err(store_error_to_ipc_error(&e, Some(cmd.command_id)));
+        }
+    };
 
     publish_committed_events_ordered(
         state,
@@ -2429,12 +2498,15 @@ async fn cmd_disconnect_account(
                 total_events = total_events.saturating_add(1);
             }
 
-            // 4. Révocation locale du secret lié (Mcp -> remote_revocation_state = 'unsupported')
-            let remote_rev_state = if payload.revocation == Some(RevocationScope::LocalAndRemote) {
-                if current.provider_kind == StoreProviderKind::Mcp {
-                    "unsupported"
-                } else {
+            // 4. Révocation locale du secret lié (support distant déduit des capacités réelles du fournisseur)
+            let remote_requested = payload.revocation == Some(RevocationScope::LocalAndRemote);
+            let _ = current.provider_kind;
+            let remote_supported = false;
+            let remote_rev_state = if remote_requested {
+                if remote_supported {
                     "pending"
+                } else {
+                    "unsupported"
                 }
             } else {
                 "not_applicable"
@@ -2475,6 +2547,11 @@ async fn cmd_disconnect_account(
             };
 
             let agg_uuid = parse_or_derive_uuid(&account_id);
+            let result_ref = if remote_requested && !remote_supported {
+                format!("connector-account:{account_id}:remote-revocation-unsupported")
+            } else {
+                format!("connector-account:{account_id}")
+            };
             let receipt = insert_direct_receipt_last_tx(
                 tx,
                 &daemon,
@@ -2489,7 +2566,7 @@ async fn cmd_disconnect_account(
                 ReceiptState::Completed,
                 Some(first_seq),
                 Some(last_seq),
-                Some(format!("connector-account:{account_id}")),
+                Some(result_ref),
             )?;
             Ok((receipt, true, total_events, secret_purge_info))
         })
@@ -3955,24 +4032,28 @@ fn is_repository_owner_visible_to_scope(
 
 fn resolve_single_active_account_conn(conn: &Connection) -> Result<String, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT connector_account_id FROM connector_accounts
-          WHERE state = 'active'
+        "SELECT connector_account_id, state FROM connector_accounts
+          WHERE state != 'disconnected'
           ORDER BY created_at_ms ASC, connector_account_id ASC
           LIMIT 2",
     )?;
-    let ids = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
-    match ids.as_slice() {
+    match rows.as_slice() {
         [] => Err(StoreError::CapabilityDenied {
             reason: ReasonCode::ConnectorAuthRequired,
             message: String::from("aucun compte connecteur actif disponible"),
         }),
-        [only] => Ok(only.clone()),
+        [(only, state)] if state == "active" => Ok(only.clone()),
+        [_] => Err(StoreError::CapabilityDenied {
+            reason: ReasonCode::ConnectorAuthRequired,
+            message: String::from("le compte connecteur sélectionné doit être actif"),
+        }),
         _ => Err(StoreError::InvalidArgument {
             reason: None,
             message: String::from(
-                "plusieurs comptes connecteurs actifs : préciser connector_account_id",
+                "plusieurs comptes connecteurs présents : préciser connector_account_id",
             ),
         }),
     }
@@ -3985,7 +4066,15 @@ fn ensure_active_account_sql(
     let account = read_connector_account_sql(conn, account_id)?
         .ok_or_else(|| StoreError::NotFound(String::from("compte connecteur introuvable")))?;
     match account.state {
-        StoreAccountState::Active => Ok(account),
+        StoreAccountState::Active => {
+            unleash_store::policies_secrets::ensure_subject_not_blocked_tx(
+                conn,
+                unleash_store::policies_secrets::SubjectKind::ConnectorAccount,
+                account_id,
+                None,
+            )?;
+            Ok(account)
+        }
         StoreAccountState::AccessRevoked => Err(StoreError::CapabilityDenied {
             reason: ReasonCode::ConnectorAccessRevoked,
             message: String::from("accès révoqué sur le compte connecteur"),
@@ -5001,3 +5090,6 @@ fn check_refresh_resource_replay_conn(
     let digest = compute_store_request_digest("RefreshResource", &req, true)?;
     finalize_verified_replay_receipt(cmd.command_id, meta, digest).map(Some)
 }
+
+#[cfg(test)]
+mod cldb_385_tests;

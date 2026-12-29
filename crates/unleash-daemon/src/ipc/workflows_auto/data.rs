@@ -902,14 +902,7 @@ fn try_read_under_canon_root(
     for segment in rel_path.split('/') {
         cur.push(segment);
         match std::fs::symlink_metadata(&cur) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() {
-                    return Err(invalid_cmd_err(
-                        cmd_id,
-                        "Lien symbolique interdit dans les fichiers projet",
-                    ));
-                }
-            }
+            Ok(_) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => {
                 return Err(invalid_cmd_err(
@@ -934,8 +927,19 @@ fn try_read_under_canon_root(
             "Chemin résolu interdit (.claude/ ou .env*)",
         ));
     }
-    let file = std::fs::File::open(&canon_file)
-        .map_err(|_| invalid_cmd_err(cmd_id, "Fichier projet illisible"))?;
+    let Some(file) = unleash_platform::rendezvous::open_confined_regular_file(canon_root, rel_path)
+        .map_err(|e| match e {
+            unleash_platform::PlatformError::SymlinkNotAllowed { .. } => {
+                invalid_cmd_err(cmd_id, "Lien symbolique interdit dans les fichiers projet")
+            }
+            unleash_platform::PlatformError::NotARegularFile { .. } => {
+                invalid_cmd_err(cmd_id, "La cible n'est pas un fichier")
+            }
+            _ => invalid_cmd_err(cmd_id, "Fichier projet illisible"),
+        })?
+    else {
+        return Ok(None);
+    };
     let meta = file
         .metadata()
         .map_err(|_| invalid_cmd_err(cmd_id, "Métadonnées du fichier projet illisibles"))?;
@@ -1163,22 +1167,38 @@ async fn commit_validate_automation_data(
                 "Profil de parsing de la révision inconnu ou non déterministe",
             )
         })?;
-    let csv_schema = apply_validate_parameters(
+    let csv_schema_res = apply_validate_parameters(
         &mut parse_profile,
         ctx.av_doc.as_ref(),
         payload.parameters.as_ref(),
         cid,
-    )?;
+    );
 
     // Validation déterministe pure (model_policy = forbidden) sans aucun appel modèle.
-    let csv_rev = import_csv_revision(&ctx.csv_bytes, &parse_profile, csv_schema.as_ref(), 1, None)
-        .map_err(|_| {
-            reason_cmd_err(
-                cid,
-                ReasonCode::AutomationInputInvalid,
-                "Données CSV incompatibles avec le profil, le schéma ou les paramètres",
-            )
-        })?;
+    let (csv_schema, csv_rev) = match csv_schema_res.and_then(|s| {
+        import_csv_revision(&ctx.csv_bytes, &parse_profile, s.as_ref(), 1, None)
+            .map(|r| (s, r))
+            .map_err(|_| {
+                reason_cmd_err(
+                    cid,
+                    ReasonCode::AutomationInputInvalid,
+                    "Données CSV incompatibles avec le profil, le schéma ou les paramètres",
+                )
+            })
+    }) {
+        Ok(ok) => ok,
+        Err(ipc_err) => {
+            let checks = json!({"automation_version_id": payload.automation_version_id, "automation_mode": store_mode.as_str(), "error": ipc_err.message});
+            if let Ok(hash) = canonical_sha256(&checks) {
+                let (st, cs) = (Arc::clone(&state.store), checks.to_string());
+                let _ = tokio::task::spawn_blocking(move || st.execute_in_writer_tx(unleash_store::WriteCriticality::Normal, move |tx, now| {
+                    tx.execute("INSERT OR IGNORE INTO evaluation_reports(evaluation_report_id,subject_kind,subject_id,required_checks,judge_policy,result,content_hash,created_at_ms) VALUES(?1,'automation_data_revision',?2,?3,'deterministic.csv.v1','invalid',?4,?5)", rusqlite::params![evaluation_report_id, payload.data_revision_id, cs, hash.as_prefixed_str(), now.as_i64()])?;
+                    Ok(())
+                })).await;
+            }
+            return Err(ipc_err);
+        }
+    };
 
     let required_checks = json!({
         "schema_version": 1,
@@ -1983,3 +2003,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod cldb_387_tests;

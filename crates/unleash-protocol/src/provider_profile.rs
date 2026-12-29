@@ -245,6 +245,12 @@ pub enum ProviderAuthentication {
         /// Référence opaque au coffre.
         secret_ref: SecretRef,
     },
+    /// Jeton monté en lecture seule par l'hôte de confinement (`--pinned-c14-relay-token-file`),
+    /// relu à chaque requête et injecté dans `header_name`, sans valeur ni chemin dans `SQLite` (`CLDB-194`).
+    PinnedTokenFile {
+        /// Nom exact de l'en-tête HTTP (ex. `X-OVPT-C14-Relay-Token`).
+        header_name: String,
+    },
 }
 
 /// Configuration TLS/mTLS par chemin de fichiers pour endpoints auto-hébergés (ADR-28).
@@ -1137,6 +1143,38 @@ const fn is_compatible_provider_dialect(
     )
 }
 
+fn validate_authentication(
+    auth: &ProviderAuthentication,
+    provider: ProviderKind,
+    placement: PlacementClass,
+) -> Result<(), ProviderProfilePayloadError> {
+    let invalid = match auth {
+        ProviderAuthentication::SecretRef { secret_ref } => {
+            !bounded_text(secret_ref.as_opaque_str(), 256)
+        }
+        ProviderAuthentication::CustomHeader {
+            header_name,
+            secret_ref,
+        } => {
+            !is_valid_http_header_name(header_name)
+                || !bounded_text(secret_ref.as_opaque_str(), 256)
+        }
+        // `CLDB-194` : jeton épinglé réservé au relais C14 AIFM auto-hébergé.
+        ProviderAuthentication::PinnedTokenFile { header_name } => {
+            provider != ProviderKind::AifmRelay
+                || placement != PlacementClass::SelfHostedPrivate
+                || !is_valid_http_header_name(header_name)
+        }
+        ProviderAuthentication::None => {
+            provider.is_external_cloud_provider() || placement == PlacementClass::ExternalCloud
+        }
+    };
+    if invalid {
+        return Err(ProviderProfilePayloadError::InvalidAuthentication);
+    }
+    Ok(())
+}
+
 fn validate_extra_headers(
     headers: &BTreeMap<String, String>,
 ) -> Result<(), ProviderProfilePayloadError> {
@@ -1180,28 +1218,7 @@ impl TryFrom<RawProviderProfile> for SetProviderProfilePayload {
         {
             return Err(ProviderProfilePayloadError::InvalidReference);
         }
-        match &raw.auth {
-            ProviderAuthentication::SecretRef { secret_ref }
-                if !bounded_text(secret_ref.as_opaque_str(), 256) =>
-            {
-                return Err(ProviderProfilePayloadError::InvalidAuthentication);
-            }
-            ProviderAuthentication::CustomHeader {
-                header_name,
-                secret_ref,
-            } if !is_valid_http_header_name(header_name)
-                || !bounded_text(secret_ref.as_opaque_str(), 256) =>
-            {
-                return Err(ProviderProfilePayloadError::InvalidAuthentication);
-            }
-            ProviderAuthentication::None
-                if raw.provider_kind.is_external_cloud_provider()
-                    || effective_placement == PlacementClass::ExternalCloud =>
-            {
-                return Err(ProviderProfilePayloadError::InvalidAuthentication);
-            }
-            _ => {}
-        }
+        validate_authentication(&raw.auth, raw.provider_kind, effective_placement)?;
         if let Some(tls) = &raw.tls {
             validate_tls_config(tls)?;
         }
@@ -1613,5 +1630,72 @@ mod tests {
             Some(false),
         );
         assert!(probe_resp.get("chat_template_kwargs").is_none());
+    }
+
+    #[test]
+    fn cldb_194_pinned_token_file_restricted_to_aifm_relay_and_derives_c14_route() {
+        let make = |provider_kind: &str, placement: &str, header_name: &str| {
+            serde_json::json!({
+                "provider_kind": provider_kind,
+                "dialect": { "kind": "openai_chat_completions", "version": 1 },
+                "placement_class": placement,
+                "endpoint": "https://aifm.internal/engine/v1/workspaces/unleash/00420042-0042-0042-0042-004200420042/c14-relay",
+                "model": "sovereign-c14-mistral",
+                "locality": "approved_remote",
+                "server_management": "user_managed",
+                "auth": {
+                    "kind": "pinned_token_file",
+                    "header_name": header_name,
+                },
+                "limits": {
+                    "max_inflight": 4,
+                    "connect_timeout_ms": 2000,
+                    "queue_timeout_ms": 1000,
+                    "load_timeout_ms": 5000,
+                    "first_token_timeout_ms": 10000,
+                    "generation_timeout_ms": 60000
+                },
+                "declared_capabilities": ["text"],
+                "pricing": { "kind": "none_local" }
+            })
+        };
+
+        let ok: SetProviderProfilePayload = serde_json::from_value(make(
+            "aifm_relay",
+            "self_hosted_private",
+            "X-OVPT-C14-Relay-Token",
+        ))
+        .expect("aifm_relay + self_hosted_private + valid header must deserialize");
+        assert_eq!(
+            ok.auth(),
+            &ProviderAuthentication::PinnedTokenFile {
+                header_name: "X-OVPT-C14-Relay-Token".into(),
+            }
+        );
+        let dest = ok.endpoint_destination().expect("endpoint_destination");
+        assert_eq!(
+            dest.remote_chat_completions_endpoint().as_deref(),
+            Some(
+                "https://aifm.internal/engine/v1/workspaces/unleash/00420042-0042-0042-0042-004200420042/c14-relay/chat/completions"
+            )
+        );
+
+        // Refusé pour tout autre fournisseur, placement cloud ou nom d'en-tête invalide.
+        for bad in [
+            make("vllm", "self_hosted_private", "X-OVPT-C14-Relay-Token"),
+            make(
+                "openai_compatible",
+                "self_hosted_private",
+                "X-OVPT-C14-Relay-Token",
+            ),
+            make("aifm_relay", "external_cloud", "X-OVPT-C14-Relay-Token"),
+            make("aifm_relay", "self_hosted_private", ""),
+            make("aifm_relay", "self_hosted_private", "Bad Header\r\n"),
+        ] {
+            assert!(
+                serde_json::from_value::<SetProviderProfilePayload>(bad).is_err(),
+                "PinnedTokenFile doit être rejeté hors aifm_relay/self_hosted_private/en-tête valide"
+            );
+        }
     }
 }

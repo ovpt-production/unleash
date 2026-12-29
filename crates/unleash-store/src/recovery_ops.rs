@@ -430,6 +430,10 @@ pub(crate) fn reconcile_recovered_actions_after_restart_tx(
     Ok(out)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Résolution transactionnelle complète d'une exécution bloquée et cascade mission"
+)]
 fn resolve_blocked_run_tx(
     tx: &Transaction<'_>,
     now_ms: TimestampMs,
@@ -439,16 +443,16 @@ fn resolve_blocked_run_tx(
     resolution_kind: &str,
     generated_events: &mut Vec<EventAppendSpec>,
 ) -> Result<(), StoreError> {
-    let run_row: Option<(String, i64)> = tx
+    let run_row: Option<(String, i64, String)> = tx
         .query_row(
-            "SELECT state, revision FROM workflow_runs WHERE run_id = ?1",
+            "SELECT r.state, r.revision, m.state FROM workflow_runs r JOIN missions m ON m.mission_id = r.mission_id WHERE r.run_id = ?1",
             [run_id.to_string()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .map_err(StoreError::from_rusqlite)?;
 
-    if let Some((run_state, run_rev)) = run_row {
+    if let Some((run_state, run_rev, mission_state)) = run_row {
         let remaining_blocking: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM actions
@@ -469,11 +473,36 @@ fn resolve_blocked_run_tx(
                 [action_id.to_string()],
             )?;
         }
-        let next_run_state = if remaining_blocking == 0 && run_state == "blocked" && !expired {
-            "running"
+        let pause_requested: bool = mission_state == "paused"
+            || tx
+                .query_row(
+                    "SELECT event_type = 'RunBlocked'
+                            AND json_type(payload_json, '$.has_active_activities') IS NOT NULL
+                     FROM events
+                     WHERE aggregate_type = 'workflow_run'
+                       AND aggregate_id = ?1
+                       AND event_type IN ('RunBlocked', 'RunPaused', 'RunResumed')
+                     ORDER BY sequence DESC
+                     LIMIT 1",
+                    [run_id.to_string()],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(StoreError::from_rusqlite)?
+                .unwrap_or(false);
+        let next_run_state_owned = if run_state == "blocked" && !expired {
+            unleash_domain::states::run::transition_run(
+                unleash_domain::RunState::Blocked,
+                unleash_domain::states::run::RunEvent::EffectOutcomeResolved {
+                    all_barriers_cleared: remaining_blocking == 0,
+                    pause_requested,
+                },
+            )?
+            .to_string()
         } else {
-            run_state.as_str()
+            run_state.clone()
         };
+        let next_run_state = next_run_state_owned.as_str();
         tx.execute(
             "UPDATE workflow_runs SET state = ?1, revision = ?2 WHERE run_id = ?3",
             rusqlite::params![next_run_state, next_run_rev, run_id.to_string()],
@@ -495,19 +524,46 @@ fn resolve_blocked_run_tx(
             Value::String(next_run_state.to_owned()),
         );
 
+        let agg_rev = Revision::new(u64::try_from(next_run_rev).unwrap_or(1));
         generated_events.push(EventAppendSpec {
             event_type: "EffectOutcomeResolved".to_owned(),
             aggregate_type: AggregateKind::WorkflowRun,
             aggregate_id: run_id.as_uuid(),
-            aggregate_revision: Revision::new(u64::try_from(next_run_rev).unwrap_or(1)),
+            aggregate_revision: agg_rev,
             project_id,
             correlation_id: action_id.as_uuid(),
             causation_kind: EventCausationKind::Command,
             causation_id: None,
             payload,
             sensitivity: Sensitivity::Project,
-            outbox_destinations: vec!["scheduler".to_owned()],
+            outbox_destinations: if next_run_state == "paused" {
+                vec![]
+            } else {
+                vec!["scheduler".to_owned()]
+            },
         });
+        if next_run_state == "paused" && run_state != "paused" {
+            let mut pause_payload = Map::new();
+            pause_payload.insert("run_id".to_owned(), Value::String(run_id.to_string()));
+            pause_payload.insert("state".to_owned(), Value::String("paused".to_owned()));
+            pause_payload.insert(
+                "reason".to_owned(),
+                Value::String("pause_requested".to_owned()),
+            );
+            generated_events.push(EventAppendSpec {
+                event_type: "RunPaused".to_owned(),
+                aggregate_type: AggregateKind::WorkflowRun,
+                aggregate_id: run_id.as_uuid(),
+                aggregate_revision: agg_rev,
+                project_id,
+                correlation_id: action_id.as_uuid(),
+                causation_kind: EventCausationKind::Command,
+                causation_id: None,
+                payload: pause_payload,
+                sensitivity: Sensitivity::Project,
+                outbox_destinations: vec![],
+            });
+        }
     }
 
     Ok(())
@@ -2275,3 +2331,9 @@ mod tests {
         assert!(encoded_json_bytes(&report).expect("encode bounded") <= tight_budget);
     }
 }
+
+#[cfg(test)]
+mod cldb_403_tests;
+#[cfg(test)]
+#[path = "cldb_434_tests.rs"]
+mod cldb_434_tests;

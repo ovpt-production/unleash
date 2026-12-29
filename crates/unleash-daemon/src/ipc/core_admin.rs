@@ -60,6 +60,7 @@ use uuid::Uuid;
 
 use crate::auth::{AuthenticatedSession, Capability};
 use crate::error::store_error_to_ipc_error;
+use crate::git_inspector::{InventoryError, inert_options};
 
 use super::{
     DaemonRuntimeState, DispatchRequest, DispatchResponse, PreparedCommand,
@@ -876,6 +877,7 @@ fn validate_settings_patch_keys(value: &Value) -> Option<()> {
             "terminal_runtime",
             "budget_account",
             "chat_default_profile",
+            "connector_oauth_clients",
         ],
     ) {
         return None;
@@ -948,7 +950,15 @@ fn strict_settings_patch(
         .map(serde_json::from_value::<unleash_protocol::dto::ChatDefaultProfileChange>)
         .transpose()
         .ok()?;
-    if terminal.is_some() || budget_account.is_some() || chat_default_profile.is_some() {
+    let oauth = value
+        .as_object_mut()?
+        .remove("connector_oauth_clients")
+        .filter(|v| !v.is_null());
+    if terminal.is_some()
+        || budget_account.is_some()
+        || chat_default_profile.is_some()
+        || oauth.is_some()
+    {
         value
             .as_object_mut()?
             .entry("confirm_retention_shortening")
@@ -973,6 +983,11 @@ fn strict_settings_patch(
             "chat_default_profile".into(),
             serde_json::to_value(change).ok()?,
         );
+    }
+    if let Some(raw) = oauth {
+        (scope_kind == unleash_store::SettingsScopeKind::User
+            && crate::connector_runtime::apply_byo_oauth_clients(None, &raw).is_some())
+        .then(|| extra.insert("connector_oauth_clients".into(), raw))?;
     }
     if !extra.is_empty() {
         patch.extra_typed = Some(extra);
@@ -4666,15 +4681,14 @@ async fn collect_readonly_git_diff_with_timeout(
     let mut args = vec![
         String::from("--no-replace-objects"),
         String::from("-c"),
-        String::from("core.fsmonitor=false"),
-        String::from("-c"),
         String::from("core.quotepath=false"),
-        String::from("-c"),
-        String::from("protocol.allow=never"),
         String::from("diff"),
         String::from("--no-color"),
         String::from("--no-ext-diff"),
         String::from("--no-textconv"),
+        // Un sous-module a sa propre configuration : seul son commit est comparé.
+        String::from("--ignore-submodules=dirty"),
+        String::from("--submodule=short"),
         String::from("--unified=3"),
     ];
     match (base_ref, target_ref) {
@@ -4759,8 +4773,16 @@ async fn run_readonly_git_stdout_with_timeout(
     max_bytes: usize,
     timeout: Duration,
 ) -> Result<(Vec<u8>, bool), GitDiffFailure> {
+    let inert = inert_options(root, timeout)
+        .await
+        .map_err(|error| match error {
+            InventoryError::DeadlineReached => GitDiffFailure::Timeout,
+            InventoryError::GitUnavailable { .. } => GitDiffFailure::Unavailable(error.to_string()),
+            _ => GitDiffFailure::Failed(error.to_string()),
+        })?;
     let mut cmd = tokio::process::Command::new("git");
     cmd.current_dir(root)
+        .args(inert)
         .args(args)
         .env_clear()
         .env("GIT_ATTR_NOSYSTEM", "1")
@@ -4774,7 +4796,7 @@ async fn run_readonly_git_stdout_with_timeout(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    for key in ["PATH", "TMPDIR", "TEMP", "TMP"] {
+    for key in ["HOME", "PATH", "TMPDIR", "TEMP", "TMP"] {
         if let Some(val) = std::env::var_os(key) {
             cmd.env(key, val);
         }
@@ -6903,11 +6925,25 @@ async fn preflight_retire_worktree(
 }
 
 async fn run_worktree_git_cmd(cwd: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    run_worktree_git_cmd_reading(cwd, cwd, args).await
+}
+
+/// Lance dans `cwd` une commande qui relit les fichiers de `read` : c'est la configuration de ce
+/// dossier, `config.worktree` compris, qui désigne les programmes à neutraliser.
+async fn run_worktree_git_cmd_reading(
+    cwd: &Path,
+    read: &Path,
+    args: &[&str],
+) -> Result<std::process::Output, String> {
     let path = std::env::var_os("PATH").ok_or_else(|| String::from("PATH Git absent"))?;
+    let inert = inert_options(read, Duration::from_secs(15))
+        .await
+        .map_err(|error| error.to_string())?;
     let mut cmd = tokio::process::Command::new("git");
     cmd.current_dir(cwd)
         .env_clear()
         .env("PATH", path)
+        .envs(std::env::var_os("HOME").map(|home| ("HOME", home)))
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_NO_LAZY_FETCH", "1")
@@ -6917,13 +6953,8 @@ async fn run_worktree_git_cmd(cwd: &Path, args: &[&str]) -> Result<std::process:
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .args([
-            "--no-replace-objects",
-            "-c",
-            "protocol.allow=never",
-            "-c",
-            "core.hooksPath=/dev/null",
-        ])
+        .arg("--no-replace-objects")
+        .args(inert)
         .args(args);
     match tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
         Ok(Ok(out)) => Ok(out),
@@ -7091,7 +7122,22 @@ async fn execute_physical_worktree_retirement(
         }
     }
 
-    let remove_out = match run_worktree_git_cmd(repo_root, &["worktree", "remove", &wt_str]).await {
+    let wt_chk = wt_canon.clone();
+    let unmaterialized = tokio::task::spawn_blocking(move || {
+        crate::git_inspector::is_unmaterialized_no_checkout_worktree(&wt_chk, None)
+    })
+    .await
+    .unwrap_or(false);
+    let remove_args: &[&str] = if unmaterialized {
+        &["worktree", "remove", "--force", &wt_str]
+    } else {
+        &["worktree", "remove", &wt_str]
+    };
+    let remove_out = match if tokio::fs::try_exists(&wt_canon).await.unwrap_or(true) {
+        run_worktree_git_cmd_reading(repo_root, &wt_canon, remove_args).await
+    } else {
+        run_worktree_git_cmd(repo_root, remove_args).await
+    } {
         Ok(out) => out,
         Err(err) => {
             return RetireWorktreePhysicalOutcome::FailedOrUncertain {
@@ -7295,17 +7341,23 @@ async fn handle_retire_worktree_command(
         return Ok(receipt);
     }
 
+    let reconciling = matches!(wt_state.as_str(), "needs_reconciliation" | "retiring");
     let store_pre = Arc::clone(&state.store);
     let req_pre = RetireWorktreeRequest {
         is_dirty: wt_state == "dirty",
         ..req.clone()
     };
-    tokio::task::spawn_blocking(move || store_pre.check_retire_worktree_preconditions(&req_pre))
-        .await
-        .map_err(|_| internal_ipc_error("Précontrôle RetireWorktree interrompu", Some(cid)))?
-        .map_err(|e| store_error_to_ipc_error(&e, Some(cid)))?;
+    let repo_hint = tokio::task::spawn_blocking(move || -> Result<_, StoreError> {
+        let wt = store_pre.check_retire_worktree_preconditions(&req_pre, reconciling)?;
+        let pr = store_pre.get_project(cmd_project).ok();
+        Ok(pr.and_then(|p| p.repositories.into_iter().find(|r| r.repo_id == wt.repo_id)))
+    })
+    .await
+    .map_err(|_| internal_ipc_error("Précontrôle RetireWorktree interrompu", Some(cid)))?
+    .map_err(|e| store_error_to_ipc_error(&e, Some(cid)))?;
 
     let wt_path = PathBuf::from(&wt_canonical_path);
+    let missing = reconciling && matches!(tokio::fs::try_exists(&wt_path).await, Ok(false));
     let (branch_ref, head_oid) = match observe_worktree_git_state(&wt_path).await {
         WorktreeGitObservation::Observed {
             branch_ref,
@@ -7325,6 +7377,7 @@ async fn handle_retire_worktree_command(
             }
             (branch_ref, head_oid)
         }
+        WorktreeGitObservation::Unavailable { .. } if missing => (None, None),
         WorktreeGitObservation::Unavailable { reason } => {
             return Err(fail_retire_worktree_unknown(
                 state,
@@ -7334,12 +7387,18 @@ async fn handle_retire_worktree_command(
                 cmd.expected_revision,
                 &req.command,
                 &reason,
-            )
-            .await);
+            ));
         }
     };
 
-    let repo_root = match resolve_git_common_repo_root(&wt_path).await {
+    let repo_root = match if missing {
+        repo_hint
+            .map(|r| PathBuf::from(r.root_path))
+            .filter(|p| p.is_dir())
+            .ok_or_else(|| String::from("dépôt parent introuvable"))
+    } else {
+        resolve_git_common_repo_root(&wt_path).await
+    } {
         Ok(root) => root,
         Err(reason) => {
             return Err(fail_retire_worktree_unknown(
@@ -7350,8 +7409,7 @@ async fn handle_retire_worktree_command(
                 cmd.expected_revision,
                 &req.command,
                 &reason,
-            )
-            .await);
+            ));
         }
     };
     match check_worktree_retention_and_reachability(
@@ -7381,10 +7439,21 @@ async fn handle_retire_worktree_command(
                 cmd.expected_revision,
                 &req.command,
                 &obs_err,
-            )
-            .await);
+            ));
         }
     }
+
+    let rauth = crate::guard_runtime::authorize_git_local_write(
+        state,
+        &session.actor_id,
+        cmd_project,
+        cid,
+        "git.worktree.retire",
+        unleash_action_broker::NormalizedResourceRef::Path(wt_path.clone()),
+        wt_path.clone(),
+        wire_digest,
+    )
+    .await?;
 
     let store_intent = Arc::clone(&state.store);
     let actor_ref = session.actor_ref.clone();
@@ -7405,7 +7474,12 @@ async fn handle_retire_worktree_command(
                 )
             },
         )?;
-        store_intent.prepare_retire_worktree_intent(req_intent, actor_ref)
+        store_intent.prepare_retire_intent_mode_authorized(
+            req_intent,
+            actor_ref,
+            reconciling,
+            Some(rauth),
+        )
     })
     .await
     .map_err(|_| internal_ipc_error("Intention RetireWorktree interrompue", Some(cid)))?
@@ -7475,7 +7549,7 @@ async fn handle_retire_worktree_command(
     Ok(fin_res)
 }
 
-async fn fail_retire_worktree_unknown(
+fn fail_retire_worktree_unknown(
     state: &DaemonRuntimeState,
     cid: CommandId,
     project_id: ProjectId,
@@ -7484,22 +7558,10 @@ async fn fail_retire_worktree_unknown(
     command: &IntegrationCommandContext,
     reason: &str,
 ) -> IpcError {
-    let store_rec = Arc::clone(&state.store);
-    let cmd_rec = command.clone();
-    let reason_cp = reason.to_owned();
-    let _ = tokio::task::spawn_blocking(move || {
-        store_rec.mark_worktree_needs_reconciliation(
-            project_id,
-            worktree_id,
-            expected_revision,
-            &cmd_rec,
-            &reason_cp,
-        )
-    })
-    .await;
+    let _ = (state, project_id, worktree_id, expected_revision, command);
     IpcError::from_reason(
         ReasonCode::GitOutcomeUnknown,
-        format!("Retrait du worktree bloqué : {reason} ; réconciliation requise"),
+        format!("Retrait du worktree bloqué : {reason}"),
     )
     .with_command_id(cid)
 }

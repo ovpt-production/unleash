@@ -1425,6 +1425,13 @@ fn dispatch_palette_settings_receipt_query(
 ) {
     match op {
         OperationName::GetConnectorAccount | OperationName::GetAccountConnection => {
+            if op == OperationName::GetAccountConnection
+                && let Some(cid) = state.spaces.settings.oauth_state.0.clone()
+            {
+                let p = Map::from_iter([(String::from("connection_id"), Value::String(cid))]);
+                emit_palette_query(state, op, None, p, tx);
+                return;
+            }
             if let Some(acc) = state
                 .spaces
                 .settings
@@ -1437,7 +1444,11 @@ fn dispatch_palette_settings_receipt_query(
                 } else {
                     "connection_id"
                 };
-                payload.insert(String::from(key), Value::String(acc.account_id.clone()));
+                let mut id = acc.account_id.clone();
+                if key == "connection_id" {
+                    id.insert_str(0, "conn-");
+                }
+                payload.insert(String::from(key), Value::String(id));
                 emit_palette_query(state, op, None, payload, tx);
             } else {
                 state.status_line =
@@ -1711,7 +1722,7 @@ pub fn apply_backend_update(state: &mut TuiState, update: BackendUpdate) {
     apply_backend_update_with_transport(state, update, None);
 }
 
-fn report_comparison_lines(result: &Value) -> Vec<String> {
+fn report_comparison_lines(result: &Value, ascii: bool) -> Vec<String> {
     use unleash_protocol::dto::CompareReportsResponse;
     let Ok(page) = serde_json::from_value::<CompareReportsResponse>(result.clone()) else {
         return vec![String::from("Comparaison de rapports illisible")];
@@ -1736,7 +1747,7 @@ fn report_comparison_lines(result: &Value) -> Vec<String> {
             Some(" (unavailable)") => "indisponible",
             _ => &entry.summary,
         };
-        lines.push(format!("{} : {label}", entry.key));
+        lines.push(format!("{} : {}", entry.key, ascii_fold_opt(ascii, label)));
     }
     if !page.missing_sections.is_empty() {
         lines.push(format!(
@@ -1749,9 +1760,6 @@ fn report_comparison_lines(result: &Value) -> Vec<String> {
 }
 
 fn format_query_inspector_lines(op: OperationName, result: &Value) -> Vec<String> {
-    if op == OperationName::CompareReports {
-        return report_comparison_lines(result);
-    }
     if op == OperationName::GetAutomationDataRevision {
         let mut lines = vec![
             format!("Opération : {}", op.as_str()),
@@ -2014,6 +2022,10 @@ fn correlate_csv_update(state: &mut TuiState, other: BackendUpdate) -> Option<Ba
     Some(other)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Routage central des mises à jour backend TUI (inclut M298-BARB2-116)"
+)]
 fn handle_other_backend_update(
     state: &mut TuiState,
     other: BackendUpdate,
@@ -2060,6 +2072,22 @@ fn handle_other_backend_update(
     }
     if let BackendUpdate::Receipt { receipt } = &other
         && receipt.state == unleash_protocol::ReceiptState::Completed
+    {
+        let dr = state
+            .command_drawer
+            .as_ref()
+            .and_then(|x| x.tracked_command.as_ref());
+        let tr = dr.or(state.spaces.settings.tracked_command.as_ref());
+        if let Some(t) = tr
+            && t.envelope.command_id == receipt.command_id
+            && t.envelope.command_type == "ConnectAccount"
+        {
+            let cid = format!("conn-{}", receipt.aggregate_id);
+            state.spaces.settings.oauth_state = (Some(cid), None);
+        }
+    }
+    if let BackendUpdate::Receipt { receipt } = &other
+        && receipt.state == unleash_protocol::ReceiptState::Completed
         && state
             .spaces
             .automations
@@ -2094,7 +2122,11 @@ fn handle_other_backend_update(
                 && state.active_space == Space::Agents)
         {
             state.last_palette_query = None;
-            let lines = format_query_inspector_lines(operation, result);
+            let lines = if operation == OperationName::CompareReports {
+                report_comparison_lines(result, state.capabilities.ascii_only)
+            } else {
+                format_query_inspector_lines(operation, result)
+            };
             state.query_inspector = Some((operation, lines));
             state.status_line = ascii_fold_opt(
                 state.capabilities.ascii_only,
