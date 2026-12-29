@@ -1085,13 +1085,23 @@ fn launch_permit_starts_packaged_host() -> TestResult {
     assert_eq!(replay.event_cursor, outcome.commit.event_cursor);
     assert_eq!(fixture.counts()?, (4, 1, 0));
     host.reap()?;
+    wait_child_exited(&child)?;
+    assert!(
+        registry
+            .active_hosts_for_other_root(&rendezvous, &different_root)?
+            .is_none()
+    );
+    Ok(())
+}
+
+fn wait_child_exited(child: &unleash_platform::ProcessIdentity) -> TestResult {
     let exit_deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         if matches!(
-            unleash_platform::verify_process_identity(&child)?,
+            unleash_platform::verify_process_identity(child)?,
             unleash_platform::ProcessVerification::Exited
         ) {
-            break;
+            return Ok(());
         }
         assert!(
             std::time::Instant::now() < exit_deadline,
@@ -1099,12 +1109,6 @@ fn launch_permit_starts_packaged_host() -> TestResult {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(
-        registry
-            .active_hosts_for_other_root(&rendezvous, &different_root)?
-            .is_none()
-    );
-    Ok(())
 }
 
 struct TestOwnedServiceHost {
