@@ -455,7 +455,10 @@ export function ConnectorsSpace({
     setResourcesCursor(null);
     setSelectedResourceId("");
     const nextActiveId = selectedActiveAccount?.id ?? null;
-    if (prevActiveAccountIdRef.current !== null && prevActiveAccountIdRef.current !== nextActiveId) {
+    if (
+      prevActiveAccountIdRef.current !== null &&
+      prevActiveAccountIdRef.current !== nextActiveId
+    ) {
       setAllowedRoot("");
     }
     prevActiveAccountIdRef.current = nextActiveId;
@@ -655,7 +658,13 @@ export function ConnectorsSpace({
         title="Connecteurs"
         description="Reliez vos documents à Unleash et choisissez les dossiers du projet."
         actions={
-          <Button className="control-button" onPress={refreshAccounts}>
+          <Button
+            className="control-button"
+            onPress={() => {
+              refreshAccounts();
+              refreshConnection();
+            }}
+          >
             Actualiser les comptes
           </Button>
         }
