@@ -319,6 +319,11 @@ a:not([class]):hover {
     border-color var(--transition-fast);
 }
 
+select.control-input,
+select.ovpt-select {
+  padding-inline-end: 2.25rem;
+}
+
 .control-button {
   display: inline-flex;
   align-items: center;
@@ -688,54 +693,116 @@ a.control-button {
   background-color: var(--xterm-selection-inactive);
 }
 
-/* Palette ANSI 16 couleurs pilotée par tokens OVPT v2 (>= 4.5:1 pour texte utile) */
+/* Palette ANSI 16 couleurs pilotée par tokens sémantiques --terminal-ansi-0..15 (WCAG AA >= 4.5:1 Light & Dark) */
+:root,
+[data-theme="light"],
+.xterm-host[data-terminal-theme="light"] {
+  --terminal-ansi-0: #0f172a;
+  --terminal-ansi-1: #991b1b;
+  --terminal-ansi-2: #166534;
+  --terminal-ansi-3: #854d0e;
+  --terminal-ansi-4: #1e40af;
+  --terminal-ansi-5: #6b21a8;
+  --terminal-ansi-6: #155e75;
+  --terminal-ansi-7: #334155;
+  --terminal-ansi-8: #475569;
+  --terminal-ansi-9: #b91c1c;
+  --terminal-ansi-10: #14532d;
+  --terminal-ansi-11: #713f12;
+  --terminal-ansi-12: #1e3a8a;
+  --terminal-ansi-13: #581c87;
+  --terminal-ansi-14: #164e63;
+  --terminal-ansi-15: #0f172a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --terminal-ansi-0: #b8c4d4;
+    --terminal-ansi-1: #fca5a5;
+    --terminal-ansi-2: #6ee7b7;
+    --terminal-ansi-3: #fcd34d;
+    --terminal-ansi-4: #93c5fd;
+    --terminal-ansi-5: #d8b4fe;
+    --terminal-ansi-6: #67e8f9;
+    --terminal-ansi-7: #e2e8f0;
+    --terminal-ansi-8: #94a3b8;
+    --terminal-ansi-9: #fecaca;
+    --terminal-ansi-10: #a7f3d0;
+    --terminal-ansi-11: #fde68a;
+    --terminal-ansi-12: #bfdbfe;
+    --terminal-ansi-13: #e9d5ff;
+    --terminal-ansi-14: #a5f3fc;
+    --terminal-ansi-15: #ffffff;
+  }
+}
+
+[data-theme="dark"],
+.xterm-host[data-terminal-theme="dark"] {
+  --terminal-ansi-0: #b8c4d4;
+  --terminal-ansi-1: #fca5a5;
+  --terminal-ansi-2: #6ee7b7;
+  --terminal-ansi-3: #fcd34d;
+  --terminal-ansi-4: #93c5fd;
+  --terminal-ansi-5: #d8b4fe;
+  --terminal-ansi-6: #67e8f9;
+  --terminal-ansi-7: #e2e8f0;
+  --terminal-ansi-8: #94a3b8;
+  --terminal-ansi-9: #fecaca;
+  --terminal-ansi-10: #a7f3d0;
+  --terminal-ansi-11: #fde68a;
+  --terminal-ansi-12: #bfdbfe;
+  --terminal-ansi-13: #e9d5ff;
+  --terminal-ansi-14: #a5f3fc;
+  --terminal-ansi-15: #ffffff;
+}
+
 .xterm-host .xterm-fg-0 {
-  color: var(--xterm-ansi-0);
+  color: var(--terminal-ansi-0);
 }
 .xterm-host .xterm-fg-1 {
-  color: var(--xterm-ansi-1);
+  color: var(--terminal-ansi-1);
 }
 .xterm-host .xterm-fg-2 {
-  color: var(--xterm-ansi-2);
+  color: var(--terminal-ansi-2);
 }
 .xterm-host .xterm-fg-3 {
-  color: var(--xterm-ansi-3);
+  color: var(--terminal-ansi-3);
 }
 .xterm-host .xterm-fg-4 {
-  color: var(--xterm-ansi-4);
+  color: var(--terminal-ansi-4);
 }
 .xterm-host .xterm-fg-5 {
-  color: var(--xterm-ansi-5);
+  color: var(--terminal-ansi-5);
 }
 .xterm-host .xterm-fg-6 {
-  color: var(--xterm-ansi-6);
+  color: var(--terminal-ansi-6);
 }
 .xterm-host .xterm-fg-7 {
-  color: var(--xterm-ansi-7);
+  color: var(--terminal-ansi-7);
 }
 .xterm-host .xterm-fg-8 {
-  color: var(--xterm-ansi-8);
+  color: var(--terminal-ansi-8);
 }
 .xterm-host .xterm-fg-9 {
-  color: var(--xterm-ansi-9);
+  color: var(--terminal-ansi-9);
 }
 .xterm-host .xterm-fg-10 {
-  color: var(--xterm-ansi-10);
+  color: var(--terminal-ansi-10);
 }
 .xterm-host .xterm-fg-11 {
-  color: var(--xterm-ansi-11);
+  color: var(--terminal-ansi-11);
 }
 .xterm-host .xterm-fg-12 {
-  color: var(--xterm-ansi-12);
+  color: var(--terminal-ansi-12);
 }
 .xterm-host .xterm-fg-13 {
-  color: var(--xterm-ansi-13);
+  color: var(--terminal-ansi-13);
 }
 .xterm-host .xterm-fg-14 {
-  color: var(--xterm-ansi-14);
+  color: var(--terminal-ansi-14);
 }
 .xterm-host .xterm-fg-15 {
-  color: var(--xterm-ansi-15);
+  color: var(--terminal-ansi-15);
 }
 .xterm-host .xterm-fg-257 {
   color: var(--xterm-bg);
@@ -1674,7 +1741,17 @@ a.control-button {
 .palette-modal {
   width: min(100%, 40rem);
   margin-inline: auto;
-  outline: none;
+}
+
+.palette-modal:focus:not(:focus-visible),
+.palette-dialog:focus:not(:focus-visible) {
+  outline-color: transparent;
+}
+
+.palette-modal:focus-visible,
+.palette-dialog:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
 }
 
 .palette-dialog {
@@ -1684,7 +1761,6 @@ a.control-button {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-overlay);
-  outline: none;
 }
 
 .q20-guide-section {

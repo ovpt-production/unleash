@@ -217,6 +217,7 @@ describe("M309 Shard 01 Core — P1 & Priorités clés", () => {
     );
 
     await user.click(screen.getByText("Commandes avancées", { selector: "summary" }));
+    await user.click(screen.getByTestId("parity-expert-mode-toggle"));
     await user.click(screen.getByRole("button", { name: /PurgeHistory \(op_purge_history\)/i }));
 
     const execBtn = screen.getByRole("button", { name: /Exécuter l'opération/i });
@@ -1126,6 +1127,7 @@ describe("M309 Shard 01 Core — Correctifs P2 & P3", () => {
       </RuntimeContext.Provider>,
     );
     await user.click(screen.getByText("Commandes avancées", { selector: "summary" }));
+    await user.click(screen.getByTestId("parity-expert-mode-toggle"));
     expect(screen.getByTestId("parity-readonly-notice")).toBeVisible();
     expect(
       screen.getByRole("button", { name: /PurgeHistory \(op_purge_history\)/i }),
@@ -1186,8 +1188,9 @@ describe("M309 Shard 01 Core — Correctifs P2 & P3", () => {
     );
     await user.click(screen.getByText("Commandes avancées", { selector: "summary" }));
 
-    // AUI-0982 : libellés métier par défaut + mode expert optionnel
+    // AUI-0982 : libellés métier par défaut + mode développeur opt-in
     expect(screen.getByTestId("parity-expert-mode-toggle")).not.toBeChecked();
+    await user.click(screen.getByTestId("parity-expert-mode-toggle"));
 
     // AUI-0978 : tester UUID nul + révision vide sur StopProcess
     await user.click(screen.getByRole("button", { name: /StopProcess/i }));
@@ -1304,8 +1307,8 @@ describe("M309 Shard 01 Core — Correctifs P2 & P3", () => {
       </div>,
     );
 
-    const projectBtn = screen.getByRole("button", { name: "Afficher les choix Projet actif" });
-    const wsBtn = screen.getByRole("button", { name: "Afficher les choix Espace de travail" });
+    const projectBtn = screen.getByRole("button", { name: "Afficher les choix pour Projet actif" });
+    const wsBtn = screen.getByRole("button", { name: "Afficher les choix pour Espace de travail" });
     expect(projectBtn).not.toBe(wsBtn);
     expect(projectBtn).toHaveAttribute("aria-labelledby");
     expect(wsBtn).toHaveAttribute("aria-labelledby");

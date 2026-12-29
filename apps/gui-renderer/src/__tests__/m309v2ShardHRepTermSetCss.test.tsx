@@ -962,11 +962,9 @@ describe("M309v2 Shard H — TerminalsSpace, TerminalPanel & BackupsPanel", () =
       <TerminalsSpace transport={transport} demoMode showActivityHeading />,
     );
 
-    // AUI-4733: activity heading & sections subtitle announcing Terminal + Journal du projet
-    expect(screen.getByRole("heading", { name: "Activité et terminaux" })).toBeVisible();
-    expect(screen.getByTestId("activity-sections-subtitle")).toHaveTextContent(
-      /Journal du projet/i,
-    );
+    // R2-VIS-B-018: un seul h1 Activité et terminaux sans phrase méta de scroll
+    expect(screen.getByRole("heading", { level: 1, name: "Activité et terminaux" })).toBeVisible();
+    expect(screen.queryByTestId("activity-sections-subtitle")).toBeNull();
 
     // AUI-4734: demo provenance notice on TerminalPanel
     expect(await screen.findByTestId("terminal-demo-provenance-notice")).toBeVisible();
@@ -1106,7 +1104,7 @@ describe("M309v2 Shard H — TerminalsSpace, TerminalPanel & BackupsPanel", () =
     // AUI-4570: create two backups in same session -> distinct labels (#ref / ordinal)
     await user.click(screen.getByRole("button", { name: "Créer une sauvegarde" }));
     await user.click(screen.getByRole("button", { name: "Créer une sauvegarde" }));
-    await user.click(screen.getByRole("button", { name: /Afficher les choix Sauvegarde/i }));
+    await user.click(screen.getByRole("button", { name: /Afficher les choix pour Sauvegarde/i }));
     const listboxOptions = screen.getAllByRole("option").map((el) => el.textContent);
     expect(listboxOptions.length).toBeGreaterThanOrEqual(2);
     expect(new Set(listboxOptions).size).toBe(listboxOptions.length);

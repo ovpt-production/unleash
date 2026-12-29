@@ -417,19 +417,7 @@ fn require_current_evidence(
     {
         return Err(stale_evidence());
     }
-    let current_catalog = query::visit_empty_registry(conn, project_key).map_err(|error| {
-        if matches!(
-            error,
-            StoreError::InvalidArgument {
-                reason: Some(ReasonCode::CapabilityUnavailable),
-                ..
-            }
-        ) {
-            stale_evidence()
-        } else {
-            error
-        }
-    })?;
+    let current_catalog = query::current_project_catalog_revision(conn, project_key)?;
     if current_catalog != evidence.catalog_revision {
         return Err(stale_evidence());
     }

@@ -813,8 +813,8 @@ describe("M309 Shard 05 — ChatSpace, ChatModelPicker, ChatHistory, ChatReferen
     });
     render(<ChatSpace transport={transport} projectId={P1} onConfigureModel={vi.fn()} />);
 
-    // AUI-1049 : Exporter .md désactivé sur nouvelle question / sans fil chargé
-    expect(screen.getByTestId("chat-export-markdown")).toBeDisabled();
+    // R2-VIS-B-019 : Exporter .md masqué sur nouvelle question / 0 message
+    expect(screen.queryByTestId("chat-export-markdown")).toBeNull();
 
     // AUI-0946 : limite de réponse invalide met à jour la pastille et le message du compositeur
     await user.click(await screen.findByRole("button", { name: /Choisir un modèle, qwen3:8b/ }));
@@ -1036,7 +1036,7 @@ describe("M309 Shard 05 — ChatSpace, ChatModelPicker, ChatHistory, ChatReferen
     expect(transport.queries("ListWorkflows")).toHaveLength(2);
     // AUI-0954 & AUI-0956 : trois workflows UUID (dont page 2) ont des libellés distincts
     await user.click(
-      screen.getByRole("button", { name: "Afficher les choix Rechercher une référence" }),
+      screen.getByRole("button", { name: "Afficher les choix pour Rechercher une référence" }),
     );
     expect(
       await screen.findByRole("option", { name: /Workflow #10000000…0001 \(publié\)/i }),

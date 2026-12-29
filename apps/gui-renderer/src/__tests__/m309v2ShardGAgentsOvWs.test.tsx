@@ -1198,7 +1198,7 @@ describe("M309 v2 Shard G — Agents, Missions, Vue d’ensemble, Workspaces & G
     );
 
     // Passer sur Fil Un, paginer vers p2 (AUI-4557), puis changer vers Fil Deux (AUI-4555)
-    await user.click(screen.getByRole("button", { name: /Afficher les choix Conversation/ }));
+    await user.click(screen.getByRole("button", { name: /Afficher les choix pour Conversation/ }));
     await user.click(await screen.findByRole("option", { name: /Fil Un/ }));
     expect(await screen.findByText("Page 1 auteur B")).toBeVisible();
     const authorBLabelPage1 = `Participant ${authorB.slice(0, 8)}`;
@@ -1208,7 +1208,7 @@ describe("M309 v2 Shard G — Agents, Missions, Vue d’ensemble, Workspaces & G
     expect(screen.getByText(authorBLabelPage1)).toBeVisible();
 
     // Changer de fil vers Fil Deux : msgCursor ne doit pas être transmis à Fil Deux
-    await user.click(screen.getByRole("button", { name: /Afficher les choix Conversation/ }));
+    await user.click(screen.getByRole("button", { name: /Afficher les choix pour Conversation/ }));
     await user.click(await screen.findByRole("option", { name: /Fil Deux/ }));
     expect(await screen.findByText("Fil 2 page 1")).toBeVisible();
     const fil2Calls = convTransport

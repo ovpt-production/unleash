@@ -1429,7 +1429,9 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     await user.click(screen.getByText("Réparation d’automatisation", { selector: "summary" }));
     // AUI-0927 : sélection explicite de l'automatisation publiée avant réparation
     await user.click(
-      await screen.findByRole("button", { name: /Afficher les choix Automatisation à réparer/i }),
+      await screen.findByRole("button", {
+        name: /Afficher les choix pour Automatisation à réparer/i,
+      }),
     );
     await user.click(await screen.findByRole("option", { name: /v1/i }));
     await waitFor(() => {
@@ -1587,6 +1589,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     await user.click(screen.getByRole("button", { name: "Maintenance" }));
 
     await user.click(screen.getByText("Commandes avancées", { selector: "summary" }));
+    await user.click(screen.getByTestId("parity-expert-mode-toggle"));
 
     // Cliquer un verbe destructif (PurgeHistory) ouvre l'inspecteur sans lancer de commande aveugle
     await user.click(screen.getByRole("button", { name: /PurgeHistory \(op_purge_history\)/i }));

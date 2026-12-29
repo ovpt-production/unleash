@@ -408,6 +408,7 @@ describe("ADR-28 — badges de placement, TLS et sondes dans ProviderProfilesPan
       await screen.findByRole("button", { name: "Choisir un modèle, Qwen/Qwen3-32B" }),
     );
     const dialog = within(screen.getByRole("dialog", { name: "Choisir un modèle" }));
+    await user.click(dialog.getByText(/Administration du profil/i));
     expect((await dialog.findAllByText("Auto-hébergé"))[0]).toBeVisible();
     expect(dialog.getByText("CA privée + mTLS")).toBeVisible();
   });

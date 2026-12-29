@@ -41,6 +41,16 @@ export function createCspSafeXtermDocument(baseDocument: Document): Document {
   });
 }
 
+function isDarkTerminalDocument(doc: Document): boolean {
+  if (doc.documentElement.dataset.theme === "dark") return true;
+  if (doc.documentElement.dataset.theme === "light") return false;
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
+}
+
 function readTerminalTheme(host: HTMLElement): ITheme {
   const doc = host.ownerDocument;
   const rootStyle = window.getComputedStyle(doc.documentElement);
@@ -51,7 +61,7 @@ function readTerminalTheme(host: HTMLElement): ITheme {
     }
     return fallback;
   };
-  const isDark = doc.documentElement.dataset.theme === "dark";
+  const isDark = isDarkTerminalDocument(doc);
   if (isDark) {
     const background = readVar(["--ovpt-terminal-bg", "--xterm-bg", "--ovpt-canvas"], "#0b0f14");
     const foreground = readVar(
@@ -68,22 +78,22 @@ function readTerminalTheme(host: HTMLElement): ITheme {
       cursor: foreground,
       cursorAccent: background,
       selectionBackground,
-      black: readVar(["--xterm-ansi-0"], "#b8c4d4"),
-      red: readVar(["--xterm-ansi-1"], "#fca5a5"),
-      green: readVar(["--xterm-ansi-2"], "#6ee7b7"),
-      yellow: readVar(["--xterm-ansi-3"], "#fcd34d"),
-      blue: readVar(["--xterm-ansi-4"], "#93c5fd"),
-      magenta: readVar(["--xterm-ansi-5"], "#d8b4fe"),
-      cyan: readVar(["--xterm-ansi-6"], "#67e8f9"),
-      white: readVar(["--xterm-ansi-7"], "#e2e8f0"),
-      brightBlack: readVar(["--xterm-ansi-8"], "#94a3b8"),
-      brightRed: readVar(["--xterm-ansi-9"], "#fecaca"),
-      brightGreen: readVar(["--xterm-ansi-10"], "#a7f3d0"),
-      brightYellow: readVar(["--xterm-ansi-11"], "#fde68a"),
-      brightBlue: readVar(["--xterm-ansi-12"], "#bfdbfe"),
-      brightMagenta: readVar(["--xterm-ansi-13"], "#e9d5ff"),
-      brightCyan: readVar(["--xterm-ansi-14"], "#a5f3fc"),
-      brightWhite: readVar(["--xterm-ansi-15"], "#ffffff"),
+      black: readVar(["--terminal-ansi-0", "--xterm-ansi-0"], "#b8c4d4"),
+      red: readVar(["--terminal-ansi-1", "--xterm-ansi-1"], "#fca5a5"),
+      green: readVar(["--terminal-ansi-2", "--xterm-ansi-2"], "#6ee7b7"),
+      yellow: readVar(["--terminal-ansi-3", "--xterm-ansi-3"], "#fcd34d"),
+      blue: readVar(["--terminal-ansi-4", "--xterm-ansi-4"], "#93c5fd"),
+      magenta: readVar(["--terminal-ansi-5", "--xterm-ansi-5"], "#d8b4fe"),
+      cyan: readVar(["--terminal-ansi-6", "--xterm-ansi-6"], "#67e8f9"),
+      white: readVar(["--terminal-ansi-7", "--xterm-ansi-7"], "#e2e8f0"),
+      brightBlack: readVar(["--terminal-ansi-8", "--xterm-ansi-8"], "#94a3b8"),
+      brightRed: readVar(["--terminal-ansi-9", "--xterm-ansi-9"], "#fecaca"),
+      brightGreen: readVar(["--terminal-ansi-10", "--xterm-ansi-10"], "#a7f3d0"),
+      brightYellow: readVar(["--terminal-ansi-11", "--xterm-ansi-11"], "#fde68a"),
+      brightBlue: readVar(["--terminal-ansi-12", "--xterm-ansi-12"], "#bfdbfe"),
+      brightMagenta: readVar(["--terminal-ansi-13", "--xterm-ansi-13"], "#e9d5ff"),
+      brightCyan: readVar(["--terminal-ansi-14", "--xterm-ansi-14"], "#a5f3fc"),
+      brightWhite: readVar(["--terminal-ansi-15", "--xterm-ansi-15"], "#ffffff"),
     };
   }
   const background = readVar(
@@ -104,22 +114,22 @@ function readTerminalTheme(host: HTMLElement): ITheme {
     cursor: foreground,
     cursorAccent: background,
     selectionBackground,
-    black: readVar(["--xterm-on-light-fg"], "#0f172a"),
-    red: readVar(["--xterm-on-light-1"], "#991b1b"),
-    green: readVar(["--xterm-on-light-2"], "#166534"),
-    yellow: readVar(["--xterm-on-light-3"], "#854d0e"),
-    blue: readVar(["--xterm-on-light-4"], "#1e40af"),
-    magenta: readVar(["--xterm-on-light-5"], "#6b21a8"),
-    cyan: readVar(["--xterm-on-light-6"], "#155e75"),
-    white: readVar(["--xterm-on-light-0"], "#334155"),
-    brightBlack: "#334155",
-    brightRed: "#b91c1c",
-    brightGreen: "#15803d",
-    brightYellow: "#92400e",
-    brightBlue: "#1e3a8a",
-    brightMagenta: "#7e22ce",
-    brightCyan: "#0e7490",
-    brightWhite: "#0f172a",
+    black: readVar(["--terminal-ansi-0", "--xterm-on-light-fg"], "#0f172a"),
+    red: readVar(["--terminal-ansi-1", "--xterm-on-light-1"], "#991b1b"),
+    green: readVar(["--terminal-ansi-2", "--xterm-on-light-2"], "#166534"),
+    yellow: readVar(["--terminal-ansi-3", "--xterm-on-light-3"], "#854d0e"),
+    blue: readVar(["--terminal-ansi-4", "--xterm-on-light-4"], "#1e40af"),
+    magenta: readVar(["--terminal-ansi-5", "--xterm-on-light-5"], "#6b21a8"),
+    cyan: readVar(["--terminal-ansi-6", "--xterm-on-light-6"], "#155e75"),
+    white: readVar(["--terminal-ansi-7", "--xterm-on-light-0"], "#334155"),
+    brightBlack: readVar(["--terminal-ansi-8"], "#475569"),
+    brightRed: readVar(["--terminal-ansi-9"], "#b91c1c"),
+    brightGreen: readVar(["--terminal-ansi-10"], "#14532d"),
+    brightYellow: readVar(["--terminal-ansi-11"], "#713f12"),
+    brightBlue: readVar(["--terminal-ansi-12"], "#1e3a8a"),
+    brightMagenta: readVar(["--terminal-ansi-13"], "#581c87"),
+    brightCyan: readVar(["--terminal-ansi-14"], "#164e63"),
+    brightWhite: readVar(["--terminal-ansi-15"], "#0f172a"),
   };
 }
 
@@ -531,11 +541,7 @@ export function TerminalPanel({
       measureContext = host.ownerDocument.createElement("canvas").getContext("2d");
       const { style, fontSize, lineHeight } = terminalFontMetrics(host);
       const initialTheme = readTerminalTheme(host);
-      applyHostTerminalTokens(
-        host,
-        initialTheme,
-        host.ownerDocument.documentElement.dataset.theme === "dark",
-      );
+      applyHostTerminalTokens(host, initialTheme, isDarkTerminalDocument(host.ownerDocument));
       instance = new Terminal({
         convertEol: true,
         disableStdin: true,
@@ -639,11 +645,7 @@ export function TerminalPanel({
       const syncAppearance = () => {
         if (instance && !disposed) {
           const nextTheme = readTerminalTheme(host);
-          applyHostTerminalTokens(
-            host,
-            nextTheme,
-            host.ownerDocument.documentElement.dataset.theme === "dark",
-          );
+          applyHostTerminalTokens(host, nextTheme, isDarkTerminalDocument(host.ownerDocument));
           instance.options.theme = nextTheme;
         }
         fit();

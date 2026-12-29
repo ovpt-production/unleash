@@ -33,8 +33,8 @@ it("attend une réponse du daemon avant d'afficher la connexion IPC", async () =
     await transport.release("GetDaemonStatus");
   });
 
-  const badge = header.getByText(connected);
-  expect(badge).toBeInTheDocument();
+  const badge = header.getByTestId("connection-status-badge");
+  expect(badge).toHaveTextContent(connected);
   expect(badge).toHaveClass("badge", "badge-success");
 });
 
@@ -61,18 +61,20 @@ it("distingue les statuts dégradés et garde le badge visible dans Workflows et
     <App transport={notReadyTransport} agentCount={12} eventTotalCount={50} diffLineCount={40} />,
   );
   const header = within(screen.getByRole("banner"));
-  const notReadyBadge = await header.findByText("Connexion locale · service en transition");
-  expect(notReadyBadge).toHaveClass("badge", "badge-attention");
+  await header.findByText("Connexion locale · service en transition");
+  expect(header.getByTestId("connection-status-badge")).toHaveClass("badge", "badge-attention");
 
   await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
-  expect(header.getByText("Connexion locale · service en transition")).toHaveClass(
-    "badge-attention",
+  expect(header.getByTestId("connection-status-badge")).toHaveTextContent(
+    "Connexion locale · service en transition",
   );
+  expect(header.getByTestId("connection-status-badge")).toHaveClass("badge-attention");
 
   await user.click(screen.getByRole("tab", { name: /^Paramètres/u }));
-  expect(header.getByText("Connexion locale · service en transition")).toHaveClass(
-    "badge-attention",
+  expect(header.getByTestId("connection-status-badge")).toHaveTextContent(
+    "Connexion locale · service en transition",
   );
+  expect(header.getByTestId("connection-status-badge")).toHaveClass("badge-attention");
   unmount();
 
   const disconnectedTransport = new FixtureTransport({
@@ -92,8 +94,11 @@ it("distingue les statuts dégradés et garde le badge visible dans Workflows et
     />,
   );
   const banner = within(screen.getByRole("banner"));
-  const disconnectedBadge = await banner.findByText("Connexion locale · déconnecté");
-  expect(disconnectedBadge).toHaveClass("badge", "badge-danger");
+  await banner.findByText("Connexion locale · déconnecté");
+  expect(banner.getByTestId("connection-status-badge")).toHaveClass("badge", "badge-danger");
   await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
-  expect(banner.getByText("Connexion locale · déconnecté")).toHaveClass("badge-danger");
+  expect(banner.getByTestId("connection-status-badge")).toHaveTextContent(
+    "Connexion locale · déconnecté",
+  );
+  expect(banner.getByTestId("connection-status-badge")).toHaveClass("badge-danger");
 });

@@ -71,10 +71,11 @@ fn seeded(path: &Path) -> UnleashStore {
 }
 
 /// Retient un run préparé de la version épinglée sur la mission donnée.
-fn retain_run(store: &UnleashStore, run: RunId, mission: MissionId, revision: i64) {
+fn retain_run(store: &UnleashStore, run: RunId, mission: MissionId, revision: i64) -> i64 {
     let bundle = Sha256Digest::from_bytes(format!("bundle of run {run}").as_bytes()).to_string();
     store
         .execute_in_writer_tx(WriteCriticality::Normal, move |tx, now| {
+            let ts = now.as_i64();
             tx.execute(
                 "INSERT INTO workflow_runs (run_id,mission_id,workflow_version_id,selection_reason,
                     effective_bundle_hash,state,revision,started_at_ms)
@@ -85,12 +86,12 @@ fn retain_run(store: &UnleashStore, run: RunId, mission: MissionId, revision: i6
                     PINNED,
                     bundle,
                     revision,
-                    now.as_i64()
+                    ts
                 ],
             )?;
-            Ok(())
+            Ok(ts)
         })
-        .unwrap();
+        .unwrap()
 }
 
 /// Construit le payload fermé d'une page.
@@ -99,14 +100,16 @@ fn page(page_size: u16, opaque_cursor: Option<&str>) -> ListRunsPayload {
 }
 
 /// Entrée attendue d'un run préparé retenu par la fixture.
-fn entry(run: RunId, mission: MissionId, revision: u64) -> RunListEntry {
+fn entry(run: RunId, mission: MissionId, revision: u64, updated_at_ms: i64) -> RunListEntry {
     RunListEntry {
         run_id: run,
         mission_id: mission,
         workflow_version_id: PINNED.to_owned(),
+        workflow_name: None,
         state: RunState::Prepared,
         revision: Revision::new(revision),
         purpose: RunPurpose::Operational,
+        updated_at_ms: Some(updated_at_ms),
     }
 }
 
@@ -127,10 +130,10 @@ fn t_f005_001_pages_follow_ascending_runs_and_keep_the_engaged_version() {
     let dir = local_test_dir("f005-run-list-pages").unwrap();
     let store = seeded(dir.path());
     // Runs retenus dans le désordre : les pages suivent l'identité du run, pas l'ordre d'écriture.
-    retain_run(&store, THIRD, MISSION, 3);
-    retain_run(&store, OTHER_RUN, OTHER_MISSION, 1);
-    retain_run(&store, FIRST, MISSION, 1);
-    retain_run(&store, SECOND, MISSION, 2);
+    let ts_third = retain_run(&store, THIRD, MISSION, 3);
+    let ts_other = retain_run(&store, OTHER_RUN, OTHER_MISSION, 1);
+    let ts_first = retain_run(&store, FIRST, MISSION, 1);
+    let ts_second = retain_run(&store, SECOND, MISSION, 2);
 
     let first = store
         .list_runs_snapshot(&page(2, None), PROJECT, None)
@@ -138,7 +141,10 @@ fn t_f005_001_pages_follow_ascending_runs_and_keep_the_engaged_version() {
     assert_eq!(first.value.project_id, PROJECT);
     assert_eq!(
         first.value.items,
-        [entry(FIRST, MISSION, 1), entry(SECOND, MISSION, 2)]
+        [
+            entry(FIRST, MISSION, 1, ts_first),
+            entry(SECOND, MISSION, 2, ts_second),
+        ]
     );
     assert_eq!(first.value.coverage.status, RunCoverageStatus::Complete);
     let cursor = first
@@ -164,7 +170,7 @@ fn t_f005_001_pages_follow_ascending_runs_and_keep_the_engaged_version() {
         .unwrap();
     assert_eq!(
         second.value,
-        complete(PROJECT, vec![entry(THIRD, MISSION, 3)], None)
+        complete(PROJECT, vec![entry(THIRD, MISSION, 3, ts_third)], None)
     );
     assert_eq!(second.cursor.stream_id, first.cursor.stream_id);
     assert!(second.cursor.sequence >= mark);
@@ -176,7 +182,7 @@ fn t_f005_001_pages_follow_ascending_runs_and_keep_the_engaged_version() {
         other.value,
         complete(
             OTHER_PROJECT,
-            vec![entry(OTHER_RUN, OTHER_MISSION, 1)],
+            vec![entry(OTHER_RUN, OTHER_MISSION, 1, ts_other)],
             None
         )
     );
@@ -239,8 +245,8 @@ fn t_f005_001_refuses_unrepresentable_run_list_entries() {
 fn t_f005_001_refuses_foreign_malformed_and_expired_cursors() {
     let dir = local_test_dir("f005-run-list-cursors").unwrap();
     let store = seeded(dir.path());
-    retain_run(&store, FIRST, MISSION, 1);
-    retain_run(&store, SECOND, MISSION, 2);
+    let ts_first = retain_run(&store, FIRST, MISSION, 1);
+    let _ = retain_run(&store, SECOND, MISSION, 2);
     let cursor = store
         .list_runs_snapshot(&page(1, None), PROJECT, None)
         .unwrap()
@@ -283,7 +289,7 @@ fn t_f005_001_refuses_foreign_malformed_and_expired_cursors() {
     let fresh = store
         .list_runs_snapshot(&page(1, None), PROJECT, None)
         .unwrap();
-    assert_eq!(fresh.value.items, [entry(FIRST, MISSION, 1)]);
+    assert_eq!(fresh.value.items, [entry(FIRST, MISSION, 1, ts_first)]);
     store.shutdown().unwrap();
 }
 
@@ -320,5 +326,65 @@ fn t_f005_001_denies_scope_before_existence_and_hides_an_absent_project() {
     for hidden in [scoped, unrestricted] {
         assert_eq!(hidden.error_code(), ErrorCode::NotFoundOrHidden);
     }
+    store.shutdown().unwrap();
+}
+
+// R2-V1-AUI-1066 : ListRuns projette `workflow_name` (nom métier depuis la définition CAS
+// ou `workflow_id` publié) et `updated_at_ms` sans casser les anciennes lectures.
+#[test]
+fn test_r2_v1_aui_1066_list_runs_projects_workflow_name_and_updated_at_ms() {
+    use unleash_store::{PrepareObjectRequest, PublishObjectReferenceRequest};
+
+    let dir = local_test_dir("r2-v1-aui-1066-run-list").unwrap();
+    let store = seeded(dir.path());
+
+    let def_bytes = br#"{"schema_version":"unleash.workflow.v1.2","workflow_id":"wf.reconcile.csv","version":1,"name":"R\u00e9conciliation mensuelle CSV"}"#;
+    let digest = Sha256Digest::from_bytes(def_bytes);
+    let prep = store
+        .prepare_object(PrepareObjectRequest {
+            object_hash: digest,
+            byte_length: u64::try_from(def_bytes.len()).unwrap(),
+            media_type: "application/json".to_owned(),
+            owner_kind: "workflow_version".to_owned(),
+            owner_id: "wf.reconcile.csv:1".to_owned(),
+        })
+        .unwrap();
+    store.write_prepared_object_bytes(&prep, def_bytes).unwrap();
+    store
+        .publish_owned_object_reference(PublishObjectReferenceRequest {
+            pin_id: prep.pin_id,
+            object_hash: prep.object_hash,
+            object_generation: prep.object_generation,
+            owner_kind: "workflow_version".to_owned(),
+            owner_id: "wf.reconcile.csv:1".to_owned(),
+            source_field: "content_hash".to_owned(),
+        })
+        .unwrap();
+    store
+        .register_workflow_version("wf.reconcile.csv:1", "published", digest)
+        .unwrap();
+    let bundle = Sha256Digest::from_bytes(b"aui-1066-bundle").to_string();
+    store
+        .execute_in_writer_tx(WriteCriticality::Normal, move |tx, _now| {
+            tx.execute(
+                "INSERT INTO workflow_runs (run_id,mission_id,workflow_version_id,selection_reason,
+                    effective_bundle_hash,state,revision,started_at_ms,ended_at_ms)
+                 VALUES (?1,?2,'wf.reconcile.csv:1','aui-1066',?3,'running',2,1700000001000,1700000005000)",
+                rusqlite::params![FIRST.to_string(), MISSION.to_string(), bundle],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let listed = store
+        .list_runs_snapshot(&page(10, None), PROJECT, None)
+        .unwrap();
+    assert_eq!(listed.value.items.len(), 1);
+    let item = listed.value.items.first().unwrap();
+    assert_eq!(
+        item.workflow_name.as_deref(),
+        Some("Réconciliation mensuelle CSV")
+    );
+    assert_eq!(item.updated_at_ms, Some(1_700_000_005_000));
     store.shutdown().unwrap();
 }

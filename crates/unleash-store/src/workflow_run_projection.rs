@@ -762,23 +762,61 @@ fn run_purpose(purpose: &str) -> Result<RunPurpose, StoreError> {
     }
 }
 
-fn run_list_entry(row: &rusqlite::Row<'_>) -> Result<RunListEntry, StoreError> {
+fn resolve_workflow_display_name(
+    conn: &Connection,
+    config: &crate::StoreConfig,
+    content_hash: Option<&str>,
+    published_workflow_id: Option<String>,
+) -> Option<String> {
+    if let Some(raw_hash) = content_hash
+        && let Ok(digest) = raw_hash.parse::<unleash_domain::Sha256Digest>()
+        && let Ok(bytes) = crate::objects::read_verified_object_bytes_conn(conn, config, digest)
+        && let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&bytes)
+    {
+        for key in ["name", "title"] {
+            if let Some(name) = doc
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    published_workflow_id
+        .map(|id| id.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+fn run_list_entry(
+    conn: &Connection,
+    config: &crate::StoreConfig,
+    row: &rusqlite::Row<'_>,
+) -> Result<RunListEntry, StoreError> {
     let run_id: String = row.get(0)?;
     let mission_id: String = row.get(1)?;
     let workflow_version_id: String = row.get(2)?;
     let state: String = row.get(3)?;
     let revision: i64 = row.get(4)?;
     let purpose: String = row.get(5)?;
+    let updated_at_ms: Option<i64> = row.get(6)?;
+    let published_workflow_id: Option<String> = row.get(7)?;
+    let content_hash: Option<String> = row.get(8)?;
     let revision = u64::try_from(revision).map_err(|_| {
         StoreError::InvariantViolation("révision de run stockée négative".to_owned())
     })?;
+    let workflow_name =
+        resolve_workflow_display_name(conn, config, content_hash.as_deref(), published_workflow_id);
     let entry = RunListEntry {
         run_id: stored(&run_id, "run_id")?,
         mission_id: stored(&mission_id, "mission_id")?,
         workflow_version_id,
+        workflow_name,
         state: commands::parse_run_state(&state)?,
         revision: Revision::new(revision),
         purpose: run_purpose(&purpose)?,
+        updated_at_ms,
     };
     entry.validate_wire().map_err(|error| {
         StoreError::InvariantViolation(format!("Résumé de run stocké invalide ({error})"))
@@ -797,6 +835,7 @@ fn run_list_entry(row: &rusqlite::Row<'_>) -> Result<RunListEntry, StoreError> {
 /// pour un résumé stocké hors contrat.
 pub(crate) fn list_runs_conn(
     conn: &Connection,
+    config: &crate::StoreConfig,
     page: &ListRunsPayload,
     project: ProjectId,
     allowed_projects: Option<&HashSet<ProjectId>>,
@@ -822,10 +861,15 @@ pub(crate) fn list_runs_conn(
     let after = resume_after(conn, &daemon, page, project)?;
     let page_size = usize::from(page.page_size());
     let mut statement = conn.prepare(
-        "SELECT r.run_id,r.mission_id,r.workflow_version_id,r.state,r.revision,r.purpose
+        "SELECT r.run_id, r.mission_id, r.workflow_version_id, r.state, r.revision, r.purpose,
+                COALESCE(r.ended_at_ms, r.started_at_ms),
+                wp.workflow_id,
+                wv.content_hash
          FROM workflow_runs r
-         JOIN missions m ON m.mission_id=r.mission_id
-         WHERE m.project_id=?1 AND r.run_id>?2
+         JOIN missions m ON m.mission_id = r.mission_id
+         LEFT JOIN workflow_publication_versions wp ON wp.workflow_version_id = r.workflow_version_id
+         LEFT JOIN workflow_versions wv ON wv.workflow_version_id = r.workflow_version_id
+         WHERE m.project_id = ?1 AND r.run_id > ?2
          ORDER BY r.run_id
          LIMIT ?3",
     )?;
@@ -848,7 +892,7 @@ pub(crate) fn list_runs_conn(
             }
             break;
         }
-        items.push(run_list_entry(row)?);
+        items.push(run_list_entry(conn, config, row)?);
     }
     Ok(RunPage {
         project_id: project,

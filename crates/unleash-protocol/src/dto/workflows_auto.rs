@@ -1057,14 +1057,26 @@ pub struct SearchAutomationsQuery {
 pub struct AutomationSummaryItem {
     /// Identifiant logique de l'automatisation.
     pub automation_id: String,
-    /// Numéro de version exact.
+    /// Nom métier lisible de l'automatisation (absent si non défini).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Identifiant de brouillon si l'entrée provient de `automation_drafts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_id: Option<String>,
+    /// Numéro de version exact (ou révision du brouillon si `draft_id` est présent).
     pub version: u32,
+    /// Révision optimiste du brouillon lorsque `draft_id` est présent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
     /// Mode d'exécution principal (`replay` ou `supervised`).
     pub mode: AutomationMode,
     /// Politique modèle associée.
     pub model_policy: ModelPolicy,
-    /// Statut de publication.
+    /// Statut (`draft`, `validated`, `published`, `deprecated`, `revoked`).
     pub status: String,
+    /// Horodatage UTC de dernière mise à jour ou publication (millisecondes), si disponible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at_ms: Option<i64>,
 }
 
 /// Réponse fermée `SearchAutomations` (F019).

@@ -161,7 +161,7 @@ function stubMatchMedia(matcher: (query: string) => boolean) {
 beforeEach(() => {
   window.sessionStorage.clear();
   window.history.replaceState(null, "", "/chat");
-  stubMatchMedia((q) => q.includes("min-width: 1000px"));
+  stubMatchMedia((q) => q.includes("min-width: 1024px"));
 });
 
 afterEach(() => {
@@ -987,7 +987,7 @@ describe("M309 v2 Shard D — Chat Space & Model Picker", () => {
 
   it("AUI-3186, AUI-3187, AUI-4768, AUI-4773 : volet mobile superposé, libellés de configuration modèle distincts, suggestions différenciées et raccourcis groupés", async () => {
     const user = userEvent.setup();
-    stubMatchMedia((q) => q.includes("max-width: 768px"));
+    stubMatchMedia((q) => q.includes("max-width: 1023px"));
     const transport = new FixtureTransport({
       queries: {
         ListConversations: ok({ items: [], next_cursor: null }),
@@ -1578,7 +1578,7 @@ describe("M309 v2 Shard D — Chat Space & Model Picker", () => {
     await user.clear(searchInput);
     if (searchInput.getAttribute("aria-expanded") !== "true") {
       await user.click(
-        screen.getByRole("button", { name: "Afficher les choix Rechercher une référence" }),
+        screen.getByRole("button", { name: "Afficher les choix pour Rechercher une référence" }),
       );
     }
     await waitFor(() => {

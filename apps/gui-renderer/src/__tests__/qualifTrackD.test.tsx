@@ -906,7 +906,7 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
 
     // AUI-1174 : sélectionner explicitement l'exécution à contrôler avant PauseRun (aucune présélection silencieuse)
     await user.click(
-      screen.getByRole("button", { name: /Afficher les choix Exécution à contrôler/i }),
+      screen.getByRole("button", { name: /Afficher les choix pour Exécution à contrôler/i }),
     );
     await user.click(await screen.findByRole("option", { name: /En cours/i }));
 
@@ -1144,7 +1144,7 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
     await user.click(screen.getByRole("button", { name: /^Approuver$/i }));
 
     expect(await screen.findByTestId("approval-concurrent-notice")).toHaveTextContent(
-      /déjà été tranchée par un autre opérateur/i,
+      /Cette demande a déjà été tranchée/i,
     );
     unmount();
 

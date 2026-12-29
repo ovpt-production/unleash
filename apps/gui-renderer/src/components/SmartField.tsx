@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import {
   Button,
   ComboBox,
@@ -71,6 +71,7 @@ export function SmartField({
 }: SmartFieldProps) {
   const { contains } = useFilter({ sensitivity: "base" });
   const inputRef = useRef<HTMLInputElement>(null);
+  const triggerButtonId = useId();
   const [draft, setDraft] = useState<{ value: string; text: string } | null>(null);
   const editText = draft?.value === value ? draft.text : null;
   const query = editText?.trim() ?? "";
@@ -153,7 +154,12 @@ export function SmartField({
             <Icon name="close" />
           </Button>
         ) : null}
-        <Button className="smart-field-button" aria-label="Afficher les choix">
+        <Button
+          id={triggerButtonId}
+          className="smart-field-button"
+          aria-label={`Afficher les choix pour ${label}`}
+          aria-labelledby={triggerButtonId}
+        >
           <span className="smart-field-chevron" aria-hidden="true" />
         </Button>
       </Group>

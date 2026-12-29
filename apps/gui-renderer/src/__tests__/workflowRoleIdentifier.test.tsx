@@ -85,7 +85,7 @@ async function edition(
   if (!first) throw new Error("Étape initiale introuvable");
   await user.click(first);
   const panel = within(screen.getByRole("dialog", { name: "Configurer l’étape" }));
-  await user.click(panel.getByRole("button", { name: "Afficher les choix Rôle de l’étape" }));
+  await user.click(panel.getByRole("button", { name: "Afficher les choix pour Rôle de l’étape" }));
   await user.click(await screen.findByRole("option", { name: "Role controle" }));
   expect(panel.getByRole("combobox", { name: "Rôle de l’étape" })).toHaveValue("Role controle");
   const read = () =>

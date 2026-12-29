@@ -1941,7 +1941,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
     expect(await screen.findByTestId("csv-revision-summary")).toHaveTextContent("2 lignes");
 
     await user.click(
-      await screen.findByRole("button", { name: /Afficher les choix Version à examiner/i }),
+      await screen.findByRole("button", { name: /Afficher les choix pour Version à examiner/i }),
     );
     await user.click(await screen.findByRole("option", { name: /Auto csv/i }));
     await user.click(screen.getByText("Reprendre une révision CSV enregistrée"));
@@ -2291,7 +2291,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
       expect(screen.queryByTestId("guided-profiles-error")).toBeNull();
     });
     await user.click(
-      await screen.findByRole("button", { name: /Afficher les choix Profil fournisseur/i }),
+      await screen.findByRole("button", { name: /Afficher les choix pour Profil fournisseur/i }),
     );
     expect(await screen.findByRole("option", { name: /model-51-page2/i })).toBeVisible();
   });

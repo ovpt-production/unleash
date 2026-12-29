@@ -332,9 +332,10 @@ fn assert_recorded_empty_project_registry(
     Ok(())
 }
 
-// REQ-KNOW-005 : un registre renseigné sans projection disponible ne produit aucune recherche.
+// REQ-KNOW-005 / R2-V1-AUI-0922 : un registre technique de projet peuplé est réellement projeté
+// dans `results` et lisible via `GetCommandReceipt`.
 #[tokio::test]
-async fn t_f009_005_refuses_a_populated_project_registry_without_recording_a_search()
+async fn t_f009_005_projects_a_populated_project_registry_in_results()
 -> Result<(), Box<dyn std::error::Error>> {
     let data = local_test_dir("f009-query-populated")?;
     let rendezvous = local_test_dir("f009-query-populated-rdv")?;
@@ -352,19 +353,42 @@ async fn t_f009_005_refuses_a_populated_project_registry_without_recording_a_sea
 
     let (daemon, mut client) = start(config).await;
     let (discover, _) = discover_project_registry(&client, project, &intent);
-    let outcome = client.send_command(&discover).await;
-    assert!(
-        matches!(
-            &outcome,
-            Err(ClientError::Remote(error))
-                if error.code == ErrorCode::CapabilityDenied
-                    && error.reason_code == Some(ReasonCode::CapabilityUnavailable)
-                    && error.command_id == Some(discover.command_id)
-        ),
-        "refus de capacité attendu pour la recherche, obtenu {outcome:?}"
+    let receipt = client.send_command(&discover).await?;
+    assert_eq!(receipt.state, ReceiptState::Completed);
+    let result_ref = receipt
+        .result_ref
+        .as_deref()
+        .ok_or("result_ref attendu pour la recherche peuplée")?;
+    let query = QueryEnvelope {
+        protocol_version: ProtocolVersion,
+        request_id: RequestId::from_u128(0xf009_3050),
+        query_type: "GetCommandReceipt".to_owned(),
+        project_id: Some(project),
+        payload: serde_json::Map::from_iter([
+            ("command_id".to_owned(), json!(receipt.command_id)),
+            ("result_ref".to_owned(), json!(result_ref)),
+        ]),
+    };
+    let page = client.query(&query).await?.result;
+    let results = page
+        .get("results")
+        .and_then(Value::as_array)
+        .ok_or("results attendu dans la page engagée")?;
+    assert_eq!(results.len(), 1);
+    let first = results
+        .first()
+        .ok_or("premier candidat attendu dans results")?;
+    assert_eq!(first.get("resource_id"), Some(&json!("fixture-tech-f009")));
+    assert_eq!(first.get("kind"), Some(&json!("technical_resource")));
+    assert_eq!(
+        first.pointer("/source_ref/source_kind"),
+        Some(&json!("registry_version"))
     );
+    assert_eq!(page.pointer("/coverage/status"), Some(&json!("complete")));
     drop(client);
-    daemon.shutdown_graceful("F009 recherche refusée").await?;
+    daemon
+        .shutdown_graceful("F009 recherche peuplée engagée")
+        .await?;
     drop(daemon);
 
     let db_path = StoreConfig::new(data.path()).db_path;
@@ -387,7 +411,7 @@ async fn t_f009_005_refuses_a_populated_project_registry_without_recording_a_sea
         )
     })
     .await??;
-    assert_eq!(counts, (1, 0, 0, 0), "registre, page, reçu et événement");
+    assert_eq!(counts, (1, 1, 1, 1), "registre, page, reçu et événement");
     Ok(())
 }
 

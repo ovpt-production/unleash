@@ -519,7 +519,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationDataTools)", () 
     });
 
     await user.click(
-      screen.getByRole("button", { name: /Afficher les choix Version à examiner/i }),
+      screen.getByRole("button", { name: /Afficher les choix pour Version à examiner/i }),
     );
     expect(await screen.findByRole("option", { name: /Auto csv · v1/ })).toBeVisible();
     const optV2 = await screen.findByRole("option", { name: /Auto csv · v2/ });
@@ -676,7 +676,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationDataTools)", () 
     );
 
     await user.click(
-      await screen.findByRole("button", { name: /Afficher les choix Version à examiner/i }),
+      await screen.findByRole("button", { name: /Afficher les choix pour Version à examiner/i }),
     );
     await user.click(await screen.findByRole("option", { name: /Auto csv · v1/ }));
 
@@ -853,7 +853,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationDataTools)", () 
       </RuntimeContext.Provider>,
     );
     await user.click(
-      await screen.findByRole("button", { name: /Afficher les choix Version à examiner/i }),
+      await screen.findByRole("button", { name: /Afficher les choix pour Version à examiner/i }),
     );
     await user.click(await screen.findByRole("option", { name: /Auto csv · v1/ }));
     await user.click(screen.getByText("Reprendre une révision CSV enregistrée"));
@@ -883,7 +883,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationDataTools)", () 
       />,
     );
     await user.click(
-      await screen.findByRole("button", { name: /Afficher les choix Version à examiner/i }),
+      await screen.findByRole("button", { name: /Afficher les choix pour Version à examiner/i }),
     );
     await user.click(await screen.findByRole("option", { name: /Auto csv · v1/ }));
 
@@ -1029,7 +1029,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationsSpace)", () => 
     // Étape 3: passer en supervision -> voir profils filtrés (AUI-1165)
     await user.selectOptions(screen.getByLabelText(/Mode \/ Politique modèle/i), "supervised");
     await user.click(
-      await screen.findByRole("button", { name: /Afficher les choix Profil fournisseur/i }),
+      await screen.findByRole("button", { name: /Afficher les choix pour Profil fournisseur/i }),
     );
     expect(await screen.findByRole("option", { name: /model-actif/i })).toBeVisible();
     expect(screen.queryByRole("option", { name: /model-revoque/i })).not.toBeInTheDocument();
@@ -1095,7 +1095,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationsSpace)", () => 
     });
     await user.click(screen.getByRole("button", { name: /Étape 3/i }));
     await user.click(
-      await screen.findByRole("button", { name: /Afficher les choix Profil fournisseur/i }),
+      await screen.findByRole("button", { name: /Afficher les choix pour Profil fournisseur/i }),
     );
     expect(await screen.findByText(/Aucun profil fournisseur dans cette portée/i)).toBeVisible();
     noProj.unmount();
@@ -1209,7 +1209,9 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationsSpace)", () => 
     );
     await user.click(screen.getByText("Brouillon, publication et références avancées"));
     await user.click(
-      screen.getByRole("button", { name: /Afficher les choix Brouillon à évaluer ou publier/i }),
+      screen.getByRole("button", {
+        name: /Afficher les choix pour Brouillon à évaluer ou publier/i,
+      }),
     );
     expect(await screen.findByRole("option", { name: /Auto factures · rév 1/i })).toBeVisible();
     second.unmount();

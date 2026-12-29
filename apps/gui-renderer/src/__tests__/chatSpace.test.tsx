@@ -221,14 +221,19 @@ describe("ChatSpace", () => {
     const field = await screen.findByRole("combobox", { name: "Profil de modèle" });
     await screen.findByRole("button", { name: "Citer ce profil" });
     expect(field).toHaveValue("modèle de test");
-    expect(screen.getByText("Ollama · serveur · Local uniquement · À qualifier")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Afficher les choix Profil de modèle" }));
+    await user.click(screen.getByText(/Administration du profil/i));
+    expect(screen.getByText("Ollama · serveur · Local uniquement")).toBeVisible();
+    await user.click(
+      screen.getByRole("button", { name: "Afficher les choix pour Profil de modèle" }),
+    );
     await user.click(await screen.findByRole("option", { name: /modèle personnel/ }));
     expect(field).toHaveValue("modèle personnel");
+    const adminDetails = screen.getByTestId("chat-profile-admin");
+    if (!adminDetails.hasAttribute("open")) {
+      await user.click(within(adminDetails).getByText(/Administration du profil/i));
+    }
     expect(
-      await screen.findByText(
-        "LM Studio · serveur · Distant autorisé (cloud possible) · À qualifier",
-      ),
+      await screen.findByText("LM Studio · serveur · Distant autorisé (cloud possible)"),
     ).toBeVisible();
     expect(transport.queries("GetProviderProfile").at(-1)?.request).toMatchObject({
       project_id: null,
@@ -489,7 +494,7 @@ describe("ChatSpace", () => {
     rerender(<ChatSpace transport={transport} projectId={beta} onConfigureModel={configure} />);
     expect(screen.getAllByTestId("chat-composer-input")).toHaveLength(1);
     expect(screen.getAllByTestId("chat-composer-send")).toHaveLength(1);
-    expect(screen.getAllByTestId("chat-export-markdown")).toHaveLength(1);
+    expect(screen.queryAllByTestId("chat-export-markdown")).toHaveLength(0);
     expect(screen.getByTestId("chat-composer-input")).toHaveValue("");
 
     rerender(

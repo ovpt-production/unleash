@@ -29,6 +29,7 @@ import {
 } from "./components/RemoteAuthGate";
 import { Skeleton } from "./components/Skeleton";
 import { SpaceErrorBoundary } from "./components/SpaceErrorBoundary";
+import { SmartField } from "./components/SmartField";
 import { TopBar } from "./components/TopBar";
 import { GlobalHealthPill } from "./components/ui/GlobalHealthPill";
 import { RuntimeContext, type RuntimeContextValue } from "./ipc/runtimeContext";
@@ -83,6 +84,7 @@ import {
 } from "./ipc/tauriBridge";
 import {
   createWebTransportAdapter,
+  formatReadableWorkspaceLabel,
   readWebBasePath,
   sanitizeHttpsUrl,
   type WebAuthStatus,
@@ -634,6 +636,68 @@ const ShellInspectorDrawer = memo(function ShellInspectorDrawer({
   );
 });
 
+type RecoveryPollBus = {
+  subscribe: (listener: () => void) => () => void;
+  notify: () => void;
+};
+
+function createRecoveryPollBus(): RecoveryPollBus {
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    notify() {
+      for (const listener of listeners) {
+        listener();
+      }
+    },
+  };
+}
+
+// R2-V1-AUI-0844 : isole le compteur de sondage read_only_recovery dans la bannière de reprise
+// afin de ne jamais réévaluer le composant racine App ni la navigation.
+const RecoveryAwareHomeConnectionNotice = memo(function RecoveryAwareHomeConnectionNotice({
+  bus,
+  connectedAttempt,
+  status,
+  mode,
+  disconnectReason,
+  transport,
+  onRefresh,
+  onOpenActivity,
+}: {
+  readonly bus: RecoveryPollBus;
+  readonly connectedAttempt: number;
+  readonly status: ConnectionNoticeState;
+  readonly mode: string | null;
+  readonly disconnectReason: string | null;
+  readonly transport: TransportAdapter;
+  readonly onRefresh: () => void;
+  readonly onOpenActivity: () => void;
+}) {
+  const [recoveryTick, setRecoveryTick] = useState(0);
+  useEffect(() => {
+    return bus.subscribe(() => {
+      setRecoveryTick((n) => n + 1);
+    });
+  }, [bus]);
+  return (
+    <HomeConnectionNotice
+      status={status}
+      mode={mode}
+      disconnectReason={disconnectReason}
+      transport={transport}
+      refreshSignal={connectedAttempt + recoveryTick}
+      onRefresh={onRefresh}
+      onOpenActivity={onOpenActivity}
+    />
+  );
+});
+
 export type AppProps = {
   transport?: TransportAdapter;
   initialTheme?: ThemeMode;
@@ -642,6 +706,7 @@ export type AppProps = {
   eventTotalCount?: number;
   diffLineCount?: number;
   initialReportAst?: MarkdownDocumentAst;
+  onRootRender?: () => void;
 };
 
 export function App({
@@ -652,7 +717,11 @@ export function App({
   eventTotalCount = 100_000,
   diffLineCount = 10_000,
   initialReportAst,
+  onRootRender,
 }: AppProps) {
+  useEffect(() => {
+    onRootRender?.();
+  });
   const effectiveDemoMode = demoMode ?? isDemoQueryParamEnabled();
   const isAutoWebMode = !providedTransport && !effectiveDemoMode && !hasTauriInternals();
   const authRequiredHandlerRef = useRef<() => void>(() => {});
@@ -817,7 +886,9 @@ export function App({
       : undefined,
   );
   const [connectedAttempt, setConnectedAttempt] = useState(0);
-  const [recoveryPollAttempt, setRecoveryPollAttempt] = useState(0);
+  const [daemonHealthChangeSignal, setDaemonHealthChangeSignal] = useState(0);
+  const recoveryPollBusRef = useRef<RecoveryPollBus | null>(null);
+  recoveryPollBusRef.current ??= createRecoveryPollBus();
   const [transportDisconnectDetected, setTransportDisconnectDetected] = useState(false);
   const [transportDisconnectMessage, setTransportDisconnectMessage] = useState<string | null>(null);
   const transportFailureSeqRef = useRef(0);
@@ -1058,7 +1129,33 @@ export function App({
   }, [activeSpace, isWebAuthBlocked]);
 
   useEffect(() => {
-    const syncPreferences = (): void => {
+    // R2-V1-AUI-0958 : lire event.detail en priorité avant tout repli localStorage
+    // afin que taille/thème/raccourcis s'appliquent immédiatement même en stockage bloqué.
+    const syncPreferences = (event?: Event): void => {
+      const detail =
+        event instanceof CustomEvent &&
+        typeof event.detail === "object" &&
+        event.detail !== null &&
+        !Array.isArray(event.detail)
+          ? (event.detail as Record<string, unknown>)
+          : null;
+      if (detail) {
+        const rawScale = detail.scale;
+        if (rawScale === 100 || rawScale === 125 || rawScale === 150 || rawScale === 200) {
+          setUiScale(rawScale);
+        }
+        const rawMode = detail.mode;
+        if (rawMode === "single_key" || rawMode === "alt_modifier" || rawMode === "disabled") {
+          setShortcutMode(rawMode);
+        }
+        const rawTheme = detail.preference ?? detail.theme;
+        if (rawTheme === "light" || rawTheme === "dark" || rawTheme === "system") {
+          setThemePreference(rawTheme);
+        }
+        if (rawScale !== undefined || rawMode !== undefined || rawTheme !== undefined) {
+          return;
+        }
+      }
       setUiScale(readUiScalePreference());
       setShortcutMode(readShortcutModePreference());
       const storedTheme = readThemePreference();
@@ -1255,8 +1352,14 @@ export function App({
         return;
       }
       if (!sameDaemonReading(daemonStatusRef.current, next)) {
+        const hadPreviousReady =
+          daemonStatusRef.current.state === "ready" || daemonStatusRef.current.state === "error";
         daemonStatusRef.current = next;
         setDaemonStatus(next);
+        // R2-V1-AUI-0875 : avertir GlobalHealthPill uniquement lors d'un changement réel de santé.
+        if (hadPreviousReady && next.state !== "loading") {
+          setDaemonHealthChangeSignal((n) => n + 1);
+        }
       }
     };
 
@@ -1323,7 +1426,7 @@ export function App({
           lastDaemonValidRef.current = { transport, data: decoded };
           commitReading({ state: "ready", data: decoded });
           if (decoded.mode === "read_only_recovery" && !isInitialOrExplicit) {
-            setRecoveryPollAttempt((n) => n + 1);
+            recoveryPollBusRef.current?.notify();
           }
           scheduleNext(decoded.mode === "ready");
         } catch (err) {
@@ -2258,8 +2361,8 @@ export function App({
         ? "unavailable"
         : "unknown";
 
-  // AUI-3445 : vérifier réellement la disponibilité du catalogue dynamique avant d'afficher
-  // « Modèles entreprise actifs » dans PersistentWorkspaceBanner.
+  // R2-VIS-B-017 : vérifier réellement la disponibilité du catalogue dynamique avant d'afficher
+  // « Modèles entreprise actifs » dans PersistentWorkspaceBanner (y compris repli local).
   const [persistentModelsStatus, setPersistentModelsStatus] =
     useState<PersistentModelsCatalogStatus | null>(null);
 
@@ -2278,7 +2381,19 @@ export function App({
     void fetchDynamicModels({ basePath: readWebBasePath(), signal: controller.signal })
       .then((catalogResponse) => {
         if (controller.signal.aborted) return;
-        setPersistentModelsStatus(catalogResponse.models.length > 0 ? "available" : "empty");
+        const normalizedSource = catalogResponse.source.trim().toLowerCase();
+        if (
+          normalizedSource === "active_profiles_fallback" ||
+          normalizedSource === "fallback_local" ||
+          normalizedSource === "local_fallback" ||
+          normalizedSource.includes("fallback")
+        ) {
+          setPersistentModelsStatus("fallback_local");
+        } else if (normalizedSource === "empty_unconfigured") {
+          setPersistentModelsStatus("empty");
+        } else {
+          setPersistentModelsStatus(catalogResponse.models.length > 0 ? "available" : "empty");
+        }
       })
       .catch(() => {
         if (controller.signal.aborted) return;
@@ -2315,7 +2430,7 @@ export function App({
     webTransport?.setActiveWorkspace?.(activeDataWorkspace);
   }, [activeDataWorkspace, webTransport]);
 
-  // AUI-0963 : synchronise le slug actif dans RuntimeContext lors d'un basculement d'espace A -> B.
+  // R2-V1-AUI-0963 : synchronise le slug ET met à jour le libellé dans RuntimeContext lors d'un basculement d'espace A -> B.
   const effectiveDataWorkspaceScope = useMemo(() => {
     if (!dataWorkspaceScope) {
       return null;
@@ -2323,7 +2438,12 @@ export function App({
     if (!activeDataWorkspace || dataWorkspaceScope.slug === activeDataWorkspace) {
       return dataWorkspaceScope;
     }
-    return { ...dataWorkspaceScope, slug: activeDataWorkspace };
+    return {
+      ...dataWorkspaceScope,
+      workspace_id: null,
+      slug: activeDataWorkspace,
+      label: formatReadableWorkspaceLabel(null, activeDataWorkspace),
+    };
   }, [activeDataWorkspace, dataWorkspaceScope]);
 
   const runtimeContextValue = useMemo<RuntimeContextValue>(
@@ -2567,6 +2687,67 @@ export function App({
   }
 
   const isReadOnlySession = webAuthStatus?.read_only === true;
+  const isUnifiedNav = isEnterpriseMode || webAuthStatus?.remote_mode === true;
+  const isProviderCreationBlocked =
+    isEnterprisePolicyLocked(webAuthStatus) ||
+    isK8sManagedWorkspace(webAuthStatus) ||
+    persistentWorkspace !== null ||
+    !allowLocalApiKeys;
+  const headerConnectionPrefix = isReadOnlySession
+    ? "Lecture seule"
+    : webAuthStatus
+      ? webAuthStatus.remote_mode
+        ? "Connexion distante"
+        : "Connexion locale"
+      : isAutoWebMode
+        ? "Connexion Web"
+        : "Connexion locale";
+  const headerConnectionSummary = `${headerConnectionPrefix} · ${formatHeaderConnectionLabel(connectionState)}`;
+  const mobileDrawerContext =
+    isNarrowNav && !isK8sManagedWorkspace(webAuthStatus) ? (
+      <>
+        <SmartField
+          label="Projet actif"
+          placeholder="Choisir un projet"
+          options={connectedProjectsDir.projects.map((p) => ({
+            value: p.id,
+            label: p.name,
+            keywords: [p.id],
+          }))}
+          value={selectedProjectId ?? ""}
+          onValueChange={(value) => {
+            if (connectedProjectsDir.projects.some((p) => p.id === value)) {
+              handleTopBarSelect(value, null);
+            }
+          }}
+        />
+        {webAuthStatus?.data_workspace_scope &&
+        webAuthStatus.data_workspace_scope.authorized_workspaces.length > 1 ? (
+          <label className="space-field">
+            <span>Espace actif</span>
+            <select
+              aria-label="Espace actif (menu mobile)"
+              className="control-input ovpt-select"
+              value={activeDataWorkspace ?? webAuthStatus.data_workspace_scope.slug}
+              onChange={(event) => {
+                handleSelectDataWorkspace(event.currentTarget.value);
+              }}
+            >
+              {webAuthStatus.data_workspace_scope.authorized_workspaces.map((slug) => (
+                <option key={slug} value={slug}>
+                  {formatReadableWorkspaceLabel(
+                    slug === webAuthStatus.data_workspace_scope?.slug
+                      ? webAuthStatus.data_workspace_scope.label
+                      : null,
+                    slug,
+                  )}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+      </>
+    ) : null;
 
   return (
     <RuntimeContext.Provider value={runtimeContextValue}>
@@ -2609,6 +2790,8 @@ export function App({
                       connectionState={connectionState}
                       enabled={!effectiveDemoMode && !blockAutoDaemonReads && daemonReady}
                       refreshSignal={connectedAttempt}
+                      healthChangeSignal={daemonHealthChangeSignal}
+                      connectionStatusSummary={headerConnectionSummary}
                       onReconnect={refreshConnectedHome}
                       {...(persistentWorkspace ? { sharedGuardHealth: persistentGuardHealth } : {})}
                     />
@@ -2645,12 +2828,10 @@ export function App({
               {persistentWorkspace ? (
                 <PersistentWorkspaceBanner
                   workspace={persistentWorkspace}
-                  dataWorkspaceScope={dataWorkspaceScope}
+                  dataWorkspaceScope={effectiveDataWorkspaceScope}
                   connected={connectionState === "connected"}
                   guardHealthStatus={persistentGuardHealth}
-                  {...(persistentModelsStatus !== null
-                    ? { modelsCatalogStatus: persistentModelsStatus }
-                    : {})}
+                  modelsCatalogStatus={persistentModelsStatus}
                 />
               ) : null}
               {logoutError ? (
@@ -2705,7 +2886,7 @@ export function App({
                 <CommandPalette
                   theme={theme}
                   readOnly={isReadOnlySession}
-                  allowAddProvider={allowLocalApiKeys && !isEnterpriseMode}
+                  allowAddProvider={!isProviderCreationBlocked}
                   selectSpace={selectSpace}
                   closePalette={closePalette}
                   onCreate={() => {
@@ -2716,7 +2897,7 @@ export function App({
                     ? {}
                     : {
                         onSwitchModel: openQuickModelSwitch,
-                        ...(allowLocalApiKeys && !isEnterpriseMode
+                        ...(!isProviderCreationBlocked
                           ? { onAddProvider: openProviderWizard }
                           : { onOpenEnterpriseModels: openProviderSettings }),
                         onCreateWorkflow: openWorkflowWizard,
@@ -2737,6 +2918,11 @@ export function App({
                   narrow={isNarrowNav}
                   expanded={isNarrowNav ? mobileExpanded : desktopExpanded}
                   enterpriseMode={isEnterpriseMode}
+                  unifiedNav={isUnifiedNav}
+                  theme={theme}
+                  remoteSession={webAuthStatus}
+                  mobileContext={mobileDrawerContext}
+                  {...(webTransport ? { onLogout: handleWebLogout, loggingOut } : {})}
                   versionInfo={productVersion}
                   onSelect={selectSpace}
                   onClose={handleCloseMobileNav}
@@ -2796,7 +2982,9 @@ export function App({
                     </div>
                   ) : null}
                   {!effectiveDemoMode && (
-                    <HomeConnectionNotice
+                    <RecoveryAwareHomeConnectionNotice
+                      bus={recoveryPollBusRef.current}
+                      connectedAttempt={connectedAttempt}
                       status={connectionState}
                       mode={effectiveDaemonStatusData?.mode ?? null}
                       disconnectReason={
@@ -2804,7 +2992,6 @@ export function App({
                         (daemonStatus.state === "error" ? (daemonStatus.message ?? null) : null)
                       }
                       transport={transport}
-                      refreshSignal={connectedAttempt + recoveryPollAttempt}
                       onRefresh={refreshConnectedHome}
                       onOpenActivity={handleOpenRecoveryBackups}
                     />
@@ -2814,7 +3001,7 @@ export function App({
                     const tabId = id === "automations" ? "workflows" : id;
                     const tabIsMounted =
                       !isNarrowNav &&
-                      (!isEnterpriseMode ||
+                      (!isUnifiedNav ||
                         navAdvancedOpen ||
                         !ENTERPRISE_ADVANCED_DESTINATIONS.includes(tabId));
                     return (
@@ -3072,14 +3259,7 @@ export function App({
                               <>
                                 <div className="local-page-header">
                                   <div>
-                                    <h2 className="local-page-heading">Activité et terminaux</h2>
-                                    <p
-                                      className="space-subtitle"
-                                      data-testid="activity-sections-subtitle"
-                                    >
-                                      Sections disponibles : Terminal actif ci-dessous et Journal du
-                                      projet en bas de page.
-                                    </p>
+                                    <h1 className="local-page-heading">Activité et terminaux</h1>
                                   </div>
                                 </div>
                                 <RuntimeContext.Provider value={recoveryRuntimeContextValue}>

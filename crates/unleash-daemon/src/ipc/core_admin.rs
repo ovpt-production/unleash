@@ -2745,7 +2745,7 @@ fn read_overview_tasks_conn(
         return Ok(Vec::new());
     };
     let mut stmt = conn.prepare(&format!(
-        "SELECT t.task_id, t.contract_version_id, t.scope_id, t.state, t.mission_id
+        "SELECT t.task_id, t.contract_version_id, t.scope_id, t.state, t.mission_id, t.revision
          FROM tasks t
          JOIN missions m ON m.mission_id = t.mission_id
          WHERE {predicate}
@@ -2759,16 +2759,18 @@ fn read_overview_tasks_conn(
             r.get::<_, String>(2)?,
             r.get::<_, String>(3)?,
             r.get::<_, String>(4)?,
+            r.get::<_, i64>(5)?,
         ))
     })?;
     let mut out = Vec::new();
     for item in rows {
-        let (task_id, contract, scope_id, state, mission_id) = item?;
+        let (task_id, contract, scope_id, state, mission_id, rev_i64) = item?;
         out.push(OverviewTaskSummary {
             task_id,
             title: format!("{contract} ({scope_id})"),
             state,
             mission_id: Some(mission_id),
+            revision: u64::try_from(rev_i64).ok(),
         });
     }
     Ok(out)

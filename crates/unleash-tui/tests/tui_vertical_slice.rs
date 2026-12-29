@@ -154,9 +154,11 @@ fn workflow_run(run_id: RunId, version: &str) -> RunListEntry {
         run_id,
         mission_id: MissionId::from_u128(0x600),
         workflow_version_id: version.to_owned(),
+        workflow_name: None,
         state: RunState::Succeeded,
         revision: Revision::new(1),
         purpose: RunPurpose::Operational,
+        updated_at_ms: None,
     }
 }
 

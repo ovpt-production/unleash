@@ -201,6 +201,7 @@ export const TopBar = memo(function TopBar(props: Props) {
   const isConfinedK8s = isK8sManagedWorkspace(remoteSession);
   const isEnterpriseMode = isConfinedK8s || isEnterprisePolicyLocked(remoteSession);
   const isWebSessionUnknown = remoteSession === null && runtime.runtimeMode === "web";
+  const mergedWithHealth = Boolean(props.healthPill);
 
   const connectionPrefix = readOnly
     ? "Lecture seule"
@@ -277,6 +278,7 @@ export const TopBar = memo(function TopBar(props: Props) {
       className="top-header project-topbar"
       aria-label="Barre d’outils OVPT · Unleash"
       data-enterprise-mode={isEnterpriseMode ? "true" : undefined}
+      data-single-row-mobile="true"
     >
       <div className="shell-identity" data-rail-collapsed={!props.navExpanded ? "true" : undefined}>
         <button
@@ -413,7 +415,7 @@ export const TopBar = memo(function TopBar(props: Props) {
               <select
                 aria-label="Espace actif"
                 data-testid="data-workspace-scope-select"
-                className="control-input"
+                className="control-input ovpt-select"
                 value={props.activeDataWorkspace ?? remoteSession.data_workspace_scope.slug}
                 onChange={(event) => {
                   props.onSelectDataWorkspace?.(event.currentTarget.value);
@@ -424,7 +426,7 @@ export const TopBar = memo(function TopBar(props: Props) {
                     {formatReadableWorkspaceLabel(
                       slug === remoteSession.data_workspace_scope?.slug
                         ? remoteSession.data_workspace_scope.label
-                        : slug,
+                        : null,
                       slug,
                     )}
                   </option>
@@ -471,6 +473,7 @@ export const TopBar = memo(function TopBar(props: Props) {
             aria-label={`${connectionPrefix} · ${props.status}`}
             title={`${connectionPrefix} · ${props.status}`}
             data-testid="connection-popover-trigger"
+            data-merged-with-health={mergedWithHealth ? "true" : undefined}
             onClick={() => {
               setConnectionOpen((open) => !open);
             }}
@@ -503,7 +506,11 @@ export const TopBar = memo(function TopBar(props: Props) {
                   aria-hidden="true"
                 />
               )}
-              {`${connectionPrefix} · ${props.status}`}
+              {mergedWithHealth ? (
+                <span className="sr-only">{`${connectionPrefix} · ${props.status}`}</span>
+              ) : (
+                `${connectionPrefix} · ${props.status}`
+              )}
             </span>
           </button>
           {connectionOpen ? (
@@ -564,9 +571,13 @@ export const TopBar = memo(function TopBar(props: Props) {
                 Session gérée par le proxy frontal
               </span>
             ) : remoteSession.auth_mode === "persistent_confined_ui" ? (
-              <span className="remote-proxy-session-note" data-testid="remote-proxy-session-note">
-                Confiné par AI-Guard
-              </span>
+              // R2-V1-AUI-0861 / R2-VIS-B-017 : ne pas dupliquer « Confiné par AI-Guard » lorsque
+              // PersistentWorkspaceBanner affiche déjà l'état de confinement juste sous la barre.
+              !remoteSession.persistent_workspace ? (
+                <span className="remote-proxy-session-note" data-testid="remote-proxy-session-note">
+                  Confiné par AI-Guard
+                </span>
+              ) : null
             ) : props.onLogout ? (
               <button
                 type="button"
