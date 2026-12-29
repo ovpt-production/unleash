@@ -78,7 +78,7 @@ it("V2-40 place préparation et consultation avant les titres longs et le détai
     name: new RegExp(`^Ouvrir .*${ids[0].slice(-8)}$`),
   });
   for (const title of ["Préparer une exécution", "Ouvrir par identifiant"]) {
-    const summary = screen.getByText(title, { exact: true });
+    const summary = await screen.findByText(title, { exact: true });
     expect(
       summary.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

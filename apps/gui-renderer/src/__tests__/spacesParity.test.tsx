@@ -169,7 +169,8 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     );
 
     const banner = within(screen.getByRole("banner"));
-    const statusBadge = await banner.findByText(/Connexion locale · connecté/);
+    const statusBadge = await banner.findByTestId("connection-status-badge");
+    expect(statusBadge).toHaveTextContent(/Connexion locale · connecté/);
     expect(statusBadge).toHaveAttribute("aria-live", "polite");
     expect(statusBadge).toHaveClass("badge", "badge-success");
 
@@ -1643,6 +1644,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     // Test SubscribeEvents via Activity drawer (reste ouvert et reçoit les notifications jusqu'à Arrêter)
     render(<TerminalsSpace transport={transport} terminal={M0_TERMINAL_INITIAL} />);
     await user.click(screen.getByText("Commandes avancées", { selector: "summary" }));
+    await user.click(screen.getByTestId("parity-expert-mode-toggle"));
     await user.click(
       screen.getByRole("button", { name: /SubscribeEvents \(op_subscribe_events\)/i }),
     );
