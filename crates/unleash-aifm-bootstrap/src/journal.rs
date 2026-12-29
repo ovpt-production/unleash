@@ -145,6 +145,8 @@ pub(crate) struct PersistedBootstrapState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) manifest_egress_profile: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) manifest_objective: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) materialized_bundle: Option<Box<MaterializedWorkflowBundleV1>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) data_workspace_id: Option<String>,
@@ -1240,6 +1242,7 @@ mod tests {
             manifest_allow_external: None,
             manifest_model_policy: None,
             manifest_egress_profile: None,
+            manifest_objective: None,
             materialized_bundle: None,
             data_workspace_id: None,
         };
@@ -1285,6 +1288,7 @@ mod tests {
             manifest_allow_external: None,
             manifest_model_policy: None,
             manifest_egress_profile: None,
+            manifest_objective: None,
             materialized_bundle: None,
             data_workspace_id: None,
         };

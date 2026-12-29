@@ -239,6 +239,20 @@ fn parse_object_state(raw: &str) -> Result<ObjectState, StoreError> {
     }
 }
 
+fn owner_retention_class(k: &str) -> &'static str {
+    match k {
+        "connector_snapshot" => "document_copies",
+        "automation_data_revision" => "automation_data",
+        "conversation_turn" | "provider_probe" | "context_manifest" => "model_payloads",
+        "terminal_renewal_observation" | "terminal_input_observation" => "tool_terminal_logs",
+        "dirty_capture" => "dirty_captures",
+        "browser_artifact" => "browser_artifacts",
+        "export_artifact" | "report_export" => "export_artifacts",
+        "logs_telemetry" => "logs_telemetry",
+        _ => "general",
+    }
+}
+
 /// Prépare atomiquement un enregistrement d'objet et son pin de préparation.
 #[expect(
     clippy::too_many_lines,
@@ -297,7 +311,7 @@ pub(crate) fn tx_prepare_object(
                     "UPDATE object_records
                              SET object_generation = ?1, relative_path = ?2, byte_length = ?3,
                                  media_type = ?4, state = 'prepared', delete_operation_id = NULL,
-                                 created_at_ms = ?5
+                                 created_at_ms = ?5, retention_class = ?7
                              WHERE object_hash = ?6",
                     rusqlite::params![
                         next_gen,
@@ -305,7 +319,8 @@ pub(crate) fn tx_prepare_object(
                         byte_len_i64,
                         req.media_type,
                         now_ms.as_i64(),
-                        hash_str
+                        hash_str,
+                        owner_retention_class(&req.owner_kind)
                     ],
                 )
                 .map_err(StoreError::from_rusqlite)?;
@@ -317,15 +332,16 @@ pub(crate) fn tx_prepare_object(
         let rel_path = object_relative_path(&req.object_hash, first_gen);
         tx.execute(
                 "INSERT INTO object_records
-                 (object_hash, object_generation, relative_path, byte_length, media_type, state, delete_operation_id, created_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'prepared', NULL, ?6)",
+                 (object_hash, object_generation, relative_path, byte_length, media_type, state, delete_operation_id, created_at_ms, retention_class)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'prepared', NULL, ?6, ?7)",
                 rusqlite::params![
                     hash_str,
                     first_gen,
                     rel_path,
                     byte_len_i64,
                     req.media_type,
-                    now_ms.as_i64()
+                    now_ms.as_i64(),
+                    owner_retention_class(&req.owner_kind)
                 ],
             )
             .map_err(StoreError::from_rusqlite)?;
@@ -877,10 +893,6 @@ pub(crate) fn tx_prepare_object_deletion(
 }
 
 /// Exécute physiquement `unlink` + `sync_dir` puis finalise `tombstone`/`completed` (avec support `C10c`/`C10d`).
-#[expect(
-    clippy::too_many_lines,
-    reason = "Séquence exacte C10c -> re-vérification -> unlink/quarantaine -> C10d -> finalisation tombstone"
-)]
 pub(crate) fn execute_unlink_and_finalize_deletion(
     config: &StoreConfig,
     writer: &StoreWriterHandle,
@@ -888,9 +900,26 @@ pub(crate) fn execute_unlink_and_finalize_deletion(
     cutpoints: &dyn CutpointObserver,
     fire_c10c: bool,
 ) -> Result<(), StoreError> {
+    execute_unlink_and_finalize_deletion_inner(config, writer, intent, cutpoints, fire_c10c, false)
+        .map(|_| ())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Séquence exacte C10c -> re-vérification -> unlink/quarantaine -> C10d -> finalisation tombstone"
+)]
+fn execute_unlink_and_finalize_deletion_inner(
+    config: &StoreConfig,
+    writer: &StoreWriterHandle,
+    intent: &DeletionIntent,
+    cutpoints: &dyn CutpointObserver,
+    fire_c10c: bool,
+    abandon_if_reassigned: bool,
+) -> Result<bool, StoreError> {
     if fire_c10c {
         cutpoints.hit(StoreCutpoint::C10cAfterDeletingIntent)?;
     }
+    let artifacts_dir = config.artifacts_dir.clone();
 
     let op_id = intent.delete_operation_id.clone();
     let hash = intent.object_hash;
@@ -936,6 +965,23 @@ pub(crate) fn execute_unlink_and_finalize_deletion(
         }
         // ASTRA-140 : revalider absence de nouvelle affectation documentaire active avant tout unlink physique.
         if crate::events::is_connector_object_actively_assigned_tx(tx, &hash_str)? {
+            if abandon_if_reassigned
+                && d_state == "prepared"
+                && safe_artifact_path(&artifacts_dir, &r_rel).is_ok_and(|p| p.exists())
+            {
+                tx.execute(
+                    "UPDATE object_records SET state = 'live', delete_operation_id = NULL
+                     WHERE object_hash = ?1 AND object_generation = ?2",
+                    rusqlite::params![hash_str, exp_gen],
+                )
+                .map_err(StoreError::from_rusqlite)?;
+                tx.execute(
+                    "DELETE FROM object_deletions WHERE delete_operation_id = ?1",
+                    [&op_id],
+                )
+                .map_err(StoreError::from_rusqlite)?;
+                return Ok((r_rel, "abandoned".to_owned()));
+            }
             return Err(StoreError::InvariantViolation(format!(
                 "objet '{hash_str}' réaffecté à un connecteur actif avant retrait physique"
             )));
@@ -944,6 +990,9 @@ pub(crate) fn execute_unlink_and_finalize_deletion(
     })?;
 
     let (rel_path, del_state) = verified_target;
+    if del_state == "abandoned" {
+        return Ok(false);
+    }
     let abs_path = safe_artifact_path(&config.artifacts_dir, &rel_path)?;
 
     if del_state == "prepared" && abs_path.exists() {
@@ -1030,7 +1079,7 @@ pub(crate) fn execute_unlink_and_finalize_deletion(
         Ok(())
     })?;
 
-    Ok(())
+    Ok(true)
 }
 
 /// Réconcilie au redémarrage pins actifs, objets préparés et suppressions interrompues.
@@ -1120,8 +1169,11 @@ pub(crate) fn reconcile_objects_workflow(
     let mut deletions_finalized = 0_usize;
     let mut newly_quarantined = 0_usize;
     for intent in pending_deletions {
-        match execute_unlink_and_finalize_deletion(config, writer, &intent, cutpoints, false) {
-            Ok(()) => deletions_finalized += 1,
+        match execute_unlink_and_finalize_deletion_inner(
+            config, writer, &intent, cutpoints, false, true,
+        ) {
+            Ok(true) => deletions_finalized += 1,
+            Ok(false) => {}
             Err(StoreError::StorageCorrupt(_)) => newly_quarantined += 1,
             Err(e) => return Err(e),
         }
@@ -1345,3 +1397,7 @@ fn read_evidence_file_bounded(_path: &Path, _uid: u32, _bound: u64) -> Result<Ve
         "qualified private evidence reader is unavailable on this platform".into(),
     ))
 }
+
+#[cfg(test)]
+#[path = "cldb_437_tests.rs"]
+mod cldb_437_tests;

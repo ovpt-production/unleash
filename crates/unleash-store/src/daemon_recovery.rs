@@ -314,6 +314,12 @@ impl UnleashStore {
                 &ready_daemon,
                 now_ms,
             )?;
+            crate::backup::abandon_interrupted_backup_jobs_tx(tx, now_ms)?;
+            crate::workflow_simulations::settle_agent_runs_tx(
+                tx,
+                (config, &ready_daemon, now_ms),
+                None,
+            )?;
         }
 
         tx.execute(

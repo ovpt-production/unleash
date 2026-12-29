@@ -766,3 +766,68 @@ fn opus_191_prepare_remote_request_binds_self_hosted_private_to_private_network(
         unleash_protocol::PlacementClass::SelfHostedPrivate
     );
 }
+
+#[test]
+fn cldb_194_prepare_remote_request_requires_pinned_token_file_for_c14_relay() {
+    use unleash_model_router::conversation_transport::{
+        ConversationHistory, ConversationLimits, ConversationMessage, ConversationRole,
+    };
+    use unleash_model_router::transport::ProfileRef;
+
+    let history = ConversationHistory::new(vec![ConversationMessage {
+        role: ConversationRole::User,
+        content: "Bonjour".into(),
+    }])
+    .unwrap();
+    let limits = ConversationLimits {
+        connect_ms: 2_000,
+        total_ms: 15_000,
+        load_ms: 2_000,
+        first_token_ms: 5_000,
+        generation_ms: 10_000,
+        output_tokens: 256,
+    };
+    let profile_ref = || {
+        ProfileRef::new(
+            "00000000-0000-4000-8000-000000000194",
+            1,
+            unleash_domain::Sha256Digest::from_bytes(b"profile-c14"),
+        )
+        .unwrap()
+    };
+    let payload = remote_profile_payload(
+        "aifm_relay",
+        "openai_chat_completions",
+        "https://aifm.internal/engine/v1/workspaces/unleash/00420042-0042-0042-0042-004200420042/c14-relay",
+        "sovereign-c14-mistral",
+        &serde_json::json!({
+            "kind": "pinned_token_file",
+            "header_name": "X-OVPT-C14-Relay-Token"
+        }),
+        None,
+    );
+    assert!(
+        super::prepare_remote_request_with_pinned_token(
+            &payload,
+            profile_ref(),
+            &history,
+            limits,
+            None,
+        )
+        .is_err(),
+        "CLDB-194: sans fichier jeton épinglé, prepare_remote_request doit échouer fail-closed"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let token_file = dir.path().join("c14-relay.token");
+    std::fs::write(&token_file, "aigc1-test-relay-token\n").unwrap();
+    let req = super::prepare_remote_request_with_pinned_token(
+        &payload,
+        profile_ref(),
+        &history,
+        limits,
+        Some(token_file),
+    )
+    .expect("CLDB-194: avec fichier jeton valide, prepare_remote_request doit réussir");
+    assert_eq!(req.verb(), "model.conversation.remote");
+    assert!(req.digest().is_ok());
+}

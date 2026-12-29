@@ -124,6 +124,10 @@ fn applicable_accounts(
         .collect::<Result<Vec<_>, _>>()?)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Calcul transactionnel complet de la proposition de réservation budgétaire"
+)]
 pub(crate) fn budget_proposal(
     conn: &Connection,
     config: &StoreConfig,
@@ -131,7 +135,14 @@ pub(crate) fn budget_proposal(
     hash: unleash_domain::Sha256Digest,
 ) -> Result<Vec<BudgetReservationRequest>, StoreError> {
     let accounts = applicable_accounts(conn, context)?;
-    if context.profile.payload.locality() == unleash_domain::DataLocality::LocalOnly {
+    let none_local_private = matches!(
+        context.profile.payload.pricing(),
+        unleash_protocol::ProviderPricing::NoneLocal
+    ) && context.profile.payload.effective_placement_class()
+        != unleash_protocol::PlacementClass::ExternalCloud;
+    if context.profile.payload.locality() == unleash_domain::DataLocality::LocalOnly
+        || none_local_private
+    {
         for (account, _) in accounts {
             let exhausted:bool=conn.query_row("SELECT spent_micros>limit_micros-reserved_micros FROM budget_accounts WHERE account_id=?1",[&account],|r|r.get(0))?;
             if exhausted {
@@ -142,7 +153,7 @@ pub(crate) fn budget_proposal(
         }
         return Ok(Vec::new());
     }
-    let Some((entry, _stale_policy)) =
+    let Some((entry, stale_policy)) =
         crate::provider_profiles::resolve_effective_price(conn, config, &context.profile)?
     else {
         return Err(StoreError::PricingUnknown {
@@ -164,13 +175,23 @@ pub(crate) fn budget_proposal(
             model_id: context.profile.payload.model().into(),
         });
     };
-    if entry.valid_until_ms
+    let pricing_status = if entry.valid_until_ms
         < u64::try_from(context.deadline_ms.as_i64()).map_err(|_| invalid("invalid deadline"))?
     {
-        return Err(StoreError::PricingStale {
-            pricing_version: context.profile_version_ref.clone(),
-        });
-    }
+        if !matches!(
+            stale_policy,
+            unleash_protocol::ProviderPricingStalePolicy::Warn
+        ) {
+            return Err(StoreError::PricingStale {
+                pricing_version: context.profile_version_ref.clone(),
+            });
+        }
+        PricingCheckStatus::Stale {
+            stale_policy_warn: true,
+        }
+    } else {
+        PricingCheckStatus::Valid
+    };
     let input_bytes = unleash_protocol::canonicalize_to_vec(&context.messages)?.len() as u128;
     let rate = [
         Some(input),
@@ -208,7 +229,7 @@ pub(crate) fn budget_proposal(
         action_id: context.action_id,
         model_id: context.profile.payload.model().into(),
         pricing_version: context.profile_version_ref.clone(),
-        pricing_status: PricingCheckStatus::Valid,
+        pricing_status,
         max_request_hash: hash,
         charges: accounts
             .into_iter()
@@ -257,9 +278,11 @@ pub(crate) fn validate_budgets(
             ));
         }
     }
-    let active:i64=conn.query_row(
-        "SELECT COUNT(*) FROM conversation_turns t WHERE t.state IN ('running','outcome_unknown') AND json_extract(t.context_json,'$.profile.profile_id')=?1",
-        [context.profile.profile_id.to_string()],|r|r.get(0))?;
+    let active: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM conversation_turns t WHERE (t.state = 'running' OR (t.state = 'outcome_unknown' AND t.local_server_key IS NOT NULL)) AND json_extract(t.context_json,'$.profile.profile_id')=?1",
+        [context.profile.profile_id.to_string()],
+        |r| r.get(0),
+    )?;
     if u64::try_from(active).unwrap_or(u64::MAX) >= context.profile.payload.limits().max_inflight {
         return Err(StoreError::CapacityBlocked(
             "Le profil de modèle a atteint sa limite simultanée.".into(),

@@ -2334,6 +2334,14 @@ async fn t_3b_d_03_knowledge_reports_redaction_and_git_integration() {
                     // - cand_fail : diverged old_oid (div_obj -> new_obj)
                     // - cand_b : appartient à proj_b (pour ScopeDenied)
                     // - cand_unk : integration_unk bloquée par lockfile Git -> outcome_unknown
+                    // CLDB-384 : déclarer `repo-main` dans `projects.repositories_json` pour les candidats de test.
+                    let repo_json = json!([{"repo_id": "repo-main", "root_path": repo_root_str}]).to_string();
+                    for pid in [proj_a, proj_b] {
+                        tx.execute(
+                            "UPDATE projects SET repositories_json = ?1 WHERE project_id = ?2",
+                            rusqlite::params![repo_json, pid.to_string()],
+                        )?;
+                    }
                     for (cid, pid, ref_name, old_j, new_j) in [
                         (
                             cand_ok_uuid,
@@ -3535,7 +3543,7 @@ async fn t_3b_d_04_connectors_full_lifecycle_revocation_and_scope() {
     assert_eq!(assign_state, "access_revoked");
     assert_eq!(watch_state, "paused");
     assert_eq!(sec_status, "revoked_local");
-    assert_eq!(sec_remote, "pending");
+    assert_eq!(sec_remote, "unsupported");
 
     let cfg = bench.store_config();
     let replay_leak: i64 = tokio::task::spawn_blocking(move || {
@@ -5198,6 +5206,13 @@ async fn t_3b_d_07_delta_fixes_regression_coverage() {
                 )?;
                 // Candidat d'intégration réel (sera publié en 'published' puis passé en 'reconciled')
                 tx.execute(
+                    "UPDATE projects SET repositories_json = ?1 WHERE project_id = ?2",
+                    rusqlite::params![
+                        json!([{"repo_id": "repo-main", "root_path": repo_root_str}]).to_string(),
+                        proj_a.to_string(),
+                    ],
+                )?;
+                tx.execute(
                     "INSERT INTO integration_candidates(
                         candidate_id, project_id, project_revision, revision, repo_id,
                         repository_root_path, target_ref, git_profile_digest, old_oid_json,
@@ -6281,6 +6296,14 @@ async fn t_a01_203_reconcile_outcome_unknown_integration_releases_lease_and_unbl
             let _ = store.register_principal(&owner, "user", &owner);
             store
                 .execute_in_writer_tx(WriteCriticality::Normal, move |tx, _now| {
+                    tx.execute(
+                        "UPDATE projects SET repositories_json = ?1 WHERE project_id = ?2",
+                        rusqlite::params![
+                            json!([{"repo_id": "repo-main", "root_path": repo_root_str}])
+                                .to_string(),
+                            proj_a.to_string(),
+                        ],
+                    )?;
                     for (cid, ref_name, old_j, new_j) in [
                         (
                             cand_r1_unk,

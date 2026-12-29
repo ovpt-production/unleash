@@ -331,3 +331,78 @@ fn fiab_1391_stateless_replay_guards_and_prior_failure_preservation() {
         "FIAB-1391: préserver l'historique d'une branche concurrente ayant consommé un reçu"
     );
 }
+
+// T-F005-003 / T-F019-005. La révision fournit les seules lignes de /input/rows.
+fn replay_csv_branch(
+    status: &str,
+    count: usize,
+    inputs: &Value,
+    imported: bool,
+) -> (Result<ForEachExecutionResult, AutomationError>, Vec<String>) {
+    let choice = json!({
+        "id":"route", "kind":"choice",
+        "cases":[{"when":{"op":"eq","path":"/input/rows/0/cells/status","value":"CHECK"},
+            "then":{"id":"review","kind":"for_each","max_items":1,"batch_size":1,
+                    "items":{"source":"path","path":"/input/destinations"},"body":action("record")}}],
+        "otherwise":action("skip")
+    });
+    let def = wrap_workflow(
+        &choice,
+        &json!({"op":"eq","path":"/results/route/status","value":"succeeded"}),
+    );
+    let mut model = NullModelPort;
+    let mut port = RecordingPort::default();
+    let result = execute_mechanical_replay_with_context(
+        &def,
+        &vec![json!({"cells":{"status":status}}); count],
+        &ReplayExecutionContext {
+            has_automation_rows: imported,
+            pinned_inputs: inputs.as_object(),
+            ..Default::default()
+        },
+        &ReplayExecutionBudget::default(),
+        &mut port,
+        &mut ModelDispatchGate::forbidden(&mut model),
+        &mut EffectBarrierRegistry::default(),
+        &builtin_replay_capabilities(),
+    );
+    (result, port.calls)
+}
+
+#[test]
+fn t_f019_005_conditional_destinations_require_their_own_list() {
+    for parameters in [Value::Null, json!({})] {
+        let (result, calls) = replay_csv_branch("CHECK", 1, &parameters, true);
+        assert_eq!(
+            calls,
+            Vec::<String>::new(),
+            "R8/collection {parameters:?} {result:?}"
+        );
+        assert!(
+            matches!(&result, Err(AutomationError::InputInvalid { message }) if message.contains("/input/destinations")),
+            "R8/collection {parameters:?} {result:?} {calls:?}"
+        );
+    }
+}
+
+#[test]
+fn t_f019_005_unselected_destinations_are_not_sized_by_the_csv() {
+    let (result, calls) = replay_csv_branch("OK", 2, &Value::Null, true);
+    assert!(
+        matches!(result, Ok(r) if r.item_count == 0) && calls == ["skip"],
+        "R8/collection inactive"
+    );
+}
+
+#[test]
+fn t_f019_005_separate_and_generic_inputs_keep_their_own_counts() {
+    for (parameters, imported, expected) in [
+        (json!({"destinations":[]}), true, 0),
+        (json!({"destinations":["desk"]}), true, 1),
+        (Value::Null, false, 1),
+    ] {
+        let (result, calls) = replay_csv_branch("CHECK", 1, &parameters, imported);
+        assert_eq!(result.unwrap().completed_count, expected);
+        assert_eq!(calls, vec!["record"; expected]);
+    }
+}

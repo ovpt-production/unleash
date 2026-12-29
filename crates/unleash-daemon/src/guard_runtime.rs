@@ -13,18 +13,22 @@ use rusqlite::OptionalExtension as _;
 use serde::Deserialize;
 use unleash_action_broker::guard_port::DEFAULT_EVALUATE_TIMEOUT_MS;
 use unleash_action_broker::{
-    ActionBroker, ActionBrokerError, ActionIntent, ApprovalDecision, AuthorizationDecision,
-    AuthorizationEvaluation, BrokerConfig, BrokerJournalPort, CallerIdentity, EffectiveAuthority,
-    ExecutorKind, GUARD_PORT_PROTOCOL_VERSION, GuardCapabilities, GuardDecisionRef,
+    ActionBroker, ActionBrokerError, ActionIntent, ActionProvenance, ActionSubject,
+    ApprovalDecision, AuthorityLayer, AuthorizationDecision, AuthorizationEvaluation,
+    AuthorizationOutcome, BoxFuture, BrokerConfig, BrokerJournalEntry, BrokerJournalError,
+    BrokerJournalPort, CallerIdentity, EffectiveAuthority, EffectsClass, ExecutorKind,
+    GUARD_PORT_PROTOCOL_VERSION, GuardCapabilities, GuardDecisionRef,
     GuardHealthStatus as BrokerGuardHealthStatus, GuardMappingProfile, GuardMode, GuardPort,
-    GuardPortError, InitialEffectivePolicy, IsolationMode, IsolationProbePort,
-    LocalAuthorityFallbackPolicy, NONE_ACCEPTED_PROFILE_ID, NegotiateCapabilitiesRequest,
-    RehydratedPendingApproval, ResolveActionApprovalCommand, StrictNoneAcceptedObligationChecker,
-    SystemClockAndTimer,
+    GuardPortError, HostIsolationProbe, InitialEffectivePolicy, IsolationMode, IsolationProbePort,
+    IsolationRequirements, LocalAuthorityFallbackPolicy, NONE_ACCEPTED_PROFILE_ID,
+    NegotiateCapabilitiesRequest, NormalizedResourceRef, RehydratedPendingApproval,
+    ResolveActionApprovalCommand, ScopeKind, SharedGovernanceSnapshot,
+    StrictNoneAcceptedObligationChecker, SystemClockAndTimer, compute_effective_authority,
 };
 use unleash_domain::{
-    ActionId, ActorId, ApprovalScopeId, AuthorizationEvaluationId, DaemonInstanceId, LineageFence,
-    ProjectId, ReceiptId, Revision, SecretRef, Sha256Digest, TerminalId, TimestampMs,
+    ActionId, ActorId, ApprovalScopeId, AuthorizationEvaluationId, CommandId, DaemonInstanceId,
+    DataLocality, Fence, LineageFence, ModelPolicy, ProjectId, ReceiptId, ReconcileStrategy,
+    Revision, SecretRef, Sha256Digest, TerminalId, TimestampMs,
 };
 use unleash_guard_adapter::{GuardAdapterConfig, HttpGuardAdapter};
 use unleash_platform::KeyringPort;
@@ -50,6 +54,7 @@ struct DaemonGuardState {
     allow_loopback_http_guard: bool,
     pinned_guard_endpoint: Option<String>,
     pinned_guard_mtls_dir: Option<PathBuf>,
+    pinned_c14_relay_token_file: Option<PathBuf>,
     terminal_canary_secrets: Vec<SecretString>,
     keyring: Option<Arc<dyn KeyringPort>>,
     raw_terminal_args: BTreeMap<TerminalId, Zeroizing<Vec<String>>>,
@@ -118,6 +123,46 @@ pub(crate) fn lookup_pinned_guard_mtls_dir_for_store(store: &UnleashStore) -> Op
     states_lock()
         .get(&daemon_id)
         .and_then(|s| s.pinned_guard_mtls_dir.clone())
+}
+
+/// Registers the optional read-only C14 relay token file pinned at startup
+/// (`--pinned-c14-relay-token-file`, `CLDB-194`).
+pub(crate) fn register_pinned_c14_relay_token_file(
+    daemon_id: DaemonInstanceId,
+    token_file: Option<PathBuf>,
+) {
+    let mut map = states_lock();
+    let entry = map.entry(daemon_id).or_default();
+    entry.pinned_c14_relay_token_file = token_file;
+}
+
+/// Returns the optional read-only C14 relay token file pinned at startup for `state` (`CLDB-194`).
+#[must_use]
+pub(crate) fn pinned_c14_relay_token_file(state: &DaemonRuntimeState) -> Option<PathBuf> {
+    states_lock()
+        .get(&state.daemon_instance_id)
+        .and_then(|s| s.pinned_c14_relay_token_file.clone())
+}
+
+/// Resolves the startup-pinned C14 relay token file associated with `store`'s active `daemon_state` (`CLDB-194`).
+pub(crate) fn lookup_pinned_c14_relay_token_file_for_store(
+    store: &UnleashStore,
+) -> Option<PathBuf> {
+    let raw_id = store
+        .read_snapshot(|conn, _| {
+            conn.query_row(
+                "SELECT daemon_instance_id FROM daemon_state WHERE singleton = 1",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(unleash_store::StoreError::from_rusqlite)
+        })
+        .ok()??;
+    let daemon_id = raw_id.parse::<DaemonInstanceId>().ok()?;
+    states_lock()
+        .get(&daemon_id)
+        .and_then(|s| s.pinned_c14_relay_token_file.clone())
 }
 
 /// Resolves trusted daemon runtime Guard options (`allow_loopback_http_guard`, active [`KeyringPort`],
@@ -465,6 +510,7 @@ impl Drop for GuardHttpCredentialBundle {
     }
 }
 
+#[derive(Default)]
 struct ResolvedGuardCredentials {
     bearer_token: Option<SecretString>,
     hmac_key: Option<SecretString>,
@@ -473,6 +519,11 @@ struct ResolvedGuardCredentials {
 }
 
 const MAX_GUARD_MTLS_FILE_BYTES: usize = 256 * 1024;
+
+/// `GuardPort` identity AI-Guard issues to this workspace alone, mounted next to `tls.crt`.
+/// Never the tenant's own token or key: the workspace user can read every file of its Pod.
+const WORKSPACE_GUARD_TOKEN_FILE: &str = "workspace-guard.token";
+const WORKSPACE_GUARD_HMAC_FILE: &str = "workspace-guard-hmac.key";
 
 fn read_bounded_guard_pem(
     path: &Path,
@@ -497,6 +548,23 @@ fn read_bounded_guard_pem(
     Ok(Zeroizing::new(bytes))
 }
 
+/// Reads one optional identity file, without the line ending a mounted secret may carry.
+fn read_workspace_guard_secret(
+    dir: &Path,
+    name: &str,
+) -> Result<Option<SecretString>, ActionBrokerError> {
+    let path = dir.join(name);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let raw = read_bounded_guard_pem(&path, name)?;
+    let text = std::str::from_utf8(&raw).map_err(|_| ActionBrokerError::GuardUnavailable {
+        reason: format!("Fichier {name} AI-Guard illisible"),
+    })?;
+    let secret = text.trim_end_matches(['\r', '\n']);
+    Ok(Some(SecretString::from(secret.to_owned())))
+}
+
 fn load_pinned_guard_mtls_credentials(
     dir: &Path,
 ) -> Result<ResolvedGuardCredentials, ActionBrokerError> {
@@ -519,9 +587,16 @@ fn load_pinned_guard_mtls_credentials(
     } else {
         None
     };
+    let bearer_token = read_workspace_guard_secret(dir, WORKSPACE_GUARD_TOKEN_FILE)?;
+    let hmac_key = read_workspace_guard_secret(dir, WORKSPACE_GUARD_HMAC_FILE)?;
+    if bearer_token.is_some() != hmac_key.is_some() {
+        return Err(ActionBrokerError::GuardUnavailable {
+            reason: "Jeton et clé HMAC GuardPort de l'atelier vont ensemble".into(),
+        });
+    }
     Ok(ResolvedGuardCredentials {
-        bearer_token: None,
-        hmac_key: None,
+        bearer_token,
+        hmac_key,
         client_identity_pem: Some(combined),
         tls_root_certs_pem,
     })
@@ -713,7 +788,7 @@ fn resolve_client_identity_pem(
     }
 }
 
-fn build_guard_adapter_config_builder(
+pub(crate) fn build_guard_adapter_config_builder(
     endpoint: &str,
     allow_loopback_http: bool,
     is_mtls: bool,
@@ -740,6 +815,48 @@ fn build_guard_adapter_config_builder(
             .preferred_contract_version(unleash_guard_adapter::CONTRACT_VERSION_V1_1);
     }
     builder
+}
+
+/// The only place where credentials reach the adapter, whatever their source.
+fn build_guard_adapter_config(
+    mut builder: unleash_guard_adapter::GuardAdapterConfigBuilder,
+    creds: ResolvedGuardCredentials,
+) -> Result<GuardAdapterConfig, ActionBrokerError> {
+    if let Some(tok) = creds.bearer_token {
+        builder = builder.bearer_token(tok);
+    }
+    if let Some(key) = creds.hmac_key {
+        builder = builder.hmac_key(key);
+    }
+    if let Some(mut ident) = creds.client_identity_pem {
+        builder = builder.client_identity_pem(std::mem::take(&mut *ident));
+    }
+    if let Some(ca) = creds.tls_root_certs_pem {
+        builder = builder.tls_root_certs_pem(ca);
+    }
+    builder
+        .build()
+        .map_err(|err| ActionBrokerError::GuardUnavailable {
+            reason: err.to_string(),
+        })
+}
+
+/// Settings without `secret_ref_id`: in mTLS, the pinned directory authenticates the adapter.
+/// `ConfigureGuard` and the runtime share this step, so an accepted setting can always be built.
+pub(crate) fn build_pinned_guard_adapter_config(
+    builder: unleash_guard_adapter::GuardAdapterConfigBuilder,
+    is_mtls: bool,
+    pinned_mtls_dir: Option<&Path>,
+) -> Result<GuardAdapterConfig, ActionBrokerError> {
+    let creds = if is_mtls {
+        let dir = pinned_mtls_dir.ok_or_else(|| ActionBrokerError::GuardUnavailable {
+            reason: "mTLS AI-Guard exige secret_ref_id portant l'identité TLS cliente".into(),
+        })?;
+        load_pinned_guard_mtls_credentials(dir)?
+    } else {
+        ResolvedGuardCredentials::default()
+    };
+    build_guard_adapter_config(builder, creds)
 }
 
 async fn build_http_guard_adapter(
@@ -775,7 +892,7 @@ async fn build_http_guard_adapter(
         }
     };
 
-    let mut builder = build_guard_adapter_config_builder(
+    let builder = build_guard_adapter_config_builder(
         endpoint,
         allow_loopback_http,
         is_mtls,
@@ -783,7 +900,7 @@ async fn build_http_guard_adapter(
         mapping_profile,
     );
 
-    if let Some(ref sref_id) = cfg.secret_ref_id {
+    let adapter_cfg = if let Some(ref sref_id) = cfg.secret_ref_id {
         let kr = keyring.ok_or_else(|| ActionBrokerError::GuardUnavailable {
             reason: "Aucun coffre de secrets actif pour authentifier AI-Guard".into(),
         })?;
@@ -793,38 +910,11 @@ async fn build_http_guard_adapter(
                 reason: "mTLS AI-Guard exige une identité TLS cliente (certificat + clé) dans secret_ref_id".into(),
             });
         }
-        if let Some(tok) = creds.bearer_token {
-            builder = builder.bearer_token(tok);
-        }
-        if let Some(key) = creds.hmac_key {
-            builder = builder.hmac_key(key);
-        }
-        if let Some(mut ident) = creds.client_identity_pem {
-            builder = builder.client_identity_pem(std::mem::take(&mut *ident));
-        }
-        if let Some(ca) = creds.tls_root_certs_pem {
-            builder = builder.tls_root_certs_pem(ca);
-        }
-    } else if is_mtls {
-        let mtls_dir = lookup_pinned_guard_mtls_dir_for_store(store).ok_or_else(|| {
-            ActionBrokerError::GuardUnavailable {
-                reason: "mTLS AI-Guard exige secret_ref_id portant l'identité TLS cliente".into(),
-            }
-        })?;
-        let mut creds = load_pinned_guard_mtls_credentials(&mtls_dir)?;
-        if let Some(mut ident) = creds.client_identity_pem.take() {
-            builder = builder.client_identity_pem(std::mem::take(&mut *ident));
-        }
-        if let Some(ca) = creds.tls_root_certs_pem.take() {
-            builder = builder.tls_root_certs_pem(ca);
-        }
-    }
-
-    let adapter_cfg = builder
-        .build()
-        .map_err(|err| ActionBrokerError::GuardUnavailable {
-            reason: err.to_string(),
-        })?;
+        build_guard_adapter_config(builder, creds)?
+    } else {
+        let mtls_dir = lookup_pinned_guard_mtls_dir_for_store(store);
+        build_pinned_guard_adapter_config(builder, is_mtls, mtls_dir.as_deref())?
+    };
     let adapter = HttpGuardAdapter::new(adapter_cfg)
         .map_err(|err| ActionBrokerError::GuardUnavailable {
             reason: err.to_string(),
@@ -940,6 +1030,165 @@ pub(crate) struct ExecutorBrokerSpec<'a> {
     pub(crate) journal: Arc<dyn BrokerJournalPort>,
     pub(crate) canaries_to_redact: Vec<SecretString>,
     pub(crate) allow_async_approval: bool,
+}
+
+struct GitAuthJournal(crate::broker_journal::SqliteBrokerJournal);
+
+impl BrokerJournalPort for GitAuthJournal {
+    fn revocation_epoch(&self) -> BoxFuture<'_, Result<u64, BrokerJournalError>> {
+        self.0.revocation_epoch()
+    }
+
+    fn read_governance_state<'a>(
+        &'a self,
+        subject_keys: &'a [String],
+        project_id: Option<ProjectId>,
+    ) -> BoxFuture<'a, Result<SharedGovernanceSnapshot, BrokerJournalError>> {
+        self.0.read_governance_state(subject_keys, project_id)
+    }
+
+    fn append<'a>(
+        &'a self,
+        _entry: &'a BrokerJournalEntry,
+    ) -> BoxFuture<'a, Result<(), BrokerJournalError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Authorizes a local Git mutation (`PublishIntegration`, `RetireWorktree`) through the real
+/// policy-bound [`ActionBroker`] (`GitLocalWrite`, live AI-Guard / `guard_optional` fallback,
+/// startup pin, and shared `subject_suspensions` governance).
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Explicit broker intent inputs for GitLocalWrite commands"
+)]
+pub(crate) async fn authorize_git_local_write(
+    state: &Arc<DaemonRuntimeState>,
+    actor_id: &ActorId,
+    project_id: ProjectId,
+    cmd_id: CommandId,
+    verb: &str,
+    resource: NormalizedResourceRef,
+    allowed_root: PathBuf,
+    payload_digest: Sha256Digest,
+) -> Result<(String, u64), unleash_protocol::IpcError> {
+    let st = Arc::clone(&state.store);
+    let (pol, ds) = tokio::task::spawn_blocking(move || {
+        Ok::<_, unleash_store::StoreError>((
+            st.read_policy_summary_snapshot(Some(project_id))?.value,
+            st.daemon_state()?,
+        ))
+    })
+    .await
+    .map_err(|_| {
+        unleash_protocol::IpcError::from_reason(
+            unleash_protocol::ReasonCode::GuardUnavailable,
+            "autorisation Git interrompue",
+        )
+        .with_command_id(cmd_id)
+    })?
+    .map_err(|e| crate::error::store_error_to_ipc_error(&e, Some(cmd_id)))?;
+
+    let policy_revision = pol
+        .project_policy
+        .as_ref()
+        .or(pol.global_policy.as_ref())
+        .map_or(Revision::INITIAL, |p| p.revision);
+    let policy_digest = unleash_protocol::canonical_sha256(&serde_json::json!({
+        "schema_version": 1,
+        "global_policy": pol.global_policy,
+        "project_policy": pol.project_policy,
+        "guard_config": pol.guard_config,
+    }))
+    .map_err(|_| {
+        unleash_protocol::IpcError::from_reason(
+            unleash_protocol::ReasonCode::GuardUnavailable,
+            "empreinte de politique indisponible",
+        )
+        .with_command_id(cmd_id)
+    })?;
+    let fence = LineageFence::new(ds.authority_generation, ds.daemon_epoch, Fence::ZERO);
+    let authority = compute_effective_authority(
+        Some(project_id),
+        policy_revision,
+        Revision::INITIAL,
+        &[AuthorityLayer {
+            layer_name: String::from("git_local_write"),
+            allowed_effects: Some(BTreeSet::from([EffectsClass::GitLocalWrite])),
+            denied_effects: BTreeSet::new(),
+            allowed_verbs: Some(BTreeSet::from([verb.to_owned()])),
+            denied_verbs: BTreeSet::new(),
+            allowed_roots: Some(vec![allowed_root]),
+            allowed_network_hosts: Some(BTreeSet::new()),
+            allowed_secret_refs: Some(BTreeSet::new()),
+            model_policy: ModelPolicy::Forbidden,
+            data_locality: DataLocality::LocalOnly,
+            isolation_mode: IsolationMode::Standard,
+            require_action_isolation: false,
+            max_scope_kind: ScopeKind::Repository,
+            allow_delegation: false,
+            allow_cross_repository: false,
+        }],
+    );
+    let subject = ActionSubject::new_control_plane(actor_id.clone(), format!("command:{cmd_id}"))
+        .map_err(|e| e.to_ipc_error(Some(cmd_id)))?;
+    let deadline_ms = state
+        .store
+        .config()
+        .clock
+        .now_ms()
+        .as_i64()
+        .saturating_add(60_000);
+    let intent = ActionIntent {
+        action_id: ActionId::from_uuid(state.store.config().id_generator.new_uuid()),
+        subject,
+        project_id: Some(project_id),
+        verb: verb.to_owned(),
+        resource_refs: vec![resource],
+        payload_digest,
+        reconcile_strategy: ReconcileStrategy::LocalCompareAndSet,
+        effects_class: EffectsClass::GitLocalWrite,
+        scope_revision: Revision::INITIAL,
+        policy_revision,
+        lineage_fence: fence,
+        action_deadline: TimestampMs::new(deadline_ms),
+        isolation_requirements: IsolationRequirements::from_authority(&authority),
+        secret_refs: Vec::new(),
+        provenance: ActionProvenance::EngineInternal,
+    };
+    let broker = build_action_broker_for_executor(ExecutorBrokerSpec {
+        state,
+        project_id: Some(project_id),
+        policy_revision,
+        scope_revision: Revision::INITIAL,
+        policy_digest,
+        isolation_mode: IsolationMode::Standard,
+        fence,
+        guard_config: pol.guard_config.as_ref(),
+        isolation_probe: Arc::new(HostIsolationProbe),
+        journal: Arc::new(GitAuthJournal(
+            crate::broker_journal::SqliteBrokerJournal::new(state),
+        )),
+        canaries_to_redact: Vec::new(),
+        allow_async_approval: false,
+    })
+    .await
+    .map_err(|e| e.to_ipc_error(Some(cmd_id)))?;
+    let AuthorizationOutcome::Authorized(decision) = broker
+        .authorize_action(intent, &authority)
+        .await
+        .map_err(|e| e.to_ipc_error(Some(cmd_id)))?
+    else {
+        return Err(ActionBrokerError::GuardApprovalUnsupported {
+            reason: format!("{verb} ne prend pas en charge l'approbation asynchrone"),
+        }
+        .to_ipc_error(Some(cmd_id)));
+    };
+    Ok((
+        decision.decision_ref.as_str().to_owned(),
+        decision.policy_revision.as_u64(),
+    ))
 }
 
 /// Builds a policy-bound [`ActionBroker`] wired with [`HttpGuardAdapter`] whenever AI-Guard is configured.
@@ -1731,6 +1980,9 @@ fn lookup_approved_target_conn(
     }
     Ok(None)
 }
+
+#[cfg(test)]
+mod cldut_020_tests;
 
 #[cfg(test)]
 mod tests {

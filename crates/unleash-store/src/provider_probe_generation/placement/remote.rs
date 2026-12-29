@@ -298,6 +298,12 @@ pub(crate) fn qualification(
         {
             (None, None, false)
         }
+        ProviderAuthentication::PinnedTokenFile { header_name }
+            if placement == PlacementClass::SelfHostedPrivate
+                && payload.provider_kind() == ProviderKind::AifmRelay =>
+        {
+            (None, Some(header_name.clone()), false)
+        }
         ProviderAuthentication::SecretRef { secret_ref } => (
             Some(secret_ref.clone()),
             None,
@@ -919,7 +925,12 @@ impl UnleashStore {
                 return Ok(None);
             };
             let context = &record.context;
-            if context.profile.declared_locality == DataLocality::LocalOnly {
+            if context.profile.declared_locality == DataLocality::LocalOnly
+                || crate::provider_probes::is_none_local_private_pricing(
+                    conn,
+                    &context.preparation,
+                )?
+            {
                 return Ok(None);
             }
             let pricing_status = crate::provider_probes::remote_pricing_status(
@@ -929,13 +940,18 @@ impl UnleashStore {
                 context.deadline.as_i64(),
             )?;
             match pricing_status {
-                PricingCheckStatus::Valid => {}
+                PricingCheckStatus::Valid
+                | PricingCheckStatus::Stale {
+                    stale_policy_warn: true,
+                } => {}
                 PricingCheckStatus::Missing => {
                     return Err(StoreError::PricingUnknown {
                         model_id: context.preparation.resolved_model_id.clone(),
                     });
                 }
-                PricingCheckStatus::Stale { .. } => {
+                PricingCheckStatus::Stale {
+                    stale_policy_warn: false,
+                } => {
                     return Err(StoreError::PricingStale {
                         pricing_version: context.profile.pricing_version.clone(),
                     });

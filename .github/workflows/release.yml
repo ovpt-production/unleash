@@ -334,6 +334,7 @@ jobs:
       - name: Build release binaries
         shell: bash
         env:
+          UNLEASH_RELEASE_VERSION: ${{ needs.validate.outputs.tag }}
           OPT_UNLEASH_RELEASE_MANIFEST_URL: ${{ vars.UNLEASH_RELEASE_MANIFEST_URL }}
           OPT_UNLEASH_RELEASE_PUBLIC_KEY_HEX: ${{ vars.UNLEASH_RELEASE_PUBLIC_KEY_HEX }}
           OPT_UNLEASH_RELEASE_KEY_ID: ${{ vars.UNLEASH_RELEASE_KEY_ID }}
@@ -360,14 +361,16 @@ jobs:
             -p unleash-agent-worker
 
       - name: Smoke-test release binaries
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
         run: |
           set -euo pipefail
           for bin in unleash unleashd unleash-gui unleash-process-host unleash-agent-worker; do
             test -x "./target/release/$bin"
           done
-          ./target/release/unleash --version
-          ./target/release/unleash-gui --version
-          ./target/release/unleashd --version
+          ./target/release/unleash --version | grep -Fq "$TAG"
+          ./target/release/unleash-gui --version | grep -Fq "$TAG"
+          ./target/release/unleashd --version | grep -Fq "$TAG"
 
       - name: Package Linux tarball and .deb
         shell: bash
@@ -462,6 +465,7 @@ jobs:
       - name: Build release binaries
         shell: bash
         env:
+          UNLEASH_RELEASE_VERSION: ${{ needs.validate.outputs.tag }}
           OPT_UNLEASH_RELEASE_MANIFEST_URL: ${{ vars.UNLEASH_RELEASE_MANIFEST_URL }}
           OPT_UNLEASH_RELEASE_PUBLIC_KEY_HEX: ${{ vars.UNLEASH_RELEASE_PUBLIC_KEY_HEX }}
           OPT_UNLEASH_RELEASE_KEY_ID: ${{ vars.UNLEASH_RELEASE_KEY_ID }}
@@ -488,15 +492,17 @@ jobs:
             -p unleash-agent-worker
 
       - name: Smoke-test release binaries (preserve Apple Silicon ad-hoc signatures)
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
         run: |
           set -euo pipefail
           for bin in unleash unleashd unleash-gui unleash-process-host unleash-agent-worker; do
             test -x "./target/release/$bin"
             lipo -archs "./target/release/$bin" | grep -qx 'arm64'
           done
-          ./target/release/unleash --version
-          ./target/release/unleash-gui --version
-          ./target/release/unleashd --version
+          ./target/release/unleash --version | grep -Fq "$TAG"
+          ./target/release/unleash-gui --version | grep -Fq "$TAG"
+          ./target/release/unleashd --version | grep -Fq "$TAG"
 
       - name: Package macOS tarball and .dmg
         shell: bash

@@ -443,6 +443,7 @@ async fn t_f012_profile_list_latest_versions_in_scope() {
             "model": "first-v2",
             "provider_kind": "lmstudio",
             "data_locality": "local_only",
+            "endpoint": "http://localhost:9/a%2Fb/v1",
             "qualification": "required",
         })
     );

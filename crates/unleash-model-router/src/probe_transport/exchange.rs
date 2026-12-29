@@ -40,6 +40,8 @@ pub(super) enum ExchangeFailure {
     },
     /// Limitation 429 observée avec délai borné ; issue reste inconnue et aucune reprise ici.
     RateLimited { retry_after: RetryAfter },
+    /// Connexion impossible avant tout envoi HTTP (DNS, port fermé, builder ; hors échec TLS).
+    Unreachable,
     /// Toute autre erreur réseau, 5xx, 3xx ou coupure de flux ; l'effet reste à réconcilier.
     Unknown,
 }
@@ -186,7 +188,13 @@ pub(super) async fn exchange(
         use_bearer_auth,
     )?;
     // Une redirection n'est jamais suivie : le client la refuse et son issue reste inconnue.
-    let mut response = request.send().await.map_err(|_| ExchangeFailure::Unknown)?;
+    let mut response = request.send().await.map_err(|err| {
+        if crate::tls::is_pre_http_unreachable(&err) {
+            ExchangeFailure::Unreachable
+        } else {
+            ExchangeFailure::Unknown
+        }
+    })?;
     let status = response.status().as_u16();
     if status == 429 {
         return Err(ExchangeFailure::RateLimited {

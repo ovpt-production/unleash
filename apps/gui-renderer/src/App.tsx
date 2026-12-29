@@ -1694,6 +1694,10 @@ export function App({
 
   const [userSelectedAgent, setUserSelectedAgent] = useState<AgentNode | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<TimelineEventItem | null>(null);
+  const eventInProject =
+    selectedEvent?.envelope.project_id === selectedProjectId || effectiveDemoMode
+      ? selectedEvent
+      : null;
 
   const effectiveSelectedAgent = useMemo(() => {
     if (userSelectedAgent) {
@@ -1799,7 +1803,8 @@ export function App({
     [clearTransientCreationIntents],
   );
   const openTarget = useCallback(
-    (target: NavigationTarget) => {
+    (target: NavigationTarget, event?: TimelineEventItem) => {
+      if (target.kind === "event") setSelectedEvent(event ?? null);
       if (target.projectId && target.projectId !== selectedProjectId)
         setGlobalProject(target.projectId);
       const destinationsByKind: ReadonlyMap<NavigationTarget["kind"], Destination> = new Map([
@@ -2929,7 +2934,7 @@ export function App({
                                   }}
                                   timeline={{
                                     totalEvents: eventTotalCount,
-                                    selectedEventId: selectedEvent?.envelope.event_id ?? null,
+                                    selectedEventId: eventInProject?.envelope.event_id ?? null,
                                     onSelectEvent: (item) => {
                                       setSelectedEvent(item);
                                       setLiveStatus(
@@ -3017,7 +3022,7 @@ export function App({
                                 connectionStatus={connectionState}
                                 totalEvents={eventTotalCount}
                                 laggingCount={effectiveDemoMode ? 0 : null}
-                                selectedEventId={selectedEvent?.envelope.event_id ?? null}
+                                selectedEventId={eventInProject?.envelope.event_id ?? null}
                                 onSelectEvent={(item) => {
                                   setSelectedEvent(item);
                                   setLiveStatus(
@@ -3083,9 +3088,10 @@ export function App({
                                   totalEvents={eventTotalCount}
                                   laggingCount={effectiveDemoMode ? 0 : null}
                                   selectedEventId={
-                                    effectiveNavigationTarget?.kind === "event"
+                                    effectiveNavigationTarget?.kind === "event" &&
+                                    effectiveNavigationTarget.projectId === selectedProjectId
                                       ? (effectiveNavigationTarget.id ?? null)
-                                      : (selectedEvent?.envelope.event_id ?? null)
+                                      : (eventInProject?.envelope.event_id ?? null)
                                   }
                                   onSelectEvent={(item) => {
                                     if (effectiveNavigationTarget?.kind === "event") {
@@ -3151,11 +3157,7 @@ export function App({
                 {hasInspector ? (
                   <ShellInspectorDrawer
                     selectedAgent={effectiveSelectedAgent}
-                    selectedEvent={
-                      selectedEvent?.envelope.project_id === selectedProjectId || effectiveDemoMode
-                        ? selectedEvent
-                        : null
-                    }
+                    selectedEvent={eventInProject}
                   />
                 ) : null}
               </div>

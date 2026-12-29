@@ -178,6 +178,9 @@ impl AuthVerifierPort for AdministrativeAuthVerifier {
     }
 }
 
+#[cfg(test)]
+mod cldut_013_tests;
+
 impl AuthVerifierPort for PeerUidAuthVerifier {
     fn authenticate_peer(
         &self,
@@ -348,6 +351,8 @@ pub fn required_command_capability(command_type: &str) -> Option<Capability> {
         | "RevokeSubject"
         | "ReconcileAction"
         | "ResolveActionOutcome"
+        | "DisposeRecoveryScope"
+        | "RepairAccountingMismatch"
         | "ResumeRecoveredInvocation"
         | "RecordDeclassificationDecision"
         | "ConnectAccount"

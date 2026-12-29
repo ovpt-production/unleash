@@ -137,15 +137,17 @@ fn t_f002_010_destination_collision_after_c11a_preserves_target_and_durable_job(
         b"concurrent destination sentinel"
     );
     assert!(!destination.join("manifest.json").exists());
-    assert_eq!(job_and_barrier_counts(&store).unwrap(), (1, 1));
+    // CLDB-401 : en échec de destination, la barrière `backup_barrier` est libérée
+    // et le job est abandonné afin de ne pas bloquer durablement le store.
+    assert_eq!(job_and_barrier_counts(&store).unwrap(), (1, 0));
     store = store.restart_same_lineage().unwrap();
-    assert_eq!(job_and_barrier_counts(&store).unwrap(), (1, 1));
+    assert_eq!(job_and_barrier_counts(&store).unwrap(), (1, 0));
     let state: String = store
         .read_snapshot(|conn, _| {
             Ok(conn.query_row("SELECT state FROM backup_jobs", [], |row| row.get(0))?)
         })
         .unwrap();
-    assert_eq!(state, "preparing");
+    assert_eq!(state, "aborted");
 }
 
 #[test]

@@ -2901,22 +2901,24 @@ fn tx_begin_replay_action(
             message: "Une identité de nœud observée ne peut être vide".to_owned(),
         });
     }
+    crate::automations::ensure_automation_not_revoked_tx(tx, req.run_id)?;
     let run_str = req.run_id.to_string();
     let step_str = req.step_id.to_string();
     let worker_str = req.replay_worker_id.to_string();
 
-    let (run_state, _run_rev, used, max_acts, worker_state, worker_fence, proj_str): (
+    let (run_state, _run_rev, used, max_acts, worker_state, worker_fence, proj_str, mission_state): (
         String,
         i64,
         i64,
         i64,
         String,
         i64,
+        String,
         String,
     ) = tx
         .query_row(
             "SELECT r.state, r.revision, r.step_activations_used, r.max_step_activations,
-                    w.state, w.fence, m.project_id
+                    w.state, w.fence, m.project_id, m.state
              FROM workflow_runs r
              JOIN missions m ON m.mission_id = r.mission_id
              JOIN replay_workers w ON w.run_id = r.run_id
@@ -2931,13 +2933,14 @@ fn tx_begin_replay_action(
                     r.get(4)?,
                     r.get(5)?,
                     r.get(6)?,
+                    r.get(7)?,
                 ))
             },
         )
         .optional()?
         .ok_or_else(|| StoreError::NotFound("worker/run de replay introuvable".to_owned()))?;
 
-    if run_state != "running" || worker_state != "running" {
+    if run_state != "running" || worker_state != "running" || mission_state == "paused" {
         return Err(invalid(
             "run ou worker replay non running pour dispatch d'action",
         ));
@@ -4603,18 +4606,24 @@ fn tx_unblock_resolved_unknown_mechanical(
     if still_unresolved {
         return Ok(None);
     }
-    let running = transition_run(
+    let mission_paused: bool = tx.query_row(
+        "SELECT m.state = 'paused' FROM workflow_runs r JOIN missions m ON m.mission_id = r.mission_id WHERE r.run_id = ?1",
+        [meta.run_id.to_string()],
+        |r| r.get(0),
+    )?;
+    let target = transition_run(
         RunState::Blocked,
         RunEvent::ResolveBlock {
             resolved_guard: None,
-            pause_requested: false,
+            pause_requested: mission_paused,
         },
     )?;
+    let target_str = target.to_string();
     let next_run_rev = Revision::new(u64::try_from(meta.run_rev).unwrap_or(0).saturating_add(1));
     tx.execute(
         "UPDATE workflow_runs SET state = ?1, revision = ?2 WHERE run_id = ?3",
         params![
-            running.to_string(),
+            target_str,
             i64::try_from(next_run_rev.as_u64()).unwrap_or(i64::MAX),
             meta.run_id.to_string(),
         ],
@@ -4633,10 +4642,14 @@ fn tx_unblock_resolved_unknown_mechanical(
             "action_id": blocker_id_str,
             "resolution_kind": "cross_run_blocker_cleared",
             "remaining_unresolved_actions": 0,
-            "new_run_state": "running",
+            "new_run_state": target_str,
         }),
     )?;
-    tx_requeue_worker_for_run(tx, cfg, daemon, now, meta.run_id)
+    if mission_paused {
+        Ok(None)
+    } else {
+        tx_requeue_worker_for_run(tx, cfg, daemon, now, meta.run_id)
+    }
 }
 
 fn tx_recover_stuck_non_running_mechanical(

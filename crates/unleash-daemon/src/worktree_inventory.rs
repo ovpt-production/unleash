@@ -313,7 +313,8 @@ pub(crate) fn to_ipc_error(error: &InventoryError) -> IpcError {
         InventoryError::CommandFailed { .. }
         | InventoryError::OutputUnreadable
         | InventoryError::InspectionInterrupted
-        | InventoryError::UnexpectedOutput => {
+        | InventoryError::UnexpectedOutput
+        | InventoryError::UnsafeConfiguration => {
             internal_failure(&format!("Inspection Git impossible : {error}"))
         }
     }

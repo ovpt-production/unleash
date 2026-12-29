@@ -583,7 +583,8 @@ where
 
     let goal = read_goal_conn(tx, req.goal_id)?;
     let decider_principal_kind = require_active_principal_tx(tx, &req.decided_by_principal_id)?;
-    let unresolved_action_id = find_unresolved_goal_action_tx(tx, req.goal_id)?;
+    let unresolved_action_id =
+        find_unresolved_goal_action_tx(tx, req.goal_id, req.verdict == ClosureVerdict::Accept)?;
     let is_quiescent = goal_is_quiescent_tx(tx, req.goal_id)?;
     let model_policy = if goal_has_forbidden_run_tx(tx, req.goal_id)? {
         ModelPolicy::Forbidden
@@ -787,7 +788,11 @@ where
     let mission = read_mission_conn(tx, req.mission_id)?;
     let expected_epoch = read_mission_owner_epoch_conn(tx, req.mission_id)?;
     let decider_principal_kind = require_active_principal_tx(tx, &req.decided_by_principal_id)?;
-    let unresolved_action_id = find_unresolved_mission_action_tx(tx, req.mission_id)?;
+    let unresolved_action_id = find_unresolved_mission_action_tx(
+        tx,
+        req.mission_id,
+        req.verdict == ClosureVerdict::Accept,
+    )?;
     let is_quiescent = mission_is_quiescent_tx(tx, req.mission_id)?;
     let model_policy = if mission_has_any_forbidden_run_tx(tx, req.mission_id)? {
         ModelPolicy::Forbidden
@@ -1212,18 +1217,65 @@ fn tx_record_declassification_decision(
 fn find_unresolved_goal_action_tx(
     tx: &Transaction<'_>,
     goal_id: GoalId,
+    accept_verdict: bool,
 ) -> Result<Option<ActionId>, StoreError> {
+    let sql = if accept_verdict {
+        "SELECT a.action_id
+           FROM actions a
+          WHERE a.state = 'outcome_unknown'
+            AND COALESCE(a.disposition, '') != 'external_effect_confirmed_by_evidence'
+            AND (
+                EXISTS (
+                    SELECT 1
+                      FROM workflow_runs r
+                      JOIN missions m ON m.mission_id = r.mission_id
+                     WHERE r.run_id = a.run_id AND m.goal_id = ?1
+                )
+                OR EXISTS (
+                    SELECT 1
+                      FROM integration_preparations p
+                      JOIN missions m
+                        ON m.mission_id = json_extract(p.reservation_json, '$.payload.mission_id')
+                     WHERE m.goal_id = ?1
+                       AND (
+                           p.action_id = a.action_id
+                           OR (a.subject_kind = 'integration_candidate'
+                               AND a.subject_id = json_extract(p.reservation_json, '$.candidate'))
+                           OR (a.subject_kind = 'worktree' AND a.subject_id = p.worktree_id)
+                       )
+                )
+            )
+          LIMIT 1"
+    } else {
+        "SELECT a.action_id
+           FROM actions a
+          WHERE a.state = 'outcome_unknown'
+            AND a.disposition IS NULL
+            AND (
+                EXISTS (
+                    SELECT 1
+                      FROM workflow_runs r
+                      JOIN missions m ON m.mission_id = r.mission_id
+                     WHERE r.run_id = a.run_id AND m.goal_id = ?1
+                )
+                OR EXISTS (
+                    SELECT 1
+                      FROM integration_preparations p
+                      JOIN missions m
+                        ON m.mission_id = json_extract(p.reservation_json, '$.payload.mission_id')
+                     WHERE m.goal_id = ?1
+                       AND (
+                           p.action_id = a.action_id
+                           OR (a.subject_kind = 'integration_candidate'
+                               AND a.subject_id = json_extract(p.reservation_json, '$.candidate'))
+                           OR (a.subject_kind = 'worktree' AND a.subject_id = p.worktree_id)
+                       )
+                )
+            )
+          LIMIT 1"
+    };
     let unresolved: Option<String> = tx
-        .query_row(
-            "SELECT a.action_id
-               FROM actions a
-               JOIN workflow_runs r ON r.run_id = a.run_id
-               JOIN missions m ON m.mission_id = r.mission_id
-              WHERE m.goal_id = ?1 AND a.state = 'outcome_unknown'
-              LIMIT 1",
-            [goal_id.to_string()],
-            |r| r.get(0),
-        )
+        .query_row(sql, [goal_id.to_string()], |r| r.get(0))
         .optional()?;
     unresolved
         .map(|s| s.parse().map_err(Into::into))
@@ -1276,17 +1328,59 @@ fn mission_is_quiescent_tx(
 fn find_unresolved_mission_action_tx(
     tx: &Transaction<'_>,
     mission_id: MissionId,
+    accept_verdict: bool,
 ) -> Result<Option<ActionId>, StoreError> {
+    let sql = if accept_verdict {
+        "SELECT a.action_id
+           FROM actions a
+          WHERE a.state = 'outcome_unknown'
+            AND COALESCE(a.disposition, '') != 'external_effect_confirmed_by_evidence'
+            AND (
+                EXISTS (
+                    SELECT 1
+                      FROM workflow_runs r
+                     WHERE r.run_id = a.run_id AND r.mission_id = ?1
+                )
+                OR EXISTS (
+                    SELECT 1
+                      FROM integration_preparations p
+                     WHERE json_extract(p.reservation_json, '$.payload.mission_id') = ?1
+                       AND (
+                           p.action_id = a.action_id
+                           OR (a.subject_kind = 'integration_candidate'
+                               AND a.subject_id = json_extract(p.reservation_json, '$.candidate'))
+                           OR (a.subject_kind = 'worktree' AND a.subject_id = p.worktree_id)
+                       )
+                )
+            )
+          LIMIT 1"
+    } else {
+        "SELECT a.action_id
+           FROM actions a
+          WHERE a.state = 'outcome_unknown'
+            AND a.disposition IS NULL
+            AND (
+                EXISTS (
+                    SELECT 1
+                      FROM workflow_runs r
+                     WHERE r.run_id = a.run_id AND r.mission_id = ?1
+                )
+                OR EXISTS (
+                    SELECT 1
+                      FROM integration_preparations p
+                     WHERE json_extract(p.reservation_json, '$.payload.mission_id') = ?1
+                       AND (
+                           p.action_id = a.action_id
+                           OR (a.subject_kind = 'integration_candidate'
+                               AND a.subject_id = json_extract(p.reservation_json, '$.candidate'))
+                           OR (a.subject_kind = 'worktree' AND a.subject_id = p.worktree_id)
+                       )
+                )
+            )
+          LIMIT 1"
+    };
     let unresolved: Option<String> = tx
-        .query_row(
-            "SELECT a.action_id
-               FROM actions a
-               JOIN workflow_runs r ON r.run_id = a.run_id
-              WHERE r.mission_id = ?1 AND a.state = 'outcome_unknown'
-              LIMIT 1",
-            [mission_id.to_string()],
-            |r| r.get(0),
-        )
+        .query_row(sql, [mission_id.to_string()], |r| r.get(0))
         .optional()?;
     unresolved
         .map(|s| s.parse().map_err(Into::into))
@@ -3696,6 +3790,10 @@ impl UnleashStore {
             if still_queued != Some(rev_raw) {
                 return Ok(None);
             }
+            if !crate::admission::can_attest_manager_wakeup_tx(tx, &daemon, now_ms, invocation_id)?
+            {
+                return Ok(None);
+            }
             let source_revision = read_admission_source_revision_conn(tx)?;
             let evidence_id = config.id_generator.new_uuid();
             record_eligibility(
@@ -4847,6 +4945,9 @@ fn subject_chain_blocks_wakeup_tx(
     {
         return Ok(true);
     }
+    if agent_has_forbidden_active_run_tx(conn, recipient_agent_id)? {
+        return Ok(true);
+    }
     let (sk, sid, _) =
         resolve_message_chain_subject_conn(conn, mission_id, Some(recipient_agent_id), project_id)?
             .unwrap_or_else(|| {
@@ -5174,7 +5275,7 @@ fn tx_consume_pending_manager_wakeups(
             mission_has_forbidden_active_run_tx(tx, mid)?
         } else {
             false
-        };
+        } || agent_has_forbidden_active_run_tx(tx, key.recipient_agent_id)?;
         if forbidden {
             clear_group_messages_and_mailbox_tx(tx, &group, None)?;
             continue;
@@ -5373,6 +5474,9 @@ fn tx_consume_pending_manager_wakeups(
     if !newly_queued_for_obs.is_empty() {
         let source_revision = read_admission_source_revision_conn(tx)?;
         for (inv_id, manifest_hash) in newly_queued_for_obs {
+            if !crate::admission::can_attest_manager_wakeup_tx(tx, &daemon, now_ms, inv_id)? {
+                continue;
+            }
             let evidence_id = config.id_generator.new_uuid();
             record_eligibility(
                 tx,
@@ -5643,6 +5747,9 @@ pub(crate) fn refresh_queued_manager_wakeup_eligibility_tx(
         })?;
         let unit_revision = Revision::new(rev_u64);
         let unit = AdmissionUnit::Invocation(invocation_id);
+        if !crate::admission::can_attest_manager_wakeup_tx(tx, daemon, now_ms, invocation_id)? {
+            continue;
+        }
         let binding =
             crate::admission::eligibility_binding(unit, unit_revision, daemon, source_revision);
         if crate::admission::current_eligibility(tx, &binding, now_ms)?.is_some_and(|obs| {
@@ -5820,6 +5927,44 @@ fn mission_has_forbidden_active_run_tx(
                AND wr.state NOT IN ('succeeded', 'failed', 'cancelled')
          )",
         [mission_id.to_string()],
+        |r| r.get(0),
+    )?;
+    Ok(forbidden)
+}
+
+fn agent_has_forbidden_active_run_tx(
+    conn: &Connection,
+    agent_id: AgentId,
+) -> Result<bool, StoreError> {
+    let forbidden: bool = conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1
+              FROM automation_runs ar
+              JOIN workflow_runs wr ON wr.run_id = ar.run_id
+             WHERE ar.model_policy = 'forbidden'
+               AND wr.state NOT IN ('succeeded', 'failed', 'cancelled')
+               AND (
+                   EXISTS (
+                       SELECT 1 FROM mission_assignments ma
+                        WHERE ma.mission_id = wr.mission_id
+                          AND ma.agent_id = ?1
+                          AND ma.state = 'active'
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM missions m
+                        WHERE m.mission_id = wr.mission_id
+                          AND (m.leader_agent_id = ?1 OR m.owner_agent_id = ?1)
+                          AND m.state NOT IN ('succeeded', 'failed', 'cancelled')
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM invocations i
+                        WHERE i.run_id = wr.run_id
+                          AND i.agent_id = ?1
+                          AND i.state NOT IN ('completed', 'failed', 'cancelled')
+                   )
+               )
+         )",
+        [agent_id.to_string()],
         |r| r.get(0),
     )?;
     Ok(forbidden)
@@ -7525,3 +7670,10 @@ mod tests {
 #[cfg(test)]
 #[path = "decisions/agent_role_binding_tests.rs"]
 mod agent_role_binding_tests;
+
+#[cfg(test)]
+#[path = "cldb_433_tests.rs"]
+mod cldb_433_tests;
+#[cfg(test)]
+#[path = "decisions/cldut_033_tests.rs"]
+mod cldut_033_tests;

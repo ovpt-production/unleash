@@ -2337,7 +2337,7 @@ fn verify_invocation_resumable_tx(
     let unknown_action: Option<String> = tx
         .query_row(
             "SELECT action_id FROM actions
-             WHERE invocation_id = ?1 AND state = 'outcome_unknown' LIMIT 1",
+             WHERE invocation_id = ?1 AND state = 'outcome_unknown' AND disposition IS NULL LIMIT 1",
             [&inv_str],
             |r| r.get(0),
         )

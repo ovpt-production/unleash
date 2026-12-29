@@ -115,6 +115,8 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked
+      - name: Sonde de qualification BARB2-258 (comptage workflows en échec)
+        run: python3 -B qualification/probes/test_failed_workflow_counts.py
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings

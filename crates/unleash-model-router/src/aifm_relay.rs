@@ -2771,3 +2771,6 @@ mod tests {
         assert!(!format!("{closed_err:?}").contains(canary_token.as_str()));
     }
 }
+
+#[cfg(test)]
+mod cldut_045_tests;

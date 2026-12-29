@@ -1017,7 +1017,11 @@ fn is_event_protected_tx(
 ) -> Result<bool, StoreError> {
     let protected: i64 = match aggregate_type {
         "action" => tx.query_row(
-            "SELECT COUNT(*) FROM actions WHERE action_id = ?1 AND state IN ('outcome_unknown', 'prepared', 'authorizing', 'approval_required', 'authorized', 'dispatching', 'in_flight', 'cancel_requested')",
+            "SELECT COUNT(*) FROM actions a
+             LEFT JOIN workflow_runs r ON r.run_id = a.run_id
+             WHERE a.action_id = ?1
+               AND (a.state IN ('outcome_unknown', 'prepared', 'authorizing', 'approval_required', 'authorized', 'dispatching', 'in_flight', 'cancel_requested')
+                 OR (r.run_id IS NOT NULL AND r.state NOT IN ('succeeded', 'failed', 'cancelled')))",
             [aggregate_id],
             |r| r.get(0),
         ),
@@ -1036,11 +1040,33 @@ fn is_event_protected_tx(
             [aggregate_id],
             |r| r.get(0),
         ),
+        "goal" => tx.query_row(
+            "SELECT COUNT(*) FROM goals WHERE goal_id = ?1 AND state NOT IN ('achieved', 'cancelled')",
+            [aggregate_id],
+            |r| r.get(0),
+        ),
+        "workflow_draft" => tx.query_row(
+            "SELECT COUNT(*) FROM workflow_drafts d
+             WHERE d.draft_id = ?1
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM workflow_publication_versions pv
+                   JOIN workflow_validation_reports vr
+                     ON vr.validation_report_id = pv.validation_report_id
+                   WHERE json_extract(vr.report_json, '$.draft_id') = d.draft_id
+                     AND CAST(json_extract(vr.report_json, '$.draft_revision') AS INTEGER) >= d.revision
+               )",
+            [aggregate_id],
+            |r| r.get(0),
+        ),
         _ => Ok(0),
     }
     .map_err(StoreError::from_rusqlite)?;
     Ok(protected > 0)
 }
+
+#[cfg(test)]
+mod cldb_395_tests;
 
 /// Résultat d'évaluation Q-12 pour les copies de documents connectés (`ASTRA-140`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1282,6 +1308,61 @@ pub(crate) fn is_connector_object_actively_assigned_tx(
     ))
 }
 
+/// Q-12 : requête qui compte ce qui retient encore l'objet d'un propriétaire. `None` quand sa fin
+/// n'est pas connue (configuration, brouillon, rapport scellé, sorte nouvelle) : l'objet est gardé.
+fn owner_hold_query(owner_kind: &str) -> Option<&'static str> {
+    let query = match owner_kind {
+        "context_manifest" => {
+            "SELECT COUNT(*) FROM context_manifests c
+             JOIN sessions s ON s.session_id = c.session_id
+             JOIN agents a ON a.agent_id = s.agent_id
+             WHERE c.manifest_id = ?1 AND a.state != 'retired'"
+        }
+        "task" => {
+            "SELECT COUNT(*) FROM tasks t JOIN missions m ON m.mission_id = t.mission_id
+             WHERE t.task_id = ?1 AND m.state NOT IN ('succeeded', 'failed', 'cancelled')"
+        }
+        "invocation_attempt" => {
+            "SELECT COUNT(*) FROM invocation_attempts a
+             JOIN invocations i ON i.invocation_id = a.invocation_id
+             LEFT JOIN workflow_runs r ON r.run_id = i.run_id
+             LEFT JOIN missions m ON m.mission_id = r.mission_id
+             WHERE a.attempt_id = ?1
+               AND (i.state NOT IN ('completed', 'failed', 'cancelled')
+                    OR m.state NOT IN ('succeeded', 'failed', 'cancelled'))"
+        }
+        "conversation_turn" => {
+            "SELECT COUNT(*) FROM conversation_turns
+             WHERE turn_id = ?1 AND state NOT IN ('succeeded', 'failed', 'cancelled')"
+        }
+        "provider_probe" => {
+            "SELECT COUNT(*) FROM provider_probes
+             WHERE probe_id = ?1 AND state NOT IN ('ended', 'failed', 'cancelled')"
+        }
+        // Gardées tant qu'aucun run ne les a lues, puis jusqu'à la fin du dernier.
+        "automation_data_revision" => {
+            "SELECT COUNT(*) = 0 OR SUM(r.state NOT IN ('succeeded', 'failed', 'cancelled')) > 0
+             FROM automation_runs a JOIN workflow_runs r ON r.run_id = a.run_id
+             WHERE a.data_revision_id = ?1"
+        }
+        "terminal_environment" => return None,
+        // Observations détenues par le terminal ou par l'une de ses actions.
+        kind if kind.starts_with("terminal_") => {
+            "SELECT COUNT(*) FROM terminal_allocations t
+             JOIN missions m ON m.mission_id = t.mission_id
+             WHERE (t.state != 'retired' OR m.state NOT IN ('succeeded', 'failed', 'cancelled'))
+               AND t.terminal_id IN (
+                   SELECT ?1
+                   UNION ALL SELECT terminal_id FROM terminal_control_intents WHERE action_id = ?1
+                   UNION ALL SELECT terminal_id FROM terminal_input_intents WHERE action_id = ?1
+                   UNION ALL SELECT terminal_id FROM terminal_renewal_intents WHERE action_id = ?1
+                   UNION ALL SELECT terminal_id FROM terminal_release_intents WHERE action_id = ?1)"
+        }
+        _ => return None,
+    };
+    Some(query)
+}
+
 fn is_object_protected_tx(
     tx: &Transaction<'_>,
     object_hash: &str,
@@ -1368,7 +1449,14 @@ fn is_object_protected_tx(
             ),
             "workflow_version" | "skill_version" | "role_version" | "automation_version"
             | "pin" | "keep_by_policy" | "contract_proof" | "restore_import" => Ok(1),
-            _ => Ok(0),
+            // Retenus par un autre propriétaire (tâche, connecteur) ou jetables à leur échéance.
+            "effective_bundle" | "connector_snapshot" | "artifact_export" | "discovery_receipt"
+            | "command_receipt" | "command_wire_digest" | "tool_log" | "diagnostic" => Ok(0),
+            kind if kind.ends_with("_preparation") || kind.ends_with("_eligibility") => Ok(0),
+            kind => match owner_hold_query(kind) {
+                Some(query) => tx.query_row(query, [&owner_id], |r| r.get(0)),
+                None => Ok(1),
+            },
         }
         .map_err(StoreError::from_rusqlite)?;
         if locked > 0 {
@@ -1378,6 +1466,9 @@ fn is_object_protected_tx(
 
     Ok(false)
 }
+
+#[cfg(test)]
+mod cldb_066_tests;
 
 #[expect(
     clippy::too_many_lines,
@@ -1429,12 +1520,41 @@ pub(crate) fn tx_execute_retention_purge(
         Some(ov) => ov.as_i64().min(hard_min_ev_cutoff).min(policy_ev_cutoff),
         None => policy_ev_cutoff.min(hard_min_ev_cutoff),
     };
+    let mut project_cutoffs = std::collections::HashMap::<String, i64>::new();
+    let mut proj_ids = Vec::new();
+    {
+        let mut stmt = tx
+            .prepare("SELECT scope_id FROM settings WHERE scope_kind = 'project'")
+            .map_err(StoreError::from_rusqlite)?;
+        for row in stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(StoreError::from_rusqlite)?
+        {
+            proj_ids.push(row.map_err(StoreError::from_rusqlite)?);
+        }
+    }
+    for pid in proj_ids {
+        let p_pol = resolve_effective_retention_tx(tx, now_ms, "project", &pid)?;
+        let p_days = i64::from(p_pol.events_min_days.max(7));
+        let p_cutoff = now_ms
+            .as_i64()
+            .saturating_sub(p_days.saturating_mul(86_400_000));
+        let p_eff = match req.older_than_override_ms {
+            Some(ov) => ov.as_i64().min(hard_min_ev_cutoff).min(p_cutoff),
+            None => p_cutoff.min(hard_min_ev_cutoff),
+        };
+        project_cutoffs.insert(pid, p_eff);
+    }
+    let max_ev_cutoff = project_cutoffs
+        .values()
+        .copied()
+        .fold(effective_ev_cutoff, i64::max);
 
     // 1. Événements éligibles (>= max(7j, policy)) dont l'outbox est intégralement acked
     {
         let mut ev_stmt = tx
             .prepare(
-                "SELECT event_id, aggregate_type, aggregate_id
+                "SELECT event_id, aggregate_type, aggregate_id, project_id, recorded_at_ms
                  FROM events
                  WHERE payload_state = 'full'
                    AND recorded_at_ms <= ?1
@@ -1445,11 +1565,13 @@ pub(crate) fn tx_execute_retention_purge(
             )
             .map_err(StoreError::from_rusqlite)?;
         let rows = ev_stmt
-            .query_map([effective_ev_cutoff], |r| {
+            .query_map([max_ev_cutoff], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, i64>(4)?,
                 ))
             })
             .map_err(StoreError::from_rusqlite)?;
@@ -1459,7 +1581,14 @@ pub(crate) fn tx_execute_retention_purge(
         }
         drop(ev_stmt);
 
-        for (ev_id, agg_type, agg_id) in candidates {
+        for (ev_id, agg_type, agg_id, proj_id, recorded_at_ms) in candidates {
+            let ev_cutoff = proj_id
+                .as_deref()
+                .and_then(|pid| project_cutoffs.get(pid).copied())
+                .unwrap_or(effective_ev_cutoff);
+            if recorded_at_ms > ev_cutoff {
+                continue;
+            }
             if is_event_protected_tx(tx, &agg_type, &agg_id)? {
                 protected_skipped_count += 1;
                 continue;

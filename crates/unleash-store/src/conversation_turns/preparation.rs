@@ -54,6 +54,53 @@ fn require_allowed(
     Ok(())
 }
 
+pub(crate) fn ensure_conversation_locality_allowed_conn(
+    conn: &Connection,
+    now: TimestampMs,
+    conversation_id: Uuid,
+    target_locality: unleash_domain::DataLocality,
+) -> Result<(), StoreError> {
+    if target_locality == unleash_domain::DataLocality::LocalOnly {
+        return Ok(());
+    }
+    let conv_str = conversation_id.to_string();
+    let mut stmt = conn.prepare(
+        "SELECT context_json, created_at_ms FROM conversation_turns WHERE conversation_id = ?1",
+    )?;
+    let mut max_local: Option<i64> = None;
+    for row in stmt.query_map([&conv_str], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })? {
+        let (raw, ts) = row?;
+        let ctx: ConversationTurnContext = serde_json::from_str(&raw)?;
+        if ctx.profile.payload.locality() == unleash_domain::DataLocality::LocalOnly {
+            max_local = Some(max_local.map_or(ts, |m| m.max(ts)));
+        }
+    }
+    let Some(max_local_ms) = max_local else {
+        return Ok(());
+    };
+    let q = "SELECT verdict, CAST(json_extract(payload_json, '$.valid_until_ms') AS INTEGER), json_extract(payload_json, '$.after_policy'), created_at_ms FROM domain_decisions WHERE decision_kind = 'declassification' AND subject_kind = 'conversation' AND subject_id = ?1 ORDER BY created_at_ms DESC, rowid DESC LIMIT 1";
+    let latest: Option<(String, Option<i64>, Option<String>, i64)> = conn
+        .query_row(q, [&conv_str], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .optional()?;
+    let ok = latest.is_some_and(|(v, exp, ap, ts)| {
+        v == "approved"
+            && exp.is_some_and(|e| e > now.as_i64())
+            && ap.as_deref() == Some("approved_remote")
+            && ts >= max_local_ms
+    });
+    if !ok {
+        return Err(StoreError::ContractViolation {
+            reason: Some(ReasonCode::DataPolicyConflict),
+            message: "Un fil contenant des tours local_only exige une déclassification valide avant un envoi distant.".into(),
+        });
+    }
+    Ok(())
+}
+
 pub(super) fn require_source_policy(
     conn: &Connection,
     mission: Option<unleash_domain::MissionId>,
@@ -108,6 +155,21 @@ pub(super) fn publish(
 }
 
 impl UnleashStore {
+    /// Vérifie qu'un fil ayant déjà eu un tour `local_only` possède une déclassification valide.
+    ///
+    /// # Errors
+    /// Retourne [`StoreError::ContractViolation`] avec `DataPolicyConflict` en cas de violation.
+    pub fn ensure_conversation_locality_allowed(
+        &self,
+        conversation_id: Uuid,
+        target_locality: unleash_domain::DataLocality,
+    ) -> Result<(), StoreError> {
+        let now = self.config().clock.now_ms();
+        self.read_snapshot(|conn, _| {
+            ensure_conversation_locality_allowed_conn(conn, now, conversation_id, target_locality)
+        })
+    }
+
     /// Resolve and publish immutable explicit history for a human-authorized assistant answer.
     /// # Errors
     /// Refuses forbidden source policy, mismatched scope, unavailable profile, active turn,
@@ -147,6 +209,12 @@ impl UnleashStore {
                 crate::policies_secrets::SubjectKind::ProviderAccount,
                 &profile_id.to_string(),
                 req.project_id,
+            )?;
+            ensure_conversation_locality_allowed_conn(
+                conn,
+                now,
+                conversation_id,
+                profile.configuration.payload.locality(),
             )?;
             let source_policy=super::source::resolve(conn,self.config(),req,&profile)?;
             let row:Option<(i64,Option<String>,Option<String>)>=conn.query_row(

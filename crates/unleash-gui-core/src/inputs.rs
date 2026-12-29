@@ -235,11 +235,15 @@ pub fn extract_begin_secret_import_meta(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+    let is_connector = effective_payload
+        .get("target_kind")
+        .and_then(Value::as_str)
+        .is_some_and(|k| k.trim() == "connector");
     let target_ref = effective_payload
         .get("target_id")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| !is_connector && !s.is_empty())
         .map_or_else(|| session_id.clone(), str::to_owned);
     Some(BeginSecretImportMeta {
         session_id,

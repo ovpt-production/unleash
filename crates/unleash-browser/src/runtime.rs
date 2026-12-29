@@ -695,3 +695,6 @@ mod tests {
         assert_eq!(inv.chrome_for_testing.first().unwrap().version, None);
     }
 }
+
+#[cfg(test)]
+mod cldut_039_tests;

@@ -4111,11 +4111,20 @@ async fn handle_sse_events(
         }
     };
 
+    let session_live: Box<dyn Fn() -> bool + Send + Sync> =
+        if matches!(state.auth, AuthRuntime::PersistentConfinedUi(_)) {
+            Box::new(|| true)
+        } else {
+            let sessions = Arc::clone(&state.sessions);
+            let session_id = session.session_id.clone();
+            Box::new(move || sessions.contains_session_id(&session_id))
+        };
     let body = SseBody::into_boxed(
         rx,
         lease,
         state.heartbeat_interval,
         state.shutdown_rx.clone(),
+        session_live,
     );
     let mut response = Response::new(body);
     *response.status_mut() = StatusCode::OK;
@@ -4135,6 +4144,9 @@ async fn handle_sse_events(
     apply_security_headers(headers, peer.is_secure, false);
     response
 }
+
+#[cfg(test)]
+mod cldb_404_tests;
 
 async fn handle_secret_import_write_only(
     req: Request<Incoming>,
@@ -5329,3 +5341,6 @@ mod tests {
         let _ = d_task.await;
     }
 }
+
+#[cfg(test)]
+mod cldut_013_tests;

@@ -33,6 +33,7 @@ use unleash_protocol::{
     compute_command_digest_v2,
 };
 use unleash_store::decisions::{DeclassificationVerdict, RecordDeclassificationDecisionRequest};
+use unleash_store::policies_secrets::ensure_command_author_not_blocked;
 use unleash_store::restore::{
     MaintenanceRestoreManifest, RestoreRequestState, read_maintenance_manifest,
     read_restore_barrier_manifest, remove_restore_barrier_file, write_restore_barrier_manifest,
@@ -130,6 +131,10 @@ async fn try_dispatch_command(
         "ResolveActionApproval" => Some(handle_resolve_action_approval(state, session, cmd).await),
         "ReconcileAction" => Some(handle_reconcile_action(state, session, cmd).await),
         "ResolveActionOutcome" => Some(handle_resolve_action_outcome(state, session, cmd).await),
+        "DisposeRecoveryScope" => Some(handle_dispose_recovery_scope(state, session, cmd).await),
+        "RepairAccountingMismatch" => {
+            Some(handle_repair_accounting_mismatch(state, session, cmd).await)
+        }
         "ResumeRecoveredInvocation" => {
             Some(handle_resume_recovered_invocation(state, session, cmd).await)
         }
@@ -589,7 +594,7 @@ fn validate_external_guard_config(
     config: &mut unleash_store::GuardConfigInput,
     http_transport_alias: bool,
     allow_loopback: bool,
-    has_pinned_mtls_dir: bool,
+    pinned_mtls_dir: Option<&std::path::Path>,
     command_id: CommandId,
 ) -> Result<(), IpcError> {
     let invalid = || invalid_security_admin_command(command_id);
@@ -607,7 +612,7 @@ fn validate_external_guard_config(
         || trimmed_ep.len() > 1024
         || (config.transport == unleash_store::GuardTransport::HttpsMtls
             && (!trimmed_ep.starts_with("https://")
-                || (!has_pinned_mtls_dir
+                || (pinned_mtls_dir.is_none()
                     && config
                         .secret_ref_id
                         .as_deref()
@@ -621,10 +626,35 @@ fn validate_external_guard_config(
         .allow_loopback_http(allow_loopback)
         .build()
         .map_err(|_| invalid())?;
+    let mapping_profile =
+        crate::guard_runtime::parse_mapping_profile(&config.guard_mapping_profile)
+            .map_err(|_| invalid())?;
+    // Accepter un réglage que l'adaptateur refusera ensuite bloquerait chaque action.
+    if config.secret_ref_id.is_none() {
+        let is_mtls = config.transport == unleash_store::GuardTransport::HttpsMtls;
+        let builder = crate::guard_runtime::build_guard_adapter_config_builder(
+            &trimmed_ep,
+            allow_loopback,
+            is_mtls,
+            config.evaluate_timeout_ms,
+            &mapping_profile,
+        );
+        crate::guard_runtime::build_pinned_guard_adapter_config(builder, is_mtls, pinned_mtls_dir)
+            .map_err(|err| {
+                IpcError::new(
+                    ErrorCode::InvalidArgument,
+                    None,
+                    format!(
+                        "Réglage AI-Guard inutilisable, toute action serait refusée ({err}). \
+                         Renseigner secret_ref_id ou, dans un atelier, faire monter par AI-Guard \
+                         son identité GuardPort"
+                    ),
+                    RetryClass::Never,
+                )
+                .with_command_id(command_id)
+            })?;
+    }
     config.endpoint = Some(trimmed_ep);
-
-    crate::guard_runtime::parse_mapping_profile(&config.guard_mapping_profile)
-        .map_err(|_| invalid())?;
 
     if config.guard_mode == unleash_store::GuardPolicyMode::GuardRequired {
         if config.fallback_policy_ref.is_some() {
@@ -706,12 +736,12 @@ fn prepare_guard_mutation(
         }
         unleash_store::GuardPolicyMode::GuardRequired
         | unleash_store::GuardPolicyMode::GuardOptional => {
-            let has_pinned_mtls_dir = crate::guard_runtime::pinned_guard_mtls_dir(state).is_some();
+            let pinned_mtls_dir = crate::guard_runtime::pinned_guard_mtls_dir(state);
             validate_external_guard_config(
                 &mut config,
                 http_transport_alias,
                 allow_loopback,
-                has_pinned_mtls_dir,
+                pinned_mtls_dir.as_deref(),
                 cmd.command_id,
             )?;
         }
@@ -1675,6 +1705,18 @@ async fn lookup_secret_purge_target(
     } else {
         None
     };
+    if let Some(proj) = proj {
+        let store = Arc::clone(&state.store);
+        let author = session.actor_id.clone();
+        tokio::task::spawn_blocking(move || {
+            store.read_snapshot(move |conn, _ctx| {
+                ensure_command_author_not_blocked(conn, &author, cid, Some(proj))
+            })
+        })
+        .await
+        .map_err(|_| internal_ipc_error("Lecture de la suspension interrompue", Some(cid)))?
+        .map_err(|e| store_error_to_ipc_error(&e, Some(cid)))?;
+    }
     Ok(Some((proj, opaque_ref)))
 }
 
@@ -1715,15 +1757,20 @@ async fn handle_revoke_secret_reference(
     let purge_target =
         lookup_secret_purge_target(state, session, cid, cmd.project_id, &secret_ref_id).await?;
 
-    let remote_revocation_supported =
-        matches!(payload.revocation, Some(RevocationScope::LocalAndRemote));
+    let remote_requested = matches!(payload.revocation, Some(RevocationScope::LocalAndRemote));
+    let remote_revocation_supported = false;
+    let default_result_ref = if remote_requested && !remote_revocation_supported {
+        format!("secret-reference:{secret_ref_id}:remote-revocation-unsupported")
+    } else {
+        format!("secret-reference:{secret_ref_id}")
+    };
     let secret_ref_id_for_purge = secret_ref_id.clone();
     let prepared = simple_prepared_command(
         session,
         cmd.clone(),
         AggregateKind::SecretReference,
         ReceiptState::Completed,
-        Some(format!("secret-reference:{secret_ref_id}")),
+        Some(default_result_ref),
         CommandMutation::RevokeSecretReference {
             secret_ref_id,
             reason,
@@ -3959,6 +4006,7 @@ async fn finalize_restore_step3_outcome(
 fn resolve_action_project_conn(
     conn: &Connection,
     cid: CommandId,
+    author: &unleash_domain::ActorId,
     action_id: ActionId,
     cmd_project: Option<ProjectId>,
     allowed: Option<&HashSet<ProjectId>>,
@@ -3994,6 +4042,8 @@ fn resolve_action_project_conn(
             not_found_projection("Action introuvable ou masquée").with_command_id(cid)
         ));
     }
+    // L'enveloppe peut taire le projet : la suspension se vérifie aussi sur celui de l'action.
+    ensure_command_author_not_blocked(conn, author, cid, entity_proj)?;
     Ok(Ok(entity_proj))
 }
 
@@ -4088,10 +4138,11 @@ async fn handle_resolve_action_approval(
     let store = Arc::clone(&state.store);
     let aid = payload.action_id;
     let cmd_proj = cmd.project_id;
+    let author = session.actor_id.clone();
     let allowed = session.allowed_projects.clone();
     let scope_res = tokio::task::spawn_blocking(move || {
         store.read_snapshot(move |conn, _ctx| {
-            resolve_action_project_conn(conn, cid, aid, cmd_proj, allowed.as_ref())
+            resolve_action_project_conn(conn, cid, &author, aid, cmd_proj, allowed.as_ref())
         })
     })
     .await
@@ -4361,17 +4412,24 @@ async fn handle_reconcile_action(
     let store = Arc::clone(&state.store);
     let aid = payload.action_id;
     let cmd_proj = cmd.project_id;
+    let author = session.actor_id.clone();
     let allowed = session.allowed_projects.clone();
     let obs_ev = payload.observation_evidence_id;
     let ev_ref_str = payload.evidence_ref.clone();
 
     let precheck = tokio::task::spawn_blocking(move || {
         store.read_snapshot(move |conn, _ctx| {
-            let entity_proj =
-                match resolve_action_project_conn(conn, cid, aid, cmd_proj, allowed.as_ref())? {
-                    Ok(p) => p,
-                    Err(ipc) => return Ok(Err(ipc)),
-                };
+            let entity_proj = match resolve_action_project_conn(
+                conn,
+                cid,
+                &author,
+                aid,
+                cmd_proj,
+                allowed.as_ref(),
+            )? {
+                Ok(p) => p,
+                Err(ipc) => return Ok(Err(ipc)),
+            };
             Ok(Ok(resolve_reconcile_evidence_conn(
                 conn,
                 outcome,
@@ -4451,6 +4509,7 @@ fn parse_action_outcome_disposition(
 fn precheck_resolve_outcome_conn(
     conn: &Connection,
     cid: CommandId,
+    author: &unleash_domain::ActorId,
     aid: ActionId,
     cmd_proj: Option<ProjectId>,
     allowed: Option<&HashSet<ProjectId>>,
@@ -4458,7 +4517,8 @@ fn precheck_resolve_outcome_conn(
     evidence_ids: &[EvidenceId],
     ev_ref: Option<&str>,
 ) -> Result<Result<(), IpcError>, StoreError> {
-    let entity_proj = match resolve_action_project_conn(conn, cid, aid, cmd_proj, allowed)? {
+    let entity_proj = match resolve_action_project_conn(conn, cid, author, aid, cmd_proj, allowed)?
+    {
         Ok(p) => p,
         Err(ipc) => return Ok(Err(ipc)),
     };
@@ -4522,6 +4582,7 @@ async fn handle_resolve_action_outcome(
     let store = Arc::clone(&state.store);
     let aid = payload.action_id;
     let cmd_proj = cmd.project_id;
+    let author = session.actor_id.clone();
     let allowed = session.allowed_projects.clone();
     let evidence_ids = payload.evidence_ids.clone();
     let ev_ref = payload.evidence_ref.clone();
@@ -4530,6 +4591,7 @@ async fn handle_resolve_action_outcome(
             precheck_resolve_outcome_conn(
                 conn,
                 cid,
+                &author,
                 aid,
                 cmd_proj,
                 allowed.as_ref(),
@@ -4580,7 +4642,178 @@ async fn handle_resolve_action_outcome(
     Ok(receipt)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DisposeRecoveryScopePayload {
+    scope_id: String,
+    restore_id: RestoreId,
+    reason: String,
+    policy_scope_kind: String,
+    policy_scope_id: String,
+    policy_revision: i64,
+    #[serde(default)]
+    evidence_digests: Vec<Sha256Digest>,
+    dependency_budget_impact: String,
+}
+
+async fn handle_dispose_recovery_scope(
+    state: &Arc<DaemonRuntimeState>,
+    session: &AuthenticatedSession,
+    cmd: &CommandEnvelope,
+) -> Result<CommandReceipt, IpcError> {
+    let cid = cmd.command_id;
+    if session.allowed_projects.is_some() {
+        return Err(access_denied_cmd(
+            cid,
+            "DisposeRecoveryScope exige une portée administrative globale",
+        ));
+    }
+    if cmd.project_id.is_some() {
+        return Err(invalid_command_arg(
+            cid,
+            "DisposeRecoveryScope est une commande globale (project_id interdit)",
+        ));
+    }
+    let payload: DisposeRecoveryScopePayload =
+        decode_command_payload(cmd, "Payload DisposeRecoveryScope invalide")?;
+    let store = Arc::clone(&state.store);
+    let cmd_auth = cmd.authority_generation;
+    let agg_id = cmd.aggregate_id;
+    let actor_id = session.actor_id.clone();
+    tokio::task::spawn_blocking(move || -> Result<CommandReceipt, IpcError> {
+        let check_scope = payload.scope_id.clone();
+        let check_restore = payload.restore_id.to_string();
+        let check_pol_kind = payload.policy_scope_kind.clone();
+        let check_pol_id = payload.policy_scope_id.clone();
+        store
+            .read_snapshot(|conn, _ctx| {
+                let daemon = read_daemon_row_conn(conn)?;
+                if cmd_auth != daemon.authority_generation {
+                    return Err(StoreError::StaleAuthorityGeneration {
+                        expected: daemon.authority_generation,
+                        actual: cmd_auth,
+                        command_id: Some(cid),
+                    });
+                }
+                let global_freeze: Option<i64> = conn
+                    .query_row(
+                        "SELECT global_freeze FROM recovery_scope_freezes WHERE scope_id = ?1 AND restore_id = ?2",
+                        params![check_scope, check_restore],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(StoreError::from_rusqlite)?;
+                if global_freeze == Some(1)
+                    && (check_pol_kind != "global" || check_pol_id != "global")
+                {
+                    return Err(StoreError::Unauthorized(
+                        "global freeze disposition requires global policy scope".to_owned(),
+                    ));
+                }
+                Ok(())
+            })
+            .map_err(|e| store_error_to_ipc_error(&e, Some(cid)))?;
+        if payload.restore_id.as_uuid().is_nil() || payload.restore_id.as_uuid() != agg_id {
+            return Err(invalid_command_arg(
+                cid,
+                "DisposeRecoveryScope : restore_id doit égaler aggregate_id",
+            ));
+        }
+        if payload.scope_id.trim().is_empty() {
+            return Err(invalid_command_arg(
+                cid,
+                "DisposeRecoveryScope : scope_id obligatoire",
+            ));
+        }
+        let disposition = unleash_store::ScopeFreezeDisposition {
+            scope_id: payload.scope_id,
+            restore_id: payload.restore_id,
+            decision_receipt_id: ReceiptId::from_uuid(cid.as_uuid()),
+            caller: CallerAuthority {
+                actor_id: actor_id.clone(),
+                role: CallerRole::HumanOperator,
+            },
+            reason: payload.reason,
+            policy_scope_kind: payload.policy_scope_kind,
+            policy_scope_id: payload.policy_scope_id,
+            policy_revision: payload.policy_revision,
+            evidence_digests: payload.evidence_digests,
+            dependency_budget_impact: payload.dependency_budget_impact,
+        };
+        let _ = store
+            .dispose_frozen_scope(disposition)
+            .map_err(|e| store_error_to_ipc_error(&e, Some(cid)))?;
+        match store
+            .inspect_command_receipt(&actor_id, cid)
+            .map_err(|e| store_error_to_ipc_error(&e, Some(cid)))?
+        {
+            ReceiptInspectionOutcome::Full(inspection) => Ok(inspection.receipt),
+            ReceiptInspectionOutcome::Tombstone { .. } => Err(internal_ipc_error(
+                "Reçu DisposeRecoveryScope introuvable après engagement",
+                Some(cid),
+            )),
+        }
+    })
+    .await
+    .map_err(|_| internal_ipc_error("Exécution DisposeRecoveryScope interrompue", Some(cid)))?
+}
+
 // ---------------------------------------------------------------------------
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepairAccountingMismatchPayload {
+    reason: String,
+    #[serde(default)]
+    release_orphan_capacity_reservations: bool,
+}
+
+async fn handle_repair_accounting_mismatch(
+    state: &Arc<DaemonRuntimeState>,
+    session: &AuthenticatedSession,
+    cmd: &CommandEnvelope,
+) -> Result<CommandReceipt, IpcError> {
+    let cid = cmd.command_id;
+    if session.allowed_projects.is_some() {
+        return Err(access_denied_cmd(
+            cid,
+            "RepairAccountingMismatch exige une portée administrative globale",
+        ));
+    }
+    if cmd.project_id.is_some() {
+        return Err(invalid_command_arg(
+            cid,
+            "RepairAccountingMismatch est une commande globale (project_id interdit)",
+        ));
+    }
+    let payload: RepairAccountingMismatchPayload =
+        decode_command_payload(cmd, "Payload RepairAccountingMismatch invalide")?;
+    let store = Arc::clone(&state.store);
+    let req = unleash_store::RepairAccountingRequest {
+        actor_id: session.actor_id.clone(),
+        caller_role: CallerRole::HumanOperator,
+        command_id: cid,
+        request_id: cmd.request_id,
+        authority_generation: cmd.authority_generation,
+        reason: payload.reason,
+        release_orphan_capacity_reservations: payload.release_orphan_capacity_reservations,
+    };
+    let outcome = tokio::task::spawn_blocking(move || store.repair_accounting_mismatch(req))
+        .await
+        .map_err(|_| internal_ipc_error("Réparation comptable interrompue", Some(cid)))?
+        .map_err(|e| store_error_to_ipc_error(&e, Some(cid)))?;
+    if !outcome.replayed {
+        publish_committed_events_ordered(
+            state,
+            outcome.receipt.event_cursor.stream_id,
+            outcome.receipt.event_cursor.sequence.as_u64(),
+            1,
+            &[],
+        )
+        .await;
+    }
+    Ok(outcome.receipt)
+}
+
 // 10. ResumeRecoveredInvocation (command)
 // ---------------------------------------------------------------------------
 
@@ -4827,8 +5060,10 @@ fn parse_subject_kind(raw: &str, command_id: CommandId) -> Result<SubjectKind, I
         "provider_account" | "provider_profile" => Ok(SubjectKind::ProviderAccount),
         "connector_account" => Ok(SubjectKind::ConnectorAccount),
         "skill" => Ok(SubjectKind::Skill),
-        "automation" => Ok(SubjectKind::Automation),
-        "client" => Ok(SubjectKind::Client),
+        "automation" | "client" => Err(invalid_command_arg(
+            command_id,
+            "subject_kind non pris en charge pour suspension directe (utiliser RevokeAutomationVersion pour une automatisation)",
+        )),
         "workflow" => Ok(SubjectKind::Workflow),
         _ => Err(invalid_command_arg(
             command_id,
@@ -4979,30 +5214,6 @@ fn check_subject_entity_project_conn(
         }
     }
 
-    if expected_pid.is_some() {
-        let has_in_scope: bool = conn.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM subject_suspensions
-                WHERE subject_kind = ?1 AND subject_id = ?2
-                  AND scope_kind = ?3 AND scope_id = ?4
-            )",
-            params![kind.as_str(), subject_id, eff_scope_kind, eff_scope_id],
-            |r| r.get(0),
-        )?;
-        let has_foreign_only: bool = !has_in_scope
-            && conn.query_row(
-                "SELECT EXISTS(
-                    SELECT 1 FROM subject_suspensions
-                    WHERE subject_kind = ?1 AND subject_id = ?2
-                      AND (scope_kind != ?3 OR scope_id != ?4)
-                )",
-                params![kind.as_str(), subject_id, eff_scope_kind, eff_scope_id],
-                |r| r.get(0),
-            )?;
-        if has_foreign_only {
-            return Ok(false);
-        }
-    }
     Ok(true)
 }
 

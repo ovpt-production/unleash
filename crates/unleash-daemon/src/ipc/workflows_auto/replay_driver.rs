@@ -1465,19 +1465,40 @@ impl ReplayActionPort for DurableReplayPort<'_> {
             });
         }
         let run_str = self.run_id.to_string();
-        let state = self
+        let (state, revoked) = self
             .runtime
             .store
             .read_snapshot(|conn, _| {
-                Ok(conn
+                let st = conn
                     .query_row(
                         "SELECT state FROM workflow_runs WHERE run_id = ?1",
                         [&run_str],
                         |r| r.get::<_, String>(0),
                     )
-                    .optional()?)
+                    .optional()?;
+                let is_revoked: bool = conn.query_row(
+                    "SELECT EXISTS(
+                         SELECT 1 FROM automation_runs ar
+                         JOIN automation_versions av ON av.automation_version_id = ar.automation_version_id
+                         JOIN registry_versions rv ON rv.registry_version_id = av.registry_version_id
+                         WHERE ar.run_id = ?1 AND rv.publication_state = 'revoked'
+                         UNION ALL
+                         SELECT 1 FROM workflow_runs wr
+                         JOIN workflow_versions wv ON wv.workflow_version_id = wr.workflow_version_id
+                         WHERE wr.run_id = ?1 AND wv.visibility = 'revoked'
+                     )",
+                    [&run_str],
+                    |r| r.get(0),
+                )?;
+                Ok((st, is_revoked))
             })
             .map_err(map_store_err_to_automation)?;
+        if revoked {
+            self.interrupted = true;
+            return Err(AutomationError::PermissionDenied {
+                reason: "version d'automatisation révoquée".to_owned(),
+            });
+        }
         if state.as_deref() != Some("running") {
             self.interrupted = true;
             self.pause_requested = state.as_deref() == Some("blocked");

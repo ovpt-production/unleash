@@ -283,7 +283,7 @@ fn build_preparation(
             .ok_or_else(|| unavailable("pièce de génération absente"))
     };
     let secret_refs = match profile.auth() {
-        ProviderAuthentication::None => vec![],
+        ProviderAuthentication::None | ProviderAuthentication::PinnedTokenFile { .. } => vec![],
         ProviderAuthentication::SecretRef { secret_ref }
         | ProviderAuthentication::CustomHeader { secret_ref, .. } => vec![secret_ref.clone()],
         _ => return Err(unavailable("authentification du profil non reconnue")),
@@ -446,6 +446,7 @@ pub(crate) fn commit_tx(
     }
     if prepared.enforce_budget_accounts
         && resolved.profile.configuration.payload.locality() == DataLocality::ApprovedRemote
+        && !crate::provider_probes::is_none_local_private_pricing(tx, &prepared.preparation)?
     {
         let snapshot =
             crate::provider_probes::profile(tx, &prepared.preparation.profile_version_ref)?;

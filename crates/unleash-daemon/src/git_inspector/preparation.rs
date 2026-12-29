@@ -7,8 +7,8 @@ use std::time::Duration;
 use serde_json::json;
 use tokio::{fs, time::Instant};
 use unleash_protocol::{
-    ErrorCode, GitObjectFormat, GitObjectId, InventoryCoverageStatus, IpcError, ReasonCode,
-    RetryClass, canonical_sha256, git_integration::PrepareIntegrationPayload,
+    ErrorCode, GitObjectFormat, GitObjectId, IpcError, ReasonCode, RetryClass, canonical_sha256,
+    git_integration::PrepareIntegrationPayload,
 };
 use unleash_store::FastForwardGitEvidence;
 
@@ -47,7 +47,7 @@ pub(crate) async fn inspect(
             "La branche cible est checkout ou réservée par une opération Git",
         ));
     }
-    if inventory.coverage.status != InventoryCoverageStatus::Complete {
+    if !inventory.branches_known() {
         return Err(IpcError::new(
             ErrorCode::ResourceBusy,
             None,
@@ -277,11 +277,22 @@ pub(crate) async fn allocate(
     let worktree_path = worktree
         .to_str()
         .ok_or_else(|| AllocationError::Refused(invalid("Chemin du worktree non UTF-8")))?;
+    let mut args = git
+        .filters_of(repository)
+        .await
+        .map_err(|error| AllocationError::Refused(to_ipc_error(&error)))?;
     ensure_managed_parent(worktree)
         .await
         .map_err(|_| AllocationError::Unknown)?;
 
-    let mut args = arguments(&WRITE_CONFIG);
+    let lock_reason = worktree
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map_or_else(
+            || String::from("unleash:integration"),
+            |id| format!("unleash:{id}"),
+        );
+    args.extend(arguments(&WRITE_CONFIG));
     args.extend(arguments(&[
         "worktree",
         "add",
@@ -289,7 +300,7 @@ pub(crate) async fn allocate(
         "--no-checkout",
         "--lock",
         "--reason",
-        "Unleash integration candidate",
+        &lock_reason,
         "--",
         worktree_path,
         &payload.source_oid.hex,
@@ -339,3 +350,6 @@ async fn ensure_managed_parent(worktree: &Path) -> Result<(), IpcError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod cldut_050_tests;

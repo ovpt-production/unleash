@@ -722,6 +722,7 @@ struct SourceSubjectRevocationRow {
 struct SourceObjectDeletionRow {
     delete_operation_id: String,
     object_hash: String,
+    object_generation: i64,
     relative_path: String,
     reason: String,
     state: String,
@@ -761,6 +762,7 @@ struct CollectedSourceDelta {
     object_deletions: Vec<SourceObjectDeletionRow>,
     secret_revocations: Vec<SourceSecretRevocationRow>,
     subject_revocations: Vec<SourceSubjectRevocationRow>,
+    def_revocations: (Vec<String>, Vec<(String, String, Vec<serde_json::Value>)>),
     budget_accounts: Vec<SourceBudgetRow>,
     budget_reservations: Vec<SourceReservationRow>,
     capsule_actions: Vec<CapsuleActionDelta>,
@@ -783,6 +785,81 @@ fn source_data_version(conn: &Connection) -> Result<i64, StoreError> {
     Ok(conn.pragma_query_value(None, "data_version", |row| row.get(0))?)
 }
 
+fn rev_tomb(entity_id: String, ts: i64) -> CapsuleTombstoneDelta {
+    CapsuleTombstoneDelta {
+        kind: CapsuleTombstoneKind::SubjectRevocation,
+        entity_id,
+        sub_id: None,
+        status: "revoked".into(),
+        reason: Some("definition_revoked".into()),
+        updated_at_ms: TimestampMs::new(ts),
+    }
+}
+fn collect_definition_revocations(
+    conn: &Connection,
+    d: &mut CollectedSourceDelta,
+) -> Result<(), StoreError> {
+    let mut s1 = conn.prepare("SELECT registry_version_id, published_at_ms FROM registry_versions WHERE publication_state = 'revoked'")?;
+    for row in s1.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? {
+        let (id, ts): (String, i64) = row?;
+        d.tombstones
+            .push(rev_tomb(format!("registry_version:{id}"), ts));
+        d.def_revocations.0.push(id);
+    }
+    let mut s2 = conn.prepare("SELECT scope_kind, scope_id, model_policy_history_json, updated_at_ms FROM settings WHERE model_policy_history_json != '[]'")?;
+    for row in s2.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))? {
+        let (sk, sid, hist, ts): (String, String, String, i64) = row?;
+        let mut revs: Vec<serde_json::Value> = serde_json::from_str(&hist).unwrap_or_default();
+        revs.retain(|f| f["kind"] == "revoked");
+        for rf in &revs {
+            d.tombstones.push(rev_tomb(
+                format!(
+                    "model_policy:{sk}:{sid}:{}@{}",
+                    rf["policy_id"].as_str().unwrap_or(""),
+                    rf["version"].as_u64().unwrap_or(0)
+                ),
+                ts,
+            ));
+        }
+        if !revs.is_empty() {
+            d.def_revocations.1.push((sk, sid, revs));
+        }
+    }
+    Ok(())
+}
+fn apply_definition_revocations(
+    tx: &rusqlite::Transaction<'_>,
+    defs: &(Vec<String>, Vec<(String, String, Vec<serde_json::Value>)>),
+) -> Result<(), StoreError> {
+    for id in &defs.0 {
+        tx.execute("UPDATE registry_versions SET publication_state = 'revoked' WHERE registry_version_id = ?1 AND publication_state != 'revoked'", [id.as_str()])?;
+    }
+    for (sk, sid, revs) in &defs.1 {
+        let Some(cur): Option<String> = tx.query_row("SELECT model_policy_history_json FROM settings WHERE scope_kind = ?1 AND scope_id = ?2", rusqlite::params![sk, sid], |r| r.get(0)).optional()? else { continue };
+        let mut tf: Vec<serde_json::Value> = serde_json::from_str(&cur).unwrap_or_default();
+        let before = tf.len();
+        for rf in revs {
+            let (Some(p), Some(v)) = (rf.get("policy_id"), rf.get("version")) else {
+                continue;
+            };
+            if tf.iter().any(|f| {
+                f.get("kind").and_then(serde_json::Value::as_str) == Some("published")
+                    && f.get("document").and_then(|d| d.get("policy_id")) == Some(p)
+                    && f.get("document").and_then(|d| d.get("version")) == Some(v)
+            }) && !tf.iter().any(|f| {
+                f.get("kind").and_then(serde_json::Value::as_str) == Some("revoked")
+                    && f.get("policy_id") == Some(p)
+                    && f.get("version") == Some(v)
+            }) {
+                tf.push(rf.clone());
+            }
+        }
+        if tf.len() > before {
+            tx.execute("UPDATE settings SET model_policy_history_json = ?1 WHERE scope_kind = ?2 AND scope_id = ?3", rusqlite::params![serde_json::to_string(&tf)?, sk, sid])?;
+        }
+    }
+    Ok(())
+}
 fn open_restore_source(
     req: &RestoreBackupRequest,
     access: OpenFlags,
@@ -1752,7 +1829,7 @@ fn collect_source_delta(
 
         let mut od_stmt = src_conn
             .prepare(
-                "SELECT delete_operation_id, object_hash, relative_path, reason,
+                "SELECT delete_operation_id, object_hash, object_generation, relative_path, reason,
                         state, created_at_ms, completed_at_ms
                  FROM object_deletions",
             )
@@ -1762,11 +1839,12 @@ fn collect_source_delta(
                 Ok(SourceObjectDeletionRow {
                     delete_operation_id: r.get(0)?,
                     object_hash: r.get(1)?,
-                    relative_path: r.get(2)?,
-                    reason: r.get(3)?,
-                    state: r.get(4)?,
-                    created_at_ms: r.get(5)?,
-                    completed_at_ms: r.get(6)?,
+                    object_generation: r.get(2)?,
+                    relative_path: r.get(3)?,
+                    reason: r.get(4)?,
+                    state: r.get(5)?,
+                    created_at_ms: r.get(6)?,
+                    completed_at_ms: r.get(7)?,
                 })
             })
             .map_err(StoreError::from_rusqlite)?;
@@ -1836,7 +1914,7 @@ fn collect_source_delta(
                 "SELECT suspension_id, subject_kind, subject_id, scope_kind, scope_id, status,
                         reason, guard_propagation_state, acted_by_actor, revision,
                         created_at_ms, updated_at_ms
-                 FROM subject_suspensions WHERE status = 'revoked'",
+                 FROM subject_suspensions WHERE status IN ('active', 'suspended', 'revoked')",
             )
             .map_err(StoreError::from_rusqlite)?;
         let subj_rows = subj_stmt
@@ -1859,16 +1937,21 @@ fn collect_source_delta(
             .map_err(StoreError::from_rusqlite)?;
         for item in subj_rows {
             let sr = item.map_err(StoreError::from_rusqlite)?;
-            delta.tombstones.push(CapsuleTombstoneDelta {
-                kind: CapsuleTombstoneKind::SubjectRevocation,
-                entity_id: format!("{}:{}", sr.subject_kind, sr.subject_id),
-                sub_id: Some(sr.scope_id.clone()),
-                status: sr.status.clone(),
-                reason: Some(sr.reason.clone()),
-                updated_at_ms: TimestampMs::new(sr.updated_at_ms),
-            });
+            if sr.status != "active" {
+                delta.tombstones.push(CapsuleTombstoneDelta {
+                    kind: CapsuleTombstoneKind::SubjectRevocation,
+                    entity_id: format!("{}:{}", sr.subject_kind, sr.subject_id),
+                    sub_id: Some(sr.scope_id.clone()),
+                    status: sr.status.clone(),
+                    reason: Some(sr.reason.clone()),
+                    updated_at_ms: TimestampMs::new(sr.updated_at_ms),
+                });
+            }
             delta.subject_revocations.push(sr);
         }
+    }
+    if src_schema_ver >= 3 {
+        collect_definition_revocations(&src_conn, &mut delta)?;
     }
 
     // Receipts postérieurs au snapshot : contenu, cutoff et lignée historiques exacts.
@@ -2506,7 +2589,7 @@ pub(crate) fn execute_restore_backup(
              ON CONFLICT(account_id) DO UPDATE SET
                spent_micros = MAX(budget_accounts.spent_micros, excluded.spent_micros),
                reserved_micros = MAX(budget_accounts.reserved_micros, excluded.reserved_micros),
-               limit_micros = MAX(budget_accounts.limit_micros, excluded.limit_micros),
+               limit_micros = CASE WHEN excluded.revision >= budget_accounts.revision THEN excluded.limit_micros ELSE budget_accounts.limit_micros END,
                revision = MAX(budget_accounts.revision, excluded.revision)",
             rusqlite::params![
                 acc.account_id,
@@ -2711,14 +2794,17 @@ pub(crate) fn execute_restore_backup(
         .map_err(StoreError::from_rusqlite)?;
     }
     for od in &src_delta.object_deletions {
-        let obj_exists: i64 = tx
+        let restored_gen: Option<i64> = tx
             .query_row(
-                "SELECT COUNT(*) FROM object_records WHERE object_hash = ?1",
+                "SELECT object_generation FROM object_records WHERE object_hash = ?1",
                 [od.object_hash.as_str()],
                 |r| r.get(0),
             )
+            .optional()
             .map_err(StoreError::from_rusqlite)?;
-        if obj_exists > 0 {
+        if let Some(current_gen) = restored_gen
+            && current_gen <= od.object_generation
+        {
             tx.execute(
                 "UPDATE object_references
                  SET state = 'tombstone', tombstone_reason = COALESCE(tombstone_reason, ?1)
@@ -2729,8 +2815,8 @@ pub(crate) fn execute_restore_backup(
             tx.execute(
                 "UPDATE object_records
                  SET state = 'tombstone', delete_operation_id = ?1
-                 WHERE object_hash = ?2",
-                rusqlite::params![od.delete_operation_id, od.object_hash],
+                 WHERE object_hash = ?2 AND object_generation <= ?3",
+                rusqlite::params![od.delete_operation_id, od.object_hash, od.object_generation],
             )
             .map_err(StoreError::from_rusqlite)?;
             if od.state == "completed"
@@ -2781,20 +2867,25 @@ pub(crate) fn execute_restore_backup(
                 "INSERT INTO subject_suspensions
                  (suspension_id, subject_kind, subject_id, scope_kind, scope_id, status, reason,
                   guard_propagation_state, acted_by_actor, revision, created_at_ms, updated_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'revoked', ?6, ?7, ?8, ?9, ?10, ?11)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT(subject_kind, subject_id, scope_kind, scope_id) DO UPDATE SET
-                   status = 'revoked',
-                   reason = excluded.reason,
-                   guard_propagation_state = excluded.guard_propagation_state,
-                   acted_by_actor = excluded.acted_by_actor,
+                   status = CASE
+                     WHEN subject_suspensions.status = 'revoked' OR excluded.status = 'revoked' THEN 'revoked'
+                     WHEN excluded.revision >= subject_suspensions.revision THEN excluded.status
+                     ELSE subject_suspensions.status
+                   END,
+                   reason = CASE WHEN excluded.revision >= subject_suspensions.revision THEN excluded.reason ELSE subject_suspensions.reason END,
+                   guard_propagation_state = CASE WHEN excluded.revision >= subject_suspensions.revision THEN excluded.guard_propagation_state ELSE subject_suspensions.guard_propagation_state END,
+                   acted_by_actor = CASE WHEN excluded.revision >= subject_suspensions.revision THEN excluded.acted_by_actor ELSE subject_suspensions.acted_by_actor END,
                    revision = MAX(subject_suspensions.revision, excluded.revision),
-                   updated_at_ms = excluded.updated_at_ms",
+                   updated_at_ms = MAX(subject_suspensions.updated_at_ms, excluded.updated_at_ms)",
                 rusqlite::params![
                     sr.suspension_id,
                     sr.subject_kind,
                     sr.subject_id,
                     sr.scope_kind,
                     sr.scope_id,
+                    sr.status,
                     sr.reason,
                     sr.guard_propagation_state,
                     sr.acted_by_actor,
@@ -2805,6 +2896,9 @@ pub(crate) fn execute_restore_backup(
             )
             .map_err(StoreError::from_rusqlite)?;
         }
+    }
+    if target_schema_ver >= 3 {
+        apply_definition_revocations(&tx, &src_delta.def_revocations)?;
     }
 
     for res in &src_delta.budget_reservations {
@@ -2838,6 +2932,19 @@ pub(crate) fn execute_restore_backup(
             .map_err(StoreError::from_rusqlite)?;
         }
     }
+
+    tx.execute(
+        "UPDATE budget_accounts
+         SET reserved_micros = COALESCE(
+             (SELECT SUM(r.reserved_micros)
+              FROM budget_reservations r
+              WHERE r.account_id = budget_accounts.account_id
+                AND r.state IN ('held', 'unknown')),
+             0
+         )",
+        [],
+    )
+    .map_err(StoreError::from_rusqlite)?;
 
     let frozen_json = serde_json::to_string(&frozen_scopes_vec)?;
     let imported_manifest_json = if capsule_manifest_entries.is_empty() {
@@ -3000,6 +3107,11 @@ pub(crate) fn execute_restore_backup(
 }
 
 #[cfg(test)]
+mod cldb_393_tests;
+#[cfg(test)]
+mod cldb_400_tests;
+
+#[cfg(test)]
 mod historical_manifest_tests {
     use super::*;
     use unleash_domain::IdGeneratorPort;
@@ -3135,3 +3247,7 @@ fn t_f002_m16_restore_rechecks_contents_before_publication() {
     crate::backup::copy_verified_object(&src, &dst, &entry).unwrap();
     assert_eq!(fs::read(&dst).unwrap(), bytes);
 }
+
+#[cfg(test)]
+#[path = "cldb_430_tests.rs"]
+mod cldb_430_tests;

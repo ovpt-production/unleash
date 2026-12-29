@@ -2245,7 +2245,7 @@ async fn security_recovery_12_ops_secrets_approvals_reconcile_subjects_and_resum
     );
     assert_eq!(
         after_rev.items[0].remote_revocation_state,
-        RemoteRevocationState::Pending
+        RemoteRevocationState::Unsupported
     );
 
     // 5. ResolveActionApproval (refus digest divergent + succès approve + rejeu)

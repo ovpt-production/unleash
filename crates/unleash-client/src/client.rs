@@ -175,6 +175,49 @@ impl UnleashClient {
         }
     }
 
+    /// Soumet une commande (et segments optionnels) en relâchant `q` pendant l'IPC.
+    ///
+    /// # Errors
+    /// Propage les erreurs de corrélation, de découpage, d'IPC ou de transport.
+    pub async fn submit_unlocked(
+        &mut self,
+        q: &tokio::sync::Mutex<CommandCorrelationQueue>,
+        cmd: CommandId,
+        req: RequestId,
+        bytes: Option<&[u8]>,
+        now: i64,
+    ) -> Result<CommandReceipt, ClientError> {
+        let h = self.conn.hello();
+        let segs = bytes
+            .map(|b| build_upload_segments(cmd, b, h.max_frame_bytes, h.suggested_segment_bytes))
+            .transpose()?
+            .map(|(s, _)| s);
+        let env = q.lock().await.prepare_attempt(cmd, req, now)?;
+        let mut sent = Ok(());
+        for s in segs.iter().flatten() {
+            sent = self.conn.send_json_frame(s, "ClientUploadSegment").await;
+            if sent.is_err() {
+                break;
+            }
+        }
+        let mut out = match sent {
+            Ok(()) => self.send_command(&env).await,
+            Err(e) => Err(e),
+        };
+        if matches!(out, Err(ClientError::Disconnected { .. }))
+            && segs.is_some()
+            && let Some(e) = self.conn.try_read_trailing_ipc_error().await
+        {
+            out = Err(ClientError::Remote(e));
+        }
+        if let Ok(ref r) = out {
+            q.lock().await.record_receipt(cmd, r.clone(), now)?;
+        } else if let Err(ClientError::Remote(e)) = out {
+            return self.record_remote_error(&mut *q.lock().await, cmd, e, now);
+        }
+        out
+    }
+
     fn record_remote_error<T>(
         &self,
         queue: &mut CommandCorrelationQueue,

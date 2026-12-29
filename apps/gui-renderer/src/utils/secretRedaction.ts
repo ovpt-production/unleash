@@ -66,8 +66,20 @@ const REDACTION_RULES: readonly RedactionRule[] = [
   {
     category: "key_value_secret",
     pattern:
-      /(\b(?:x-goog-api-key|x-api-key|api[_-]?key|password|passwd|client_secret|secret_token|access_token|refresh_token)\b\s*[:=]\s*["']?)[^\s"',;}{`]+(["']?)/gi,
-    replace: "$1[SECRET_MASQUÉ]$2",
+      /(\b(?:x-goog-api-key|x-api-key|api[_-]?key|password|passwd|client_secret|secret_token|access_token|refresh_token)\b\\?["']?\s*[:=]\s*)(?:\\"(?:\\\\(?:\\"|\\\\|[^\\\r\n])|\\[^"\\\r\n]|[^"\\\r\n])+\\"|(["'])(?:(?!\2)[^\\\r\n]|\\.)+\2|(["'])[^\s"',;}{`]+|(?!(?:null|true|false)(?:$|[\s"',;}{`]))(?!\\")[^\s"',;}{`]+)/gi,
+    replace: (match: string, prefix: string) => {
+      const value = match.slice(prefix.length);
+      if (value.startsWith('\\"')) {
+        return `${prefix}\\"[SECRET_MASQUÉ]\\"`;
+      }
+      const q = value[0];
+      if (q === '"' || q === "'") {
+        return value.endsWith(q) && value.length >= 2
+          ? `${prefix}${q}[SECRET_MASQUÉ]${q}`
+          : `${prefix}${q}[SECRET_MASQUÉ]`;
+      }
+      return `${prefix}[SECRET_MASQUÉ]`;
+    },
   },
 ];
 

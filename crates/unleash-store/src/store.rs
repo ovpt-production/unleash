@@ -3959,6 +3959,56 @@ impl UnleashStore {
         }
         Ok(report)
     }
+
+    /// Balayage quotidien Q-12 (`control_plane`, max 1/24 h).
+    /// # Errors
+    /// Retourne [`StoreError`].
+    pub fn run_due_automatic_retention_sweep(&self) -> Result<bool, StoreError> {
+        let now = self.config.clock.now_ms().as_i64();
+        let Some(auth) = self.read_snapshot(|conn, _| {
+            let d = read_daemon_state_conn(conn)?;
+            let q = "SELECT COALESCE((SELECT MAX(executed_at_ms) FROM retention_purges WHERE requested_by_actor='control_plane'),(SELECT qualified_at_ms FROM store_runtime_manifests ORDER BY manifest_seq LIMIT 1),?1)";
+            let a: i64 = conn.query_row(q, [d.started_at_ms.as_i64()], |r| r.get(0))?;
+            Ok((d.mode == DaemonMode::Ready && now.saturating_sub(a) >= DAILY_BACKUP_INTERVAL_MS).then_some(d.authority_generation))
+        })? else { return Ok(false); };
+        let (g, cp) = (self.config.id_generator.as_ref(), "control_plane");
+        Ok(self
+            .commit_command(CommitCommandRequest {
+                actor_id: ActorId::new(cp)?,
+                envelope: unleash_protocol::CommandEnvelope {
+                    protocol_version: unleash_protocol::ProtocolVersion,
+                    request_id: unleash_domain::RequestId::from_uuid(g.new_uuid()),
+                    command_id: g.new_command_id(),
+                    authority_generation: auth,
+                    actor_ref: Some(cp.into()),
+                    project_id: None,
+                    aggregate_id: g.new_uuid(),
+                    expected_revision: Revision::INITIAL,
+                    command_type: "PurgeHistory".into(),
+                    payload: serde_json::Map::new(),
+                },
+                target_aggregate: crate::AggregateKind::RetentionPurge,
+                operation_id: None,
+                receipt_state: unleash_protocol::ReceiptState::Accepted,
+                result_ref: None,
+                retention_days_override: None,
+                fence_assertion: None,
+                mutation: CommandMutation::PurgeHistory {
+                    request: RetentionPurgeRequest {
+                        scope_kind: "user".into(),
+                        scope_id: "default".into(),
+                        requested_by_actor: cp.into(),
+                        reason: "balayage quotidien automatique Q-12".into(),
+                        older_than_override_ms: None,
+                        is_automatic_sweep: true,
+                    },
+                },
+                events: vec![],
+                capacity_reservations: vec![],
+                budget_reservations: vec![],
+            })
+            .is_ok())
+    }
 }
 
 fn finish_retention_purge(

@@ -454,6 +454,7 @@ pub(crate) fn commit_tx(
         prepared.caller.actor_id.as_str(),
         Some(project),
     )?;
+    ensure_subject_not_blocked_tx(tx, SubjectKind::Workflow, &run.version, Some(project))?;
     workflow_run_plan::require_run_manifest(tx, &id.to_string(), run.bundle)?;
     prepared.plan.revalidate_start(tx)?;
     if let RunEntryKind::Task(task) = &prepared.entry.kind

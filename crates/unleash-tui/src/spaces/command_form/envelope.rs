@@ -1379,6 +1379,9 @@ fn payload_knowledge_sources(
             );
         }
         OperationName::AssignDocumentScope => {
+            if let Some(cid) = opt_str(map, "connector_account_id") {
+                payload.insert(String::from("connector_account_id"), Value::String(cid));
+            }
             payload.insert(
                 String::from("root"),
                 Value::String(str_or(map, "root", "/Specs")),
@@ -1645,6 +1648,10 @@ fn payload_terminal_lease_io(
     true
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Construction de l'enveloppe des commandes connecteurs (CLDB-453/456/615)"
+)]
 fn payload_connectors(
     op: OperationName,
     map: &BTreeMap<&'static str, String>,
@@ -1681,12 +1688,17 @@ fn payload_connectors(
                     payload.insert(String::from("secret_ref_id"), Value::String(sr));
                 }
                 if *expected_revision > Revision::INITIAL {
-                    payload.insert(
-                        String::from("account_id"),
-                        Value::String(aggregate_id.to_string()),
-                    );
+                    let acc_id =
+                        opt_str(map, "account_id").unwrap_or_else(|| aggregate_id.to_string());
+                    if aggregate_id.to_string() == acc_id {
+                        *aggregate_id = crate::backend::fresh_uuid();
+                    }
+                    payload.insert(String::from("account_id"), Value::String(acc_id));
                 }
             } else {
+                let target_account_id = opt_str(map, "account_id").or_else(|| {
+                    (*expected_revision > Revision::INITIAL).then(|| aggregate_id.to_string())
+                });
                 if *expected_revision > Revision::INITIAL {
                     *aggregate_id = crate::backend::fresh_uuid();
                     *expected_revision = Revision::INITIAL;
@@ -1709,7 +1721,22 @@ fn payload_connectors(
                 {
                     payload.insert(String::from("profile_ref"), Value::String(pref));
                 }
+                if let Some(acc_id) = target_account_id {
+                    payload.insert(String::from("account_id"), Value::String(acc_id));
+                }
                 payload.insert(String::from("pkce"), Value::Bool(true));
+                let scopes: Vec<Value> = opt_str(map, "requested_scopes")
+                    .map(|raw| {
+                        raw.split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| Value::String(s.to_owned()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !scopes.is_empty() {
+                    payload.insert(String::from("requested_scopes"), Value::Array(scopes));
+                }
             }
         }
         OperationName::CancelAccountConnection => {

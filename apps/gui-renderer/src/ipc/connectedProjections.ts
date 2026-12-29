@@ -728,7 +728,9 @@ export function decodeReportSummaryList(value: unknown): ReportSummaryProjection
 }
 
 // Les deux projections locales utilisent titres, paragraphes, listes, citations et fragments en ligne.
-function reportNodeCount(nodes: readonly (MarkdownBlockNode | MarkdownInlineNode)[]): number {
+export function reportNodeCount(
+  nodes: readonly (MarkdownBlockNode | MarkdownInlineNode)[],
+): number {
   return nodes.reduce((count, node) => {
     if ("children" in node) return count + 1 + reportNodeCount(node.children);
     if (node.kind === "list")
