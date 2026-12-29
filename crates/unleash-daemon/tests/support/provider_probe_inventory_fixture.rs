@@ -327,7 +327,8 @@ async fn capture_one(
     expected: NetworkExpectation,
     body: &[u8],
 ) -> TestResult<Capture> {
-    let (mut socket, _) = tokio::time::timeout(Duration::from_secs(30), listener.accept()).await??;
+    let (mut socket, _) =
+        tokio::time::timeout(Duration::from_secs(30), listener.accept()).await??;
     let witness = super::oracles::assert_at_network(&root, &expected)?;
     let mut bytes = Vec::new();
     while !bytes.ends_with(b"\r\n\r\n") {
