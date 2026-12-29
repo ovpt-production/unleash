@@ -39,12 +39,12 @@ fn mission_decision_cmd(
     proj: ProjectId,
     mid: MissionId,
     rev: u64,
-    nonce: u128,
+    seq: u128,
 ) -> (CommandEnvelope, RecordMissionDecisionPayload) {
     let cmd = CommandEnvelope {
         protocol_version: ProtocolVersion,
-        request_id: RequestId::from_u128(0x4360_1000 + nonce),
-        command_id: CommandId::from_u128(0x4360_2000 + nonce),
+        request_id: RequestId::from_u128(0x4360_1000 + seq),
+        command_id: CommandId::from_u128(0x4360_2000 + seq),
         authority_generation: auth,
         actor_ref: None,
         project_id: Some(proj),
@@ -70,12 +70,12 @@ fn goal_decision_cmd(
     proj: ProjectId,
     gid: GoalId,
     rev: u64,
-    nonce: u128,
+    seq: u128,
 ) -> (CommandEnvelope, RecordGoalDecisionPayload) {
     let cmd = CommandEnvelope {
         protocol_version: ProtocolVersion,
-        request_id: RequestId::from_u128(0x4360_3000 + nonce),
-        command_id: CommandId::from_u128(0x4360_4000 + nonce),
+        request_id: RequestId::from_u128(0x4360_3000 + seq),
+        command_id: CommandId::from_u128(0x4360_4000 + seq),
         authority_generation: auth,
         actor_ref: None,
         project_id: Some(proj),
