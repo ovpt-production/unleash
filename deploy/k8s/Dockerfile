@@ -15,7 +15,13 @@ RUN corepack enable
 COPY apps/gui-renderer/package.json apps/gui-renderer/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY apps/gui-renderer ./
-RUN pnpm run build \
+ARG OVPT_BUILD_VERSION=""
+ARG OVPT_GIT_SHA=""
+ARG IMAGE_VERSION=""
+ARG VCS_REF=""
+RUN VITE_OVPT_BUILD_VERSION="${OVPT_BUILD_VERSION:-${IMAGE_VERSION}}" \
+    VITE_OVPT_GIT_SHA="${OVPT_GIT_SHA:-${VCS_REF}}" \
+    pnpm run build \
     && find /src/apps/gui-renderer/dist -type d -exec chmod 0755 {} + \
     && find /src/apps/gui-renderer/dist -type f -exec chmod 0644 {} +
 
@@ -37,10 +43,21 @@ COPY .claude/schemas/skill.schema.json .claude/schemas/skill.schema.json
 COPY crates crates
 COPY --from=gui-builder /src/apps/gui-renderer/dist apps/gui-renderer/dist
 ARG VCS_REF=""
+ARG IMAGE_VERSION=""
+ARG OVPT_BUILD_VERSION=""
+ARG OVPT_GIT_SHA=""
 RUN set -eu; \
     install -d -m 0755 /out /out/etc; \
-    if printf '%s' "${VCS_REF:-}" | grep -Eq '^[0-9a-f]{40}$'; then \
-      export UNLEASH_GIT_REVISION="${VCS_REF}"; \
+    EFFECTIVE_GIT_SHA="${OVPT_GIT_SHA:-${VCS_REF:-}}"; \
+    EFFECTIVE_BUILD_VERSION="${OVPT_BUILD_VERSION:-${IMAGE_VERSION:-}}"; \
+    if [ -n "${EFFECTIVE_GIT_SHA}" ]; then \
+      export OVPT_GIT_SHA="${EFFECTIVE_GIT_SHA}"; \
+    fi; \
+    if [ -n "${EFFECTIVE_BUILD_VERSION}" ]; then \
+      export OVPT_BUILD_VERSION="${EFFECTIVE_BUILD_VERSION}"; \
+    fi; \
+    if printf '%s' "${EFFECTIVE_GIT_SHA}" | grep -Eq '^[0-9a-f]{40}$'; then \
+      export UNLEASH_GIT_REVISION="${EFFECTIVE_GIT_SHA}"; \
     fi; \
     if [ "${BUILDARCH:-}" = "${TARGETARCH:-}" ]; then \
       cargo build --release --locked \
@@ -105,14 +122,19 @@ RUN set -eu; \
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS runtime
 ARG VCS_REF="unknown"
 ARG IMAGE_VERSION="dev"
+ARG OVPT_BUILD_VERSION=""
+ARG OVPT_GIT_SHA=""
 ARG BUILD_DATE=""
 LABEL org.opencontainers.image.title="OVPT Unleash Runtime" \
       org.opencontainers.image.description="OVPT Unleash — Open-source AI agent host (linux/amd64, distroless cc-debian13)" \
       org.opencontainers.image.source="https://github.com/ovpt-production/unleash" \
-      org.opencontainers.image.revision="${VCS_REF}" \
-      org.opencontainers.image.version="${IMAGE_VERSION}" \
+      org.opencontainers.image.revision="${OVPT_GIT_SHA:-${VCS_REF}}" \
+      org.opencontainers.image.version="${OVPT_BUILD_VERSION:-${IMAGE_VERSION}}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.licenses="Apache-2.0"
+
+ENV OVPT_BUILD_VERSION="${OVPT_BUILD_VERSION}" \
+    OVPT_GIT_SHA="${OVPT_GIT_SHA}"
 
 COPY --from=rust-builder --chown=0:0 /out/etc/passwd /etc/passwd
 COPY --from=rust-builder --chown=0:0 /out/etc/group /etc/group

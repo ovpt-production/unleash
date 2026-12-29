@@ -1,7 +1,7 @@
 {
   "name": "@unleash/gui-renderer",
   "private": true,
-  "version": "1.0.0",
+  "version": "26.12.29",
   "type": "module",
   "packageManager": "pnpm@10.34.9",
   "scripts": {

@@ -28,7 +28,7 @@ members = [
 exclude = ["spikes"]
 
 [workspace.package]
-version = "1.0.0"
+version = "26.12.29"
 edition = "2024"
 rust-version = "1.94.1"
 license = "Apache-2.0"
@@ -62,29 +62,29 @@ lto = "thin"
 codegen-units = 1
 
 [workspace.dependencies]
-unleash-domain = { version = "1.0.0", path = "crates/unleash-domain" }
-unleash-protocol = { version = "1.0.0", path = "crates/unleash-protocol" }
-unleash-platform = { version = "1.0.0", path = "crates/unleash-platform" }
-unleash-client = { version = "1.0.0", path = "crates/unleash-client" }
-unleash-store = { version = "1.0.0", path = "crates/unleash-store" }
-unleash-harness = { version = "1.0.0", path = "crates/unleash-harness" }
-unleash-action-broker = { version = "1.0.0", path = "crates/unleash-action-broker" }
-unleash-guard-adapter = { version = "1.0.0", path = "crates/unleash-guard-adapter" }
-unleash-scheduler = { version = "1.0.0", path = "crates/unleash-scheduler" }
-unleash-agent-worker = { version = "1.0.0", path = "crates/unleash-agent-worker" }
-unleash-testkit = { version = "1.0.0", path = "crates/unleash-testkit" }
-unleash-browser = { version = "1.0.0", path = "crates/unleash-browser" }
-unleash-connectors = { version = "1.0.0", path = "crates/unleash-connectors" }
-unleash-model-router = { version = "1.0.0", path = "crates/unleash-model-router" }
-unleash-process-host = { version = "1.0.0", path = "crates/unleash-process-host" }
+unleash-domain = { version = "26.12.29", path = "crates/unleash-domain" }
+unleash-protocol = { version = "26.12.29", path = "crates/unleash-protocol" }
+unleash-platform = { version = "26.12.29", path = "crates/unleash-platform" }
+unleash-client = { version = "26.12.29", path = "crates/unleash-client" }
+unleash-store = { version = "26.12.29", path = "crates/unleash-store" }
+unleash-harness = { version = "26.12.29", path = "crates/unleash-harness" }
+unleash-action-broker = { version = "26.12.29", path = "crates/unleash-action-broker" }
+unleash-guard-adapter = { version = "26.12.29", path = "crates/unleash-guard-adapter" }
+unleash-scheduler = { version = "26.12.29", path = "crates/unleash-scheduler" }
+unleash-agent-worker = { version = "26.12.29", path = "crates/unleash-agent-worker" }
+unleash-testkit = { version = "26.12.29", path = "crates/unleash-testkit" }
+unleash-browser = { version = "26.12.29", path = "crates/unleash-browser" }
+unleash-connectors = { version = "26.12.29", path = "crates/unleash-connectors" }
+unleash-model-router = { version = "26.12.29", path = "crates/unleash-model-router" }
+unleash-process-host = { version = "26.12.29", path = "crates/unleash-process-host" }
 portable-pty = "0.9.0"
-unleash-daemon = { version = "1.0.0", path = "crates/unleash-daemon" }
-unleash-aifm-bootstrap = { version = "1.0.0", path = "crates/unleash-aifm-bootstrap" }
-unleash-gui-core = { version = "1.0.0", path = "crates/unleash-gui-core" }
-unleash-gui = { version = "1.0.0", path = "crates/unleash-gui" }
-unleash-web = { version = "1.0.0", path = "crates/unleash-web" }
-unleash-tui = { version = "1.0.0", path = "crates/unleash-tui" }
-unleash-update = { version = "1.0.0", path = "crates/unleash-update" }
+unleash-daemon = { version = "26.12.29", path = "crates/unleash-daemon" }
+unleash-aifm-bootstrap = { version = "26.12.29", path = "crates/unleash-aifm-bootstrap" }
+unleash-gui-core = { version = "26.12.29", path = "crates/unleash-gui-core" }
+unleash-gui = { version = "26.12.29", path = "crates/unleash-gui" }
+unleash-web = { version = "26.12.29", path = "crates/unleash-web" }
+unleash-tui = { version = "26.12.29", path = "crates/unleash-tui" }
+unleash-update = { version = "26.12.29", path = "crates/unleash-update" }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 tauri = { version = "2.13.1" }
 tauri-build = { version = "2.8.1" }

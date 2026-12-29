@@ -26,10 +26,18 @@ use unleash_store::persist_sync::{
 
 use crate::persist_sync_loop::{PersistSyncRetryState, SyncLogAction};
 
+const DAEMON_VERSION: &str = match option_env!("OVPT_BUILD_VERSION") {
+    Some(v) if !v.is_empty() => v,
+    _ => match option_env!("UNLEASH_RELEASE_VERSION") {
+        Some(v) if !v.is_empty() => v,
+        _ => env!("CARGO_PKG_VERSION"),
+    },
+};
+
 #[derive(Debug, Parser)]
 #[command(
     name = "unleashd",
-    version = option_env!("UNLEASH_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+    version = DAEMON_VERSION,
     about = "OVPT Unleash user daemon"
 )]
 #[expect(

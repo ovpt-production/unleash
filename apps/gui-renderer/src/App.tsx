@@ -55,6 +55,11 @@ import {
   type RestoredRouteTarget,
 } from "./ipc/router";
 import { useWorkspaceCatalog } from "./ipc/useWorkspaceCatalog";
+import {
+  buildFallbackProductVersion,
+  fetchProductVersion,
+  type ProductVersionInfo,
+} from "./ipc/version";
 import { AgentTreePanel } from "./components/AgentTreePanel";
 import {
   HomeConnectionNotice,
@@ -669,6 +674,9 @@ export function App({
     [effectiveDemoMode, providedTransport, webTransport],
   );
   const [webAuthStatus, setWebAuthStatus] = useState<WebAuthStatus | null>(null);
+  const [productVersion, setProductVersion] = useState<ProductVersionInfo>(() =>
+    buildFallbackProductVersion(),
+  );
   const [webAuthProbeState, setWebAuthProbeState] = useState<WebAuthProbeState>(() =>
     isAutoWebMode ? "pending" : "ready",
   );
@@ -691,6 +699,20 @@ export function App({
   const isWebAuthUnreachable =
     isAutoWebMode && webAuthStatus === null && webAuthProbeState === "unreachable";
   const blockAutoDaemonReads = isWebAuthPending || isWebAuthBlocked || loggingOut;
+  useEffect(() => {
+    if (!isAutoWebMode || blockAutoDaemonReads || isWebAuthUnreachable) {
+      return;
+    }
+    const controller = new AbortController();
+    void fetchProductVersion({ signal: controller.signal }).then((resolved) => {
+      if (!controller.signal.aborted) {
+        setProductVersion(resolved);
+      }
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [blockAutoDaemonReads, isAutoWebMode, isWebAuthUnreachable]);
   const [themePreference, setThemePreference] = useState<ThemePreference>(
     () => initialTheme ?? readThemePreference() ?? DEFAULT_THEME_PREFERENCE,
   );
@@ -2715,6 +2737,7 @@ export function App({
                   narrow={isNarrowNav}
                   expanded={isNarrowNav ? mobileExpanded : desktopExpanded}
                   enterpriseMode={isEnterpriseMode}
+                  versionInfo={productVersion}
                   onSelect={selectSpace}
                   onClose={handleCloseMobileNav}
                   onAdvancedOpenChange={setNavAdvancedOpen}

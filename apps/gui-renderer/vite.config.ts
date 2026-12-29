@@ -5,8 +5,14 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
 const isVitest = Boolean(process.env.VITEST);
+const pkgJson = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as {
+  readonly version?: string;
+};
 
 export default defineConfig({
+  define: {
+    __OVPT_PKG_VERSION__: JSON.stringify(pkgJson.version ?? "26.12.29"),
+  },
   plugins: [
     ...(isVitest ? [] : [tailwindcss()]),
     react(),

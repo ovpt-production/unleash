@@ -31,6 +31,7 @@ pub mod server;
 pub mod session;
 pub mod skills_sync;
 pub mod sse;
+pub mod version;
 
 pub use auth::{
     AuthRuntime, DataWorkspaceScopeStatus, PersistentWorkspaceStatus, WebAuthStatus,
@@ -75,6 +76,10 @@ pub use skills_sync::{
     SyncedSkillEntry, SyncedSkillsCatalog,
 };
 pub use sse::DEFAULT_SSE_HEARTBEAT_INTERVAL;
+pub use version::{
+    PRODUCT_NAME, ProductVersionInfo, UNKNOWN_REVISION, VersionSources, resolve_product_version,
+    resolve_product_version_from_env,
+};
 
 #[cfg(test)]
 mod cldb_405_tests;
