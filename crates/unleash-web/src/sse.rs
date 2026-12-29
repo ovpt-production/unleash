@@ -548,6 +548,7 @@ pub(crate) struct SseBody {
     heartbeat: Pin<Box<Sleep>>,
     heartbeat_interval: Duration,
     shutdown_rx: watch::Receiver<bool>,
+    session_live: Box<dyn Fn() -> bool + Send + Sync>,
     _lease: StreamLease,
     finished: bool,
 }
@@ -558,6 +559,7 @@ impl SseBody {
         lease: StreamLease,
         heartbeat_interval: Duration,
         shutdown_rx: watch::Receiver<bool>,
+        session_live: Box<dyn Fn() -> bool + Send + Sync>,
     ) -> BoxBody<Bytes, std::io::Error> {
         let interval = heartbeat_interval.max(Duration::from_millis(10));
         let body = Self {
@@ -565,6 +567,7 @@ impl SseBody {
             heartbeat: Box::pin(tokio::time::sleep(interval)),
             heartbeat_interval: interval,
             shutdown_rx,
+            session_live,
             _lease: lease,
             finished: false,
         };
@@ -581,7 +584,7 @@ impl Body for SseBody {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
         let this = self.get_mut();
-        if this.finished || *this.shutdown_rx.borrow() {
+        if this.finished || *this.shutdown_rx.borrow() || !(this.session_live)() {
             this.finished = true;
             return Poll::Ready(None);
         }

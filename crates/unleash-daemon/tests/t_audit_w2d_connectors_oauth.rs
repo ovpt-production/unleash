@@ -141,7 +141,11 @@ struct RsaOidcAuthority {
 
 impl RsaOidcAuthority {
     fn new(kid: &str) -> Self {
-        let dir = local_test_dir("w2d-rsa").unwrap();
+        let dir = tempfile::Builder::new()
+            .prefix("rsa")
+            .rand_bytes(3)
+            .tempdir()
+            .unwrap();
         let key_path = dir.path().join("oidc-rsa.pem");
         let keygen_out = Command::new("/usr/bin/openssl")
             .args([
@@ -334,6 +338,7 @@ struct MockProviderState {
     expected_notion_token: String,
     notion_bot_id: String,
     notion_ws_id: String,
+    notion_ws_name: String,
     notion_scopes: Vec<String>,
     expected_mcp_token: String,
     mcp_subject_id: String,
@@ -373,6 +378,7 @@ impl Default for MockProviderState {
             expected_notion_token: "tok-notion-sec004".to_owned(),
             notion_bot_id: "bot-notion-alice-1".to_owned(),
             notion_ws_id: "ws-notion-1".to_owned(),
+            notion_ws_name: "Workspace E2E".to_owned(),
             notion_scopes: vec!["read_content".to_owned()],
             expected_mcp_token: "tok-mcp-sec004".to_owned(),
             mcp_subject_id: "svc-mcp-docs-1".to_owned(),
@@ -775,7 +781,7 @@ fn route_mock_provider(
                 "type": "bot",
                 "bot": {
                     "workspace_id": st.notion_ws_id,
-                    "workspace_name": "Workspace E2E"
+                    "workspace_name": st.notion_ws_name
                 },
                 "scopes": st.notion_scopes
             }),
@@ -3233,4 +3239,329 @@ async fn audit_sec004_no_local_secretref_promotion_and_attributed_revalidation_a
 
     drop(cli_u3);
     h_u3.shutdown_graceful("no-probe done").await.unwrap();
+}
+
+#[tokio::test]
+async fn cldb_449_notion_workspace_rename_preserves_binding_and_legacy_account() {
+    let authority = Arc::new(RsaOidcAuthority::new("k-rsa-cldb449"));
+    let mock = MockOAuthProviderServer::start(authority).await;
+    {
+        let mut st = mock.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.expected_notion_token = "tok-notion-449-init".to_owned();
+        st.notion_bot_id = "bot-notion-449".to_owned();
+        st.notion_ws_id = "11111111-1111-4111-8111-111111111111".to_owned();
+        st.notion_ws_name = "Espace A".to_owned();
+    }
+
+    let data = tempfile::Builder::new()
+        .prefix("d")
+        .rand_bytes(3)
+        .tempdir()
+        .unwrap();
+    let rdv = tempfile::Builder::new()
+        .prefix("r")
+        .rand_bytes(3)
+        .tempdir()
+        .unwrap();
+    std::fs::set_permissions(rdv.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let keyring = Arc::new(LocalSecureKeyring::new());
+    let proj = ProjectId::from_u128(0x4490_0001);
+    let runtime = ConnectorRuntimeConfig {
+        notion: mock.notion_config(),
+        ..ConnectorRuntimeConfig::default()
+    };
+
+    let boot = start_daemon_with_cfg(
+        data.path(),
+        rdv.path(),
+        Arc::clone(&keyring) as Arc<dyn KeyringPort>,
+        runtime.clone(),
+        proj,
+    )
+    .await;
+    boot.shutdown_graceful("schema").await.unwrap();
+
+    let new_acc = Uuid::from_u128(0x4491_0001);
+    let legacy_acc = Uuid::from_u128(0x4491_0002);
+    let tamper_acc = Uuid::from_u128(0x4491_0003);
+    let n_issuer = format!("{}/notion/v1", mock.base_url);
+
+    let mut sc = StoreConfig::new(data.path());
+    sc.owner_uid = effective_uid();
+    let new_acc_str = new_acc.to_string();
+    let legacy_acc_str = legacy_acc.to_string();
+    let tamper_acc_str = tamper_acc.to_string();
+    let n_issuer_c = n_issuer.clone();
+    tokio::task::spawn_blocking(move || {
+        let store = UnleashStore::open(sc).unwrap();
+        store
+            .execute_in_writer_tx(WriteCriticality::Normal, move |tx, now| {
+                for (sec_id, opaque, aid) in [
+                    ("ref-a", "keychain://ovpt/test/ref-a", &new_acc_str),
+                    ("ref-b", "keychain://ovpt/test/ref-b", &new_acc_str),
+                    ("ref-c", "keychain://ovpt/test/ref-c", &legacy_acc_str),
+                    ("ref-d", "keychain://ovpt/test/ref-d", &legacy_acc_str),
+                    ("ref-e", "keychain://ovpt/test/ref-e", &tamper_acc_str),
+                ] {
+                    tx.execute(
+                        "INSERT INTO secret_references(secret_ref_id,opaque_secret_ref,namespace,purpose,secret_kind,target_kind,target_id,scope_kind,scope_id,backend_kind,status,revision,created_at_ms,updated_at_ms)
+                         VALUES(?1,?2,'connectors','connector_auth','bearer_token','connector',?3,'user','default','local_keyring','active',1,?4,?4)",
+                        rusqlite::params![sec_id, opaque, aid, now.as_i64()],
+                    )?;
+                }
+                // Compte Notion hérité déjà lié à un ancien nom d'espace ("Ancien Libellé").
+                let legacy_payload = json!({
+                    "provider_kind": "notion",
+                    "principal_issuer": n_issuer_c,
+                    "principal_subject_type": "integration",
+                    "principal_subject_id": "bot-notion-449",
+                    "tenant_or_workspace_id": "Ancien Libellé",
+                });
+                let legacy_digest = unleash_protocol::canonical_sha256(&legacy_payload)
+                    .unwrap()
+                    .as_prefixed_str();
+                tx.execute(
+                    "INSERT INTO connector_accounts(connector_account_id,provider_kind,client_profile,profile_ref,principal_issuer,principal_subject_type,principal_subject_id,tenant_or_workspace_id,binding_digest,auth_generation,secret_ref_id,consented_scopes_json,state,revision,created_at_ms,updated_at_ms)
+                     VALUES(?1,'notion','internal_token',NULL,?2,'integration','bot-notion-449','Ancien Libellé',?3,1,'ref-c','[\"read_content\"]','active',1,?4,?4)",
+                    rusqlite::params![legacy_acc_str, n_issuer_c, legacy_digest, now.as_i64()],
+                )?;
+                // Compte Notion avec binding_digest altéré en base (même bot et même workspace_id).
+                tx.execute(
+                    "INSERT INTO connector_accounts(connector_account_id,provider_kind,client_profile,profile_ref,principal_issuer,principal_subject_type,principal_subject_id,tenant_or_workspace_id,binding_digest,auth_generation,secret_ref_id,consented_scopes_json,state,revision,created_at_ms,updated_at_ms)
+                     VALUES(?1,'notion','internal_token',NULL,?2,'integration','bot-notion-449','Ancien Libellé','sha256:0000000000000000000000000000000000000000000000000000000000000000',1,'ref-e','[\"read_content\"]','active',1,?3,?3)",
+                    rusqlite::params![tamper_acc_str, n_issuer_c, now.as_i64()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        store.shutdown().unwrap();
+    })
+    .await
+    .unwrap();
+
+    for (opaque, tok) in [
+        ("keychain://ovpt/test/ref-a", "tok-notion-449-init"),
+        ("keychain://ovpt/test/ref-b", "tok-notion-449-rot"),
+        ("keychain://ovpt/test/ref-c", "tok-notion-449-init"),
+        ("keychain://ovpt/test/ref-d", "tok-notion-449-rot"),
+        ("keychain://ovpt/test/ref-e", "tok-notion-449-rot"),
+    ] {
+        keyring
+            .store(
+                &SecretRef::new(opaque).unwrap(),
+                SecretString::new(tok.into()),
+            )
+            .unwrap();
+    }
+
+    let h = start_daemon_with_cfg(
+        data.path(),
+        rdv.path(),
+        Arc::clone(&keyring) as Arc<dyn KeyringPort>,
+        runtime,
+        proj,
+    )
+    .await;
+    let mut cli = UnleashClient::connect(ClientConfig::new(
+        h.socket_path().to_path_buf(),
+        ClientKind::Cli,
+        "cldb-449",
+    ))
+    .await
+    .unwrap();
+
+    // 1. Connexion initiale d'un nouveau compte Notion : doit lier workspace_id stable (ws-449-stable).
+    let conn_receipt = cli
+        .send_command(&cmd_env(
+            &cli,
+            0x4492_0001,
+            new_acc,
+            Revision::INITIAL,
+            "ConnectAccount",
+            json!({
+                "provider": "notion",
+                "auth_mode": "secret_ref",
+                "client_profile": "internal_token",
+                "secret_ref_id": "ref-a",
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(conn_receipt.state, ReceiptState::Completed);
+
+    let initial_proj = get_account(&mut cli, &new_acc.to_string(), 0x4492_0002).await;
+    assert_eq!(
+        initial_proj.tenant_or_workspace_id.as_deref(),
+        Some("11111111-1111-4111-8111-111111111111"),
+        "CLDB-449: la liaison Notion doit retenir workspace_id stable et non workspace_name"
+    );
+
+    // 2. Renommage de l'espace Notion ("Espace A" -> "Espace B") sans changer workspace_id ni bot :
+    //    TestConnectorAccount doit rester Active sur le nouveau compte ET sur le compte hérité.
+    {
+        let mut st = mock.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.notion_ws_name = "Espace B".to_owned();
+    }
+    cli.send_command(&cmd_env(
+        &cli,
+        0x4492_0003,
+        new_acc,
+        Revision::new(initial_proj.revision),
+        "TestConnectorAccount",
+        json!({ "connector_account_id": new_acc.to_string(), "provider": "notion" }),
+    ))
+    .await
+    .unwrap();
+    let after_rename = get_account(&mut cli, &new_acc.to_string(), 0x4492_0004).await;
+    assert_eq!(
+        after_rename.status,
+        ConnectorAccountState::Active,
+        "CLDB-449: renommer l'espace Notion ne doit pas passer le compte en IdentityMismatch"
+    );
+
+    cli.send_command(&cmd_env(
+        &cli,
+        0x4492_0005,
+        legacy_acc,
+        Revision::new(1),
+        "TestConnectorAccount",
+        json!({ "connector_account_id": legacy_acc.to_string(), "provider": "notion" }),
+    ))
+    .await
+    .unwrap();
+    let legacy_after_test = get_account(&mut cli, &legacy_acc.to_string(), 0x4492_0006).await;
+    assert_eq!(
+        legacy_after_test.status,
+        ConnectorAccountState::Active,
+        "CLDB-449: un compte Notion hérité lié à l'ancien nom doit rester Active pour le même bot"
+    );
+
+    // 3. Reconnexion (rotation de jeton) sur le compte hérité après renommage : doit réussir.
+    {
+        let mut st = mock.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.expected_notion_token = "tok-notion-449-rot".to_owned();
+    }
+    let recon_legacy = cli
+        .send_command(&cmd_env(
+            &cli,
+            0x4492_0007,
+            Uuid::from_u128(0x4499_0001),
+            Revision::new(legacy_after_test.revision),
+            "ConnectAccount",
+            json!({
+                "provider": "notion",
+                "account_id": legacy_acc.to_string(),
+                "auth_mode": "secret_ref",
+                "secret_ref_id": "ref-d",
+            }),
+        ))
+        .await
+        .expect("CLDB-449: la reconnexion d'un compte Notion hérité après renommage doit réussir");
+    assert_eq!(recon_legacy.state, ReceiptState::Completed);
+
+    // 4. Témoin négatif : un autre bot doit toujours être refusé en IdentityMismatch.
+    {
+        let mut st = mock.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.notion_bot_id = "bot-notion-intrus".to_owned();
+    }
+    let intruder_err = assert_ipc_error(
+        cli.send_command(&cmd_env(
+            &cli,
+            0x4492_0008,
+            Uuid::from_u128(0x4499_0002),
+            Revision::new(after_rename.revision),
+            "ConnectAccount",
+            json!({
+                "provider": "notion",
+                "account_id": new_acc.to_string(),
+                "auth_mode": "secret_ref",
+                "secret_ref_id": "ref-b",
+            }),
+        ))
+        .await,
+        ErrorCode::CapabilityDenied,
+    );
+    assert_eq!(
+        intruder_err.reason_code,
+        Some(ReasonCode::AccountIdentityMismatch),
+        "CLDB-449: un bot différent doit rester bloqué en AccountIdentityMismatch"
+    );
+    let legacy_after_recon = get_account(&mut cli, &legacy_acc.to_string(), 0x4492_000c).await;
+    let legacy_intruder_err = assert_ipc_error(
+        cli.send_command(&cmd_env(
+            &cli,
+            0x4492_000d,
+            Uuid::from_u128(0x4499_0004),
+            Revision::new(legacy_after_recon.revision),
+            "ConnectAccount",
+            json!({
+                "provider": "notion",
+                "account_id": legacy_acc.to_string(),
+                "auth_mode": "secret_ref",
+                "secret_ref_id": "ref-d",
+            }),
+        ))
+        .await,
+        ErrorCode::CapabilityDenied,
+    );
+    assert_eq!(
+        legacy_intruder_err.reason_code,
+        Some(ReasonCode::AccountIdentityMismatch),
+        "CLDB-449: un bot différent sur compte Notion hérité doit rester bloqué"
+    );
+
+    // 5. Témoin négatif : même bot mais autre workspace_id UUID -> AccountIdentityMismatch.
+    {
+        let mut st = mock.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.notion_bot_id = "bot-notion-449".to_owned();
+        st.notion_ws_id = "22222222-2222-4222-8222-222222222222".to_owned();
+    }
+    let after_intruder = get_account(&mut cli, &new_acc.to_string(), 0x4492_000e).await;
+    let other_ws_err = assert_ipc_error(
+        cli.send_command(&cmd_env(
+            &cli,
+            0x4492_0009,
+            Uuid::from_u128(0x4499_0003),
+            Revision::new(after_intruder.revision),
+            "ConnectAccount",
+            json!({
+                "provider": "notion",
+                "account_id": new_acc.to_string(),
+                "auth_mode": "secret_ref",
+                "secret_ref_id": "ref-b",
+            }),
+        ))
+        .await,
+        ErrorCode::CapabilityDenied,
+    );
+    assert_eq!(
+        other_ws_err.reason_code,
+        Some(ReasonCode::AccountIdentityMismatch),
+        "CLDB-449: un changement de workspace_id UUID pour le même bot doit être bloqué"
+    );
+
+    // 6. Témoin négatif : binding_digest altéré en base doit basculer en IdentityMismatch.
+    {
+        let mut st = mock.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.notion_ws_id = "11111111-1111-4111-8111-111111111111".to_owned();
+    }
+    cli.send_command(&cmd_env(
+        &cli,
+        0x4492_000a,
+        tamper_acc,
+        Revision::new(1),
+        "TestConnectorAccount",
+        json!({ "connector_account_id": tamper_acc.to_string(), "provider": "notion" }),
+    ))
+    .await
+    .unwrap();
+    let tamper_after = get_account(&mut cli, &tamper_acc.to_string(), 0x4492_000b).await;
+    assert_eq!(
+        tamper_after.status,
+        ConnectorAccountState::IdentityMismatch,
+        "CLDB-449: un binding_digest corrompu ne doit pas passer via le repli Notion"
+    );
+
+    drop(cli);
+    h.shutdown_graceful("CLDB-449 done").await.unwrap();
 }

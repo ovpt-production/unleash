@@ -85,7 +85,7 @@ pub struct BackupObjectEntry {
     pub byte_length: u64,
 }
 
-/// Manifeste durable et signé d'une sauvegarde complète (`<backup_dir>/manifest.json`).
+/// Manifeste durable d'une sauvegarde complète (`<backup_dir>/manifest.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupManifest {
     /// Identifiant du job de sauvegarde.
@@ -116,6 +116,12 @@ pub struct BackupManifest {
     pub retention_tier: BackupRetentionTier,
     /// Horodatage de création.
     pub created_at_ms: TimestampMs,
+    /// Empreinte SHA-256 de `db.sqlite` calculée après fermeture du snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub db_sha256: Option<Sha256Digest>,
+    /// Taille exacte en octets de `db.sqlite` au snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub db_byte_length: Option<u64>,
 }
 
 /// Demande de création d'une sauvegarde complète (`PrepareBackup`).
@@ -1148,6 +1154,7 @@ pub(crate) fn reconcile_pending_backup_cleanups_tx(
 
 fn apply_q12_rotation(
     tx: &rusqlite::Transaction<'_>,
+    now_ms: TimestampMs,
     backups_dir: &Path,
     current_dest: &Path,
     tier: BackupRetentionTier,
@@ -1156,9 +1163,15 @@ fn apply_q12_rotation(
     let _ =
         reconcile_pending_backup_cleanups_tx(tx, backups_dir, Some(current_dest), fault_injector)?;
 
+    let policy =
+        crate::projects_settings::resolve_effective_retention_tx(tx, now_ms, "user", "default")?;
     let keep = match tier {
-        BackupRetentionTier::Daily => 7_usize,
-        BackupRetentionTier::Weekly => 4_usize,
+        BackupRetentionTier::Daily => {
+            usize::try_from(policy.local_backups_daily.max(1)).unwrap_or(usize::MAX)
+        }
+        BackupRetentionTier::Weekly => {
+            usize::try_from(policy.local_backups_weekly.max(1)).unwrap_or(usize::MAX)
+        }
         BackupRetentionTier::Manual => return Ok(()),
     };
 
@@ -1271,6 +1284,32 @@ pub(crate) fn tx_abandon_backup_job(
         "sauvegarde interrompue abandonnée et pins relâchés"
     );
     Ok(())
+}
+
+/// Abandonne au redémarrage les jobs de sauvegarde interrompus (`preparing`/`copying`).
+pub(crate) fn abandon_interrupted_backup_jobs_tx(
+    tx: &rusqlite::Transaction<'_>,
+    now_ms: TimestampMs,
+) -> Result<usize, StoreError> {
+    tx.execute(
+        "UPDATE backup_requests SET state = 'blocked', block_reason = 'preflight_failed', revision = revision + 1
+         WHERE state = 'executing'",
+        [],
+    )?;
+    let mut stmt = tx.prepare(
+        "SELECT j.backup_id FROM backup_jobs j
+         WHERE j.state IN ('preparing', 'copying', 'verifying')",
+    )?;
+    let ids: Vec<String> = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    drop(stmt);
+    for raw in &ids {
+        if let Ok(backup_id) = raw.parse::<BackupId>() {
+            tx_abandon_backup_job(tx, now_ms, backup_id)?;
+        }
+    }
+    Ok(ids.len())
 }
 
 fn prevalidate_backup_destination(destination: &Path) -> Result<(), StoreError> {
@@ -1585,11 +1624,43 @@ fn validate_managed_root_metadata(metadata: &fs::Metadata) -> Result<(), StoreEr
     Ok(())
 }
 
+fn continue_backup_from_barrier(
+    config: &StoreConfig,
+    writer: &StoreWriterHandle,
+    cutpoints: &dyn CutpointObserver,
+    req: &PrepareBackupRequest,
+    context: BackupBarrierContext,
+) -> Result<BackupManifest, StoreError> {
+    let (backup_id, source_auth, reserved) =
+        (context.backup_id, context.source_auth, context.reserved);
+    let res = continue_backup_from_barrier_inner(config, writer, cutpoints, req, context);
+    if let Err(ref err) = res
+        && !matches!(
+            err,
+            StoreError::CutpointInjected { .. } | StoreError::BackupStorageBudgetExceeded { .. }
+        )
+    {
+        let auth_s = source_auth.to_string();
+        let _ = writer.submit_immediate_blocking(WriteCriticality::Critical, false, move |tx, now_ms| {
+            if let Some(request) = reserved {
+                tx.execute(
+                    "UPDATE backup_requests SET state = 'blocked', block_reason = 'preflight_failed', revision = revision + 1
+                     WHERE backup_id = ?1 AND authority_generation = ?2 AND state = 'executing'",
+                    rusqlite::params![request.backup_id.to_string(), auth_s],
+                )?;
+            }
+            let _ = tx_abandon_backup_job(tx, now_ms, backup_id);
+            Ok(())
+        });
+    }
+    res
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "Suite du protocole C11 depuis une barrière déjà durable, commune aux chemins historique et réservé"
 )]
-fn continue_backup_from_barrier(
+fn continue_backup_from_barrier_inner(
     config: &StoreConfig,
     writer: &StoreWriterHandle,
     cutpoints: &dyn CutpointObserver,
@@ -1712,6 +1783,8 @@ fn continue_backup_from_barrier(
         let _ = verify_sqlite_integrity_and_fks(&verify_conn)?;
     }
 
+    let db_sha256 = Some(file_digest(&snapshot_db_path)?);
+    let db_byte_length = Some(fs::metadata(&snapshot_db_path)?.len());
     let manifest_path = req.destination_dir.join("manifest.json");
     let mut manifest = BackupManifest {
         backup_id,
@@ -1728,6 +1801,8 @@ fn continue_backup_from_barrier(
         coverage: req.coverage.clone(),
         retention_tier: req.retention_tier,
         created_at_ms,
+        db_sha256,
+        db_byte_length,
     };
 
     let verifying_json = serde_json::to_vec_pretty(&manifest)?;
@@ -1849,7 +1924,14 @@ fn continue_backup_from_barrier(
             )?
         } else {
             if reserved.is_none() {
-                apply_q12_rotation(tx, &backups_root, &dest_owned, tier, fault_injector.as_ref())?;
+                apply_q12_rotation(
+                    tx,
+                    now_ms,
+                    &backups_root,
+                    &dest_owned,
+                    tier,
+                    fault_injector.as_ref(),
+                )?;
             }
             Vec::new()
         };
@@ -1899,6 +1981,28 @@ pub(crate) fn validate_backup_dir(
     }
 
     ensure_standalone_snapshot(backup_dir)?;
+    if manifest.db_sha256.is_some() != manifest.db_byte_length.is_some() {
+        return Err(StoreError::RestoreIncomplete(
+            "manifeste incomplet : db_sha256 et db_byte_length doivent être fournis ensemble"
+                .to_owned(),
+        ));
+    }
+    if let Some(expected_len) = manifest.db_byte_length {
+        let actual_len = fs::metadata(&db_path)?.len();
+        if actual_len != expected_len {
+            return Err(StoreError::StorageCorrupt(format!(
+                "taille de db.sqlite divergente dans la sauvegarde ({actual_len} != {expected_len})"
+            )));
+        }
+    }
+    if let Some(ref expected_hash) = manifest.db_sha256 {
+        let actual_hash = file_digest(&db_path)?;
+        if actual_hash != *expected_hash {
+            return Err(StoreError::StorageCorrupt(format!(
+                "empreinte SHA-256 de db.sqlite corrompue dans la sauvegarde ({actual_hash} != {expected_hash})"
+            )));
+        }
+    }
     let conn = Connection::open_with_flags(
         &db_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -1934,6 +2038,9 @@ pub(crate) fn validate_backup_dir(
         foreign_key_violations,
     })
 }
+
+#[cfg(test)]
+mod cldb_392_tests;
 
 pub(crate) fn hydrate_snapshot_file(
     local: &StoreConfig,
@@ -2227,3 +2334,6 @@ pub(crate) fn run_bounded_export(
         complete: true,
     })
 }
+
+#[cfg(test)]
+mod cldb_401_tests;

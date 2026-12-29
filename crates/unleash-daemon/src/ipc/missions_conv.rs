@@ -2167,6 +2167,20 @@ fn project_setup_preview(
     };
     let mut steps = preview.planned_creations;
     steps.extend(preview.post_apply_remaining_steps);
+    let unknown_or_stale_items: Vec<String> = preview
+        .missing_prerequisites
+        .iter()
+        .filter(|item| item.starts_with("policy_ref:"))
+        .cloned()
+        .collect();
+    let covered_permissions: Vec<String> = detail
+        .document
+        .policy_refs
+        .iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty() && !unknown_or_stale_items.contains(&format!("policy_ref:{p}")))
+        .map(str::to_owned)
+        .collect();
     SetupPreviewProjection {
         draft_id: preview.draft_id.to_string(),
         template_id: base_template,
@@ -2179,7 +2193,7 @@ fn project_setup_preview(
         locality: None,
         estimated_budget_micros: detail.document.budget_limit_micros,
         potential_effects: Vec::new(),
-        covered_permissions: detail.document.policy_refs.clone(),
+        covered_permissions,
         missing_permissions: preview.missing_prerequisites,
         input_refs: vec![
             TypedRef {
@@ -2195,7 +2209,7 @@ fn project_setup_preview(
                 digest: None,
             },
         ],
-        unknown_or_stale_items: Vec::new(),
+        unknown_or_stale_items,
     }
 }
 
@@ -4733,10 +4747,7 @@ fn resolve_message_audience(
         None if effective_mission.is_some() => StoreMessageAudience::Mission,
         None => StoreMessageAudience::Project,
     };
-    if !is_legacy_replay
-        && store_audience == StoreMessageAudience::Direct
-        && payload.recipient_agent_id.is_some()
-    {
+    if !is_legacy_replay && payload.recipient_agent_id.is_some() {
         reject_direct_message_under_forbidden_run(
             store,
             effective_mission,
@@ -4960,6 +4971,10 @@ fn reject_direct_message_under_forbidden_run(
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "cldb_435_tests.rs"]
+mod cldb_435_tests;
+
 async fn handle_request_interruption(
     state: &Arc<DaemonRuntimeState>,
     session: &AuthenticatedSession,
@@ -4984,6 +4999,25 @@ async fn handle_request_interruption(
     })
     .await?;
 
+    let targets = match receipt.result_ref.as_deref() {
+        Some(r) if r.starts_with("interruption:invocation:") => {
+            vec![InvocationId::from_uuid(receipt.aggregate_id)]
+        }
+        Some(r) if r.starts_with("interruption:mission:") => {
+            let mid = receipt.aggregate_id.to_string();
+            let s = Arc::clone(&state.store);
+            tokio::task::spawn_blocking(move || {
+                s.read_snapshot(|conn, _| {
+                    let mut st = conn.prepare("SELECT DISTINCT i.invocation_id FROM invocations i WHERE i.state IN ('admitted','running','checkpointing','reconciling') AND (i.run_id IN (SELECT run_id FROM workflow_runs WHERE mission_id=?1) OR i.agent_id IN (SELECT agent_id FROM mission_assignments WHERE mission_id=?1 AND state='active') OR i.agent_id IN (SELECT leader_agent_id FROM missions WHERE mission_id=?1 AND leader_agent_id IS NOT NULL) OR i.agent_id IN (SELECT owner_agent_id FROM missions WHERE mission_id=?1 AND owner_agent_id IS NOT NULL))")?;
+                    st.query_map([&mid], |row| row.get::<_, String>(0))?.map(|x| x?.parse().map_err(Into::into)).collect::<Result<Vec<_>, StoreError>>()
+                }).unwrap_or_default()
+            }).await.unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+    state
+        .invocation_workers
+        .request_interrupt_invocations(&targets);
     publish_command_events(state, &receipt, 1, newly_committed, false).await;
     Ok(receipt)
 }
@@ -5624,7 +5658,12 @@ fn prepare_closure_inputs(
         cid,
     )?;
     let criteria_satisfied = if subject.policy == StoreCompletionPolicy::Mechanical {
-        !has_failed_runs_for_subject(store, subject.subject_kind, &subject.subject_id, cid)?
+        mechanical_criteria_satisfied_for_subject(
+            store,
+            subject.subject_kind,
+            &subject.subject_id,
+            cid,
+        )?
     } else {
         true
     };
@@ -5869,23 +5908,30 @@ fn execute_record_mission_decision(
     Ok((receipt, newly_committed, extra_cursors))
 }
 
-fn has_failed_runs_for_subject(
+fn mechanical_criteria_satisfied_for_subject(
     store: &UnleashStore,
     subject_kind: &str,
     subject_id: &str,
     cid: CommandId,
 ) -> Result<bool, IpcError> {
     let sql = if subject_kind == "goal" {
-        "SELECT EXISTS(
-            SELECT 1 FROM workflow_runs r
-              JOIN missions m ON m.mission_id = r.mission_id
-             WHERE m.goal_id = ?1 AND r.state = 'failed'
-        )"
+        "SELECT EXISTS(SELECT 1 FROM missions WHERE goal_id = ?1 AND state = 'succeeded')
+            AND NOT EXISTS(SELECT 1 FROM missions WHERE goal_id = ?1 AND state = 'failed')"
     } else {
         "SELECT EXISTS(
-            SELECT 1 FROM workflow_runs
-             WHERE mission_id = ?1 AND state = 'failed'
-        )"
+                SELECT 1 FROM workflow_runs
+                 WHERE mission_id = ?1 AND purpose = 'operational' AND state = 'succeeded'
+            ) AND NOT EXISTS(
+                SELECT 1 FROM workflow_runs f
+                 WHERE f.mission_id = ?1 AND f.purpose = 'operational' AND f.state = 'failed'
+                   AND NOT EXISTS(
+                       SELECT 1 FROM workflow_runs s
+                        WHERE s.mission_id = f.mission_id
+                          AND s.purpose = 'operational'
+                          AND s.predecessor_run_id = f.run_id
+                          AND s.state IN ('succeeded', 'failed')
+                   )
+            )"
     };
     store
         .read_snapshot(|conn, _| {
@@ -6905,3 +6951,10 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "cldb_436_tests.rs"]
+mod cldb_436_tests;
+#[cfg(test)]
+#[path = "cldb_445_tests.rs"]
+mod cldb_445_tests;

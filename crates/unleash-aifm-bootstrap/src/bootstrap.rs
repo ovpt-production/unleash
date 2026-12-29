@@ -716,6 +716,7 @@ pub(crate) async fn execute_bootstrap_to_ack_confirmed_with_manifest(
         manifest_allow_external: manifest.allow_external,
         manifest_model_policy: manifest.model_policy,
         manifest_egress_profile: manifest.egress_profile.clone(),
+        manifest_objective: manifest.objective.clone(),
         materialized_bundle: materialized_bundle.clone(),
         data_workspace_id: resolved_manifest_workspace_id,
     };
@@ -1063,6 +1064,7 @@ fn persist_recovered_acknowledgement_outcome(
         manifest_allow_external: existing.manifest_allow_external,
         manifest_model_policy: existing.manifest_model_policy,
         manifest_egress_profile: existing.manifest_egress_profile.clone(),
+        manifest_objective: existing.manifest_objective.clone(),
         materialized_bundle: existing.materialized_bundle.clone(),
         data_workspace_id: existing.data_workspace_id.clone().or_else(|| {
             validated
@@ -2370,6 +2372,7 @@ mod tests {
             manifest_allow_external: None,
             manifest_model_policy: None,
             manifest_egress_profile: None,
+            manifest_objective: None,
             materialized_bundle: None,
             data_workspace_id: None,
         };

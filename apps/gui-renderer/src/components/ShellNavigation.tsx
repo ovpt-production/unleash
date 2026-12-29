@@ -13,8 +13,10 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { Dialog, Modal, ModalOverlay } from "react-aria-components";
 import { buildCanonicalUrl, readDemoPreserveQuery } from "../ipc/router";
 import type { SpaceId } from "../ipc/types";
+import { buildFallbackProductVersion, type ProductVersionInfo } from "../ipc/version";
 import { getSpaceDefinition } from "../spaces/registry";
 import { ShellIcon } from "./ShellIcon";
+import { VersionBadge } from "./VersionBadge";
 
 export type Destination = SpaceId | "chat" | "automations" | "connectors";
 
@@ -67,6 +69,7 @@ export const ShellNavigation = memo(function ShellNavigation({
   narrow,
   expanded,
   enterpriseMode = false,
+  versionInfo,
   onSelect,
   onClose,
   onAdvancedOpenChange,
@@ -75,10 +78,15 @@ export const ShellNavigation = memo(function ShellNavigation({
   narrow: boolean;
   expanded: boolean;
   enterpriseMode?: boolean;
+  versionInfo?: ProductVersionInfo;
   onSelect: (id: Destination) => void;
   onClose: () => void;
   onAdvancedOpenChange?: (open: boolean) => void;
 }) {
+  const resolvedVersion = useMemo(
+    () => versionInfo ?? buildFallbackProductVersion(),
+    [versionInfo],
+  );
   const tabs = useRef<Map<Destination, HTMLAnchorElement>>(new Map());
   const skillsDescId = useId();
   const activeTab = active === "automations" ? "workflows" : active;
@@ -296,6 +304,9 @@ export const ShellNavigation = memo(function ShellNavigation({
           ))}
         </div>
       )}
+      <div className="sidebar-version-footer">
+        <VersionBadge version={resolvedVersion} />
+      </div>
     </nav>
   );
 

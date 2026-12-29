@@ -82,6 +82,7 @@ pub struct GuiUpdaterPolicy {
     pub timeout: Duration,
     /// Argument passé au binaire installé lors de l'exécution de santé post-échange (`--version` par défaut).
     pub verify_exec_arg: Option<String>,
+    version_explicit: bool,
 }
 
 impl GuiUpdaterPolicy {
@@ -108,11 +109,12 @@ impl GuiUpdaterPolicy {
                 ),
             });
         }
-        let current_version = semver::Version::parse(env!("CARGO_PKG_VERSION")).map_err(|err| {
-            GuiError::InvalidInput {
-                detail: format!("version compilée invalide : {err}"),
-            }
-        })?;
+        let rel = option_env!("UNLEASH_RELEASE_VERSION");
+        let current_version =
+            unleash_update::parse_release_version(rel.unwrap_or(env!("CARGO_PKG_VERSION")))
+                .map_err(|err| GuiError::InvalidInput {
+                    detail: format!("version compilée invalide : {err}"),
+                })?;
         Ok(Self {
             manifest_url,
             trusted_keys,
@@ -122,6 +124,7 @@ impl GuiUpdaterPolicy {
             allow_insecure_loopback_http: false,
             timeout: Duration::from_millis(DEFAULT_GUI_UPDATE_TIMEOUT_MS),
             verify_exec_arg: None,
+            version_explicit: rel.is_some(),
         })
     }
 
@@ -204,6 +207,7 @@ impl GuiUpdaterPolicy {
     /// Reste strictement `None` (*fail-closed* `UpdaterNotConfigured`) si non configuré ou invalide.
     #[must_use]
     pub fn from_compile_time_env() -> Option<Self> {
+        let _ = option_env!("UNLEASH_RELEASE_VERSION")?;
         Self::resolve_compile_time_anchors(
             option_env!("UNLEASH_RELEASE_MANIFEST_URL"),
             option_env!("UNLEASH_RELEASE_PUBLIC_KEY_HEX"),
@@ -216,7 +220,18 @@ impl GuiUpdaterPolicy {
     #[must_use]
     pub fn with_current_version(mut self, version: semver::Version) -> Self {
         self.current_version = version;
+        self.version_explicit = true;
         self
+    }
+
+    fn require_explicit_version(&self) -> Result<(), GuiError> {
+        self.version_explicit
+            .then_some(())
+            .ok_or_else(|| GuiError::InvalidInput {
+                detail: String::from(
+                    "version courante de release absente (UNLEASH_RELEASE_VERSION non définie)",
+                ),
+            })
     }
 
     /// Remplace le triple plateforme cible épinglé par l'hôte.
@@ -455,7 +470,10 @@ struct TargetInspection {
     was_executable: bool,
 }
 
-fn inspect_target_bin(target_path: &Path) -> Result<TargetInspection, UpdateError> {
+fn inspect_target_bin(
+    target_path: &Path,
+    reconcile_orphans: bool,
+) -> Result<TargetInspection, UpdateError> {
     let parent = target_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -464,6 +482,9 @@ fn inspect_target_bin(target_path: &Path) -> Result<TargetInspection, UpdateErro
                 "target_bin doit contenir un répertoire parent explicite",
             ))
         })?;
+    if reconcile_orphans {
+        let _ = unleash_update::reconcile_orphan_rollbacks(target_path, None)?;
+    }
     let meta = match fs::symlink_metadata(target_path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -525,6 +546,7 @@ pub async fn check_release_update(
     host_policy: &GuiUpdaterPolicy,
     request: &GuiUpdateCheckRequest,
 ) -> Result<GuiUpdateCheckResponse, GuiError> {
+    host_policy.require_explicit_version()?;
     let channel = parse_channel(request.channel.as_deref())?;
     let signed = fetch_signed_manifest(host_policy).await?;
 
@@ -623,18 +645,22 @@ pub async fn apply_release_update(
     host_policy: &GuiUpdaterPolicy,
     request: &GuiUpdateApplyRequest,
 ) -> Result<GuiUpdateApplyResponse, GuiError> {
+    host_policy.require_explicit_version()?;
     let channel = parse_channel(request.channel.as_deref())?;
     let expected_version =
         parse_expected_target_version(request.expected_target_version.as_deref())?;
 
     let target_for_check = host_policy.target_bin.clone();
-    let inspection = tokio::task::spawn_blocking(move || inspect_target_bin(&target_for_check))
-        .await
-        .map_err(|err| {
-            GuiError::Update(UpdateError::Transport(format!(
-                "tâche de validation cible interrompue : {err}"
-            )))
-        })??;
+    let reconcile_orphans = !request.dry_run;
+    let inspection = tokio::task::spawn_blocking(move || {
+        inspect_target_bin(&target_for_check, reconcile_orphans)
+    })
+    .await
+    .map_err(|err| {
+        GuiError::Update(UpdateError::Transport(format!(
+            "tâche de validation cible interrompue : {err}"
+        )))
+    })??;
 
     let signed = fetch_signed_manifest(host_policy).await?;
     let policy = UpdatePolicy::new(

@@ -1282,7 +1282,7 @@ dependencies = [
 
 [[package]]
 name = "spike-m0-04-contracts-knowledge"
-version = "0.1.0"
+version = "26.12.29"
 dependencies = [
  "chrono",
  "hex",
@@ -1554,7 +1554,7 @@ checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "unleash-action-broker"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "chrono",
  "hex",
@@ -1575,7 +1575,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-domain"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "hex",
  "serde",
@@ -1587,7 +1587,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-platform"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "bytes",
  "crossterm",
@@ -1612,7 +1612,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-protocol"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "chrono",
  "hex",
@@ -1631,7 +1631,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-testkit"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "dotenvy",
  "secrecy",

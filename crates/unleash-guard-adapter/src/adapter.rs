@@ -1193,6 +1193,24 @@ fn map_http_error_status(reply: &BoundedHttpReply, expected_contract: &str) -> G
         };
         return GuardAdapterError::Unauthorized { reason };
     }
+    if reply.status.is_client_error()
+        && !matches!(
+            reply.status,
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+        )
+    {
+        let reason = match code {
+            Some(c) => format!(
+                "requête rejetée par AI-Guard HTTP {} ({c})",
+                reply.status.as_u16()
+            ),
+            None => format!(
+                "requête rejetée par AI-Guard HTTP {}",
+                reply.status.as_u16()
+            ),
+        };
+        return GuardAdapterError::InvalidRequest { reason };
+    }
     let reason = match code {
         Some(c) => format!("statut HTTP inattendu {} ({c})", reply.status.as_u16()),
         None => format!("statut HTTP inattendu {}", reply.status.as_u16()),
@@ -1589,7 +1607,10 @@ fn validate_optional_response_text(
     Ok(())
 }
 
-fn validate_wire_constraints(constraints: &[GuardConstraint]) -> Result<(), GuardAdapterError> {
+fn validate_wire_constraints(
+    constraints: &[GuardConstraint],
+    config: &GuardAdapterConfig,
+) -> Result<(), GuardAdapterError> {
     if constraints.len() > MAX_WIRE_CONSTRAINTS {
         return Err(GuardAdapterError::MalformedResponse {
             detail: String::from("nombre excessif de contraintes dans la réponse AI-Guard"),
@@ -1597,9 +1618,12 @@ fn validate_wire_constraints(constraints: &[GuardConstraint]) -> Result<(), Guar
     }
     for constraint in constraints {
         validate_response_text("constraint_id", &constraint.constraint_id, MAX_WIRE_STR_LEN)?;
+        ensure_no_response_secret("constraint_id", &constraint.constraint_id, config)?;
         validate_response_text("constraint.kind", &constraint.kind, MAX_WIRE_STR_LEN)?;
+        ensure_no_response_secret("constraint.kind", &constraint.kind, config)?;
         if let Some(group) = &constraint.contradiction_group {
             validate_response_text("contradiction_group", group, MAX_WIRE_STR_LEN)?;
+            ensure_no_response_secret("contradiction_group", group, config)?;
         }
         sanitize_attributes(&constraint.parameters).map_err(|_| {
             GuardAdapterError::MalformedResponse {
@@ -1608,7 +1632,9 @@ fn validate_wire_constraints(constraints: &[GuardConstraint]) -> Result<(), Guar
         })?;
         for (k, v) in &constraint.parameters {
             validate_response_text("constraint.param_key", k, MAX_WIRE_STR_LEN)?;
+            ensure_no_response_secret("constraint.param_key", k, config)?;
             validate_optional_response_text("constraint.param_value", v, MAX_WIRE_STR_LEN)?;
+            ensure_no_response_secret("constraint.param_value", v, config)?;
         }
     }
     Ok(())
@@ -1628,13 +1654,17 @@ fn validate_evaluate_response_semantics(
     validate_response_text("policy_version", &resp.policy_version, MAX_WIRE_STR_LEN)?;
     validate_optional_response_text("reason_code", &resp.reason_code, MAX_WIRE_STR_LEN)?;
     validate_optional_response_text("reason_message", &resp.reason_message, MAX_WIRE_STR_LEN)?;
+    ensure_no_response_secret("evaluation_id", &resp.evaluation_id, config)?;
+    ensure_no_response_secret("policy_version", &resp.policy_version, config)?;
+    ensure_no_response_secret("reason_code", &resp.reason_code, config)?;
+    ensure_no_response_secret("reason_message", &resp.reason_message, config)?;
 
     if matches!(resp.decision, WireGuardDecision::Deny) && resp.reason_code.trim().is_empty() {
         return Err(GuardAdapterError::MalformedResponse {
             detail: String::from("reason_code obligatoire pour une décision Deny"),
         });
     }
-    validate_wire_constraints(&resp.constraints)?;
+    validate_wire_constraints(&resp.constraints, config)?;
     let approval_correlation = validate_decision_constraints(
         resp.decision,
         &resp.constraints,
@@ -1704,7 +1734,7 @@ fn validate_evaluate_v1_1_response_semantics(
             detail: String::from("reason_code obligatoire pour une décision Deny v1.1"),
         });
     }
-    validate_wire_constraints(&resp.constraints)?;
+    validate_wire_constraints(&resp.constraints, config)?;
     let approval_correlation = validate_decision_constraints(
         resp.decision,
         &resp.constraints,

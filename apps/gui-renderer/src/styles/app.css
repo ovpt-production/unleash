@@ -2619,3 +2619,188 @@ time,
     opacity: 0;
   }
 }
+
+/* ── OVPT-VERSION-1 : Badge de version CalVer & Popover « À propos / Version » ── */
+.sidebar-version-footer {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--ovpt-border);
+}
+
+.ovpt-version-widget {
+  position: relative;
+}
+
+.ovpt-version-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--ovpt-border);
+  background-color: var(--ovpt-surface-elevated);
+  color: var(--ovpt-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.ovpt-version-badge:hover {
+  background-color: var(--ovpt-accent-subtle);
+  border-color: var(--ovpt-brand-volt-border);
+  color: var(--ovpt-accent-subtle-ink);
+}
+
+.ovpt-version-badge:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
+}
+
+.ovpt-version-badge-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--radius-pill);
+  background-color: var(--ovpt-brand-volt);
+  border: 1px solid var(--ovpt-brand-volt-border);
+  flex: none;
+}
+
+.ovpt-version-badge-tag {
+  flex: 1 1 auto;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ovpt-version-badge-icon {
+  flex: none;
+}
+
+.ovpt-version-popover {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: calc(100% + var(--space-2));
+  z-index: var(--ovpt-z-popover);
+  inline-size: 260px;
+  max-inline-size: calc(100vw - 2rem);
+  padding: var(--space-3);
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--ovpt-border-strong);
+  background-color: var(--ovpt-popover);
+  color: var(--ovpt-text-primary);
+  box-shadow: var(--ovpt-shadow-lg);
+}
+
+.ovpt-version-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.ovpt-version-popover-title {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ovpt-text-primary);
+}
+
+.ovpt-version-popover-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 0;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ovpt-text-secondary);
+  cursor: pointer;
+}
+
+.ovpt-version-popover-close:hover {
+  background-color: var(--ovpt-surface-elevated);
+  color: var(--ovpt-text-primary);
+}
+
+.ovpt-version-popover-close:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
+}
+
+.ovpt-version-meta {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+}
+
+.ovpt-version-meta-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: 0.8125rem;
+}
+
+.ovpt-version-meta-row dt {
+  color: var(--ovpt-text-secondary);
+  font-weight: 500;
+}
+
+.ovpt-version-meta-row dd {
+  margin: 0;
+  color: var(--ovpt-text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.ovpt-version-popover-actions {
+  display: flex;
+  align-items: center;
+}
+
+.ovpt-version-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--ovpt-cta-bg);
+  background-color: var(--ovpt-cta-bg);
+  color: var(--ovpt-cta-ink);
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.ovpt-version-copy-btn:hover {
+  background-color: var(--ovpt-accent-hover);
+  border-color: var(--ovpt-accent-hover);
+}
+
+.ovpt-version-copy-btn:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
+}

@@ -124,7 +124,8 @@ function spawnPersistentUi(
       UNLEASH_STATE_DIR: stateDir,
       UNLEASH_WEB_DIST_DIR: bins.distDir,
       UNLEASH_DAEMON_BIN: bins.unleashdBin,
-      UNLEASH_GUARD_URL: "https://gateway-mtls.ai-guard.svc:8443",
+      // Aucun AI-Guard ici : hors loopback, l'atelier exigerait son identité GuardPort.
+      UNLEASH_GUARD_URL: "https://127.0.0.1:9",
       UNLEASH_GUARD_MODE: "required_fail_closed",
       UNLEASH_C14_RELAY_URL: "https://aifm-c14.internal/v1",
       UNLEASH_MODEL_PROFILE: "sovereign-c14-mistral",

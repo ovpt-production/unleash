@@ -674,7 +674,10 @@ fn validate_bound_destination(
     let expected_secrets: serde_json::Value = match phase {
         TransportPhase::Connect => serde_json::json!([]),
         TransportPhase::Inventory => match profile.configuration.payload.auth() {
-            unleash_protocol::ProviderAuthentication::None => serde_json::json!([]),
+            unleash_protocol::ProviderAuthentication::None
+            | unleash_protocol::ProviderAuthentication::PinnedTokenFile { .. } => {
+                serde_json::json!([])
+            }
             unleash_protocol::ProviderAuthentication::SecretRef { secret_ref }
             | unleash_protocol::ProviderAuthentication::CustomHeader { secret_ref, .. } => {
                 serde_json::json!([secret_ref.as_opaque_str()])

@@ -144,6 +144,23 @@ fn secret_binding(
 ) -> Result<Option<ProviderSecretBinding>, StoreError> {
     let reference = match payload.auth() {
         ProviderAuthentication::None => return Ok(None),
+        ProviderAuthentication::PinnedTokenFile { .. } => {
+            let Some(token_path) =
+                crate::guard_runtime::lookup_pinned_c14_relay_token_file_for_store(store)
+            else {
+                return Err(StoreError::InvalidArgument {
+                    reason: None,
+                    message: "Jeton relais C14 épinglé absent : impossible d'enregistrer le profil"
+                        .to_owned(),
+                });
+            };
+            unleash_model_router::conversation_transport::read_pinned_auth_token_file(&token_path)
+                .map_err(|_| StoreError::InvalidArgument {
+                    reason: None,
+                    message: "Jeton relais C14 épinglé illisible ou invalide".to_owned(),
+                })?;
+            return Ok(None);
+        }
         ProviderAuthentication::SecretRef { secret_ref }
         | ProviderAuthentication::CustomHeader { secret_ref, .. } => secret_ref,
         _ => return Err(invalid()),

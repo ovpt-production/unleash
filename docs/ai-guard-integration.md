@@ -13,6 +13,8 @@ Quand un contexte de trace OVPT est actif, l’adaptateur transmet `X-Request-ID
   - `guard_optional` : Guard externe avec repli pré-autorisé explicite uniquement sur indisponibilité/timeout (`Unavailable`/`Timeout`) ; un refus d'authentification ou de signature (`Unauthorized`, HTTP 401/403) reste **strictement fail-closed** sans repli local.
   - `guard_required` : fail-closed total — aucune action sensible ne s'exécute si AI-Guard est indisponible ou sa référence secrète révoquée.
   - Épingle de processus : `unleashd --pinned-guard-endpoint <url>`, posée par `unleash worker persistent-ui` avec `UNLEASH_GUARD_URL`, n'admet que `guard_required` vers cet endpoint. Tout autre `ConfigureGuard` est refusé (`InvalidArgument`). Une configuration non conforme en base (fenêtre de démarrage, édition SQLite, restauration) bloque chaque action (`GuardUnavailable`) jusqu'au réalignement.
+  - Identité d'un atelier : `unleashd --pinned-guard-mtls-dir <dossier>`, posé par `unleash worker persistent-ui`, lit à chaque appel le certificat client (`tls.crt`, `tls.key`, `ca.crt`) et l'identité GuardPort qu'AI-Guard émet pour **ce seul atelier** : `workspace-guard.token` (Bearer) et `workspace-guard-hmac.key` (contrôle des réponses signées ; la clé est le texte du fichier, sans décodage). Les deux vont ensemble. Ne jamais y monter le jeton ou la clé du tenant : l'utilisateur de l'atelier peut lire tous les fichiers de son Pod.
+  - Sans `secret_ref_id`, un réglage que l'adaptateur ne pourrait pas utiliser (par exemple hors loopback sans identité d'atelier) est refusé dès `ConfigureGuard` (`InvalidArgument`, motif en clair), au lieu de bloquer ensuite chaque action.
 
 ## 2. Les 3 décisions & boucle d'approbation humaine (`approval_v1`)
 

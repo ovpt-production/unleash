@@ -1221,3 +1221,149 @@ async fn t_m183_airgap_local_llm_503_fails_closed_with_zero_cloud_fallback() -> 
     );
     Ok(())
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Témoin CLDB-194 de bout en bout : envoi, rotation et fichier absent"
+)]
+async fn cldb_194_pinned_token_file_sends_fresh_header_rotates_and_redacts_reflection() -> TestResult
+{
+    let dir = tempfile::tempdir()?;
+    let token_path = dir.path().join("c14-relay.token");
+    std::fs::write(&token_path, "c14-tok-atelier-v1\n")?; // gitleaks:allow (jeton factice de test)
+
+    let tls = TlsFixture::new()?;
+    let broker = BrokerFixture::new()?;
+
+    // Appel 1 : en-tête X-OVPT-C14-Relay-Token envoyé avec tok v1 + x-request-id réfléchissant le jeton expurgé.
+    let listener1 = TcpListener::bind("127.0.0.1:0").await?;
+    let port1 = listener1.local_addr()?.port();
+    let worker1 = serve(
+        listener1,
+        tls.server.clone(),
+        response(
+            "200 OK",
+            "Content-Type: text/event-stream\r\nx-request-id: req-c14-tok-atelier-v1\r\n",
+            COMPLETIONS,
+            COMPLETIONS.len(),
+        ),
+    );
+    let req1 = FrozenRemoteConversationRequest::new(
+        &format!(
+            "https://localhost:{port1}/engine/v1/workspaces/unleash/00420042-0042-0042-0042-004200420042/c14-relay/chat/completions"
+        ),
+        "openai-compatible",
+        ConversationDialect::OpenaiChatCompletions,
+        "fixture-model",
+        ProfileRef::new("prof-c14", 1, Sha256Digest::from_bytes(b"c14"))?,
+        None,
+        DataLocality::ApprovedRemote,
+        &history()?,
+        default_test_limits(),
+    )?
+    .with_placement(PlacementClass::SelfHostedPrivate)?
+    .with_pinned_auth_header_file("X-OVPT-C14-Relay-Token", &token_path)?;
+
+    let manifest_str = req1.action_manifest().to_string();
+    assert!(
+        manifest_str.contains("X-OVPT-C14-Relay-Token"),
+        "le nom d'en-tête épinglé doit être lié au manifeste"
+    );
+    assert!(
+        !manifest_str.contains("c14-tok-atelier-v1")
+            && !manifest_str.contains(&token_path.to_string_lossy().into_owned()),
+        "ni la valeur du jeton ni le chemin fichier ne doivent figurer dans action_manifest"
+    );
+
+    let adopt1 = Adoption::new(false);
+    let exec1 = run(&broker, req1, &adopt1, tls.ca.clone()).await?;
+    let receipt1 = exec1.receipt?;
+    assert_eq!(receipt1.state, ActionState::ObservedSuccess);
+    assert!(exec1.result.is_some());
+    let captured1 = worker1.await??;
+    let raw_req1 = std::str::from_utf8(&captured1.request)?;
+    assert!(
+        raw_req1.contains("POST /engine/v1/workspaces/unleash/00420042-0042-0042-0042-004200420042/c14-relay/chat/completions HTTP/1.1\r\n"),
+        "route C14 préservée : {raw_req1}"
+    );
+    assert!(
+        raw_req1
+            .to_ascii_lowercase()
+            .contains("x-ovpt-c14-relay-token: c14-tok-atelier-v1\r\n"), // gitleaks:allow (jeton factice de test)
+        "CLDB-194: en-tête X-OVPT-C14-Relay-Token absent ou incorrect : {raw_req1}"
+    );
+
+    // Rotation sur disque -> appel 2 lit le nouveau jeton sans redémarrage.
+    std::fs::write(&token_path, "c14-tok-atelier-v2\r\n")?; // gitleaks:allow (jeton factice de test)
+    let listener2 = TcpListener::bind("127.0.0.1:0").await?;
+    let port2 = listener2.local_addr()?.port();
+    let worker2 = serve(
+        listener2,
+        tls.server.clone(),
+        response(
+            "200 OK",
+            "Content-Type: text/event-stream\r\n",
+            COMPLETIONS,
+            COMPLETIONS.len(),
+        ),
+    );
+    let req2 = FrozenRemoteConversationRequest::new(
+        &format!("https://localhost:{port2}/v1/chat/completions"),
+        "openai-compatible",
+        ConversationDialect::OpenaiChatCompletions,
+        "fixture-model",
+        ProfileRef::new("prof-c14", 1, Sha256Digest::from_bytes(b"c14"))?,
+        None,
+        DataLocality::ApprovedRemote,
+        &history()?,
+        default_test_limits(),
+    )?
+    .with_placement(PlacementClass::SelfHostedPrivate)?
+    .with_pinned_auth_header_file("X-OVPT-C14-Relay-Token", &token_path)?;
+    let adopt2 = Adoption::new(false);
+    let broker2 = BrokerFixture::new()?;
+    let exec2 = run(&broker2, req2, &adopt2, tls.ca.clone()).await?;
+    assert!(exec2.result.is_some());
+    let captured2 = worker2.await??;
+    let raw_req2 = std::str::from_utf8(&captured2.request)?;
+    assert!(
+        raw_req2
+            .to_ascii_lowercase()
+            .contains("x-ovpt-c14-relay-token: c14-tok-atelier-v2\r\n"), // gitleaks:allow (jeton factice de test)
+        "CLDB-194: jeton pivoté v2 non relu : {raw_req2}"
+    );
+
+    // Fichier supprimé -> échec fail-closed avant tout appel réseau.
+    std::fs::remove_file(&token_path)?;
+    let req3 = FrozenRemoteConversationRequest::new(
+        &format!("https://localhost:{port2}/v1/chat/completions"),
+        "openai-compatible",
+        ConversationDialect::OpenaiChatCompletions,
+        "fixture-model",
+        ProfileRef::new("prof-c14", 1, Sha256Digest::from_bytes(b"c14"))?,
+        None,
+        DataLocality::ApprovedRemote,
+        &history()?,
+        default_test_limits(),
+    )?
+    .with_placement(PlacementClass::SelfHostedPrivate)?
+    .with_pinned_auth_header_file("X-OVPT-C14-Relay-Token", &token_path)?;
+    let adopt3 = Adoption::new(false);
+    let broker3 = BrokerFixture::new()?;
+    let exec3 = run(&broker3, req3, &adopt3, tls.ca.clone()).await?;
+    assert!(exec3.result.is_none());
+    assert_eq!(adopt3.calls.load(Ordering::SeqCst), 0);
+    assert!(
+        matches!(
+            exec3.receipt,
+            Err(unleash_action_broker::ActionBrokerError::ContractViolation { .. })
+        ),
+        "CLDB-194: fichier jeton supprimé doit échouer fail-closed sans effet, observé {:?}",
+        exec3.receipt
+    );
+    Ok(())
+}
+
+#[path = "cldb_439_tests.rs"]
+mod cldb_439_tests;

@@ -110,7 +110,7 @@ fn main() -> Result<(), GuiError> {
         writeln!(
             std::io::stdout(),
             "unleash-gui {}",
-            env!("CARGO_PKG_VERSION")
+            option_env!("UNLEASH_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
         )
         .map_err(|err| GuiError::Tauri(err.to_string()))?;
         return Ok(());

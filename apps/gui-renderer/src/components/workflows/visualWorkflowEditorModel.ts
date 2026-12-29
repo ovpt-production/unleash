@@ -100,9 +100,12 @@ export function remapWorkflowReferences(
   value: unknown,
   ids: ReadonlyMap<string, string>,
   branchParents: ReadonlyMap<string, string>,
+  branchIds: ReadonlyMap<string, string> = ids,
 ): unknown {
   if (Array.isArray(value))
-    return value.map((child: unknown) => remapWorkflowReferences(child, ids, branchParents));
+    return value.map((child: unknown) =>
+      remapWorkflowReferences(child, ids, branchParents, branchIds),
+    );
   const record = asOptionalRecord(value);
   if (!record || record.source === "literal") return value;
   return Object.fromEntries(
@@ -124,12 +127,12 @@ export function remapWorkflowReferences(
             branch &&
             branchParents.get(branch) === id
           ) {
-            parts[5] = ids.get(branch) ?? branch;
+            parts[5] = branchIds.get(branch) ?? branch;
           }
         }
         return [key, parts.join("/")];
       }
-      return [key, remapWorkflowReferences(child, ids, branchParents)];
+      return [key, remapWorkflowReferences(child, ids, branchParents, branchIds)];
     }),
   );
 }
@@ -287,14 +290,28 @@ export function appendWorkflowNode(
       addedKind,
     );
   }
-  return ensureBudgetForAddedNode(
-    replaceAt(document, keys, {
-      id: nextWorkflowNodeId(document, "sequence"),
-      kind: "sequence",
-      steps: selected ? (selected.kind === "fail" ? [node, selected] : [selected, node]) : [node],
-    }) as WorkflowDocument,
-    addedKind,
-  );
+  const sequenceId = nextWorkflowNodeId(document, "sequence");
+  let updated = replaceAt(document, keys, {
+    id: sequenceId,
+    kind: "sequence",
+    steps: selected ? (selected.kind === "fail" ? [node, selected] : [selected, node]) : [node],
+  }) as WorkflowDocument;
+  // La séquence devient la branche directe. La feuille conserve son identifiant.
+  const group =
+    keys.at(-2) === "branches" ? asOptionalRecord(at(document, keys.slice(0, -2))) : null;
+  if (
+    group?.kind === "parallel" &&
+    typeof group.id === "string" &&
+    typeof selected?.id === "string"
+  ) {
+    updated = remapWorkflowReferences(
+      updated,
+      new Map(),
+      new Map([[selected.id, group.id]]),
+      new Map([[selected.id, sequenceId]]),
+    ) as WorkflowDocument;
+  }
+  return ensureBudgetForAddedNode(updated, addedKind);
 }
 
 export function moveWorkflowNode(

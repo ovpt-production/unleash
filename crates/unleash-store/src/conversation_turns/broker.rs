@@ -141,7 +141,8 @@ pub(crate) fn validate_intent(
         return Err(invalid("conversation_network_target_mismatch"));
     }
     let secrets = match context.profile.payload.auth() {
-        unleash_protocol::ProviderAuthentication::None => json!([]),
+        unleash_protocol::ProviderAuthentication::None
+        | unleash_protocol::ProviderAuthentication::PinnedTokenFile { .. } => json!([]),
         unleash_protocol::ProviderAuthentication::SecretRef { secret_ref }
         | unleash_protocol::ProviderAuthentication::CustomHeader { secret_ref, .. } => {
             json!([secret_ref])

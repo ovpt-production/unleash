@@ -331,15 +331,35 @@ async fn catch_up_replay<S: std::hash::BuildHasher>(
                     .collect();
                 sent_after = sent_after.max(max_scanned);
                 if !filtered.is_empty() {
-                    let frame = SubscribeEventsFrame::Events {
-                        events: filtered,
-                        cursor: EventCursor::new(req.stream_id, Sequence::new(sent_after)),
-                    };
-                    if write_json_frame_timeout(stream, &frame, write_timeout)
-                        .await
-                        .is_err()
-                    {
-                        return None;
+                    let mut pending = std::collections::VecDeque::from([filtered]);
+                    while let Some(chunk) = pending.pop_front() {
+                        let seq = if pending.is_empty() {
+                            sent_after
+                        } else {
+                            chunk.last().map_or(sent_after, |e| e.sequence.as_u64())
+                        };
+                        let frame = SubscribeEventsFrame::Events {
+                            events: chunk,
+                            cursor: EventCursor::new(req.stream_id, Sequence::new(seq)),
+                        };
+                        match write_json_frame_timeout(stream, &frame, write_timeout).await {
+                            Ok(()) => {}
+                            Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {
+                                let SubscribeEventsFrame::Events {
+                                    events: mut evs, ..
+                                } = frame
+                                else {
+                                    return None;
+                                };
+                                if evs.len() <= 1 {
+                                    return None;
+                                }
+                                let right = evs.split_off(evs.len() / 2);
+                                pending.push_front(right);
+                                pending.push_front(evs);
+                            }
+                            Err(_) => return None,
+                        }
                     }
                 }
             }

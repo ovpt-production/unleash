@@ -539,6 +539,11 @@ function collectionSummary(node: WorkflowDocument): string {
   return size === null ? bound : bound + " · " + String(size) + " par lot";
 }
 
+function repeatSummary(node: WorkflowDocument): string {
+  const max = readOptionalNumber(node, "max_iterations");
+  return max === null ? "Répétition, maximum non renseigné" : `Répétition (max ${String(max)})`;
+}
+
 function canMoveSibling(
   path: string,
   index: number,
@@ -582,7 +587,7 @@ export function flattenWorkflowSteps(doc: WorkflowDocument | null): FlatWorkflow
             : kind === "for_each"
               ? collectionSummary(node)
               : kind === "repeat"
-                ? `Répétition (max ${String(readNumber(node, "max_iterations", 10))})`
+                ? repeatSummary(node)
                 : operationId
                   ? `Opération ${operationId}`
                   : readString(node, "task_type", readString(node, "code", "Étape structurée"));

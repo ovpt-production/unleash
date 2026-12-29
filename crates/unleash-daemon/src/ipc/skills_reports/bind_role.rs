@@ -871,6 +871,7 @@ fn prepare_late_binding_conn(
     }
 
     let role_bytes = read_verified_cas_bytes_conn(conn, artifacts_dir, role_ver.content_hash)?;
+    let role_bytes = unleash_store::registry_studio::unwrap_canonical_registry_bytes(&role_bytes);
     let role_doc: BindRoleDoc = serde_json::from_slice(&role_bytes)
         .map_err(|e| StoreError::StorageCorrupt(format!("document de rôle CAS corrompu : {e}")))?;
     if role_doc.schema_version != "unleash.role.v1"
@@ -1780,3 +1781,7 @@ fn push_bind_children<'a>(pending: &mut Vec<&'a Value>, node: &'a Value) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+#[path = "cldb_441_tests.rs"]
+mod cldb_441_tests;

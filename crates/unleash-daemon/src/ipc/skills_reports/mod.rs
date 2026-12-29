@@ -26,6 +26,12 @@ use unleash_store::UnleashStore;
 use unleash_store::registry_studio::StudioEntryKind;
 
 mod bind_role;
+#[cfg(test)]
+mod cldb_116_tests;
+#[cfg(test)]
+mod cldb_636_tests;
+#[cfg(test)]
+mod cldb_639_tests;
 mod commands_studio;
 mod integration_publish;
 mod primitives;
@@ -313,3 +319,6 @@ fn prepare_discover_resources(
         Vec::new(),
     ))
 }
+
+#[cfg(test)]
+mod cldb_384_tests;

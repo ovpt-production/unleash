@@ -39,7 +39,8 @@ use unleash_platform::{KeyringPort, UnavailableOsKeyring};
 use unleash_protocol::provider_probe::{
     ProbeDurationUnit, ProbeNativeDurations, ProbeTerminalKind, ProbeUsage,
     REMOTE_PROBE_OUTCOME_UNKNOWN, REMOTE_PROBE_PERMIT_UNAVAILABLE,
-    REMOTE_PROBE_RATE_LIMITED_UNMAPPED, is_remote_probe_terminal_failure_reason,
+    REMOTE_PROBE_RATE_LIMITED_UNMAPPED, is_ollama_probe_terminal_failure_reason,
+    is_remote_probe_terminal_failure_reason,
 };
 use unleash_protocol::{CommandEnvelope, EventCursor, canonical_sha256};
 use unleash_store::{
@@ -642,7 +643,7 @@ async fn execute_route(
     match transport.route {
         GenerationRoute::Remote => {
             execute_remote_probe_with_retry(
-                remote_request(journal)?,
+                remote_request(state, journal)?,
                 dispatch,
                 journal,
                 claim_remote_permit(state, writer),
@@ -759,6 +760,7 @@ fn secrets_for(
 
 /// Fige la requête native d'une sonde distante et exige celle que le writer a liée à l'admission.
 fn remote_request(
+    state: &DaemonRuntimeState,
     writer: &GenerationWriter,
 ) -> Result<FrozenProbeRequest, GenerationDecisionError> {
     let GenerationAdmission::Remote(remote) = &writer.admission else {
@@ -793,9 +795,17 @@ fn remote_request(
         _ => ProbeTransportError::InvalidRequest,
     })?;
     if let Some(ref header_name) = transport.custom_auth_header {
-        request = request
-            .with_custom_auth_header(header_name.clone())
-            .map_err(|_| ProbeTransportError::InvalidRequest)?;
+        if transport.secret_ref.is_none() {
+            let token_path = crate::guard_runtime::pinned_c14_relay_token_file(state)
+                .ok_or(ProbeTransportError::InvalidRequest)?;
+            request = request
+                .with_pinned_auth_header_file(header_name.clone(), token_path)
+                .map_err(|_| ProbeTransportError::InvalidRequest)?;
+        } else {
+            request = request
+                .with_custom_auth_header(header_name.clone())
+                .map_err(|_| ProbeTransportError::InvalidRequest)?;
+        }
     } else if transport.use_bearer_auth {
         request = request.with_bearer_auth(true);
     }
@@ -972,7 +982,8 @@ fn project_generation_entry(
             OLLAMA_CHAT_PERMIT_UNAVAILABLE | REMOTE_PROBE_PERMIT_UNAVAILABLE
         )
     ) || (receipt.state == ActionState::ObservedFailure
-        && is_remote_probe_terminal_failure_reason(reason.as_str()));
+        && (is_remote_probe_terminal_failure_reason(reason.as_str())
+            || is_ollama_probe_terminal_failure_reason(reason.as_str())));
     let closed_reason = closed_reason
         && receipt.output_digest.is_none()
         && receipt.remote_audit_ref.is_none()
@@ -1105,7 +1116,9 @@ impl GenerationDispatch {
             reason,
             Some(OLLAMA_CHAT_PERMIT_UNAVAILABLE | REMOTE_PROBE_PERMIT_UNAVAILABLE)
         );
-        let remote_http_refusal = reason.is_some_and(is_remote_probe_terminal_failure_reason);
+        let terminal_failure_reason = reason.is_some_and(|r| {
+            is_remote_probe_terminal_failure_reason(r) || is_ollama_probe_terminal_failure_reason(r)
+        });
         match (self, state) {
             (
                 Self::Claimed {
@@ -1119,7 +1132,9 @@ impl GenerationDispatch {
             (Self::Claimed { permit, .. }, ActionState::OutcomeUnknown) if unknown_reason => {
                 Ok((permit, None))
             }
-            (Self::Claimed { permit, .. }, ActionState::ObservedFailure) if remote_http_refusal => {
+            (Self::Claimed { permit, .. }, ActionState::ObservedFailure)
+                if terminal_failure_reason =>
+            {
                 Ok((permit, None))
             }
             (Self::Committed(permit), ActionState::ObservedFailure) if refused_reason => {

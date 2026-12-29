@@ -1321,6 +1321,7 @@ fn enqueue_n2_mailbox_items_tx(
           WHERE level = 'N+2'
             AND state != 'retired'
             AND (?1 IS NULL OR project_id = ?1 OR project_id IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM conversation_turns ct WHERE ct.agent_id = agents.agent_id)
           ORDER BY agent_id ASC",
     )?;
     let n2_ids: Vec<String> = stmt
@@ -3406,3 +3407,7 @@ pub(crate) fn parse_prefixed_uuid(raw: Option<&str>, prefix: &str) -> Result<Uui
     })?;
     parse_uuid(rest)
 }
+
+#[cfg(test)]
+#[path = "cldb_444_tests.rs"]
+mod cldb_444_tests;

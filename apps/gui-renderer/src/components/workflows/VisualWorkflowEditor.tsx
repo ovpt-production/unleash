@@ -8,10 +8,12 @@ import {
   asOptionalRecord,
   decodeRecordList,
   readNumber,
+  readOptionalNumber,
   readString,
 } from "../../spaces/shared";
 import { SmartField } from "../SmartField";
 import { WorkflowGraph } from "./WorkflowGraph";
+import { flattenWorkflowSteps } from "./workflowTierPresets";
 import { buildWorkflowGraph, parseWorkflowSource, workflowLabel } from "./workflowGraphModel";
 import {
   appendWorkflowNode,
@@ -642,15 +644,21 @@ export function VisualWorkflowEditor({
                   onValueChange={(value) => {
                     const selected = visibleRoles.find((entry) => entry.choiceKey === value);
                     if (!selected) return;
-                    const shared = graph.nodes.some(
-                      (entry) => entry.id !== selectedPath && entry.technical?.binding === binding,
+                    // Un arrêt masque la suite du graphe, pas les liaisons du brouillon.
+                    const shared = flattenWorkflowSteps(definition).some(
+                      ({ path, kind }) =>
+                        path !== selectedPath &&
+                        kind === "task" &&
+                        workflowNodeAt(definition, path)?.binding === binding,
                     );
                     let key = binding;
                     if (!key || shared) {
                       const base = `role.${readString(node, "id")}`;
-                      key = base;
+                      const candidate = (ending: string) =>
+                        base.slice(0, 128 - ending.length).replace(/[._-]+$/u, "") + ending;
+                      key = candidate("");
                       let suffix = 1;
-                      while (Object.hasOwn(bindings, key)) key = `${base}.${String(suffix++)}`;
+                      while (Object.hasOwn(bindings, key)) key = candidate(`.${String(suffix++)}`);
                     }
                     setSelectedRoleChoice({ bindingKey: key, entry: selected });
                     write({
@@ -837,7 +845,7 @@ export function VisualWorkflowEditor({
                   type="number"
                   min={1}
                   integer
-                  value={readNumber(node, "max_iterations", 10)}
+                  value={readOptionalNumber(node, "max_iterations") ?? ""}
                   onChange={(value) => {
                     edit({ max_iterations: Number(value) });
                   }}
@@ -861,7 +869,7 @@ export function VisualWorkflowEditor({
                     type="number"
                     min={1}
                     integer
-                    value={readNumber(node, "max_items", 100)}
+                    value={readOptionalNumber(node, "max_items") ?? ""}
                     onChange={(value) => {
                       edit({ max_items: Number(value) });
                     }}
@@ -871,7 +879,7 @@ export function VisualWorkflowEditor({
                     type="number"
                     min={1}
                     integer
-                    value={readNumber(node, "batch_size", 10)}
+                    value={readOptionalNumber(node, "batch_size") ?? ""}
                     onChange={(value) => {
                       edit({ batch_size: Number(value) });
                     }}
@@ -1047,11 +1055,13 @@ export function VisualWorkflowEditor({
             <span>Appels aux modèles</span>
             <select
               className="control-input"
-              value={readString(definition, "model_policy", "allowed_bounded")}
+              disabled={versionOne}
+              value={versionOne ? "" : readString(definition, "model_policy", "allowed_bounded")}
               onChange={(event) => {
                 write({ ...definition, model_policy: event.currentTarget.value });
               }}
             >
+              {versionOne ? <option value="">Politique indisponible en v1</option> : null}
               <option value="forbidden">Interdits · sans modèle</option>
               <option value="allowed_bounded">Autorisés dans le budget</option>
             </select>

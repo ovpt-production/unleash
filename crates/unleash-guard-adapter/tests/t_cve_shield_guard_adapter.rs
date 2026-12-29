@@ -240,7 +240,7 @@ fn cve_shield_guard_adapter_error_exhaustive_mapping() {
             GuardAdapterError::InvalidRequest {
                 reason: "empty".into(),
             },
-            |e| matches!(e, GuardPortError::Unavailable { .. }),
+            |e| matches!(e, GuardPortError::MalformedResponse { .. }),
         ),
         (
             GuardAdapterError::CanonicalizationFailed {

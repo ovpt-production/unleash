@@ -5716,7 +5716,7 @@ checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "unleash-action-broker"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "chrono",
  "hex",
@@ -5739,7 +5739,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-agent-worker"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "serde",
  "serde_json",
@@ -5752,7 +5752,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-aifm-bootstrap"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5781,7 +5781,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-browser"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "bytes",
  "fantoccini",
@@ -5807,7 +5807,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-cli"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -5841,7 +5841,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-client"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "chrono",
  "serde",
@@ -5859,7 +5859,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-connectors"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.3.4",
@@ -5886,7 +5886,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-daemon"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5932,7 +5932,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-domain"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "hex",
  "proptest",
@@ -5945,7 +5945,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-guard-adapter"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "getrandom 0.3.4",
  "hex",
@@ -5971,7 +5971,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-gui"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -6004,7 +6004,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-gui-core"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "chrono",
  "pulldown-cmark",
@@ -6026,7 +6026,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-harness"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "jsonschema",
  "proptest",
@@ -6039,7 +6039,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-model-router"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "hex",
  "httparse",
@@ -6065,7 +6065,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-platform"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "bytes",
  "crossterm",
@@ -6091,7 +6091,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-process-host"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "getrandom 0.3.4",
  "hex",
@@ -6115,7 +6115,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-protocol"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "chrono",
  "hex",
@@ -6137,7 +6137,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-scheduler"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "thiserror 2.0.21",
  "unleash-domain",
@@ -6145,7 +6145,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-store"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "chrono",
  "hex",
@@ -6169,7 +6169,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-testkit"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "dotenvy",
  "secrecy",
@@ -6186,7 +6186,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-tui"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "crossterm",
  "futures-core",
@@ -6212,7 +6212,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-update"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "base64 0.23.1",
  "hex",
@@ -6232,7 +6232,7 @@ dependencies = [
 
 [[package]]
 name = "unleash-web"
-version = "1.0.0"
+version = "26.12.29"
 dependencies = [
  "argon2",
  "base64 0.23.1",

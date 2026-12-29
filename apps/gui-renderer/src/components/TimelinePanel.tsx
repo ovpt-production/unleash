@@ -722,7 +722,7 @@ function DemoTimelinePanel({
   );
 }
 
-type TimelinePage = { cursor: string; beforeSequence: number | undefined };
+type TimelinePage = { cursor: string | null; beforeSequence: number | undefined };
 
 function ConnectedTimelinePanel({
   compact,
@@ -839,7 +839,9 @@ function ConnectedTimelinePanel({
       payload.query = committedFilter.trim();
     }
     if (activeCursor !== null) {
-      payload.opaque_cursor = activeCursor.cursor;
+      if (activeCursor.cursor !== null) {
+        payload.opaque_cursor = activeCursor.cursor;
+      }
       if (activeCursor.beforeSequence !== undefined) {
         payload.before_sequence = activeCursor.beforeSequence;
       }
@@ -1017,7 +1019,7 @@ function ConnectedTimelinePanel({
         .toLowerCase()
         .includes(needle);
 
-    // Both reads are newest first. A late reply can already cover the live arrivals.
+    // A late reply can already cover the live arrivals.
     const mergeFirstPage = (
       page: TimelineEventItem[],
     ): { merged: TimelineEventItem[]; liveAdded: number } => {
@@ -1078,7 +1080,11 @@ function ConnectedTimelinePanel({
 
     const useRecent = activeCursor === null && needle === "";
     if (useRecent && activityRead.state === "ready") {
-      const { merged, liveAdded } = mergeFirstPage(activityRead.data.recentEvents);
+      // Le résumé est parfois chronologique. Comme SearchEvents, inspecter d’abord la dernière séquence.
+      const newest = [...activityRead.data.recentEvents].sort(
+        (a, b) => b.envelope.sequence - a.envelope.sequence,
+      );
+      const { merged, liveAdded } = mergeFirstPage(newest);
       return {
         items: merged,
         nextCursor: null as string | null,
@@ -1504,6 +1510,16 @@ function ConnectedTimelinePanel({
                 return;
               }
               setCursorHistory((hist) => [...hist, activeCursor]);
+              // A full live window has dropped older arrivals: resume right below it.
+              const oldestLive = activeLiveEvents.at(-1)?.envelope.sequence;
+              if (
+                activeCursor === null &&
+                oldestLive !== undefined &&
+                activeLiveEvents.length >= pageSize
+              ) {
+                setActiveCursor({ cursor: null, beforeSequence: oldestLive - 1 });
+                return;
+              }
               // Anchor the offset to the first server page, excluding newer live arrivals.
               const beforeSequence =
                 activeCursor?.beforeSequence ??

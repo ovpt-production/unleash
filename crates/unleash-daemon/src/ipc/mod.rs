@@ -40,6 +40,7 @@ use unleash_protocol::{
 };
 #[cfg(all(test, feature = "mysql"))]
 use unleash_store::mysql::MySqlProjectStore;
+use unleash_store::policies_secrets::ensure_command_author_not_blocked;
 use unleash_store::{
     AggregateKind, AlertSeverity, CommandMutation, CommitCommandRequest, CommitOutcome,
     EventAppendSpec, NewAlertSpec, ReadEventsOutcome, SnapshotProjection, StoreError, UnleashStore,
@@ -465,6 +466,7 @@ pub(crate) struct StopRequest {
 pub(crate) struct SocketAccess {
     verifier: Arc<dyn AuthVerifierPort>,
     permits: Arc<Semaphore>,
+    stream_permits: Arc<Semaphore>,
     accepting: AtomicBool,
     restore_barrier: AtomicBool,
     non_restore_active: AtomicUsize,
@@ -492,9 +494,13 @@ impl Drop for NonRestoreMutationGuard<'_> {
 
 impl SocketAccess {
     pub(crate) fn new(verifier: Arc<dyn AuthVerifierPort>, max_connections: usize) -> Self {
+        let total = max_connections.max(1);
+        let reserved = (total / 4).max(usize::from(total >= 2));
+        let stream_limit = total.saturating_sub(reserved).max(1);
         Self {
             verifier,
-            permits: Arc::new(Semaphore::new(max_connections.max(1))),
+            permits: Arc::new(Semaphore::new(total)),
+            stream_permits: Arc::new(Semaphore::new(stream_limit)),
             accepting: AtomicBool::new(true),
             restore_barrier: AtomicBool::new(false),
             non_restore_active: AtomicUsize::new(0),
@@ -1195,7 +1201,14 @@ async fn dispatch_command_frame(
             let upload_slot = uploads.take_for_command(&session.actor_id, cmd.command_id, now);
             match backend {
                 SocketBackend::Sqlite(state) => {
-                    !handle_command_frame(stream, state, session, cmd, upload_slot).await
+                    !Box::pin(handle_command_frame(
+                        stream,
+                        state,
+                        session,
+                        cmd,
+                        upload_slot,
+                    ))
+                    .await
                 }
                 #[cfg(all(test, feature = "mysql"))]
                 SocketBackend::MySql(state) => {
@@ -1417,6 +1430,16 @@ async fn handle_subscribe_frame(
         return;
     }
 
+    let Ok(_stream_permit) = Arc::clone(&backend.access().stream_permits).try_acquire_owned()
+    else {
+        let ipc = IpcError::from_reason(
+            ReasonCode::Backpressure,
+            "Nombre maximal de flux SubscribeEvents simultanés atteint",
+        );
+        let _ = write_json_frame_timeout(stream, &ipc, RESPONSE_WRITE_TIMEOUT).await;
+        return;
+    };
+
     if current_trace_context().is_some() {
         tracing::info!(
             operation = "SubscribeEvents",
@@ -1546,7 +1569,19 @@ async fn handle_query_frame(
                     "ipc.query.completed"
                 );
             }
-            write_json_frame_timeout(stream, &resp, RESPONSE_WRITE_TIMEOUT).await
+            if let Err(err) = write_json_frame_timeout(stream, &resp, RESPONSE_WRITE_TIMEOUT).await
+            {
+                if err.kind() != std::io::ErrorKind::InvalidInput {
+                    return Err(err);
+                }
+                let msg = format!(
+                    "Réponse '{}' trop volumineuse (> 8 MiB) : paginez",
+                    query.query_type
+                );
+                let ipc = IpcError::new(ErrorCode::InvalidArgument, None, msg, RetryClass::Never);
+                return write_json_frame_timeout(stream, &ipc, RESPONSE_WRITE_TIMEOUT).await;
+            }
+            Ok(())
         }
         Err(ipc) => {
             let error_code = ipc_error_code_label(ipc.code);
@@ -1883,6 +1918,18 @@ async fn execute_guarded_command(
     cmd: &CommandEnvelope,
     upload_slot: Option<ConnectionUploadSlot>,
 ) -> Result<DispatchResponse, IpcError> {
+    // Seul passage commun à toutes les commandes : un auteur bloqué n'y engage plus rien.
+    let store = Arc::clone(&state.store);
+    let (author, command_id, project) = (session.actor_id.clone(), cmd.command_id, cmd.project_id);
+    tokio::task::spawn_blocking(move || {
+        store.read_snapshot(|conn, _ctx| {
+            ensure_command_author_not_blocked(conn, &author, command_id, project)
+        })
+    })
+    .await
+    .map_err(|_| internal_ipc_error("Lecture de la suspension interrompue", Some(command_id)))?
+    .map_err(|error| store_error_to_ipc_error(&error, Some(command_id)))?;
+
     let scoped_upload = (cmd.command_type == "ImportAutomationData")
         .then_some(upload_slot)
         .flatten();
@@ -1953,6 +2000,23 @@ async fn handle_command_frame(
         state.current_mode(),
         &cmd,
     ) {
+        log_ipc_command_error(&cmd.command_type, actor_type, started, ipc.code);
+        let _ = write_json_frame_timeout(stream, &ipc, RESPONSE_WRITE_TIMEOUT).await;
+        return false;
+    }
+
+    if let Some(r) = cmd
+        .payload
+        .get("reason")
+        .and_then(Value::as_str)
+        .filter(|s| s.len() > 16_384)
+    {
+        let msg = format!(
+            "Champ 'reason' trop volumineux ({} > 16384 octets)",
+            r.len()
+        );
+        let ipc = IpcError::new(ErrorCode::InvalidArgument, None, msg, RetryClass::Never)
+            .with_command_id(cmd.command_id);
         log_ipc_command_error(&cmd.command_type, actor_type, started, ipc.code);
         let _ = write_json_frame_timeout(stream, &ipc, RESPONSE_WRITE_TIMEOUT).await;
         return false;
@@ -3007,3 +3071,6 @@ mod tests {
         assert!(access.begin_non_restore_mutation().is_some());
     }
 }
+
+#[cfg(test)]
+mod cldb_398_tests;

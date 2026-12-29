@@ -161,6 +161,7 @@ struct ProviderProfileListEntry {
     profile_version: u64,
     profile_version_ref: String,
     provider_kind: ProviderKind,
+    endpoint: String,
     model: String,
     data_locality: DataLocality,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -232,6 +233,7 @@ impl UnleashStore {
                     profile_version,
                     profile_version_ref: profile.profile_version_ref,
                     provider_kind: payload.provider_kind(),
+                    endpoint: payload.endpoint().to_owned(),
                     model: payload.model().to_owned(),
                     data_locality: payload.locality(),
                     placement_class: payload.placement_class(),
@@ -405,11 +407,8 @@ fn auth_secret_ref(auth: &ProviderAuthentication) -> Option<&unleash_domain::Sec
 fn verify_secret_destination_binding(
     tx: &Transaction<'_>,
     doc: &ProviderProfileConfiguration,
-    expected: Revision,
+    _expected: Revision,
 ) -> Result<(), StoreError> {
-    if expected.as_u64() == 0 {
-        return Ok(());
-    }
     let Some(new_ref) = auth_secret_ref(doc.payload.auth()) else {
         return Ok(());
     };
@@ -418,11 +417,9 @@ fn verify_secret_destination_binding(
         .endpoint_destination()
         .map_err(|_| invalid("destination courante invalide"))?;
     let mut stmt = tx.prepare(
-        "SELECT config_json FROM provider_profiles WHERE profile_id=?1 ORDER BY profile_version ASC",
+        "SELECT config_json FROM provider_profiles WHERE config_json IS NOT NULL ORDER BY profile_version ASC",
     )?;
-    let rows = stmt.query_map(params![doc.profile_id.to_string()], |row| {
-        row.get::<_, String>(0)
-    })?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
     for row in rows {
         let prev_json = row?;
         let prev: ProviderProfileConfiguration = serde_json::from_str(&prev_json)?;
@@ -448,7 +445,9 @@ pub(crate) fn verify_secret(
     config: &ProviderProfileConfiguration,
 ) -> Result<(), StoreError> {
     match (config.payload.auth(), &config.secret_binding) {
-        (ProviderAuthentication::None, None) => Ok(()),
+        (ProviderAuthentication::None | ProviderAuthentication::PinnedTokenFile { .. }, None) => {
+            Ok(())
+        }
         (
             ProviderAuthentication::SecretRef { secret_ref }
             | ProviderAuthentication::CustomHeader { secret_ref, .. },
@@ -885,7 +884,7 @@ pub(crate) fn validate_probe_use(
         .ok_or_else(|| invalid("version exacte du profil absente"))?;
     let doc = &record.configuration;
     let secret_refs = match doc.payload.auth() {
-        ProviderAuthentication::None => vec![],
+        ProviderAuthentication::None | ProviderAuthentication::PinnedTokenFile { .. } => vec![],
         ProviderAuthentication::SecretRef { secret_ref }
         | ProviderAuthentication::CustomHeader { secret_ref, .. } => vec![secret_ref.clone()],
         _ => return Err(invalid("authentification inconnue")),

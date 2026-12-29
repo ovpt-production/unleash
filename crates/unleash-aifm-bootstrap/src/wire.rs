@@ -641,6 +641,8 @@ pub struct WorkerMissionManifest {
     pub egress_profile: Option<String>,
     /// Bundle d'exécution webhook & pièces jointes assainies (`aifm.workflow-execution.v1`).
     pub workflow_execution_bundle: Option<Box<WorkflowExecutionBundleV1>>,
+    /// Objectif métier de la mission confinée (`v2` uniquement, `CLDB-497`), borné à 16 384 caractères.
+    pub objective: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -670,6 +672,8 @@ struct WorkerMissionManifestV2Raw {
     egress_profile: Option<String>,
     #[serde(default)]
     workflow_execution_bundle: Option<Box<WorkflowExecutionBundleV1>>,
+    #[serde(default, deserialize_with = "deserialize_optional_objective")]
+    objective: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for WorkerMissionManifest {
@@ -697,6 +701,7 @@ impl<'de> Deserialize<'de> for WorkerMissionManifest {
                     model_policy: None,
                     egress_profile: None,
                     workflow_execution_bundle: None,
+                    objective: None,
                 })
             }
             SCHEMA_MANIFEST_V2 => {
@@ -715,6 +720,7 @@ impl<'de> Deserialize<'de> for WorkerMissionManifest {
                     model_policy: raw.model_policy,
                     egress_profile: raw.egress_profile,
                     workflow_execution_bundle: raw.workflow_execution_bundle,
+                    objective: raw.objective,
                 })
             }
             other => Err(de::Error::custom(format!(
@@ -741,7 +747,8 @@ impl Serialize for WorkerMissionManifest {
             + usize::from(self.allow_external.is_some())
             + usize::from(self.model_policy.is_some())
             + usize::from(self.egress_profile.is_some())
-            + usize::from(self.workflow_execution_bundle.is_some());
+            + usize::from(self.workflow_execution_bundle.is_some())
+            + usize::from(self.objective.is_some());
         let mut state = serializer.serialize_struct("WorkerMissionManifest", field_count)?;
         state.serialize_field("schema_version", &self.schema_version)?;
         state.serialize_field("mission", &self.mission)?;
@@ -759,6 +766,9 @@ impl Serialize for WorkerMissionManifest {
         }
         if let Some(ref bundle) = self.workflow_execution_bundle {
             state.serialize_field("workflow_execution_bundle", bundle)?;
+        }
+        if let Some(ref objective) = self.objective {
+            state.serialize_field("objective", objective)?;
         }
         state.end()
     }
@@ -792,6 +802,7 @@ impl WorkerMissionManifest {
                     || self.allow_external.is_some()
                     || self.model_policy.is_some()
                     || self.egress_profile.is_some()
+                    || self.objective.is_some()
                 {
                     return Err(BootstrapError::IntegrityViolation {
                         reason: String::from(
@@ -2316,6 +2327,41 @@ where
     Ok(raw)
 }
 
+/// Longueur maximale (en caractères) de l'objectif métier d'une mission confinée (`CLDB-497`).
+pub const MAX_MISSION_OBJECTIVE_CHARS: usize = 16_384;
+
+/// Valide l'objectif métier d'une mission confinée : non vide, sans NUL ni contrôle hors
+/// tabulation/retour à la ligne, au plus [`MAX_MISSION_OBJECTIVE_CHARS`] caractères (`CLDB-497`).
+///
+/// # Errors
+/// Retourne un message statique si l'objectif est vide, trop long ou contient un caractère interdit.
+pub fn validate_mission_objective(raw: &str) -> Result<(), &'static str> {
+    if raw.trim().is_empty() {
+        return Err("objective vide interdit");
+    }
+    if raw.chars().count() > MAX_MISSION_OBJECTIVE_CHARS {
+        return Err("objective dépasse 16384 caractères");
+    }
+    if raw
+        .chars()
+        .any(|c| c == '\0' || (c.is_control() && !matches!(c, '\n' | '\t' | '\r')))
+    {
+        return Err("objective contient un caractère de contrôle interdit");
+    }
+    Ok(())
+}
+
+fn deserialize_optional_objective<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let opt = Option::<String>::deserialize(deserializer)?;
+    if let Some(ref raw) = opt {
+        validate_mission_objective(raw).map_err(de::Error::custom)?;
+    }
+    Ok(opt)
+}
+
 fn deserialize_optional_egress_profile<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: Deserializer<'de>,
@@ -2453,6 +2499,128 @@ mod tests {
             .expect("valid base64 and digest");
         assert_eq!(decoded, FIXTURE_WORKFLOW);
         assert_eq!(digest.as_prefixed_str(), FIXTURE_RAW_DIGEST);
+    }
+
+    fn cldb_497_manifest_json(schema: &str, objective: Option<&str>) -> serde_json::Value {
+        let mut raw = serde_json::json!({
+            "schema_version": schema,
+            "mission": {
+                "mission_id": "11111111-1111-4111-8111-111111111111",
+                "tenant_id": "00000001-abcd-4abc-8123-000000000001",
+                "project_id": "00000002-abcd-4abc-8123-000000000001",
+                "run_id": "00000003-abcd-4abc-8123-000000000001",
+                "attempt_id": "22222222-2222-4222-8222-222222222222",
+                "generation": 1,
+                "workflow": "abc",
+                "revision": 7,
+                "installation_id": "00000004-abcd-4abc-8123-000000000001",
+                "policy_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "expires_at": 1_893_456_000
+            },
+            "workflow": {
+                "name": "abc",
+                "revision": 7,
+                "digest": FIXTURE_RAW_DIGEST,
+                "content_base64": BASE64_STANDARD.encode(FIXTURE_WORKFLOW.as_bytes()),
+                "published_by": "00000008-abcd-4abc-8123-000000000001"
+            },
+            "admission_id": "44444444-4444-4444-8444-444444444444"
+        });
+        if let Some(obj) = raw.as_object_mut() {
+            if schema == SCHEMA_MANIFEST_V2 {
+                obj.insert("mission_kind".into(), serde_json::json!("workflow_run"));
+            }
+            if let Some(objective) = objective {
+                obj.insert("objective".into(), serde_json::json!(objective));
+            }
+        }
+        raw
+    }
+
+    #[test]
+    fn cldb_497_v2_manifest_carries_distinct_objectives_and_v1_rejects_objective() {
+        let first = decode_manifest_strict(
+            cldb_497_manifest_json(
+                SCHEMA_MANIFEST_V2,
+                Some("Synthétiser les contrats fournisseurs 2026"),
+            )
+            .to_string()
+            .as_bytes(),
+        )
+        .expect("v2 manifest with objective must decode");
+        let second = decode_manifest_strict(
+            cldb_497_manifest_json(
+                SCHEMA_MANIFEST_V2,
+                Some("Lister les écarts RGPD du dossier RH"),
+            )
+            .to_string()
+            .as_bytes(),
+        )
+        .expect("v2 manifest with objective must decode");
+        assert_eq!(
+            first.objective.as_deref(),
+            Some("Synthétiser les contrats fournisseurs 2026")
+        );
+        assert_eq!(
+            second.objective.as_deref(),
+            Some("Lister les écarts RGPD du dossier RH")
+        );
+        assert_ne!(first.objective, second.objective);
+        first
+            .decode_and_verify_workflow_utf8()
+            .expect("v2 objective keeps workflow integrity");
+
+        // Aller-retour : l'objectif est re-sérialisé à l'identique sur v2.
+        let reencoded = serde_json::to_value(&first).expect("serialize v2");
+        assert_eq!(
+            reencoded
+                .get("objective")
+                .and_then(serde_json::Value::as_str),
+            Some("Synthétiser les contrats fournisseurs 2026")
+        );
+        let none = decode_manifest_strict(
+            cldb_497_manifest_json(SCHEMA_MANIFEST_V2, None)
+                .to_string()
+                .as_bytes(),
+        )
+        .expect("v2 without objective stays valid");
+        assert!(none.objective.is_none());
+        assert!(
+            serde_json::to_value(&none)
+                .unwrap()
+                .get("objective")
+                .is_none()
+        );
+
+        // v1 : objectif interdit (champ inconnu), et objectif vide/contrôle/trop long refusé en v2.
+        assert!(
+            decode_manifest_strict(
+                cldb_497_manifest_json(SCHEMA_MANIFEST_V1, Some("x"))
+                    .to_string()
+                    .as_bytes()
+            )
+            .is_err()
+        );
+        let too_long = "a".repeat(MAX_MISSION_OBJECTIVE_CHARS + 1);
+        for bad in [
+            "",
+            "   ",
+            "objectif\u{0}nul",
+            "objectif\u{7}bip",
+            too_long.as_str(),
+        ] {
+            assert!(
+                decode_manifest_strict(
+                    cldb_497_manifest_json(SCHEMA_MANIFEST_V2, Some(bad))
+                        .to_string()
+                        .as_bytes()
+                )
+                .is_err(),
+                "objectif invalide accepté : {:?}",
+                bad.chars().take(16).collect::<String>()
+            );
+        }
     }
 
     #[test]

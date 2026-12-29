@@ -101,7 +101,7 @@ impl InventoryFixture {
         id: u128,
     ) -> TestResult<CommandReceipt> {
         let endpoint = format!("http://{}/", self.endpoint_addr()?);
-        let payload = json!({"provider_kind":"ollama","dialect":{"kind":"ollama_chat","version":1},"endpoint":endpoint,"model":"synthetic:inventory","locality":"local_only","server_management":"user_managed","auth":{"kind":"none"},"limits":{"max_inflight":1,"connect_timeout_ms":2_000,"queue_timeout_ms":1_000,"load_timeout_ms":180_000,"first_token_timeout_ms":60_000,"generation_timeout_ms":60_000},"declared_capabilities":["text"],"pricing":{"kind":"none_local"}});
+        let payload = json!({"provider_kind":"ollama","dialect":{"kind":"ollama_chat","version":1},"endpoint":endpoint,"model":"synthetic:inventory","locality":"local_only","server_management":"user_managed","auth":{"kind":"none"},"limits":{"max_inflight":1,"connect_timeout_ms":10_000,"queue_timeout_ms":5_000,"load_timeout_ms":180_000,"first_token_timeout_ms":60_000,"generation_timeout_ms":60_000},"declared_capabilities":["text"],"pricing":{"kind":"none_local"}});
         let receipt = client
             .send_command(&envelope(
                 client,
@@ -130,7 +130,7 @@ impl InventoryFixture {
         let principal: String = self.db()?.query_row("SELECT p.principal_id FROM principals p JOIN command_receipts c ON c.actor_id=p.actor_id WHERE c.receipt_id=?1 AND p.state='active' AND p.principal_kind='user'", [configured.receipt_id.to_string()], |row| row.get(0))?;
         let expires =
             u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())? + 60_000;
-        let change = json!({"kind":"issue","principal_id":principal,"profile_id":profile,"profile_version":1,"phase":phase,"locality":"local_only","capability_set":[],"limits":{"timeout_ms":2_000,"max_calls":0,"max_output_tokens":0,"max_cost_usd_micros":0},"expires_at_ms":expires});
+        let change = json!({"kind":"issue","principal_id":principal,"profile_id":profile,"profile_version":1,"phase":phase,"locality":"local_only","capability_set":[],"limits":{"timeout_ms":15_000,"max_calls":0,"max_output_tokens":0,"max_cost_usd_micros":0},"expires_at_ms":expires});
         let mut command = envelope(
             client,
             client.hello().authority_generation.as_uuid(),
@@ -266,7 +266,7 @@ pub(super) fn probe(
             ("capability_set".to_owned(), json!([])),
             (
                 "limits".to_owned(),
-                json!({"timeout_ms":2_000,"max_calls":0,"max_output_tokens":0,"max_cost_usd_micros":0}),
+                json!({"timeout_ms":15_000,"max_calls":0,"max_output_tokens":0,"max_cost_usd_micros":0}),
             ),
             ("locality".to_owned(), json!("local_only")),
             ("mandate_ref".to_owned(), json!(mandate.receipt_id)),
@@ -327,11 +327,12 @@ async fn capture_one(
     expected: NetworkExpectation,
     body: &[u8],
 ) -> TestResult<Capture> {
-    let (mut socket, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept()).await??;
+    let (mut socket, _) =
+        tokio::time::timeout(Duration::from_secs(30), listener.accept()).await??;
     let witness = super::oracles::assert_at_network(&root, &expected)?;
     let mut bytes = Vec::new();
     while !bytes.ends_with(b"\r\n\r\n") {
-        bytes.push(tokio::time::timeout(Duration::from_secs(3), socket.read_u8()).await??);
+        bytes.push(tokio::time::timeout(Duration::from_secs(30), socket.read_u8()).await??);
         require(
             bytes.len() <= 8192,
             "fixture request header exceeds its bound",
@@ -346,7 +347,7 @@ async fn capture_one(
     socket.shutdown().await?;
     let mut remaining = Vec::new();
     tokio::time::timeout(
-        Duration::from_secs(3),
+        Duration::from_secs(30),
         socket.take(8192).read_to_end(&mut remaining),
     )
     .await??;

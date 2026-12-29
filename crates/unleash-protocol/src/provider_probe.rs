@@ -127,11 +127,12 @@ pub const REMOTE_PROBE_RATE_LIMITED_UNMAPPED: &str = "provider_rate_limited_unma
 pub const REMOTE_PROBE_RATE_LIMITED: &str = "provider_rate_limited";
 
 /// Motifs fermés de refus fournisseur avant génération (`401`/`403`/`404`/`400`/`413`/`415`/`422`).
-pub const REMOTE_PROBE_REFUSAL_REASONS: [&str; 4] = [
+pub const REMOTE_PROBE_REFUSAL_REASONS: [&str; 5] = [
     "provider_authentication_refused",
     "provider_access_refused",
     "provider_model_unavailable",
     "provider_request_rejected",
+    "provider_unreachable",
 ];
 
 /// Indique si un motif appartient au jeu fermé des refus fournisseur certains avant génération.
@@ -144,6 +145,24 @@ pub fn is_remote_probe_refusal_reason(reason: &str) -> bool {
 #[must_use]
 pub fn is_remote_probe_terminal_failure_reason(reason: &str) -> bool {
     is_remote_probe_refusal_reason(reason) || reason == REMOTE_PROBE_RATE_LIMITED
+}
+
+/// Motifs fermés d'échec franc sans effet émis par le transport local Ollama.
+pub const OLLAMA_PROBE_FAILURE_REASONS: [&str; 4] = [
+    "ollama_connect_failed",
+    "ollama_connect_deadline_before_send",
+    "ollama_generation_failed",
+    "ollama_chat_binding_rejected",
+];
+
+/// Indique si un motif appartient au jeu fermé des échecs francs du transport Ollama
+/// (motifs fixes ou code HTTP `ollama_http_error_<3 chiffres>`).
+#[must_use]
+pub fn is_ollama_probe_terminal_failure_reason(reason: &str) -> bool {
+    OLLAMA_PROBE_FAILURE_REASONS.contains(&reason)
+        || reason
+            .strip_prefix("ollama_http_error_")
+            .is_some_and(|code| code.len() == 3 && code.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Issue sémantique terminale fermée d'une sonde de génération achevée (F012-R04).

@@ -1094,6 +1094,25 @@ async fn track_b_a02_102_backup_rejects_unredacted_terminal_args_and_cleanly_res
             leg_conn.execute_batch(tsql).unwrap();
         }
     }
+    // CLDB-392 : mettre à jour db_sha256/db_byte_length du manifeste de la sauvegarde legacy
+    // afin que ValidateBackup atteigne le contrôle de rédaction des arguments de terminal.
+    {
+        let leg_db_bytes = fs::read(legacy_man_path.parent().unwrap().join("db.sqlite")).unwrap();
+        let mut man_val: Value =
+            serde_json::from_slice(&fs::read(&legacy_man_path).unwrap()).unwrap();
+        if let Some(obj) = man_val.as_object_mut() {
+            obj.insert(
+                "db_sha256".into(),
+                json!(unleash_domain::Sha256Digest::from_bytes(&leg_db_bytes).as_prefixed_str()),
+            );
+            obj.insert("db_byte_length".into(), json!(leg_db_bytes.len() as u64));
+        }
+        fs::write(
+            &legacy_man_path,
+            serde_json::to_vec_pretty(&man_val).unwrap(),
+        )
+        .unwrap();
+    }
     let val_legacy = cli1
         .send_command(&CommandEnvelope {
             protocol_version: ProtocolVersion,

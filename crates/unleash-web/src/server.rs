@@ -78,6 +78,7 @@ use crate::skills_sync::{SkillsSyncConfig, SkillsSyncService, spawn_periodic_ski
 use crate::sse::{
     DEFAULT_SSE_HEARTBEAT_INTERVAL, SseBody, SseEventSink, WorkspaceSseScope, parse_sse_request,
 };
+use crate::version::resolve_product_version_from_env;
 
 /// Plafond de taille des requêtes d'authentification (`16 KiB`).
 const MAX_AUTH_BODY_BYTES: usize = 16 * 1024;
@@ -948,9 +949,10 @@ async fn handle_request_inner(
 
     // 1c. En mode `persistent_confined_ui`, vérifier la signature cryptographique AI-Guard
     //     sur TOUTE requête hors sondes de santé/prêteté (`/healthz`, `/readyz`, `/api/v1/healthz`,
-    //     `/api/v1/readyz`, `M310-07`).
+    //     `/api/v1/readyz`, `M310-07`) et métadonnée publique de version (`/api/version`, `OVPT-VERSION-1`).
     if let AuthRuntime::PersistentConfinedUi(ref proxy_auth) = state.auth
-        && !(method == Method::GET && is_health_or_ready_probe_path(&path))
+        && !(method == Method::GET
+            && (is_health_or_ready_probe_path(&path) || is_version_path(&path)))
         && let Err(err) = proxy_auth.verify_headers(req.headers())
     {
         tracing::warn!(
@@ -970,6 +972,9 @@ async fn handle_request_inner(
         // et GET /api/v1/auth/status -> JSON sans Set-Cookie.
         if method == Method::GET && is_health_or_ready_probe_path(&path) {
             return handle_healthz(&state, false).await;
+        }
+        if method == Method::GET && is_version_path(&path) {
+            return handle_version(false);
         }
         if method == Method::GET && path == "/api/v1/auth/status" {
             let status = build_auth_status(&state, false, None, None, None);
@@ -1050,6 +1055,7 @@ async fn route_request(
         (Method::GET, p) if is_health_or_ready_probe_path(p) => {
             handle_healthz(state, peer.is_secure).await
         }
+        (Method::GET, p) if is_version_path(p) => handle_version(peer.is_secure),
         (Method::GET, "/api/v1/auth/status") => {
             handle_auth_status(req.headers(), peer, state).await
         }
@@ -1112,10 +1118,16 @@ fn is_health_or_ready_probe_path(path: &str) -> bool {
     )
 }
 
+fn is_version_path(path: &str) -> bool {
+    matches!(path, "/api/version" | "/api/v1/version")
+}
+
 fn is_known_api_path(path: &str) -> bool {
     matches!(
         path,
-        "/api/v1/healthz"
+        "/api/version"
+            | "/api/v1/version"
+            | "/api/v1/healthz"
             | "/api/v1/readyz"
             | "/api/v1/auth/status"
             | "/api/v1/auth/login"
@@ -1131,6 +1143,11 @@ fn is_known_api_path(path: &str) -> bool {
             | "/api/v1/secrets/import-write-only"
     ) || path.starts_with("/api/v1/query/")
         || path.starts_with("/api/v1/command/")
+}
+
+fn handle_version(is_secure: bool) -> Response<BoxBody<Bytes, std::io::Error>> {
+    let info = resolve_product_version_from_env();
+    build_json_response(StatusCode::OK, &info, is_secure, &[], false)
 }
 
 async fn handle_healthz(
@@ -4111,11 +4128,20 @@ async fn handle_sse_events(
         }
     };
 
+    let session_live: Box<dyn Fn() -> bool + Send + Sync> =
+        if matches!(state.auth, AuthRuntime::PersistentConfinedUi(_)) {
+            Box::new(|| true)
+        } else {
+            let sessions = Arc::clone(&state.sessions);
+            let session_id = session.session_id.clone();
+            Box::new(move || sessions.contains_session_id(&session_id))
+        };
     let body = SseBody::into_boxed(
         rx,
         lease,
         state.heartbeat_interval,
         state.shutdown_rx.clone(),
+        session_live,
     );
     let mut response = Response::new(body);
     *response.status_mut() = StatusCode::OK;
@@ -4135,6 +4161,9 @@ async fn handle_sse_events(
     apply_security_headers(headers, peer.is_secure, false);
     response
 }
+
+#[cfg(test)]
+mod cldb_404_tests;
 
 async fn handle_secret_import_write_only(
     req: Request<Incoming>,
@@ -5328,4 +5357,124 @@ mod tests {
         let _ = d_stop_tx.send(());
         let _ = d_task.await;
     }
+
+    async fn assert_version_200_json(http: &reqwest::Client, url: &str) {
+        let resp = http.get(url).send().await.expect("GET version");
+        assert_eq!(resp.status().as_u16(), 200, "GET {url} doit retourner 200");
+        assert_eq!(
+            resp.headers()
+                .get(reqwest::header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store"),
+            "GET {url} doit imposer Cache-Control: no-store"
+        );
+        let ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_owned();
+        assert!(ct.starts_with("application/json"));
+        let body = resp.text().await.expect("body");
+        assert!(!body.contains("SPA-SENTINEL"));
+        let json: serde_json::Value = serde_json::from_str(&body).expect("valid json");
+        let obj = json.as_object().expect("json object");
+        assert_eq!(
+            obj.len(),
+            4,
+            "OVPT-VERSION-1 ne doit exposer que les 4 champs publics (zéro secret/infra)"
+        );
+        assert_eq!(
+            obj.get("product").and_then(serde_json::Value::as_str),
+            Some("unleash")
+        );
+        let release = obj
+            .get("release")
+            .and_then(serde_json::Value::as_str)
+            .expect("release");
+        let version = obj
+            .get("version")
+            .and_then(serde_json::Value::as_str)
+            .expect("version");
+        let revision = obj
+            .get("revision")
+            .and_then(serde_json::Value::as_str)
+            .expect("revision");
+        assert!(
+            release.starts_with('v'),
+            "release doit commencer par v : {release}"
+        );
+        assert_eq!(release.strip_prefix('v'), Some(version));
+        assert_ne!(version, "1.0.0");
+        assert_ne!(version, "0.1.0");
+        assert!(!revision.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ovpt_version_1_api_version_returns_json_no_store_and_zero_secrets() {
+        let (_daemon_sandbox, socket_path, daemon_handle) = spawn_minimal_health_daemon();
+        let dist = unleash_testkit::local_test_dir("web-ovpt-version-1-dist").expect("dist");
+        std::fs::write(
+            dist.path().join("index.html"),
+            "<!doctype html><html><body>SPA-SENTINEL</body></html>",
+        )
+        .expect("write index");
+
+        let base_path = "/w/ws-version-test";
+        let cfg = WebConfig {
+            listen_addr: "127.0.0.1:0".parse().expect("addr"),
+            auth_mode: AuthMode::None,
+            dist_dir: Some(dist.path().to_path_buf()),
+            base_path: Some(String::from(base_path)),
+            ..WebConfig::default()
+        };
+        let client_cfg = ClientConfig::new(
+            socket_path.clone(),
+            unleash_protocol::ClientKind::Gui,
+            env!("CARGO_PKG_VERSION"),
+        );
+        let server = WebServer::bind(cfg, client_cfg, WebServerOptions::default())
+            .await
+            .expect("bind");
+        let addr = server.local_addr();
+        let (stop_tx, stop_rx) = oneshot::channel::<()>();
+        let srv_task = tokio::spawn(async move {
+            let _ = server
+                .serve_until(async {
+                    let _ = stop_rx.await;
+                })
+                .await;
+        });
+
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("http client");
+
+        for path in [
+            String::from("/api/version"),
+            String::from("/api/v1/version"),
+            format!("{base_path}/api/version"),
+            format!("{base_path}/api/v1/version"),
+        ] {
+            assert_version_200_json(&http, &format!("http://{addr}{path}")).await;
+        }
+
+        // POST /api/version doit être refusé en 405 (route API connue en lecture seule).
+        let post_resp = http
+            .post(format!("http://{addr}/api/version"))
+            .header("Origin", format!("http://{addr}"))
+            .send()
+            .await
+            .expect("POST /api/version");
+        assert_eq!(post_resp.status().as_u16(), 405);
+
+        let _ = stop_tx.send(());
+        let _ = srv_task.await;
+        daemon_handle.abort();
+    }
 }
+
+#[cfg(test)]
+mod cldut_013_tests;

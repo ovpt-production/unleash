@@ -1141,6 +1141,21 @@ fn is_sensitive_json_key(key: &str) -> bool {
         "oauth_secret",
     ];
     let lower = key.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "max_tokens"
+            | "max_input_tokens"
+            | "max_output_tokens"
+            | "input_tokens"
+            | "output_tokens"
+            | "total_tokens"
+            | "prompt_tokens"
+            | "completion_tokens"
+            | "cached_tokens"
+            | "token_usage"
+    ) {
+        return false;
+    }
     PATTERNS.iter().any(|pat| lower.contains(pat))
 }
 
@@ -1331,6 +1346,10 @@ fn is_sensitive_kv_key(key: &str) -> bool {
     .any(|suffix| norm.ends_with(suffix))
 }
 
+fn quote_delim(s: &str) -> Option<&'static str> {
+    ["\\\"", "\"", "'"].into_iter().find(|q| s.starts_with(q))
+}
+
 pub(super) fn redact_inline_kv_secrets(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut i = 0;
@@ -1344,30 +1363,48 @@ pub(super) fn redact_inline_kv_secrets(input: &str) -> String {
                 .and_then(|head| head.chars().next_back())
                 .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
         if prev_ok {
-            let key_len = slice
-                .char_indices()
-                .take_while(|(_, c)| c.is_ascii_alphanumeric() || matches!(*c, '_' | '-'))
-                .last()
-                .map_or(0, |(idx, c)| idx + c.len_utf8());
-            if key_len > 0
-                && slice.get(key_len..key_len + 1) == Some("=")
-                && let Some(key) = slice.get(..key_len)
-                && is_sensitive_kv_key(key)
+            let kq = quote_delim(slice);
+            let ks = kq.map_or(0, str::len);
+            let kslice = slice.get(ks..).unwrap_or("");
+            let klen = kslice
+                .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-'))
+                .unwrap_or(kslice.len());
+            let ke = match kq {
+                Some(q) if kslice.get(klen..).is_some_and(|t| t.starts_with(q)) => {
+                    ks + klen + q.len()
+                }
+                Some(_) => 0,
+                None => klen,
+            };
+            let tail = slice.get(ke..).unwrap_or("");
+            let ws1 = tail
+                .find(|c: char| c != ' ' && c != '\t')
+                .unwrap_or(tail.len());
+            let sep = tail.get(ws1..ws1 + 1);
+            let after_sep = tail.get(ws1 + 1..).unwrap_or("");
+            let ws2 = after_sep
+                .find(|c: char| c != ' ' && c != '\t')
+                .unwrap_or(after_sep.len());
+            let key_len = ke + ws1 + ws2;
+            if klen > 0
+                && ke > 0
+                && matches!(sep, Some("=" | ":"))
+                && !(sep == Some(":") && after_sep.starts_with("//"))
+                && kslice.get(..klen).is_some_and(is_sensitive_kv_key)
             {
-                let after = slice.get(key_len + 1..).unwrap_or("");
-                out.push_str(key);
-                out.push('=');
-                if let Some(quote) = after.chars().next().filter(|c| *c == '"' || *c == '\'')
-                    && let Some(after_q) = after.get(1..)
+                let after = after_sep.get(ws2..).unwrap_or("");
+                out.push_str(slice.get(..key_len + 1).unwrap_or(""));
+                if let Some(quote) = quote_delim(after)
+                    && let Some(after_q) = after.get(quote.len()..)
                     && let Some(end_q) = after_q.find(quote)
                     && !after_q
                         .get(..end_q)
                         .is_some_and(|s| s.contains('\n') || s.contains('\r'))
                 {
-                    out.push(quote);
+                    out.push_str(quote);
                     out.push_str("[REDACTED]");
-                    out.push(quote);
-                    i += key_len + 1 + 1 + end_q + 1;
+                    out.push_str(quote);
+                    i += key_len + 1 + quote.len() + end_q + quote.len();
                     continue;
                 }
                 let val_len = after
@@ -1404,7 +1441,9 @@ fn redact_secrets_in_json(value: Value) -> Value {
         Value::Object(map) => {
             let mut out = serde_json::Map::with_capacity(map.len());
             for (k, v) in map {
-                if is_sensitive_json_key(&k) {
+                if is_sensitive_json_key(&k)
+                    && !matches!(v, Value::Number(_) | Value::Bool(_) | Value::Null)
+                {
                     out.insert(k, Value::String(String::from("[REDACTED]")));
                 } else {
                     out.insert(k, redact_secrets_in_json(v));
@@ -2138,3 +2177,6 @@ pub(super) fn knowledge_ctx(actor_id: &ActorId, cmd: &CommandEnvelope) -> Knowle
         authority_generation: cmd.authority_generation,
     }
 }
+
+#[cfg(test)]
+mod cldb_386_tests;

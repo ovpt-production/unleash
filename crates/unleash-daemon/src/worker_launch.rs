@@ -60,6 +60,8 @@ pub(crate) enum OutputCollection {
     Shutdown,
     /// Le canal stdout/contrôle du worker s'est fermé prématurément avant tout drainage global.
     ChannelClosed,
+    /// Une demande explicite d'interruption (`RequestInterruption`) cible cette invocation.
+    Interrupted,
 }
 
 /// Result of one invocation-worker scheduling turn.
@@ -487,7 +489,9 @@ impl RunningInvocationWorker {
     ) -> Result<Option<(EventCursor, Sha256Digest)>, WorkerLaunchError> {
         match self.observe_output_until_shutdown(shutdown, false).await? {
             OutputCollection::CompletedSequence(seq) => Ok(Some(seq)),
-            OutputCollection::Shutdown | OutputCollection::ChannelClosed => Ok(None),
+            OutputCollection::Shutdown
+            | OutputCollection::ChannelClosed
+            | OutputCollection::Interrupted => Ok(None),
         }
     }
 
@@ -633,7 +637,7 @@ impl RunningInvocationWorker {
                 .await?;
                 Ok(None)
             }
-            OutputCollection::ChannelClosed => {
+            OutputCollection::ChannelClosed | OutputCollection::Interrupted => {
                 close_after_channel_closed(
                     pending,
                     start_cursor,
