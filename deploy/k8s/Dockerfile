@@ -12,7 +12,7 @@ FROM --platform=$BUILDPLATFORM node:22-trixie-slim@sha256:8aab0e10f343ab58893adc
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 WORKDIR /src/apps/gui-renderer
 RUN corepack enable
-COPY apps/gui-renderer/package.json apps/gui-renderer/pnpm-lock.yaml ./
+COPY apps/gui-renderer/.npmrc apps/gui-renderer/package.json apps/gui-renderer/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY apps/gui-renderer ./
 ARG OVPT_BUILD_VERSION=""

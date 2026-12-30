@@ -101,6 +101,12 @@ jobs:
       is_prerelease: ${{ steps.params.outputs.is_prerelease }}
       include_linux_arm64: ${{ steps.params.outputs.include_linux_arm64 }}
     steps:
+      - name: Harden Runner (audit egress & supply-chain telemetry)
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -225,6 +231,12 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Harden Runner (audit egress & supply-chain telemetry)
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -286,6 +298,12 @@ jobs:
         include: ${{ fromJSON(needs.validate.outputs.linux_matrix) }}
     runs-on: ${{ matrix.runner == 'ubuntu-24.04' && vars.CI_RELEASE_RUNS_ON && !github.event.pull_request.head.repo.fork && fromJSON(vars.CI_RELEASE_RUNS_ON) || matrix.runner }}
     steps:
+      - name: Harden Runner (audit egress & supply-chain telemetry)
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -559,6 +577,12 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: Harden Runner (audit egress & supply-chain telemetry)
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - name: Checkout repository (full history & tags)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

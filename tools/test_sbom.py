@@ -579,7 +579,7 @@ class SbomGeneratorTests(unittest.TestCase):
 
         self.assertIn("permissions:\n  contents: read", ci_text)
         uses_refs = re.findall(r"(?m)^\s*(?:-\s*)?uses:\s*([^\s#]+)", ci_text)
-        self.assertEqual(len(uses_refs), 12, f"expected 12 uses entries in ci.yml, got {len(uses_refs)}")
+        self.assertEqual(len(uses_refs), 17, f"expected 17 uses entries in ci.yml, got {len(uses_refs)}")
         for ref in uses_refs:
             self.assertRegex(ref, r"^[^@]+@[0-9a-f]{40}$", f"unpinned GitHub Action ref in ci.yml: {ref}")
         self.assertTrue(
@@ -588,6 +588,18 @@ class SbomGeneratorTests(unittest.TestCase):
                 for ref in uses_refs
             ),
             "ci.yml must invoke SHA-pinned ovpt-production/.github secret-scan.yml",
+        )
+        self.assertTrue(
+            any(
+                ref.startswith("ovpt-production/.github/.github/workflows/dependency-diff-audit.yml@")
+                for ref in uses_refs
+            ),
+            "ci.yml must invoke SHA-pinned ovpt-production/.github dependency-diff-audit.yml",
+        )
+        self.assertEqual(
+            sum(1 for ref in uses_refs if ref.startswith("step-security/harden-runner@")),
+            4,
+            "ci.yml must wire SHA-pinned step-security/harden-runner on all 4 jobs",
         )
 
         checkout_count = len(re.findall(r"uses:\s*actions/checkout@[0-9a-f]{40}", ci_text))

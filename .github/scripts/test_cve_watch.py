@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import io
 import json
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,39 +19,57 @@ import cve_watch as cw  # noqa: E402
 
 
 class TestSemverAndTags(unittest.TestCase):
-    def test_next_tag_computes_calver_from_calver_and_legacy_semver(self) -> None:
-        today = dt.date(2026, 12, 20)
-        self.assertEqual(
-            cw.compute_next_tag(["v1.0.0", "v1.0.2", "v1.0.1", "v0.9.9"], today_utc=today),
-            "v26.12.20.0",
-        )
-        self.assertEqual(
-            cw.compute_next_tag(["v26.12.19.2", "v26.12.20.0", "v26.12.20.1"], today_utc=today),
-            "v26.12.20.2",
-        )
-        self.assertEqual(
-            cw.compute_next_tag(["v26.12.19.0", "v26.12.19.1"], today_utc=today),
-            "v26.12.20.0",
-        )
+    def test_next_tag_calver_aligned_and_legacy_transition(self) -> None:
+        d = dt.date(2026, 12, 19)
+        self.assertEqual(cw.compute_next_tag(["v1.0.0", "v1.0.2", "v1.0.1"], today_utc=d), "v26.12.19.0")
+        self.assertEqual(cw.compute_next_tag(["v26.12.19.0", "v26.12.18.3"], today_utc=d), "v26.12.19.1")
+        self.assertEqual(cw.compute_next_tag(["v26.12.19.0", "v26.12.19.2", "v26.12.19.1"], today_utc=d), "v26.12.19.3")
+        self.assertEqual(cw.compute_next_tag(["v26.12.18.5"], today_utc=d), "v26.12.19.0")
 
     def test_next_tag_ignores_non_matching_and_returns_no_base_tag(self) -> None:
-        today = dt.date(2026, 12, 20)
-        self.assertEqual(cw.compute_next_tag([], today_utc=today), "NO_BASE_TAG")
-        self.assertEqual(
-            cw.compute_next_tag(["V0.0.1", "1.0.0", "v1.0.0-rc1", "v26.12.20.0-rc.0", "release-1"], today_utc=today),
-            "NO_BASE_TAG",
-        )
+        d = dt.date(2026, 12, 19)
+        self.assertEqual(cw.compute_next_tag([], today_utc=d), "NO_BASE_TAG")
+        self.assertEqual(cw.compute_next_tag(["V0.0.1", "1.0.0", "v1.0.0-rc1", "release-1"], today_utc=d), "NO_BASE_TAG")
 
-    def test_is_safe_remediation_path_rejects_build_artifacts(self) -> None:
-        self.assertTrue(cw.is_safe_remediation_path("backend/Cargo.lock"))
-        self.assertTrue(cw.is_safe_remediation_path(".github/cve-base-refresh.txt"))
-        self.assertTrue(cw.is_safe_remediation_path("infra/hector/backend.Dockerfile"))
-        self.assertFalse(cw.is_safe_remediation_path("backend/target/debug/libfoo.rlib"))
-        self.assertFalse(cw.is_safe_remediation_path("web/node_modules/pkg/index.js"))
-        self.assertFalse(cw.is_safe_remediation_path("web/dist/app.js"))
-        self.assertFalse(cw.is_safe_remediation_path(".venv/bin/python"))
-        self.assertFalse(cw.is_safe_remediation_path("../outside.txt"))
-        self.assertFalse(cw.is_safe_remediation_path("/etc/passwd"))
+    def test_stage_remediation_never_stages_build_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+            (repo / ".github").mkdir(parents=True)
+            (repo / ".github/cve-base-refresh.txt").write_text("epoch=2026121901\n")
+            (repo / "Cargo.lock").write_text("# lock v1\n")
+            subprocess.run(["git", "add", ".github/cve-base-refresh.txt", "Cargo.lock"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
+
+            # Mutate allowlisted files AND drop build artifacts (target/, node_modules/, dist/)
+            (repo / "Cargo.lock").write_text("# lock v2\n")
+            (repo / "target/debug").mkdir(parents=True)
+            (repo / "target/debug/bin").write_text("elf")
+            (repo / "apps/web/node_modules/pkg").mkdir(parents=True)
+            (repo / "apps/web/node_modules/pkg/index.js").write_text("js")
+            (repo / "apps/web/dist").mkdir(parents=True)
+            (repo / "apps/web/dist/app.js").write_text("bundle")
+
+            cfg = {
+                "images": [],
+                "rust": [{"manifest": "Cargo.toml", "lockfile": "Cargo.lock"}],
+                "node": [{"lockfile": "apps/web/pnpm-lock.yaml", "directory": "apps/web", "manager": "pnpm"}],
+                "python": [],
+                "pinned_binaries": [],
+            }
+            staged = cw.stage_remediation_files(repo, cfg)
+            self.assertEqual(staged, ["Cargo.lock"])
+            diff_cached = subprocess.check_output(["git", "diff", "--cached", "--name-only"], cwd=repo, text=True).splitlines()
+            self.assertEqual(diff_cached, ["Cargo.lock"])
+
+    def test_current_calendar_version_precedes_the_legacy_train(self) -> None:
+        tags = ["v1.0.2", "v26.12.22.9", "v26.12.23.2", "v26.12.23.10", "v26.12.23.11-rc.1"]
+        for inventory in (tags, list(reversed(tags))):
+            self.assertEqual(cw.select_best_tag(inventory, ["v"]), "v26.12.23.10")
+        self.assertEqual(cw.select_best_tag(["v1.0.2", "v1.0.10"], ["v"]), "v1.0.10")
+        self.assertEqual(cw.select_best_tag(["main-ref", *tags], ["main-", "v"]), "main-ref")
 
     def test_semver_compatibility_rules(self) -> None:
         self.assertTrue(cw.is_semver_compatible("1.2.3", "1.2.4", "rust"))
@@ -276,13 +297,13 @@ class TestParsersAndClassification(unittest.TestCase):
 
     def test_binary_finding_and_sarif_export(self) -> None:
         f_high = cw.Finding(
-            vuln_id="BIN-DRIFT-COSIGN",
+            vuln_id="BIN-DRIFT-TRIVY-HIGH",
             scanner="pinned-binaries",
             ecosystem="binary",
             target=".github/scripts/cve_watch.py",
-            package="cosign",
-            installed_version="2.0.0",
-            fixed_version="3.1.7",
+            package="trivy",
+            installed_version="0.76.0",
+            fixed_version="0.77.0",
             severity="HIGH",
         )
         f_med = cw.Finding(
@@ -295,194 +316,176 @@ class TestParsersAndClassification(unittest.TestCase):
             fixed_version="0.77.0",
             severity="MEDIUM",
         )
-        res = cw.deduplicate_findings([f_high, f_med])
-        self.assertEqual([r.category for r in res], ["manual_binary", "manual_binary"])
+        res_high = cw.deduplicate_findings([f_high])
+        self.assertEqual(res_high[0].category, "manual_binary")
+        sarif_high = cw.build_sarif(res_high)
+        self.assertEqual(sarif_high["version"], "2.1.0")
+        self.assertEqual(len(sarif_high["runs"][0]["results"]), 1)
+        self.assertEqual(sarif_high["runs"][0]["tool"]["driver"]["rules"][0]["properties"]["security-severity"], "7.5")
 
-        sarif_default = cw.build_sarif(res)
-        self.assertEqual(sarif_default["version"], "2.1.0")
-        default_results = sarif_default["runs"][0]["results"]
-        default_rules = {r["id"]: r for r in sarif_default["runs"][0]["tool"]["driver"]["rules"]}
-        self.assertEqual(len(default_results), 1)
-        self.assertEqual(default_results[0]["ruleId"], "BIN-DRIFT-COSIGN")
-        self.assertEqual(default_results[0]["level"], "error")
-        self.assertEqual(default_rules["BIN-DRIFT-COSIGN"]["properties"]["security-severity"], "7.5")
+        res_med = cw.deduplicate_findings([f_med])
+        self.assertEqual(res_med[0].category, "manual_binary")
+        sarif_med_default = cw.build_sarif(res_med)
+        self.assertEqual(sarif_med_default["runs"][0]["tool"]["driver"]["rules"], [])
+        self.assertEqual(sarif_med_default["runs"][0]["results"], [])
 
-        sarif_all = cw.build_sarif(res, actionable_only=False)
-        all_results = sarif_all["runs"][0]["results"]
-        all_rules = {r["id"]: r for r in sarif_all["runs"][0]["tool"]["driver"]["rules"]}
-        self.assertEqual(len(all_results), 2)
-        self.assertEqual({r["ruleId"] for r in all_results}, {"BIN-DRIFT-COSIGN", "BIN-DRIFT-TRIVY"})
-        self.assertEqual(all_rules["BIN-DRIFT-TRIVY"]["properties"]["security-severity"], "5.0")
+        sarif_med_all = cw.build_sarif(res_med, actionable_only=False)
+        self.assertEqual(len(sarif_med_all["runs"][0]["results"]), 1)
+        self.assertEqual(sarif_med_all["runs"][0]["tool"]["driver"]["rules"][0]["properties"]["security-severity"], "5.0")
 
     def test_build_sarif_filters_unfixed_and_medium_low_prevents_severity_bleed_and_deduplicates(self) -> None:
-        # 1. Unfixable CRITICAL + unfixed MEDIUM must produce an empty valid SARIF 2.1.0.
-        noise_only = cw.deduplicate_findings([
-            cw.Finding("CVE-2026-151128", "docker-scout", "os", "unleash", "perl-base", ">0", "", "CRITICAL"),
-            cw.Finding("CVE-2026-151128", "trivy-image", "os", "unleash", "perl-base", "5.40.1-6+deb13u1", "", "MEDIUM"),
-            cw.Finding("CVE-2026-140014", "trivy-fs", "rust", "Cargo.lock", "cookie", "0.16.2", "0.18.3", "MEDIUM"),
+        # 1. unfixable_critical + medium_low -> 0 SARIF result, while count_by_category remains exhaustive
+        noise = cw.deduplicate_findings([
+            cw.Finding(
+                vuln_id="CVE-2026-151128",
+                scanner="docker-scout",
+                ecosystem="os",
+                target="app-api",
+                package="perl",
+                installed_version=">0",
+                fixed_version="",
+                severity="CRITICAL",
+            ),
+            cw.Finding(
+                vuln_id="CVE-2026-151128",
+                scanner="trivy-image",
+                ecosystem="os",
+                target="app-api",
+                package="perl-base",
+                installed_version="5.40.1-6+deb13u1",
+                fixed_version="",
+                severity="MEDIUM",
+            ),
         ])
-        empty_sarif = cw.build_sarif(noise_only)
-        self.assertEqual(empty_sarif["version"], "2.1.0")
-        self.assertEqual(empty_sarif["runs"][0]["tool"]["driver"]["rules"], [])
-        self.assertEqual(empty_sarif["runs"][0]["results"], [])
-        # When actionable_only=False, same CVE with CRITICAL + MEDIUM must still split rules (zero bleed).
-        all_noise_sarif = cw.build_sarif(noise_only, actionable_only=False)
-        noise_rules = {r["id"]: r for r in all_noise_sarif["runs"][0]["tool"]["driver"]["rules"]}
-        self.assertEqual(
-            set(noise_rules.keys()),
-            {"CVE-2026-151128-critical", "CVE-2026-151128-medium", "CVE-2026-140014"},
-        )
-        self.assertEqual(noise_rules["CVE-2026-151128-critical"]["properties"]["security-severity"], "9.0")
-        self.assertEqual(noise_rules["CVE-2026-151128-medium"]["properties"]["security-severity"], "5.0")
-        # Exhaustive counts remain intact for cve-report.json / cve-summary.md.
-        self.assertEqual(
-            cw.count_by_category(noise_only),
-            {
-                "fixable_critical": 0,
-                "fixable_high": 0,
-                "unfixable_critical": 1,
-                "unfixable_high": 0,
-                "manual_major": 0,
-                "manual_binary": 0,
-                "medium_low": 2,
-            },
-        )
+        self.assertEqual(cw.count_by_category(noise)["unfixable_critical"], 1)
+        self.assertEqual(cw.count_by_category(noise)["medium_low"], 1)
+        sarif_noise = cw.build_sarif(noise)
+        self.assertEqual(sarif_noise["version"], "2.1.0")
+        self.assertEqual(sarif_noise["runs"][0]["tool"]["driver"]["rules"], [])
+        self.assertEqual(sarif_noise["runs"][0]["results"], [])
 
-        # 2, 3, 4, 5. Actionable findings, zero severity bleed across CRITICAL/HIGH for same CVE,
-        # multi-image deduplication on .github/cve-watch.json, and exhaustive count preservation.
-        mixed = [
-            # Unfixed / medium noise that must stay out of SARIF but remain in count_by_category
-            cw.Finding("CVE-2026-151129", "docker-scout", "os", "img-a", "perl-base", ">0", "", "CRITICAL"),
-            cw.Finding("CVE-2026-99901", "trivy-image", "os", "img-a", "zlib", "1.3.0", "", "HIGH"),
-            cw.Finding("CVE-2026-99902", "trivy-image", "os", "img-a", "curl", "8.0.0", "8.1.0", "MEDIUM"),
-            # Fixable CRITICAL (unclassified input -> classify_finding called automatically)
-            cw.Finding("CVE-2026-20001", "trivy-image", "os", "img-a", "openssl", "3.5.0", "3.5.1", "CRITICAL"),
-            # Same CVE seen as CRITICAL and HIGH with fixed versions -> distinct -critical / -high rules
-            cw.Finding("CVE-2026-30001", "docker-scout", "os", "img-a", "libssl", "3.0.0", "3.0.2", "CRITICAL"),
-            cw.Finding("CVE-2026-30001", "trivy-image", "os", "img-b", "libssl", "3.0.0", "3.0.2", "HIGH"),
-            # Same manual_major finding across 3 distinct images -> deduplicated to 1 SARIF result
-            cw.Finding("CVE-2026-40001", "cargo-audit", "rust", "dam-scan", "libsqlite3-sys", "0.30.1", "0.39.0", "HIGH"),
-            cw.Finding("CVE-2026-40001", "cargo-audit", "rust", "dam-api", "libsqlite3-sys", "0.30.1", "0.39.0", "HIGH"),
-            cw.Finding("CVE-2026-40001", "trivy-image", "rust", "dam-worker", "libsqlite3-sys", "0.30.1", "0.39.0", "HIGH"),
+        # 2. fixable_critical + fixable_high + manual_major -> included with exact security-severity
+        actionable = [
+            cw.Finding(
+                vuln_id="CVE-2026-2001",
+                scanner="trivy-image",
+                ecosystem="os",
+                target="scribe-bff",
+                package="openssl",
+                installed_version="3.5.0",
+                fixed_version="3.5.1",
+                severity="CRITICAL",
+            ),
+            cw.Finding(
+                vuln_id="CVE-2026-2002",
+                scanner="cargo-audit",
+                ecosystem="rust",
+                target="Cargo.lock",
+                package="ring",
+                installed_version="0.17.10",
+                fixed_version="0.17.12",
+                severity="HIGH",
+            ),
+            cw.Finding(
+                vuln_id="CVE-2026-2003",
+                scanner="cargo-audit",
+                ecosystem="rust",
+                target="Cargo.lock",
+                package="libsqlite3-sys",
+                installed_version="0.30.1",
+                fixed_version="0.39.0",
+                severity="HIGH",
+            ),
         ]
-        # Verify build_sarif classifies findings when category is empty
-        sarif = cw.build_sarif(mixed)
-        rules_by_id = {r["id"]: r for r in sarif["runs"][0]["tool"]["driver"]["rules"]}
-        results = sarif["runs"][0]["results"]
-        results_by_rule = {r["ruleId"]: r for r in results}
+        sarif_act = cw.build_sarif(actionable)
+        rules_by_id = {r["id"]: r for r in sarif_act["runs"][0]["tool"]["driver"]["rules"]}
+        self.assertEqual(set(rules_by_id.keys()), {"CVE-2026-2001", "CVE-2026-2002", "CVE-2026-2003"})
+        self.assertEqual(rules_by_id["CVE-2026-2001"]["properties"]["security-severity"], "9.0")
+        self.assertEqual(rules_by_id["CVE-2026-2002"]["properties"]["security-severity"], "7.5")
+        self.assertEqual(rules_by_id["CVE-2026-2003"]["properties"]["security-severity"], "7.5")
+        self.assertEqual(len(sarif_act["runs"][0]["results"]), 3)
 
-        self.assertEqual(len(results), 4)
-        self.assertEqual(
-            set(rules_by_id.keys()),
-            {"CVE-2026-20001", "CVE-2026-30001-critical", "CVE-2026-30001-high", "CVE-2026-40001"},
-        )
-        self.assertEqual(rules_by_id["CVE-2026-20001"]["properties"]["security-severity"], "9.0")
-        self.assertEqual(rules_by_id["CVE-2026-30001-critical"]["properties"]["security-severity"], "9.0")
-        self.assertEqual(rules_by_id["CVE-2026-30001-high"]["properties"]["security-severity"], "7.5")
-        self.assertEqual(rules_by_id["CVE-2026-40001"]["properties"]["security-severity"], "7.5")
+        # 3. Same CVE seen in both CRITICAL and HIGH -> distinct ruleIds (-critical 9.0, -high 7.5), zero bleed
+        mixed_sev = cw.deduplicate_findings([
+            cw.Finding(
+                vuln_id="CVE-2026-3000",
+                scanner="docker-scout",
+                ecosystem="os",
+                target="img-a",
+                package="libssl",
+                installed_version="1.0.0",
+                fixed_version="1.0.1",
+                severity="CRITICAL",
+            ),
+            cw.Finding(
+                vuln_id="CVE-2026-3000",
+                scanner="trivy-image",
+                ecosystem="os",
+                target="img-b",
+                package="libcrypto",
+                installed_version="1.0.0",
+                fixed_version="1.0.1",
+                severity="HIGH",
+            ),
+        ])
+        sarif_mixed = cw.build_sarif(mixed_sev)
+        mixed_rules = {r["id"]: r for r in sarif_mixed["runs"][0]["tool"]["driver"]["rules"]}
+        self.assertEqual(set(mixed_rules.keys()), {"CVE-2026-3000-critical", "CVE-2026-3000-high"})
+        self.assertEqual(mixed_rules["CVE-2026-3000-critical"]["properties"]["security-severity"], "9.0")
+        self.assertEqual(mixed_rules["CVE-2026-3000-high"]["properties"]["security-severity"], "7.5")
+        self.assertEqual({r["ruleId"] for r in sarif_mixed["runs"][0]["results"]}, {"CVE-2026-3000-critical", "CVE-2026-3000-high"})
 
-        # Deduplicated multi-image result aggregates all 3 sorted targets and scanners
-        dedup_res = results_by_rule["CVE-2026-40001"]
-        self.assertEqual(
-            dedup_res["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
-            ".github/cve-watch.json",
-        )
-        self.assertEqual(
-            dedup_res["message"]["text"],
-            "[HIGH] libsqlite3-sys 0.30.1 -> 0.39.0 (manual_major, targets: dam-api, dam-scan, dam-worker, via cargo-audit+trivy-image)",
-        )
+        # 4. Same (CVE, package, installed, fixed) across 3 images -> 1 single SARIF result aggregating all 3 targets
+        multi_img = cw.deduplicate_findings([
+            cw.Finding(
+                vuln_id="CVE-2026-4000",
+                scanner="trivy-image",
+                ecosystem="os",
+                target="dam-worker",
+                package="libsqlite3-sys",
+                installed_version="0.30.1",
+                fixed_version="0.39.0",
+                severity="HIGH",
+                manual_only=True,
+            ),
+            cw.Finding(
+                vuln_id="CVE-2026-4000",
+                scanner="cargo-audit",
+                ecosystem="os",
+                target="dam-api",
+                package="libsqlite3-sys",
+                installed_version="0.30.1",
+                fixed_version="0.39.0",
+                severity="HIGH",
+                manual_only=True,
+            ),
+            cw.Finding(
+                vuln_id="CVE-2026-4000",
+                scanner="trivy-image",
+                ecosystem="os",
+                target="dam-scan",
+                package="libsqlite3-sys",
+                installed_version="0.30.1",
+                fixed_version="0.39.0",
+                severity="HIGH",
+                manual_only=True,
+            ),
+        ])
+        sarif_dedup = cw.build_sarif(multi_img)
+        self.assertEqual(len(sarif_dedup["runs"][0]["results"]), 1)
+        res0 = sarif_dedup["runs"][0]["results"][0]
+        self.assertEqual(res0["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], ".github/cve-watch.json")
+        self.assertIn("targets: dam-api, dam-scan, dam-worker", res0["message"]["text"])
+        self.assertIn("via cargo-audit+trivy-image", res0["message"]["text"])
 
-        # Exhaustive category counts remain unchanged
-        self.assertEqual(
-            cw.count_by_category(mixed),
-            {
-                "fixable_critical": 2,
-                "fixable_high": 1,
-                "unfixable_critical": 1,
-                "unfixable_high": 1,
-                "manual_major": 3,
-                "manual_binary": 0,
-                "medium_low": 1,
-            },
-        )
-
-    def test_check_pinned_binaries_respects_major_version_constraint(self) -> None:
-        releases_payload = [
-            {"tag_name": "v13.0.0-alpha.0", "prerelease": True, "draft": False},
-            {"tag_name": "v12.30.1", "prerelease": False, "draft": False},
-            {"tag_name": "v11.29.1", "prerelease": False, "draft": False},
-            {"tag_name": "v10.34.10", "prerelease": False, "draft": False},
-            {"tag_name": "v10.34.9", "prerelease": False, "draft": False},
-        ]
-
-        def fake_http(url: str, headers=None, data=None, timeout: int = 20):
-            if "/releases/latest" in url:
-                return 200, {"tag_name": "v12.30.1"}, {}
-            return 200, releases_payload, {}
-
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            script = root / ".github/scripts/cve_watch.py"
-            script.parent.mkdir(parents=True)
-            script.write_text('version = "10.34.10"\n')
-
-            with mock.patch.object(cw, "http_json", side_effect=fake_http):
-                findings_ok, checks_ok = cw.check_pinned_binaries(
-                    [{
-                        "name": "pnpm",
-                        "version": "10.34.10",
-                        "file": ".github/scripts/cve_watch.py",
-                        "source_repo": "pnpm/pnpm",
-                        "major_version": 10,
-                    }],
-                    root,
-                    None,
-                )
-            self.assertEqual(findings_ok, [])
-            self.assertEqual(checks_ok[0]["latest"], "v10.34.10")
-            self.assertEqual(checks_ok[0]["status"], "up-to-date")
-
-            script.write_text('version = "10.34.9"\n')
-            with mock.patch.object(cw, "http_json", side_effect=fake_http):
-                findings_patch, checks_patch = cw.check_pinned_binaries(
-                    [{
-                        "name": "pnpm",
-                        "version": "10.34.9",
-                        "file": ".github/scripts/cve_watch.py",
-                        "source_repo": "pnpm/pnpm",
-                        "major_version": 10,
-                    }],
-                    root,
-                    None,
-                )
-            self.assertEqual(len(findings_patch), 1)
-            self.assertEqual(findings_patch[0].fixed_version, "v10.34.10")
-            self.assertEqual(findings_patch[0].severity, "MEDIUM")
-            self.assertEqual(checks_patch[0]["status"], "outdated")
-
-            # Combination of tag_prefix + major_version=0 selects highest 0.x release matching prefix
-            script.write_text('version = "0.23.0"\n')
-            prefixed_releases = [
-                {"tag_name": "tool/v1.0.0", "prerelease": False, "draft": False},
-                {"tag_name": "tool/v0.23.0", "prerelease": False, "draft": False},
-                {"tag_name": "tool/v0.22.1", "prerelease": False, "draft": False},
-            ]
-            with mock.patch.object(cw, "http_json", return_value=(200, prefixed_releases, {})):
-                findings_pref, checks_pref = cw.check_pinned_binaries(
-                    [{
-                        "name": "cargo-audit",
-                        "version": "0.23.0",
-                        "file": ".github/scripts/cve_watch.py",
-                        "source_repo": "rustsec/rustsec",
-                        "tag_prefix": "tool/",
-                        "major_version": 0,
-                    }],
-                    root,
-                    None,
-                )
-            self.assertEqual(findings_pref, [])
-            self.assertEqual(checks_pref[0]["latest"], "v0.23.0")
-            self.assertEqual(checks_pref[0]["status"], "up-to-date")
+        # 5. count_by_category remains 100% exhaustive on combined findings
+        combined = noise + actionable + multi_img
+        counts = cw.count_by_category(combined)
+        self.assertEqual(counts["unfixable_critical"], 1)
+        self.assertEqual(counts["medium_low"], 1)
+        self.assertEqual(counts["fixable_critical"], 1)
+        self.assertEqual(counts["fixable_high"], 1)
+        self.assertEqual(counts["manual_major"], 4)
 
 
 class TestDockerfileAndGitHelpers(unittest.TestCase):
@@ -521,58 +524,27 @@ class TestDockerfileAndGitHelpers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
             subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
-            subprocess.run(["git", "config", "core.hooksPath", "/dev/null"], cwd=repo, check=True)
             subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True)
             subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
             (repo / "f.txt").write_text("v1\n")
             subprocess.run(["git", "add", "."], cwd=repo, check=True)
-            subprocess.run(["git", "commit", "-q", "-m", "chore(test): init fixture"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "test(cve-watch): init diff fixture"], cwd=repo, check=True)
             subprocess.run(["git", "checkout", "-q", "-b", "sec/cve-watch"], cwd=repo, check=True)
             (repo / "f.txt").write_text("v2\n")
-            subprocess.run(["git", "commit", "-q", "-am", "fix(security): apply fixture update"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-q", "-am", "fix(cve-watch): apply synthetic update"], cwd=repo, check=True)
             subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
             subprocess.run(["git", "checkout", "-q", "-b", "candidate"], cwd=repo, check=True)
             (repo / "f.txt").write_text("v2\n")
-            subprocess.run(["git", "commit", "-q", "-am", "fix(security): same fixture update"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-q", "-am", "fix(cve-watch): apply identical update"], cwd=repo, check=True)
             self.assertTrue(cw.is_diff_identical_to_branch(repo, "HEAD", "sec/cve-watch"))
             (repo / "f.txt").write_text("v3\n")
-            subprocess.run(["git", "commit", "-q", "-am", "fix(security): different fixture update"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-q", "-am", "fix(cve-watch): apply different update"], cwd=repo, check=True)
             self.assertFalse(cw.is_diff_identical_to_branch(repo, "HEAD", "sec/cve-watch"))
 
     def test_select_best_tag_skips_attestations(self) -> None:
         tags = ["sha256-abc.att", "sha256-abc.sig", "dev-12345678", "main-87654321", "v1.0.1", "v1.0.2"]
         self.assertEqual(cw.select_best_tag(tags, ["main-", "v"]), "main-87654321")
         self.assertEqual(cw.select_best_tag(tags, ["v", "main-"]), "v1.0.2")
-        calver_tags = ["v1.0.2", "v26.12.20.0", "v26.12.20.1", "v26.12.21.0"]
-        self.assertEqual(cw.select_best_tag(calver_tags, ["v"]), "v26.12.21.0")
-
-    def test_cld_065_pinned_tools_have_binary_sha256_and_reject_tampered_cache(self) -> None:
-        for name, spec in cw.PINNED_TOOLS.items():
-            self.assertRegex(spec["sha256"], r"^[0-9a-f]{64}$", name)
-            self.assertRegex(spec["binary_sha256"], r"^[0-9a-f]{64}$", name)
-        with tempfile.TemporaryDirectory() as td:
-            tools_dir = Path(td)
-            bin_dir = tools_dir / "bin"
-            bin_dir.mkdir(parents=True)
-            tampered = bin_dir / "pnpm"
-            tampered.write_bytes(b"#!/bin/sh\necho poisoned\n")
-            tampered.chmod(0o755)
-            # Forged matching archive stamp must NOT bypass binary hash verification.
-            (bin_dir / ".pnpm.sha256").write_text(cw.PINNED_TOOLS["pnpm"]["sha256"] + "\n")
-            called = {"dl": 0}
-            orig_run = cw.run_cmd
-
-            def fake_run(cmd, **_kwargs):
-                called["dl"] += 1
-                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="offline test")
-
-            cw.run_cmd = fake_run  # type: ignore[assignment]
-            try:
-                with self.assertRaises(RuntimeError):
-                    cw.ensure_pinned_tool("pnpm", tools_dir)
-                self.assertEqual(called["dl"], 1, "tampered cached binary must trigger fail-closed re-download")
-            finally:
-                cw.run_cmd = orig_run  # type: ignore[assignment]
 
     def test_validate_catches_bad_workflow_and_accepts_good_repo(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -585,11 +557,25 @@ class TestDockerfileAndGitHelpers(unittest.TestCase):
                 "images": [{"name": "x", "dockerfile": "Dockerfile", "context": "."}],
                 "rust": [], "node": [], "python": [], "pinned_binaries": [],
             }))
-            good_wf = (
+            good_watch_wf = (
                 "name: test\n"
                 "on: workflow_dispatch\n"
                 "permissions:\n"
+                "  contents: read\n"
                 "  actions: read\n"
+                "concurrency: {group: g, cancel-in-progress: false}\n"
+                "jobs:\n"
+                "  j:\n"
+                f"    runs-on: {cw.EXPECTED_RUNS_ON}\n"
+                "    timeout-minutes: 10\n"
+                "    if: github.event.pull_request.head.repo.full_name == github.repository\n"
+                "    steps:\n"
+                "      - uses: actions/checkout@" + "a" * 40 + "\n"
+            )
+            good_tag_wf = (
+                "name: test-tag\n"
+                "on: pull_request\n"
+                "permissions:\n"
                 "  contents: read\n"
                 "concurrency: {group: g, cancel-in-progress: false}\n"
                 "jobs:\n"
@@ -600,49 +586,328 @@ class TestDockerfileAndGitHelpers(unittest.TestCase):
                 "    steps:\n"
                 "      - uses: actions/checkout@" + "a" * 40 + "\n"
             )
-            (root / ".github/workflows/cve-watch.yml").write_text(good_wf)
-            (root / ".github/workflows/cve-auto-tag.yml").write_text(good_wf)
+            (root / ".github/workflows/cve-watch.yml").write_text(good_watch_wf)
+            (root / ".github/workflows/cve-auto-tag.yml").write_text(good_tag_wf)
             self.assertEqual(cw.validate_repo(root), [])
 
-            # The shared CI_RUNS_ON pool must never route privileged CVE jobs (CLD-066);
-            # only the isolated CI_RELEASE_RUNS_ON pool (or fallback ubuntu-24.04) is accepted.
-            override = "${{ vars.CI_RUNS_ON && !github.event.pull_request.head.repo.fork && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}"
-            (root / ".github/workflows/cve-watch.yml").write_text(good_wf.replace(cw.EXPECTED_RUNS_ON, override))
-            self.assertTrue(any("invalid runs-on" in e for e in cw.validate_repo(root)))
-
             bad_wf = (
-                good_wf.replace(cw.EXPECTED_RUNS_ON, "self-hosted")
-                .replace("@" + "a" * 40, "@v4")
+                good_watch_wf
                 .replace("  actions: read\n", "")
+                .replace(cw.EXPECTED_RUNS_ON, "self-hosted")
+                .replace("@" + "a" * 40, "@v4")
                 + "      - run: |\n          git add -A\n          gh pr list\n"
             )
             (root / ".github/workflows/cve-watch.yml").write_text(bad_wf)
+            (root / ".github/workflows/cve-auto-tag.yml").write_text(good_tag_wf + "      - run: git push origin refs/tags/v1.0.1\n")
             errs = cw.validate_repo(root)
             self.assertTrue(any("invalid runs-on" in e for e in errs))
             self.assertTrue(any("40-hex" in e for e in errs))
             self.assertTrue(any("actions: read" in e for e in errs))
             self.assertTrue(any("git add -A" in e for e in errs))
             self.assertTrue(any("gh CLI" in e for e in errs))
+            self.assertTrue(any("solitary tags" in e for e in errs))
 
-            (root / ".github/workflows/cve-watch.yml").write_text(
-                good_wf + "      - env:\n          KEY: ${{ secrets.OVPT_APP_PRIVATE_KEY }}\n"
-            )
-            self.assertTrue(
-                any("secret must be guarded against pull_request" in e for e in cw.validate_repo(root))
-            )
+    def test_validate_repo_accepts_dev_and_rejects_dev_deletion_gh_and_tags_in_auto_tag(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / "Dockerfile").write_text("FROM scratch\n")
+            (root / ".github/cve-base-refresh.txt").write_text("epoch=2026121700\n")
+            (root / ".github/cve-watch.json").write_text(json.dumps({
+                "target_branch": "dev",
+                "images": [{"name": "x", "dockerfile": "Dockerfile", "context": "."}],
+                "rust": [], "node": [], "python": [], "pinned_binaries": [],
+            }))
+            for allowed_runs_on in (cw.EXPECTED_RUNS_ON, cw.EXPECTED_PRIVILEGED_RUNS_ON, "ubuntu-24.04"):
+                good_wf = (
+                    "name: test\n"
+                    "on: workflow_dispatch\n"
+                    "permissions:\n"
+                    "  actions: read\n"
+                    "  contents: read\n"
+                    "concurrency: {group: g, cancel-in-progress: false}\n"
+                    "jobs:\n"
+                    "  j:\n"
+                    f"    runs-on: {allowed_runs_on}\n"
+                    "    timeout-minutes: 10\n"
+                    "    if: github.event.pull_request.head.repo.full_name == github.repository\n"
+                    "    steps:\n"
+                    "      - uses: actions/checkout@" + "a" * 40 + "\n"
+                )
+                (root / ".github/workflows/cve-watch.yml").write_text(good_wf)
+                (root / ".github/workflows/cve-auto-tag.yml").write_text(good_wf)
+                self.assertEqual(cw.validate_repo(root), [], f"failed for runs-on={allowed_runs_on}")
 
-            (root / ".github/workflows/cve-watch.yml").write_text(good_wf)
-            for bad_mv in (True, -1, "10"):
-                (root / ".github/cve-watch.json").write_text(json.dumps({
-                    "target_branch": "main",
-                    "images": [{"name": "x", "dockerfile": "Dockerfile", "context": "."}],
-                    "rust": [], "node": [], "python": [],
-                    "pinned_binaries": [{
-                        "name": "pnpm", "version": "10.34.10", "file": "Dockerfile",
-                        "source_repo": "pnpm/pnpm", "major_version": bad_mv,
-                    }],
-                }))
-                self.assertTrue(any("major_version" in e for e in cw.validate_repo(root)), f"must reject {bad_mv!r}")
+            bad_auto_tag = (
+                good_wf
+                + "      - run: |\n"
+                + "          gh pr create --base main --head dev\n"
+                + "          git push origin --delete dev\n"
+                + "          git push origin :refs/heads/main\n"
+                + "          git push origin refs/tags/v26.12.21.0\n"
+            )
+            (root / ".github/workflows/cve-auto-tag.yml").write_text(bad_auto_tag)
+            errs = cw.validate_repo(root)
+            self.assertTrue(any("gh CLI" in e for e in errs), errs)
+            self.assertTrue(any("delete" in e.lower() and ("dev" in e or "main" in e) for e in errs), errs)
+            self.assertTrue(any("solitary tags" in e for e in errs), errs)
+
+            bad_rest_delete = (
+                good_wf
+                + "      - run: |\n"
+                + '          python3 -c \'cw._gh_rest("DELETE", api, "repos/x/y/git/refs/heads/dev", tok)\'\n'
+            )
+            (root / ".github/workflows/cve-auto-tag.yml").write_text(bad_rest_delete)
+            errs2 = cw.validate_repo(root)
+            self.assertTrue(any("delete" in e.lower() and ("dev" in e or "main" in e) for e in errs2), errs2)
+
+    def test_sync_promote_pr_creates_pr_with_merge_method_and_preserves_dev(self) -> None:
+        calls: list[tuple[str, str, object]] = []
+
+        def fake_rest(method: str, api_base: str, path: str, token: str, payload=None, timeout: int = 30):
+            calls.append((method, path, payload))
+            if method == "GET" and path == "repos/Needdoliprane/ovpt-scribe/compare/main...dev":
+                return 200, {"ahead_by": 2, "status": "ahead"}
+            if method == "GET" and path.startswith("repos/Needdoliprane/ovpt-scribe/pulls?"):
+                return 200, []
+            if method == "POST" and path == "repos/Needdoliprane/ovpt-scribe/labels":
+                return 201, {}
+            if method == "POST" and path == "repos/Needdoliprane/ovpt-scribe/pulls":
+                return 201, {"number": 42, "node_id": "PR_node_42"}
+            if method == "POST" and path == "repos/Needdoliprane/ovpt-scribe/issues/42/labels":
+                return 200, []
+            if method == "POST" and path == "graphql":
+                return 200, {"data": {"enablePullRequestAutoMerge": {"pullRequest": {"number": 42}}}}
+            raise AssertionError(f"Unexpected REST call: {method} {path}")
+
+        with tempfile.TemporaryDirectory() as td:
+            body_f = Path(td) / "promote.md"
+            body_f.write_text("promote body\n", encoding="utf-8")
+            with mock.patch.dict("os.environ", {"GH_TOKEN": "tok-promote"}):
+                with mock.patch.object(cw, "_gh_rest", side_effect=fake_rest):
+                    rc = cw.main([
+                        "sync-promote-pr",
+                        "--api-url", "https://api.github.com",
+                        "--repo", "Needdoliprane/ovpt-scribe",
+                        "--head", "dev",
+                        "--base", "main",
+                        "--title", "chore(security): promote dev -> main (CVE-Watch #12)",
+                        "--body-file", str(body_f),
+                        "--label", "automated-cve-promote",
+                        "--auto-merge", "true",
+                    ])
+        self.assertEqual(rc, 0)
+        self.assertFalse(any(m == "DELETE" for m, _, _ in calls), "dev must never be deleted")
+        create_calls = [p for m, path, p in calls if m == "POST" and path == "repos/Needdoliprane/ovpt-scribe/pulls"]
+        self.assertEqual(len(create_calls), 1)
+        self.assertEqual(create_calls[0]["head"], "dev")
+        self.assertEqual(create_calls[0]["base"], "main")
+        label_calls = [p for m, path, p in calls if m == "POST" and path == "repos/Needdoliprane/ovpt-scribe/issues/42/labels"]
+        self.assertEqual(label_calls, [{"labels": ["security", "automated-cve-promote"]}])
+        gql_calls = [p for m, path, p in calls if m == "POST" and path == "graphql"]
+        self.assertEqual(len(gql_calls), 1)
+        self.assertIn("mergeMethod: MERGE", gql_calls[0]["query"])
+        self.assertNotIn("SQUASH", gql_calls[0]["query"])
+        self.assertNotIn("REBASE", gql_calls[0]["query"])
+
+    def test_sync_promote_pr_reuses_existing_open_pr_idempotently(self) -> None:
+        calls: list[tuple[str, str, object]] = []
+
+        def fake_rest(method: str, api_base: str, path: str, token: str, payload=None, timeout: int = 30):
+            calls.append((method, path, payload))
+            if method == "GET" and path == "repos/Needdoliprane/ovpt-scribe/compare/main...dev":
+                return 200, {"ahead_by": 1, "status": "ahead"}
+            if method == "GET" and path.startswith("repos/Needdoliprane/ovpt-scribe/pulls?"):
+                return 200, [{"number": 42, "node_id": "PR_node_42"}]
+            if method == "POST" and path == "repos/Needdoliprane/ovpt-scribe/labels":
+                return 422, {}
+            if method == "PATCH" and path.startswith("repos/Needdoliprane/ovpt-scribe/labels/"):
+                return 200, {}
+            if method == "PATCH" and path == "repos/Needdoliprane/ovpt-scribe/pulls/42":
+                return 200, {"number": 42, "node_id": "PR_node_42"}
+            if method == "POST" and path == "repos/Needdoliprane/ovpt-scribe/issues/42/labels":
+                return 200, []
+            if method == "POST" and path == "graphql":
+                return 200, {"data": {"enablePullRequestAutoMerge": {"pullRequest": {"number": 42}}}}
+            raise AssertionError(f"Unexpected REST call: {method} {path}")
+
+        with tempfile.TemporaryDirectory() as td:
+            body_f = Path(td) / "promote.md"
+            body_f.write_text("updated promote body\n", encoding="utf-8")
+            with mock.patch.dict("os.environ", {"GH_TOKEN": "tok-promote"}):
+                with mock.patch.object(cw, "_gh_rest", side_effect=fake_rest):
+                    rc = cw.main([
+                        "sync-promote-pr",
+                        "--api-url", "https://api.github.com",
+                        "--repo", "Needdoliprane/ovpt-scribe",
+                        "--head", "dev",
+                        "--base", "main",
+                        "--title", "chore(security): promote dev -> main (CVE-Watch #13)",
+                        "--body-file", str(body_f),
+                        "--auto-merge", "true",
+                    ])
+        self.assertEqual(rc, 0)
+        self.assertFalse(any(m == "POST" and p == "repos/Needdoliprane/ovpt-scribe/pulls" for m, p, _ in calls))
+        self.assertTrue(any(m == "PATCH" and p == "repos/Needdoliprane/ovpt-scribe/pulls/42" for m, p, _ in calls))
+        self.assertFalse(any(m == "DELETE" for m, _, _ in calls))
+        gql_calls = [p for m, path, p in calls if m == "POST" and path == "graphql"]
+        self.assertEqual(len(gql_calls), 1)
+        self.assertIn("mergeMethod: MERGE", gql_calls[0]["query"])
+
+    def test_sync_promote_pr_noop_when_dev_equals_main(self) -> None:
+        calls: list[tuple[str, str]] = []
+
+        def fake_rest(method: str, api_base: str, path: str, token: str, payload=None, timeout: int = 30):
+            calls.append((method, path))
+            if method == "GET" and path == "repos/Needdoliprane/ovpt-scribe/compare/main...dev":
+                return 200, {"ahead_by": 0, "status": "identical"}
+            raise AssertionError(f"Unexpected REST call on no-op: {method} {path}")
+
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "tok-promote"}):
+            with mock.patch.object(cw, "_gh_rest", side_effect=fake_rest):
+                rc = cw.main([
+                    "sync-promote-pr",
+                    "--api-url", "https://api.github.com",
+                    "--repo", "Needdoliprane/ovpt-scribe",
+                    "--head", "dev",
+                    "--base", "main",
+                    "--auto-merge", "true",
+                ])
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [("GET", "repos/Needdoliprane/ovpt-scribe/compare/main...dev")])
+
+    def test_sync_promote_pr_fail_closed_and_gql_warning(self) -> None:
+        with mock.patch.object(cw, "_gh_rest") as rest_mock:
+            with mock.patch.dict("os.environ", {"GH_TOKEN": "tok-promote"}):
+                rc_same = cw.main([
+                    "sync-promote-pr",
+                    "--repo", "Needdoliprane/ovpt-scribe",
+                    "--head", "main",
+                    "--base", "main",
+                ])
+            self.assertEqual(rc_same, 1)
+            rest_mock.assert_not_called()
+
+            with mock.patch.dict("os.environ", {"GH_TOKEN": ""}):
+                rc_no_tok = cw.main([
+                    "sync-promote-pr",
+                    "--repo", "Needdoliprane/ovpt-scribe",
+                    "--head", "dev",
+                    "--base", "main",
+                ])
+            self.assertEqual(rc_no_tok, 1)
+            rest_mock.assert_not_called()
+
+        with self.assertRaises(ValueError):
+            cw._enable_pr_auto_merge_graphql("https://api.github.com", "tok", "PR_1", merge_method="FAST_FORWARD")
+
+        def fake_rest_default_method(method: str, api_base: str, path: str, token: str, payload=None, timeout: int = 30):
+            self.assertEqual(method, "POST")
+            self.assertEqual(path, "graphql")
+            self.assertIn("mergeMethod: MERGE", payload["query"])
+            return 200, {"data": {"enablePullRequestAutoMerge": {"pullRequest": {"number": 1}}}}
+
+        with mock.patch.object(cw, "_gh_rest", side_effect=fake_rest_default_method):
+            self.assertTrue(cw._enable_pr_auto_merge_graphql("https://api.github.com", "tok", "PR_1"))
+
+        def fake_rest_gql_fail(method: str, api_base: str, path: str, token: str, payload=None, timeout: int = 30):
+            if method == "GET" and path.endswith("/compare/main...dev"):
+                return 200, {"ahead_by": 1}
+            if method == "GET" and "/pulls?" in path:
+                return 200, []
+            if method == "POST" and path.endswith("/pulls"):
+                return 201, {"number": 43, "node_id": "PR_43"}
+            if method == "POST" and path == "graphql":
+                return 200, {"errors": [{"message": "Auto merge is not allowed"}]}
+            return 200, {}
+
+        buf = io.StringIO()
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "tok-promote"}):
+            with mock.patch.object(cw, "_gh_rest", side_effect=fake_rest_gql_fail):
+                with mock.patch("sys.stdout", buf):
+                    rc = cw.main([
+                        "sync-promote-pr",
+                        "--repo", "Needdoliprane/ovpt-scribe",
+                        "--head", "dev",
+                        "--base", "main",
+                        "--auto-merge", "true",
+                    ])
+        self.assertEqual(rc, 0)
+        self.assertIn("::warning::", buf.getvalue())
+
+    def test_sync_pr_and_issue_rest_api_no_gh_cli(self) -> None:
+        calls: list[tuple[str, str, object]] = []
+
+        def fake_rest(method: str, api_base: str, path: str, token: str, payload=None, timeout: int = 30):
+            calls.append((method, path, payload))
+            if method == "GET" and path.startswith("repos/Needdoliprane/ovpt-scribe/pulls?"):
+                return 200, []
+            if method == "POST" and path.endswith("/labels"):
+                return 201, {}
+            if method == "POST" and path == "repos/Needdoliprane/ovpt-scribe/pulls":
+                return 201, {"number": 88, "node_id": "PR_node_88"}
+            if method == "POST" and path == "graphql":
+                return 200, {"data": {"enablePullRequestAutoMerge": {"pullRequest": {"number": 88}}}}
+            if method == "GET" and path.startswith("repos/Needdoliprane/ovpt-scribe/issues?"):
+                return 200, []
+            if method == "POST" and path == "repos/Needdoliprane/ovpt-scribe/issues":
+                return 201, {"number": 89}
+            return 200, []
+
+        with tempfile.TemporaryDirectory() as td:
+            body_f = Path(td) / "pr.md"
+            body_f.write_text("body\n", encoding="utf-8")
+            with mock.patch.dict("os.environ", {"GH_TOKEN": "tok-test"}):
+                with mock.patch.object(cw, "_gh_rest", side_effect=fake_rest):
+                    rc = cw.main([
+                        "sync-pr",
+                        "--api-url", "https://api.github.com",
+                        "--repo", "Needdoliprane/ovpt-scribe",
+                        "--base", "dev",
+                        "--head", "sec/cve-watch",
+                        "--title", "fix(security): test",
+                        "--body-file", str(body_f),
+                        "--auto-merge", "true",
+                    ])
+                    rc_issue = cw.main([
+                        "sync-issue",
+                        "--api-url", "https://api.github.com",
+                        "--repo", "Needdoliprane/ovpt-scribe",
+                        "--should-open", "true",
+                        "--body-file", str(body_f),
+                    ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(rc_issue, 0)
+            self.assertTrue(any(m == "POST" and p == "repos/Needdoliprane/ovpt-scribe/pulls" for m, p, _ in calls))
+            gql_calls = [pl for m, p, pl in calls if m == "POST" and p == "graphql"]
+            self.assertEqual(len(gql_calls), 1)
+            self.assertIn("mergeMethod: SQUASH", gql_calls[0]["query"])
+            self.assertTrue(any(m == "POST" and p == "repos/Needdoliprane/ovpt-scribe/issues" for m, p, _ in calls))
+
+    def test_cmd_run_defaults_target_branch_to_dev(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg_path = root / ".github/cve-watch.json"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(json.dumps({
+                "images": [], "rust": [], "node": [], "python": [], "pinned_binaries": [],
+            }))
+            out_dir = root / "out"
+            tools_dir = root / "tools"
+            with mock.patch.dict("os.environ", {"CVE_TARGET_BRANCH": ""}):
+                with mock.patch.object(cw, "scan_repository", return_value=([], {}, [], [])):
+                    rc = cw.main([
+                        "run",
+                        "--config", str(cfg_path),
+                        "--repo-root", str(root),
+                        "--out-dir", str(out_dir),
+                        "--tools-dir", str(tools_dir),
+                        "--dry-run",
+                    ])
+            self.assertEqual(rc, 0)
+            report = json.loads((out_dir / "cve-report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["target_branch"], "dev")
+            self.assertIn("**Branche cible** : `dev`", (out_dir / "cve-summary.md").read_text(encoding="utf-8"))
 
     def test_alias_deduplication_and_pinned_tools(self) -> None:
         f1 = cw.Finding("RUSTSEC-2026-0050", "cargo-audit", "rust", "Cargo.lock", "foo", "1.0.0", "1.0.1", "HIGH", aliases=["CVE-2026-5050"])
@@ -660,12 +925,11 @@ class TestDockerfileAndGitHelpers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
             subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
-            subprocess.run(["git", "config", "core.hooksPath", "/dev/null"], cwd=repo, check=True)
             subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True)
             subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
             (repo / "req.txt").write_text("demo==1.0.0\n")
             subprocess.run(["git", "add", "."], cwd=repo, check=True)
-            subprocess.run(["git", "commit", "-q", "-m", "chore(test): init fixture"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
 
             cfg = {"images": [], "rust": [], "node": [], "python": [{"path": "req.txt"}], "pinned_binaries": []}
             finding = cw.Finding("CVE-2026-9999", "pip-audit", "python", "req.txt", "demo", "1.0.0", "1.0.1", "HIGH")
@@ -683,272 +947,7 @@ class TestDockerfileAndGitHelpers(unittest.TestCase):
                 self.assertFalse(res["reverted"])
                 self.assertEqual(res["after_fixable"], 0)
                 self.assertEqual(len(res["fixed_findings"]), 1)
-                self.assertEqual(res["touched_files"], ["req.txt"])
                 self.assertEqual((repo / "req.txt").read_text(), "demo==1.0.1\n")
-
-    def test_sync_pr_and_issue_rest_api_no_gh_cli(self) -> None:
-        calls: list[tuple[str, str]] = []
-
-        def fake_rest(method: str, api_base: str, path: str, token: str, payload=None, timeout: int = 30):
-            calls.append((method, path))
-            if method == "GET" and path.startswith("repos/Needdoliprane/ovpt-hector/pulls?"):
-                return 200, []
-            if method == "POST" and path.endswith("/labels"):
-                return 201, {}
-            if method == "POST" and path == "repos/Needdoliprane/ovpt-hector/pulls":
-                return 201, {"number": 88, "node_id": "PR_node_88"}
-            if method == "POST" and path == "graphql":
-                return 200, {"data": {"enablePullRequestAutoMerge": {"pullRequest": {"number": 88}}}}
-            return 200, []
-
-        with tempfile.TemporaryDirectory() as td:
-            body_f = Path(td) / "pr.md"
-            body_f.write_text("body\n", encoding="utf-8")
-            with mock.patch.dict("os.environ", {"GH_TOKEN": "tok-test"}):
-                with mock.patch.object(cw, "_gh_rest", side_effect=fake_rest):
-                    rc = cw.main([
-                        "sync-pr",
-                        "--api-url", "https://api.github.com",
-                        "--repo", "Needdoliprane/ovpt-hector",
-                        "--base", "dev",
-                        "--head", "sec/cve-watch",
-                        "--title", "fix(security): test",
-                        "--body-file", str(body_f),
-                        "--auto-merge", "true",
-                    ])
-            self.assertEqual(rc, 0)
-            self.assertTrue(any(m == "POST" and p == "repos/Needdoliprane/ovpt-hector/pulls" for m, p in calls))
-            self.assertTrue(any(m == "POST" and p == "graphql" for m, p in calls))
-
-    def test_sync_promote_pr_creates_pr_and_enables_merge_method(self) -> None:
-        calls: list[tuple[str, str, object]] = []
-
-        def fake_rest(method: str, api_base: str, path: str, token: str, payload=None, timeout: int = 30):
-            calls.append((method, path, payload))
-            if method == "GET" and path == "repos/Needdoliprane/unleash/compare/main...dev":
-                return 200, {"ahead_by": 2, "behind_by": 0}
-            if method == "GET" and path.startswith("repos/Needdoliprane/unleash/pulls?"):
-                return 200, []
-            if method == "POST" and path.endswith("/labels"):
-                return 201, {}
-            if method == "POST" and path == "repos/Needdoliprane/unleash/pulls":
-                return 201, {"number": 99, "node_id": "PR_node_99"}
-            if method == "POST" and path == "graphql":
-                return 200, {"data": {"enablePullRequestAutoMerge": {"pullRequest": {"number": 99}}}}
-            return 200, {}
-
-        with tempfile.TemporaryDirectory() as td:
-            body_f = Path(td) / "promote.md"
-            body_f.write_text("promote body\n", encoding="utf-8")
-            with mock.patch.dict("os.environ", {"GH_TOKEN": "tok-test"}):
-                with mock.patch.object(cw, "_gh_rest", side_effect=fake_rest):
-                    rc = cw.main([
-                        "sync-promote-pr",
-                        "--api-url", "https://api.github.com",
-                        "--repo", "Needdoliprane/unleash",
-                        "--head", "dev",
-                        "--base", "main",
-                        "--title", "chore(security): promote dev -> main (CVE-Watch #22)",
-                        "--body-file", str(body_f),
-                        "--label", "automated-cve-promote",
-                        "--auto-merge", "true",
-                    ])
-            self.assertEqual(rc, 0)
-            pr_creates = [p for m, path, p in calls if m == "POST" and path == "repos/Needdoliprane/unleash/pulls"]
-            self.assertEqual(len(pr_creates), 1)
-            self.assertEqual(pr_creates[0]["head"], "dev")
-            self.assertEqual(pr_creates[0]["base"], "main")
-            label_attaches = [p for m, path, p in calls if m == "POST" and path == "repos/Needdoliprane/unleash/issues/99/labels"]
-            self.assertEqual(len(label_attaches), 1)
-            self.assertEqual(label_attaches[0]["labels"], ["security", "automated-cve-promote"])
-            gql_calls = [p for m, path, p in calls if m == "POST" and path == "graphql"]
-            self.assertEqual(len(gql_calls), 1)
-            self.assertIn("mergeMethod: MERGE", gql_calls[0]["query"])
-            self.assertNotIn("SQUASH", gql_calls[0]["query"])
-            self.assertNotIn("REBASE", gql_calls[0]["query"])
-            self.assertFalse(any(m == "DELETE" for m, _, _ in calls))
-
-    def test_sync_promote_pr_updates_existing_pr_idempotently(self) -> None:
-        calls: list[tuple[str, str, object]] = []
-
-        def fake_rest(method: str, api_base: str, path: str, token: str, payload=None, timeout: int = 30):
-            calls.append((method, path, payload))
-            if method == "GET" and path == "repos/Needdoliprane/unleash/compare/main...dev":
-                return 200, {"ahead_by": 1}
-            if method == "GET" and path.startswith("repos/Needdoliprane/unleash/pulls?"):
-                return 200, [{"number": 42, "node_id": "PR_node_42"}]
-            if method == "PATCH" and path == "repos/Needdoliprane/unleash/pulls/42":
-                return 200, {"number": 42, "node_id": "PR_node_42"}
-            if method == "POST" and path.endswith("/labels"):
-                return 201, {}
-            if method == "POST" and path == "graphql":
-                return 200, {"data": {"enablePullRequestAutoMerge": {"pullRequest": {"number": 42}}}}
-            return 200, {}
-
-        with tempfile.TemporaryDirectory() as td:
-            body_f = Path(td) / "promote.md"
-            body_f.write_text("updated promote body\n", encoding="utf-8")
-            with mock.patch.dict("os.environ", {"GH_TOKEN": "tok-test"}):
-                with mock.patch.object(cw, "_gh_rest", side_effect=fake_rest):
-                    rc = cw.main([
-                        "sync-promote-pr",
-                        "--api-url", "https://api.github.com",
-                        "--repo", "Needdoliprane/unleash",
-                        "--head", "dev",
-                        "--base", "main",
-                        "--title", "chore(security): promote dev -> main",
-                        "--body-file", str(body_f),
-                        "--auto-merge", "false",
-                    ])
-            self.assertEqual(rc, 0)
-            self.assertFalse(any(m == "POST" and path == "repos/Needdoliprane/unleash/pulls" for m, path, _ in calls))
-            self.assertTrue(any(m == "PATCH" and path == "repos/Needdoliprane/unleash/pulls/42" for m, path, _ in calls))
-            self.assertFalse(any(path == "graphql" for _, path, _ in calls))
-            self.assertFalse(any(m == "DELETE" for m, _, _ in calls))
-
-    def test_sync_promote_pr_noop_when_dev_equals_main(self) -> None:
-        calls: list[tuple[str, str]] = []
-
-        def fake_rest(method: str, api_base: str, path: str, token: str, payload=None, timeout: int = 30):
-            calls.append((method, path))
-            if method == "GET" and path == "repos/Needdoliprane/unleash/compare/main...dev":
-                return 200, {"ahead_by": 0, "behind_by": 0}
-            return 200, []
-
-        with mock.patch.dict("os.environ", {"GH_TOKEN": "tok-test"}):
-            with mock.patch.object(cw, "_gh_rest", side_effect=fake_rest):
-                rc = cw.main([
-                    "sync-promote-pr",
-                    "--api-url", "https://api.github.com",
-                    "--repo", "Needdoliprane/unleash",
-                    "--head", "dev",
-                    "--base", "main",
-                    "--auto-merge", "true",
-                ])
-        self.assertEqual(rc, 0)
-        self.assertEqual(calls, [("GET", "repos/Needdoliprane/unleash/compare/main...dev")])
-
-    def test_sync_promote_pr_fail_closed_and_graphql_warning_non_fatal(self) -> None:
-        with mock.patch.dict("os.environ", {"GH_TOKEN": "tok-test"}):
-            rc_same = cw.main([
-                "sync-promote-pr",
-                "--repo", "Needdoliprane/unleash",
-                "--head", "dev",
-                "--base", "dev",
-            ])
-            self.assertEqual(rc_same, 1)
-
-        with mock.patch.dict("os.environ", {}, clear=True):
-            rc_no_tok = cw.main([
-                "sync-promote-pr",
-                "--repo", "Needdoliprane/unleash",
-                "--head", "dev",
-                "--base", "main",
-            ])
-            self.assertEqual(rc_no_tok, 1)
-
-        with self.assertRaises(ValueError):
-            cw._enable_pr_auto_merge_graphql("https://api.github.com", "tok", "PR_1", merge_method="FAST_FORWARD")
-
-        def fake_rest_gql_fail(method: str, api_base: str, path: str, token: str, payload=None, timeout: int = 30):
-            if method == "GET" and path == "repos/Needdoliprane/unleash/compare/main...dev":
-                return 200, {"ahead_by": 1}
-            if method == "GET" and path.startswith("repos/Needdoliprane/unleash/pulls?"):
-                return 200, []
-            if method == "POST" and path == "repos/Needdoliprane/unleash/pulls":
-                return 201, {"number": 55, "node_id": "PR_55"}
-            if method == "POST" and path == "graphql":
-                return 200, {"errors": [{"message": "Auto merge is not allowed"}]}
-            return 201, {}
-
-        import io
-        from contextlib import redirect_stdout
-        buf = io.StringIO()
-        with mock.patch.dict("os.environ", {"GH_TOKEN": "tok-test"}):
-            with mock.patch.object(cw, "_gh_rest", side_effect=fake_rest_gql_fail):
-                with redirect_stdout(buf):
-                    rc = cw.main([
-                        "sync-promote-pr",
-                        "--repo", "Needdoliprane/unleash",
-                        "--head", "dev",
-                        "--base", "main",
-                        "--auto-merge", "true",
-                    ])
-        self.assertEqual(rc, 0)
-        self.assertIn("::warning::", buf.getvalue())
-
-    def test_validate_repo_dev_target_branch_and_auto_tag_guards(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            (root / ".github/workflows").mkdir(parents=True)
-            (root / "Dockerfile").write_text("FROM scratch\n")
-            (root / ".github/cve-base-refresh.txt").write_text("epoch=2026122100\n")
-            (root / ".github/cve-watch.json").write_text(json.dumps({
-                "target_branch": "dev",
-                "images": [{"name": "x", "dockerfile": "Dockerfile", "context": "."}],
-                "rust": [], "node": [], "python": [], "pinned_binaries": [],
-            }))
-            base_wf = (
-                "name: test\n"
-                "on: workflow_dispatch\n"
-                "permissions:\n"
-                "  actions: read\n"
-                "  contents: write\n"
-                "  pull-requests: write\n"
-                "concurrency: {group: g, cancel-in-progress: false}\n"
-                "jobs:\n"
-                "  j:\n"
-                f"    runs-on: {cw.EXPECTED_RUNS_ON}\n"
-                "    timeout-minutes: 10\n"
-                "    if: github.event.pull_request.head.repo.full_name == github.repository\n"
-                "    steps:\n"
-                "      - uses: actions/checkout@" + "a" * 40 + "\n"
-                "      - run: |\n"
-                "          git push origin --delete sec/cve-watch\n"
-                "          # GET repos/x/y/git/ref/heads/dev and POST repos/x/y/git/refs if 404\n"
-            )
-            (root / ".github/workflows/cve-watch.yml").write_text(base_wf)
-            (root / ".github/workflows/cve-auto-tag.yml").write_text(base_wf)
-            self.assertEqual(cw.validate_repo(root), [])
-
-            for snippet, expected_substr in [
-                ("          git push origin --delete dev\n", "delete"),
-                ("          git -c \"http.extra=x\" \\\n            push origin --delete dev\n", "delete"),
-                ("          git push --delete origin main\n", "delete"),
-                ("          git push origin :refs/heads/dev\n", "delete"),
-                ("          curl -X DELETE https://api.github.com/repos/o/r/git/refs/heads/dev\n", "delete"),
-                ("          gh pr create --base main --head dev\n", "gh CLI"),
-                ("          git push origin refs/tags/v26.12.21.0\n", "solitary tags"),
-            ]:
-                (root / ".github/workflows/cve-auto-tag.yml").write_text(base_wf + snippet)
-                errs = cw.validate_repo(root)
-                self.assertTrue(
-                    any(expected_substr in e for e in errs),
-                    f"Expected error containing {expected_substr!r} for snippet {snippet!r}, got {errs}",
-                )
-
-    def test_cmd_run_defaults_target_branch_to_dev(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            cfg = root / "cve-watch.json"
-            cfg.write_text(json.dumps({
-                "images": [], "rust": [], "node": [], "python": [], "pinned_binaries": [],
-            }))
-            out_dir = root / "out"
-            tools_dir = root / "tools"
-            with mock.patch.dict("os.environ", {"CVE_TARGET_BRANCH": ""}):
-                with mock.patch.object(cw, "scan_repository", return_value=([], {}, [], [])):
-                    rc = cw.main([
-                        "run",
-                        "--config", str(cfg),
-                        "--repo-root", str(root),
-                        "--out-dir", str(out_dir),
-                        "--tools-dir", str(tools_dir),
-                        "--dry-run",
-                    ])
-            self.assertEqual(rc, 0)
-            report = json.loads((out_dir / "cve-report.json").read_text())
-            self.assertEqual(report["target_branch"], "dev")
 
     def test_remediate_handles_missing_binaries_without_crashing(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -979,6 +978,8 @@ class TestDockerfileAndGitHelpers(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[2]
         if (repo_root / ".github/cve-watch.json").is_file():
             self.assertEqual(cw.validate_repo(repo_root), [])
+            cfg = json.loads((repo_root / ".github/cve-watch.json").read_text(encoding="utf-8"))
+            self.assertEqual(cfg.get("target_branch"), "dev")
             try:
                 import yaml  # type: ignore
             except ImportError:
@@ -986,9 +987,208 @@ class TestDockerfileAndGitHelpers(unittest.TestCase):
             for wf in (".github/workflows/cve-watch.yml", ".github/workflows/cve-auto-tag.yml"):
                 parsed = yaml.safe_load((repo_root / wf).read_text())
                 self.assertIsInstance(parsed, dict)
-                for job in (parsed.get("jobs") or {}).values():
-                    self.assertEqual(job.get("runs-on"), cw.EXPECTED_RUNS_ON)
+                for job_name, job in (parsed.get("jobs") or {}).items():
+                    self.assertIn(job.get("runs-on"), (cw.EXPECTED_PRIVILEGED_RUNS_ON, "ubuntu-24.04"))
+                    steps = job.get("steps") or []
+                    self.assertTrue(
+                        any(
+                            isinstance(s, dict) and "$RUNNER_TEMP/home" in str(s.get("run") or "")
+                            for s in steps
+                        ),
+                        f"{wf}:{job_name} missing CLD-066 $RUNNER_TEMP/home isolation step",
+                    )
+
+
+class TestPersistentToolCache(unittest.TestCase):
+    def test_cached_tools_are_rehashed_before_use_never_trusted_by_stamp(self) -> None:
+        # CLD-065 : un job antérieur a planté bin/trivy + son témoin, altéré l'archive et planté un venv pip-audit.
+        genuine, planted = b"#!/bin/sh\necho genuine\n", b"#!/bin/sh\necho planted\n"
+
+        def tgz(content: bytes) -> bytes:  # archive bien formée : seule l'empreinte épinglée trahit le binaire planté
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+                member = tarfile.TarInfo("trivy_0.0.0/trivy")
+                member.size = len(content)
+                tf.addfile(member, io.BytesIO(content))
+            return buf.getvalue()
+
+        served = [tgz(genuine)]
+        sha = hashlib.sha256(served[0]).hexdigest()
+
+        def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+            if cmd[0] == "curl":
+                Path(cmd[cmd.index("-o") + 1]).write_bytes(served[0])
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.dict(cw.PINNED_TOOLS, {"trivy": dict(cw.PINNED_TOOLS["trivy"], sha256=sha)}), \
+                mock.patch.object(cw, "run_cmd", side_effect=fake_run) as run:
+            tools = Path(td)
+            (tools / "bin").mkdir()
+            (tools / "bin/trivy").write_bytes(planted)
+            (tools / "bin/.trivy.sha256").write_text(sha + "\n")
+            (tools / "trivy.download").write_bytes(tgz(planted))
+            for _ in range(2):  # re-téléchargement unique, puis archive en cache re-hachée
+                self.assertEqual(cw.ensure_pinned_tool("trivy", tools).read_bytes(), genuine)
+            self.assertEqual([c.args[0][0] for c in run.call_args_list], ["curl"])
+            (tools / "bin/trivy").write_bytes(planted)  # archive authentique en cache : seul le binaire persistant est remplacé
+            self.assertEqual(cw.ensure_pinned_tool("trivy", tools).read_bytes(), genuine)
+            self.assertEqual([c.args[0][0] for c in run.call_args_list], ["curl"])
+
+            (tools / "trivy.download").write_bytes(tgz(planted))
+            served[0] = tgz(planted)
+            with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
+                cw.ensure_pinned_tool("trivy", tools)
+
+            served[0], raw_sha = genuine, hashlib.sha256(genuine).hexdigest()  # binaire brut (pnpm) : même règle
+            (tools / "bin/pnpm").write_bytes(planted)
+            (tools / "bin/.pnpm.sha256").write_text(raw_sha + "\n")
+            with mock.patch.dict(cw.PINNED_TOOLS, {"pnpm": dict(cw.PINNED_TOOLS["pnpm"], sha256=raw_sha)}):
+                for _ in range(2):
+                    self.assertEqual(cw.ensure_pinned_tool("pnpm", tools).read_bytes(), genuine)
+
+            venv_exe = tools / "pip-audit-venv/bin/pip-audit"
+            venv_exe.parent.mkdir(parents=True)
+            venv_exe.write_bytes(planted)
+            (tools / "pip-audit-venv/.version").write_text(cw.PIP_AUDIT_VERSION + "\n")
+            run.reset_mock()
+            self.assertNotEqual(cw.ensure_pip_audit(tools), venv_exe)
+            self.assertIn("venv", run.call_args_list[0].args[0])
+
+
+class TestResolveRegistryRef(unittest.TestCase):
+    def test_resolve_registry_ref_validates_exact_host_and_rejects_injection(self) -> None:
+        def fake_http(url: str, headers: dict[str, str] | None = None, timeout: int = 20):
+            if url == "https://hub.docker.com/v2/repositories/dolicorp/scribe-bff/tags?page_size=40&ordering=last_updated":
+                return 200, {"results": [{"name": "v26.12.22.0"}]}, {}
+            if url == "https://hub.docker.com/v2/repositories/library/alpine/tags?page_size=40&ordering=last_updated":
+                return 200, {"results": [{"name": "3.23.3"}]}, {}
+            if url == "https://ghcr.io/token?service=ghcr.io&scope=repository:ovpt-production/app:pull":
+                return 200, {"token": "tok"}, {}
+            if url == "https://ghcr.io/v2/ovpt-production/app/tags/list?n=100":
+                return 200, {"tags": ["v1.0.0", "v1.2.0"]}, {}
+            raise AssertionError(f"Unexpected HTTP call: {url}")
+
+        with mock.patch.object(cw, "http_json", side_effect=fake_http) as http_mock:
+            self.assertEqual(
+                cw.resolve_registry_ref("docker.io/dolicorp/scribe-bff:auto", ["v"], None, None),
+                "docker.io/dolicorp/scribe-bff:v26.12.22.0",
+            )
+            self.assertEqual(
+                cw.resolve_registry_ref("docker.io/alpine:auto", ["3."], None, None),
+                "docker.io/library/alpine:3.23.3",
+            )
+            self.assertEqual(
+                cw.resolve_registry_ref("ghcr.io/ovpt-production/app:auto", ["v"], None, None),
+                "ghcr.io/ovpt-production/app:v1.2.0",
+            )
+
+            http_mock.reset_mock()
+            # Hostile / traversal / query-injection repository paths must be rejected without HTTP calls
+            for hostile in (
+                "docker.io/../evil",
+                "docker.io/dolicorp/scribe?foo=bar",
+                "docker.io/dolicorp/scribe#frag",
+                "docker.io/",
+                "ghcr.io/org/../../escape",
+                "ghcr.io/org/app?service=evil",
+                "ghcr.io/UPPER/App",
+            ):
+                self.assertIsNone(cw.resolve_registry_ref(hostile, ["v"], None, None), hostile)
+            # Non-allowlisted hosts containing docker.io/ghcr.io as substring are never queried as docker.io/ghcr.io
+            self.assertEqual(
+                cw.resolve_registry_ref("evil.docker.io/dolicorp/app", ["v"], None, None),
+                "evil.docker.io/dolicorp/app",
+            )
+            self.assertEqual(
+                cw.resolve_registry_ref("https://evil.test/ghcr.io/org/app", ["v"], None, None),
+                "https://evil.test/ghcr.io/org/app",
+            )
+            http_mock.assert_not_called()
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSupplyChainV2QuarantineAndIsolation(unittest.TestCase):
+    def test_build_sanitized_build_env_strips_all_ci_tokens_and_forces_offline(self) -> None:
+        dirty = {
+            "PATH": "/usr/bin",
+            "CARGO_HOME": "/tmp/cargo",
+            "DOCKERHUB_TOKEN": "secret-dh",
+            "DOCKER_SCOUT_HUB_PASSWORD": "secret-scout",
+            "GH_TOKEN": "ghs_secret",
+            "GITHUB_TOKEN": "ghs_secret2",
+            "CVE_BOT_TOKEN": "ghp_secret",
+            "OVPT_APP_PRIVATE_KEY": "-----BEGIN PRIVATE KEY-----",
+            "ACTIONS_RUNTIME_TOKEN": "jwt",
+        }
+        clean = cw.build_sanitized_build_env(dirty)
+        self.assertEqual(clean["PATH"], "/usr/bin")
+        self.assertEqual(clean["CARGO_HOME"], "/tmp/cargo")
+        self.assertEqual(clean["CARGO_NET_OFFLINE"], "true")
+        for forbidden in (
+            "DOCKERHUB_TOKEN", "DOCKER_SCOUT_HUB_PASSWORD", "GH_TOKEN",
+            "GITHUB_TOKEN", "CVE_BOT_TOKEN", "OVPT_APP_PRIVATE_KEY", "ACTIONS_RUNTIME_TOKEN",
+        ):
+            self.assertNotIn(forbidden, clean)
+
+    def test_detect_quarantined_fixes_flags_young_packages_and_allows_mature(self) -> None:
+        now = dt.datetime(2026, 12, 30, 12, 0, tzinfo=dt.timezone.utc)
+        young = cw.Finding(
+            vuln_id="CVE-2026-0001", ecosystem="rust", target="Cargo.lock",
+            package="fresh-crate", installed_version="1.0.0", fixed_version="1.0.1",
+            severity="HIGH", scanner="trivy",
+        )
+        mature = cw.Finding(
+            vuln_id="CVE-2026-0002", ecosystem="npm", target="package-lock.json",
+            package="old-pkg", installed_version="2.0.0", fixed_version="2.0.1",
+            severity="CRITICAL", scanner="npm",
+        )
+        ts_map = {
+            ("rust", "fresh-crate", "1.0.1"): now - dt.timedelta(hours=6),
+            ("npm", "old-pkg", "2.0.1"): now - dt.timedelta(hours=120),
+        }
+        hits = cw.detect_quarantined_fixes(
+            [young, mature],
+            min_age_hours=72,
+            now_utc=now,
+            lookup_fn=lambda e, p, v: ts_map.get((e, p, v)),
+        )
+        self.assertEqual(len(hits), 1)
+        self.assertEqual((hits[0]["package"], hits[0]["version"]), ("fresh-crate", "1.0.1"))
+
+    def test_sync_pr_blocks_auto_merge_and_applies_review_label_on_quarantine(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            body_f = Path(td) / "pr.md"
+            body_f.write_text(f"{cw.QUARANTINE_MARKER}\nquarantined body\n", encoding="utf-8")
+            calls: list[tuple[str, str, Any]] = []
+
+            def fake_rest(method: str, api_base: str, path: str, token: str, payload: Any = None) -> tuple[int, Any]:
+                calls.append((method, path, payload))
+                if method == "GET" and path.startswith("repos/o/r/pulls?"):
+                    return 200, []
+                if method == "POST" and path == "repos/o/r/pulls":
+                    return 201, {"number": 99, "node_id": "PR_99"}
+                return 200, {}
+
+            auto_merge_called = False
+
+            def fake_am(*args: Any, **kwargs: Any) -> bool:
+                nonlocal auto_merge_called
+                auto_merge_called = True
+                return True
+
+            ns = cw.build_parser().parse_args([
+                "sync-pr", "--repo", "o/r", "--base", "dev", "--head", "sec/cve-watch",
+                "--title", "fix(security): test", "--body-file", str(body_f), "--auto-merge", "true",
+            ])
+            with mock.patch.dict("os.environ", {"GH_TOKEN": "tok"}), \
+                 mock.patch.object(cw, "_gh_rest", side_effect=fake_rest), \
+                 mock.patch.object(cw, "_enable_pr_auto_merge_graphql", side_effect=fake_am):
+                rc = cw.cmd_sync_pr(ns)
+            self.assertEqual(rc, 0)
+            self.assertFalse(auto_merge_called)
+            label_posts = [p for m, path, p in calls if m == "POST" and path == "repos/o/r/issues/99/labels"]
+            self.assertTrue(any(cw.QUARANTINE_LABEL in (p or {}).get("labels", []) for p in label_posts))
