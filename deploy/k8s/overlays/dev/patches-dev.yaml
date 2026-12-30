@@ -145,6 +145,7 @@ spec:
       kind: Rule
       middlewares:
         - name: unleash-web-headers
+        - name: unleash-web-redirect-hsts
         - name: unleash-web-redirect-to-aiguard
       services:
         - name: unleash-web

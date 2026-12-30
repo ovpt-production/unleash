@@ -1,6 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 # UX-27 : l'ancienne URL standalone utilisateur redirige vers le portail AI-Guard Workspaces.
 # Les espaces persistants Unleash sont instanciés et exposés par AI-Guard via `/ui-proxy/workspaces/{id}/*`.
+# M316 GAP-UNL-HSTS-01 : `redirectRegex` court-circuite avant `unleash-web`, donc Traefik doit émettre
+# explicitement HSTS + nosniff sur la réponse 307 via `unleash-web-redirect-hsts`.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: unleash-web-redirect-hsts
+  namespace: unleash
+  labels:
+    app.kubernetes.io/part-of: ovpt-unleash
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/environment: qa
+spec:
+  headers:
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+    forceSTSHeader: true
+    contentTypeNosniff: true
+---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
