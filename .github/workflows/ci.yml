@@ -30,10 +30,28 @@ jobs:
       commit_window: 10
       trufflehog_verified: true
 
+  dependency-diff-audit:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ovpt-production/.github/.github/workflows/dependency-diff-audit.yml@15b52f2817c05d4fae62159344afb1c50f60bf56 # main
+    with:
+      is_public: true
+      runs_on_github_hosted: true
+      min_age_hours: 72
+      run_guarddog: true
+      label_pr_on_review: true
+
   design-package:
     name: Dossier de conception
     runs-on: ${{ vars.CI_RUNS_ON && !github.event.pull_request.head.repo.fork && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
     steps:
+      - name: Harden Runner (audit egress & supply-chain telemetry)
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -54,6 +72,11 @@ jobs:
     name: GUI Renderer (React/TypeScript)
     runs-on: ${{ vars.CI_RUNS_ON && !github.event.pull_request.head.repo.fork && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
     steps:
+      - name: Harden Runner (audit egress & supply-chain telemetry)
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -85,6 +108,11 @@ jobs:
               startsWith(github.head_ref, 'fix/cve-watch-')) && '["ubuntu-24.04"]' || '["macos-latest","ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os == 'ubuntu-24.04' && vars.CI_RUNS_ON && !github.event.pull_request.head.repo.fork && fromJSON(vars.CI_RUNS_ON) || matrix.os }}
     steps:
+      - name: Harden Runner (audit egress & supply-chain telemetry)
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -182,6 +210,11 @@ jobs:
     name: Dépendances (cargo-deny)
     runs-on: ${{ vars.CI_RUNS_ON && !github.event.pull_request.head.repo.fork && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
     steps:
+      - name: Harden Runner (audit egress & supply-chain telemetry)
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
