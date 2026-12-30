@@ -883,7 +883,7 @@ html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] > .project-topbar 
     padding: 4px 10px;
     column-gap: 8px;
     row-gap: 0;
-    overflow: hidden;
+    overflow: visible;
   }
 
   .app-shell[data-compact-nav="true"]
@@ -909,12 +909,21 @@ html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] > .project-topbar 
     > .shell-tools {
     grid-column: 2;
     grid-row: 1;
+    justify-self: end;
     display: inline-flex;
     flex-wrap: nowrap;
+    flex-shrink: 0;
     align-items: center;
     justify-content: flex-end;
     gap: 4px;
     width: auto;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
+    > [data-testid="theme-toggle"] {
+    margin-inline-start: 0;
   }
 
   .app-shell[data-compact-nav="true"]
