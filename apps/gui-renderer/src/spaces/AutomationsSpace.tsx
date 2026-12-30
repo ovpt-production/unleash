@@ -59,6 +59,7 @@ import {
   readUrlSearchParam,
   useUrlSearchParamSync,
 } from "./shared";
+import { t, translate, useI18n } from "../i18n";
 
 export type { GuidedResumeTarget };
 
@@ -304,15 +305,17 @@ function formatBudgetMicrosUsd(micros: number): string {
 
 function formatValidationStatusFr(status: ValidationReportSummary["status"]): string {
   if (status === "valid") return "Valide";
-  if (status === "invalid") return "Invalide";
-  if (status === "needs_prerequisites") return "Prérequis manquants";
-  return "Statut inconnu";
+  if (status === "invalid")
+    return t("ui.components.workflows.WorkflowScaleWorkbench.invalide_1a7c6c");
+  if (status === "needs_prerequisites")
+    return t("ui.spaces.AutomationsSpace.prerequis_manquants_48d368");
+  return t("ui.spaces.AutomationsSpace.statut_inconnu_4797b4");
 }
 
 function formatSeverityFr(severity: string): string {
   if (severity === "error") return "Bloquant";
   if (severity === "warning") return "Avertissement";
-  if (severity === "info") return "Information";
+  if (severity === "info") return t("ui.components.TimelinePanel.information_0eb5ed");
   return formatEnumLabel(severity);
 }
 
@@ -333,13 +336,15 @@ function formatGuidedOperationFr(operation: string): string {
 
 function formatPrerequisiteFr(prereq: string): string {
   const map: Readonly<Record<string, string>> = {
-    provider_profile: "Profil fournisseur actif (étape 3)",
-    active_provider_profile: "Profil fournisseur actif (étape 3)",
-    registered_repository: "Dépôt Git enregistré",
-    browser_runtime: "Runtime navigateur configuré",
-    published_workflow: "Workflow publié",
-    sources: "Sources de données (étape 2)",
-    goal: "Objectif de la préparation (étape 1)",
+    provider_profile: t("ui.spaces.AutomationsSpace.profil_fournisseur_actif_eta_d4a703"),
+    active_provider_profile: t("ui.spaces.AutomationsSpace.profil_fournisseur_actif_eta_d4a703"),
+    registered_repository: t(
+      "ui.components.workflows.GuidedTemplatePicker.depot_git_enregistre_a8d04b",
+    ),
+    browser_runtime: t("ui.spaces.AutomationsSpace.runtime_navigateur_configure_a447f2"),
+    published_workflow: t("ui.components.WorkflowRunPreparationFields.workflow_publie_dda47c"),
+    sources: t("ui.spaces.AutomationsSpace.sources_de_donnees_etape_2_be8485"),
+    goal: t("ui.spaces.AutomationsSpace.objectif_de_la_preparation_e_f39334"),
   };
   return map[prereq] ?? formatEnumLabel(prereq);
 }
@@ -412,6 +417,7 @@ export function AutomationsSpace({
   onNavigateWorkflows?: () => void;
   onDescribeWorkflow?: () => void;
 }) {
+  const { t } = useI18n();
   const { remoteSession } = useRuntimeContext();
   const readOnlySession = remoteSession?.read_only === true;
   const headingId = useId();
@@ -909,15 +915,15 @@ export function AutomationsSpace({
         setHydrationStatus({ kind: "idle" });
         if (nextState === "applied" && options?.explicitRequest) {
           setStep(5);
-          setResumeNotice(
-            "Cette préparation a déjà été appliquée. Vous consultez son récapitulatif ; utilisez « Nouvelle préparation » ou « Dupliquer » pour créer un nouveau brouillon.",
-          );
+          setResumeNotice(t("ui.spaces.AutomationsSpace.cette_preparation_a_deja_ete_a0d4db"));
         } else if (
           (cached !== null && (!sameRevision || !sameHash)) ||
           (validationMismatch && cached?.validationId)
         ) {
           setResumeNotice(
-            `Version distante relue (rév ${String(rev)}) — revalidation requise avant application.`,
+            t("ui.spaces.AutomationsSpace.version_distante_relue_rev_p_6de2f6", {
+              p0: String(rev),
+            }),
           );
         } else {
           setResumeNotice(null);
@@ -941,7 +947,7 @@ export function AutomationsSpace({
         }
       }
     },
-    [applySnapshotToForm, projectId, selectedTemplate, transport],
+    [applySnapshotToForm, projectId, selectedTemplate, transport, t],
   );
 
   // AUI-1167 : réconcilie autoDraft et autoStep sur popstate et hydrate les métadonnées manquantes
@@ -1035,7 +1041,7 @@ export function AutomationsSpace({
     if (hadLocalProgress) {
       savedProjectStatesRef.current.set(prevKey, prevState);
       setProjectSwitchNotice(
-        "Contexte de projet changé : le brouillon précédent reste isolé sous son projet d’origine.",
+        translate("ui.spaces.AutomationsSpace.contexte_de_projet_change_le_44398b"),
       );
     } else {
       savedProjectStatesRef.current.delete(prevKey);
@@ -1317,11 +1323,11 @@ export function AutomationsSpace({
   );
   const personalProfilesError =
     profilesEnabled && personalProfiles.state === "error"
-      ? (personalProfiles.message ?? "Erreur de lecture")
+      ? (personalProfiles.message ?? t("ui.spaces.AutomationsSpace.erreur_de_lecture_5dcc9f"))
       : null;
   const projectProfilesError =
     profilesEnabled && Boolean(projectId) && projectProfiles.state === "error"
-      ? (projectProfiles.message ?? "Erreur de lecture")
+      ? (projectProfiles.message ?? t("ui.spaces.AutomationsSpace.erreur_de_lecture_5dcc9f"))
       : null;
   const allProfilesFailed = Boolean(personalProfilesError && (!projectId || projectProfilesError));
   const anyProfilesError = Boolean(personalProfilesError || projectProfilesError);
@@ -1402,7 +1408,9 @@ export function AutomationsSpace({
       const nextPolicy = mapModeToModelPolicy(policyMode || nextTemplate?.mode || null);
       if (nextPolicy !== "allowed_bounded" && providerProfileRef.trim()) {
         setProviderProfileRef("");
-        setProfileClearedNotice("Profil fournisseur retiré car ce modèle s’exécute sans modèle.");
+        setProfileClearedNotice(
+          t("ui.spaces.AutomationsSpace.profil_fournisseur_retire_ca_9f1051"),
+        );
       }
       if (draftState !== "uncreated" || setupDraftRevision > 0) {
         setDraftId(newUuid());
@@ -1429,6 +1437,7 @@ export function AutomationsSpace({
       selectedTemplate,
       setupDraftRevision,
       templatesRead,
+      t,
     ],
   );
 
@@ -1574,7 +1583,7 @@ export function AutomationsSpace({
           (typeof result.draft_id === "string" && result.draft_id !== targetDraftId) ||
           (decoded.draftRevision !== null && decoded.draftRevision !== effectiveRev)
         ) {
-          throw new Error("La validation relue ne correspond pas à cette révision.");
+          throw new Error(t("ui.spaces.AutomationsSpace.la_validation_relue_ne_corre_6e1cb6"));
         }
         if (decoded.contentHash) {
           setDraftContentHash(decoded.contentHash);
@@ -1600,13 +1609,15 @@ export function AutomationsSpace({
         setValidationId(null);
         setValidationReport(null);
         setValidationQueryError(
-          `Lecture de validation impossible (${details.message}) — application bloquée.`,
+          t("ui.spaces.AutomationsSpace.lecture_de_validation_imposs_86ee65", {
+            p0: details.message,
+          }),
         );
         updateGuidedDraftProofs(transport, targetDraftId, { validationId: null });
         return null;
       }
     },
-    [cmd, projectId, selectedTemplate, transport],
+    [cmd, projectId, selectedTemplate, transport, t],
   );
 
   const inspectSetupPreview = useCallback(
@@ -1648,7 +1659,7 @@ export function AutomationsSpace({
             stripTemplateVersion(data.template_id) !== selectedTemplate) ||
           (targetRevision > 0 && revFromPreview !== null && revFromPreview !== targetRevision)
         ) {
-          throw new Error("L’aperçu relu ne correspond pas à cette préparation.");
+          throw new Error(t("ui.spaces.AutomationsSpace.l_apercu_relu_ne_correspond__657780"));
         }
         setSetupPreview({ status: "ready", data });
         const digest = readOptionalString(data, "preview_digest");
@@ -1671,12 +1682,14 @@ export function AutomationsSpace({
         const details = extractErrorDetails(error);
         setSetupPreview({
           status: "error",
-          message: `Aperçu indisponible (${details.message})`,
+          message: t("ui.spaces.AutomationsSpace.apercu_indisponible_p0_f4e3c6", {
+            p0: details.message,
+          }),
         });
         return null;
       }
     },
-    [draftId, hasUnsavedEdits, projectId, selectedTemplate, setupDraftRevision, transport],
+    [draftId, hasUnsavedEdits, projectId, selectedTemplate, setupDraftRevision, transport, t],
   );
 
   const handleCreateDraft = useCallback(async (): Promise<boolean> => {
@@ -1800,7 +1813,7 @@ export function AutomationsSpace({
         setStaleRecoveryError({
           code: null,
           reasonCode: null,
-          message: "Lecture de la révision distante impossible ; réessayez avant de poursuivre.",
+          message: t("ui.spaces.AutomationsSpace.lecture_de_la_revision_dista_32c58c"),
         });
         return;
       }
@@ -1814,8 +1827,7 @@ export function AutomationsSpace({
           setStaleRecoveryError({
             code: "RevisionConflict",
             reasonCode: null,
-            message:
-              "Le brouillon a changé ailleurs. Vos modifications locales sont conservées ; relevez-les avant de recharger la version enregistrée.",
+            message: t("ui.spaces.AutomationsSpace.le_brouillon_a_change_ailleu_20d827"),
           });
           return;
         }
@@ -1824,7 +1836,7 @@ export function AutomationsSpace({
           setStaleRecoveryError({
             code: "RevisionConflict",
             reasonCode: null,
-            message: "La version distante a changé ou n'a pas pu être relue. Réessayez.",
+            message: t("ui.spaces.AutomationsSpace.la_version_distante_a_change_57012b"),
           });
           return;
         }
@@ -1882,6 +1894,7 @@ export function AutomationsSpace({
     setupDraftRevision,
     syncDraftProjection,
     transport,
+    t,
   ]);
 
   // AUI-1159 : Nouvelle préparation réinitialise TOUS les champs (objectif, sources, budget, politique, options)
@@ -1950,10 +1963,10 @@ export function AutomationsSpace({
     setAppliedReceipt(null);
     setReceiptRejection(null);
     setStaleRecoveryError(null);
-    setResumeNotice("Préparation dupliquée dans un nouveau brouillon non enregistré.");
+    setResumeNotice(t("ui.spaces.AutomationsSpace.preparation_dupliquee_dans_u_cff067"));
     setLastSavedSnapshot(null);
     navigateToStep(1);
-  }, [navigateToStep]);
+  }, [navigateToStep, t]);
 
   const handleConfirmReloadSaved = useCallback(() => {
     if (!lastSavedSnapshot) {
@@ -2078,11 +2091,15 @@ export function AutomationsSpace({
     : goalText;
   const guidedGraph = selectedTemplateRow ? (
     <WorkflowGraph
-      title={previewData ? "Étapes de la préparation" : "Sources et modèle choisis"}
+      title={
+        previewData
+          ? t("ui.spaces.AutomationsSpace.etapes_de_la_preparation_ea7f5d")
+          : t("ui.spaces.AutomationsSpace.sources_et_modele_choisis_526821")
+      }
       description={
         previewData
-          ? "Étapes annoncées par Unleash dans l’aperçu."
-          : "Suivez la sélection des données à mesure que vous les ajoutez."
+          ? t("ui.spaces.AutomationsSpace.etapes_annoncees_par_unleash_f015c0")
+          : t("ui.spaces.AutomationsSpace.suivez_la_selection_des_donn_055694")
       }
       graph={setupWorkflowGraph(
         selectedTemplateRow.label,
@@ -2100,7 +2117,7 @@ export function AutomationsSpace({
       <div className="space-mt-3" data-testid="setup-preview-panel" aria-live="polite">
         {setupPreview.status === "loading" ? (
           <p role="status" className="badge">
-            Lecture de l&apos;aperçu avant application…
+            {t("ui.spaces.AutomationsSpace.lecture_de_l_apercu_avant_ap_79f89e")}{" "}
           </p>
         ) : null}
         {setupPreview.status === "error" ? (
@@ -2111,7 +2128,8 @@ export function AutomationsSpace({
         {setupPreview.status === "ready" ? (
           <div className="space-receipt-card">
             <strong>
-              Aperçu de la préparation (révision enregistrée {String(setupDraftRevision)})
+              {t("ui.spaces.AutomationsSpace.apercu_de_la_preparation_rev_587118")}{" "}
+              {String(setupDraftRevision)})
             </strong>
             {hasUnsavedEdits ? (
               <p
@@ -2119,8 +2137,7 @@ export function AutomationsSpace({
                 role="status"
                 data-testid="guided-preview-saved-revision-note"
               >
-                Cet aperçu décrit la dernière révision enregistrée et n’inclut pas vos modifications
-                locales non sauvegardées.
+                {t("ui.spaces.AutomationsSpace.cet_apercu_decrit_la_dernier_a62ff7")}{" "}
               </p>
             ) : null}
             {plannedEffects.length > 0 ? (
@@ -2133,12 +2150,13 @@ export function AutomationsSpace({
               </ul>
             ) : (
               <p className="space-muted space-mt-1">
-                Aucun effet externe déclenché par l&apos;aperçu.
+                {t("ui.spaces.AutomationsSpace.aucun_effet_externe_declench_da78dd")}{" "}
               </p>
             )}
             {previewUncertainties.length > 0 ? (
               <p className="space-muted space-mt-1">
-                Incertitudes : {previewUncertainties.join(" · ")}
+                {t("ui.spaces.AutomationsSpace.incertitudes_58aa18")}{" "}
+                {previewUncertainties.join(" · ")}
               </p>
             ) : null}
             {guidedGraph}
@@ -2155,34 +2173,40 @@ export function AutomationsSpace({
         setTechnicalDetailsOpen(event.currentTarget.open);
       }}
     >
-      <summary>Détails techniques</summary>
+      <summary>{t("topbar.technicalDetails")}</summary>
 
       <div className="header-meta space-mt-2" data-testid="guided-draft-status-strip">
         <span className="badge mono">
-          Brouillon : {draftId} · rev {String(setupDraftRevision)} ({formatEnumLabel(draftState)})
+          {t("ui.spaces.AutomationsSpace.brouillon_e9ca93")} {draftId}{" "}
+          {t("ui.spaces.AutomationsSpace.rev_f933de")} {String(setupDraftRevision)} (
+          {formatEnumLabel(draftState)})
         </span>
         {hasUnsavedEdits ? (
-          <span className="badge badge-attention">Modifications non enregistrées</span>
+          <span className="badge badge-attention">
+            {t("ui.spaces.AutomationsSpace.modifications_non_enregistre_ca4fbc")}
+          </span>
         ) : null}
         {validationQueryError ? (
-          <span className="badge badge-danger">Validation en échec</span>
+          <span className="badge badge-danger">
+            {t("ui.spaces.AutomationsSpace.validation_en_echec_b1fd42")}
+          </span>
         ) : validationId ? (
           <span className={`badge mono ${isValidationPassing ? "badge-success" : "badge-danger"}`}>
             validation_id={validationId} ({validationReport?.status ?? "unknown"})
           </span>
         ) : (
-          <span className="badge">Validation requise</span>
+          <span className="badge">{t("ui.spaces.AutomationsSpace.validation_requise_230773")}</span>
         )}
         {previewDigest ? (
           <span className="badge badge-success mono">preview_digest={previewDigest}</span>
         ) : (
-          <span className="badge">Aperçu requis</span>
+          <span className="badge">{t("ui.spaces.AutomationsSpace.apercu_requis_a7b22b")}</span>
         )}
       </div>
 
       <div className="space-form-grid space-mt-2">
         <label className="space-field">
-          <span>Paramètres structurés</span>
+          <span>{t("ui.spaces.AutomationsSpace.parametres_structures_2d849b")}</span>
           <textarea
             className="control-input mono"
             rows={2}
@@ -2196,7 +2220,7 @@ export function AutomationsSpace({
           />
         </label>
         <label className="space-field">
-          <span>Références de politique (une par ligne)</span>
+          <span>{t("ui.spaces.AutomationsSpace.references_de_politique_une__a305a9")}</span>
           <textarea
             className="control-input mono"
             rows={2}
@@ -2210,12 +2234,12 @@ export function AutomationsSpace({
           />
         </label>
         <label className="space-field">
-          <span>Budget maximal (optionnel, en micro-USD · 1 000 000 = 1,00 $)</span>
+          <span>{t("ui.spaces.AutomationsSpace.budget_maximal_optionnel_en__660558")}</span>
           <input
             className="control-input mono"
             readOnly={readOnlySession}
             value={budgetMicrosText}
-            placeholder="ex : 1000000 (= 1,00 $)"
+            placeholder={t("ui.spaces.AutomationsSpace.ex_1000000_1_00_16af45")}
             onChange={(e) => {
               if (readOnlySession) return;
               setBudgetMicrosText(e.currentTarget.value);
@@ -2224,7 +2248,8 @@ export function AutomationsSpace({
           />
           {budgetMicrosText.trim() && parsedBudget.ok && parsedBudget.value !== null ? (
             <span className="space-muted" data-testid="budget-usd-equivalent">
-              Équivalent : {formatBudgetMicrosUsd(parsedBudget.value)}
+              {t("ui.spaces.AutomationsSpace.equivalent_37a41d")}{" "}
+              {formatBudgetMicrosUsd(parsedBudget.value)}
             </span>
           ) : null}
         </label>
@@ -2232,7 +2257,10 @@ export function AutomationsSpace({
 
       {technicalDetailsOpen && setupPreview.status === "ready" ? (
         <div className="space-receipt-card space-mt-2">
-          <StructuredDataView title="Aperçu détaillé de la préparation" data={setupPreview.data} />
+          <StructuredDataView
+            title={t("ui.spaces.AutomationsSpace.apercu_detaille_de_la_prepar_2d2764")}
+            data={setupPreview.data}
+          />
         </div>
       ) : null}
     </details>
@@ -2249,15 +2277,17 @@ export function AutomationsSpace({
             data-testid="q20-guide-heading"
             className="panel-title"
           >
-            Préparer une automatisation
+            {t("ui.spaces.AutomationsSpace.preparer_une_automatisation_51238a")}{" "}
           </h2>
           <p className="space-subtitle" aria-live="polite">
             {draftName.trim() ? `${draftName.trim()} · ` : ""}
             {draftState === "applied"
-              ? "Préparation appliquée"
+              ? t("ui.components.hierarchyData.preparation_appliquee_0fa7b5")
               : canApply
-                ? "Prêt à appliquer"
-                : `Étape ${String(effectiveStep)} sur 5`}
+                ? t("ui.spaces.AutomationsSpace.pret_a_appliquer_6d6eb7")
+                : t("ui.spaces.AutomationsSpace.etape_p0_sur_5_c1c473", {
+                    p0: String(effectiveStep),
+                  })}
           </p>
         </div>
         <div className="header-meta">
@@ -2269,7 +2299,7 @@ export function AutomationsSpace({
                 setConfirmReloadOpen(true);
               }}
             >
-              Recharger la version enregistrée
+              {t("ui.spaces.AutomationsSpace.recharger_la_version_enregis_d496af")}{" "}
             </Button>
           ) : null}
           {draftState !== "uncreated" ? (
@@ -2279,7 +2309,7 @@ export function AutomationsSpace({
                 isDisabled={readOnlySession || recovering || commandBusy}
                 onPress={handleDuplicateDraft}
               >
-                Dupliquer cette préparation
+                {t("ui.spaces.AutomationsSpace.dupliquer_cette_preparation_22dd5a")}{" "}
               </Button>
               <Button
                 className="control-button"
@@ -2293,21 +2323,21 @@ export function AutomationsSpace({
                   handleResetNewDraft();
                 }}
               >
-                Nouvelle préparation
+                {t("ui.spaces.AutomationsSpace.nouvelle_preparation_ae928e")}{" "}
               </Button>
             </>
           ) : null}
           <Button className="control-button" onPress={refresh}>
-            Actualiser les gabarits
+            {t("ui.spaces.AutomationsSpace.actualiser_les_gabarits_269e12")}{" "}
           </Button>
         </div>
       </div>
 
       <InlineConfirmDialog
         open={confirmReloadOpen}
-        title="Recharger la version enregistrée ?"
-        description="Vos modifications locales non enregistrées seront remplacées par la dernière version serveur. Vous pourrez toutefois les rétablir localement juste après."
-        confirmLabel="Confirmer le rechargement"
+        title={t("ui.spaces.AutomationsSpace.recharger_la_version_enregis_8b0e42")}
+        description={t("ui.spaces.AutomationsSpace.vos_modifications_locales_no_afcc06")}
+        confirmLabel={t("ui.spaces.AutomationsSpace.confirmer_le_rechargement_70d87a")}
         tone="warning"
         testId="guided-reload-confirm-dialog"
         onConfirm={handleConfirmReloadSaved}
@@ -2330,20 +2360,19 @@ export function AutomationsSpace({
             <Dialog
               role="alertdialog"
               className="ui-modal-dialog space-stack"
-              aria-label="Confirmer la création d’une nouvelle préparation"
+              aria-label={t("ui.spaces.AutomationsSpace.confirmer_la_creation_d_une__b30e46")}
               data-testid="guided-new-draft-confirm-dialog"
             >
               <div className="ui-modal-header">
                 <div className="ui-modal-heading">
                   <Heading slot="title" className="ui-modal-title">
-                    Modifications locales non enregistrées
+                    {t("ui.spaces.AutomationsSpace.modifications_locales_non_en_160147")}{" "}
                   </Heading>
                 </div>
               </div>
               <div className="ui-modal-body space-stack">
                 <p className="space-muted">
-                  Démarrer une nouvelle préparation effacera vos modifications locales en cours.
-                  Souhaitez-vous d’abord les enregistrer, les abandonner ou annuler ?
+                  {t("ui.spaces.AutomationsSpace.demarrer_une_nouvelle_prepar_bcdf88")}{" "}
                 </p>
               </div>
               <div className="ui-modal-footer space-actions">
@@ -2357,7 +2386,7 @@ export function AutomationsSpace({
                       });
                     }}
                   >
-                    Enregistrer puis nouvelle préparation
+                    {t("ui.spaces.AutomationsSpace.enregistrer_puis_nouvelle_pr_11ec06")}{" "}
                   </Button>
                 ) : null}
                 <Button
@@ -2367,7 +2396,7 @@ export function AutomationsSpace({
                     handleResetNewDraft();
                   }}
                 >
-                  Abandonner et créer une nouvelle préparation
+                  {t("ui.spaces.AutomationsSpace.abandonner_et_creer_une_nouv_98588d")}{" "}
                 </Button>
                 <Button
                   className="control-button"
@@ -2375,7 +2404,7 @@ export function AutomationsSpace({
                     setConfirmNewDraftOpen(false);
                   }}
                 >
-                  Annuler
+                  {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
                 </Button>
               </div>
             </Dialog>
@@ -2389,11 +2418,9 @@ export function AutomationsSpace({
           role="status"
           data-testid="guided-local-edits-undo"
         >
-          <span>
-            Version enregistrée rechargée. Vos modifications précédentes restent récupérables.
-          </span>
+          <span>{t("ui.spaces.AutomationsSpace.version_enregistree_recharge_54dd2b")} </span>
           <Button className="control-button" onPress={handleRestoreLocalEdits}>
-            Rétablir mes modifications locales
+            {t("ui.spaces.AutomationsSpace.retablir_mes_modifications_l_1b8cb2")}{" "}
           </Button>
         </div>
       ) : null}
@@ -2404,7 +2431,7 @@ export function AutomationsSpace({
           role="status"
           data-testid="guided-readonly-banner"
         >
-          Session en lecture seule : consultation de la préparation sans modification ni sauvegarde.
+          {t("ui.spaces.AutomationsSpace.session_en_lecture_seule_con_e562d2")}{" "}
         </p>
       ) : null}
 
@@ -2416,8 +2443,7 @@ export function AutomationsSpace({
 
       {hydrationStatus.kind === "loading" ? (
         <p className="badge space-mt-2" role="status" data-testid="guided-resume-loading">
-          Lecture de la version enregistrée du brouillon en cours… Les champs et les sauvegardes
-          sont temporairement verrouillés jusqu’à confirmation.
+          {t("ui.spaces.AutomationsSpace.lecture_de_la_version_enregi_4fd49b")}{" "}
         </p>
       ) : null}
 
@@ -2428,13 +2454,14 @@ export function AutomationsSpace({
           data-testid="guided-resume-error"
         >
           <span>
-            Reprise distante impossible ({hydrationStatus.message}).{" "}
+            {t("ui.spaces.AutomationsSpace.reprise_distante_impossible_9e9404")}
+            {hydrationStatus.message}).{" "}
             {hydrationStatus.preserveLocalOnError
-              ? "Vos modifications locales restent conservées dans le formulaire."
+              ? t("ui.spaces.AutomationsSpace.vos_modifications_locales_re_13e7db")
               : hydrationStatus.usingLocalCache
-                ? "Une copie locale en cache est affichée mais n’est pas confirmée par le service."
-                : "Les valeurs affichées sont des valeurs par défaut non confirmées par le service."}{" "}
-            Les sauvegardes restent bloquées jusqu’à relecture réussie.
+                ? t("ui.spaces.AutomationsSpace.une_copie_locale_en_cache_es_f2d39c")
+                : t("ui.spaces.AutomationsSpace.les_valeurs_affichees_sont_d_6585e5")}{" "}
+            {t("ui.spaces.AutomationsSpace.les_sauvegardes_restent_bloq_7ca800")}{" "}
           </span>
           <Button
             className="control-button"
@@ -2448,7 +2475,7 @@ export function AutomationsSpace({
               );
             }}
           >
-            Réessayer la lecture
+            {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
           </Button>
         </div>
       ) : null}
@@ -2472,14 +2499,18 @@ export function AutomationsSpace({
         />
       ) : null}
 
-      <div className="q20-step-nav" role="group" aria-label="Étapes de préparation">
+      <div
+        className="q20-step-nav"
+        role="group"
+        aria-label={t("ui.spaces.AutomationsSpace.etapes_de_preparation_d5c138")}
+      >
         {(
           [
-            [1, "Étape 1 · Modèle et objectif"],
-            [2, "Étape 2 · Sources et critères"],
-            [3, "Étape 3 · Vérifier"],
-            [4, "Étape 4 · Aperçu"],
-            [5, "Étape 5 · Appliquer"],
+            [1, t("ui.spaces.AutomationsSpace.etape_1_modele_et_objectif_6df0db")],
+            [2, t("ui.spaces.AutomationsSpace.etape_2_sources_et_criteres_d0365c")],
+            [3, t("ui.spaces.AutomationsSpace.etape_3_verifier_5f7ac4")],
+            [4, t("ui.spaces.AutomationsSpace.etape_4_apercu_410f48")],
+            [5, t("ui.spaces.AutomationsSpace.etape_5_appliquer_f16cb6")],
           ] as const
         ).map(([stepNum, stepLabel]) => {
           const reachable = canReachStep(stepNum);
@@ -2504,8 +2535,7 @@ export function AutomationsSpace({
       </div>
       {draftState === "uncreated" ? (
         <p className="space-muted space-mt-1">
-          Enregistrez l’étape 1 pour débloquer les étapes suivantes (vérification, aperçu et
-          application).
+          {t("ui.spaces.AutomationsSpace.enregistrez_l_etape_1_pour_d_c22ae5")}{" "}
         </p>
       ) : null}
 
@@ -2513,13 +2543,15 @@ export function AutomationsSpace({
         className="space-subcard q20-recovery-fieldset"
         ref={templateStepRef}
         tabIndex={-1}
-        aria-label={`Préparation guidée étape ${String(effectiveStep)}`}
+        aria-label={t("ui.spaces.AutomationsSpace.preparation_guidee_etape_p0_15cb3d", {
+          p0: String(effectiveStep),
+        })}
         disabled={recovering || commandBusy || hydrationStatus.kind === "loading"}
       >
         {effectiveStep === 1 ? (
           <>
             <h3 ref={stepHeadingRef} tabIndex={-1}>
-              Choisir un gabarit et l’objectif
+              {t("ui.spaces.AutomationsSpace.choisir_un_gabarit_et_l_obje_e9e217")}{" "}
             </h3>
             <GuidedTemplatePicker
               reading={templatesRead}
@@ -2533,12 +2565,12 @@ export function AutomationsSpace({
 
             <div className="space-form-grid">
               <label className="space-field">
-                <span>Nom du brouillon (optionnel)</span>
+                <span>{t("ui.spaces.AutomationsSpace.nom_du_brouillon_optionnel_6e15fe")}</span>
                 <input
                   className="control-input"
                   readOnly={readOnlySession}
                   value={draftName}
-                  placeholder="Ex : Rapprochement factures Q4"
+                  placeholder={t("ui.spaces.AutomationsSpace.ex_rapprochement_factures_q4_0b41d7")}
                   onChange={(e) => {
                     if (readOnlySession) return;
                     setDraftName(e.currentTarget.value);
@@ -2547,7 +2579,7 @@ export function AutomationsSpace({
                 />
               </label>
               <label className="space-field">
-                <span>Objectif de l’automatisation</span>
+                <span>{t("ui.spaces.AutomationsSpace.objectif_de_l_automatisation_37c3d8")}</span>
                 <textarea
                   className="control-input"
                   rows={2}
@@ -2576,7 +2608,7 @@ export function AutomationsSpace({
                   void handleStepSaveAndContinue(2);
                 }}
               >
-                Enregistrer et continuer
+                {t("ui.spaces.AutomationsSpace.enregistrer_et_continuer_652c6b")}{" "}
               </Button>
             </div>
             {selectedTemplateHiddenByFilter ? (
@@ -2585,8 +2617,7 @@ export function AutomationsSpace({
                 role="status"
                 data-testid="guided-save-hidden-template-blocked"
               >
-                Enregistrement bloqué : le gabarit sélectionné est masqué par le filtre de
-                recherche. Sélectionnez un gabarit affiché ou effacez le filtre.
+                {t("ui.spaces.AutomationsSpace.enregistrement_bloque_le_gab_396231")}{" "}
               </p>
             ) : null}
           </>
@@ -2595,17 +2626,17 @@ export function AutomationsSpace({
         {effectiveStep === 2 ? (
           <>
             <h3 ref={stepHeadingRef} tabIndex={-1}>
-              Préparer les données et le résultat
+              {t("ui.spaces.AutomationsSpace.preparer_les_donnees_et_le_r_0598ea")}{" "}
             </h3>
             {selectedTemplateRow?.requiredSources.length ? (
               <p className="space-muted">
-                Sources attendues ·{" "}
+                {t("ui.spaces.AutomationsSpace.sources_attendues_896a41")}{" "}
                 {selectedTemplateRow.requiredSources.map(formatEnumLabel).join(", ")}
               </p>
             ) : null}
             {sourcesRequest !== null && projectSources.state === "loading" ? (
               <p className="space-muted" role="status">
-                Chargement des sources du projet…
+                {t("ui.spaces.AutomationsSpace.chargement_des_sources_du_pr_925dff")}{" "}
               </p>
             ) : null}
             {sourcesRequest !== null && projectSources.state === "error" ? (
@@ -2615,8 +2646,9 @@ export function AutomationsSpace({
                 data-testid="project-sources-error"
               >
                 <span>
-                  Impossible de lire les sources du projet ({projectSources.message}). Vous pouvez
-                  réessayer ou saisir les chemins manuellement ci-dessous.
+                  {t("ui.spaces.AutomationsSpace.impossible_de_lire_les_sourc_f0d10d")}
+                  {projectSources.message}
+                  {t("ui.spaces.AutomationsSpace.vous_pouvez_reessayer_ou_sai_52f99a")}{" "}
                 </span>
                 <Button
                   className="control-button"
@@ -2624,14 +2656,14 @@ export function AutomationsSpace({
                     setSourcesAttempt((n) => n + 1);
                   }}
                 >
-                  Réessayer
+                  {t("errorBoundary.retry")}{" "}
                 </Button>
               </div>
             ) : null}
             {knownSources.length > 0 ? (
               <div className="space-actions space-mb-2">
                 <SmartField
-                  label="Source enregistrée"
+                  label={t("ui.spaces.AutomationsSpace.source_enregistree_46f9b1")}
                   value={pickedSource}
                   options={knownSources}
                   disabled={readOnlySession}
@@ -2654,13 +2686,13 @@ export function AutomationsSpace({
                     invalidateValidationAndPreview(true);
                   }}
                 >
-                  Ajouter cette source
+                  {t("ui.spaces.AutomationsSpace.ajouter_cette_source_15cd7c")}{" "}
                 </Button>
               </div>
             ) : null}
             <div className="space-form-grid">
               <label className="space-field">
-                <span>Sources (une par ligne)</span>
+                <span>{t("ui.spaces.AutomationsSpace.sources_une_par_ligne_e4d4de")}</span>
                 <textarea
                   className="control-input mono"
                   rows={3}
@@ -2675,7 +2707,7 @@ export function AutomationsSpace({
                 />
               </label>
               <label className="space-field">
-                <span>Critères de fin (un par ligne)</span>
+                <span>{t("ui.spaces.AutomationsSpace.criteres_de_fin_un_par_ligne_7d2da2")}</span>
                 <textarea
                   className="control-input"
                   rows={3}
@@ -2699,7 +2731,7 @@ export function AutomationsSpace({
                   navigateToStep(1);
                 }}
               >
-                Retour
+                {t("ui.components.wizards.ProviderSetupWizard.retour_e5befb")}{" "}
               </Button>
               <Button
                 className="control-button control-button-primary"
@@ -2708,7 +2740,7 @@ export function AutomationsSpace({
                   void handleStepSaveAndContinue(3);
                 }}
               >
-                Enregistrer et continuer
+                {t("ui.spaces.AutomationsSpace.enregistrer_et_continuer_652c6b")}{" "}
               </Button>
             </div>
           </>
@@ -2717,11 +2749,11 @@ export function AutomationsSpace({
         {effectiveStep === 3 ? (
           <>
             <h3 ref={stepHeadingRef} tabIndex={-1}>
-              Contrôle de la procédure et vérification
+              {t("ui.spaces.AutomationsSpace.controle_de_la_procedure_et__70f79c")}{" "}
             </h3>
             <div className="space-form-grid">
               <label className="space-field">
-                <span>Mode / Politique modèle</span>
+                <span>{t("ui.spaces.AutomationsSpace.mode_politique_modele_d52757")}</span>
                 <select
                   className="control-input"
                   disabled={readOnlySession}
@@ -2753,21 +2785,28 @@ export function AutomationsSpace({
                   }}
                 >
                   <option value="">
-                    Défaut du modèle choisi (
+                    {t("ui.spaces.AutomationsSpace.defaut_du_modele_choisi_12e17b")}{" "}
                     {selectedTemplateRow?.mode === "forbidden"
-                      ? "sans modèle"
-                      : (selectedTemplateRow?.mode ?? "non renseigné")}
+                      ? t("ui.spaces.AutomationsSpace.sans_modele_edad00")
+                      : (selectedTemplateRow?.mode ??
+                        t("ui.components.wizards.ProviderSetupWizard.non_renseigne_bc09cb"))}
                     )
                   </option>
-                  <option value="forbidden">Sans modèle (replay déterministe)</option>
-                  <option value="supervised">Supervision par blocs (modèle borné)</option>
-                  <option value="dev_workflow">Workflow de développement</option>
+                  <option value="forbidden">
+                    {t("ui.spaces.AutomationsSpace.sans_modele_replay_determini_b8459c")}
+                  </option>
+                  <option value="supervised">
+                    {t("ui.spaces.AutomationsSpace.supervision_par_blocs_modele_144cf5")}
+                  </option>
+                  <option value="dev_workflow">
+                    {t("ui.spaces.AutomationsSpace.workflow_de_developpement_3935f3")}
+                  </option>
                 </select>
               </label>
               {effectiveModelPolicy === "allowed_bounded" ? (
                 <div className="space-stack">
                   <SmartField
-                    label="Profil fournisseur"
+                    label={t("ui.spaces.AutomationsSpace.profil_fournisseur_52a518")}
                     value={providerProfileRef}
                     options={profileOptions}
                     allowCustomValue
@@ -2776,10 +2815,10 @@ export function AutomationsSpace({
                     loading={profilesLoading}
                     emptyMessage={
                       allProfilesFailed
-                        ? "Lecture des profils impossible : réessayez ci-dessous avant d’ouvrir les Paramètres."
+                        ? t("ui.spaces.AutomationsSpace.lecture_des_profils_impossib_6b1f43")
                         : anyProfilesError
-                          ? "Couverture partielle des profils (erreur sur une portée) : réessayez ci-dessous ou saisissez une référence."
-                          : "Aucun profil fournisseur dans cette portée. Les modèles se configurent dans les Paramètres."
+                          ? t("ui.spaces.AutomationsSpace.couverture_partielle_des_pro_ec6a88")
+                          : t("ui.spaces.AutomationsSpace.aucun_profil_fournisseur_dan_f44f51")
                     }
                     onValueChange={(value) => {
                       if (readOnlySession) return;
@@ -2796,7 +2835,12 @@ export function AutomationsSpace({
                     >
                       <span>
                         {allProfilesFailed
-                          ? `Impossible de lire les profils fournisseurs (${projectProfilesError ?? personalProfilesError ?? "erreur de lecture"}).`
+                          ? t("ui.spaces.AutomationsSpace.impossible_de_lire_les_profi_41501c", {
+                              p0:
+                                projectProfilesError ??
+                                personalProfilesError ??
+                                "erreur de lecture",
+                            })
                           : projectProfilesError
                             ? `Couverture partielle : lecture des profils du projet impossible (${projectProfilesError}).`
                             : `Couverture partielle : lecture des profils personnels impossible (${personalProfilesError ?? "erreur de lecture"}).`}
@@ -2807,7 +2851,7 @@ export function AutomationsSpace({
                           setProfilesAttempt((n) => n + 1);
                         }}
                       >
-                        Réessayer la lecture des profils
+                        {t("ui.spaces.AutomationsSpace.reessayer_la_lecture_des_pro_44e95f")}{" "}
                       </Button>
                     </div>
                   ) : null}
@@ -2818,8 +2862,9 @@ export function AutomationsSpace({
                       data-testid="guided-profiles-truncated-note"
                     >
                       <span>
-                        Liste des profils incomplète ({String(profileOptions.length)} affichés) :
-                        d’autres pages sont disponibles.
+                        {t("ui.spaces.AutomationsSpace.liste_des_profils_incomplete_29b589")}
+                        {String(profileOptions.length)}{" "}
+                        {t("ui.spaces.AutomationsSpace.affiches_d_autres_pages_sont_0ba380")}{" "}
                       </span>
                       <Button
                         className="control-button"
@@ -2829,7 +2874,7 @@ export function AutomationsSpace({
                           if (personalProfiles.truncated) personalProfiles.loadMore();
                         }}
                       >
-                        Charger plus de profils
+                        {t("ui.spaces.AutomationsSpace.charger_plus_de_profils_031cf5")}{" "}
                       </Button>
                     </div>
                   ) : null}
@@ -2843,8 +2888,7 @@ export function AutomationsSpace({
             ) : null}
             {selectedProfileIneligible ? (
               <p className="space-warning-box space-mt-2" role="alert">
-                Le profil fournisseur actuellement référencé est retiré ou suspendu. Choisissez un
-                profil actif avant de valider.
+                {t("ui.spaces.AutomationsSpace.le_profil_fournisseur_actuel_f289fd")}{" "}
               </p>
             ) : null}
 
@@ -2855,7 +2899,7 @@ export function AutomationsSpace({
                   navigateToStep(2);
                 }}
               >
-                Retour
+                {t("ui.components.wizards.ProviderSetupWizard.retour_e5befb")}{" "}
               </Button>
               {hasUnsavedEdits && canSaveDraft ? (
                 <Button
@@ -2864,7 +2908,7 @@ export function AutomationsSpace({
                     void handleSaveDraft();
                   }}
                 >
-                  Sauvegarder le brouillon
+                  {t("ui.spaces.AutomationsSpace.sauvegarder_le_brouillon_debe78")}{" "}
                 </Button>
               ) : null}
               <Button
@@ -2878,20 +2922,20 @@ export function AutomationsSpace({
                   });
                 }}
               >
-                Valider
+                {t("ui.spaces.AutomationsSpace.valider_be4220")}{" "}
               </Button>
             </div>
             {!canValidate ? (
               <p className="space-muted space-mt-1">
                 {readOnlySession
-                  ? "Validation désactivée en session lecture seule."
+                  ? t("ui.spaces.AutomationsSpace.validation_desactivee_en_ses_1e3438")
                   : hydrationBlocking
                     ? "En attente de confirmation de la version distante du brouillon."
                     : hasUnsavedEdits
-                      ? "Enregistrez d’abord vos modifications de brouillon avant de valider."
+                      ? t("ui.spaces.AutomationsSpace.enregistrez_d_abord_vos_modi_3efd33")
                       : ineligibleProfileBlocks
-                        ? "Remplacez le profil fournisseur retiré ou suspendu par un profil actif avant de valider."
-                        : "Complétez les champs obligatoires pour activer la validation."}
+                        ? t("ui.spaces.AutomationsSpace.remplacez_le_profil_fourniss_e116c4")
+                        : t("ui.spaces.AutomationsSpace.completez_les_champs_obligat_93629d")}
               </p>
             ) : null}
           </>
@@ -2900,7 +2944,7 @@ export function AutomationsSpace({
         {effectiveStep === 4 ? (
           <>
             <h3 ref={stepHeadingRef} tabIndex={-1}>
-              Aperçu avant application
+              {t("ui.spaces.AutomationsSpace.apercu_avant_application_360fa5")}{" "}
             </h3>
             {!canReachStep(4) ? (
               <div
@@ -2908,9 +2952,7 @@ export function AutomationsSpace({
                 role="status"
                 data-testid="guided-preview-validation-required"
               >
-                <span>
-                  Validez d’abord le brouillon à l’étape 3 sans erreur avant de consulter l’aperçu.
-                </span>
+                <span>{t("ui.spaces.AutomationsSpace.validez_d_abord_le_brouillon_1efefc")} </span>
                 <div className="space-actions">
                   <Button
                     className="control-button"
@@ -2918,7 +2960,7 @@ export function AutomationsSpace({
                       navigateToStep(3);
                     }}
                   >
-                    Aller à l’étape 3 · Vérifier
+                    {t("ui.spaces.AutomationsSpace.aller_a_l_etape_3_verifier_9b4c10")}{" "}
                   </Button>
                 </div>
               </div>
@@ -2929,10 +2971,7 @@ export function AutomationsSpace({
                 role="status"
                 data-testid="guided-preview-unsaved-warning"
               >
-                <span>
-                  Vous avez des modifications locales non enregistrées. Enregistrez d’abord le
-                  brouillon pour générer un aperçu fidèle à vos changements.
-                </span>
+                <span>{t("ui.spaces.AutomationsSpace.vous_avez_des_modifications__c02a9e")} </span>
                 {canSaveDraft ? (
                   <div className="space-actions">
                     <Button
@@ -2941,7 +2980,7 @@ export function AutomationsSpace({
                         void handleSaveDraft();
                       }}
                     >
-                      Sauvegarder le brouillon
+                      {t("ui.spaces.AutomationsSpace.sauvegarder_le_brouillon_debe78")}{" "}
                     </Button>
                   </div>
                 ) : null}
@@ -2950,8 +2989,7 @@ export function AutomationsSpace({
             {/* AUI-4587 : afficher un seul résumé détaillé (visiblePreviewPanel) à l’étape 4 pour éviter la double liste d’effets/incertitudes */}
             {!previewData ? (
               <p className="space-empty-note">
-                Vérifiez les effets prévus avant d&apos;appliquer la préparation (aucun appel modèle
-                ni effet externe).
+                {t("ui.spaces.AutomationsSpace.verifiez_les_effets_prevus_a_47c5f9")}{" "}
               </p>
             ) : null}
 
@@ -2962,7 +3000,7 @@ export function AutomationsSpace({
                   navigateToStep(3);
                 }}
               >
-                Retour
+                {t("ui.components.wizards.ProviderSetupWizard.retour_e5befb")}{" "}
               </Button>
               <Button
                 className="control-button control-button-primary"
@@ -2982,7 +3020,7 @@ export function AutomationsSpace({
                   });
                 }}
               >
-                Prévisualiser
+                {t("ui.spaces.AutomationsSpace.previsualiser_537697")}{" "}
               </Button>
             </div>
           </>
@@ -2992,39 +3030,38 @@ export function AutomationsSpace({
           <>
             <h3 ref={stepHeadingRef} tabIndex={-1}>
               {draftState === "applied"
-                ? "Récapitulatif de la préparation"
-                : "Appliquer la préparation"}
+                ? t("ui.spaces.AutomationsSpace.recapitulatif_de_la_preparat_91d270")
+                : t("ui.spaces.AutomationsSpace.appliquer_la_preparation_d8d516")}
             </h3>
             <dl className="space-kv-list">
               <div>
-                <dt>Modèle choisi</dt>
+                <dt>{t("ui.spaces.AutomationsSpace.modele_choisi_95f661")}</dt>
                 <dd>{selectedTemplateRow?.label ?? selectedTemplate}</dd>
               </div>
               <div>
-                <dt>Nom</dt>
-                <dd>{draftName.trim() || "Sans nom"}</dd>
+                <dt>{t("ui.spaces.AutomationsSpace.nom_7ff203")}</dt>
+                <dd>{draftName.trim() || t("ui.spaces.AutomationsSpace.sans_nom_645da9")}</dd>
               </div>
               <div>
-                <dt>Sources</dt>
+                <dt>{t("ui.spaces.AutomationsSpace.sources_2eb56b")}</dt>
                 <dd className="mono">{splitNonEmptyLines(sourcesText).join(" · ") || "aucune"}</dd>
               </div>
               <div>
-                <dt>Procédure</dt>
+                <dt>{t("ui.components.ui.StructuredDetailModal.procedure_21a628")}</dt>
                 <dd>{modeBadge(effectiveMode).label}</dd>
               </div>
               <div>
-                <dt>Profil fournisseur</dt>
+                <dt>{t("ui.spaces.AutomationsSpace.profil_fournisseur_52a518")}</dt>
                 <dd>
                   {effectiveModelPolicy === "allowed_bounded"
-                    ? providerProfileRef.trim() || "Défaut du projet"
-                    : "Aucun (mode sans modèle)"}
+                    ? providerProfileRef.trim() ||
+                      t("ui.spaces.AutomationsSpace.defaut_du_projet_19c9aa")
+                    : t("ui.spaces.AutomationsSpace.aucun_mode_sans_modele_86526f")}
                 </dd>
               </div>
             </dl>
             <p className="q20-helper-text">
-              Le run restera à démarrer : appliquer crée l&apos;automatisation préparée sans
-              exécuter ni lancer d&apos;agent. Vous pourrez ensuite démarrer l&apos;exécution depuis
-              l&apos;espace Exécutions.
+              {t("ui.spaces.AutomationsSpace.le_run_restera_a_demarrer_ap_9824e7")}{" "}
             </p>
             <div className="space-actions space-mt-3">
               <Button
@@ -3033,7 +3070,7 @@ export function AutomationsSpace({
                   navigateToStep(4);
                 }}
               >
-                Retour
+                {t("ui.components.wizards.ProviderSetupWizard.retour_e5befb")}{" "}
               </Button>
               <Button
                 className="control-button control-button-primary"
@@ -3058,18 +3095,18 @@ export function AutomationsSpace({
                   });
                 }}
               >
-                Appliquer la préparation
+                {t("ui.spaces.AutomationsSpace.appliquer_la_preparation_d8d516")}{" "}
               </Button>
             </div>
             {!canApply ? (
               <p className="space-muted space-mt-1">
                 {readOnlySession
-                  ? "Application désactivée en session lecture seule."
+                  ? t("ui.spaces.AutomationsSpace.application_desactivee_en_se_6bf237")
                   : !validationId
-                    ? "Une validation réussie est requise avant d’appliquer la préparation."
+                    ? t("ui.spaces.AutomationsSpace.une_validation_reussie_est_r_728d44")
                     : !previewDigest
-                      ? "Actualisez l’aperçu avant d’appliquer la préparation."
-                      : "Vérifiez qu’aucune modification n’est en attente d’enregistrement."}
+                      ? t("ui.spaces.AutomationsSpace.actualisez_l_apercu_avant_d__0854ba")
+                      : t("ui.spaces.AutomationsSpace.verifiez_qu_aucune_modificat_7c40e8")}
               </p>
             ) : null}
           </>
@@ -3101,10 +3138,13 @@ export function AutomationsSpace({
             data-testid="guided-validation-diagnostics"
           >
             <div>
-              <strong>Validation : {formatValidationStatusFr(validationReport.status)}</strong>
+              <strong>
+                {t("ui.components.workflows.AutomationDataTools.validation_fd75eb")}{" "}
+                {formatValidationStatusFr(validationReport.status)}
+              </strong>
               {validationReport.missingPrerequisites.length > 0 ? (
                 <p className="space-mt-1">
-                  Prérequis à compléter :{" "}
+                  {t("ui.spaces.AutomationsSpace.prerequis_a_completer_add0bc")}{" "}
                   {validationReport.missingPrerequisites.map(formatPrerequisiteFr).join(", ")}
                 </p>
               ) : null}
@@ -3118,11 +3158,15 @@ export function AutomationsSpace({
                 </ul>
               ) : null}
               <details className="ovpt-disclosure q20-tech-details space-mt-1">
-                <summary>Références techniques de validation</summary>
+                <summary>
+                  {t("ui.spaces.AutomationsSpace.references_techniques_de_val_d6c634")}
+                </summary>
                 <div className="mono space-muted">
                   statut={validationReport.status}
                   {validationReport.missingPrerequisites.length > 0
-                    ? ` · prérequis=${validationReport.missingPrerequisites.join(",")}`
+                    ? t("ui.spaces.AutomationsSpace.prerequis_p0_996af5", {
+                        p0: validationReport.missingPrerequisites.join(","),
+                      })
                     : ""}
                   {validationReport.diagnostics.length > 0
                     ? ` · codes=${validationReport.diagnostics.map((d) => `[${d.severity}] ${d.code}`).join("; ")}`
@@ -3140,10 +3184,11 @@ export function AutomationsSpace({
             data-testid="guided-setup-recovery-alert"
           >
             <div>
-              <strong>Aperçu ou validation obsolète</strong> : {staleRecoveryError.message}
+              <strong>{t("ui.spaces.AutomationsSpace.apercu_ou_validation_obsolet_b5532d")}</strong>{" "}
+              : {staleRecoveryError.message}
               {staleRecoveryError.code || staleRecoveryError.reasonCode ? (
                 <details className="ovpt-disclosure q20-tech-details space-mt-1">
-                  <summary>Références techniques</summary>
+                  <summary>{t("ui.spaces.AutomationsSpace.references_techniques_b71cc5")}</summary>
                   <code className="mono">
                     {staleRecoveryError.code ?? "Refus"}
                     {staleRecoveryError.reasonCode ? `/${staleRecoveryError.reasonCode}` : ""}
@@ -3158,7 +3203,9 @@ export function AutomationsSpace({
                 void handleRecoverStaleSetup();
               }}
             >
-              {recovering ? "Revalidation en cours…" : "Revalider et prévisualiser"}
+              {recovering
+                ? "Revalidation en cours…"
+                : t("ui.spaces.AutomationsSpace.revalider_et_previsualiser_b3862c")}
             </Button>
           </div>
         ) : null}
@@ -3171,11 +3218,14 @@ export function AutomationsSpace({
           >
             <div>
               <strong>
-                {formatGuidedOperationFr(receiptRejection.operation)} non appliquée (
+                {formatGuidedOperationFr(receiptRejection.operation)}{" "}
+                {t("ui.spaces.AutomationsSpace.non_appliquee_9a79b2")}{" "}
                 {formatEnumLabel(receiptRejection.state)})
               </strong>
               <details className="ovpt-disclosure q20-tech-details space-mt-1">
-                <summary>Références techniques du reçu</summary>
+                <summary>
+                  {t("ui.spaces.AutomationsSpace.references_techniques_du_rec_7d6bb7")}
+                </summary>
                 <code className="mono">
                   {receiptRejection.operation} · {receiptRejection.state} ·{" "}
                   {receiptRejection.resultRef ?? receiptRejection.receiptId}
@@ -3192,11 +3242,12 @@ export function AutomationsSpace({
             data-testid="guided-applied-banner"
           >
             <div>
-              <strong>Préparation appliquée · le run restera à démarrer</strong>
+              <strong>{t("ui.spaces.AutomationsSpace.preparation_appliquee_le_run_2a08e3")}</strong>
               <details className="ovpt-disclosure q20-tech-details">
-                <summary>Reçu d’application</summary>
+                <summary>{t("ui.spaces.AutomationsSpace.recu_d_application_9e6d5a")}</summary>
                 <code>
-                  draft={draftId} · rev={String(appliedReceipt.new_revision)} ·{" "}
+                  draft={draftId} {t("ui.spaces.AutomationsSpace.rev_d903c3")}
+                  {String(appliedReceipt.new_revision)} ·{" "}
                   {appliedReceipt.result_ref ?? appliedReceipt.receipt_id}
                 </code>
               </details>
@@ -3206,7 +3257,7 @@ export function AutomationsSpace({
                 className="control-button control-button-primary space-mt-2"
                 onPress={onNavigateWorkflows}
               >
-                Aller aux exécutions
+                {t("ui.spaces.AutomationsSpace.aller_aux_executions_b23fc3")}{" "}
               </Button>
             ) : null}
           </div>
@@ -3227,7 +3278,7 @@ export function AutomationsSpace({
               setShowDataTools((open) => !open);
             }}
           >
-            Préparer les données CSV et évaluer une automatisation
+            {t("ui.spaces.AutomationsSpace.preparer_les_donnees_csv_et__09cd13")}{" "}
           </Button>
         </div>
         {hasOpenedDataTools ? (

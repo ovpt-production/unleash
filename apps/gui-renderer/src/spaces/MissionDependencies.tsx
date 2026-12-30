@@ -16,6 +16,7 @@ import {
   readUrlSearchParam,
   useUrlSearchParamSync,
 } from "./shared";
+import { t, useI18n } from "../i18n";
 
 type CursorPair = {
   readonly from: string | null;
@@ -98,6 +99,7 @@ export function MissionDependencies({
   refresh: () => void;
   onSelectMission: (missionId: string) => void;
 }) {
+  useI18n();
   // AUI-1040 : reprend l’ouverture et la dépendance ciblée depuis l’URL.
   const [selectedId, setSelectedId] = useState(() => readUrlSearchParam("missionDependency") ?? "");
   const [opened, setOpened] = useState(
@@ -300,7 +302,9 @@ export function MissionDependencies({
           const rec = asOptionalRecord(response.result);
           const rawTitle = rec ? readString(rec, "title", "").trim() : "";
           const title =
-            rawTitle && rawTitle !== peerId && !isValidUuid(rawTitle) ? rawTitle : "Mission liée";
+            rawTitle && rawTitle !== peerId && !isValidUuid(rawTitle)
+              ? rawTitle
+              : t("ui.spaces.MissionDependencies.mission_liee_50cd39");
           const state = rec ? readString(rec, "state", "unknown") : "unknown";
           setResolvedPeers((prev) => {
             const next = new Map(prev);
@@ -341,7 +345,9 @@ export function MissionDependencies({
   function title(id: string): string {
     const known = knownMissions.get(id)?.title ?? resolvedPeers.get(id)?.title;
     if (known) return known;
-    return failedPeers.has(id) ? `Mission liée (${id.slice(0, 8)})` : "Mission liée";
+    return failedPeers.has(id)
+      ? t("ui.spaces.MissionDependencies.mission_liee_p0_afc6d1", { p0: id.slice(0, 8) })
+      : t("ui.spaces.MissionDependencies.mission_liee_50cd39");
   }
   const otherTitle = otherMissionId ? title(otherMissionId) : null;
   const unresolvedVisibleCount = useMemo(() => {
@@ -362,15 +368,24 @@ export function MissionDependencies({
         setOpened(event.currentTarget.open);
       }}
     >
-      <summary>Dépendances de la mission</summary>
+      <summary>{t("ui.spaces.MissionDependencies.dependances_de_la_mission_82022a")}</summary>
       {opened ? (
-        <section className="space-stack space-mt-2" aria-label="Dépendances entre missions">
-          {loading ? <p role="status">Chargement des dépendances…</p> : null}
+        <section
+          className="space-stack space-mt-2"
+          aria-label={t("ui.spaces.MissionDependencies.dependances_entre_missions_acfb6b")}
+        >
+          {loading ? (
+            <p role="status">
+              {t("ui.spaces.MissionDependencies.chargement_des_dependances_6278c2")}
+            </p>
+          ) : null}
           {failed ? (
             <div className="space-actions">
-              <p role="alert">La lecture des dépendances est incomplète.</p>
+              <p role="alert">
+                {t("ui.spaces.MissionDependencies.la_lecture_des_dependances_e_8c4aca")}
+              </p>
               <Button className="control-button" onPress={refresh}>
-                Réessayer
+                {t("errorBoundary.retry")}{" "}
               </Button>
             </div>
           ) : null}
@@ -378,8 +393,10 @@ export function MissionDependencies({
             <div className="space-actions" data-testid="dependency-peers-error">
               <p role="status" className="space-muted">
                 {unresolvedVisibleCount === 1
-                  ? "Le nom d’une mission liée n’a pas pu être lu."
-                  : `Le nom de ${String(unresolvedVisibleCount)} missions liées n’a pas pu être lu.`}
+                  ? t("ui.spaces.MissionDependencies.le_nom_d_une_mission_liee_n__e5a119")
+                  : t("ui.spaces.MissionDependencies.le_nom_de_p0_missions_liees__bab300", {
+                      p0: String(unresolvedVisibleCount),
+                    })}
               </p>
               <Button
                 className="control-button"
@@ -387,12 +404,12 @@ export function MissionDependencies({
                   setFailedPeers(new Set());
                 }}
               >
-                Relancer la lecture des noms
+                {t("ui.spaces.MissionDependencies.relancer_la_lecture_des_noms_5f1486")}{" "}
               </Button>
             </div>
           ) : null}
           {!loading && !failed && rows.length === 0 ? (
-            <p>Aucune dépendance enregistrée pour cette mission.</p>
+            <p>{t("ui.spaces.MissionDependencies.aucune_dependance_enregistre_dec7de")}</p>
           ) : null}
           {rows.length ? (
             <ul className="mission-dependency-list">
@@ -401,7 +418,10 @@ export function MissionDependencies({
                   <span>{title(row.source)}</span>
                   <Button
                     className="control-button mission-dependency-link"
-                    aria-label={`Dépendance de ${title(row.source)} à ${title(row.destination)}`}
+                    aria-label={t("ui.spaces.MissionDependencies.dependance_de_p0_a_p1_d37914", {
+                      p0: title(row.source),
+                      p1: title(row.destination),
+                    })}
                     aria-pressed={selectedId === row.id}
                     onPress={() => {
                       const nextId = selectedId === row.id ? "" : row.id;
@@ -427,7 +447,7 @@ export function MissionDependencies({
           ) : null}
           {directDepRequest && !selected && directDepRead.state === "loading" ? (
             <p role="status" className="space-muted" data-testid="dependency-direct-loading">
-              Chargement du détail de la dépendance demandée…
+              {t("ui.spaces.MissionDependencies.chargement_du_detail_de_la_d_33cb99")}{" "}
             </p>
           ) : null}
           {directDepRequest &&
@@ -439,8 +459,9 @@ export function MissionDependencies({
               data-testid="dependency-direct-missing"
             >
               <span>
-                La dépendance demandée (<code className="mono">{selectedId}</code>) est introuvable
-                dans cette mission.
+                {t("ui.spaces.MissionDependencies.la_dependance_demandee_313e70")}
+                <code className="mono">{selectedId}</code>
+                {t("ui.spaces.MissionDependencies.est_introuvable_dans_cette_m_e38036")}{" "}
               </span>
               <Button
                 className="control-button"
@@ -449,16 +470,21 @@ export function MissionDependencies({
                   pushDependencyHistoryParam(null);
                 }}
               >
-                Fermer
+                {t("shell.close")}{" "}
               </Button>
             </div>
           ) : null}
           {selected ? (
-            <section className="space-subcard space-stack" aria-label="Détail de la dépendance">
+            <section
+              className="space-subcard space-stack"
+              aria-label={t("ui.spaces.MissionDependencies.detail_de_la_dependance_1706bd")}
+            >
               <h4>
                 {title(selected.source)} → {title(selected.destination)}
               </h4>
-              <p>État · {formatEnumLabel(selected.state)}</p>
+              <p>
+                {t("ui.spaces.MissionDependencies.etat_f7a2d1")} {formatEnumLabel(selected.state)}
+              </p>
               {otherMissionId && otherMissionId !== mission.id ? (
                 <Button
                   className="control-button"
@@ -466,14 +492,17 @@ export function MissionDependencies({
                     onSelectMission(otherMissionId);
                   }}
                 >
-                  Voir {otherTitle ?? "la mission liée"}
+                  {t("ui.spaces.MissionDependencies.voir_8a754f")}{" "}
+                  {otherTitle ?? t("ui.spaces.MissionDependencies.la_mission_liee_9c9c65")}
                 </Button>
               ) : null}
               <details className="space-muted">
-                <summary>Détails techniques de la dépendance</summary>
+                <summary>
+                  {t("ui.spaces.MissionDependencies.details_techniques_de_la_dep_41189d")}
+                </summary>
                 <dl className="space-kv-list">
                   <div>
-                    <dt>Identifiant</dt>
+                    <dt>{t("auth.username")}</dt>
                     <dd className="mono">{selected.id}</dd>
                   </div>
                   <div>
@@ -486,13 +515,13 @@ export function MissionDependencies({
                   </div>
                   {selected.resource ? (
                     <div>
-                      <dt>Ressource attendue</dt>
+                      <dt>{t("ui.spaces.MissionDependencies.ressource_attendue_9c4117")}</dt>
                       <dd className="mono">{selected.resource}</dd>
                     </div>
                   ) : null}
                   {selected.evidence ? (
                     <div>
-                      <dt>Preuve enregistrée</dt>
+                      <dt>{t("ui.spaces.MissionDependencies.preuve_enregistree_e5b6e0")}</dt>
                       <dd className="mono">{selected.evidence}</dd>
                     </div>
                   ) : null}
@@ -511,7 +540,7 @@ export function MissionDependencies({
                       setCursorHistory([{ from: null, to: null }]);
                     }}
                   >
-                    Première page
+                    {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                   </Button>
                   <Button
                     className="control-button"
@@ -522,7 +551,7 @@ export function MissionDependencies({
                       );
                     }}
                   >
-                    Page précédente
+                    {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                   </Button>
                 </>
               ) : null}
@@ -540,7 +569,7 @@ export function MissionDependencies({
                   ]);
                 }}
               >
-                Dépendances suivantes
+                {t("ui.spaces.MissionDependencies.dependances_suivantes_cc7096")}{" "}
               </Button>
             </div>
           ) : null}

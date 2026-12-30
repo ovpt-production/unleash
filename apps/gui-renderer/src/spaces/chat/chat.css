@@ -193,6 +193,8 @@
 
 .chat-history {
   display: grid;
+  align-content: start;
+  grid-auto-rows: max-content;
   gap: var(--space-3);
   min-inline-size: 0;
   padding: var(--space-3) var(--space-4) var(--space-4) 0;
@@ -238,6 +240,8 @@
 
 .chat-history .control-input {
   width: 100%;
+  height: 40px;
+  min-height: 40px;
 }
 
 .chat-history .control-input:disabled,
@@ -940,13 +944,27 @@
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     justify-content: start;
+    justify-items: start;
+    text-align: start;
     border-radius: var(--radius-panel);
   }
 
   .chat-model-readiness {
-    grid-column: 1 / -1;
+    grid-column: 2 / -1;
+    justify-self: start;
     order: 1;
     white-space: nowrap;
+  }
+
+  .chat-shortcuts-group {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .chat-shortcut-sep {
+    display: none;
   }
 
   .chat-model-pill-name {
@@ -1004,4 +1022,107 @@
   margin: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+/* M318 UNLEASH-B02: compact 3-step J0 quickstart card on unified Chat welcome */
+.chat-j0-quickstart {
+  width: 100%;
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  text-align: start;
+}
+
+.chat-j0-quickstart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.chat-j0-quickstart-title-group {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.chat-j0-quickstart-title-group h2 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.chat-j0-quickstart-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.chat-j0-quickstart-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+@media (max-width: 900px) {
+  .chat-j0-quickstart-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.chat-j0-quickstart-step {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-subtle);
+}
+
+.chat-j0-quickstart-step[data-done="true"] {
+  border-color: var(--ovpt-brand-volt-border);
+}
+
+.chat-j0-quickstart-step-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.875rem;
+}
+
+.chat-j0-quickstart-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--ovpt-brand-volt);
+  color: var(--ovpt-brand-volt-ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.chat-j0-quickstart-step p {
+  margin: var(--space-1) 0 0;
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+}
+
+.chat-j0-quickstart-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }

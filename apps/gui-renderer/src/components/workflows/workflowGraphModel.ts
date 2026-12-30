@@ -7,6 +7,7 @@ import {
   readOptionalString,
   readString,
 } from "../../spaces/shared";
+import { t, createLocalizedMap } from "../../i18n";
 
 export type WorkflowNodeKind =
   | "input"
@@ -23,90 +24,156 @@ export type WorkflowNodeKind =
   | "unknown";
 
 export const workflowNodeKinds: Record<WorkflowNodeKind, string> = {
-  input: "Entrée",
-  task: "Étape agent",
+  get input() {
+    return t("ui.components.charts.ModelCostComparisonChart.entree_0ab59c");
+  },
+  get task() {
+    return t("ui.components.workflows.WorkflowScaleWorkbench.etape_agent_4eef13");
+  },
   action: "Action",
-  sequence: "Séquence",
-  parallel: "Branches parallèles",
+  get sequence() {
+    return t("ui.components.workflows.WorkflowScaleWorkbench.sequence_74f70e");
+  },
+  get parallel() {
+    return t("ui.components.workflows.WorkflowScaleWorkbench.branches_paralleles_55ffb6");
+  },
   choice: "Condition",
   loop: "Boucle",
-  decision: "Décision",
+  get decision() {
+    return t("ui.components.ui.StructuredDetailModal.decision_288791");
+  },
   output: "Sortie",
-  fail: "Arrêt déclaré",
-  run: "Exécution",
-  unknown: "Étape",
+  get fail() {
+    return t("ui.components.workflows.workflowGraphModel.arret_declare_773162");
+  },
+  get run() {
+    return t("ui.components.WorkflowRunPanel.execution_9b1e0b");
+  },
+  get unknown() {
+    return t("ui.components.ui.StructuredDetailModal.etape_13146b");
+  },
 };
 
-const stateLabels: ReadonlyMap<string, string> = new Map([
-  ["prepared", "Prêt"],
-  ["multiple", "États multiples"],
-  ["awaiting_decision", "Décision requise"],
-  ["waiting_evidence", "Preuve attendue"],
-  ["queued", "En file"],
-  ["waiting", "En attente"],
-  ["running", "En cours"],
-  ["paused", "En pause"],
-  ["blocked", "Bloqué"],
-  ["cancelling", "Annulation en cours"],
-  ["cancelled", "Annulé"],
-  ["succeeded", "Terminé"],
-  ["completed", "Terminé"],
-  ["ended", "Terminé"],
-  ["failed", "En erreur"],
-  ["awaiting_approval", "En attente d’approbation"],
-  ["approval_pending", "En attente d’approbation"],
-  ["waiting_approval", "En attente d’approbation"],
-  ["awaiting_human", "En attente d’une intervention"],
-  ["approval_required", "Approbation requise"],
-  ["authorizing", "Autorisation en cours"],
-  ["authorized", "Autorisé"],
-  ["denied", "Refusé"],
-  ["preparing", "En préparation"],
-  ["ready", "Prêt"],
-  ["observed_success", "Succès observé"],
-  ["observed_failure", "Échec observé"],
-  ["outcome_unknown", "Issue inconnue"],
-  ["dispatching", "Envoi en cours"],
-  ["in_flight", "En cours"],
-  ["cancel_requested", "Annulation demandée"],
-  ["draft", "Brouillon"],
-  ["valid", "Vérifié"],
-  ["published", "Publié"],
-  ["deprecated", "Déprécié"],
-  ["revoked", "Révoqué"],
+const stateLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["prepared", "ui.components.ProviderProfilesPanel.pret_c5e3c2"],
+  ["multiple", "ui.components.workflows.workflowGraphModel.etats_multiples_3672a6"],
+  ["awaiting_decision", "ui.components.workflows.workflowGraphModel.decision_requise_135658"],
+  ["waiting_evidence", "ui.components.workflows.workflowGraphModel.preuve_attendue_d7787c"],
+  ["queued", "ui.components.workflows.workflowGraphModel.en_file_2ff6cd"],
+  ["waiting", "ui.components.ProviderProfilesPanel.en_attente_523115"],
+  ["running", "ui.components.WorkflowRunPanel.en_cours_bc9b53"],
+  ["paused", "ui.components.WorkflowRunPanel.en_pause_3a366d"],
+  ["blocked", "ui.components.WorkflowRunPanel.bloque_70f90b"],
+  ["cancelling", "ui.components.WorkflowRunPanel.annulation_en_cours_bad5db"],
+  ["cancelled", "ui.components.WorkflowRunPanel.annule_34cd87"],
+  ["succeeded", "ui.components.charts.WorkflowRunFlowChart.termine_3bc597"],
+  ["completed", "ui.components.charts.WorkflowRunFlowChart.termine_3bc597"],
+  ["ended", "ui.components.charts.WorkflowRunFlowChart.termine_3bc597"],
+  ["failed", "ui.components.workflows.workflowGraphModel.en_erreur_10a2e3"],
+  [
+    "awaiting_approval",
+    "ui.components.workflows.workflowGraphModel.en_attente_d_approbation_e4c9cb",
+  ],
+  [
+    "approval_pending",
+    "ui.components.workflows.workflowGraphModel.en_attente_d_approbation_e4c9cb",
+  ],
+  [
+    "waiting_approval",
+    "ui.components.workflows.workflowGraphModel.en_attente_d_approbation_e4c9cb",
+  ],
+  [
+    "awaiting_human",
+    "ui.components.workflows.workflowGraphModel.en_attente_d_une_interventio_d7082e",
+  ],
+  ["approval_required", "ui.components.workflows.workflowGraphModel.approbation_requise_0ce085"],
+  ["authorizing", "ui.components.workflows.workflowGraphModel.autorisation_en_cours_c00ca8"],
+  ["authorized", "ui.components.workflows.workflowGraphModel.autorise_240772"],
+  ["denied", "ui.components.workflows.workflowGraphModel.refuse_340218"],
+  ["preparing", "ui.components.workflows.workflowGraphModel.en_preparation_d904d0"],
+  ["ready", "ui.components.ProviderProfilesPanel.pret_c5e3c2"],
+  ["observed_success", "ui.components.workflows.workflowGraphModel.succes_observe_9f8320"],
+  ["observed_failure", "ui.components.workflows.workflowGraphModel.echec_observe_924710"],
+  ["outcome_unknown", "ui.components.TimelinePanel.issue_inconnue_e189f4"],
+  ["dispatching", "ui.components.workflows.workflowGraphModel.envoi_en_cours_066b70"],
+  ["in_flight", "ui.components.WorkflowRunPanel.en_cours_bc9b53"],
+  ["cancel_requested", "ui.components.workflows.workflowGraphModel.annulation_demandee_b7b78e"],
+  ["draft", "ui.components.workflows.workflowGraphModel.brouillon_57d2d7"],
+  ["valid", "ui.components.workflows.workflowGraphModel.verifie_9d41e5"],
+  ["published", "ui.components.workflows.workflowGraphModel.publie_40c44c"],
+  ["deprecated", "ui.components.workflows.workflowGraphModel.deprecie_00514b"],
+  ["revoked", "ui.components.AgentGovernanceActions.revoque_4298ba"],
 ]);
 
-const leafLabels: ReadonlyMap<string, string> = new Map([
-  ["project:new", "Créer un projet"],
-  ["goal:new", "Créer un objectif"],
-  ["mission:new", "Créer une mission"],
-  ["create_run_from_published_source", "Préparer l’exécution"],
-  ["start_run", "Démarrer sur demande"],
-  ["acquire_csv_inputs", "Charger les entrées CSV"],
-  ["acquire_invoice_sources", "Charger les factures"],
-  ["acquire_invoice_batch", "Charger les factures"],
-  ["invoice_date_classification_pipeline", "Classer les factures par date"],
-  ["extract_invoice_dates", "Lire les dates de facture"],
-  ["sort_invoices_by_date", "Trier les factures par date"],
-  ["verify_sorted_invoices", "Vérifier l’ordre des dates"],
-  ["table_row_counting_pipeline", "Compter les lignes des tableaux"],
-  ["discover_tables", "Rechercher les tableaux"],
-  ["count_each_table", "Parcourir les tableaux"],
-  ["count_table_rows", "Compter les lignes"],
-  ["summarize_table_counts", "Résumer le comptage du lot"],
-  ["render_row_count_summary", "Produire le rapport de comptage"],
-  ["reconcile_csv_tables", "Rapprocher les tableaux CSV"],
-  ["verify_output", "Vérifier le résultat"],
+const leafLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["project:new", "chat.quickstart.step1CtaCreate"],
+  ["goal:new", "ui.components.workflows.workflowGraphModel.creer_un_objectif_ce3932"],
+  ["mission:new", "ui.components.workflows.workflowGraphModel.creer_une_mission_e97aab"],
+  [
+    "create_run_from_published_source",
+    "ui.components.WorkflowRunPreparationFields.preparer_l_execution_cbf565",
+  ],
+  ["start_run", "ui.components.workflows.workflowGraphModel.demarrer_sur_demande_80cd93"],
+  [
+    "acquire_csv_inputs",
+    "ui.components.workflows.workflowGraphModel.charger_les_entrees_csv_569727",
+  ],
+  [
+    "acquire_invoice_sources",
+    "ui.components.workflows.workflowGraphModel.charger_les_factures_6c71fe",
+  ],
+  [
+    "acquire_invoice_batch",
+    "ui.components.workflows.workflowGraphModel.charger_les_factures_6c71fe",
+  ],
+  [
+    "invoice_date_classification_pipeline",
+    "ui.components.workflows.workflowGraphModel.classer_les_factures_par_dat_c1a41e",
+  ],
+  [
+    "extract_invoice_dates",
+    "ui.components.workflows.workflowGraphModel.lire_les_dates_de_facture_d1f55a",
+  ],
+  [
+    "sort_invoices_by_date",
+    "ui.components.workflows.workflowGraphModel.trier_les_factures_par_date_3e9442",
+  ],
+  [
+    "verify_sorted_invoices",
+    "ui.components.workflows.workflowGraphModel.verifier_l_ordre_des_dates_c9a022",
+  ],
+  [
+    "table_row_counting_pipeline",
+    "ui.components.workflows.workflowGraphModel.compter_les_lignes_des_table_ff4a1f",
+  ],
+  ["discover_tables", "ui.components.workflows.workflowGraphModel.rechercher_les_tableaux_8e47db"],
+  ["count_each_table", "ui.components.workflows.workflowGraphModel.parcourir_les_tableaux_2591f8"],
+  ["count_table_rows", "ui.components.workflows.workflowGraphModel.compter_les_lignes_ffce1e"],
+  [
+    "summarize_table_counts",
+    "ui.components.workflows.workflowGraphModel.resumer_le_comptage_du_lot_d925dd",
+  ],
+  [
+    "render_row_count_summary",
+    "ui.components.workflows.workflowGraphModel.produire_le_rapport_de_compt_4183e6",
+  ],
+  [
+    "reconcile_csv_tables",
+    "ui.components.workflows.workflowGraphModel.rapprocher_les_tableaux_csv_a24328",
+  ],
+  ["verify_output", "ui.components.workflows.workflowGraphModel.verifier_le_resultat_7e937c"],
 ]);
 
 export function workflowLabel(id: string): string {
-  if (/^wf\.intent\./u.test(id)) return "Workflow créé depuis un objectif";
+  if (/^wf\.intent\./u.test(id))
+    return t("ui.components.workflows.workflowGraphModel.workflow_cree_depuis_un_obje_00b458");
   if (/^wv[-_.]auto[-_.]/iu.test(id)) {
     return /replay/iu.test(id)
-      ? "Automatisation déterministe (replay)"
-      : "Automatisation déterministe";
+      ? t("ui.components.workflows.workflowGraphModel.automatisation_deterministe__5c7944")
+      : t("ui.components.workflows.workflowGraphModel.automatisation_deterministe_c9a041");
   }
-  if (/^wv[-_.]qual[-_.]/iu.test(id)) return "Contrôle qualité système";
+  if (/^wv[-_.]qual[-_.]/iu.test(id))
+    return t("ui.components.workflows.workflowGraphModel.controle_qualite_systeme_9d2a82");
   const cleaned = id.replace(/[._-]+/g, " ").trim();
   return leafLabels.get(id) ?? cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
@@ -123,7 +190,9 @@ export function workflowAccessibleName(
   versionId?: string | null,
 ): string {
   const isUuid = UUID_PATTERN.test(id);
-  const baseTitle = isUuid ? "Workflow publié" : workflowLabel(id);
+  const baseTitle = isUuid
+    ? t("ui.components.WorkflowRunPreparationFields.workflow_publie_dda47c")
+    : workflowLabel(id);
   const needsSuffix =
     isUuid ||
     /^wf\.intent\./u.test(id) ||
@@ -136,7 +205,11 @@ export function workflowAccessibleName(
     ? id.slice(0, 8)
     : id.slice(-8) || (versionId ? versionId.slice(0, 8) : "");
   return shortRef
-    ? `${baseTitle} v${String(version)} — Référence ${shortRef}`
+    ? t("ui.components.workflows.workflowGraphModel.p0_v_p1_reference_p2_13d023", {
+        p0: baseTitle,
+        p1: String(version),
+        p2: shortRef,
+      })
     : `${baseTitle} v${String(version)}`;
 }
 
@@ -239,9 +312,16 @@ function astChildren(node: Record<string, unknown>, path: string): Child[] {
       {
         node: node.body,
         path: `${path}/body`,
-        label: node.kind === "for_each" ? "Par élément" : "Répéter",
+        label:
+          node.kind === "for_each"
+            ? t("ui.components.workflows.workflowGraphModel.par_element_da68cc")
+            : t("ui.components.workflows.workflowGraphModel.repeter_22cadb"),
       },
-      { node: node.after_batch, path: `${path}/after_batch`, label: "Après le lot" },
+      {
+        node: node.after_batch,
+        path: `${path}/after_batch`,
+        label: t("ui.components.workflows.workflowGraphModel.apres_le_lot_77d762"),
+      },
     ].filter((child) => child.node !== undefined && child.node !== null);
   }
   return [];
@@ -252,7 +332,8 @@ function nodeInputs(node: Record<string, unknown>): Record<string, unknown> {
   if (node.kind === "for_each") {
     return {
       Collection: node.items ?? node.items_path,
-      "Éléments par lot": node.batch_size ?? "Non renseigné",
+      "Éléments par lot":
+        node.batch_size ?? t("ui.components.ui.StructuredDetailModal.non_renseigne_9ccfe1"),
     };
   }
   if (node.kind === "task" && typeof node.binding === "string") {
@@ -308,7 +389,12 @@ function declaredDataLinks(
       else byProducer.set(producer.id, [binding]);
     }
     for (const [from, bindings] of byProducer) {
-      edges.push({ from, to: consumer.id, label: "Données", bindings });
+      edges.push({
+        from,
+        to: consumer.id,
+        label: t("ui.components.workflows.workflowGraphModel.donnees_e3e0c5"),
+        bindings,
+      });
     }
   }
   return edges;
@@ -389,7 +475,10 @@ export function buildWorkflowGraph(
         segment = visit(next, segment.right + 1, row, depth + 1, segment.exits, childScope);
         segment.height = Math.max(previousHeight, segment.height);
         if (kind === "loop" && index === children.length - 1) {
-          const label = next.label === "Après le lot" ? "Lot suivant" : "Itération suivante";
+          const label =
+            next.label === "Après le lot"
+              ? "Lot suivant"
+              : t("ui.components.workflows.workflowGraphModel.iteration_suivante_a83036");
           for (const from of segment.exits) {
             if (from !== id) edges.push({ from, to: id, label, loop: true });
           }
@@ -418,7 +507,7 @@ export function buildWorkflowGraph(
 
   nodes.push({
     id: "input",
-    label: "Entrées du workflow",
+    label: t("ui.components.workflows.workflowGraphModel.entrees_du_workflow_152a1b"),
     kind: "input",
     column: 0,
     row: 0,
@@ -429,18 +518,39 @@ export function buildWorkflowGraph(
       version: definition.version,
     },
   });
-  const result = visit({ path: "/body", node: body, label: "Début" }, 1, 0, 0, ["input"], "");
+  const result = visit(
+    {
+      path: "/body",
+      node: body,
+      label: t("ui.components.workflows.workflowGraphModel.debut_f09553"),
+    },
+    1,
+    0,
+    0,
+    ["input"],
+    "",
+  );
   if (!coverage.truncated) {
     nodes.push({
       id: "output",
-      label: "Résultat attendu",
+      label: t("ui.components.workflows.VisualWorkflowEditor.resultat_attendu_2bee37"),
       kind: "output",
       column: result.right + 1,
       row: 0,
       outputs: asOptionalRecord(definition.completion) ?? {},
     });
-    for (const from of result.exits) edges.push({ from, to: "output", label: "Fin de parcours" });
-    for (const from of stops) edges.push({ from, to: "output", label: "Arrêt déclaré" });
+    for (const from of result.exits)
+      edges.push({
+        from,
+        to: "output",
+        label: t("ui.components.workflows.workflowGraphModel.fin_de_parcours_68d3dd"),
+      });
+    for (const from of stops)
+      edges.push({
+        from,
+        to: "output",
+        label: t("ui.components.workflows.workflowGraphModel.arret_declare_773162"),
+      });
   }
   const consumer = selectedPath ? consumers.find((entry) => entry.id === selectedPath) : null;
   return {
@@ -465,7 +575,11 @@ export function setupWorkflowGraph(
   plannedSteps: readonly string[],
 ): WorkflowGraphData {
   const steps: Array<Pick<WorkflowGraphNode, "label" | "kind" | "inputs" | "technical">> = [
-    { label: "Données choisies", kind: "input", inputs: { Sources: selectedSources } },
+    {
+      label: t("ui.components.workflows.workflowGraphModel.donnees_choisies_7b1d1d"),
+      kind: "input",
+      inputs: { Sources: selectedSources },
+    },
     { label: template, kind: "sequence", inputs: { Objectif: goal } },
     ...plannedSteps.map<Pick<WorkflowGraphNode, "label" | "kind" | "technical">>((step) => ({
       label: workflowLabel(step),
@@ -478,7 +592,7 @@ export function setupWorkflowGraph(
     edges: steps.slice(1).map((_, index) => ({
       from: String(index),
       to: String(index + 1),
-      label: "Préparation",
+      label: t("ui.components.charts.WorkflowRunFlowChart.preparation_33e1f3"),
     })),
   };
 }
@@ -495,14 +609,22 @@ export function buildRunObservationGraph(snapshot: unknown): WorkflowGraphData {
   const nodes: WorkflowGraphNode[] = [
     {
       id: "run",
-      label: "Exécution",
+      label: t("ui.components.WorkflowRunPanel.execution_9b1e0b"),
       kind: "run",
       column: 0,
       row: 0,
       state: readString(run, "state"),
       inputs: {
-        Mission: run.mission_id ? "Mission enregistrée" : "Non renseignée",
-        ...(automation.data_revision_id ? { Données: "Révision de données engagée" } : {}),
+        Mission: run.mission_id
+          ? t("ui.components.workflows.workflowGraphModel.mission_enregistree_cb0af0")
+          : t("ui.components.workflows.WorkflowScaleWorkbench.non_renseignee_d6a3c5"),
+        ...(automation.data_revision_id
+          ? {
+              Données: t(
+                "ui.components.workflows.workflowGraphModel.revision_de_donnees_engagee_c9d9b0",
+              ),
+            }
+          : {}),
       },
       technical: {
         run_id: run.run_id,
@@ -530,7 +652,11 @@ export function buildRunObservationGraph(snapshot: unknown): WorkflowGraphData {
       state: readString(worker, "state"),
       technical: worker,
     });
-    edges.push({ from: "run", to: id, label: "Travail confié" });
+    edges.push({
+      from: "run",
+      to: id,
+      label: t("ui.components.workflows.workflowGraphModel.travail_confie_7b2fda"),
+    });
     workerRows.set(id, row);
     row += 1;
   }
@@ -554,7 +680,7 @@ export function buildRunObservationGraph(snapshot: unknown): WorkflowGraphData {
     edges.push({
       from: workerRow === undefined ? "run" : workerId,
       to: id,
-      label: "Action enregistrée",
+      label: t("ui.components.workflows.workflowGraphModel.action_enregistree_ec4c32"),
     });
   }
   for (const cursor of cursors) {
@@ -571,7 +697,11 @@ export function buildRunObservationGraph(snapshot: unknown): WorkflowGraphData {
       outputs: { Traitées: cursor.next_index, Total: cursor.item_count },
       technical: cursor,
     });
-    edges.push({ from: "run", to: id, label: "Avancement enregistré" });
+    edges.push({
+      from: "run",
+      to: id,
+      label: t("ui.components.workflows.workflowGraphModel.avancement_enregistre_e286a6"),
+    });
   }
   return { nodes, edges };
 }

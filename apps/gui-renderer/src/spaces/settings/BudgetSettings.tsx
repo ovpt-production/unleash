@@ -3,6 +3,7 @@
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { ExternalLink, ShieldCheck } from "lucide-react";
+import { useI18n } from "../../i18n";
 import { BudgetAllocationChart } from "../../components/charts/BudgetAllocationChart";
 import { CapacityGaugeChart } from "../../components/charts/CapacityGaugeChart";
 import { ModelCostComparisonChart } from "../../components/charts/ModelCostComparisonChart";
@@ -112,6 +113,7 @@ export function BudgetSettings({
   transport: TransportAdapter;
   projectId?: string | null;
 }) {
+  const { t } = useI18n();
   const capacityHelpId = useId();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
@@ -199,10 +201,14 @@ export function BudgetSettings({
             : ""
         }.`
       : persistedBudgetMicros !== null
-        ? `Source du graphique : plafond actuel enregistré sur le service (${formatUsdMicros(persistedBudgetMicros)}).`
+        ? t("ui.spaces.settings.BudgetSettings.source_du_graphique_plafond__e496c0", {
+            p0: formatUsdMicros(persistedBudgetMicros),
+          })
         : sessionSavedBudgetMicros !== null
-          ? `Source du graphique : dernier plafond enregistré en session (${formatUsdMicros(sessionSavedBudgetMicros)}).`
-          : "Source du graphique : modèle de référence indicative (10,00 $US) en l’absence de plafond enregistré.";
+          ? t("ui.spaces.settings.BudgetSettings.source_du_graphique_dernier__cbbaca", {
+              p0: formatUsdMicros(sessionSavedBudgetMicros),
+            })
+          : t("ui.spaces.settings.BudgetSettings.source_du_graphique_modele_d_389645");
   const command = useSpaceCommand(
     transport,
     () => {
@@ -228,30 +234,33 @@ export function BudgetSettings({
   const submitting = command.state.kind === "submitting";
   const authorityUnavailableMessage =
     daemon.state === "loading"
-      ? "Lecture de l’état du service en cours : enregistrement temporairement indisponible."
+      ? t("ui.spaces.settings.BudgetSettings.lecture_de_l_etat_du_service_a99725")
       : daemon.state === "error"
-        ? "Autorité du service indisponible : impossible de vérifier le service avant enregistrement."
+        ? t("ui.spaces.settings.BudgetSettings.autorite_du_service_indispon_c30025")
         : !authorityReady
-          ? "Identifiant d’autorité du service indisponible : enregistrement temporairement indisponible."
+          ? t("ui.spaces.settings.BudgetSettings.identifiant_d_autorite_du_se_ddc7f6")
           : null;
 
   if (isEnterpriseMode) {
     return (
       <section
         className="panel-card space-panel space-stack"
-        aria-label="Quotas et capacité gouvernés par AI-Guard"
+        aria-label={t("ui.spaces.settings.BudgetSettings.quotas_et_capacite_gouvernes_9ffc4e")}
         data-testid="enterprise-budget-summary"
       >
         <div className="panel-header">
           <div className="ui-remote-card-head">
             <ShieldCheck size={18} strokeWidth={1.85} aria-hidden="true" />
-            <h3 className="panel-title">Capacité et quotas entreprise</h3>
+            <h3 className="panel-title">
+              {t("ui.spaces.settings.BudgetSettings.capacite_et_quotas_entrepris_045ed0")}
+            </h3>
           </div>
-          <span className="badge badge-success">Gouverné par AI-Guard</span>
+          <span className="badge badge-success">
+            {t("ui.spaces.settings.BudgetSettings.gouverne_par_ai_guard_0271ad")}
+          </span>
         </div>
         <p className="space-subtitle">
-          Les plafonds d’exécution, budgets modèles et quotas de cet espace confiné sont gérés de
-          manière centralisée par votre organisation dans AI-Guard.
+          {t("ui.spaces.settings.BudgetSettings.les_plafonds_d_execution_bud_a6840e")}{" "}
         </p>
         {aiGuardUrl ? (
           <div className="space-actions">
@@ -261,7 +270,9 @@ export function BudgetSettings({
               rel="noopener noreferrer"
               className="control-button control-button-primary"
             >
-              <span>Consulter les quotas dans AI-Guard</span>
+              <span>
+                {t("ui.spaces.settings.BudgetSettings.consulter_les_quotas_dans_ai_4d9d29")}
+              </span>
               <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
             </a>
           </div>
@@ -272,21 +283,24 @@ export function BudgetSettings({
 
   return (
     <>
-      <section className="panel-card space-panel" aria-label="Capacité des exécutions">
+      <section
+        className="panel-card space-panel"
+        aria-label={t("ui.spaces.settings.BudgetSettings.capacite_des_executions_a13f22")}
+      >
         <div className="panel-header">
           <div>
-            <h3 className="panel-title">Exécutions simultanées</h3>
+            <h3 className="panel-title">{t("overview.concurrentRunsTitle")}</h3>
             <p className="space-subtitle">
-              Admission globale partagée entre agents, workflows et sondes (plafond 50).
+              {t("ui.spaces.settings.BudgetSettings.admission_globale_partagee_e_98e998")}{" "}
             </p>
           </div>
         </div>
         <QueryStateView
           reading={settingsRead}
           emptyCheck={() => false}
-          emptyLabel="Capacité inconnue."
-          loadingLabel="Lecture de la capacité…"
-          errorLabel="Impossible de lire la capacité."
+          emptyLabel={t("ui.spaces.settings.BudgetSettings.capacite_inconnue_515d9b")}
+          loadingLabel={t("ui.spaces.settings.BudgetSettings.lecture_de_la_capacite_135eaf")}
+          errorLabel={t("ui.spaces.settings.BudgetSettings.impossible_de_lire_la_capaci_07f33c")}
           onRetry={refresh}
         >
           {(loaded) => (
@@ -297,17 +311,17 @@ export function BudgetSettings({
                 hardMaxLimit={50}
                 controlReservedUnits={loaded.controlReservedUnits}
                 controlReserveMode={loaded.controlReserveMode}
-                title="Limite d’admission configurée"
+                title={t("budget.configuredLimitChartTitle")}
               />
               <div className="ui-budget-controls">
                 <p className="space-subtitle">
-                  Limite configurée : {loaded.maxActiveExecutions} places sur 50 · Réserve de
-                  contrôle {String(loaded.controlReservedUnits)}{" "}
-                  {loaded.controlReserveMode === "soft" ? "(souple)" : "(dure)"}
+                  {t("budget.configuredLimitSummary", { limit: loaded.maxActiveExecutions })}
                 </p>
                 <div className="space-inline-form">
                   <label className="space-field">
-                    <span>Nouveau maximum (1 à 50)</span>
+                    <span>
+                      {t("ui.spaces.settings.BudgetSettings.nouveau_maximum_1_a_50_85c314")}
+                    </span>
                     <input
                       type="number"
                       min={1}
@@ -351,7 +365,7 @@ export function BudgetSettings({
                       });
                     }}
                   >
-                    Enregistrer la capacité
+                    {t("ui.spaces.settings.BudgetSettings.enregistrer_la_capacite_e3396b")}{" "}
                   </Button>
                 </div>
                 {poolText !== null && !canSaveLimit ? (
@@ -367,12 +381,16 @@ export function BudgetSettings({
                   </p>
                 ) : (
                   <span id={capacityHelpId} className="sr-only">
-                    Champ requis : entier compris entre 1 et 50.
+                    {t(
+                      "ui.spaces.settings.BudgetSettings.champ_requis_entier_compris__b24f9d",
+                    )}{" "}
                   </span>
                 )}
                 {poolText !== null && !canSaveLimit ? null : readOnlySession ? (
                   <p className="space-subtitle">
-                    Modification désactivée en session lecture seule.
+                    {t(
+                      "ui.spaces.settings.BudgetSettings.modification_desactivee_en_s_aec97d",
+                    )}{" "}
                   </p>
                 ) : authorityUnavailableMessage ? (
                   <div
@@ -385,13 +403,15 @@ export function BudgetSettings({
                     <span>{authorityUnavailableMessage}</span>
                     {daemon.state !== "loading" ? (
                       <Button className="control-button" onPress={refresh}>
-                        Actualiser l’état du service
+                        {t(
+                          "ui.spaces.settings.BudgetSettings.actualiser_l_etat_du_service_c2a338",
+                        )}{" "}
                       </Button>
                     ) : null}
                   </div>
                 ) : null}
                 <TechnicalDetails
-                  title="Détails techniques"
+                  title={t("topbar.technicalDetails")}
                   entries={[
                     { label: "Rétention", value: loaded.retentionVersion },
                     {
@@ -403,6 +423,13 @@ export function BudgetSettings({
                           : "Lecture en cours…",
                     },
                     { label: "Révision", value: loaded.revision },
+                    {
+                      label: t("budget.controlReserveLabel"),
+                      value:
+                        loaded.controlReserveMode === "soft"
+                          ? t("budget.controlReserveSoft", { units: loaded.controlReservedUnits })
+                          : t("budget.controlReserveHard", { units: loaded.controlReservedUnits }),
+                    },
                     { label: "Mode de réserve", value: loaded.controlReserveMode },
                     { label: "Rafale de contrôle", value: loaded.controlBurstLimit },
                     {
@@ -418,12 +445,17 @@ export function BudgetSettings({
         </QueryStateView>
       </section>
 
-      <section className="panel-card space-panel" aria-label="Budget global">
+      <section
+        className="panel-card space-panel"
+        aria-label={t("ui.spaces.settings.BudgetSettings.budget_global_e296df")}
+      >
         <div className="panel-header">
           <div>
-            <h3 className="panel-title">Budget global des modèles</h3>
+            <h3 className="panel-title">
+              {t("ui.spaces.settings.BudgetSettings.budget_global_des_modeles_b74236")}
+            </h3>
             <p className="space-subtitle">
-              Fixez le plafond de dépense en dollars américains, tous projets confondus.
+              {t("ui.spaces.settings.BudgetSettings.fixez_le_plafond_de_depense__1c0b27")}{" "}
             </p>
           </div>
         </div>
@@ -432,7 +464,7 @@ export function BudgetSettings({
             <div className="space-stack" data-testid="budget-current-limit">
               <p className="space-subtitle">
                 <strong>
-                  Plafond actuel (enregistré sur le service) :{" "}
+                  {t("ui.spaces.settings.BudgetSettings.plafond_actuel_enregistre_su_713f45")}{" "}
                   <span className="tabular-nums">{formatUsdMicros(persistedBudgetMicros)}</span>
                 </strong>
                 {persistedBudgetAccount &&
@@ -441,11 +473,13 @@ export function BudgetSettings({
                   <>
                     {" · "}
                     <span className="tabular-nums">
-                      Dépensé : {formatUsdMicros(persistedBudgetAccount.spentMicros ?? 0)}
+                      {t("ui.spaces.settings.BudgetSettings.depense_e64c1c")}{" "}
+                      {formatUsdMicros(persistedBudgetAccount.spentMicros ?? 0)}
                     </span>
                     {" · "}
                     <span className="tabular-nums">
-                      Réservé : {formatUsdMicros(persistedBudgetAccount.reservedMicros ?? 0)}
+                      {t("ui.spaces.settings.BudgetSettings.reserve_d45b62")}{" "}
+                      {formatUsdMicros(persistedBudgetAccount.reservedMicros ?? 0)}
                     </span>
                   </>
                 ) : null}
@@ -454,39 +488,38 @@ export function BudgetSettings({
           ) : sessionSavedBudgetMicros !== null ? (
             <p className="space-subtitle" data-testid="budget-current-limit">
               <strong>
-                Plafond actuel (enregistré dans cette session) :{" "}
+                {t("ui.spaces.settings.BudgetSettings.plafond_actuel_enregistre_da_9529ee")}{" "}
                 <span className="tabular-nums">{formatUsdMicros(sessionSavedBudgetMicros)}</span>
               </strong>{" "}
-              (relecture serveur en attente).
+              {t("ui.spaces.settings.BudgetSettings.relecture_serveur_en_attente_d1c6df")}{" "}
             </p>
           ) : settingsRead.state === "error" ? (
             <p role="alert" className="space-subtitle" data-testid="budget-current-limit">
-              Plafond actuel indisponible : la lecture des réglages a échoué.
+              {t("ui.spaces.settings.BudgetSettings.plafond_actuel_indisponible__9dcb15")}{" "}
             </p>
           ) : settingsRead.state === "loading" ? (
             <p role="status" className="space-subtitle" data-testid="budget-current-limit">
-              Lecture du plafond actuel en cours…
+              {t("ui.spaces.settings.BudgetSettings.lecture_du_plafond_actuel_en_6343c1")}{" "}
             </p>
           ) : (
             <p className="space-subtitle" data-testid="budget-current-limit">
-              Plafond actuel : aucun plafond global enregistré sur le service (le modèle de
-              référence 10,00 $US est affiché à titre indicatif).
+              {t("ui.spaces.settings.BudgetSettings.plafond_actuel_aucun_plafond_819615")}{" "}
             </p>
           )}
           {budgetMicros !== null ? (
             <p className="space-subtitle space-mt-1" data-testid="budget-preview-limit">
               <strong>
-                Aperçu de modification :{" "}
+                {t("ui.spaces.settings.BudgetSettings.apercu_de_modification_739fd6")}{" "}
                 <span className="tabular-nums">{formatUsdMicros(budgetMicros)}</span>
               </strong>{" "}
-              (non encore enregistré).
+              {t("ui.spaces.settings.BudgetSettings.non_encore_enregistre_a121f2")}{" "}
             </p>
           ) : null}
           <div className="space-mt-1" data-testid="model-policy-versions-status">
             {policiesReadHasError ? (
               <div role="alert" className="space-error-box">
                 <span>
-                  Décompte des versions de politiques modèles incomplet : utilisateur{" "}
+                  {t("ui.spaces.settings.BudgetSettings.decompte_des_versions_de_pol_003e2a")}{" "}
                   {userPolicyVersionsCount !== null
                     ? `${String(userPolicyVersionsCount)} version(s)`
                     : "indisponible"}
@@ -500,21 +533,27 @@ export function BudgetSettings({
                   .
                 </span>
                 <Button className="control-button" onPress={refresh}>
-                  Réessayer la lecture des politiques
+                  {t("ui.spaces.settings.BudgetSettings.reessayer_la_lecture_des_pol_2abd45")}{" "}
                 </Button>
               </div>
             ) : policiesReadComplete ? (
-              <p className="space-muted">
-                Versions de politiques modèles lues : {String(totalModelPolicyCount)} (utilisateur :{" "}
-                {String(userPolicyVersionsCount)}
-                {projectSettingsReq !== null
-                  ? `, projet : ${String(projectPolicyVersionsCount)}`
-                  : ""}
-                ).
-              </p>
+              <TechnicalDetails
+                title={t("topbar.technicalDetails")}
+                entries={[
+                  {
+                    label: "Versions de politiques modèles lues",
+                    value: `${String(totalModelPolicyCount)} (utilisateur : ${String(userPolicyVersionsCount)}${
+                      projectSettingsReq !== null
+                        ? `, projet : ${String(projectPolicyVersionsCount)}`
+                        : ""
+                    })`,
+                    mono: false,
+                  },
+                ]}
+              />
             ) : (
               <p role="status" className="space-muted">
-                Lecture des versions de politiques modèles en cours…
+                {t("ui.spaces.settings.BudgetSettings.lecture_des_versions_de_poli_6f0ff3")}{" "}
               </p>
             )}
           </div>
@@ -536,11 +575,11 @@ export function BudgetSettings({
           <div className="ui-budget-controls">
             <div className="space-inline-form">
               <label className="space-field">
-                <span>Nouveau plafond en USD</span>
+                <span>{t("ui.spaces.settings.BudgetSettings.nouveau_plafond_en_usd_01f281")}</span>
                 <input
                   className="control-input"
                   inputMode="decimal"
-                  placeholder="Ex. 10,00"
+                  placeholder={t("ui.spaces.settings.BudgetSettings.ex_10_00_9a8084")}
                   value={budgetText}
                   onChange={(event) => {
                     setBudgetText(event.currentTarget.value);
@@ -586,15 +625,17 @@ export function BudgetSettings({
                   });
                 }}
               >
-                Enregistrer le budget
+                {t("ui.spaces.settings.BudgetSettings.enregistrer_le_budget_6002b2")}{" "}
               </Button>
             </div>
             {budgetText.trim() && budgetMicros === null ? (
               <p role="status" className="space-subtitle">
-                Saisissez un montant positif ou nul, avec six décimales au maximum.
+                {t("ui.spaces.settings.BudgetSettings.saisissez_un_montant_positif_9279d3")}{" "}
               </p>
             ) : readOnlySession ? (
-              <p className="space-subtitle">Modification désactivée en session lecture seule.</p>
+              <p className="space-subtitle">
+                {t("ui.spaces.settings.BudgetSettings.modification_desactivee_en_s_aec97d")}
+              </p>
             ) : authorityUnavailableMessage ? (
               <div
                 role={daemon.state === "error" ? "alert" : "status"}
@@ -606,7 +647,9 @@ export function BudgetSettings({
                 <span>{authorityUnavailableMessage}</span>
                 {daemon.state !== "loading" ? (
                   <Button className="control-button" onPress={refresh}>
-                    Actualiser l’état du service
+                    {t(
+                      "ui.spaces.settings.BudgetSettings.actualiser_l_etat_du_service_c2a338",
+                    )}{" "}
                   </Button>
                 ) : null}
               </div>
@@ -614,12 +657,12 @@ export function BudgetSettings({
               <div role="status" className="space-subtitle space-mt-1">
                 <span>
                   {settingsRead.state === "error"
-                    ? "Lecture des réglages requise avant enregistrement du budget."
-                    : "Lecture des réglages en cours…"}
+                    ? t("ui.spaces.settings.BudgetSettings.lecture_des_reglages_requise_d56efe")
+                    : t("ui.spaces.settings.BudgetSettings.lecture_des_reglages_en_cour_01644c")}
                 </span>
                 {settingsRead.state === "error" ? (
                   <Button className="control-button" onPress={refresh}>
-                    Réessayer la lecture
+                    {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
                   </Button>
                 ) : null}
               </div>
@@ -632,7 +675,7 @@ export function BudgetSettings({
           ) : profilesRead.state === "error" ? (
             <div role="alert" className="space-error-box" data-testid="budget-profiles-error">
               <span>
-                Impossible de charger les profils fournisseurs pour le comparatif de coûts.
+                {t("ui.spaces.settings.BudgetSettings.impossible_de_charger_les_pr_4e556e")}{" "}
               </span>
               <Button
                 className="control-button"
@@ -640,12 +683,12 @@ export function BudgetSettings({
                   setProfilesAttempt((n) => n + 1);
                 }}
               >
-                Réessayer les profils
+                {t("ui.spaces.settings.BudgetSettings.reessayer_les_profils_7769ca")}{" "}
               </Button>
             </div>
           ) : (
             <p role="status" className="space-muted" data-testid="budget-profiles-loading">
-              Chargement des profils fournisseurs pour le comparatif de coûts…
+              {t("ui.spaces.settings.BudgetSettings.chargement_des_profils_fourn_2e237e")}{" "}
             </p>
           )}
         </div>

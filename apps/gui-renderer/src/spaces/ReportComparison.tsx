@@ -26,13 +26,14 @@ import {
   readUrlSearchParam,
   useUrlSearchParamSync,
 } from "./shared";
+import { t, useI18n, createLocalizedMap } from "../i18n";
 
-const comparisonLabels = new Map([
-  ["unchanged", "Inchangée"],
-  ["modified", "Modifiée"],
-  ["added", "Présente dans le second rapport"],
-  ["removed", "Présente dans le premier rapport"],
-  ["unavailable", "Indisponible"],
+const comparisonLabels = createLocalizedMap([
+  ["unchanged", "ui.spaces.ReportComparison.inchangee_9aa81a"],
+  ["modified", "ui.spaces.ReportComparison.modifiee_69d9d5"],
+  ["added", "ui.spaces.ReportComparison.presente_dans_le_second_rapp_19e5bf"],
+  ["removed", "ui.spaces.ReportComparison.presente_dans_le_premier_rap_2dca68"],
+  ["unavailable", "ui.components.DiffAndReportPanel.indisponible_c04980"],
 ]);
 
 function decodeComparison(value: unknown) {
@@ -94,10 +95,26 @@ function changedMeasures(
 
 function comparisonSummary(entries: readonly { status: string }[]): string {
   const counts = [
-    ["modified", "modifiée", "modifiées"],
-    ["unchanged", "inchangée", "inchangées"],
-    ["added", "ajoutée", "ajoutées"],
-    ["removed", "retirée", "retirées"],
+    [
+      "modified",
+      t("ui.spaces.ReportComparison.modifiee_ceda76"),
+      t("ui.spaces.ReportComparison.modifiees_746287"),
+    ],
+    [
+      "unchanged",
+      t("ui.spaces.ReportComparison.inchangee_b01cb3"),
+      t("ui.spaces.ReportComparison.inchangees_0f2585"),
+    ],
+    [
+      "added",
+      t("ui.spaces.ReportComparison.ajoutee_ca0325"),
+      t("ui.spaces.ReportComparison.ajoutees_d6322a"),
+    ],
+    [
+      "removed",
+      t("ui.spaces.ReportComparison.retiree_37ecef"),
+      t("ui.spaces.ReportComparison.retirees_8487ec"),
+    ],
     ["unavailable", "indisponible", "indisponibles"],
   ].flatMap(([status, singular, plural]) => {
     const count = entries.filter((entry) => entry.status === status).length;
@@ -107,7 +124,9 @@ function comparisonSummary(entries: readonly { status: string }[]): string {
         ]
       : [];
   });
-  return counts.length ? counts.join(" · ") : "Aucune variation classée sur cette page.";
+  return counts.length
+    ? counts.join(" · ")
+    : t("ui.spaces.ReportComparison.aucune_variation_classee_sur_0d4aab");
 }
 
 function deltaTone(key: string, delta: number): "neutral" | "success" | "danger" {
@@ -143,6 +162,7 @@ export function ReportComparison({
   leftSnapshot: ReportSnapshot | null;
   attempt: number;
 }) {
+  useI18n();
   const [selection, setSelection] = useState<{
     rightId: string;
     cursor: string | null;
@@ -214,10 +234,10 @@ export function ReportComparison({
         setDetailsOpen(event.currentTarget.open);
       }}
     >
-      <summary>Comparer avec un autre rapport</summary>
+      <summary>{t("ui.spaces.ReportComparison.comparer_avec_un_autre_rappo_cca251")}</summary>
       <div className="catalog-details-body">
         <SmartField
-          label="Rapport de comparaison"
+          label={t("ui.spaces.ReportComparison.rapport_de_comparaison_59d49c")}
           options={[
             ...candidates.map((report) => ({
               value: report.reportId,
@@ -250,29 +270,38 @@ export function ReportComparison({
             reading={comparison}
             emptyCheck={() => false}
             emptyLabel=""
-            loadingLabel="Comparaison en cours…"
-            errorLabel="Impossible de comparer ces deux rapports."
+            loadingLabel={t("ui.spaces.ReportComparison.comparaison_en_cours_d92b87")}
+            errorLabel={t("ui.spaces.ReportComparison.impossible_de_comparer_ces_d_f449a6")}
             onRetry={() => {
               setRetry((number) => number + 1);
             }}
           >
             {(page) => (
-              <section className="catalog-stack" aria-label="Résultats de la comparaison">
+              <section
+                className="catalog-stack"
+                aria-label={t("ui.spaces.ReportComparison.resultats_de_la_comparaison_a409f9")}
+              >
                 <p
                   className="report-comparison-summary"
-                  aria-label="Bilan de cette page de comparaison"
+                  aria-label={t("ui.spaces.ReportComparison.bilan_de_cette_page_de_compa_ccbe6e")}
                 >
                   {comparisonSummary(page.entries)}
                 </p>
                 <p className="space-subtitle">
-                  Évolution du rapport ouvert vers le rapport de comparaison, même si ce dernier est
-                  plus ancien.
+                  {t("ui.spaces.ReportComparison.evolution_du_rapport_ouvert__db1b3a")}{" "}
                 </p>
-                <p className="space-subtitle" aria-label="Instantanés comparés">
+                <p
+                  className="space-subtitle"
+                  aria-label={t("ui.spaces.ReportComparison.instantanes_compares_81a416")}
+                >
                   {reportReference(reportId)} (
-                  {reportDate(left?.capturedAt ?? null) ?? "date non renseignée"}){" → "}
+                  {reportDate(left?.capturedAt ?? null) ??
+                    t("ui.spaces.ReportComparison.date_non_renseignee_e50281")}
+                  ){" → "}
                   {reportReference(rightId)} (
-                  {reportDate(rightSnapshot?.capturedAt ?? null) ?? "date non renseignée"})
+                  {reportDate(rightSnapshot?.capturedAt ?? null) ??
+                    t("ui.spaces.ReportComparison.date_non_renseignee_e50281")}
+                  )
                 </p>
                 {page.missing.length > 0 ? (
                   <p role="status">
@@ -281,7 +310,11 @@ export function ReportComparison({
                       : `${String(page.missing.length)} sources indisponibles pour la comparaison.`}
                   </p>
                 ) : null}
-                {page.truncated ? <p role="status">Comparaison partielle.</p> : null}
+                {page.truncated ? (
+                  <p role="status">
+                    {t("ui.spaces.ReportComparison.comparaison_partielle_1c29b6")}
+                  </p>
+                ) : null}
                 {!rightSnapshot ? (
                   comparisonSnapshot.state === "error" ? (
                     <div
@@ -289,18 +322,22 @@ export function ReportComparison({
                       className="space-error-box"
                       data-testid="comparison-snapshot-error"
                     >
-                      <span>Mesures du second rapport indisponibles.</span>
+                      <span>
+                        {t("ui.spaces.ReportComparison.mesures_du_second_rapport_in_c6e4ad")}
+                      </span>
                       <Button
                         className="control-button"
                         onPress={() => {
                           setSnapshotRetry((number) => number + 1);
                         }}
                       >
-                        Réessayer les mesures du second rapport
+                        {t("ui.spaces.ReportComparison.reessayer_les_mesures_du_sec_f1f4c7")}{" "}
                       </Button>
                     </div>
                   ) : (
-                    <p role="status">Lecture des mesures du second rapport…</p>
+                    <p role="status">
+                      {t("ui.spaces.ReportComparison.lecture_des_mesures_du_secon_e7650d")}
+                    </p>
                   )
                 ) : null}
                 {page.entries.length > 0 ? (
@@ -335,15 +372,25 @@ export function ReportComparison({
                                   <dt>{measure.label}</dt>
                                   <dd>
                                     <span>
-                                      {measure.before ?? "Non renseigné"} →{" "}
-                                      {measure.after ?? "Non renseigné"}
+                                      {measure.before ??
+                                        t(
+                                          "ui.components.ui.StructuredDetailModal.non_renseigne_9ccfe1",
+                                        )}{" "}
+                                      →{" "}
+                                      {measure.after ??
+                                        t(
+                                          "ui.components.ui.StructuredDetailModal.non_renseigne_9ccfe1",
+                                        )}
                                     </span>
                                     {measure.delta !== null ? (
                                       <span
                                         className="report-delta"
                                         data-direction={measure.delta > 0 ? "increase" : "decrease"}
                                         data-tone={deltaTone(measure.key, measure.delta)}
-                                        aria-label={`Évolution de ${measure.label}`}
+                                        aria-label={t(
+                                          "ui.spaces.ReportComparison.evolution_de_p0_a68424",
+                                          { p0: measure.label },
+                                        )}
                                       >
                                         {measure.delta > 0 ? "+" : "−"}
                                         {Math.abs(measure.delta)}
@@ -359,7 +406,7 @@ export function ReportComparison({
                     })}
                   </ul>
                 ) : (
-                  <p>Aucun écart observé dans cette page.</p>
+                  <p>{t("ui.spaces.ReportComparison.aucun_ecart_observe_dans_cet_c897ba")}</p>
                 )}
                 {page.nextCursor || cursor || cursorHistory.length > 0 ? (
                   <div className="space-actions">
@@ -370,7 +417,7 @@ export function ReportComparison({
                           setSelection({ rightId, cursor: null, cursorHistory: [] });
                         }}
                       >
-                        Première page
+                        {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                       </Button>
                     ) : null}
                     {cursorHistory.length > 0 ? (
@@ -385,7 +432,7 @@ export function ReportComparison({
                           });
                         }}
                       >
-                        Page précédente
+                        {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                       </Button>
                     ) : null}
                     {page.nextCursor ? (
@@ -399,14 +446,16 @@ export function ReportComparison({
                           });
                         }}
                       >
-                        Page suivante
+                        {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                       </Button>
                     ) : null}
                   </div>
                 ) : null}
                 {page.missing.length > 0 ||
                 page.entries.some((entry) => entry.before || entry.after) ? (
-                  <CatalogDetails title="Détails techniques de la comparaison">
+                  <CatalogDetails
+                    title={t("ui.spaces.ReportComparison.details_techniques_de_la_com_5f083c")}
+                  >
                     {page.entries.map((entry, index) => (
                       <div className="catalog-stack" key={`${entry.key}-${String(index)}`}>
                         <strong>{entry.label}</strong>
@@ -436,7 +485,7 @@ export function ReportComparison({
             className="space-actions space-mt-2"
             data-testid="comparison-error-pagination"
             role="navigation"
-            aria-label="Retour aux pages précédentes de la comparaison"
+            aria-label={t("ui.spaces.ReportComparison.retour_aux_pages_precedentes_92ee40")}
           >
             {cursor ? (
               <Button
@@ -445,7 +494,7 @@ export function ReportComparison({
                   setSelection({ rightId, cursor: null, cursorHistory: [] });
                 }}
               >
-                Première page
+                {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
               </Button>
             ) : null}
             {cursorHistory.length > 0 ? (
@@ -460,7 +509,7 @@ export function ReportComparison({
                   });
                 }}
               >
-                Page précédente
+                {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
               </Button>
             ) : null}
           </div>

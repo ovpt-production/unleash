@@ -59,6 +59,7 @@ import {
   useSpaceCommand,
   useUrlSearchParamSync,
 } from "./shared";
+import { t, useI18n, createLocalizedMap } from "../i18n";
 
 type RegistryEntry = {
   readonly id: string;
@@ -109,12 +110,12 @@ function decodeRegistry(value: unknown, kind: "skill" | "role"): RegistryPage {
 
 const decodeSkills = (value: unknown) => decodeRegistry(value, "skill");
 const decodeRoles = (value: unknown) => decodeRegistry(value, "role");
-const publicationLabels: ReadonlyMap<string, string> = new Map([
-  ["draft", "Brouillon"],
-  ["validated", "Brouillon validé"],
-  ["published", "Publié"],
-  ["deprecated", "Déprécié"],
-  ["revoked", "Révoqué"],
+const publicationLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["draft", "ui.components.workflows.workflowGraphModel.brouillon_57d2d7"],
+  ["validated", "ui.spaces.StudioSpace.brouillon_valide_f555f2"],
+  ["published", "ui.components.workflows.workflowGraphModel.publie_40c44c"],
+  ["deprecated", "ui.components.workflows.workflowGraphModel.deprecie_00514b"],
+  ["revoked", "ui.components.AgentGovernanceActions.revoque_4298ba"],
 ]);
 
 // AUI-4246 : ton unifié des états de publication pour compétences et rôles.
@@ -218,10 +219,10 @@ function decodeRoleReceiptChoices(value: unknown): readonly RoleReceiptChoice[] 
     const decision = readString(record, "title", "");
     const label =
       decision === "create"
-        ? "Création consignée"
+        ? t("ui.spaces.SkillDraftEditor.creation_consignee_977b7d")
         : decision === "reuse"
-          ? "Réutilisation consignée"
-          : "Décision de découverte";
+          ? t("ui.spaces.SkillDraftEditor.reutilisation_consignee_64071e")
+          : t("ui.spaces.SkillDraftEditor.decision_de_decouverte_d8a990");
     return [
       {
         value: id,
@@ -234,13 +235,28 @@ function decodeRoleReceiptChoices(value: unknown): readonly RoleReceiptChoice[] 
 }
 
 const roleSuggestions = [
-  { value: "role.verifier", label: "Vérificateur" },
+  {
+    value: "role.verifier",
+    get label() {
+      return t("ui.components.HierarchyDiagram.verificateur_fad08d");
+    },
+  },
   { value: "role.documenter", label: "Documentaliste" },
 ];
 const roleLevelOptions = [
-  { value: "N", label: "N · Exécution" },
+  {
+    value: "N",
+    get label() {
+      return t("ui.spaces.StudioSpace.n_execution_83ef05");
+    },
+  },
   { value: "N+1", label: "N+1 · Pilotage" },
-  { value: "N+2", label: "N+2 · Stratégie" },
+  {
+    value: "N+2",
+    get label() {
+      return t("ui.spaces.StudioSpace.n_2_strategie_881636");
+    },
+  },
 ];
 
 // AUI-4492 & AUI-4890 : construire le document canonique strictement à partir d'une compétence publiée.
@@ -275,9 +291,11 @@ function buildCanonicalRoleDocument(
 }
 
 function scopeLabel(namespace: string, projectId: string | null, projectName: string | null) {
-  if (namespace === "global") return "Tous les projets";
-  if (namespace === projectId || namespace === "project") return projectName ?? "Projet actif";
-  return "Portée dédiée";
+  if (namespace === "global")
+    return t("ui.components.AgentGovernanceActions.tous_les_projets_92b88c");
+  if (namespace === projectId || namespace === "project")
+    return projectName ?? t("topbar.activeProject");
+  return t("ui.spaces.StudioSpace.portee_dediee_4b055f");
 }
 
 function entryKey(entry: RegistryEntry): string {
@@ -355,6 +373,7 @@ export function StudioSpace({
   projectId?: string | null;
   onUseInChat?: (skillId: string) => void;
 }) {
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const isEnterpriseSession =
@@ -510,7 +529,7 @@ export function StudioSpace({
           setSyncError(
             err instanceof Error
               ? err.message
-              : "Impossible de lire les compétences synchronisées.",
+              : t("ui.spaces.StudioSpace.impossible_de_lire_les_compe_807c14"),
           );
         }
         setSyncedLoading(false);
@@ -519,7 +538,7 @@ export function StudioSpace({
     return () => {
       controller.abort();
     };
-  }, [isEnterpriseSession, recordCatalogOutcome, shouldProbeSyncedSkills]);
+  }, [isEnterpriseSession, recordCatalogOutcome, shouldProbeSyncedSkills, t]);
 
   useEffect(() => {
     return loadSyncedSkills();
@@ -653,7 +672,9 @@ export function StudioSpace({
       .catch((err: unknown) => {
         if (syncSeqRef.current !== seq || controller.signal.aborted) return;
         setSyncError(
-          err instanceof Error ? err.message : "Impossible de synchroniser les compétences AIFM.",
+          err instanceof Error
+            ? err.message
+            : t("ui.spaces.StudioSpace.impossible_de_synchroniser_l_014915"),
         );
       })
       .finally(() => {
@@ -664,7 +685,7 @@ export function StudioSpace({
           setModeResolved(true);
         }
       });
-  }, [readOnlySession, recordCatalogOutcome, runtime.remoteSession?.csrf_token, syncing]);
+  }, [readOnlySession, recordCatalogOutcome, runtime.remoteSession?.csrf_token, syncing, t]);
 
   const handleSelectSyncedSkill = useCallback(
     (nextId: string | null) => {
@@ -840,10 +861,13 @@ export function StudioSpace({
       roleSkillEntries.map((entry) => ({
         value: skillRefKey(entry),
         label: entry.id,
-        description: `Version ${String(entry.version)} · ${scopeLabel(entry.namespace, activeProject, projectName)}`,
+        description: t("ui.components.workflows.VisualWorkflowEditor.version_p0_p1_14d284", {
+          p0: String(entry.version),
+          p1: scopeLabel(entry.namespace, activeProject, projectName),
+        }),
         keywords: [entry.id, entry.namespace, `v${String(entry.version)}`],
       })),
-    [activeProject, projectName, roleSkillEntries],
+    [activeProject, projectName, roleSkillEntries, t],
   );
 
   const activeDraftId = resumedDraft?.id ?? freshDraftId;
@@ -882,11 +906,11 @@ export function StudioSpace({
       >
         <CatalogHeader
           id={headingId}
-          title="Atelier Compétences"
-          description="Vérification du mode de gestion des compétences…"
+          title={t("ui.spaces.StudioSpace.atelier_competences_e72167")}
+          description={t("ui.spaces.StudioSpace.verification_du_mode_de_gest_90f585")}
         />
         <p role="status" className="space-muted">
-          Chargement du catalogue de compétences…
+          {t("ui.spaces.StudioSpace.chargement_du_catalogue_de_c_79573f")}{" "}
         </p>
       </section>
     );
@@ -936,32 +960,36 @@ export function StudioSpace({
             ? "badge badge-success"
             : "badge";
     const syncBadgeLabel = isInitialLoading
-      ? "Chargement des compétences…"
+      ? t("ui.spaces.StudioSpace.chargement_des_competences_ff88a2")
       : isErrorWithoutData
-        ? "Lecture impossible"
+        ? t("ui.spaces.StudioSpace.lecture_impossible_f1df6b")
         : isWriteFailed
           ? syncedTimestamp
-            ? `Échec d’enregistrement PVC · copie du ${syncedTimestamp}`
-            : "Échec d’enregistrement PVC"
+            ? t("ui.spaces.StudioSpace.echec_d_enregistrement_pvc_c_e7680d", {
+                p0: syncedTimestamp,
+              })
+            : t("ui.spaces.StudioSpace.echec_d_enregistrement_pvc_a22840")
           : isOfflineFallback
             ? syncedTimestamp
               ? `Cache PVC hors-ligne · ${syncedTimestamp}`
               : "Cache PVC hors-ligne"
             : syncError !== null && syncedCatalog !== null
               ? syncedTimestamp
-                ? `Actualisation en échec · copie du ${syncedTimestamp}`
-                : "Actualisation en échec"
+                ? t("ui.spaces.StudioSpace.actualisation_en_echec_copie_89b34d", {
+                    p0: syncedTimestamp,
+                  })
+                : t("ui.spaces.StudioSpace.actualisation_en_echec_e9625a")
               : isLocalCopyOnly
                 ? syncedTimestamp
-                  ? `Copie PVC locale · ${syncedTimestamp}`
-                  : "Copie PVC locale"
+                  ? t("ui.spaces.StudioSpace.copie_pvc_locale_p0_be5ee6", { p0: syncedTimestamp })
+                  : t("ui.spaces.StudioSpace.copie_pvc_locale_c034fb")
                 : isLiveSuccess
                   ? syncedTimestamp
-                    ? `Synchronisé · ${syncedTimestamp}`
-                    : "Synchronisé (AIFM)"
+                    ? t("ui.spaces.StudioSpace.synchronise_p0_d6f108", { p0: syncedTimestamp })
+                    : t("ui.spaces.StudioSpace.synchronise_aifm_85ceca")
                   : syncedTimestamp
-                    ? `Catalogue vide · ${syncedTimestamp}`
-                    : "Aucune compétence synchronisée";
+                    ? t("ui.spaces.StudioSpace.catalogue_vide_p0_7cf26f", { p0: syncedTimestamp })
+                    : t("ui.spaces.StudioSpace.aucune_competence_synchronis_3f6c5a");
 
     const selectedExistsInCatalog =
       selectedSkillId !== null && syncedSkillsList.some((entry) => entry.id === selectedSkillId);
@@ -977,8 +1005,8 @@ export function StudioSpace({
       >
         <CatalogHeader
           id={headingId}
-          title="Compétences synchronisées (AIFM)"
-          description="Compétences métier publiées par votre organisation dans AIFM et prêtes à l’emploi dans vos conversations."
+          title={t("ui.spaces.StudioSpace.competences_synchronisees_ai_dd00bc")}
+          description={t("ui.spaces.StudioSpace.competences_metier_publiees__04edbf")}
           actions={
             <>
               <span className={syncBadgeClass} data-testid="aifm-skills-sync-badge">
@@ -1002,7 +1030,7 @@ export function StudioSpace({
                   className="control-button control-button-primary"
                   data-testid="aifm-skills-external-cta"
                 >
-                  <span>Ouvrir l’Atelier Compétences AIFM ↗</span>
+                  <span>{t("ui.spaces.StudioSpace.ouvrir_l_atelier_competences_b3fe31")}</span>
                   <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
                 </a>
               ) : null}
@@ -1012,26 +1040,29 @@ export function StudioSpace({
 
         {checkedTimestamp && checkedTimestamp !== syncedTimestamp ? (
           <p className="catalog-caption" data-testid="aifm-skills-check-timestamp">
-            Contenu mis à jour le {syncedTimestamp ?? "date inconnue"} · dernier contrôle le{" "}
-            {checkedTimestamp}
+            {t("ui.spaces.StudioSpace.contenu_mis_a_jour_le_6f49b3")}{" "}
+            {syncedTimestamp ?? "date inconnue"}{" "}
+            {t("ui.spaces.StudioSpace.dernier_controle_le_a7a632")} {checkedTimestamp}
           </p>
         ) : null}
 
         {readOnlySession ? (
           <p className="catalog-caption" role="note" data-testid="aifm-skills-readonly-note">
-            Mode consultation : vous pouvez consulter les consignes des compétences ; l’envoi dans
-            le chat nécessite un droit d’écriture.
+            {t("ui.spaces.StudioSpace.mode_consultation_vous_pouve_365021")}{" "}
           </p>
         ) : null}
 
         {syncedSkillsList.length > 0 || search.trim().length > 0 ? (
-          <section className="catalog-pane" aria-label="Rechercher une compétence synchronisée">
+          <section
+            className="catalog-pane"
+            aria-label={t("ui.spaces.StudioSpace.rechercher_une_competence_sy_bc6b92")}
+          >
             <label className="space-field">
-              <span>Rechercher une compétence</span>
+              <span>{t("ui.spaces.StudioSpace.rechercher_une_competence_837997")}</span>
               <input
                 type="search"
                 className="control-input"
-                placeholder="Filtrer par nom ou déclencheur…"
+                placeholder={t("ui.spaces.StudioSpace.filtrer_par_nom_ou_declenche_a82a90")}
                 value={search}
                 onChange={(event) => {
                   setSearch(event.currentTarget.value);
@@ -1041,8 +1072,13 @@ export function StudioSpace({
             {isTruncated ? (
               <p className="catalog-caption" role="note" data-testid="aifm-skills-truncated-notice">
                 {upstreamTotal !== null && upstreamTotal > syncedSkillsList.length
-                  ? `Catalogue partiel : ${String(syncedSkillsList.length)} compétences chargées sur ${String(upstreamTotal)} publiées dans AIFM. La recherche locale porte uniquement sur les entrées chargées.`
-                  : `Catalogue partiel : seules les ${String(syncedSkillsList.length)} premières compétences synchronisées sont chargées ; la recherche locale ne couvre pas d’éventuelles entrées au-delà de cette limite.`}
+                  ? t("ui.spaces.StudioSpace.catalogue_partiel_p0_compete_1ca93e", {
+                      p0: String(syncedSkillsList.length),
+                      p1: String(upstreamTotal),
+                    })
+                  : t("ui.spaces.StudioSpace.catalogue_partiel_seules_les_201ab5", {
+                      p0: String(syncedSkillsList.length),
+                    })}
               </p>
             ) : null}
           </section>
@@ -1056,9 +1092,15 @@ export function StudioSpace({
           >
             <span>
               {syncedCatalog?.warning ??
-                "La sauvegarde des nouvelles compétences sur le volume PVC a échoué : la dernière copie confirmée est conservée."}
-              {syncedTimestamp ? ` Dernière copie confirmée : ${syncedTimestamp}.` : ""}
-              {syncedCatalog?.skills_dir ? ` Répertoire : ${syncedCatalog.skills_dir}.` : ""}
+                t("ui.spaces.StudioSpace.la_sauvegarde_des_nouvelles__32e4f5")}
+              {syncedTimestamp
+                ? t("ui.spaces.StudioSpace.derniere_copie_confirmee_p0_4b950e", {
+                    p0: syncedTimestamp,
+                  })
+                : ""}
+              {syncedCatalog?.skills_dir
+                ? t("ui.spaces.StudioSpace.repertoire_p0_cb89d0", { p0: syncedCatalog.skills_dir })
+                : ""}
             </span>
           </div>
         ) : null}
@@ -1076,8 +1118,8 @@ export function StudioSpace({
           !selectedExistsInCatalog ? (
             <div className="space-warning-box" role="alert" data-testid="aifm-skill-missing-notice">
               <span>
-                La compétence demandée (« {selectedSkillId} ») est introuvable dans le catalogue
-                synchronisé (lien obsolète ou compétence dépubliée).
+                {t("ui.spaces.StudioSpace.la_competence_demandee_24782e")} {selectedSkillId}{" "}
+                {t("ui.spaces.StudioSpace.est_introuvable_dans_le_cata_e4842f")}{" "}
               </span>
               <Button
                 className="control-button"
@@ -1085,7 +1127,7 @@ export function StudioSpace({
                   handleSelectSyncedSkill(null);
                 }}
               >
-                Revenir au catalogue
+                {t("ui.spaces.StudioSpace.revenir_au_catalogue_f91707")}{" "}
               </Button>
             </div>
           ) : !selectedExistsInFiltered ? (
@@ -1095,8 +1137,8 @@ export function StudioSpace({
               data-testid="aifm-skill-filtered-out-notice"
             >
               <span>
-                La compétence « {selectedSkillId} » est présente dans le catalogue mais masquée par
-                le filtre « {search.trim()} ».
+                {t("ui.spaces.StudioSpace.la_competence_29127e")} {selectedSkillId}{" "}
+                {t("ui.spaces.StudioSpace.est_presente_dans_le_catalog_a33a69")} {search.trim()} ».
               </span>
               <Button
                 className="control-button"
@@ -1104,7 +1146,7 @@ export function StudioSpace({
                   setSearch("");
                 }}
               >
-                Effacer le filtre
+                {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
               </Button>
             </div>
           ) : null
@@ -1112,18 +1154,18 @@ export function StudioSpace({
 
         {isInitialLoading ? (
           <p role="status" className="space-muted">
-            Chargement des compétences synchronisées…
+            {t("ui.spaces.StudioSpace.chargement_des_competences_s_b4a7d9")}{" "}
           </p>
         ) : isErrorWithoutData ? (
           <div className="catalog-pane" data-testid="aifm-skills-read-error" role="alert">
             <p className="space-muted">
               {syncedCatalog?.warning ??
                 syncError ??
-                "Impossible de lire la copie locale des compétences synchronisées."}
+                t("ui.spaces.StudioSpace.impossible_de_lire_la_copie__a7e860")}
             </p>
             <div className="space-actions">
               <Button className="control-button" isDisabled={syncing} onPress={handleManualSync}>
-                Réessayer la lecture
+                {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
               </Button>
             </div>
           </div>
@@ -1131,8 +1173,8 @@ export function StudioSpace({
           <div className="catalog-pane" data-testid="aifm-skills-empty">
             <EmptyState
               icon={<Sparkles size={20} strokeWidth={1.75} />}
-              title="Aucune compétence publiée pour le moment."
-              description="Créez et publiez vos compétences métier dans l’Atelier Compétences AIFM : elles seront synchronisées automatiquement dans votre espace Unleash."
+              title={t("ui.spaces.StudioSpace.aucune_competence_publiee_po_3dcea4")}
+              description={t("ui.spaces.StudioSpace.creez_et_publiez_vos_compete_8a178b")}
               action={
                 aifmSkillsUrl ? (
                   <a
@@ -1141,7 +1183,7 @@ export function StudioSpace({
                     rel="noopener noreferrer"
                     className="control-button control-button-primary"
                   >
-                    <span>Ouvrir l’Atelier Compétences AIFM ↗</span>
+                    <span>{t("ui.spaces.StudioSpace.ouvrir_l_atelier_competences_b3fe31")}</span>
                     <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
                   </a>
                 ) : undefined
@@ -1153,7 +1195,9 @@ export function StudioSpace({
             <p className="space-muted" data-testid="aifm-skills-search-empty">
               {isTruncated
                 ? `Aucune compétence ne correspond à « ${search.trim()} » parmi les ${String(syncedSkillsList.length)} compétences chargées${upstreamTotal !== null && upstreamTotal > syncedSkillsList.length ? ` (catalogue partiel sur ${String(upstreamTotal)})` : " (catalogue partiel)"}.`
-                : `Aucune compétence synchronisée ne correspond à « ${search.trim()} ».`}
+                : t("ui.spaces.StudioSpace.aucune_competence_synchronis_c61125", {
+                    p0: search.trim(),
+                  })}
             </p>
             <div className="space-actions">
               <Button
@@ -1162,14 +1206,14 @@ export function StudioSpace({
                   setSearch("");
                 }}
               >
-                Effacer le filtre
+                {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
               </Button>
             </div>
           </div>
         ) : (
           <ul
             className="aifm-skills-grid"
-            aria-label="Compétences synchronisées AIFM"
+            aria-label={t("ui.spaces.StudioSpace.competences_synchronisees_ai_712477")}
             data-testid="aifm-skills-grid"
           >
             {filteredSyncedSkills.map((entry, index) => {
@@ -1182,7 +1226,9 @@ export function StudioSpace({
                     <div className="catalog-row">
                       <div className="catalog-row-name">
                         <strong id={titleId}>{entry.name}</strong>
-                        <span className="catalog-caption">Version {entry.version}</span>
+                        <span className="catalog-caption">
+                          {t("ui.components.VersionBadge.version_2da600")} {entry.version}
+                        </span>
                       </div>
                       <span className="badge badge-success">AIFM</span>
                     </div>
@@ -1190,7 +1236,10 @@ export function StudioSpace({
                       <p className="space-subtitle">{entry.description}</p>
                     ) : null}
                     {entry.triggers.length > 0 ? (
-                      <div className="provider-badges" aria-label="Déclencheurs">
+                      <div
+                        className="provider-badges"
+                        aria-label={t("ui.spaces.StudioSpace.declencheurs_aeedf5")}
+                      >
                         {entry.triggers.map((trigger) => (
                           <span key={trigger} className="badge">
                             {trigger}
@@ -1213,7 +1262,7 @@ export function StudioSpace({
                         }}
                       >
                         <MessageSquare size={14} strokeWidth={1.85} aria-hidden="true" />
-                        <span>Utiliser dans le chat</span>
+                        <span>{t("ui.spaces.StudioSpace.utiliser_dans_le_chat_dfef6c")}</span>
                       </Button>
                       <Button
                         className={
@@ -1228,7 +1277,9 @@ export function StudioSpace({
                           handleSelectSyncedSkill(expanded ? null : entry.id);
                         }}
                       >
-                        {expanded ? "Masquer les consignes" : "Voir les consignes"}
+                        {expanded
+                          ? t("ui.spaces.StudioSpace.masquer_les_consignes_bf6908")
+                          : t("ui.spaces.StudioSpace.voir_les_consignes_7067f0")}
                       </Button>
                     </div>
                     {expanded ? (
@@ -1240,7 +1291,9 @@ export function StudioSpace({
                         {entry.markdown.trim().length > 0 ? (
                           <ChatMarkdown body={entry.markdown} transport={transport} />
                         ) : (
-                          <p className="catalog-caption">Aucune consigne Markdown renseignée.</p>
+                          <p className="catalog-caption">
+                            {t("ui.spaces.StudioSpace.aucune_consigne_markdown_ren_879022")}
+                          </p>
                         )}
                       </div>
                     ) : null}
@@ -1271,7 +1324,11 @@ export function StudioSpace({
                   <div className="catalog-row-name">
                     <strong>{entry.id}</strong>
                     <span className="catalog-caption">
-                      {entry.version > 0 ? `Version ${String(entry.version)} · ` : ""}
+                      {entry.version > 0
+                        ? t("ui.spaces.StudioSpace.version_p0_f9bb8b", {
+                            p0: String(entry.version),
+                          })
+                        : ""}
                       {scopeLabel(entry.namespace, activeProject, projectName)}
                     </span>
                   </div>
@@ -1293,7 +1350,7 @@ export function StudioSpace({
                         );
                       }}
                     >
-                      Voir les consignes et le contrat
+                      {t("ui.spaces.StudioSpace.voir_les_consignes_et_le_con_949a2c")}{" "}
                     </Button>
                     {isDraft && !readOnlySession ? (
                       <Button
@@ -1309,7 +1366,7 @@ export function StudioSpace({
                           applyDraftSwitch({ kind: "resume", entry });
                         }}
                       >
-                        Reprendre le brouillon
+                        {t("ui.spaces.StudioSpace.reprendre_le_brouillon_8e72e8")}{" "}
                       </Button>
                     ) : null}
                   </div>
@@ -1325,26 +1382,32 @@ export function StudioSpace({
                   />
                 ) : null}
                 {!isDraft && entry.version > 0 && entry.aggregateId ? (
-                  <CatalogDetails title={`Gérer ${entry.id} · version ${String(entry.version)}`}>
+                  <CatalogDetails
+                    title={t("ui.spaces.StudioSpace.gerer_p0_version_p1_511aa8", {
+                      p0: entry.id,
+                      p1: String(entry.version),
+                    })}
+                  >
                     {isRevoked ? (
                       <p className="catalog-caption" role="note">
-                        Cette version est révoquée (état terminal irréversible) : aucune transition
-                        supplémentaire n’est autorisée.
+                        {t("ui.spaces.StudioSpace.cette_version_est_revoquee_e_65b966")}{" "}
                       </p>
                     ) : (
                       <div className="catalog-stack">
                         {isDeprecated ? (
                           <p className="catalog-caption" role="note">
-                            Version déjà dépréciée : seule la révocation définitive reste possible.
+                            {t("ui.spaces.StudioSpace.version_deja_depreciee_seule_592219")}{" "}
                           </p>
                         ) : null}
                         <label className="space-field">
-                          <span>Motif de l’opération</span>
+                          <span>{t("ui.spaces.StudioSpace.motif_de_l_operation_f82ce9")}</span>
                           <input
                             className="control-input"
                             value={customReason}
                             disabled={readOnlySession || busy || commandBlocked}
-                            placeholder="Ex. remplacée par la version suivante"
+                            placeholder={t(
+                              "ui.spaces.StudioSpace.ex_remplacee_par_la_version__09599c",
+                            )}
                             onChange={(event) => {
                               const nextValue = event.currentTarget.value;
                               setLifecycleReasons((prev) => {
@@ -1370,7 +1433,7 @@ export function StudioSpace({
                                 });
                               }}
                             >
-                              Déprécier la version
+                              {t("ui.spaces.StudioSpace.deprecier_la_version_6316ae")}{" "}
                             </Button>
                           ) : null}
                           <Button
@@ -1386,14 +1449,14 @@ export function StudioSpace({
                               });
                             }}
                           >
-                            Révoquer la version
+                            {t("ui.spaces.StudioSpace.revoquer_la_version_568d29")}{" "}
                           </Button>
                         </div>
                       </div>
                     )}
                   </CatalogDetails>
                 ) : null}
-                <CatalogDetails title="Détails techniques">
+                <CatalogDetails title={t("topbar.technicalDetails")}>
                   <CatalogMeta
                     rows={[
                       ["Référence", entry.aggregateId],
@@ -1408,7 +1471,10 @@ export function StudioSpace({
           })}
         </ul>
         {page.nextCursor || skillPagination.cursor ? (
-          <div className="space-actions" aria-label="Pagination des compétences">
+          <div
+            className="space-actions"
+            aria-label={t("ui.spaces.StudioSpace.pagination_des_competences_991f6f")}
+          >
             {skillPagination.history.length > 0 ? (
               <Button
                 className="control-button"
@@ -1419,7 +1485,7 @@ export function StudioSpace({
                   }));
                 }}
               >
-                Page précédente
+                {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
               </Button>
             ) : null}
             {skillPagination.cursor ? (
@@ -1429,7 +1495,7 @@ export function StudioSpace({
                   setSkillPagination({ cursor: null, history: [] });
                 }}
               >
-                Première page
+                {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
               </Button>
             ) : null}
             {page.nextCursor ? (
@@ -1443,7 +1509,7 @@ export function StudioSpace({
                   }));
                 }}
               >
-                Page suivante
+                {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
               </Button>
             ) : null}
           </div>
@@ -1479,7 +1545,11 @@ export function StudioSpace({
                   <div className="catalog-row-name">
                     <strong>{entry.id}</strong>
                     <span className="catalog-caption">
-                      {entry.version > 0 ? `Version ${String(entry.version)} · ` : ""}
+                      {entry.version > 0
+                        ? t("ui.spaces.StudioSpace.version_p0_f9bb8b", {
+                            p0: String(entry.version),
+                          })
+                        : ""}
                       {scopeLabel(entry.namespace, activeProject, projectName)}
                     </span>
                   </div>
@@ -1502,7 +1572,7 @@ export function StudioSpace({
                           );
                         }}
                       >
-                        Voir le rôle et ses autorisations
+                        {t("ui.spaces.StudioSpace.voir_le_role_et_ses_autorisa_059199")}{" "}
                       </Button>
                     </div>
                     {preview?.kind === "role" && preview.key === key ? (
@@ -1524,10 +1594,14 @@ export function StudioSpace({
                           setOpenRoleLifecycleKey(event.currentTarget.open ? key : null);
                         }}
                       >
-                        <summary>Valider et publier {entry.id}</summary>
+                        <summary>
+                          {t("ui.spaces.StudioSpace.valider_et_publier_714b57")} {entry.id}
+                        </summary>
                         <div className="catalog-details-body">
                           <CatalogSteps
-                            label={`Étapes de publication du rôle ${entry.id}`}
+                            label={t("ui.spaces.StudioSpace.etapes_de_publication_du_rol_2094a9", {
+                              p0: entry.id,
+                            })}
                             labels={["Brouillon", "Vérification", "Publication"]}
                             activeStep={roleValidated ? 2 : 1}
                           />
@@ -1546,20 +1620,23 @@ export function StudioSpace({
                                 });
                               }}
                             >
-                              Vérifier le brouillon de rôle
+                              {t("ui.spaces.StudioSpace.verifier_le_brouillon_de_rol_8260ba")}{" "}
                             </Button>
                           </div>
                           {!roleValidated ? (
                             <p className="catalog-caption" role="note">
-                              Vérifiez d’abord cette révision du brouillon avant de pouvoir la
-                              publier.
+                              {t("ui.spaces.StudioSpace.verifiez_d_abord_cette_revis_be18a7")}{" "}
                             </p>
                           ) : null}
                           {activeProject ? (
                             <SmartField
-                              label={`Reçu de découverte pour ${entry.id}`}
+                              label={t("ui.spaces.StudioSpace.recu_de_decouverte_pour_p0_96b49b", {
+                                p0: entry.id,
+                              })}
                               options={roleReceiptChoices}
-                              placeholder="Requis avant publication : choisir un reçu de découverte"
+                              placeholder={t(
+                                "ui.spaces.StudioSpace.requis_avant_publication_cho_903201",
+                              )}
                               clearable
                               value={selectedRoleReceiptId}
                               onValueChange={(nextId) => {
@@ -1577,12 +1654,13 @@ export function StudioSpace({
                               }}
                               loading={roleReceiptsRead.state === "loading"}
                               disabled={readOnlySession || busy || commandBlocked}
-                              emptyMessage="Aucun reçu de découverte dans ce projet."
+                              emptyMessage={t(
+                                "ui.spaces.StudioSpace.aucun_recu_de_decouverte_dan_9b4824",
+                              )}
                             />
                           ) : (
                             <p className="catalog-caption" role="note">
-                              Sélectionnez un projet pour associer un reçu de découverte avant
-                              publication.
+                              {t("ui.spaces.StudioSpace.selectionnez_un_projet_pour__927651")}{" "}
                             </p>
                           )}
                           <div className="space-actions">
@@ -1611,7 +1689,7 @@ export function StudioSpace({
                                 });
                               }}
                             >
-                              Publier le rôle
+                              {t("ui.spaces.StudioSpace.publier_le_role_f0570b")}{" "}
                             </Button>
                           </div>
                         </div>
@@ -1624,7 +1702,10 @@ export function StudioSpace({
           })}
         </ul>
         {page.nextCursor || rolePagination.cursor ? (
-          <div className="space-actions" aria-label="Pagination des rôles">
+          <div
+            className="space-actions"
+            aria-label={t("ui.spaces.StudioSpace.pagination_des_roles_0fed8e")}
+          >
             {rolePagination.history.length > 0 ? (
               <Button
                 className="control-button"
@@ -1635,7 +1716,7 @@ export function StudioSpace({
                   }));
                 }}
               >
-                Page précédente
+                {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
               </Button>
             ) : null}
             {rolePagination.cursor ? (
@@ -1645,7 +1726,7 @@ export function StudioSpace({
                   setRolePagination({ cursor: null, history: [] });
                 }}
               >
-                Première page
+                {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
               </Button>
             ) : null}
             {page.nextCursor ? (
@@ -1659,7 +1740,7 @@ export function StudioSpace({
                   }));
                 }}
               >
-                Page suivante
+                {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
               </Button>
             ) : null}
           </div>
@@ -1671,31 +1752,34 @@ export function StudioSpace({
   // AUI-4855 : nommer explicitement la portée consultée (projet ou globale).
   const activeScopeSummary = activeProject
     ? projectName
-      ? `le projet « ${projectName} »`
+      ? t("ui.spaces.StudioSpace.le_projet_p0_63b2fe", { p0: projectName })
       : "le projet actif"
-    : "la portée globale (tous les projets)";
+    : t("ui.spaces.StudioSpace.la_portee_globale_tous_les_p_1b88f0");
   const emptySkillsLabel = debouncedSearch
-    ? "Aucune compétence correspondante."
-    : `Aucune compétence dans ${activeScopeSummary}.`;
+    ? t("ui.spaces.StudioSpace.aucune_competence_correspond_ab6481")
+    : t("ui.spaces.StudioSpace.aucune_competence_dans_p0_bd88fa", { p0: activeScopeSummary });
   const emptyRolesLabel = debouncedSearch
-    ? "Aucun rôle correspondant."
-    : `Aucun rôle dans ${activeScopeSummary}.`;
+    ? t("ui.spaces.StudioSpace.aucun_role_correspondant_a70590")
+    : t("ui.spaces.StudioSpace.aucun_role_dans_p0_a63a8b", { p0: activeScopeSummary });
 
   return (
     <section className="catalog-page exploration-page studio-page" aria-labelledby={headingId}>
       <CatalogHeader
         id={headingId}
-        title="Atelier Compétences"
-        description="Préparez les consignes que vos agents pourront réutiliser."
+        title={t("ui.spaces.StudioSpace.atelier_competences_e72167")}
+        description={t("ui.spaces.StudioSpace.preparez_les_consignes_que_v_a495ae")}
         actions={
           <Button className="control-button" onPress={refresh}>
-            Actualiser le registre
+            {t("ui.spaces.StudioSpace.actualiser_le_registre_6086b1")}{" "}
           </Button>
         }
       />
-      <section className="catalog-pane" aria-label="Recherche dans le registre">
+      <section
+        className="catalog-pane"
+        aria-label={t("ui.spaces.StudioSpace.recherche_dans_le_registre_a58ee3")}
+      >
         <SmartField
-          label="Rechercher une compétence ou un rôle"
+          label={t("ui.spaces.StudioSpace.rechercher_une_competence_ou_cf3081")}
           value={search}
           onValueChange={setSearch}
           options={names}
@@ -1703,16 +1787,21 @@ export function StudioSpace({
           clearable
         />
         <p className="catalog-caption" data-testid="studio-active-scope">
-          Portée consultée :{" "}
-          {activeProject ? (projectName ?? "Projet actif") : "Tous les projets (portée globale)"}
+          {t("ui.spaces.StudioSpace.portee_consultee_fe96d7")}{" "}
+          {activeProject
+            ? (projectName ?? t("topbar.activeProject"))
+            : t("ui.spaces.StudioSpace.tous_les_projets_portee_glob_bbb4d6")}
         </p>
       </section>
       <div className="catalog-layout">
-        <section className="catalog-pane" aria-label="Catalogue des compétences">
-          <h3>Compétences</h3>
+        <section
+          className="catalog-pane"
+          aria-label={t("ui.spaces.StudioSpace.catalogue_des_competences_6278c6")}
+        >
+          <h3>{t("nav.enterprise.skills")}</h3>
           {skillsRefreshing ? (
             <p role="status" className="catalog-caption">
-              Actualisation des compétences…
+              {t("ui.spaces.StudioSpace.actualisation_des_competence_aa42a0")}{" "}
             </p>
           ) : null}
           {skillsPage && skillsPage.items.length > 0 && skillsRead.state !== "error" ? (
@@ -1728,7 +1817,7 @@ export function StudioSpace({
                       setSearch("");
                     }}
                   >
-                    Effacer le filtre
+                    {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                   </Button>
                 </div>
               ) : null}
@@ -1739,8 +1828,8 @@ export function StudioSpace({
                 reading={skillsRead}
                 emptyCheck={(page) => page.items.length === 0}
                 emptyLabel={emptySkillsLabel}
-                loadingLabel="Chargement des compétences…"
-                errorLabel="Impossible de charger les compétences."
+                loadingLabel={t("ui.spaces.StudioSpace.chargement_des_competences_ff88a2")}
+                errorLabel={t("ui.spaces.StudioSpace.impossible_de_charger_les_co_213f9f")}
                 onRetry={refresh}
               >
                 {(page) => renderSkillsList(page)}
@@ -1749,7 +1838,7 @@ export function StudioSpace({
               (skillPagination.cursor || skillPagination.history.length > 0) ? (
                 <div
                   className="space-actions"
-                  aria-label="Retour aux pages précédentes des compétences"
+                  aria-label={t("ui.spaces.StudioSpace.retour_aux_pages_precedentes_02ec54")}
                   data-testid="studio-skills-error-pagination"
                 >
                   {skillPagination.history.length > 0 ? (
@@ -1762,7 +1851,7 @@ export function StudioSpace({
                         }));
                       }}
                     >
-                      Page précédente
+                      {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                     </Button>
                   ) : null}
                   {skillPagination.cursor ? (
@@ -1772,7 +1861,7 @@ export function StudioSpace({
                         setSkillPagination({ cursor: null, history: [] });
                       }}
                     >
-                      Première page
+                      {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                     </Button>
                   ) : null}
                 </div>
@@ -1788,7 +1877,7 @@ export function StudioSpace({
                       setSearch("");
                     }}
                   >
-                    Effacer le filtre
+                    {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                   </Button>
                 </div>
               ) : null}
@@ -1817,11 +1906,14 @@ export function StudioSpace({
           />
         </section>
 
-        <section className="catalog-pane" aria-label="Catalogue des rôles">
-          <h3>Rôles</h3>
+        <section
+          className="catalog-pane"
+          aria-label={t("ui.spaces.StudioSpace.catalogue_des_roles_772fe8")}
+        >
+          <h3>{t("ui.spaces.StudioSpace.roles_df3183")}</h3>
           {rolesRefreshing ? (
             <p role="status" className="catalog-caption">
-              Actualisation des rôles…
+              {t("ui.spaces.StudioSpace.actualisation_des_roles_9bb477")}{" "}
             </p>
           ) : null}
           {rolesPage && rolesPage.items.length > 0 && rolesRead.state !== "error" ? (
@@ -1837,7 +1929,7 @@ export function StudioSpace({
                       setSearch("");
                     }}
                   >
-                    Effacer le filtre
+                    {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                   </Button>
                 </div>
               ) : null}
@@ -1848,8 +1940,8 @@ export function StudioSpace({
                 reading={rolesRead}
                 emptyCheck={(page) => page.items.length === 0}
                 emptyLabel={emptyRolesLabel}
-                loadingLabel="Chargement des rôles…"
-                errorLabel="Impossible de charger les rôles."
+                loadingLabel={t("ui.spaces.AgentDelegationForm.chargement_des_roles_a26c21")}
+                errorLabel={t("ui.spaces.StudioSpace.impossible_de_charger_les_ro_8d2341")}
                 onRetry={refresh}
               >
                 {(page) => renderRolesList(page)}
@@ -1858,7 +1950,7 @@ export function StudioSpace({
               (rolePagination.cursor || rolePagination.history.length > 0) ? (
                 <div
                   className="space-actions"
-                  aria-label="Retour aux pages précédentes des rôles"
+                  aria-label={t("ui.spaces.StudioSpace.retour_aux_pages_precedentes_713e06")}
                   data-testid="studio-roles-error-pagination"
                 >
                   {rolePagination.history.length > 0 ? (
@@ -1871,7 +1963,7 @@ export function StudioSpace({
                         }));
                       }}
                     >
-                      Page précédente
+                      {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                     </Button>
                   ) : null}
                   {rolePagination.cursor ? (
@@ -1881,7 +1973,7 @@ export function StudioSpace({
                         setRolePagination({ cursor: null, history: [] });
                       }}
                     >
-                      Première page
+                      {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                     </Button>
                   ) : null}
                 </div>
@@ -1897,22 +1989,22 @@ export function StudioSpace({
                       setSearch("");
                     }}
                   >
-                    Effacer le filtre
+                    {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                   </Button>
                 </div>
               ) : null}
             </>
           )}
-          <CatalogDetails title="Nouveau rôle">
+          <CatalogDetails title={t("ui.spaces.StudioSpace.nouveau_role_76c33a")}>
             <SmartField
-              label="Nom du rôle"
+              label={t("ui.spaces.StudioSpace.nom_du_role_12e3de")}
               options={roleSuggestions}
               value={roleName}
               onValueChange={setRoleName}
               allowCustomValue
             />
             <SmartField
-              label="Niveau hiérarchique"
+              label={t("ui.components.HierarchyInspector.niveau_hierarchique_713918")}
               options={roleLevelOptions}
               value={roleLevel}
               onValueChange={(next) => {
@@ -1922,7 +2014,7 @@ export function StudioSpace({
               }}
             />
             <SmartField
-              label="Compétence associée"
+              label={t("ui.spaces.StudioSpace.competence_associee_914c34")}
               options={skillOptions}
               value={eligibleRoleSkill ? skillRefKey(eligibleRoleSkill) : ""}
               onValueChange={(nextKey) => {
@@ -1934,11 +2026,13 @@ export function StudioSpace({
                 setSelectedRoleSkill(picked ?? null);
               }}
               clearable
-              emptyMessage={`Aucune compétence publiée dans ${activeScopeSummary}.`}
+              emptyMessage={t("ui.spaces.StudioSpace.aucune_competence_publiee_da_a4e41f", {
+                p0: activeScopeSummary,
+              })}
             />
             {eligibleRoleSkill ? (
               <p className="catalog-caption" data-testid="role-selected-skill-summary">
-                Référence retenue : {eligibleRoleSkill.id} (v
+                {t("ui.spaces.StudioSpace.reference_retenue_2a6ab0")} {eligibleRoleSkill.id} (v
                 {String(eligibleRoleSkill.version)},{" "}
                 {scopeLabel(eligibleRoleSkill.namespace, activeProject, projectName)})
               </p>
@@ -1948,12 +2042,13 @@ export function StudioSpace({
                 role="alert"
                 data-testid="role-skill-ineligible-notice"
               >
-                La compétence sélectionnée (« {resolvedRoleSkill.id} ») n’est plus publiée :
-                choisissez une version publiée admissible avant de créer ce rôle.
+                {t("ui.spaces.StudioSpace.la_competence_selectionnee_965814")}{" "}
+                {resolvedRoleSkill.id}{" "}
+                {t("ui.spaces.StudioSpace.n_est_plus_publiee_choisisse_86c7f5")}{" "}
               </p>
             ) : (
               <p className="catalog-caption" role="note" data-testid="role-skill-required-notice">
-                Sélectionnez une compétence publiée associée pour créer ce brouillon de rôle.
+                {t("ui.spaces.StudioSpace.selectionnez_une_competence__3a6f5e")}{" "}
               </p>
             )}
             <div className="space-actions">
@@ -1986,7 +2081,7 @@ export function StudioSpace({
                   });
                 }}
               >
-                Créer le brouillon de rôle
+                {t("ui.spaces.StudioSpace.creer_le_brouillon_de_role_8a3c1f")}{" "}
               </Button>
             </div>
           </CatalogDetails>
@@ -1994,10 +2089,10 @@ export function StudioSpace({
       </div>
       <InlineConfirmDialog
         open={pendingDraftSwitch !== null}
-        title="Abandonner les modifications non enregistrées ?"
-        description="Des modifications locales sont en cours dans le brouillon de compétence ouvert. Continuer remplacera le formulaire sans les enregistrer."
-        confirmLabel="Abandonner et continuer"
-        cancelLabel="Conserver le brouillon en cours"
+        title={t("ui.spaces.StudioSpace.abandonner_les_modifications_a41ff1")}
+        description={t("ui.spaces.StudioSpace.des_modifications_locales_so_b3929f")}
+        confirmLabel={t("ui.spaces.StudioSpace.abandonner_et_continuer_ad8cc2")}
+        cancelLabel={t("ui.spaces.StudioSpace.conserver_le_brouillon_en_co_946762")}
         tone="warning"
         testId="draft-switch-confirm-dialog"
         onConfirm={() => {
@@ -2015,20 +2110,38 @@ export function StudioSpace({
         open={pendingLifecycleAction !== null}
         title={
           pendingLifecycleAction?.op === "RevokeSkillVersion"
-            ? "Révoquer cette version de compétence ?"
-            : "Déprécier cette version de compétence ?"
+            ? t("ui.spaces.StudioSpace.revoquer_cette_version_de_co_5d8d78")
+            : t("ui.spaces.StudioSpace.deprecier_cette_version_de_c_2fe0fc")
         }
         description={
           pendingLifecycleAction
             ? pendingLifecycleAction.op === "RevokeSkillVersion"
-              ? `Action irréversible : la compétence « ${pendingLifecycleAction.entry.id} » (version ${String(pendingLifecycleAction.entry.version)}, ${scopeLabel(pendingLifecycleAction.entry.namespace, activeProject, projectName)}) sera révoquée définitivement et ne pourra plus être utilisée. Motif : « ${pendingLifecycleAction.reason} ».`
-              : `La compétence « ${pendingLifecycleAction.entry.id} » (version ${String(pendingLifecycleAction.entry.version)}, ${scopeLabel(pendingLifecycleAction.entry.namespace, activeProject, projectName)}) sera marquée comme dépréciée. Motif : « ${pendingLifecycleAction.reason} ».`
+              ? t("ui.spaces.StudioSpace.action_irreversible_la_compe_c8823e", {
+                  p0: pendingLifecycleAction.entry.id,
+                  p1: String(pendingLifecycleAction.entry.version),
+                  p2: scopeLabel(
+                    pendingLifecycleAction.entry.namespace,
+                    activeProject,
+                    projectName,
+                  ),
+                  p3: pendingLifecycleAction.reason,
+                })
+              : t("ui.spaces.StudioSpace.la_competence_p0_version_p1__6980da", {
+                  p0: pendingLifecycleAction.entry.id,
+                  p1: String(pendingLifecycleAction.entry.version),
+                  p2: scopeLabel(
+                    pendingLifecycleAction.entry.namespace,
+                    activeProject,
+                    projectName,
+                  ),
+                  p3: pendingLifecycleAction.reason,
+                })
             : ""
         }
         confirmLabel={
           pendingLifecycleAction?.op === "RevokeSkillVersion"
-            ? "Confirmer la révocation"
-            : "Confirmer la dépréciation"
+            ? t("ui.spaces.StudioSpace.confirmer_la_revocation_c21887")
+            : t("ui.spaces.StudioSpace.confirmer_la_depreciation_d3e5b3")
         }
         tone={pendingLifecycleAction?.op === "RevokeSkillVersion" ? "danger" : "warning"}
         isPending={busy}

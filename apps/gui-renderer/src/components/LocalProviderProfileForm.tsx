@@ -17,6 +17,7 @@ import {
   useProfileCreation,
 } from "./profileCreation";
 import { newUuid } from "../ipc/uuid";
+import { t, useI18n } from "../i18n";
 
 type LocalProvider = {
   readonly kind: string;
@@ -169,6 +170,7 @@ export function LocalProviderProfileForm(props: {
   onSaved: () => void;
   profiles?: readonly ProviderProfileRow[];
 }) {
+  useI18n();
   return <LocalProviderProfileFormSession key={props.scope ?? "personal"} {...props} />;
 }
 
@@ -183,6 +185,7 @@ function LocalProviderProfileFormSession({
   onSaved: () => void;
   profiles?: readonly ProviderProfileRow[];
 }) {
+  useI18n();
   const id = useId();
   const runtime = useRuntimeContext();
   const isRemoteWebSession =
@@ -240,14 +243,14 @@ function LocalProviderProfileFormSession({
     if (!Number.isSafeInteger(maxInflight) || maxInflight < 1 || maxInflight > 50) {
       setSubmission({
         state: "editing",
-        error: "Le nombre d’exécutions simultanées doit être un entier entre 1 et 50.",
+        error: t("ui.components.CloudProviderProfileForm.le_nombre_d_executions_simul_f6ce49"),
       });
       return;
     }
     if (!model.trim() || !isEndpointWithoutCredentials(endpoint.trim())) {
       setSubmission({
         state: "editing",
-        error: "Renseignez un modèle et une adresse HTTP ou HTTPS sans identifiants ni paramètres.",
+        error: t("ui.components.LocalProviderProfileForm.renseignez_un_modele_et_une__18fc8d"),
       });
       return;
     }
@@ -285,14 +288,16 @@ function LocalProviderProfileFormSession({
     ...[...registeredForProvider].map((name) => ({
       value: name,
       label: name,
-      description: "Nom utilisé dans un profil enregistré",
+      description: t("ui.components.LocalProviderProfileForm.nom_utilise_dans_un_profil_e_e7a94a"),
     })),
     ...provider.suggestedModels
       .filter((name) => !registeredForProvider.has(name))
       .map((name) => ({
         value: name,
         label: name,
-        description: "Exemple suggéré (identifiant libre)",
+        description: t(
+          "ui.components.LocalProviderProfileForm.exemple_suggere_identifiant__e2d00e",
+        ),
       })),
   ];
 
@@ -307,15 +312,15 @@ function LocalProviderProfileFormSession({
           <div className="ui-remote-card-head">
             <ShieldCheck size={18} strokeWidth={1.85} aria-hidden="true" />
             <h3 id={`${id}-title`} className="panel-title">
-              Fournisseurs gouvernés par votre entreprise (AI-Guard)
+              {t("ui.components.CloudProviderProfileForm.fournisseurs_gouvernes_par_v_a108ab")}{" "}
             </h3>
           </div>
-          <span className="badge badge-success">Environnement confiné</span>
+          <span className="badge badge-success">
+            {t("ui.components.LocalProviderProfileForm.environnement_confine_88c7c9")}
+          </span>
         </div>
         <p className="space-subtitle">
-          Les serveurs locaux sur boucle poste ne sont pas applicables dans un espace de travail
-          confiné Kubernetes. Vos modèles autorisés sont découverts automatiquement via votre
-          passerelle entreprise.
+          {t("ui.components.LocalProviderProfileForm.les_serveurs_locaux_sur_bouc_92598b")}{" "}
         </p>
         {aiGuardProvidersUrl ? (
           <div className="space-actions">
@@ -325,7 +330,9 @@ function LocalProviderProfileFormSession({
               rel="noopener noreferrer"
               className="control-button control-button-primary"
             >
-              <span>Ouvrir AI-Guard · Fournisseurs</span>
+              <span>
+                {t("ui.components.LocalProviderProfileForm.ouvrir_ai_guard_fournisseurs_331968")}
+              </span>
               <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
             </a>
           </div>
@@ -336,10 +343,12 @@ function LocalProviderProfileFormSession({
 
   return (
     <form className="provider-create" aria-labelledby={`${id}-title`} onSubmit={submit}>
-      <h3 id={`${id}-title`}>Nouveau profil local</h3>
+      <h3 id={`${id}-title`}>
+        {t("ui.components.LocalProviderProfileForm.nouveau_profil_local_f774a5")}
+      </h3>
       <fieldset className="provider-create-fields" disabled={submission.state !== "editing"}>
         <label>
-          Fournisseur
+          {t("ui.components.CloudProviderProfileForm.fournisseur_97d91d")}{" "}
           <select
             className="control-input"
             value={provider.kind}
@@ -361,7 +370,7 @@ function LocalProviderProfileFormSession({
           </select>
         </label>
         <label>
-          Adresse du serveur
+          {t("ui.components.LocalProviderProfileForm.adresse_du_serveur_de7906")}{" "}
           <input
             className="control-input"
             type="url"
@@ -375,9 +384,9 @@ function LocalProviderProfileFormSession({
           />
         </label>
         <SmartField
-          label="Modèle"
+          label={t("ui.components.CloudProviderProfileForm.modele_985317")}
           value={model}
-          placeholder="Nom du modèle installé"
+          placeholder={t("ui.components.LocalProviderProfileForm.nom_du_modele_installe_fbc09f")}
           options={modelOptions}
           allowCustomValue
           required
@@ -385,7 +394,7 @@ function LocalProviderProfileFormSession({
           onValueChange={setModel}
         />
         <label>
-          Exécutions simultanées
+          {t("overview.concurrentRunsTitle")}{" "}
           <input
             className="control-input"
             type="number"
@@ -402,11 +411,11 @@ function LocalProviderProfileFormSession({
       <p className="provider-create-note" id={`${id}-hint`}>
         {isRemoteWebSession
           ? provider.kind === "ollama"
-            ? "Indiquez l’adresse locale accessible depuis la machine hôte qui exécute le service Unleash (et non votre poste navigateur, ex. http://127.0.0.1:11434 sans /api/chat). Exécution locale à l’hôte, sans envoi externe."
-            : "Indiquez l’adresse locale accessible depuis la machine hôte qui exécute le service Unleash (et non votre poste navigateur) avec le chemin /v1. Exécution locale à l’hôte, sans envoi externe."
+            ? t("ui.components.LocalProviderProfileForm.indiquez_l_adresse_locale_ac_943c8f")
+            : t("ui.components.LocalProviderProfileForm.indiquez_l_adresse_locale_ac_bea35e")
           : provider.kind === "ollama"
-            ? "Indiquez l’adresse locale sur votre poste (ex. http://127.0.0.1:11434, sans /api/chat). Exécution strictement locale, sans aucun envoi externe."
-            : "Indiquez l’adresse locale sur votre poste avec le chemin /v1. Exécution strictement locale, sans aucun envoi externe."}
+            ? t("ui.components.LocalProviderProfileForm.indiquez_l_adresse_locale_su_3620e1")
+            : t("ui.components.LocalProviderProfileForm.indiquez_l_adresse_locale_su_f13fef")}
       </p>
       <ProfileCreationFeedback creation={creation} />
     </form>

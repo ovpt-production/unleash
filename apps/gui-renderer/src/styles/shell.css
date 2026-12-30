@@ -544,6 +544,7 @@
   border: 0;
 }
 .redesigned-grid .orchestration-header .panel-title,
+.redesigned-grid .catalog-header h1,
 .redesigned-grid .catalog-header h2,
 .redesigned-grid .local-page-heading {
   font-size: clamp(1.7rem, 1.35rem + 1.4vw, 2.65rem);
@@ -677,6 +678,7 @@
 }
 @media (max-width: 800px) {
   .redesigned-grid .orchestration-header .panel-title,
+  .redesigned-grid .catalog-header h1,
   .redesigned-grid .catalog-header h2,
   .redesigned-grid .local-page-heading {
     font-size: clamp(1.35rem, 1.2rem + 1.6vw, 1.95rem);
@@ -937,6 +939,10 @@ html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] > .project-topbar 
   .app-shell[data-compact-nav="true"]
     > header.top-header.project-topbar[data-single-row-mobile="true"]
     > .shell-tools
+    > .shell-tour-trigger,
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
     > .connection-popover,
   .app-shell[data-compact-nav="true"]
     > header.top-header.project-topbar[data-single-row-mobile="true"]
@@ -1058,4 +1064,97 @@ html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] > .project-topbar 
   border-radius: var(--radius-pill);
   background: var(--ovpt-accent);
   transition: width var(--transition-fast);
+}
+
+/* M318 UNLEASH-A05: accessible skip-to-main-content link */
+.skip-to-main {
+  position: fixed;
+  top: 8px;
+  inset-inline-start: 8px;
+  z-index: 9999;
+  padding: 8px 14px;
+  border-radius: var(--ovpt-radius-md, 8px);
+  background: var(--ovpt-accent);
+  color: var(--ovpt-accent-ink);
+  font-size: 0.875rem;
+  font-weight: 700;
+  text-decoration: none;
+  transform: translateY(-160%);
+  transition: transform 140ms ease;
+}
+
+.skip-to-main:focus,
+.skip-to-main:focus-visible {
+  transform: translateY(0);
+  outline: 2px solid var(--ovpt-brand-volt);
+  outline-offset: 2px;
+}
+
+/* M318 SUITE-A02: compact guided tour trigger in .shell-tools (zero overflow at 1440px FR/EN) */
+.project-topbar .shell-tour-trigger {
+  width: auto;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid var(--ovpt-border);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+@media (max-width: 1520px) {
+  .project-topbar .shell-tour-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .project-topbar .shell-tour-trigger {
+    width: 32px;
+    padding: 0;
+  }
+}
+
+.app-shell:not([data-compact-nav="true"]) > header.top-header.project-topbar .shell-tools {
+  gap: 6px;
+}
+
+@media (max-width: 1520px) and (min-width: 1201px) {
+  .app-shell:not([data-compact-nav="true"])
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    .shell-context-v2 {
+    grid-template-columns: minmax(136px, 1.05fr) minmax(136px, 1fr);
+    gap: 8px;
+  }
+
+  .app-shell:not([data-compact-nav="true"])
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    .shell-context-v2:has(.shell-git-status) {
+    grid-template-columns: minmax(126px, 1fr) minmax(126px, 1fr) max-content;
+  }
+}
+
+.drawer-utility-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.drawer-tour-button {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
 }

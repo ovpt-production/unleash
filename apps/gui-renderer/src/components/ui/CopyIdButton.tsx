@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { useToast } from "./ToastProvider";
+import { t, useI18n } from "../../i18n";
 
 export function CopyIdButton({
   value,
-  label = "Copier l’ID",
+  label = t("ui.components.ui.CopyIdButton.copier_l_id_428bf5"),
   ariaLabel,
   compact = false,
 }: {
@@ -15,6 +16,7 @@ export function CopyIdButton({
   readonly ariaLabel?: string;
   readonly compact?: boolean;
 }) {
+  useI18n();
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
@@ -39,17 +41,21 @@ export function CopyIdButton({
     const isInsecureContext = typeof window !== "undefined" && !window.isSecureContext;
     if (!clipboard?.writeText) {
       notify({
-        title: "Copie indisponible",
+        title: t("ui.components.VersionBadge.copie_indisponible_88ea60"),
         description: isInsecureContext
-          ? "Le presse-papiers automatique requiert une connexion sécurisée (HTTPS ou localhost). Sélectionnez la valeur manuellement pour la copier."
-          : "Le presse-papiers automatique est indisponible dans cet environnement. Sélectionnez la valeur manuellement pour la copier.",
+          ? t("ui.components.ui.CopyIdButton.le_presse_papiers_automatiqu_fdb076")
+          : t("ui.components.ui.CopyIdButton.le_presse_papiers_automatiqu_202162"),
         tone: "attention",
       });
       return;
     }
     try {
       await clipboard.writeText(value);
-      notify({ title: "Identifiant copié", tone: "success", durationMs: 2200 });
+      notify({
+        title: t("ui.components.ui.CopyIdButton.identifiant_copie_7084c3"),
+        tone: "success",
+        durationMs: 2200,
+      });
       // AUI-4243 : ne créer aucune minuterie ni mise à jour locale après démontage du bouton.
       if (!mountedRef.current) {
         return;
@@ -66,16 +72,16 @@ export function CopyIdButton({
       }, 1800);
     } catch {
       notify({
-        title: "Copie refusée",
+        title: t("ui.components.ui.CopyIdButton.copie_refusee_c000d4"),
         description: isInsecureContext
-          ? "Le presse-papiers automatique requiert une connexion sécurisée (HTTPS ou localhost). Sélectionnez la valeur manuellement pour la copier."
-          : "Le navigateur a refusé l’accès au presse-papiers. Sélectionnez la valeur manuellement pour la copier.",
+          ? t("ui.components.ui.CopyIdButton.le_presse_papiers_automatiqu_fdb076")
+          : t("ui.components.ui.CopyIdButton.le_navigateur_a_refuse_l_acc_177a96"),
         tone: "attention",
       });
     }
   };
 
-  const visibleText = copied ? "Copié" : label;
+  const visibleText = copied ? t("ui.components.VersionBadge.copie_b3ae01") : label;
   const accessibleLabel = (() => {
     if (!ariaLabel) {
       return visibleText;

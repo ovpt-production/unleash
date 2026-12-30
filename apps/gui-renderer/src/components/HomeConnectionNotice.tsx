@@ -13,6 +13,7 @@ import {
 } from "../spaces/shared";
 import { HumanTime } from "./ui/HumanTime";
 import { TechnicalDetails, type TechnicalDetailEntry } from "./ui/TechnicalDetails";
+import { t, useI18n } from "../i18n";
 
 export type ConnectionNoticeState = "connected" | "daemon non prêt" | "disconnected" | "connecting";
 
@@ -98,24 +99,24 @@ function describeDisconnectHint(
   locality: ConnectionLocality,
 ): string {
   if (locality === "confined" || locality === "remote") {
-    return "La connexion à votre espace distant Unleash a été interrompue. Les données et actions reprendront dès reconnexion.";
+    return t("ui.components.HomeConnectionNotice.la_connexion_a_votre_espace__923a6c");
   }
   if (locality === "web_unknown") {
-    return "La connexion au service Unleash a été interrompue. Les données et actions reprendront dès reconnexion.";
+    return t("ui.components.HomeConnectionNotice.la_connexion_au_service_unle_23e64e");
   }
   if (!reason) {
-    return "Impossible de joindre le service local. Vérifiez qu’Unleash est démarré sur votre session.";
+    return t("ui.components.HomeConnectionNotice.impossible_de_joindre_le_ser_70b2ec");
   }
   if (/no such file or directory|non démarré|client daemon non initialisé/i.test(reason)) {
-    return "Le canal local du service est absent : Unleash ne semble pas démarré sur cette session.";
+    return t("ui.components.HomeConnectionNotice.le_canal_local_du_service_es_f79285");
   }
   if (/connection refused|econnrefused|epipe|broken pipe|socket[_ ]closed/i.test(reason)) {
-    return "La connexion au service local a été refusée ou interrompue : redémarrez le service puis réessayez.";
+    return t("ui.components.HomeConnectionNotice.la_connexion_au_service_loca_2e7e9a");
   }
   if (/service indisponible/i.test(reason)) {
     return "Le service local Unleash est actuellement indisponible.";
   }
-  return "Impossible de joindre le service local. Les données et les actions sont temporairement indisponibles.";
+  return t("ui.components.HomeConnectionNotice.impossible_de_joindre_le_ser_5e56af");
 }
 
 export function HomeConnectionNotice({
@@ -127,6 +128,7 @@ export function HomeConnectionNotice({
   onRefresh,
   onOpenActivity,
 }: NoticeProps) {
+  useI18n();
   const headingId = useId();
   const runtime = useRuntimeContext();
   const locality = resolveConnectionLocality(runtime);
@@ -177,7 +179,7 @@ export function HomeConnectionNotice({
         <div className="space-stack">
           <div role="alert">
             <h2 id={headingId} className="mission-title">
-              Service Unleash déconnecté
+              {t("ui.components.HomeConnectionNotice.service_unleash_deconnecte_fc803c")}{" "}
             </h2>
             <p className="mission-objective">
               {describeDisconnectHint(disconnectReason, locality)}
@@ -186,43 +188,45 @@ export function HomeConnectionNotice({
           <div className="home-connection-guide">
             <p>
               {locality === "confined"
-                ? "Votre espace confiné AI-Guard est peut-être en veille ou en cours de redémarrage. Cliquez sur « Réessayer la connexion » ou rouvrez-le depuis AI-Guard."
+                ? t("ui.components.HomeConnectionNotice.votre_espace_confine_ai_guar_1604b3")
                 : locality === "remote"
-                  ? "Le service distant Unleash est momentanément injoignable. Patientez quelques instants, cliquez sur « Réessayer la connexion » ou vérifiez votre accès auprès de votre administrateur."
+                  ? t("ui.components.HomeConnectionNotice.le_service_distant_unleash_e_472853")
                   : locality === "web_unknown"
-                    ? "Le service Unleash est momentanément injoignable. Patientez quelques instants, cliquez sur « Réessayer la connexion » ou vérifiez votre accès auprès de votre administrateur."
-                    : "Démarrez le service local Unleash sur votre poste puis cliquez sur « Réessayer la connexion »."}
+                    ? t("ui.components.HomeConnectionNotice.le_service_unleash_est_momen_cbfbf7")
+                    : t("ui.components.HomeConnectionNotice.demarrez_le_service_local_un_9ff90b")}
             </p>
             {showDistinctDetail && disconnectReason ? (
               <TechnicalDetails
-                title="Cause détaillée"
+                title={t("ui.components.HomeConnectionNotice.cause_detaillee_1d0a96")}
                 entries={[{ label: "Détail technique", value: disconnectReason }]}
               />
             ) : (
               <p className="space-muted" data-testid="disconnect-no-extra-detail">
-                Aucun détail technique supplémentaire n’a été transmis par le service.
+                {t("ui.components.HomeConnectionNotice.aucun_detail_technique_suppl_c57cf4")}{" "}
               </p>
             )}
           </div>
           <div className="space-actions">
             <Button className="control-button control-button-primary" onPress={onRefresh}>
-              Réessayer la connexion
+              {t("auth.probe.retry")}{" "}
             </Button>
           </div>
         </div>
       ) : (
         <div role="status">
           <h2 id={headingId} className="mission-title">
-            {status === "connecting" ? "Connexion au service Unleash…" : "Service en transition"}
+            {status === "connecting"
+              ? t("ui.components.HomeConnectionNotice.connexion_au_service_unleash_e9ba43")
+              : t("ui.components.HomeConnectionNotice.service_en_transition_d555b2")}
           </h2>
           <p className="mission-objective">
             {status === "connecting"
-              ? "Connexion à votre espace de travail en cours."
-              : "Les données seront chargées dès que le service sera prêt."}
+              ? t("ui.components.HomeConnectionNotice.connexion_a_votre_espace_de__3b5589")
+              : t("ui.components.HomeConnectionNotice.les_donnees_seront_chargees__f57797")}
           </p>
           {status === "daemon non prêt" && mode ? (
             <TechnicalDetails
-              title="Détails techniques"
+              title={t("topbar.technicalDetails")}
               entries={[{ label: "Mode du service", value: formatEnumLabel(mode), mono: false }]}
             />
           ) : null}
@@ -249,6 +253,7 @@ function RecoveryNotice({
   lastUpdatedAt: string | null;
   data: ReturnType<typeof decodeRecovery> | null;
 }) {
+  useI18n();
   const handedOver = data?.state === "handed_over";
   const isStale = readingState === "error" && data !== null;
   const restorePath = data?.manifestCommandId ? `data/restored/${data.manifestCommandId}/` : null;
@@ -256,22 +261,42 @@ function RecoveryNotice({
   const recoveryEntries: TechnicalDetailEntry[] = data
     ? [
         {
-          label: "Mode",
+          label: t("ui.components.HomeConnectionNotice.mode_a7b93d"),
           value: formatEnumLabel("read_only_recovery"),
           mono: false,
         },
-        ...(data.state ? [{ label: "État", value: formatEnumLabel(data.state), mono: false }] : []),
+        ...(data.state
+          ? [
+              {
+                label: t("ui.components.HomeConnectionNotice.etat_d3b28a"),
+                value: formatEnumLabel(data.state),
+                mono: false,
+              },
+            ]
+          : []),
         ...(data.reason ? [{ label: "Motif", value: data.reason, mono: false }] : []),
         ...(data.restoreId
-          ? [{ label: "Identifiant de restauration", value: data.restoreId, copyable: true }]
+          ? [
+              {
+                label: t("ui.components.HomeConnectionNotice.identifiant_de_restauration_bfa836"),
+                value: data.restoreId,
+                copyable: true,
+              },
+            ]
           : []),
         ...(data.backupId
-          ? [{ label: "Identifiant de sauvegarde", value: data.backupId, copyable: true }]
+          ? [
+              {
+                label: t("ui.components.HomeConnectionNotice.identifiant_de_sauvegarde_8e9383"),
+                value: data.backupId,
+                copyable: true,
+              },
+            ]
           : []),
         ...(data.targetAuthorityGeneration
           ? [
               {
-                label: "Génération cible",
+                label: t("ui.components.HomeConnectionNotice.generation_cible_e00b7c"),
                 value: data.targetAuthorityGeneration,
                 copyable: true,
               },
@@ -284,14 +309,18 @@ function RecoveryNotice({
     <div data-testid="read-only-recovery-card">
       <div role="status">
         <h2 id={headingId} className="mission-title">
-          Reprise en lecture seule
+          {t("ui.components.HomeConnectionNotice.reprise_en_lecture_seule_24c156")}{" "}
         </h2>
         {readingState === "loading" && !data ? (
-          <p className="mission-objective">Vérification de l’état de reprise en cours…</p>
+          <p className="mission-objective">
+            {t("ui.components.HomeConnectionNotice.verification_de_l_etat_de_re_12972b")}
+          </p>
         ) : handedOver ? (
           <p className="mission-objective">
-            {isStale ? "Dernier état connu (périmé — non confirmé) : " : ""}
-            La restauration est prête
+            {isStale
+              ? t("ui.components.HomeConnectionNotice.dernier_etat_connu_perime_no_05d2e2")
+              : ""}
+            {t("ui.components.HomeConnectionNotice.la_restauration_est_prete_9e31ba")}{" "}
             {restorePath ? (
               <>
                 {" "}
@@ -300,55 +329,64 @@ function RecoveryNotice({
             ) : null}
             .{" "}
             {isRemoteOrConfined
-              ? "Pour poursuivre, redémarrez votre espace sur la base restaurée."
-              : "Pour poursuivre, arrêtez ce service et redémarrez-le sur la base restaurée."}
+              ? t("ui.components.HomeConnectionNotice.pour_poursuivre_redemarrez_v_99eb1c")
+              : t("ui.components.HomeConnectionNotice.pour_poursuivre_arretez_ce_s_01cf16")}
           </p>
         ) : data?.state === "blocked" ? (
           <p className="mission-objective">
-            {isStale ? "Dernier état connu (périmé — non confirmé) : " : ""}
-            La restauration est bloquée.{" "}
-            {data.blockedReason ?? "Vérifiez les exécuteurs et les périmètres gelés."}
+            {isStale
+              ? t("ui.components.HomeConnectionNotice.dernier_etat_connu_perime_no_05d2e2")
+              : ""}
+            {t("ui.components.HomeConnectionNotice.la_restauration_est_bloquee_942102")}{" "}
+            {data.blockedReason ??
+              t("ui.components.HomeConnectionNotice.verifiez_les_executeurs_et_l_3f0bca")}
           </p>
         ) : (
           <p className="mission-objective">
-            Les sauvegardes et leur manifeste restent consultables en lecture seule ; les
-            modifications restent suspendues jusqu’au redémarrage sur la base restaurée.
+            {t("ui.components.HomeConnectionNotice.les_sauvegardes_et_leur_mani_582fc0")}{" "}
           </p>
         )}
         {readingState === "loading" && data ? (
-          <p className="space-muted">Actualisation de l’état de reprise…</p>
+          <p className="space-muted">
+            {t("ui.components.HomeConnectionNotice.actualisation_de_l_etat_de_r_03b08c")}
+          </p>
         ) : null}
         {lastUpdatedAt ? (
           <p className="space-muted" data-testid="recovery-last-checked">
-            Dernier état confirmé : <HumanTime value={lastUpdatedAt} />
+            {t("ui.components.HomeConnectionNotice.dernier_etat_confirme_dd7f2b")}{" "}
+            <HumanTime value={lastUpdatedAt} />
           </p>
         ) : null}
         {data && data.frozenScopesCount > 0 ? (
-          <p className="badge badge-attention">Périmètres gelés · {data.frozenScopesCount}</p>
+          <p className="badge badge-attention">
+            {t("ui.components.HomeConnectionNotice.perimetres_geles_3ee340")}{" "}
+            {data.frozenScopesCount}
+          </p>
         ) : null}
       </div>
       {readingState === "error" ? (
         <div className="space-error-box space-mt-2" role="alert" data-testid="recovery-read-error">
           <span>
-            Impossible d’actualiser l’état de reprise ({errorMessage ?? "erreur de lecture"}).
+            {t("ui.components.HomeConnectionNotice.impossible_d_actualiser_l_et_5af69b")}
+            {errorMessage ?? "erreur de lecture"}).
             {data
-              ? " Les informations affichées ci-dessus sont périmées et ne doivent pas être considérées comme confirmées avant une nouvelle lecture."
-              : " Cliquez sur « Actualiser l’état » avant toute démarche opérateur."}
+              ? t("ui.components.HomeConnectionNotice.les_informations_affichees_c_8647fb")
+              : t("ui.components.HomeConnectionNotice.cliquez_sur_actualiser_l_eta_94af07")}
           </span>
         </div>
       ) : null}
       <div className="space-actions">
         <Button className="control-button" onPress={onOpenActivity}>
-          Ouvrir Activité et sauvegardes
+          {t("ui.components.HomeConnectionNotice.ouvrir_activite_et_sauvegard_d8d879")}{" "}
         </Button>
         <Button className="control-button" onPress={onRefresh}>
-          Actualiser l’état
+          {t("ui.components.HomeConnectionNotice.actualiser_l_etat_28244a")}{" "}
         </Button>
       </div>
       {recoveryEntries.length > 0 ? (
         <TechnicalDetails
           className="space-mt-2"
-          title="Détails techniques"
+          title={t("topbar.technicalDetails")}
           entries={recoveryEntries}
         />
       ) : null}

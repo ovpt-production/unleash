@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
+import { useI18n, t } from "../i18n";
 import { SmartField } from "../components/SmartField";
 import { TerminalPanel } from "../components/TerminalPanel";
 import { M0_TERMINAL_INITIAL } from "../data/m0Fixtures";
@@ -151,7 +152,9 @@ function decodeEvidenceOptionsPage(
     byRef.set(ref, {
       ref,
       label: `${summary} · ${ref.slice(0, 14)}`,
-      description: occurredAt ? `Observée le ${occurredAt}` : "Preuve d’observation enregistrée",
+      description: occurredAt
+        ? t("ui.spaces.TerminalsSpace.observee_le_p0_6d8f1b", { p0: occurredAt })
+        : t("ui.spaces.TerminalsSpace.preuve_d_observation_enregis_c3c539"),
     });
   }
   const container = asOptionalRecord(value);
@@ -233,6 +236,7 @@ export function TerminalsSpace({
   const syncBackupsUrl = showActivityHeading || syncUrlActivityTab;
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
+  const { t } = useI18n();
   const headingId = useId();
   // Découpler les cycles de lecture : catalogue projets, reprise globale et suivi live terminal.
   const [catalogAttempt, setCatalogAttempt] = useState(0);
@@ -821,7 +825,7 @@ export function TerminalsSpace({
               items: prev.key === requestScopeKey ? prev.items : [],
               nextCursor: cursorToFetch,
               loading: false,
-              error: "Impossible de charger les observations suivantes.",
+              error: t("ui.spaces.TerminalsSpace.impossible_de_charger_les_ob_51d5f8"),
             };
           });
         },
@@ -832,15 +836,16 @@ export function TerminalsSpace({
     evidenceScopeKey,
     selectedRecoveryItem,
     transport,
+    t,
   ]);
   const evidenceCatalogLoading =
     evidenceCatalogRead.state === "loading" || activeExtraEvidence?.loading === true;
   const evidenceEmptyMessage =
     evidenceCatalogRead.state === "error"
-      ? "Échec de lecture des observations : saisissez la référence manuellement ou réessayez."
+      ? t("ui.spaces.TerminalsSpace.echec_de_lecture_des_observa_003a26")
       : evidenceNextCursor
-        ? "Aucune observation correspondante sur les pages chargées : chargez plus d’observations ou saisissez une référence disponible."
-        : "Aucune observation enregistrée pour cette action : saisissez une référence de preuve disponible.";
+        ? t("ui.spaces.TerminalsSpace.aucune_observation_correspon_0a2abf")
+        : t("ui.spaces.TerminalsSpace.aucune_observation_enregistr_f300ce");
 
   const reconcileEvidenceTrimmed = reconcileEvidenceRef.trim();
   const reconcileEvidenceCheckReq = useMemo<GuiQueryInput | null>(
@@ -1003,19 +1008,21 @@ export function TerminalsSpace({
     checkRead: typeof reconcileEvidenceCheck,
   ): string | null => {
     if (!trimmedRef) {
-      return "Sélectionnez ou renseignez une référence de preuve disponible (UUID ou sha256:…).";
+      return t("ui.spaces.TerminalsSpace.selectionnez_ou_renseignez_u_9a2064");
     }
     if (!isValidEvidenceRef(trimmedRef)) {
-      return "Référence de preuve invalide : utilisez un identifiant UUID ou une empreinte sha256:…";
+      return t("ui.spaces.TerminalsSpace.reference_de_preuve_invalide_fe7e7d");
     }
     if (checkRead.state === "loading") {
-      return "Vérification de la disponibilité de la preuve auprès du service…";
+      return t("ui.spaces.TerminalsSpace.verification_de_la_disponibi_73836c");
     }
     if (checkRead.state === "error") {
-      return "Preuve introuvable ou illisible auprès du service.";
+      return t("ui.spaces.TerminalsSpace.preuve_introuvable_ou_illisi_af2565");
     }
     if (checkRead.data.availability !== "available") {
-      return `Preuve indisponible (${formatEnumLabel(checkRead.data.availability)}) : impossible de confirmer par cette preuve.`;
+      return t("ui.spaces.TerminalsSpace.preuve_indisponible_p0_impos_7e8e15", {
+        p0: formatEnumLabel(checkRead.data.availability),
+      });
     }
     return null;
   };
@@ -1038,12 +1045,15 @@ export function TerminalsSpace({
           >
             {activeExtraEvidence?.loading === true
               ? "Chargement des observations…"
-              : "Charger plus d’observations"}
+              : t("ui.spaces.TerminalsSpace.charger_plus_d_observations_5f4406")}
           </Button>
           <span className="space-muted" role="status" aria-live="polite">
             {evidenceOptions.length > 0
-              ? `${String(evidenceOptions.length)} ${evidenceOptions.length > 1 ? "observations chargées" : "observation chargée"} · d’autres pages sont disponibles.`
-              : "Aucune observation sur les pages chargées · d’autres pages sont disponibles."}
+              ? t("ui.spaces.AgentsSpace.p0_p1_d_autres_pages_sont_di_f2a604", {
+                  p0: String(evidenceOptions.length),
+                  p1: evidenceOptions.length > 1 ? "observations chargées" : "observation chargée",
+                })
+              : t("ui.spaces.TerminalsSpace.aucune_observation_sur_les_p_d13e25")}
           </span>
         </div>
       ) : null}
@@ -1053,7 +1063,10 @@ export function TerminalsSpace({
           className="space-error-box space-mt-1"
           data-testid={`${prefix}-evidence-page-error`}
         >
-          <span>{activeExtraEvidence.error} Réessayez avec « Charger plus d’observations ».</span>
+          <span>
+            {activeExtraEvidence.error}{" "}
+            {t("ui.spaces.TerminalsSpace.reessayez_avec_charger_plus__85bab9")}
+          </span>
         </div>
       ) : null}
     </>
@@ -1064,10 +1077,10 @@ export function TerminalsSpace({
       {showActivityHeading ? (
         <div className="local-page-header">
           <h1 id={headingId} className="local-page-heading">
-            Activité et terminaux
+            {t("shell.activityHeading")}{" "}
           </h1>
           <Button className="control-button" onPress={refreshAll}>
-            Actualiser les sessions
+            {t("ui.spaces.TerminalsSpace.actualiser_les_sessions_90d73a")}{" "}
           </Button>
         </div>
       ) : null}
@@ -1076,11 +1089,11 @@ export function TerminalsSpace({
           {...(!showActivityHeading ? { id: headingId } : {})}
           className="terminals-section-heading"
         >
-          Terminaux
+          {t("ui.spaces.TerminalsSpace.terminaux_abc9ce")}{" "}
         </h2>
         {!showActivityHeading ? (
           <Button className="control-button" onPress={refreshAll}>
-            Actualiser les sessions
+            {t("ui.spaces.TerminalsSpace.actualiser_les_sessions_90d73a")}{" "}
           </Button>
         ) : null}
       </div>
@@ -1088,8 +1101,8 @@ export function TerminalsSpace({
         <div role="status" className="space-warning-box" data-testid="terminal-target-missing">
           <span>
             {processesNextCursor
-              ? "Le terminal demandé n’a pas encore été trouvé dans les pages chargées (d’autres pages existent)."
-              : "Le terminal demandé n’est pas présent dans les sessions de ce projet."}
+              ? t("ui.spaces.TerminalsSpace.le_terminal_demande_n_a_pas__ba184e")
+              : t("ui.spaces.TerminalsSpace.le_terminal_demande_n_est_pa_7692a4")}
           </span>
         </div>
       ) : null}
@@ -1100,8 +1113,8 @@ export function TerminalsSpace({
         <div role="status" className="space-warning-box" data-testid="terminal-url-target-missing">
           <span>
             {processesNextCursor
-              ? "La session demandée dans l’adresse ne figure pas dans les pages chargées."
-              : "La session demandée dans l’adresse est indisponible dans ce projet. Choisissez explicitement une session avant d’agir."}
+              ? t("ui.spaces.TerminalsSpace.la_session_demandee_dans_l_a_7ad285")
+              : t("ui.spaces.TerminalsSpace.la_session_demandee_dans_l_a_37e274")}
           </span>
           <Button
             className="control-button"
@@ -1109,7 +1122,7 @@ export function TerminalsSpace({
               setManualSelection(null);
             }}
           >
-            Afficher les sessions disponibles
+            {t("ui.spaces.TerminalsSpace.afficher_les_sessions_dispon_485adf")}{" "}
           </Button>
         </div>
       ) : null}
@@ -1121,15 +1134,15 @@ export function TerminalsSpace({
             <QueryStateView
               reading={processesRead}
               emptyCheck={() => processes.length === 0}
-              emptyLabel="Les terminaux des exécutions du projet apparaîtront ici."
-              loadingLabel="Lecture des sessions…"
-              errorLabel="Impossible de lire les sessions."
+              emptyLabel={t("ui.spaces.TerminalsSpace.les_terminaux_des_executions_eaa458")}
+              loadingLabel={t("ui.spaces.TerminalsSpace.lecture_des_sessions_9767cd")}
+              errorLabel={t("ui.spaces.TerminalsSpace.impossible_de_lire_les_sessi_48254c")}
               onRetry={refreshAll}
             >
               {() => (
                 <>
                   <SmartField
-                    label="Session"
+                    label={t("ui.spaces.SettingsSpace.session_f7f199")}
                     value={selectedProcess?.processRunUuid ?? ""}
                     options={processSessionOptions(processes)}
                     onValueChange={(id) => {
@@ -1156,7 +1169,7 @@ export function TerminalsSpace({
                         });
                       }}
                     >
-                      Charger les sessions suivantes
+                      {t("ui.spaces.TerminalsSpace.charger_les_sessions_suivant_2d8c0b")}{" "}
                     </Button>
                   ) : null}
                 </>
@@ -1169,17 +1182,19 @@ export function TerminalsSpace({
               role="status"
               aria-live="polite"
               aria-atomic="true"
-              aria-label="État de la session"
+              aria-label={t("ui.spaces.TerminalsSpace.etat_de_la_session_5b8141")}
             >
               <span className="badge">
-                Dernier état observé : {formatProcessState(selectedProcess.state)}
+                {t("ui.spaces.TerminalsSpace.dernier_etat_observe_a28539")}{" "}
+                {formatProcessState(selectedProcess.state)}
               </span>
               {lastObservation ? (
                 <span>
-                  Observé le <time dateTime={lastObservation.iso}>{lastObservation.label}</time>
+                  {t("ui.spaces.TerminalsSpace.observe_le_85906d")}{" "}
+                  <time dateTime={lastObservation.iso}>{lastObservation.label}</time>
                 </span>
               ) : (
-                <span>Heure d’observation inconnue</span>
+                <span>{t("ui.spaces.TerminalsSpace.heure_d_observation_inconnue_4d6996")}</span>
               )}
               {isProcessActive ? (
                 <span
@@ -1194,19 +1209,19 @@ export function TerminalsSpace({
                 >
                   {readOnlySession
                     ? hasControlLease
-                      ? "Contrôle terminal : consultation seule (bail référencé, écriture désactivée)"
-                      : "Contrôle terminal : consultation seule (écriture désactivée)"
+                      ? t("ui.spaces.TerminalsSpace.controle_terminal_consultati_0cfdc8")
+                      : t("ui.spaces.TerminalsSpace.controle_terminal_consultati_a5b904")
                     : canUseLease
-                      ? "Contrôle terminal : bail référencé · commandes disponibles"
+                      ? t("ui.spaces.TerminalsSpace.controle_terminal_bail_refer_d168f4")
                       : hasControlLease
-                        ? "Contrôle terminal : bail référencé · commandes verrouillées"
-                        : "Contrôle terminal : requis pour écrire"}
+                        ? t("ui.spaces.TerminalsSpace.controle_terminal_bail_refer_cf5ad7")
+                        : t("ui.spaces.TerminalsSpace.controle_terminal_requis_pou_8b1dec")}
                 </span>
               ) : null}
               {browsingHistory ? (
                 <>
                   <span className="badge badge-attention" data-testid="terminal-history-mode-badge">
-                    Mode historique
+                    {t("ui.spaces.TerminalsSpace.mode_historique_41242c")}{" "}
                   </span>
                   <Button
                     className="control-button"
@@ -1215,7 +1230,7 @@ export function TerminalsSpace({
                       refreshLive();
                     }}
                   >
-                    Revenir au direct
+                    {t("ui.spaces.TerminalsSpace.revenir_au_direct_082952")}{" "}
                   </Button>
                 </>
               ) : null}
@@ -1230,14 +1245,36 @@ export function TerminalsSpace({
           showInput={false}
           demoNotice={
             demoMode && providedTerminal === undefined
-              ? "Exemple de démonstration indépendant de la liste des sessions du projet."
+              ? t("ui.spaces.TerminalsSpace.exemple_de_demonstration_ind_6c11f1")
               : null
           }
           emptyLabel={
             activeProject
-              ? "Les sessions apparaîtront ici lorsqu’une exécution ouvre un terminal."
-              : "Choisissez un projet pour afficher ses sessions."
+              ? t("ui.spaces.TerminalsSpace.les_sessions_apparaitront_ic_6a2057")
+              : t("empty.terminalsNoProject")
           }
+          {...(!activeProject
+            ? {
+                emptyTitle: t("empty.noProjectTitle"),
+                emptyAction: (
+                  <Button
+                    className="control-button control-button-primary"
+                    data-testid="terminals-empty-choose-project"
+                    onPress={() => {
+                      const input = document.querySelector<HTMLInputElement>(
+                        '[data-tour="unleash-context-bar"] input',
+                      );
+                      if (input) {
+                        input.focus();
+                        input.click();
+                      }
+                    }}
+                  >
+                    {t("empty.chooseProjectCta")}
+                  </Button>
+                ),
+              }
+            : {})}
           onInputSent={refreshLive}
         />
         {selectedProcess ? (
@@ -1264,7 +1301,7 @@ export function TerminalsSpace({
                   });
                 }}
               >
-                Prendre le contrôle
+                {t("ui.spaces.TerminalsSpace.prendre_le_controle_1a389d")}{" "}
               </Button>
               <Button
                 className="control-button"
@@ -1292,7 +1329,7 @@ export function TerminalsSpace({
                   });
                 }}
               >
-                Libérer le contrôle
+                {t("ui.spaces.TerminalsSpace.liberer_le_controle_f5f72e")}{" "}
               </Button>
               <Button
                 className="control-button"
@@ -1318,18 +1355,21 @@ export function TerminalsSpace({
                   setConfirmStopTarget(selectedProcess);
                 }}
               >
-                Arrêter le processus
+                {t("ui.spaces.TerminalsSpace.arreter_le_processus_7646e9")}{" "}
               </Button>
             </div>
             <InlineConfirmDialog
               open={confirmStopTarget !== null && !readOnlySession && !commandLocked}
-              title="Arrêter ce processus ?"
+              title={t("ui.spaces.TerminalsSpace.arreter_ce_processus_6672a0")}
               description={
                 confirmStopTarget
-                  ? `Session cible : « ${confirmStopTarget.label ?? confirmStopTarget.worktree} » (${confirmStopTarget.processRunUuid}). Conséquence : le processus actif sera interrompu immédiatement et tout bail de contrôle sera perdu.`
+                  ? t("ui.spaces.TerminalsSpace.session_cible_p0_p1_conseque_79816c", {
+                      p0: confirmStopTarget.label ?? confirmStopTarget.worktree,
+                      p1: confirmStopTarget.processRunUuid,
+                    })
                   : ""
               }
-              confirmLabel="Confirmer l’arrêt du processus"
+              confirmLabel={t("ui.spaces.TerminalsSpace.confirmer_l_arret_du_process_3aea7a")}
               isPending={pendingOperation === "StopProcess"}
               testId="stop-process-confirm-dialog"
               onConfirm={() => {
@@ -1368,25 +1408,27 @@ export function TerminalsSpace({
             actionRevision === null ? (
               <p className="space-muted space-mt-1">
                 {readOnlySession
-                  ? "Les actions de contrôle terminal sont désactivées en session lecture seule."
+                  ? t("ui.spaces.TerminalsSpace.les_actions_de_controle_term_98a12e")
                   : unresolvedCommand
-                    ? "Commandes verrouillées tant que la commande précédente reste incertaine ou réessayable."
+                    ? t("ui.spaces.TerminalsSpace.commandes_verrouillees_tant__78f710")
                     : !hasTerminalTarget
-                      ? "Sélectionnez un terminal actif dans un projet."
+                      ? t("ui.spaces.TerminalsSpace.selectionnez_un_terminal_act_c0636c")
                       : !isProcessActive
-                        ? "Le processus sélectionné n’est plus actif."
-                        : "Révision de contrôle non confirmée."}
+                        ? t("ui.spaces.TerminalsSpace.le_processus_selectionne_n_e_b3c5f5")
+                        : t("ui.spaces.TerminalsSpace.revision_de_controle_non_con_59ae63")}
               </p>
             ) : null}
             {!readOnlySession && isProcessActive && !hasControlLease ? (
-              <p className="space-muted">Prenez le contrôle pour écrire dans ce terminal.</p>
+              <p className="space-muted">
+                {t("ui.spaces.TerminalsSpace.prenez_le_controle_pour_ecri_73d9b0")}
+              </p>
             ) : null}
 
             <details className="local-disclosure">
-              <summary>Dimensions du terminal</summary>
+              <summary>{t("ui.spaces.TerminalsSpace.dimensions_du_terminal_01bb4e")}</summary>
               <div className="space-inline-form space-mt-2">
                 <label className="space-field">
-                  <span>Lignes</span>
+                  <span>{t("ui.components.workflows.AutomationDataTools.lignes_41c702")}</span>
                   <input
                     type="number"
                     min={1}
@@ -1456,7 +1498,7 @@ export function TerminalsSpace({
                   className="space-subtitle space-mt-1"
                   data-testid="terminal-dimensions-error"
                 >
-                  Saisissez des entiers valides : lignes entre 1 et 500, colonnes entre 1 et 1 000.
+                  {t("ui.spaces.TerminalsSpace.saisissez_des_entiers_valide_a70bbc")}{" "}
                 </p>
               ) : null}
             </details>
@@ -1510,7 +1552,7 @@ export function TerminalsSpace({
               }}
             >
               <label className="space-field">
-                <span>Commande</span>
+                <span>{t("ui.components.TerminalPanel.commande_478443")}</span>
                 <input
                   ref={ptyInputRef}
                   className="control-input mono"
@@ -1530,17 +1572,17 @@ export function TerminalsSpace({
                 isDisabled={!canUseLease || !ptyInput.trim()}
                 isPending={pendingOperation === "SendTerminalInput"}
               >
-                Envoyer au terminal
+                {t("ui.components.TerminalPanel.envoyer_au_terminal_ca5742")}{" "}
               </Button>
             </form>
             <details className="local-disclosure">
-              <summary>Historique du terminal</summary>
+              <summary>{t("ui.spaces.TerminalsSpace.historique_du_terminal_b71f64")}</summary>
               <QueryStateView
                 reading={logRead}
                 emptyCheck={(page) => page.lines.length === 0 && page.nextOffset === null}
-                emptyLabel="Aucune sortie sur cette page."
-                loadingLabel="Lecture du journal…"
-                errorLabel="Impossible de lire le journal."
+                emptyLabel={t("ui.spaces.TerminalsSpace.aucune_sortie_sur_cette_page_48bbd9")}
+                loadingLabel={t("ui.spaces.TerminalsSpace.lecture_du_journal_f772d7")}
+                errorLabel={t("ui.spaces.TerminalsSpace.impossible_de_lire_le_journa_a6f696")}
                 onRetry={refreshLive}
               >
                 {(page) => (
@@ -1560,7 +1602,7 @@ export function TerminalsSpace({
                           });
                         }}
                       >
-                        Page précédente
+                        {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                       </Button>
                       <Button
                         className="control-button"
@@ -1574,7 +1616,7 @@ export function TerminalsSpace({
                             });
                         }}
                       >
-                        Page suivante
+                        {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                       </Button>
                       {browsingHistory ? (
                         <Button
@@ -1584,14 +1626,16 @@ export function TerminalsSpace({
                             refreshLive();
                           }}
                         >
-                          Revenir au direct
+                          {t("ui.spaces.TerminalsSpace.revenir_au_direct_082952")}{" "}
                         </Button>
                       ) : null}
                     </div>
                     <p className="mono space-muted">
-                      Position du journal {String(page.offset)} · entrée {String(effectiveInputSeq)}
+                      {t("ui.spaces.TerminalsSpace.position_du_journal_3dfe31")}{" "}
+                      {String(page.offset)} {t("ui.spaces.TerminalsSpace.entree_e7e48b")}{" "}
+                      {String(effectiveInputSeq)}
                       {browsingHistory
-                        ? " · consultation d’historique figée"
+                        ? t("ui.spaces.TerminalsSpace.consultation_d_historique_fi_df3de4")
                         : " · suivi en direct"}
                     </p>
                   </>
@@ -1608,12 +1652,12 @@ export function TerminalsSpace({
             data-testid="terminal-command-lock-banner"
           >
             <span>
-              Suivi de la commande {unresolvedCmd.operation} en cours (
+              {t("ui.spaces.TerminalsSpace.suivi_de_la_commande_31f81f")} {unresolvedCmd.operation}{" "}
+              {t("ui.spaces.TerminalsSpace.en_cours_7038f4")}{" "}
               {unresolvedCmd.kind === "outcome_unknown"
-                ? "issue inconnue : vérifiez le reçu"
-                : "nouvelle tentative possible avec identité conservée"}
-              ). Les autres commandes de ce panneau restent verrouillées jusqu’à clarification ou
-              abandon explicite.
+                ? t("ui.spaces.TerminalsSpace.issue_inconnue_verifiez_le_r_d0f679")
+                : t("ui.spaces.TerminalsSpace.nouvelle_tentative_possible__368423")}
+              {t("ui.spaces.TerminalsSpace.les_autres_commandes_de_ce_p_1baf3a")}{" "}
             </span>
             <Button
               className="control-button"
@@ -1621,7 +1665,7 @@ export function TerminalsSpace({
                 setAbandonedCommandId(unresolvedCmd.command.command_id);
               }}
             >
-              Abandonner le suivi et déverrouiller
+              {t("ui.spaces.TerminalsSpace.abandonner_le_suivi_et_dever_0f010f")}{" "}
             </Button>
           </div>
         ) : null}
@@ -1640,22 +1684,26 @@ export function TerminalsSpace({
 
       <details className="ovpt-disclosure panel-card space-panel local-disclosure terminal-support">
         <summary>
-          Actions à réconcilier
+          {t("ui.spaces.TerminalsSpace.actions_a_reconcilier_87d8f3")}{" "}
           {recoveryItems.length > 0
-            ? ` (${String(recoveryItems.length)} en attente de vérification)`
+            ? t("ui.spaces.TerminalsSpace.p0_en_attente_de_verificatio_b2ceb0", {
+                p0: String(recoveryItems.length),
+              })
             : " (aucune en attente)"}
         </summary>
         <section
           className="terminal-recovery"
-          aria-label="Réconciliation des actions en issue inconnue"
+          aria-label={t("ui.spaces.TerminalsSpace.reconciliation_des_actions_e_19ebea")}
         >
           <div className="panel-header">
             <label className="space-field">
-              <span className="sr-only">Filtrer les actions en issue inconnue</span>
+              <span className="sr-only">
+                {t("ui.spaces.TerminalsSpace.filtrer_les_actions_en_issue_cafa46")}
+              </span>
               <input
                 type="search"
                 className="control-input"
-                placeholder="Filtrer par action ou motif…"
+                placeholder={t("ui.spaces.TerminalsSpace.filtrer_par_action_ou_motif_d50ff9")}
                 value={recoveryFilter}
                 onChange={(e) => {
                   setRecoveryFilter(e.currentTarget.value);
@@ -1670,25 +1718,22 @@ export function TerminalsSpace({
               data-testid="recovery-truncation-warning"
             >
               <span>
-                Couverture partielle du rapport de reprise ({recoveryTruncationWarning}). Le filtre
-                ci-dessus porte uniquement sur la tranche déjà reçue ; d’autres actions peuvent
-                exister hors de cette tranche.
+                {t("ui.spaces.TerminalsSpace.couverture_partielle_du_rapp_e9f9cb")}
+                {recoveryTruncationWarning}
+                {t("ui.spaces.TerminalsSpace.le_filtre_ci_dessus_porte_un_ebf775")}{" "}
               </span>
             </div>
           ) : null}
           {selectedActionId && !selectedRecoveryItem && recoveryRead.state === "ready" ? (
             <div className="space-warning-box space-mb-2" role="status">
-              <span>
-                L’action précédemment sélectionnée ne figure pas dans la liste filtrée actuelle ; la
-                confirmation a été réinitialisée.
-              </span>
+              <span>{t("ui.spaces.TerminalsSpace.l_action_precedemment_select_7ee3dc")} </span>
               <Button
                 className="control-button"
                 onPress={() => {
                   setSelectedActionId(null);
                 }}
               >
-                Réinitialiser la sélection
+                {t("ui.spaces.TerminalsSpace.reinitialiser_la_selection_039db1")}{" "}
               </Button>
             </div>
           ) : null}
@@ -1697,8 +1742,8 @@ export function TerminalsSpace({
             emptyCheck={(report) => report.items.length === 0}
             emptyLabel={
               recoveryTruncationWarning
-                ? "Aucune action en issue inconnue dans cette tranche tronquée (couverture partielle)."
-                : "Aucune action en issue inconnue en attente de réconciliation."
+                ? t("ui.spaces.TerminalsSpace.aucune_action_en_issue_incon_0307fd")
+                : t("ui.spaces.TerminalsSpace.aucune_action_en_issue_incon_533d22")
             }
             onRetry={() => {
               setRecoveryAttempt((n) => n + 1);
@@ -1708,15 +1753,18 @@ export function TerminalsSpace({
               recoveryItems.length === 0 ? (
                 <p className="space-empty-note">
                   {recoveryTruncationWarning
-                    ? "Aucune action visible ne correspond au filtre dans cette tranche partielle."
-                    : "Aucune action en issue inconnue ne correspond au filtre."}
+                    ? t("ui.spaces.TerminalsSpace.aucune_action_visible_ne_cor_a1a4ad")
+                    : t("ui.spaces.TerminalsSpace.aucune_action_en_issue_incon_3ceabe")}
                 </p>
               ) : (
                 <ul className="space-list">
                   {recoveryItems.map((item) => {
                     const recoveryProjectLabel = item.projectId
-                      ? (projectNames.get(item.projectId) ?? `Projet ${item.projectId.slice(0, 8)}`)
-                      : "Portée globale";
+                      ? (projectNames.get(item.projectId) ??
+                        t("ui.components.ProviderProfilesPanel.projet_p0_a8ccd6", {
+                          p0: item.projectId.slice(0, 8),
+                        }))
+                      : t("ui.spaces.AgentDelegationForm.portee_globale_5a40c5");
                     return (
                       <li
                         key={item.actionId}
@@ -1729,13 +1777,15 @@ export function TerminalsSpace({
                             {recoveryProjectLabel} · {formatEnumLabel(item.classification)}
                           </p>
                           <details className="ovpt-disclosure local-disclosure">
-                            <summary>Détails techniques</summary>
+                            <summary>{t("topbar.technicalDetails")}</summary>
                             <p className="mono">
-                              {item.actionId} · {formatEnumLabel(item.reconcileStrategy)} · rév{" "}
-                              {String(item.revision)}
+                              {item.actionId} · {formatEnumLabel(item.reconcileStrategy)}{" "}
+                              {t("ui.spaces.TerminalsSpace.rev_814cd2")} {String(item.revision)}
                             </p>
                             {item.projectId ? (
-                              <p className="mono">Projet {item.projectId}</p>
+                              <p className="mono">
+                                {t("ui.components.WorkflowRunPanel.projet_a9de3a")} {item.projectId}
+                              </p>
                             ) : null}
                             {item.lastDispatchId ? (
                               <p className="mono">Envoi {item.lastDispatchId}</p>
@@ -1751,7 +1801,7 @@ export function TerminalsSpace({
                               setSelectedActionId(item.actionId);
                             }}
                           >
-                            Sélectionner
+                            {t("ui.spaces.TerminalsSpace.selectionner_ab31a3")}{" "}
                           </Button>
                         </div>
                       </li>
@@ -1764,7 +1814,7 @@ export function TerminalsSpace({
 
           <div className="space-form-grid">
             <label className="space-field">
-              <span>Issue constatée</span>
+              <span>{t("ui.spaces.TerminalsSpace.issue_constatee_8f7dde")}</span>
               <select
                 className="control-input"
                 value={reconcileOutcome}
@@ -1774,7 +1824,7 @@ export function TerminalsSpace({
                   });
                 }}
               >
-                <option value="">Choisir un constat</option>
+                <option value="">{t("ui.spaces.TerminalsSpace.choisir_un_constat_e5182f")}</option>
                 <option value="confirmed_failure_no_effect">
                   {formatEnumLabel("confirmed_failure_no_effect")}
                 </option>
@@ -1782,12 +1832,13 @@ export function TerminalsSpace({
                 <option value="conflict">{formatEnumLabel("conflict")}</option>
                 <option value="unknown">{formatEnumLabel("unknown")}</option>
                 <option value="confirmed_success">
-                  {formatEnumLabel("confirmed_success")} (avec preuve)
+                  {formatEnumLabel("confirmed_success")}{" "}
+                  {t("ui.spaces.TerminalsSpace.avec_preuve_6b7b7b")}{" "}
                 </option>
               </select>
             </label>
             <label className="space-field">
-              <span>Motif de réconciliation</span>
+              <span>{t("ui.spaces.TerminalsSpace.motif_de_reconciliation_43cf29")}</span>
               <input
                 className="control-input"
                 value={reconcileReason}
@@ -1801,11 +1852,11 @@ export function TerminalsSpace({
           {reconcileNeedsEvidence ? (
             <div className="space-mt-2" data-testid="reconcile-evidence-picker">
               <SmartField
-                label="Preuve d’observation (réconciliation)"
+                label={t("ui.spaces.TerminalsSpace.preuve_d_observation_reconci_6471f4")}
                 allowCustomValue
                 loading={evidenceCatalogLoading}
                 value={reconcileEvidenceRef}
-                placeholder="Choisir une preuve ou saisir son UUID / sha256:…"
+                placeholder={t("ui.spaces.TerminalsSpace.choisir_une_preuve_ou_saisir_07b0da")}
                 options={evidenceOptions.map((ev) => ({
                   value: ev.ref,
                   label: ev.label,
@@ -1824,14 +1875,14 @@ export function TerminalsSpace({
                   className="space-error-box space-mt-1"
                   data-testid="reconcile-evidence-catalog-error"
                 >
-                  <span>Impossible de lire les observations associées à cette action.</span>
+                  <span>{t("ui.spaces.TerminalsSpace.impossible_de_lire_les_obser_e74759")}</span>
                   <Button
                     className="control-button"
                     onPress={() => {
                       setEvidenceAttempt((n) => n + 1);
                     }}
                   >
-                    Réessayer les observations
+                    {t("ui.spaces.TerminalsSpace.reessayer_les_observations_929b1b")}{" "}
                   </Button>
                 </div>
               ) : null}
@@ -1841,7 +1892,8 @@ export function TerminalsSpace({
                 </p>
               ) : (
                 <p role="status" className="space-subtitle space-mt-1">
-                  Preuve vérifiée disponible ({reconcileEvidenceTrimmed}).
+                  {t("ui.spaces.TerminalsSpace.preuve_verifiee_disponible_ae379e")}
+                  {reconcileEvidenceTrimmed}).
                 </p>
               )}
             </div>
@@ -1874,7 +1926,7 @@ export function TerminalsSpace({
                 });
               }}
             >
-              Enregistrer le constat
+              {t("ui.spaces.TerminalsSpace.enregistrer_le_constat_bcb05d")}{" "}
             </Button>
             <Button
               className="control-button"
@@ -1903,41 +1955,41 @@ export function TerminalsSpace({
                 });
               }}
             >
-              Réconcilier processus
+              {t("ui.spaces.TerminalsSpace.reconcilier_processus_cc1960")}{" "}
             </Button>
           </div>
           {!canReconcileAction ? (
             <p className="space-muted space-mt-1">
               {readOnlySession
-                ? "La réconciliation est désactivée en session lecture seule."
+                ? t("ui.spaces.TerminalsSpace.la_reconciliation_est_desact_0c889c")
                 : submitting
                   ? "Traitement de la commande en cours…"
                   : unresolvedCommand
-                    ? "Vérifiez ou abandonnez la commande précédente avant de réconcilier."
+                    ? t("ui.spaces.TerminalsSpace.verifiez_ou_abandonnez_la_co_0806b0")
                     : !selectedRecoveryItem
-                      ? "Sélectionnez une action en issue inconnue dans la liste."
+                      ? t("ui.spaces.TerminalsSpace.selectionnez_une_action_en_i_346b3c")
                       : reconcileNeedsEvidence && reconcileEvidenceError
                         ? reconcileEvidenceError
-                        : "Choisissez une issue constatée et renseignez le motif pour enregistrer le constat."}
+                        : t("ui.spaces.TerminalsSpace.choisissez_une_issue_constat_d811cb")}
             </p>
           ) : null}
           {!readOnlySession && !commandLocked && selectedRecoveryItem && !canReconcileProcess ? (
             <p className="space-muted space-mt-1" data-testid="reconcile-process-mismatch">
               {!hasTerminalTarget || !selectedRecoveryItem.lastDispatchId
-                ? "La réconciliation de processus requiert un terminal actif et un identifiant d’envoi."
+                ? t("ui.spaces.TerminalsSpace.la_reconciliation_de_process_41863f")
                 : !processProjectMatchesRecovery
-                  ? "La réconciliation de processus est bloquée : l’action sélectionnée appartient à un autre projet que le terminal ouvert."
+                  ? t("ui.spaces.TerminalsSpace.la_reconciliation_de_process_429134")
                   : !selectedProcess?.actionId
-                    ? "La réconciliation de processus est bloquée : aucune liaison vérifiée entre ce terminal et l’action sélectionnée."
-                    : "La réconciliation de processus est bloquée : ce terminal correspond à une autre action que celle sélectionnée."}
+                    ? t("ui.spaces.TerminalsSpace.la_reconciliation_de_process_f69ead")
+                    : t("ui.spaces.TerminalsSpace.la_reconciliation_de_process_69a953")}
             </p>
           ) : null}
 
           <div className="space-form-grid">
             <label className="space-field">
-              <span>Décision humaine</span>
+              <span>{t("ui.spaces.TerminalsSpace.decision_humaine_5086e8")}</span>
               <select
-                aria-label="Décision humaine"
+                aria-label={t("ui.spaces.TerminalsSpace.decision_humaine_5086e8")}
                 className="control-input mono"
                 value={humanDisposition}
                 onChange={(e) => {
@@ -1947,16 +1999,22 @@ export function TerminalsSpace({
                   });
                 }}
               >
-                <option value="">Choisir une décision</option>
-                <option value="abandon_effect">Abandonner l’effet incertain</option>
-                <option value="accept_risk_retry">Autoriser une nouvelle action liée</option>
+                <option value="">
+                  {t("ui.spaces.TerminalsSpace.choisir_une_decision_f1c882")}
+                </option>
+                <option value="abandon_effect">
+                  {t("ui.spaces.TerminalsSpace.abandonner_l_effet_incertain_64c9ff")}
+                </option>
+                <option value="accept_risk_retry">
+                  {t("ui.spaces.TerminalsSpace.autoriser_une_nouvelle_actio_feb8b3")}
+                </option>
                 <option value="external_effect_confirmed_by_evidence">
-                  Confirmer par une preuve externe
+                  {t("ui.spaces.TerminalsSpace.confirmer_par_une_preuve_ext_afa57a")}{" "}
                 </option>
               </select>
             </label>
             <label className="space-field">
-              <span>Motif décision humaine</span>
+              <span>{t("ui.spaces.TerminalsSpace.motif_decision_humaine_9eca88")}</span>
               <input
                 className="control-input"
                 value={humanOutcomeReason}
@@ -1970,11 +2028,11 @@ export function TerminalsSpace({
           {resolveNeedsEvidence ? (
             <div className="space-mt-2" data-testid="resolve-evidence-picker">
               <SmartField
-                label="Preuve externe (décision humaine)"
+                label={t("ui.spaces.TerminalsSpace.preuve_externe_decision_huma_e99a8d")}
                 allowCustomValue
                 loading={evidenceCatalogLoading}
                 value={resolveEvidenceRef}
-                placeholder="Choisir une preuve ou saisir son UUID / sha256:…"
+                placeholder={t("ui.spaces.TerminalsSpace.choisir_une_preuve_ou_saisir_07b0da")}
                 options={evidenceOptions.map((ev) => ({
                   value: ev.ref,
                   label: ev.label,
@@ -1993,14 +2051,14 @@ export function TerminalsSpace({
                   className="space-error-box space-mt-1"
                   data-testid="resolve-evidence-catalog-error"
                 >
-                  <span>Impossible de lire les observations associées à cette action.</span>
+                  <span>{t("ui.spaces.TerminalsSpace.impossible_de_lire_les_obser_e74759")}</span>
                   <Button
                     className="control-button"
                     onPress={() => {
                       setEvidenceAttempt((n) => n + 1);
                     }}
                   >
-                    Réessayer les observations
+                    {t("ui.spaces.TerminalsSpace.reessayer_les_observations_929b1b")}{" "}
                   </Button>
                 </div>
               ) : null}
@@ -2010,7 +2068,8 @@ export function TerminalsSpace({
                 </p>
               ) : (
                 <p role="status" className="space-subtitle space-mt-1">
-                  Preuve externe vérifiée disponible ({resolveEvidenceTrimmed}).
+                  {t("ui.spaces.TerminalsSpace.preuve_externe_verifiee_disp_b13bac")}
+                  {resolveEvidenceTrimmed}).
                 </p>
               )}
             </div>
@@ -2025,7 +2084,7 @@ export function TerminalsSpace({
                   updateResolveDraft({ confirmed: e.currentTarget.checked });
                 }}
               />
-              <span>Confirmer la décision. L’issue enregistrée reste inconnue.</span>
+              <span>{t("ui.spaces.TerminalsSpace.confirmer_la_decision_l_issu_aad067")}</span>
             </label>
             <Button
               className="control-button"
@@ -2059,26 +2118,26 @@ export function TerminalsSpace({
                   });
               }}
             >
-              Enregistrer la décision
+              {t("ui.spaces.TerminalsSpace.enregistrer_la_decision_033600")}{" "}
             </Button>
           </div>
           {!canResolveOutcome ? (
             <p className="space-muted space-mt-1" data-testid="resolve-outcome-helper">
               {readOnlySession
-                ? "Action désactivée en session lecture seule."
+                ? t("ui.spaces.ConnectorSetup.action_desactivee_en_session_be752b")
                 : submitting
-                  ? "Enregistrement de la décision en cours…"
+                  ? t("ui.spaces.TerminalsSpace.enregistrement_de_la_decisio_d1080c")
                   : unresolvedCommand
-                    ? "Vérifiez ou abandonnez la commande précédente avant d’enregistrer une décision."
+                    ? t("ui.spaces.TerminalsSpace.verifiez_ou_abandonnez_la_co_17a88d")
                     : !selectedRecoveryItem
-                      ? "Sélectionnez d’abord une action à réconcilier."
+                      ? t("ui.spaces.TerminalsSpace.selectionnez_d_abord_une_act_4b72b2")
                       : humanDisposition === ""
-                        ? "Choisissez une décision humaine."
+                        ? t("ui.spaces.TerminalsSpace.choisissez_une_decision_huma_0cb18a")
                         : resolveNeedsEvidence && resolveEvidenceError
                           ? resolveEvidenceError
                           : !confirmResolveOutcome
-                            ? "Cochez la confirmation explicite avant d’enregistrer la décision."
-                            : "Renseignez un motif pour enregistrer la décision."}
+                            ? t("ui.spaces.TerminalsSpace.cochez_la_confirmation_expli_591de0")
+                            : t("ui.spaces.TerminalsSpace.renseignez_un_motif_pour_enr_1498c7")}
             </p>
           ) : null}
         </section>
@@ -2095,7 +2154,7 @@ export function TerminalsSpace({
           }
         }}
       >
-        <summary>Sauvegardes et restauration</summary>
+        <summary>{t("ui.spaces.TerminalsSpace.sauvegardes_et_restauration_3a551b")}</summary>
         {backupsInitialized ? (
           <BackupsPanel
             transport={transport}

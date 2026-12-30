@@ -4,6 +4,7 @@ import { MergeView } from "@codemirror/merge";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { Button } from "react-aria-components";
+import { formatLocalizedNumber } from "../i18n/formatters";
 import { sanitizeHttpUrl } from "../ipc/tauriBridge";
 import type {
   DiffDocument,
@@ -12,6 +13,7 @@ import type {
   MarkdownInlineNode,
 } from "../ipc/types";
 import { TechnicalDetails } from "./ui/TechnicalDetails";
+import { t, useI18n } from "../i18n";
 
 type DiffAndReportPanelProps = {
   diff: DiffDocument | null;
@@ -94,7 +96,10 @@ function buildUnifiedDiffPreview(
         key: `sep-${String(hIdx)}`,
         lineNumber: fromLine,
         kind: "separator",
-        text: `… lignes ${String(lastLineEmitted + 1)} à ${String(fromLine - 1)} inchangées …`,
+        text: t("ui.components.DiffAndReportPanel.lignes_p0_a_p1_inchangees_11ff05", {
+          p0: String(lastLineEmitted + 1),
+          p1: String(fromLine - 1),
+        }),
         hunkIndex: null,
       });
     }
@@ -176,7 +181,8 @@ function renderInlineNodes(nodes: readonly MarkdownInlineNode[], keyPrefix: stri
         if (safeHref === null) {
           return (
             <span key={key} className="badge badge-danger">
-              [URL non sûre neutralisée] {renderInlineNodes(node.children, key)}
+              {t("ui.components.DiffAndReportPanel.url_non_sure_neutralisee_54aa0e")}{" "}
+              {renderInlineNodes(node.children, key)}
             </span>
           );
         }
@@ -317,16 +323,17 @@ export function DiffAndReportPanel({
   diff,
   reportAst,
   mode = "both",
-  diffEmptyLabel = "Aucun diff d'espace de travail disponible.",
-  reportEmptyLabel = "Aucun rapport généré pour le moment.",
+  diffEmptyLabel = t("ui.components.DiffAndReportPanel.aucun_diff_d_espace_de_trava_d8e539"),
+  reportEmptyLabel = t("ui.components.DiffAndReportPanel.aucun_rapport_genere_pour_le_4257cd"),
   diffBadgeLabel,
   diffSubtitle,
   diffErrorLabel = null,
   reportErrorLabel = null,
   reportSubtitle = null,
-  reportDetailsTitle = "Détails du rendu",
+  reportDetailsTitle = t("ui.components.DiffAndReportPanel.details_du_rendu_548797"),
   reportHeaderAction = null,
 }: DiffAndReportPanelProps) {
+  useI18n();
   const diffTitleId = useId();
   const reportTitleId = useId();
   const mergeHostRef = useRef<HTMLDivElement | null>(null);
@@ -438,7 +445,9 @@ export function DiffAndReportPanel({
           wrapCompartment.of(wrapExt),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
-          EditorView.contentAttributes.of({ "aria-label": "Révision de base du diff" }),
+          EditorView.contentAttributes.of({
+            "aria-label": t("ui.components.DiffAndReportPanel.revision_de_base_du_diff_57aede"),
+          }),
         ],
       },
       b: {
@@ -448,7 +457,9 @@ export function DiffAndReportPanel({
           wrapCompartment.of(wrapExt),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
-          EditorView.contentAttributes.of({ "aria-label": "Révision cible du diff" }),
+          EditorView.contentAttributes.of({
+            "aria-label": t("ui.components.DiffAndReportPanel.revision_cible_du_diff_bac80b"),
+          }),
         ],
       },
       parent: mountParent,
@@ -543,12 +554,12 @@ export function DiffAndReportPanel({
             <div>
               <h2 id={diffTitleId} className="panel-title">
                 {diff
-                  ? `${diff.title} (${diff.totalLines.toLocaleString("fr-FR")} ligne${diff.totalLines > 1 ? "s" : ""})`
+                  ? `${diff.title} (${formatLocalizedNumber(diff.totalLines)} ligne${diff.totalLines > 1 ? "s" : ""})`
                   : "Modifications Git"}
               </h2>
               {diff ? (
                 <TechnicalDetails
-                  title="Détails techniques"
+                  title={t("topbar.technicalDetails")}
                   className="space-mt-2"
                   entries={[
                     {
@@ -563,10 +574,10 @@ export function DiffAndReportPanel({
             </div>
             <span className="badge">
               {diff
-                ? "Lecture seule"
+                ? t("topbar.connectionReadOnly")
                 : diffErrorLabel
-                  ? "Erreur"
-                  : (diffBadgeLabel ?? "Indisponible")}
+                  ? t("ui.components.DiffAndReportPanel.erreur_ab546c")
+                  : (diffBadgeLabel ?? t("ui.components.DiffAndReportPanel.indisponible_c04980"))}
             </span>
           </div>
           {diff ? (
@@ -575,7 +586,7 @@ export function DiffAndReportPanel({
                 <div className="space-actions">
                   <span className="badge" data-testid="diff-change-counter" role="status">
                     {diffHunks.length === 0
-                      ? "Aucune différence"
+                      ? t("ui.components.DiffAndReportPanel.aucune_difference_6ba402")
                       : activeHunk !== null && activeHunkIndex !== null
                         ? `Changement ${String(activeHunkIndex + 1)} / ${String(diffHunks.length)} · ligne ${String(activeHunk.startLine)}`
                         : `${String(diffHunks.length)} changement${diffHunks.length > 1 ? "s" : ""}`}
@@ -587,7 +598,7 @@ export function DiffAndReportPanel({
                         jumpToHunk(0);
                       }}
                     >
-                      Premier changement
+                      {t("ui.components.DiffAndReportPanel.premier_changement_cc1e8c")}{" "}
                     </Button>
                   ) : null}
                   <Button
@@ -597,7 +608,7 @@ export function DiffAndReportPanel({
                       jumpToHunk(activeHunkIndex === null ? 0 : activeHunkIndex - 1);
                     }}
                   >
-                    Changement précédent
+                    {t("ui.components.DiffAndReportPanel.changement_precedent_239a78")}{" "}
                   </Button>
                   <Button
                     className="control-button"
@@ -606,7 +617,7 @@ export function DiffAndReportPanel({
                       jumpToHunk(activeHunkIndex === null ? 0 : activeHunkIndex + 1);
                     }}
                   >
-                    Changement suivant
+                    {t("ui.components.DiffAndReportPanel.changement_suivant_63330b")}{" "}
                   </Button>
                 </div>
                 <div className="space-actions">
@@ -618,7 +629,9 @@ export function DiffAndReportPanel({
                       setUserDiffLayout(diffLayoutMode === "unified" ? "side-by-side" : "unified");
                     }}
                   >
-                    {diffLayoutMode === "unified" ? "Vue côte à côte" : "Vue unifiée"}
+                    {diffLayoutMode === "unified"
+                      ? t("ui.components.DiffAndReportPanel.vue_cote_a_cote_d91e2a")
+                      : t("ui.components.DiffAndReportPanel.vue_unifiee_1d59fe")}
                   </Button>
                   {diffLayoutMode === "side-by-side" ? (
                     <Button
@@ -628,7 +641,9 @@ export function DiffAndReportPanel({
                         setWrapLines((prev) => !prev);
                       }}
                     >
-                      {wrapLines ? "Sans retour à la ligne" : "Retour à la ligne"}
+                      {wrapLines
+                        ? t("ui.components.DiffAndReportPanel.sans_retour_a_la_ligne_bfc508")
+                        : t("ui.components.DiffAndReportPanel.retour_a_la_ligne_c5f77c")}
                     </Button>
                   ) : null}
                 </div>
@@ -643,12 +658,21 @@ export function DiffAndReportPanel({
               >
                 {diffLayoutMode === "unified" ? (
                   <span>
-                    Vue unifiée : Base ({diff.baseRevision}) → Cible ({diff.targetRevision})
+                    {t("ui.components.DiffAndReportPanel.vue_unifiee_base_390111")}
+                    {diff.baseRevision}
+                    {t("ui.components.DiffAndReportPanel.cible_b28722")}
+                    {diff.targetRevision})
                   </span>
                 ) : (
                   <>
-                    <span>Base ({diff.baseRevision})</span>
-                    <span>Cible ({diff.targetRevision})</span>
+                    <span>
+                      {t("ui.components.DiffAndReportPanel.base_4dbdb3")}
+                      {diff.baseRevision})
+                    </span>
+                    <span>
+                      {t("ui.components.DiffAndReportPanel.cible_cc6b63")}
+                      {diff.targetRevision})
+                    </span>
                   </>
                 )}
               </div>
@@ -658,7 +682,13 @@ export function DiffAndReportPanel({
                   className="diff-unified-view"
                   data-testid="diff-unified-view"
                   role="region"
-                  aria-label={`Diff unifié de ${diff.totalLines.toLocaleString("fr-FR")} ligne${diff.totalLines > 1 ? "s" : ""}`}
+                  aria-label={t(
+                    "ui.components.DiffAndReportPanel.diff_unifie_de_p0_ligne_p1_e7445f",
+                    {
+                      p0: formatLocalizedNumber(diff.totalLines),
+                      p1: diff.totalLines > 1 ? "s" : "",
+                    },
+                  )}
                 >
                   {unifiedEntries.map((entry) => (
                     <div
@@ -696,7 +726,7 @@ export function DiffAndReportPanel({
                   className="codemirror-host"
                   data-testid="codemirror-diff-host"
                   data-editor-theme={isDarkTheme ? "dark" : "light"}
-                  aria-label={`Diff CodeMirror de ${diff.totalLines.toLocaleString("fr-FR")} ligne${diff.totalLines > 1 ? "s" : ""}`}
+                  aria-label={`Diff CodeMirror de ${formatLocalizedNumber(diff.totalLines)} ligne${diff.totalLines > 1 ? "s" : ""}`}
                 />
               )}
             </>
@@ -717,7 +747,7 @@ export function DiffAndReportPanel({
           <div className="panel-header">
             <div>
               <h2 id={reportTitleId} className="panel-title">
-                Lecture du rapport
+                {t("ui.components.DiffAndReportPanel.lecture_du_rapport_fd938f")}{" "}
               </h2>
               {reportSubtitle ? (
                 <p className="space-subtitle" data-testid="report-reader-subtitle">
@@ -747,15 +777,21 @@ export function DiffAndReportPanel({
                     setReportExpanded((prev) => !prev);
                   }}
                 >
-                  {reportExpanded ? "Réduire l’aperçu" : "Déployer tout le rapport"}
+                  {reportExpanded
+                    ? t("ui.components.DiffAndReportPanel.reduire_l_apercu_982d2c")
+                    : t("ui.components.DiffAndReportPanel.deployer_tout_le_rapport_985fb0")}
                 </Button>
               ) : null}
               {reportAst ? (
                 reportAst.truncated ? (
-                  <span className="badge badge-attention">Contenu tronqué au plafond</span>
+                  <span className="badge badge-attention">
+                    {t("ui.components.DiffAndReportPanel.contenu_tronque_au_plafond_8e33e9")}
+                  </span>
                 ) : null
               ) : reportErrorLabel ? (
-                <span className="badge badge-danger">Erreur</span>
+                <span className="badge badge-danger">
+                  {t("ui.components.DiffAndReportPanel.erreur_ab546c")}
+                </span>
               ) : null}
             </div>
           </div>
@@ -779,7 +815,9 @@ export function DiffAndReportPanel({
                   role="status"
                   data-testid="report-scroll-more-hint"
                 >
-                  <span>Suite du rapport disponible ci-dessous (faites défiler ou déployez).</span>
+                  <span>
+                    {t("ui.components.DiffAndReportPanel.suite_du_rapport_disponible__90d4a0")}
+                  </span>
                 </div>
               ) : null}
             </>

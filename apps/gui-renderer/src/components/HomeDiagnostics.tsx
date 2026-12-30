@@ -12,6 +12,7 @@ import { Skeleton } from "./Skeleton";
 import { SpaceErrorBoundary } from "./SpaceErrorBoundary";
 import type { TimelinePanel } from "./TimelinePanel";
 import "../styles/home-diagnostics.css";
+import { t, useI18n } from "../i18n";
 
 const HomeDiagnosticsContents = lazy(() =>
   import("./HomeDiagnosticsContents").then((module) => ({
@@ -40,6 +41,7 @@ export type DiagnosticsProps = {
 };
 
 export function HomeDiagnostics(props: DiagnosticsProps) {
+  useI18n();
   const [opened, setOpened] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
 
@@ -52,13 +54,20 @@ export function HomeDiagnostics(props: DiagnosticsProps) {
         if (nextOpen) setOpened(true);
       }}
     >
-      <summary>État du système et activité détaillée</summary>
+      <summary>{t("ui.components.HomeDiagnostics.etat_du_systeme_et_activite__6af861")}</summary>
       {opened ? (
         <SpaceErrorBoundary
-          spaceLabel="le diagnostic système"
+          spaceLabel={t("ui.components.HomeDiagnostics.le_diagnostic_systeme_cef1ec")}
           resetKey={`${props.projectId ?? "all"}/${props.workspace?.id ?? "project"}`}
         >
-          <Suspense fallback={<Skeleton variant="space" label="Ouverture du diagnostic…" />}>
+          <Suspense
+            fallback={
+              <Skeleton
+                variant="space"
+                label={t("ui.components.HomeDiagnostics.ouverture_du_diagnostic_89adfe")}
+              />
+            }
+          >
             <HomeDiagnosticsContents
               key={`${props.projectId ?? "all"}/${props.workspace?.id ?? "project"}`}
               {...props}

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { ExternalLink, ShieldCheck } from "lucide-react";
+import { formatLocalizedLocaleString } from "../../i18n/formatters";
 import { HumanTime } from "../../components/ui/HumanTime";
 import { AiLogicAssistButton } from "../../components/ui/AiLogicAssistModal";
 import { StructuredDetailModal } from "../../components/ui/StructuredDetailModal";
@@ -45,6 +46,7 @@ import {
   useUrlSearchParamSync,
 } from "../shared";
 import { decodeDaemonMeta } from "./settingsReads";
+import { t, useI18n, createLocalizedMap } from "../../i18n";
 
 const LOCAL_FALLBACK_POLICY = "policy.local.fallback.v1";
 const DEFAULT_EVALUATE_TIMEOUT_MS = 2000;
@@ -85,7 +87,7 @@ function subjectIdPlaceholder(kind: SubjectKindChoice): string {
     case "client":
       return "ex. client-cli ou UUID…";
     default:
-      return "Identifiant du sujet…";
+      return t("ui.spaces.settings.GuardSettings.identifiant_du_sujet_3ae0a7");
   }
 }
 
@@ -102,10 +104,18 @@ type SubjectKindChoice =
 const SUBJECT_KIND_LABELS: Readonly<Record<SubjectKindChoice, string>> = {
   agent: "Agent",
   actor: "Acteur",
-  provider_account: "Compte fournisseur IA",
-  connector_account: "Compte connecteur",
-  skill: "Compétence",
-  automation: "Automatisation",
+  get provider_account() {
+    return t("ui.spaces.settings.GuardSettings.compte_fournisseur_ia_c31d3d");
+  },
+  get connector_account() {
+    return t("ui.spaces.KnowledgeSpace.compte_connecteur_2bed56");
+  },
+  get skill() {
+    return t("ui.spaces.ChatSpace.competence_af548e");
+  },
+  get automation() {
+    return t("ui.spaces.reportPresentation.automatisation_598357");
+  },
   client: "Client",
   workflow: "Workflow",
 };
@@ -173,11 +183,11 @@ type ApprovalEventContext = {
   readonly expiresAtMs: number | null;
 };
 
-const GUARD_MODE_FRENCH_LABELS = new Map<string, string>([
-  ["broker_only", "Courtier local seul"],
-  ["guard_optional", "Garde facultative (AI-Guard avec repli local)"],
-  ["guard_required", "Garde obligatoire (AI-Guard)"],
-  ["required_fail_closed", "Garde obligatoire (AI-Guard, fermeture par défaut)"],
+const GUARD_MODE_FRENCH_LABELS = createLocalizedMap<string>([
+  ["broker_only", "ui.spaces.settings.GuardSettings.courtier_local_seul_55825c"],
+  ["guard_optional", "ui.spaces.settings.GuardSettings.garde_facultative_ai_guard_a_a1cf17"],
+  ["guard_required", "ui.spaces.settings.GuardSettings.garde_obligatoire_ai_guard_3037bf"],
+  ["required_fail_closed", "ui.spaces.settings.GuardSettings.garde_obligatoire_ai_guard_f_02e568"],
 ]);
 
 function formatGuardModeFrench(raw: string): string {
@@ -210,7 +220,7 @@ function decodePendingApprovals(value: unknown): PendingApprovalsPage {
   const truncationWarning = root
     ? (readOptionalString(root, "truncation_warning") ??
       (root.truncated === true
-        ? "Rapport de reprise tronqué : seule une tranche a été lue."
+        ? t("ui.spaces.settings.GuardSettings.rapport_de_reprise_tronque_s_58414f")
         : null))
     : null;
   const items = decodeRecordList(value, ["items", "pending_unknown_actions"]).flatMap((rec) => {
@@ -309,8 +319,10 @@ function synthesizeApprovalOperationSummary(item: PendingApprovalItem): string {
   const scopePart = item.approvalScope ?? item.scopeKey;
   const parts = [
     formatEnumLabel(item.classification),
-    scopePart ? `périmètre ${scopePart}` : null,
-    item.runId ? `exécution #${item.runId.slice(-8)}` : null,
+    scopePart ? t("ui.spaces.settings.GuardSettings.perimetre_p0_8b17c2", { p0: scopePart }) : null,
+    item.runId
+      ? t("ui.spaces.settings.GuardSettings.execution_p0_0c2d63", { p0: item.runId.slice(-8) })
+      : null,
     `action #${item.actionId.slice(-8)}`,
   ].filter(Boolean);
   return parts.join(" · ");
@@ -546,7 +558,7 @@ async function loadPaginatedSubjectDirectory(
   }
 
   if (!lastResponse) {
-    throw new Error("Lecture du catalogue de sujets incomplète");
+    throw new Error(t("ui.spaces.settings.GuardSettings.lecture_du_catalogue_de_suje_75d81a"));
   }
   return {
     ...lastResponse,
@@ -562,6 +574,7 @@ function parseBoundedInt(raw: string, min: number, max: number): number | null {
 }
 
 export function GuardSettings({ transport }: { transport: TransportAdapter }) {
+  useI18n();
   const { dataWorkspaceScope, persistentWorkspace, remoteSession } = useRuntimeContext();
   const readOnlySession = remoteSession?.read_only === true;
   const isEnterpriseMode =
@@ -595,7 +608,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
   } | null>(null);
   const [subjectId, setSubjectId] = useState("");
   const [subjectKind, setSubjectKind] = useState<SubjectKindChoice>("agent");
-  const [suspendReason, setSuspendReason] = useState("Suspension préventive");
+  const [suspendReason, setSuspendReason] = useState(
+    t("ui.spaces.settings.GuardSettings.suspension_preventive_69f7a7"),
+  );
   const [suspendOpen, setSuspendOpen] = useState(false);
   const [confirmSuspendOpen, setConfirmSuspendOpen] = useState(false);
   const [examinedApprovalId, setExaminedApprovalId] = useState<string | null>(() =>
@@ -617,7 +632,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
   const [guardHealthIntervalEdit, setGuardHealthIntervalEdit] = useState<string | null>(null);
   const [guardCacheMaxAgeEdit, setGuardCacheMaxAgeEdit] = useState<string | null>(null);
   const [guardConfigReason, setGuardConfigReason] = useState(
-    "Configuration AI-Guard depuis Settings",
+    t("ui.spaces.settings.GuardSettings.configuration_ai_guard_depui_524f42"),
   );
   const emptyReq = useMemo<GuiQueryInput>(() => ({ project_id: null, payload: {} }), []);
   const daemonRead = useIpcRead(transport, "GetDaemonStatus", emptyReq, decodeDaemonMeta, attempt);
@@ -799,19 +814,19 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
   const guardEndpointTrimmed = effectiveGuardEndpoint.trim();
   const guardTransportError =
     requiresExternalGuard && effectiveGuardTransport === "none"
-      ? "Choisissez un transport réseau (HTTPS TLS/mTLS ou HTTP local) pour ce mode."
+      ? t("ui.spaces.settings.GuardSettings.choisissez_un_transport_rese_41dcf1")
       : null;
   const guardEndpointError = !requiresExternalGuard
     ? null
     : guardEndpointTrimmed.length === 0
-      ? "L’adresse AI-Guard est obligatoire pour les modes externes."
+      ? t("ui.spaces.settings.GuardSettings.l_adresse_ai_guard_est_oblig_69373a")
       : guardEndpointTrimmed.length > MAX_GUARD_ENDPOINT_LEN
-        ? "L’adresse AI-Guard ne doit pas dépasser 1 024 caractères."
+        ? t("ui.spaces.settings.GuardSettings.l_adresse_ai_guard_ne_doit_p_c92f2e")
         : (effectiveGuardTransport === "https_tls" || effectiveGuardTransport === "https_mtls") &&
             !guardEndpointTrimmed.startsWith("https://")
-          ? "Les transports HTTPS exigent une adresse commençant par https://."
+          ? t("ui.spaces.settings.GuardSettings.les_transports_https_exigent_c4b477")
           : effectiveGuardTransport === "http" && !guardEndpointTrimmed.startsWith("http://")
-            ? "Le transport HTTP local exige une adresse commençant par http://."
+            ? t("ui.spaces.settings.GuardSettings.le_transport_http_local_exig_f9a475")
             : null;
 
   const secretRefs = useMemo(
@@ -952,12 +967,12 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
   );
 
   const resolveProjectTargetLabel = (projectId: string | null): string => {
-    if (!projectId) return "Portée globale";
+    if (!projectId) return t("ui.spaces.AgentDelegationForm.portee_globale_5a40c5");
     const match = projectsDir.projects.find((p) => p.id === projectId);
     if (match) return match.name;
     return projectsDir.projectsRead.state === "loading"
-      ? "Résolution du projet…"
-      : "Nom du projet indisponible";
+      ? t("ui.spaces.settings.GuardSettings.resolution_du_projet_389b11")
+      : t("ui.spaces.settings.GuardSettings.nom_du_projet_indisponible_462355");
   };
 
   const resolveItemWorkspaceBadge = (
@@ -968,8 +983,11 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
       return {
         label,
         tooltip: item.workspaceSlug
-          ? `Provenance de la demande : ${label} (${item.workspaceSlug})`
-          : `Provenance de la demande : ${label}`,
+          ? t("ui.spaces.settings.GuardSettings.provenance_de_la_demande_p0__35e8ce", {
+              p0: label,
+              p1: item.workspaceSlug,
+            })
+          : t("ui.spaces.settings.GuardSettings.provenance_de_la_demande_p0_5fc9fe", { p0: label }),
       };
     }
     if (activeWorkspaceLabel && activeWorkspaceTooltip) {
@@ -990,27 +1008,35 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
     examinedApproval?.expiresAtMs ?? examinedEventCtx?.expiresAtMs ?? null;
   const effectivePolicyScopeLabel =
     effectivePolicyScopeKind === "global"
-      ? "Portée globale (tous les projets)"
+      ? t("ui.spaces.settings.GuardSettings.portee_globale_tous_les_proj_945299")
       : activeProject
-        ? `Projet · ${resolveProjectTargetLabel(activeProject)}`
-        : "Portée globale (aucun projet actif)";
+        ? t("ui.spaces.settings.GuardSettings.projet_p0_5f6752", {
+            p0: resolveProjectTargetLabel(activeProject),
+          })
+        : t("ui.spaces.settings.GuardSettings.portee_globale_aucun_projet__9187da");
   const examinedWorkspaceBadge = examinedApproval
     ? resolveItemWorkspaceBadge(examinedApproval)
     : null;
 
   return (
-    <section className="panel-card space-panel" aria-label="Politiques, AI-Guard et Isolation">
+    <section
+      className="panel-card space-panel"
+      aria-label={t("ui.spaces.settings.GuardSettings.politiques_ai_guard_et_isola_16bb66")}
+    >
       <div className="panel-header">
         <div>
           <h3 className="panel-title">Protections</h3>
         </div>
         <Button className="control-button" onPress={refresh}>
-          Actualiser les protections
+          {t("ui.spaces.settings.GuardSettings.actualiser_les_protections_1846bd")}{" "}
         </Button>
       </div>
 
-      <section className="space-subcard guard-approvals" aria-label="File d'approbations">
-        <h4>File d&apos;approbations</h4>
+      <section
+        className="space-subcard guard-approvals"
+        aria-label={t("ui.spaces.settings.GuardSettings.file_d_approbations_874816")}
+      >
+        <h4>{t("ui.spaces.settings.GuardSettings.file_d_approbations_874816")}</h4>
         {approvalResolutionNotice ? (
           <div
             className="space-warning-box space-mb-2"
@@ -1019,17 +1045,17 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
           >
             <span>{approvalResolutionNotice}</span>
             <Button className="control-button" onPress={refresh}>
-              Relire la file
+              {t("ui.spaces.settings.GuardSettings.relire_la_file_7b86b5")}{" "}
             </Button>
           </div>
         ) : null}
         {projectsDir.projectsRead.state === "error" ? (
           <div className="space-warning-box space-mb-2" role="status">
             <span>
-              Catalogue des projets indisponible : les noms de projets ne peuvent pas être résolus.
+              {t("ui.spaces.settings.GuardSettings.catalogue_des_projets_indisp_ce71e8")}{" "}
             </span>
             <Button className="control-button" onPress={refresh}>
-              Réessayer la résolution des projets
+              {t("ui.spaces.settings.GuardSettings.reessayer_la_resolution_des__eb0734")}{" "}
             </Button>
           </div>
         ) : null}
@@ -1040,8 +1066,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             data-testid="approvals-truncation-warning"
           >
             <span>
-              Rapport de reprise partiel : {approvalsTruncationWarning} Les compteurs ci-dessous
-              couvrent uniquement la tranche consultée.
+              {t("ui.spaces.settings.GuardSettings.rapport_de_reprise_partiel_92ebf0")}{" "}
+              {approvalsTruncationWarning}{" "}
+              {t("ui.spaces.settings.GuardSettings.les_compteurs_ci_dessous_cou_2f2969")}{" "}
             </span>
           </div>
         ) : null}
@@ -1052,9 +1079,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             data-testid="approval-target-missing-notice"
           >
             <span>
-              La demande ciblée (<span className="mono">{missingTargetApprovalId}</span>) ne figure
-              plus dans la file en attente (elle a peut-être déjà été approuvée, refusée ou
-              expirée).
+              {t("ui.spaces.settings.GuardSettings.la_demande_ciblee_54884b")}
+              <span className="mono">{missingTargetApprovalId}</span>
+              {t("ui.spaces.settings.GuardSettings.ne_figure_plus_dans_la_file__e5c29c")}{" "}
             </span>
             <Button
               className="control-button"
@@ -1063,7 +1090,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 setApprovalReason("");
               }}
             >
-              Revenir à la file
+              {t("ui.spaces.settings.GuardSettings.revenir_a_la_file_1bff09")}{" "}
             </Button>
           </div>
         ) : null}
@@ -1072,8 +1099,8 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
           emptyCheck={(page) => page.items.length === 0}
           emptyLabel={
             approvalsTruncationWarning
-              ? "Aucune demande d’approbation dans la tranche consultée (rapport tronqué)."
-              : "Aucune action en attente d'approbation humaine."
+              ? t("ui.spaces.settings.GuardSettings.aucune_demande_d_approbation_5b016a")
+              : t("ui.spaces.settings.GuardSettings.aucune_action_en_attente_d_a_a07bb3")
           }
           onRetry={refresh}
         >
@@ -1082,10 +1109,10 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               {page.items.map((item) => {
                 const targetLabel = resolveProjectTargetLabel(item.projectId);
                 const requestedAtLabel = item.requestedAtMs
-                  ? new Date(item.requestedAtMs).toLocaleString("fr-FR")
+                  ? formatLocalizedLocaleString(new Date(item.requestedAtMs))
                   : null;
                 const expiresAtLabel = item.expiresAtMs
-                  ? new Date(item.expiresAtMs).toLocaleString("fr-FR")
+                  ? formatLocalizedLocaleString(new Date(item.expiresAtMs))
                   : null;
                 const humanReason = formatApprovalReason(item.reason, item.commandSummary);
                 const distinctSummary =
@@ -1108,12 +1135,15 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                           data-testid="guard-approval-workspace-badge"
                           title={workspaceBadge.tooltip}
                         >
-                          <span className="badge">Espace de travail : {workspaceBadge.label}</span>
+                          <span className="badge">
+                            {t("ui.spaces.settings.GuardSettings.espace_de_travail_7e18c9")}{" "}
+                            {workspaceBadge.label}
+                          </span>
                         </p>
                       ) : null}
                       {expiresAtLabel ? (
                         <p className="space-subtitle">
-                          Échéance{" "}
+                          {t("ui.spaces.settings.GuardSettings.echeance_f9a77f")}{" "}
                           {item.expiresAtMs ? (
                             <HumanTime value={item.expiresAtMs} />
                           ) : (
@@ -1123,7 +1153,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                       ) : null}
                       {!isExamined ? (
                         <TechnicalDetails
-                          title="Détails techniques"
+                          title={t("topbar.technicalDetails")}
                           entries={[
                             {
                               label: "Identifiant d’action",
@@ -1160,7 +1190,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                         setApprovalReason("");
                       }}
                     >
-                      {isExamined ? "Masquer" : "Examiner"}
+                      {isExamined ? t("auth.hide") : t("ui.spaces.OverviewSignals.examiner_541a2e")}
                     </Button>
                   </li>
                 );
@@ -1175,12 +1205,14 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             ref={examinePanelRef}
             tabIndex={-1}
             role="region"
-            aria-label="Examen de la demande d’approbation sélectionnée"
+            aria-label={t("ui.spaces.settings.GuardSettings.examen_de_la_demande_d_appro_743c95")}
             className="space-receipt-card space-mt-2"
             data-testid="approval-examine-panel"
           >
             <div className="panel-header">
-              <strong>Examen détaillé de l’action</strong>
+              <strong>
+                {t("ui.spaces.settings.GuardSettings.examen_detaille_de_l_action_14f93d")}
+              </strong>
               <Button
                 className="control-button"
                 onPress={() => {
@@ -1188,24 +1220,24 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   setApprovalReason("");
                 }}
               >
-                Fermer l’examen
+                {t("ui.spaces.settings.GuardSettings.fermer_l_examen_cbbe37")}{" "}
               </Button>
             </div>
             <dl className="space-kv-list">
               <div>
-                <dt>Demande</dt>
+                <dt>{t("ui.spaces.ChatSpace.demande_8a42d9")}</dt>
                 <dd>
                   {formatApprovalReason(examinedApproval.reason, examinedApproval.commandSummary)}
                 </dd>
               </div>
               <div>
-                <dt>Opération demandée</dt>
+                <dt>{t("ui.spaces.settings.GuardSettings.operation_demandee_73c8f8")}</dt>
                 <dd className="mono" data-testid="approval-examine-operation">
                   {examinedOperationSummary}
                 </dd>
               </div>
               <div>
-                <dt>Périmètre</dt>
+                <dt>{t("ui.spaces.settings.GuardSettings.perimetre_b5d08e")}</dt>
                 <dd>
                   {formatApprovalScope(
                     examinedApproval.approvalScope ?? examinedApproval.scopeKey,
@@ -1223,7 +1255,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               ) : null}
               {examinedRequestedAtMs !== null ? (
                 <div data-testid="approval-examine-requested-at">
-                  <dt>Demandée le</dt>
+                  <dt>{t("ui.spaces.settings.GuardSettings.demandee_le_c52dbe")}</dt>
                   <dd>
                     <HumanTime value={examinedRequestedAtMs} />
                   </dd>
@@ -1232,21 +1264,21 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               {examinedLastActivityAtMs !== null &&
               examinedLastActivityAtMs !== examinedRequestedAtMs ? (
                 <div data-testid="approval-examine-last-activity">
-                  <dt>Dernière activité</dt>
+                  <dt>{t("ui.spaces.settings.GuardSettings.derniere_activite_8f1369")}</dt>
                   <dd>
                     <HumanTime value={examinedLastActivityAtMs} />
                   </dd>
                 </div>
               ) : null}
               <div>
-                <dt>Échéance</dt>
+                <dt>{t("ui.spaces.settings.GuardSettings.echeance_f9a77f")}</dt>
                 <dd>
                   {examinedExpiresAtMs !== null ? (
                     <HumanTime value={examinedExpiresAtMs} />
                   ) : approvalEventsRead.state === "loading" ? (
-                    "Lecture de l’échéance…"
+                    t("ui.spaces.settings.GuardSettings.lecture_de_l_echeance_45f823")
                   ) : (
-                    "Échéance non renseignée"
+                    t("ui.spaces.settings.GuardSettings.echeance_non_renseignee_f6ebcd")
                   )}
                 </dd>
               </div>
@@ -1255,7 +1287,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   data-testid="approval-examine-workspace"
                   title={examinedWorkspaceBadge.tooltip}
                 >
-                  <dt>Espace de travail</dt>
+                  <dt>{t("ui.spaces.KnowledgeSpace.espace_de_travail_24aa02")}</dt>
                   <dd>
                     <span className="badge">{examinedWorkspaceBadge.label}</span>
                   </dd>
@@ -1263,7 +1295,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               ) : null}
             </dl>
             <TechnicalDetails
-              title="Détails techniques"
+              title={t("topbar.technicalDetails")}
               className="space-mt-2"
               entries={[
                 { label: "Action", value: examinedApproval.actionId, copyable: true },
@@ -1282,11 +1314,15 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               ]}
             />
             <label className="space-field space-mt-2">
-              <span>Motif décision approbation (obligatoire)</span>
+              <span>
+                {t("ui.spaces.settings.GuardSettings.motif_decision_approbation_o_c6d0c0")}
+              </span>
               <input
                 className="control-input"
                 value={approvalReason}
-                placeholder="Saisissez le motif explicite de votre approbation ou refus…"
+                placeholder={t(
+                  "ui.spaces.settings.GuardSettings.saisissez_le_motif_explicite_59df0c",
+                )}
                 onChange={(e) => {
                   setApprovalReason(e.currentTarget.value);
                 }}
@@ -1313,7 +1349,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   });
                 }}
               >
-                Approuver
+                {t("ui.spaces.settings.GuardSettings.approuver_3033e7")}{" "}
               </Button>
               <Button
                 className="control-button"
@@ -1335,7 +1371,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   });
                 }}
               >
-                Refuser
+                {t("ui.spaces.settings.GuardSettings.refuser_628971")}{" "}
               </Button>
             </div>
           </div>
@@ -1343,9 +1379,12 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
       </section>
 
       <div className="space-grid space-mt-3">
-        <section className="space-subcard" aria-label="Santé de la garde de sécurité">
+        <section
+          className="space-subcard"
+          aria-label={t("ui.spaces.settings.GuardSettings.sante_de_la_garde_de_securit_396f89")}
+        >
           <div className="panel-header">
-            <h4>Garde de sécurité</h4>
+            <h4>{t("ui.components.ui.GlobalHealthPill.garde_de_securite_794648")}</h4>
             <Button
               className="control-button"
               data-testid="structured-detail-open-guard"
@@ -1353,25 +1392,25 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 setInspectGuardOpen(true);
               }}
             >
-              Inspecter
+              {t("ui.spaces.settings.GuardSettings.inspecter_ed436a")}{" "}
             </Button>
           </div>
           <QueryStateView
             reading={guardRead}
             emptyCheck={() => false}
-            emptyLabel="Aucune configuration de garde."
+            emptyLabel={t("ui.spaces.settings.GuardSettings.aucune_configuration_de_gard_966047")}
             onRetry={refresh}
           >
             {(guard) => (
               <>
                 <dl className="space-kv-list">
                   <div>
-                    <dt>Mode</dt>
+                    <dt>{t("ui.components.HomeConnectionNotice.mode_a7b93d")}</dt>
                     <dd>{formatGuardModeFrench(guard.guardMode)}</dd>
                   </div>
                   {guard.guardMode !== "broker_only" ? (
                     <div>
-                      <dt>Santé du service</dt>
+                      <dt>{t("ui.spaces.settings.GuardSettings.sante_du_service_742be7")}</dt>
                       <dd>
                         <span
                           className={
@@ -1387,14 +1426,16 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   ) : null}
                 </dl>
                 <details className="local-disclosure">
-                  <summary>Détails techniques de la garde</summary>
+                  <summary>
+                    {t("ui.spaces.settings.GuardSettings.details_techniques_de_la_gar_812afb")}
+                  </summary>
                   <dl className="space-kv-list">
                     <div>
-                      <dt>Profil</dt>
+                      <dt>{t("ui.spaces.settings.GuardSettings.profil_669fe2")}</dt>
                       <dd>{formatEnumLabel(guard.mappingProfile)}</dd>
                     </div>
                     <div>
-                      <dt>Capacités</dt>
+                      <dt>{t("ui.spaces.settings.GuardSettings.capacites_429c5f")}</dt>
                       <dd className="mono">{guard.capabilities.join(", ") || "Aucune"}</dd>
                     </div>
                   </dl>
@@ -1404,22 +1445,25 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
           </QueryStateView>
         </section>
 
-        <section className="space-subcard" aria-label="Mode d’isolation">
-          <h4>Isolation</h4>
+        <section
+          className="space-subcard"
+          aria-label={t("ui.spaces.settings.GuardSettings.mode_d_isolation_926dab")}
+        >
+          <h4>{t("ui.spaces.settings.GuardSettings.isolation_616318")}</h4>
           <QueryStateView
             reading={policyRead}
             emptyCheck={() => false}
-            emptyLabel="Aucune politique."
+            emptyLabel={t("ui.spaces.settings.GuardSettings.aucune_politique_332717")}
             onRetry={refresh}
           >
             {(policy) => (
               <dl className="space-kv-list">
                 <div data-testid="guard-isolation-scope">
-                  <dt>Portée des indicateurs</dt>
+                  <dt>{t("ui.spaces.settings.GuardSettings.portee_des_indicateurs_f76359")}</dt>
                   <dd>{effectivePolicyScopeLabel}</dd>
                 </div>
                 <div>
-                  <dt>Mode d&apos;isolation actif</dt>
+                  <dt>{t("ui.spaces.settings.GuardSettings.mode_d_isolation_actif_c872fb")}</dt>
                   <dd>
                     <span
                       className={`badge ${
@@ -1433,13 +1477,17 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                       {policy.effectiveIsolationMode === "strict"
                         ? "Strict · confinement OS"
                         : policy.effectiveIsolationMode === "standard"
-                          ? "Standard · code exécuté sans confinement sous le même compte OS"
-                          : "non renseigné"}
+                          ? t(
+                              "ui.spaces.settings.GuardSettings.standard_code_execute_sans_c_0c7f73",
+                            )
+                          : t("ui.components.wizards.ProviderSetupWizard.non_renseigne_bc09cb")}
                     </span>
                   </dd>
                 </div>
                 <div>
-                  <dt>Suspensions / Révocations actives</dt>
+                  <dt>
+                    {t("ui.spaces.settings.GuardSettings.suspensions_revocations_acti_9d7c18")}
+                  </dt>
                   <dd className="mono">
                     {String(policy.activeSuspensionsCount)} /{" "}
                     {String(policy.activeRevocationsCount)}
@@ -1454,17 +1502,17 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
       {isEnterpriseMode ? (
         <section
           className="space-subcard space-mt-3 space-stack"
-          aria-label="Gouvernance AI-Guard"
+          aria-label={t("ui.spaces.SettingsSpace.gouvernance_ai_guard_4b5804")}
           data-testid="enterprise-guard-summary"
         >
           <div className="ui-remote-card-head">
             <ShieldCheck size={17} strokeWidth={1.85} aria-hidden="true" />
-            <strong>Gouvernance et isolation gérées par AI-Guard</strong>
+            <strong>
+              {t("ui.spaces.settings.GuardSettings.gouvernance_et_isolation_ger_ce0d1a")}
+            </strong>
           </div>
           <p className="space-subtitle">
-            Le transport mTLS, les règles d’isolation et la révocation de sujets sont verrouillés
-            par votre organisation dans cet espace confiné. Consultez la console AI-Guard pour
-            administrer les politiques.
+            {t("ui.spaces.settings.GuardSettings.le_transport_mtls_les_regles_324871")}{" "}
           </p>
           {aiGuardConsoleUrl ? (
             <div className="space-actions">
@@ -1475,7 +1523,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 className="control-button control-button-primary"
                 data-testid="enterprise-guard-aiguard-link"
               >
-                <span>Ouvrir la console AI-Guard</span>
+                <span>
+                  {t("ui.spaces.settings.GuardSettings.ouvrir_la_console_ai_guard_f118dc")}
+                </span>
                 <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
               </a>
             </div>
@@ -1485,7 +1535,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
         <>
           <div className="space-form-grid guard-policy-selectors">
             <SmartField
-              label="Projet cible"
+              label={t("ui.components.wizards.WorkflowCreationWizard.projet_cible_f3bbc8")}
               value={activeProject ?? ""}
               options={projectsDir.projects.map((project) => ({
                 value: project.id,
@@ -1498,7 +1548,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               }}
             />
             <label className="space-field">
-              <span>Portée de l’isolation</span>
+              <span>{t("ui.spaces.settings.GuardSettings.portee_de_l_isolation_65e918")}</span>
               <select
                 className="control-input ovpt-select"
                 value={policyScopeKind}
@@ -1510,12 +1560,16 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   }
                 }}
               >
-                <option value="project">Projet sélectionné</option>
-                <option value="global">Tous les projets</option>
+                <option value="project">
+                  {t("ui.spaces.settings.GuardSettings.projet_selectionne_5d5f5e")}
+                </option>
+                <option value="global">
+                  {t("ui.components.AgentGovernanceActions.tous_les_projets_92b88c")}
+                </option>
               </select>
             </label>
             <label className="space-field">
-              <span>Mode d&apos;isolation cible</span>
+              <span>{t("ui.spaces.settings.GuardSettings.mode_d_isolation_cible_1485b2")}</span>
               <select
                 className="control-input ovpt-select"
                 value={targetIsolation}
@@ -1526,7 +1580,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   }
                 }}
               >
-                <option value="strict">Strict · confinement OS</option>
+                <option value="strict">
+                  {t("ui.spaces.settings.GuardSettings.strict_confinement_os_3300c0")}
+                </option>
                 <option value="standard">Standard</option>
               </select>
             </label>
@@ -1570,26 +1626,26 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 }
               }}
             >
-              Appliquer le mode {targetIsolation}
+              {t("ui.spaces.settings.GuardSettings.appliquer_le_mode_6f64f1")} {targetIsolation}
             </Button>
           </div>
           {!canSubmitPolicy && !submittingCmd ? (
             <p className="space-muted">
               {readOnlySession
-                ? "Modification désactivée en session lecture seule."
+                ? t("ui.spaces.settings.BudgetSettings.modification_desactivee_en_s_aec97d")
                 : policyScopeKind === "project" && !activeProject
-                  ? "Sélectionnez un projet cible ou passez sur la portée globale pour appliquer ce mode."
-                  : "Lecture de la politique active requise avant application."}
+                  ? t("ui.spaces.settings.GuardSettings.selectionnez_un_projet_cible_1e32a1")
+                  : t("ui.spaces.settings.GuardSettings.lecture_de_la_politique_acti_fa36a0")}
             </p>
           ) : null}
 
           <details className="space-subcard local-disclosure space-mt-3">
-            <summary>Configuration AI-Guard</summary>
+            <summary>{t("ui.spaces.settings.GuardSettings.configuration_ai_guard_97dcb1")}</summary>
             <div className="space-form-grid">
               <label className="space-field">
-                <span>Mode AI-Guard</span>
+                <span>{t("ui.spaces.settings.GuardSettings.mode_ai_guard_ecee51")}</span>
                 <select
-                  aria-label="Mode AI-Guard"
+                  aria-label={t("ui.spaces.settings.GuardSettings.mode_ai_guard_ecee51")}
                   className="control-input ovpt-select mono"
                   value={effectiveGuardMode}
                   onChange={(e) => {
@@ -1600,15 +1656,21 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     }
                   }}
                 >
-                  <option value="broker_only">Courtier local seul</option>
-                  <option value="guard_optional">Garde facultative · repli local (AI-Guard)</option>
-                  <option value="guard_required">Garde obligatoire (AI-Guard)</option>
+                  <option value="broker_only">
+                    {t("ui.spaces.settings.GuardSettings.courtier_local_seul_55825c")}
+                  </option>
+                  <option value="guard_optional">
+                    {t("ui.spaces.settings.GuardSettings.garde_facultative_repli_loca_b57ec0")}
+                  </option>
+                  <option value="guard_required">
+                    {t("ui.spaces.settings.GuardSettings.garde_obligatoire_ai_guard_3037bf")}
+                  </option>
                 </select>
               </label>
               <label className="space-field">
-                <span>Transport AI-Guard</span>
+                <span>{t("ui.spaces.settings.GuardSettings.transport_ai_guard_51d65f")}</span>
                 <select
-                  aria-label="Transport AI-Guard"
+                  aria-label={t("ui.spaces.settings.GuardSettings.transport_ai_guard_51d65f")}
                   className="control-input ovpt-select"
                   value={effectiveGuardMode === "broker_only" ? "none" : effectiveGuardTransport}
                   disabled={effectiveGuardMode === "broker_only"}
@@ -1618,10 +1680,18 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     setGuardTransportEdit(normalizeGuardTransport(e.currentTarget.value));
                   }}
                 >
-                  <option value="none">Aucun transport externe</option>
-                  <option value="https_tls">HTTPS chiffré (TLS)</option>
-                  <option value="https_mtls">HTTPS authentifié mutuellement (mTLS)</option>
-                  <option value="http">HTTP local uniquement</option>
+                  <option value="none">
+                    {t("ui.spaces.settings.GuardSettings.aucun_transport_externe_a8e4d7")}
+                  </option>
+                  <option value="https_tls">
+                    {t("ui.spaces.settings.GuardSettings.https_chiffre_tls_5ebb8b")}
+                  </option>
+                  <option value="https_mtls">
+                    {t("ui.spaces.settings.GuardSettings.https_authentifie_mutuelleme_c277e3")}
+                  </option>
+                  <option value="http">
+                    {t("ui.spaces.settings.GuardSettings.http_local_uniquement_8e70cc")}
+                  </option>
                 </select>
                 {guardTransportError ? (
                   <span role="alert" className="space-subtitle">
@@ -1630,9 +1700,13 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 ) : null}
               </label>
               <label className="space-field">
-                <span>Traitement des approbations AI-Guard</span>
+                <span>
+                  {t("ui.spaces.settings.GuardSettings.traitement_des_approbations__9ebdfc")}
+                </span>
                 <select
-                  aria-label="Traitement des approbations AI-Guard"
+                  aria-label={t(
+                    "ui.spaces.settings.GuardSettings.traitement_des_approbations__9ebdfc",
+                  )}
                   className="control-input ovpt-select mono"
                   value={
                     effectiveGuardMode === "broker_only"
@@ -1644,14 +1718,21 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     setGuardMappingEdit(normalizeGuardMappingProfile(e.currentTarget.value));
                   }}
                 >
-                  <option value="none_accepted">Aucun profil externe</option>
-                  <option value="unleash.guard_mapping.approval_v1">Approbation humaine v1</option>
+                  <option value="none_accepted">
+                    {t("ui.spaces.settings.GuardSettings.aucun_profil_externe_1d4617")}
+                  </option>
+                  <option value="unleash.guard_mapping.approval_v1">
+                    {t("ui.spaces.settings.GuardSettings.approbation_humaine_v1_0bbaf4")}
+                  </option>
                 </select>
               </label>
               <label className="space-field">
-                <span>Adresse AI-Guard{requiresExternalGuard ? " (obligatoire)" : ""}</span>
+                <span>
+                  {t("ui.spaces.settings.GuardSettings.adresse_ai_guard_6f3c3b")}
+                  {requiresExternalGuard ? " (obligatoire)" : ""}
+                </span>
                 <input
-                  aria-label="Adresse AI-Guard"
+                  aria-label={t("ui.spaces.settings.GuardSettings.adresse_ai_guard_6f3c3b")}
                   className="control-input mono"
                   value={effectiveGuardEndpoint}
                   placeholder="https://guard.local:8443 ou http://127.0.0.1:8080"
@@ -1670,7 +1751,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               </label>
               <div className="space-field">
                 <SmartField
-                  label="Référence secret AI-Guard"
+                  label={t("ui.spaces.settings.GuardSettings.reference_secret_ai_guard_4ae2c2")}
                   loading={secretRefsRead.state === "loading"}
                   value={effectiveGuardSecretRef}
                   options={
@@ -1691,8 +1772,8 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   }
                   emptyMessage={
                     secretRefsRead.state === "error"
-                      ? "Catalogue des références indisponible."
-                      : "Aucune référence de secret disponible."
+                      ? t("ui.spaces.settings.GuardSettings.catalogue_des_references_ind_658693")
+                      : t("ui.spaces.settings.GuardSettings.aucune_reference_de_secret_d_a350fc")
                   }
                   disabled={
                     effectiveGuardMode === "broker_only" || secretRefsRead.state !== "ready"
@@ -1705,7 +1786,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     className="space-muted"
                     data-testid="guard-secret-refs-loading"
                   >
-                    Chargement des références de secrets…
+                    {t("ui.spaces.settings.GuardSettings.chargement_des_references_de_d11a0f")}{" "}
                   </span>
                 ) : secretRefsRead.state === "error" ? (
                   <div
@@ -1713,25 +1794,27 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     className="space-error-box space-mt-1"
                     data-testid="guard-secret-refs-error"
                   >
-                    <span>Impossible de charger les références de secrets.</span>
+                    <span>
+                      {t("ui.spaces.settings.GuardSettings.impossible_de_charger_les_re_dc2158")}
+                    </span>
                     <Button
                       className="control-button"
                       onPress={() => {
                         setSecretsAttempt((n) => n + 1);
                       }}
                     >
-                      Réessayer les références
+                      {t("ui.spaces.settings.GuardSettings.reessayer_les_references_7d9bc2")}{" "}
                     </Button>
                   </div>
                 ) : secretRefs.length === 0 ? (
                   <span className="space-muted" data-testid="guard-secret-refs-empty">
-                    Aucune référence de secret enregistrée pour cet utilisateur.
+                    {t("ui.spaces.settings.GuardSettings.aucune_reference_de_secret_e_845ef3")}{" "}
                   </span>
                 ) : null}
               </div>
               {effectiveGuardMode === "guard_optional" ? (
                 <SmartField
-                  label="Politique de repli AI-Guard"
+                  label={t("ui.spaces.settings.GuardSettings.politique_de_repli_ai_guard_9c6a6a")}
                   value={effectiveGuardFallback}
                   options={[
                     {
@@ -1740,14 +1823,18 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                       keywords: [LOCAL_FALLBACK_POLICY],
                     },
                   ]}
-                  placeholder="Choisir le repli"
+                  placeholder={t("ui.spaces.settings.GuardSettings.choisir_le_repli_03e443")}
                   onValueChange={setGuardFallbackEdit}
                 />
               ) : null}
               <label className="space-field">
-                <span>Motif configuration AI-Guard</span>
+                <span>
+                  {t("ui.spaces.settings.GuardSettings.motif_configuration_ai_guard_f4a13a")}
+                </span>
                 <input
-                  aria-label="Motif configuration AI-Guard"
+                  aria-label={t(
+                    "ui.spaces.settings.GuardSettings.motif_configuration_ai_guard_f4a13a",
+                  )}
                   className="control-input"
                   value={guardConfigReason}
                   onChange={(e) => {
@@ -1757,10 +1844,14 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               </label>
             </div>
             <details className="local-disclosure space-mt-2">
-              <summary>Délais et cache AI-Guard</summary>
+              <summary>
+                {t("ui.spaces.settings.GuardSettings.delais_et_cache_ai_guard_39a171")}
+              </summary>
               <div className="space-form-grid space-mt-1">
                 <label className="space-field">
-                  <span>Délai d’évaluation (ms, 100 à 60 000)</span>
+                  <span>
+                    {t("ui.spaces.settings.GuardSettings.delai_d_evaluation_ms_100_a__28ecc0")}
+                  </span>
                   <input
                     type="number"
                     min={100}
@@ -1774,7 +1865,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   />
                 </label>
                 <label className="space-field">
-                  <span>Intervalle de santé (s, 5 à 3 600)</span>
+                  <span>
+                    {t("ui.spaces.settings.GuardSettings.intervalle_de_sante_s_5_a_3__3aa44b")}
+                  </span>
                   <input
                     type="number"
                     min={5}
@@ -1788,7 +1881,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   />
                 </label>
                 <label className="space-field">
-                  <span>Durée du cache de décision (s, 0 à 3 600)</span>
+                  <span>
+                    {t("ui.spaces.settings.GuardSettings.duree_du_cache_de_decision_s_6c86df")}
+                  </span>
                   <input
                     type="number"
                     min={0}
@@ -1804,8 +1899,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               </div>
               {!guardTimeoutsValid ? (
                 <p role="alert" className="space-subtitle space-mt-1">
-                  Vérifiez les bornes des délais (évaluation : 100–60 000 ms, santé : 5–3 600 s,
-                  cache : 0–3 600 s).
+                  {t("ui.spaces.settings.GuardSettings.verifiez_les_bornes_des_dela_cd91ba")}{" "}
                 </p>
               ) : null}
             </details>
@@ -1859,7 +1953,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   });
                 }}
               >
-                Enregistrer la configuration de garde
+                {t("ui.spaces.settings.GuardSettings.enregistrer_la_configuration_d8b4d6")}{" "}
               </Button>
               {effectiveGuardMode === "guard_optional" &&
               effectiveGuardFallback !== LOCAL_FALLBACK_POLICY ? (
@@ -1879,19 +1973,23 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             {!canSubmitGuardConfig && !submittingCmd ? (
               <p className="space-muted">
                 {readOnlySession
-                  ? "Configuration verrouillée en session lecture seule."
+                  ? t("ui.spaces.settings.GuardSettings.configuration_verrouillee_en_3b04e5")
                   : guardTransportError
                     ? guardTransportError
                     : guardEndpointError
                       ? guardEndpointError
                       : !guardTimeoutsValid
-                        ? "Corrigez les délais hors bornes avant d’enregistrer."
+                        ? t("ui.spaces.settings.GuardSettings.corrigez_les_delais_hors_bor_6d5368")
                         : !guardConfigReason.trim()
                           ? "Renseignez un motif pour enregistrer la configuration."
                           : effectiveGuardMode === "guard_optional" &&
                               effectiveGuardFallback !== LOCAL_FALLBACK_POLICY
-                            ? "Choisissez la politique de repli local préautorisée pour ce mode."
-                            : "Attendez la lecture complète de la politique active."}
+                            ? t(
+                                "ui.spaces.settings.GuardSettings.choisissez_la_politique_de_r_f526d2",
+                              )
+                            : t(
+                                "ui.spaces.settings.GuardSettings.attendez_la_lecture_complete_1e3fe9",
+                              )}
               </p>
             ) : null}
           </details>
@@ -1903,8 +2001,8 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
         onClose={() => {
           setInspectGuardOpen(false);
         }}
-        title="Détail de la garde de sécurité"
-        subtitle="État temps réel des protections, de l’isolation et des validations humaines."
+        title={t("ui.spaces.settings.GuardSettings.detail_de_la_garde_de_securi_ec2453")}
+        subtitle={t("ui.spaces.settings.GuardSettings.etat_temps_reel_des_protecti_d563a9")}
         badges={[
           {
             label:
@@ -2014,26 +2112,27 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             }
           }}
         >
-          <summary>Suspension d’un sujet</summary>
+          <summary>{t("ui.spaces.settings.GuardSettings.suspension_d_un_sujet_ae06fb")}</summary>
           {readOnlySession ? (
             <p
               className="space-warning-box space-mt-1"
               role="status"
               data-testid="suspend-readonly-notice"
             >
-              Mode consultation (lecture seule) : la suspension de sujets est désactivée pour cette
-              session.
+              {t("ui.spaces.settings.GuardSettings.mode_consultation_lecture_se_3b59f2")}{" "}
             </p>
           ) : null}
           <p className="space-muted space-mt-1" data-testid="suspend-global-scope-notice">
-            <strong>Portée globale (tous les projets) :</strong> la suspension bloque le sujet dans
-            l’ensemble des projets de cette instance, indépendamment du projet sélectionné.
+            <strong>
+              {t("ui.spaces.settings.GuardSettings.portee_globale_tous_les_proj_721051")}
+            </strong>{" "}
+            {t("ui.spaces.settings.GuardSettings.la_suspension_bloque_le_suje_44951f")}{" "}
           </p>
           <div className="space-form-grid space-mt-2">
             <label className="space-field">
-              <span>Type de sujet</span>
+              <span>{t("ui.spaces.settings.GuardSettings.type_de_sujet_6984c3")}</span>
               <select
-                aria-label="Type de sujet à suspendre"
+                aria-label={t("ui.spaces.settings.GuardSettings.type_de_sujet_a_suspendre_e5785d")}
                 className="control-input ovpt-select"
                 value={subjectKind}
                 disabled={readOnlySession || submittingCmd}
@@ -2057,16 +2156,22 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               >
                 <option value="agent">Agent</option>
                 <option value="actor">Acteur</option>
-                <option value="provider_account">Compte fournisseur IA</option>
-                <option value="connector_account">Compte connecteur</option>
-                <option value="skill">Compétence</option>
-                <option value="automation">Automatisation</option>
+                <option value="provider_account">
+                  {t("ui.spaces.settings.GuardSettings.compte_fournisseur_ia_c31d3d")}
+                </option>
+                <option value="connector_account">
+                  {t("ui.spaces.KnowledgeSpace.compte_connecteur_2bed56")}
+                </option>
+                <option value="skill">{t("ui.spaces.ChatSpace.competence_af548e")}</option>
+                <option value="automation">
+                  {t("ui.spaces.reportPresentation.automatisation_598357")}
+                </option>
                 <option value="client">Client</option>
                 <option value="workflow">Workflow</option>
               </select>
             </label>
             <SmartField
-              label="Rechercher un sujet par nom"
+              label={t("ui.spaces.settings.GuardSettings.rechercher_un_sujet_par_nom_b8ca86")}
               loading={subjectDirectoryRead.state === "loading"}
               value={resolvedSubject ? resolvedSubject.id : ""}
               options={subjectOptions.map((entry) => ({
@@ -2077,10 +2182,14 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               }))}
               emptyMessage={
                 subjectDirectoryRead.state === "error"
-                  ? "Catalogue de sujets indisponible : saisissez l’UUID ci-dessous."
-                  : `Aucun sujet « ${SUBJECT_KIND_LABELS[subjectKind]} » trouvé.`
+                  ? t("ui.spaces.settings.GuardSettings.catalogue_de_sujets_indispon_afac5a")
+                  : t("ui.spaces.settings.GuardSettings.aucun_sujet_p0_trouve_474689", {
+                      p0: SUBJECT_KIND_LABELS[subjectKind],
+                    })
               }
-              placeholder={`Rechercher (${SUBJECT_KIND_LABELS[subjectKind]})…`}
+              placeholder={t("ui.spaces.settings.GuardSettings.rechercher_p0_05ffc0", {
+                p0: SUBJECT_KIND_LABELS[subjectKind],
+              })}
               disabled={readOnlySession || submittingCmd}
               onValueChange={(nextId) => {
                 if (nextId) {
@@ -2092,11 +2201,11 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             <label className="space-field">
               <span>
                 {UUID_ONLY_SUBJECT_KINDS.has(subjectKind)
-                  ? "Identifiant UUID du sujet"
-                  : "Identifiant du sujet"}
+                  ? t("ui.spaces.settings.GuardSettings.identifiant_uuid_du_sujet_fbe09a")
+                  : t("ui.spaces.settings.GuardSettings.identifiant_du_sujet_d5a60d")}
               </span>
               <input
-                aria-label="Identifiant du sujet"
+                aria-label={t("ui.spaces.settings.GuardSettings.identifiant_du_sujet_d5a60d")}
                 className="control-input mono"
                 value={subjectId}
                 disabled={readOnlySession || submittingCmd}
@@ -2108,9 +2217,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               />
             </label>
             <label className="space-field">
-              <span>Motif de suspension</span>
+              <span>{t("ui.spaces.settings.GuardSettings.motif_de_suspension_e818b4")}</span>
               <input
-                aria-label="Motif de suspension"
+                aria-label={t("ui.spaces.settings.GuardSettings.motif_de_suspension_e818b4")}
                 className="control-input"
                 value={suspendReason}
                 disabled={readOnlySession || submittingCmd}
@@ -2122,8 +2231,8 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
           </div>
           {resolvedSubject ? (
             <p className="space-subtitle space-mt-1" data-testid="suspend-resolved-target">
-              Cible identifiée : <strong>{resolvedSubject.label}</strong> (
-              {SUBJECT_KIND_LABELS[subjectKind]})
+              {t("ui.spaces.settings.GuardSettings.cible_identifiee_49cea4")}{" "}
+              <strong>{resolvedSubject.label}</strong> ({SUBJECT_KIND_LABELS[subjectKind]})
             </p>
           ) : null}
           <Button
@@ -2139,17 +2248,17 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               setConfirmSuspendOpen(true);
             }}
           >
-            Suspendre le sujet (portée globale)
+            {t("ui.spaces.settings.GuardSettings.suspendre_le_sujet_portee_gl_09c5da")}{" "}
           </Button>
           <InlineConfirmDialog
             open={confirmSuspendOpen && !readOnlySession && subjectIdValid}
-            title="Confirmer la suspension globale ?"
+            title={t("ui.spaces.settings.GuardSettings.confirmer_la_suspension_glob_ff89ff")}
             description={`Type : ${SUBJECT_KIND_LABELS[subjectKind]} · Cible : ${
               resolvedSubject
                 ? `« ${resolvedSubject.label} » (${subjectId.trim()})`
                 : subjectId.trim()
             } · Portée : globale (tous les projets de l’instance) · Motif : ${suspendReason.trim()}.`}
-            confirmLabel="Confirmer la suspension globale"
+            confirmLabel={t("ui.spaces.settings.GuardSettings.confirmer_la_suspension_glob_b59a0c")}
             isPending={pendingOperation === "SuspendSubject"}
             testId="guard-suspend-confirm-dialog"
             onConfirm={() => {
@@ -2181,8 +2290,8 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             <p className="space-muted">
               {!subjectIdValid
                 ? UUID_ONLY_SUBJECT_KINDS.has(subjectKind)
-                  ? "Saisissez ou sélectionnez un identifiant UUID valide pour activer la suspension."
-                  : "Saisissez ou sélectionnez un identifiant valide pour activer la suspension."
+                  ? t("ui.spaces.settings.GuardSettings.saisissez_ou_selectionnez_un_53bd3d")
+                  : t("ui.spaces.settings.GuardSettings.saisissez_ou_selectionnez_un_fb5b60")
                 : "Renseignez un motif de suspension."}
             </p>
           ) : null}

@@ -21,6 +21,7 @@ import {
   useSpaceCommand,
   useUrlSearchParamSync,
 } from "./shared";
+import { t, useI18n } from "../i18n";
 
 export type OverviewFocusRequest = { readonly target: "create_project"; readonly nonce: number };
 
@@ -102,6 +103,7 @@ export function OverviewProjectControls({
   refresh: () => void;
   onMutation: (() => void) | undefined;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const { selectedProject } = projectsDir;
@@ -335,7 +337,8 @@ export function OverviewProjectControls({
   }, [requestedKind, selectGoalPreservingDraft, target?.nonce, target?.id, target?.filter]);
 
   const editGoalReason = selectedGoal
-    ? (reasons.get(selectedGoal.goalId) ?? "Révision depuis Vue d'ensemble")
+    ? (reasons.get(selectedGoal.goalId) ??
+      t("ui.spaces.OverviewProjectControls.revision_depuis_vue_d_ensemb_43c9f8"))
     : "";
 
   const cmd = useSpaceCommand(
@@ -592,7 +595,9 @@ export function OverviewProjectControls({
       };
       if (dirtyProjectFields.name || dirtyProjectFields.description || dirtyProjectFields.weight) {
         setRemoteProjectNotice(
-          `Révision distante ${String(selectedProject.revision)} relue : les champs non modifiés localement ont été mis à jour.`,
+          t("ui.spaces.OverviewProjectControls.revision_distante_p0_relue_l_5172e2", {
+            p0: String(selectedProject.revision),
+          }),
         );
       }
     }
@@ -623,7 +628,9 @@ export function OverviewProjectControls({
       };
       if (dirtyGoalFields.definitionRef || dirtyGoalFields.completionPolicy) {
         setRemoteGoalNotice(
-          `Révision ${String(selectedGoal.revision)} de l’objectif relue. Les champs non modifiés ont été actualisés.`,
+          t("ui.spaces.OverviewProjectControls.revision_p0_de_l_objectif_re_8c473d", {
+            p0: String(selectedGoal.revision),
+          }),
         );
       }
     }
@@ -704,11 +711,14 @@ export function OverviewProjectControls({
       ref={catalogRef}
       tabIndex={-1}
       className="space-stack"
-      aria-label="Projet et objectifs"
+      aria-label={t("ui.spaces.OverviewProjectControls.projet_et_objectifs_ce66fc")}
     >
       {requestedKind === "project" ? (
-        <section className="overview-directory" aria-label="Tous les projets">
-          <h3>Vos projets</h3>
+        <section
+          className="overview-directory"
+          aria-label={t("ui.components.AgentGovernanceActions.tous_les_projets_92b88c")}
+        >
+          <h3>{t("ui.spaces.OverviewProjectControls.vos_projets_4ddd10")}</h3>
           <ul className="catalog-list">
             {projectsDir.projects.map((project) => (
               <li key={project.id}>
@@ -730,10 +740,15 @@ export function OverviewProjectControls({
         </section>
       ) : null}
       {requestedKind === "goal" ? (
-        <section className="overview-directory" aria-label="Objectifs du projet">
+        <section
+          className="overview-directory"
+          aria-label={t("ui.spaces.OverviewProjectControls.objectifs_du_projet_9d584e")}
+        >
           <h3>
-            Objectifs ·{" "}
-            {allProjectsGoals ? "Tous les projets" : (selectedProject?.name ?? "Choisir un projet")}
+            {t("ui.spaces.OverviewProjectControls.objectifs_3063d7")}{" "}
+            {allProjectsGoals
+              ? t("ui.components.AgentGovernanceActions.tous_les_projets_92b88c")
+              : (selectedProject?.name ?? t("topbar.chooseProject"))}
           </h3>
           <div className="space-actions">
             <label className="space-checkbox-row">
@@ -744,7 +759,7 @@ export function OverviewProjectControls({
                   setActiveGoalsOnly(event.currentTarget.checked);
                 }}
               />
-              Objectifs actifs uniquement
+              {t("ui.spaces.OverviewProjectControls.objectifs_actifs_uniquement_bbff76")}{" "}
             </label>
             {canBrowseAllProjectsGoals ? (
               <label className="space-checkbox-row">
@@ -758,22 +773,27 @@ export function OverviewProjectControls({
                     });
                   }}
                 />
-                Tous les projets
+                {t("ui.components.AgentGovernanceActions.tous_les_projets_92b88c")}{" "}
               </label>
             ) : null}
           </div>
           {goalsRead.state === "loading" ? (
-            <p role="status">Chargement des objectifs…</p>
+            <p role="status">
+              {t("ui.spaces.OverviewProjectControls.chargement_des_objectifs_344bbb")}
+            </p>
           ) : goalsRead.state === "error" ? (
             <div className="space-error-box" role="alert">
-              <span>Impossible de charger les objectifs.</span>
+              <span>
+                {t("ui.spaces.OverviewProjectControls.impossible_de_charger_les_ob_25bf8a")}
+              </span>
               <Button className="control-button" onPress={refresh}>
-                Réessayer
+                {t("errorBoundary.retry")}{" "}
               </Button>
             </div>
           ) : displayedDirectoryGoals.length === 0 ? (
             <p className="space-empty-note">
-              Aucun objectif {activeGoalsOnly ? "actif " : ""}
+              {t("ui.spaces.OverviewProjectControls.aucun_objectif_6765b6")}{" "}
+              {activeGoalsOnly ? "actif " : ""}
               {allProjectsGoals ? "dans vos projets." : "dans ce projet."}
             </p>
           ) : (
@@ -814,11 +834,11 @@ export function OverviewProjectControls({
                   void loadMoreGoals();
                 }}
               >
-                Charger plus d’objectifs
+                {t("ui.spaces.OverviewProjectControls.charger_plus_d_objectifs_350820")}{" "}
               </Button>
               {scopedExtraGoals?.error ? (
                 <span role="alert" className="space-muted">
-                  Impossible de charger les objectifs suivants.
+                  {t("ui.spaces.OverviewProjectControls.impossible_de_charger_les_ob_fa4f99")}{" "}
                 </span>
               ) : null}
             </div>
@@ -834,7 +854,9 @@ export function OverviewProjectControls({
               setCreateOpened((open) => !open);
             }}
           >
-            {showProjectForm ? "Fermer la création de projet" : "Nouveau projet"}
+            {showProjectForm
+              ? t("ui.spaces.OverviewProjectControls.fermer_la_creation_de_projet_bb0d4e")
+              : t("topbar.newProject")}
           </Button>
           <Button
             className="control-button"
@@ -843,7 +865,9 @@ export function OverviewProjectControls({
               setGoalOpened((open) => !open);
             }}
           >
-            {showGoalForm ? "Fermer la création d’objectif" : "Ajouter un objectif"}
+            {showGoalForm
+              ? t("ui.spaces.OverviewProjectControls.fermer_la_creation_d_objecti_0ccba2")
+              : t("ui.spaces.OverviewProjectControls.ajouter_un_objectif_659617")}
           </Button>
         </div>
       ) : null}
@@ -851,19 +875,19 @@ export function OverviewProjectControls({
         {showProjectForm ? (
           <form
             className="space-inline-form space-subcard"
-            aria-label="Création de projet"
+            aria-label={t("ui.spaces.OverviewProjectControls.creation_de_projet_c31a60")}
             onSubmit={(event) => {
               event.preventDefault();
               void handleCreateProject();
             }}
           >
             <label className="space-field">
-              <span>Nom du projet</span>
+              <span>{t("ui.spaces.OverviewProjectControls.nom_du_projet_12dd0c")}</span>
               <input
                 ref={createProjectInputRef}
                 className="control-input"
                 value={projectName}
-                placeholder="Ex : Atlas"
+                placeholder={t("ui.spaces.OverviewProjectControls.ex_atlas_ddf55c")}
                 onChange={(e) => {
                   creationEdits.current.project++;
                   setProjectName(e.currentTarget.value);
@@ -876,7 +900,7 @@ export function OverviewProjectControls({
               isPending={cmd.state.kind === "submitting"}
               isDisabled={readOnlySession || cmd.state.kind === "submitting" || !projectName.trim()}
             >
-              Créer le projet
+              {t("ui.spaces.OverviewProjectControls.creer_le_projet_c75443")}{" "}
             </Button>
           </form>
         ) : null}
@@ -884,7 +908,7 @@ export function OverviewProjectControls({
         {showGoalForm ? (
           <form
             className="space-inline-form space-subcard"
-            aria-label="Création d’un objectif"
+            aria-label={t("ui.spaces.OverviewProjectControls.creation_d_un_objectif_3114da")}
             onSubmit={(event) => {
               event.preventDefault();
               void handleCreateGoal();
@@ -892,7 +916,7 @@ export function OverviewProjectControls({
           >
             {!projectsDir.isGlobal ? (
               <SmartField
-                label="Projet de l’objectif"
+                label={t("ui.spaces.OverviewProjectControls.projet_de_l_objectif_d6a9ae")}
                 options={projectsDir.projects.map((project) => ({
                   value: project.id,
                   label: project.name,
@@ -904,11 +928,11 @@ export function OverviewProjectControls({
               />
             ) : null}
             <label className="space-field">
-              <span>Titre de l’objectif</span>
+              <span>{t("ui.spaces.OverviewProjectControls.titre_de_l_objectif_a6c1ff")}</span>
               <input
                 className="control-input"
                 value={goalTitle}
-                placeholder="Ex : Livrer lot M5"
+                placeholder={t("ui.spaces.OverviewProjectControls.ex_livrer_lot_m5_b62eb1")}
                 onChange={(e) => {
                   creationEdits.current.goal++;
                   setGoalTitle(e.currentTarget.value);
@@ -926,7 +950,7 @@ export function OverviewProjectControls({
                 !goalTitle.trim()
               }
             >
-              Créer l’objectif
+              {t("ui.spaces.OverviewProjectControls.creer_l_objectif_cdbe88")}{" "}
             </Button>
           </form>
         ) : null}
@@ -935,7 +959,7 @@ export function OverviewProjectControls({
       {selectedProject ? (
         <section
           className="space-subcard space-mt-3"
-          aria-label="Détail et révision du projet ou de l’objectif"
+          aria-label={t("ui.spaces.OverviewProjectControls.detail_et_revision_du_projet_3acd60")}
         >
           <div className="panel-header">
             <div>
@@ -943,26 +967,36 @@ export function OverviewProjectControls({
               {/* AUI-0801 : distingue chargement, erreur, cible introuvable et absence réelle d’objectif. */}
               <div className="space-muted">
                 {goalsRead.state === "loading" && goals.length === 0 ? (
-                  <span role="status">Chargement des objectifs…</span>
+                  <span role="status">
+                    {t("ui.spaces.OverviewProjectControls.chargement_des_objectifs_344bbb")}
+                  </span>
                 ) : goalsRead.state === "error" && goals.length === 0 ? (
                   <span role="alert">
-                    Impossible de charger les objectifs.{" "}
+                    {t("ui.spaces.OverviewProjectControls.impossible_de_charger_les_ob_25bf8a")}{" "}
                     <Button className="control-button" onPress={refresh}>
-                      Réessayer
+                      {t("errorBoundary.retry")}{" "}
                     </Button>
                   </span>
                 ) : needsDirectGoalLookup && directGoalRead.state === "loading" ? (
-                  <span role="status">Recherche de l’objectif demandé…</span>
+                  <span role="status">
+                    {t("ui.spaces.OverviewProjectControls.recherche_de_l_objectif_dema_fb3bfd")}
+                  </span>
                 ) : directGoalReadFailed ? (
-                  <span>Vérification de l’objectif demandé en échec</span>
+                  <span>
+                    {t("ui.spaces.OverviewProjectControls.verification_de_l_objectif_d_8ffe3b")}
+                  </span>
                 ) : directGoalWrongProject ? (
-                  <span>Objectif demandé rattaché à un autre projet</span>
+                  <span>
+                    {t("ui.spaces.OverviewProjectControls.objectif_demande_rattache_a__309e9e")}
+                  </span>
                 ) : missingRequestedGoal ? (
-                  <span>Objectif demandé introuvable</span>
+                  <span>
+                    {t("ui.spaces.OverviewProjectControls.objectif_demande_introuvable_8b73b2")}
+                  </span>
                 ) : selectedGoal ? (
                   selectedGoal.title
                 ) : (
-                  "Aucun objectif sur ce projet"
+                  t("ui.spaces.OverviewProjectControls.aucun_objectif_sur_ce_projet_28905c")
                 )}
               </div>
             </div>
@@ -981,15 +1015,15 @@ export function OverviewProjectControls({
             >
               {readOnlySession
                 ? showInlineRevise
-                  ? "Fermer l’aperçu"
+                  ? t("ui.spaces.OverviewProjectControls.fermer_l_apercu_79dfe3")
                   : selectedGoal
-                    ? "Consulter le projet et l’objectif"
-                    : "Consulter le projet"
+                    ? t("ui.spaces.OverviewProjectControls.consulter_le_projet_et_l_obj_e0f632")
+                    : t("ui.spaces.OverviewProjectControls.consulter_le_projet_367c64")
                 : showInlineRevise
-                  ? "Fermer la modification"
+                  ? t("ui.spaces.OverviewProjectControls.fermer_la_modification_982a89")
                   : selectedGoal
-                    ? "Modifier le projet ou l’objectif"
-                    : "Modifier le projet"}
+                    ? t("ui.spaces.OverviewProjectControls.modifier_le_projet_ou_l_obje_76991e")
+                    : t("ui.spaces.OverviewProjectControls.modifier_le_projet_64e99f")}
             </Button>
           </div>
 
@@ -1000,8 +1034,9 @@ export function OverviewProjectControls({
               data-testid="direct-goal-read-error"
             >
               <span>
-                Impossible de relire l’objectif demandé (
-                <code className="mono">{selectedGoalId}</code>) : la vérification a échoué.
+                {t("ui.spaces.OverviewProjectControls.impossible_de_relire_l_objec_6f3479")}{" "}
+                <code className="mono">{selectedGoalId}</code>
+                {t("ui.spaces.OverviewProjectControls.la_verification_a_echoue_e13ae5")}{" "}
               </span>
               <div className="space-actions">
                 <Button
@@ -1010,7 +1045,7 @@ export function OverviewProjectControls({
                     setDirectGoalRetry((n) => n + 1);
                   }}
                 >
-                  Réessayer la lecture
+                  {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
                 </Button>
                 {goals.length > 0 ? (
                   <Button
@@ -1019,7 +1054,9 @@ export function OverviewProjectControls({
                       setSelectedGoalId(null);
                     }}
                   >
-                    Sélectionner un objectif disponible
+                    {t(
+                      "ui.spaces.OverviewProjectControls.selectionner_un_objectif_dis_3bee67",
+                    )}{" "}
                   </Button>
                 ) : null}
               </div>
@@ -1031,8 +1068,9 @@ export function OverviewProjectControls({
               data-testid="direct-goal-wrong-project"
             >
               <span>
-                L’objectif demandé (<code className="mono">{selectedGoalId}</code>) appartient à un
-                autre projet.
+                {t("ui.spaces.OverviewProjectControls.l_objectif_demande_8110e7")}
+                <code className="mono">{selectedGoalId}</code>
+                {t("ui.spaces.OverviewProjectControls.appartient_a_un_autre_projet_92a0e3")}{" "}
               </span>
               {goals.length > 0 ? (
                 <Button
@@ -1041,15 +1079,16 @@ export function OverviewProjectControls({
                     setSelectedGoalId(null);
                   }}
                 >
-                  Sélectionner un objectif disponible
+                  {t("ui.spaces.OverviewProjectControls.selectionner_un_objectif_dis_3bee67")}{" "}
                 </Button>
               ) : null}
             </div>
           ) : missingRequestedGoal ? (
             <div className="space-error-box space-mt-2" role="alert">
               <span>
-                L’objectif demandé (<code className="mono">{selectedGoalId}</code>) est introuvable
-                dans ce projet.
+                {t("ui.spaces.OverviewProjectControls.l_objectif_demande_8110e7")}
+                <code className="mono">{selectedGoalId}</code>
+                {t("ui.spaces.OverviewProjectControls.est_introuvable_dans_ce_proj_7f1ef5")}{" "}
               </span>
               <div className="space-actions">
                 <Button
@@ -1058,7 +1097,7 @@ export function OverviewProjectControls({
                     setDirectGoalRetry((n) => n + 1);
                   }}
                 >
-                  Réessayer la lecture
+                  {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
                 </Button>
                 {goals.length > 0 ? (
                   <Button
@@ -1067,7 +1106,9 @@ export function OverviewProjectControls({
                       setSelectedGoalId(null);
                     }}
                   >
-                    Sélectionner un objectif disponible
+                    {t(
+                      "ui.spaces.OverviewProjectControls.selectionner_un_objectif_dis_3bee67",
+                    )}{" "}
                   </Button>
                 ) : null}
               </div>
@@ -1077,15 +1118,15 @@ export function OverviewProjectControls({
           {showInlineRevise && readOnlySession ? (
             <div className="space-mt-2 space-stack" data-testid="inline-revise-readonly-preview">
               <p className="space-muted">
-                Consultation seule : les modifications sont désactivées pour cette session.
+                {t("ui.spaces.OverviewProjectControls.consultation_seule_les_modif_4169db")}{" "}
               </p>
               <dl className="space-kv-list">
                 <div>
-                  <dt>Projet</dt>
+                  <dt>{t("ui.components.WorkflowRunPanel.projet_a9de3a")}</dt>
                   <dd>{selectedProject.name}</dd>
                 </div>
                 <div>
-                  <dt>Description</dt>
+                  <dt>{t("ui.components.ui.StructuredDetailModal.description_55f8eb")}</dt>
                   <dd>{selectedProject.description || "—"}</dd>
                 </div>
                 <div>
@@ -1095,15 +1136,17 @@ export function OverviewProjectControls({
                 {selectedGoal ? (
                   <>
                     <div>
-                      <dt>Objectif</dt>
+                      <dt>{t("ui.components.wizards.WorkflowCreationWizard.objectif_47d1c2")}</dt>
                       <dd>{selectedGoal.title}</dd>
                     </div>
                     <div>
-                      <dt>Politique de clôture</dt>
+                      <dt>{t("ui.spaces.OverviewProjectControls.politique_de_cloture_a3545a")}</dt>
                       <dd>{formatEnumLabel(selectedGoal.completionPolicy)}</dd>
                     </div>
                     <div>
-                      <dt>Référence technique de l’objectif</dt>
+                      <dt>
+                        {t("ui.spaces.OverviewProjectControls.reference_technique_de_l_obj_01a791")}
+                      </dt>
                       <dd className="mono">{selectedGoal.definitionRef || "—"}</dd>
                     </div>
                   </>
@@ -1121,7 +1164,9 @@ export function OverviewProjectControls({
               ) : null}
               <div className="space-form-grid">
                 <label className="space-field">
-                  <span>Nom mis à jour du projet</span>
+                  <span>
+                    {t("ui.spaces.OverviewProjectControls.nom_mis_a_jour_du_projet_1f008f")}
+                  </span>
                   <input
                     className="control-input"
                     value={editProjectName}
@@ -1132,7 +1177,7 @@ export function OverviewProjectControls({
                   />
                 </label>
                 <label className="space-field">
-                  <span>Description du projet</span>
+                  <span>{t("ui.spaces.OverviewProjectControls.description_du_projet_7a3c0a")}</span>
                   <input
                     className="control-input"
                     value={editProjectDesc}
@@ -1143,7 +1188,7 @@ export function OverviewProjectControls({
                   />
                 </label>
                 <label className="space-field">
-                  <span>Poids (1..10)</span>
+                  <span>{t("ui.spaces.OverviewProjectControls.poids_1_10_fdbb6f")}</span>
                   <input
                     type="number"
                     min={1}
@@ -1161,7 +1206,7 @@ export function OverviewProjectControls({
               </div>
               {projectWeightInvalid ? (
                 <p className="space-error-box space-mt-1" role="alert">
-                  Le poids doit être un entier compris entre 1 et 10.
+                  {t("ui.spaces.OverviewProjectControls.le_poids_doit_etre_un_entier_5647ec")}{" "}
                 </p>
               ) : null}
               <div className="space-actions space-mt-2">
@@ -1201,7 +1246,7 @@ export function OverviewProjectControls({
                     });
                   }}
                 >
-                  Enregistrer projet
+                  {t("ui.spaces.OverviewProjectControls.enregistrer_projet_d4e0b7")}{" "}
                 </Button>
                 {hasDirtyProject || hasDirtyGoal ? (
                   <Button
@@ -1212,7 +1257,9 @@ export function OverviewProjectControls({
                       setConflictTarget(null);
                     }}
                   >
-                    Abandonner les modifications
+                    {t(
+                      "ui.spaces.OverviewProjectControls.abandonner_les_modifications_bc4dc9",
+                    )}{" "}
                   </Button>
                 ) : null}
                 {conflictTarget === "project" ? (
@@ -1223,7 +1270,9 @@ export function OverviewProjectControls({
                         refresh();
                       }}
                     >
-                      Comparer à la révision relue
+                      {t(
+                        "ui.spaces.OverviewProjectControls.comparer_a_la_revision_relue_663aad",
+                      )}{" "}
                     </Button>
                     <Button
                       className="control-button"
@@ -1232,7 +1281,9 @@ export function OverviewProjectControls({
                         setConflictTarget(null);
                       }}
                     >
-                      Adopter la révision serveur
+                      {t(
+                        "ui.spaces.OverviewProjectControls.adopter_la_revision_serveur_5615f8",
+                      )}{" "}
                     </Button>
                   </>
                 ) : null}
@@ -1246,11 +1297,16 @@ export function OverviewProjectControls({
                   data-testid="revise-conflict-compare"
                 >
                   <span>
-                    Votre saisie projet : « {editProjectName} » (description : «{" "}
-                    {editProjectDesc || "—"} », poids : {editProjectWeightText || "—"}) · Valeur
-                    serveur actuelle (rév {String(selectedProject.revision)}) : «{" "}
-                    {selectedProject.name} » (description : « {selectedProject.description || "—"}{" "}
-                    », poids : {String(selectedProject.weight || 1)})
+                    {t("ui.spaces.OverviewProjectControls.votre_saisie_projet_3bcc4a")}{" "}
+                    {editProjectName} {t("ui.spaces.OverviewProjectControls.description_4a5954")}{" "}
+                    {editProjectDesc || "—"} {t("ui.spaces.OverviewProjectControls.poids_96276d")}{" "}
+                    {editProjectWeightText || "—"}
+                    {t("ui.spaces.OverviewProjectControls.valeur_serveur_actuelle_rev_95f953")}{" "}
+                    {String(selectedProject.revision)}) : « {selectedProject.name}{" "}
+                    {t("ui.spaces.OverviewProjectControls.description_4a5954")}{" "}
+                    {selectedProject.description || "—"}{" "}
+                    {t("ui.spaces.OverviewProjectControls.poids_96276d")}{" "}
+                    {String(selectedProject.weight || 1)})
                   </span>
                 </div>
               ) : null}
@@ -1265,7 +1321,7 @@ export function OverviewProjectControls({
                 <div className="space-form-grid space-mt-3">
                   <div className="space-stack">
                     <SmartField
-                      label="Objectif sélectionné"
+                      label={t("ui.spaces.OverviewProjectControls.objectif_selectionne_5e51b8")}
                       options={goals.map((goal) => ({ value: goal.goalId, label: goal.title }))}
                       value={selectedGoal.goalId}
                       onValueChange={(id) => {
@@ -1285,20 +1341,28 @@ export function OverviewProjectControls({
                             void loadMoreGoals();
                           }}
                         >
-                          Charger plus d’objectifs
+                          {t(
+                            "ui.spaces.OverviewProjectControls.charger_plus_d_objectifs_350820",
+                          )}{" "}
                         </Button>
                         {scopedExtraGoals?.error ? (
                           <span role="alert" className="space-muted">
-                            Impossible de charger les objectifs suivants.
+                            {t(
+                              "ui.spaces.OverviewProjectControls.impossible_de_charger_les_ob_fa4f99",
+                            )}{" "}
                           </span>
                         ) : null}
                       </div>
                     ) : null}
                   </div>
                   <details className="ovpt-disclosure space-muted">
-                    <summary>Référence technique de l’objectif</summary>
+                    <summary>
+                      {t("ui.spaces.OverviewProjectControls.reference_technique_de_l_obj_01a791")}
+                    </summary>
                     <label className="space-field">
-                      <span>Référence de définition de l’objectif</span>
+                      <span>
+                        {t("ui.spaces.OverviewProjectControls.reference_de_definition_de_l_b0b757")}
+                      </span>
                       <input
                         className="control-input mono"
                         value={editGoalDefRef}
@@ -1311,7 +1375,9 @@ export function OverviewProjectControls({
                     </label>
                   </details>
                   <label className="space-field">
-                    <span>Politique de clôture</span>
+                    <span>
+                      {t("ui.spaces.OverviewProjectControls.politique_de_cloture_a3545a")}
+                    </span>
                     <select
                       className="control-input ovpt-select"
                       value={editGoalPolicy}
@@ -1323,13 +1389,21 @@ export function OverviewProjectControls({
                         }
                       }}
                     >
-                      <option value="human">Validation humaine</option>
-                      <option value="mechanical">Clôture automatique</option>
-                      <option value="owner_agent">Agent responsable</option>
+                      <option value="human">
+                        {t("ui.spaces.OverviewProjectControls.validation_humaine_cb22f5")}
+                      </option>
+                      <option value="mechanical">
+                        {t("ui.spaces.OverviewProjectControls.cloture_automatique_122ec6")}
+                      </option>
+                      <option value="owner_agent">
+                        {t("ui.spaces.OverviewProjectControls.agent_responsable_304916")}
+                      </option>
                     </select>
                   </label>
                   <label className="space-field">
-                    <span>Motif de la révision</span>
+                    <span>
+                      {t("ui.spaces.OverviewProjectControls.motif_de_la_revision_951250")}
+                    </span>
                     <input
                       className="control-input"
                       value={editGoalReason}
@@ -1355,11 +1429,13 @@ export function OverviewProjectControls({
                       void loadMoreGoals();
                     }}
                   >
-                    Charger plus d’objectifs
+                    {t("ui.spaces.OverviewProjectControls.charger_plus_d_objectifs_350820")}{" "}
                   </Button>
                   {scopedExtraGoals?.error ? (
                     <span role="alert" className="space-muted">
-                      Impossible de charger les objectifs suivants.
+                      {t(
+                        "ui.spaces.OverviewProjectControls.impossible_de_charger_les_ob_fa4f99",
+                      )}{" "}
                     </span>
                   ) : null}
                 </div>
@@ -1367,8 +1443,7 @@ export function OverviewProjectControls({
 
               {goalDefRefClearedError ? (
                 <p className="space-error-box space-mt-2" role="alert">
-                  La référence de l’objectif ne peut pas être vide : conservez ou remplacez sa
-                  valeur.
+                  {t("ui.spaces.OverviewProjectControls.la_reference_de_l_objectif_n_3e5509")}{" "}
                 </p>
               ) : null}
 
@@ -1400,11 +1475,13 @@ export function OverviewProjectControls({
                       });
                     }}
                   >
-                    Enregistrer l’objectif
+                    {t("ui.spaces.KnowledgeDiscovery.enregistrer_l_objectif_54634c")}{" "}
                   </Button>
                   {!editGoalReason.trim() && !editGoalDefRef.trim() && !goalDefRefClearedError ? (
                     <span className="space-muted">
-                      Renseignez un motif de révision pour enregistrer l’objectif.
+                      {t(
+                        "ui.spaces.OverviewProjectControls.renseignez_un_motif_de_revis_d6adc9",
+                      )}{" "}
                     </span>
                   ) : null}
                   {conflictTarget === "goal" ? (
@@ -1415,7 +1492,9 @@ export function OverviewProjectControls({
                           refresh();
                         }}
                       >
-                        Comparer à la révision relue
+                        {t(
+                          "ui.spaces.OverviewProjectControls.comparer_a_la_revision_relue_663aad",
+                        )}{" "}
                       </Button>
                       <Button
                         className="control-button"
@@ -1424,7 +1503,9 @@ export function OverviewProjectControls({
                           setConflictTarget(null);
                         }}
                       >
-                        Adopter la révision serveur
+                        {t(
+                          "ui.spaces.OverviewProjectControls.adopter_la_revision_serveur_5615f8",
+                        )}{" "}
                       </Button>
                     </>
                   ) : null}
@@ -1438,8 +1519,9 @@ export function OverviewProjectControls({
                   data-testid="revise-conflict-compare"
                 >
                   <span>
-                    Votre saisie pour cet objectif « {editGoalDefRef} » (
-                    {formatEnumLabel(editGoalPolicy)}) · Valeur serveur actuelle (rév{" "}
+                    {t("ui.spaces.OverviewProjectControls.votre_saisie_pour_cet_object_68db25")}{" "}
+                    {editGoalDefRef} » ({formatEnumLabel(editGoalPolicy)}
+                    {t("ui.spaces.OverviewProjectControls.valeur_serveur_actuelle_rev_95f953")}{" "}
                     {String(selectedGoal.revision)}) : « {selectedGoal.definitionRef} » (
                     {formatEnumLabel(selectedGoal.completionPolicy)})
                   </span>

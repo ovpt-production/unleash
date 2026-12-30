@@ -15,6 +15,7 @@ import {
   useSpaceCommand,
 } from "../shared";
 import { decodeDaemonMeta, decodeSettings } from "./settingsReads";
+import { t, useI18n } from "../../i18n";
 
 const STATUS_REQUEST = { project_id: null, payload: {} };
 const USER_SETTINGS_REQUEST = {
@@ -31,6 +32,7 @@ export function MaintenanceSettings({
   projectId?: string | null | undefined;
   onMutation?: (() => void) | undefined;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const isDemoMode =
     runtime.runtimeMode === "demo" ||
@@ -110,8 +112,8 @@ export function MaintenanceSettings({
     settingsRead.state === "ready"
       ? settingsRead.data.retentionVersion
       : settingsRead.state === "loading"
-        ? "Lecture de la politique de rétention en cours…"
-        : "Indisponible (échec de lecture de la politique)";
+        ? t("ui.spaces.settings.MaintenanceSettings.lecture_de_la_politique_de_r_2f3b2f")
+        : t("ui.spaces.settings.MaintenanceSettings.indisponible_echec_de_lectur_ad3037");
   const canStopDaemon = Boolean(
     !readOnlySession &&
     !submitting &&
@@ -124,23 +126,25 @@ export function MaintenanceSettings({
   return (
     <section
       className="panel-card space-panel"
-      aria-label="Maintenance, rétention et état du service"
+      aria-label={t("ui.spaces.settings.MaintenanceSettings.maintenance_retention_et_eta_23831d")}
     >
       <div className="panel-header">
         <div>
-          <h3 className="panel-title">Maintenance</h3>
+          <h3 className="panel-title">
+            {t("ui.spaces.settings.MaintenanceSettings.maintenance_94de30")}
+          </h3>
           <p className="space-subtitle">
             {isDemoMode
-              ? "Démonstration avec données synthétiques (état du service simulé)"
+              ? t("ui.spaces.settings.MaintenanceSettings.demonstration_avec_donnees_s_5d1dc3")
               : statusRead.state === "ready" && statusRead.data.mode
                 ? formatEnumLabel(statusRead.data.mode)
                 : statusRead.state === "error"
-                  ? "État du service indisponible"
-                  : "Lecture de l’état du service…"}
+                  ? t("ui.components.ui.GlobalHealthPill.etat_du_service_indisponible_94945e")
+                  : t("ui.spaces.settings.MaintenanceSettings.lecture_de_l_etat_du_service_50215d")}
           </p>
         </div>
         <Button className="control-button" onPress={refresh}>
-          Actualiser l’état
+          {t("ui.components.HomeConnectionNotice.actualiser_l_etat_28244a")}{" "}
         </Button>
       </div>
 
@@ -164,16 +168,16 @@ export function MaintenanceSettings({
             });
           }}
         >
-          Reconstruire l’index
+          {t("ui.spaces.KnowledgeIndexAction.reconstruire_l_index_7fa85a")}{" "}
         </Button>
       </div>
       {projectId ? (
         <p className="space-muted">
-          Portée de la reconstruction d’index : projet actif uniquement.
+          {t("ui.spaces.settings.MaintenanceSettings.portee_de_la_reconstruction__07b5b6")}{" "}
         </p>
       ) : (
         <p className="space-muted">
-          Sélectionnez un projet actif dans la barre supérieure pour reconstruire son index.
+          {t("ui.spaces.settings.MaintenanceSettings.selectionnez_un_projet_actif_339412")}{" "}
         </p>
       )}
 
@@ -184,9 +188,7 @@ export function MaintenanceSettings({
           data-testid="maintenance-k8s-managed-notice"
         >
           <span>
-            Le cycle de vie, la rétention et le redémarrage de cet espace confiné sont gérés
-            automatiquement par AI-Guard. L’arrêt manuel du service et la purge destructive sont
-            désactivés.
+            {t("ui.spaces.settings.MaintenanceSettings.le_cycle_de_vie_la_retention_d34c03")}{" "}
           </span>
         </div>
       ) : (
@@ -201,13 +203,13 @@ export function MaintenanceSettings({
             }
           }}
         >
-          <summary>Entretien avancé</summary>
+          <summary>{t("ui.spaces.settings.MaintenanceSettings.entretien_avance_dc041d")}</summary>
           <div className="space-warning-box space-mt-3" data-testid="maintenance-purge-scope-box">
             <p className="space-muted">
-              <strong>Portée utilisateur (tous les projets) :</strong> cette purge s’applique à
-              l’ensemble de l’historique du compte utilisateur (événements, journaux et instantanés
-              expirés de tous les projets) et ne se limite pas au projet actif. Politique de
-              rétention :{" "}
+              <strong>
+                {t("ui.spaces.settings.MaintenanceSettings.portee_utilisateur_tous_les__001839")}
+              </strong>{" "}
+              {t("ui.spaces.settings.MaintenanceSettings.cette_purge_s_applique_a_l_e_42cf4c")}{" "}
               <span className={retentionReady ? "mono" : undefined}>{activeRetentionPolicy}</span>.
             </p>
             {settingsRead.state === "error" ? (
@@ -217,11 +219,14 @@ export function MaintenanceSettings({
                 data-testid="maintenance-retention-error"
               >
                 <span>
-                  Impossible de lire la politique de rétention active : la purge est verrouillée
-                  tant que la politique n’est pas vérifiée.
+                  {t(
+                    "ui.spaces.settings.MaintenanceSettings.impossible_de_lire_la_politi_7a69d5",
+                  )}{" "}
                 </span>
                 <Button className="control-button" onPress={refresh}>
-                  Relire la politique de rétention
+                  {t(
+                    "ui.spaces.settings.MaintenanceSettings.relire_la_politique_de_reten_ea3c88",
+                  )}{" "}
                 </Button>
               </div>
             ) : null}
@@ -235,8 +240,9 @@ export function MaintenanceSettings({
                 }}
               />
               <span>
-                Confirmer la purge irréversible de l’historique utilisateur (tous les projets) selon
-                la politique de rétention
+                {t(
+                  "ui.spaces.settings.MaintenanceSettings.confirmer_la_purge_irreversi_55870f",
+                )}{" "}
               </span>
             </label>
             <Button
@@ -260,14 +266,16 @@ export function MaintenanceSettings({
                 });
               }}
             >
-              Purger l’historique
+              {t("ui.spaces.settings.MaintenanceSettings.purger_l_historique_1c92c4")}{" "}
             </Button>
           </div>
 
           <div className="space-warning-box space-mt-3">
             <p className="space-muted">
-              <strong>Portée service local :</strong> l’arrêt contrôlé interrompt le service Unleash
-              pour l’ensemble des projets et sessions connectées.
+              <strong>
+                {t("ui.spaces.settings.MaintenanceSettings.portee_service_local_0c7979")}
+              </strong>{" "}
+              {t("ui.spaces.settings.MaintenanceSettings.l_arret_controle_interrompt__7ff0ac")}{" "}
             </p>
             <label className="space-checkbox">
               <input
@@ -277,7 +285,9 @@ export function MaintenanceSettings({
                   setConfirmStopDaemon(e.currentTarget.checked);
                 }}
               />
-              <span>Confirmer l’arrêt contrôlé du service Unleash</span>
+              <span>
+                {t("ui.spaces.settings.MaintenanceSettings.confirmer_l_arret_controle_d_1d8679")}
+              </span>
             </label>
             <Button
               className="control-button"
@@ -299,19 +309,23 @@ export function MaintenanceSettings({
                 });
               }}
             >
-              Arrêter le service
+              {t("ui.spaces.settings.MaintenanceSettings.arreter_le_service_ca533c")}{" "}
             </Button>
           </div>
 
           <details className="local-disclosure space-mt-2">
-            <summary>Détails techniques de rétention</summary>
+            <summary>
+              {t("ui.spaces.settings.MaintenanceSettings.details_techniques_de_retent_d200da")}
+            </summary>
             <p className="space-muted" data-testid="maintenance-retention-details">
-              Politique de rétention active :{" "}
+              {t("ui.spaces.settings.MaintenanceSettings.politique_de_retention_activ_ba8c0b")}{" "}
               {settingsRead.state === "ready"
-                ? `${settingsRead.data.retentionVersion} (portée utilisateur)`
+                ? t("ui.spaces.settings.MaintenanceSettings.p0_portee_utilisateur_281273", {
+                    p0: settingsRead.data.retentionVersion,
+                  })
                 : settingsRead.state === "loading"
-                  ? "lecture en cours (portée utilisateur)"
-                  : "indisponible — la lecture de la politique a échoué (portée utilisateur)"}
+                  ? t("ui.spaces.settings.MaintenanceSettings.lecture_en_cours_portee_util_e3f476")
+                  : t("ui.spaces.settings.MaintenanceSettings.indisponible_la_lecture_de_l_30585c")}
               .
             </p>
           </details>

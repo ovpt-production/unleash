@@ -36,6 +36,7 @@ import {
   summarizeWorkflowScale,
   type WorkflowTierId,
 } from "../workflows/workflowTierPresets";
+import { t, useI18n } from "../../i18n";
 
 export type WorkflowWizardPolicy = "forbidden" | "allowed_bounded";
 
@@ -208,50 +209,114 @@ const WORKFLOW_TEMPLATES: readonly [WorkflowTemplateSpec, ...WorkflowTemplateSpe
     id: "code-review",
     kind: "outline",
     title: "Revue de code",
-    summary: "Canevas de départ pour analyser les changements Git, vérifier les tests et résumer.",
+    get summary() {
+      return t("ui.components.wizards.WorkflowCreationWizard.canevas_de_depart_pour_analy_7d38a8");
+    },
     defaultPolicy: "forbidden",
-    badge: "Canevas à compléter · Git",
+    get badge() {
+      return t("ui.components.wizards.WorkflowCreationWizard.canevas_a_completer_git_bd1c04");
+    },
     steps: [
       {
         id: "inspect",
         label: "Collecter les changements",
-        detail: "Inspecter la branche courante",
+        get detail() {
+          return t(
+            "ui.components.wizards.WorkflowCreationWizard.inspecter_la_branche_courant_8fa2a8",
+          );
+        },
       },
-      { id: "checks", label: "Vérifier la conformité", detail: "Contrôler formatage et tests" },
-      { id: "summary", label: "Produire la synthèse", detail: "Lister les recommandations clés" },
+      {
+        id: "checks",
+        get label() {
+          return t("ui.components.wizards.WorkflowCreationWizard.verifier_la_conformite_3f930d");
+        },
+        get detail() {
+          return t(
+            "ui.components.wizards.WorkflowCreationWizard.controler_formatage_et_tests_340f43",
+          );
+        },
+      },
+      {
+        id: "summary",
+        get label() {
+          return t("ui.components.wizards.WorkflowCreationWizard.produire_la_synthese_b11772");
+        },
+        get detail() {
+          return t(
+            "ui.components.wizards.WorkflowCreationWizard.lister_les_recommandations_c_ee46e9",
+          );
+        },
+      },
     ],
   },
   {
     id: "security-audit",
     kind: "outline",
-    title: "Audit sécurité",
-    summary:
-      "Canevas de départ pour contrôler les dépendances, les secrets exposés et les règles de garde.",
+    get title() {
+      return t("ui.components.wizards.WorkflowCreationWizard.audit_securite_2ba3fd");
+    },
+    get summary() {
+      return t("ui.components.wizards.WorkflowCreationWizard.canevas_de_depart_pour_contr_d1d708");
+    },
     defaultPolicy: "forbidden",
-    badge: "Canevas à compléter · Sans IA",
+    get badge() {
+      return t("ui.components.wizards.WorkflowCreationWizard.canevas_a_completer_sans_ia_3cc725");
+    },
     steps: [
       {
         id: "scan_deps",
-        label: "Vérifier les dépendances",
-        detail: "Contrôle des licences et failles",
+        get label() {
+          return t("ui.components.wizards.WorkflowCreationWizard.verifier_les_dependances_af282e");
+        },
+        get detail() {
+          return t(
+            "ui.components.wizards.WorkflowCreationWizard.controle_des_licences_et_fai_8b9497",
+          );
+        },
       },
-      { id: "scan_secrets", label: "Contrôler les secrets", detail: "Détection zéro-secret" },
-      { id: "verdict", label: "Consigner le rapport", detail: "Validation prête pour audit" },
+      {
+        id: "scan_secrets",
+        get label() {
+          return t("ui.components.wizards.WorkflowCreationWizard.controler_les_secrets_0c90ac");
+        },
+        get detail() {
+          return t("ui.components.wizards.WorkflowCreationWizard.detection_zero_secret_cb067e");
+        },
+      },
+      {
+        id: "verdict",
+        label: "Consigner le rapport",
+        get detail() {
+          return t(
+            "ui.components.wizards.WorkflowCreationWizard.validation_prete_pour_audit_8ed022",
+          );
+        },
+      },
     ],
   },
   {
     id: "report-synthesis",
     kind: "outline",
-    title: "Synthèse & rapport",
-    summary:
-      "Canevas de départ pour consolider les résultats récents d’un projet dans un rapport Markdown.",
+    get title() {
+      return t("ui.components.wizards.WorkflowCreationWizard.synthese_rapport_0ea4a6");
+    },
+    get summary() {
+      return t("ui.components.wizards.WorkflowCreationWizard.canevas_de_depart_pour_conso_99b2d9");
+    },
     defaultPolicy: "forbidden",
-    badge: "Canevas à compléter · Markdown",
+    get badge() {
+      return t("ui.components.wizards.WorkflowCreationWizard.canevas_a_completer_markdown_5b6f93");
+    },
     steps: [
       {
         id: "gather",
         label: "Rassembler les observations",
-        detail: "Activité et preuves du projet",
+        get detail() {
+          return t(
+            "ui.components.wizards.WorkflowCreationWizard.activite_et_preuves_du_proje_be6051",
+          );
+        },
       },
       { id: "compose", label: "Structurer le rapport", detail: "Points forts, blocages, suite" },
     ],
@@ -259,15 +324,46 @@ const WORKFLOW_TEMPLATES: readonly [WorkflowTemplateSpec, ...WorkflowTemplateSpe
   {
     id: "recurring-automation",
     kind: "outline",
-    title: "Automatisation récurrente",
-    summary:
-      "Canevas de départ pour une procédure répétable bornée avec contrôle strict du budget.",
+    get title() {
+      return t("ui.components.wizards.WorkflowCreationWizard.automatisation_recurrente_45dcc9");
+    },
+    get summary() {
+      return t("ui.components.wizards.WorkflowCreationWizard.canevas_de_depart_pour_une_p_7abc9a");
+    },
     defaultPolicy: "forbidden",
-    badge: "Canevas à compléter",
+    get badge() {
+      return t("ui.components.wizards.WorkflowCreationWizard.canevas_a_completer_aed644");
+    },
     steps: [
-      { id: "prepare", label: "Préparer les entrées", detail: "Valider les paramètres bornés" },
-      { id: "execute", label: "Exécuter l’action bornée", detail: "Suivi étape par étape" },
-      { id: "archive", label: "Archiver le résultat", detail: "Journalisation complète" },
+      {
+        id: "prepare",
+        get label() {
+          return t("ui.components.wizards.WorkflowCreationWizard.preparer_les_entrees_9bfc2e");
+        },
+        get detail() {
+          return t(
+            "ui.components.wizards.WorkflowCreationWizard.valider_les_parametres_borne_1bcf9f",
+          );
+        },
+      },
+      {
+        id: "execute",
+        get label() {
+          return t("ui.components.wizards.WorkflowCreationWizard.executer_l_action_bornee_d50136");
+        },
+        get detail() {
+          return t("ui.components.wizards.WorkflowCreationWizard.suivi_etape_par_etape_634092");
+        },
+      },
+      {
+        id: "archive",
+        get label() {
+          return t("ui.components.wizards.WorkflowCreationWizard.archiver_le_resultat_62144e");
+        },
+        get detail() {
+          return t("ui.components.wizards.WorkflowCreationWizard.journalisation_complete_bb2209");
+        },
+      },
     ],
   },
   ...TIER_TEMPLATES,
@@ -336,6 +432,7 @@ export function WorkflowCreationWizard({
   readonly onCreated: (draftId: string, source: string, projectId: string) => void;
   readonly onSubmissionStateChange?: ((event: WizardSubmissionEvent) => void) | undefined;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const [wasOpen, setWasOpen] = useState(isOpen);
@@ -422,7 +519,8 @@ export function WorkflowCreationWizard({
     projectsDir.projectsRead.state === "loading" && projectsDir.projects.length === 0;
   const projectReadError =
     projectsDir.projectsRead.state === "error"
-      ? (projectsDir.projectsRead.message ?? "Erreur de lecture du catalogue de projets.")
+      ? (projectsDir.projectsRead.message ??
+        t("ui.components.wizards.WorkflowCreationWizard.erreur_de_lecture_du_catalog_879ff6"))
       : null;
 
   const generatedSource = useMemo(
@@ -509,7 +607,10 @@ export function WorkflowCreationWizard({
         setUncertainOutcome({
           ...target,
           checking: false,
-          checkMessage: `Impossible de confirmer l’existence du brouillon (${draftDetails.message}). Réessayez avant de créer un doublon.`,
+          checkMessage: t(
+            "ui.components.wizards.WorkflowCreationWizard.impossible_de_confirmer_l_ex_9baa7f",
+            { p0: draftDetails.message },
+          ),
           confirmedAbsent: false,
         });
         return;
@@ -526,8 +627,9 @@ export function WorkflowCreationWizard({
         setUncertainOutcome({
           ...target,
           checking: false,
-          checkMessage:
-            "Le reçu indique que la commande a été acceptée. Relisez le brouillon ou actualisez l’onglet Brouillons avant de recommencer.",
+          checkMessage: t(
+            "ui.components.wizards.WorkflowCreationWizard.le_recu_indique_que_la_comma_8aa44d",
+          ),
           confirmedAbsent: false,
         });
         return;
@@ -536,8 +638,9 @@ export function WorkflowCreationWizard({
         setUncertainOutcome({
           ...target,
           checking: false,
-          checkMessage:
-            "Le reçu confirme que la création précédente n’a pas abouti. Vous pouvez relancer un nouvel enregistrement.",
+          checkMessage: t(
+            "ui.components.wizards.WorkflowCreationWizard.le_recu_confirme_que_la_crea_2a3384",
+          ),
           confirmedAbsent: true,
         });
         return;
@@ -545,8 +648,9 @@ export function WorkflowCreationWizard({
       setUncertainOutcome({
         ...target,
         checking: false,
-        checkMessage:
-          "Aucun brouillon trouvé pour cette référence, mais le reçu reste non concluant. Vérifiez l’onglet Brouillons ou relancez explicitement.",
+        checkMessage: t(
+          "ui.components.wizards.WorkflowCreationWizard.aucun_brouillon_trouve_pour__e253fb",
+        ),
         confirmedAbsent: false,
       });
     } catch (receiptError) {
@@ -555,8 +659,9 @@ export function WorkflowCreationWizard({
         setUncertainOutcome({
           ...target,
           checking: false,
-          checkMessage:
-            "Aucun brouillon ni reçu trouvé pour cette référence. Vous pouvez relancer l’enregistrement.",
+          checkMessage: t(
+            "ui.components.wizards.WorkflowCreationWizard.aucun_brouillon_ni_recu_trou_4575cf",
+          ),
           confirmedAbsent: true,
         });
         return;
@@ -564,7 +669,10 @@ export function WorkflowCreationWizard({
       setUncertainOutcome({
         ...target,
         checking: false,
-        checkMessage: `Vérification du reçu impossible (${receiptDetails.message}).`,
+        checkMessage: t(
+          "ui.components.wizards.WorkflowCreationWizard.verification_du_recu_impossi_51602e",
+          { p0: receiptDetails.message },
+        ),
         confirmedAbsent: false,
       });
     }
@@ -580,7 +688,9 @@ export function WorkflowCreationWizard({
       return;
     }
     if (!activeProjectId) {
-      setSaveError("Créez ou sélectionnez d’abord un projet pour enregistrer ce workflow.");
+      setSaveError(
+        t("ui.components.wizards.WorkflowCreationWizard.creez_ou_selectionnez_d_abor_7e85e9"),
+      );
       return;
     }
     setSaving(true);
@@ -613,7 +723,9 @@ export function WorkflowCreationWizard({
       });
       const stillOpenOnThisDraft = current();
       if (receipt.state === "blocked" || receipt.state === "rejected") {
-        const msg = "Le service a refusé ce brouillon de workflow. Vérifiez les paramètres.";
+        const msg = t(
+          "ui.components.wizards.WorkflowCreationWizard.le_service_a_refuse_ce_broui_88b542",
+        );
         onSubmissionStateChange?.({
           kind: "failed",
           draftId,
@@ -665,8 +777,9 @@ export function WorkflowCreationWizard({
           });
           const stillCurrentAfterValidate = current();
           if (verification.state === "blocked" || verification.state === "rejected") {
-            const warning =
-              "Brouillon enregistré, mais la vérification automatique n’a pas abouti. Relancez-la dans le brouillon.";
+            const warning = t(
+              "ui.components.wizards.WorkflowCreationWizard.brouillon_enregistre_mais_la_7dffe0",
+            );
             onSubmissionStateChange?.({
               kind: "created",
               draftId,
@@ -690,7 +803,10 @@ export function WorkflowCreationWizard({
           if (!stillCurrentAfterValidate) return;
         } catch (validationErr) {
           const stillCurrentAfterErr = current();
-          const warning = `Brouillon enregistré, mais la vérification automatique a échoué : ${extractErrorDetails(validationErr).message}`;
+          const warning = t(
+            "ui.components.wizards.WorkflowCreationWizard.brouillon_enregistre_mais_la_8580df",
+            { p0: extractErrorDetails(validationErr).message },
+          );
           onSubmissionStateChange?.({
             kind: "created",
             draftId,
@@ -788,48 +904,67 @@ export function WorkflowCreationWizard({
       <Modal className="ui-modal-shell ui-modal-lg">
         <Dialog
           className="ui-modal-dialog"
-          aria-label="Assistant de création de workflow"
+          aria-label={t(
+            "ui.components.wizards.WorkflowCreationWizard.assistant_de_creation_de_wor_f6ac34",
+          )}
           data-testid="workflow-wizard-modal"
         >
           <div className="ui-modal-header">
             <div className="ui-modal-heading">
               <Heading slot="title" className="ui-modal-title">
-                Créer un workflow à partir d’un modèle
+                {t(
+                  "ui.components.wizards.WorkflowCreationWizard.creer_un_workflow_a_partir_d_618a48",
+                )}{" "}
               </Heading>
               <p className="ui-modal-subtitle">
-                Choisissez un modèle prêt à l’emploi (4 paliers) ou un canevas à compléter, ajustez
-                sa politique et enregistrez votre brouillon.
+                {t(
+                  "ui.components.wizards.WorkflowCreationWizard.choisissez_un_modele_pret_a__906551",
+                )}{" "}
               </p>
             </div>
             <Button
               className="shell-icon-button ui-modal-close"
-              aria-label="Fermer l’assistant workflow"
+              aria-label={t(
+                "ui.components.wizards.WorkflowCreationWizard.fermer_l_assistant_workflow_c35627",
+              )}
               onPress={handleCloseWizard}
             >
               <X size={16} strokeWidth={1.85} aria-hidden="true" />
             </Button>
           </div>
 
-          <nav className="ui-wizard-steps" aria-label="Progression de création">
+          <nav
+            className="ui-wizard-steps"
+            aria-label={t(
+              "ui.components.wizards.WorkflowCreationWizard.progression_de_creation_8b8238",
+            )}
+          >
             <span className="ui-wizard-step-pill" aria-current={step === 1 ? "step" : undefined}>
-              1. Choisir un modèle ou canevas
+              {t(
+                "ui.components.wizards.WorkflowCreationWizard.1_choisir_un_modele_ou_canev_2b5cbb",
+              )}{" "}
             </span>
             <span className="ui-wizard-step-pill" aria-current={step === 2 ? "step" : undefined}>
-              2. Personnaliser &amp; enregistrer
+              {t(
+                "ui.components.wizards.WorkflowCreationWizard.2_personnaliser_enregistrer_f6b991",
+              )}{" "}
             </span>
           </nav>
 
           <div className="ui-modal-body space-stack">
             {readOnlySession ? (
               <p className="space-warning-box" role="status">
-                Session lecture seule : la création d’un brouillon de workflow est désactivée.
+                {t(
+                  "ui.components.wizards.WorkflowCreationWizard.session_lecture_seule_la_cre_9e6a11",
+                )}{" "}
               </p>
             ) : null}
 
             {saving ? (
               <p className="space-muted" role="status">
-                Enregistrement en cours : fermer cette fenêtre n’annule pas la requête déjà
-                transmise ; son suivi restera affiché dans Workflows.
+                {t(
+                  "ui.components.wizards.WorkflowCreationWizard.enregistrement_en_cours_ferm_79f6a9",
+                )}{" "}
               </p>
             ) : null}
 
@@ -841,7 +976,9 @@ export function WorkflowCreationWizard({
               <div
                 className="ui-wizard-preset-grid"
                 role="radiogroup"
-                aria-label="Modèles de workflow"
+                aria-label={t(
+                  "ui.components.wizards.WorkflowCreationWizard.modeles_de_workflow_3a1266",
+                )}
               >
                 {WORKFLOW_TEMPLATES.map((item, index) => {
                   const active = item.id === template.id;
@@ -900,8 +1037,9 @@ export function WorkflowCreationWizard({
                     data-testid="workflow-wizard-restored-session-notice"
                   >
                     <span>
-                      Vos modifications locales non enregistrées ont été restaurées depuis cette
-                      session de navigateur.
+                      {t(
+                        "ui.components.wizards.WorkflowCreationWizard.vos_modifications_locales_no_d699c2",
+                      )}{" "}
                     </span>
                     <div className="space-actions">
                       <Button
@@ -909,7 +1047,9 @@ export function WorkflowCreationWizard({
                         isDisabled={saving}
                         onPress={resetCurrentTemplateToDefaults}
                       >
-                        Réinitialiser aux valeurs du modèle
+                        {t(
+                          "ui.components.wizards.WorkflowCreationWizard.reinitialiser_aux_valeurs_du_90f139",
+                        )}{" "}
                       </Button>
                     </div>
                   </div>
@@ -919,12 +1059,15 @@ export function WorkflowCreationWizard({
                     role="status"
                     data-testid="workflow-wizard-restored-defaults-notice"
                   >
-                    Étape restaurée avec les valeurs par défaut du modèle : les modifications non
-                    enregistrées avant rechargement n’ont pas été conservées.
+                    {t(
+                      "ui.components.wizards.WorkflowCreationWizard.etape_restauree_avec_les_val_c9c0be",
+                    )}{" "}
                   </p>
                 ) : null}
                 <label className="space-field">
-                  <span>Nom du workflow</span>
+                  <span>
+                    {t("ui.components.wizards.WorkflowCreationWizard.nom_du_workflow_2d1061")}
+                  </span>
                   <input
                     className="control-input"
                     value={name}
@@ -939,7 +1082,7 @@ export function WorkflowCreationWizard({
                   />
                 </label>
                 <label className="space-field">
-                  <span>Objectif</span>
+                  <span>{t("ui.components.wizards.WorkflowCreationWizard.objectif_47d1c2")}</span>
                   <textarea
                     className="control-input"
                     rows={2}
@@ -960,7 +1103,7 @@ export function WorkflowCreationWizard({
                 <div className="space-form-grid">
                   {/* AUI-3074 : n’exposer que les deux politiques réellement encodées dans unleash.workflow.v1.2 */}
                   <FilterableSelect
-                    label="Politique IA"
+                    label={t("ui.components.ui.StructuredDetailModal.politique_ia_505950")}
                     value={policy}
                     disabled={saving || readOnlySession}
                     onChange={(next) => {
@@ -994,7 +1137,7 @@ export function WorkflowCreationWizard({
                   />
                   <div className="space-stack">
                     <FilterableSelect
-                      label="Projet cible"
+                      label={t("ui.components.wizards.WorkflowCreationWizard.projet_cible_f3bbc8")}
                       value={activeProjectId ?? ""}
                       disabled={saving || readOnlySession}
                       onChange={(next) => {
@@ -1009,13 +1152,19 @@ export function WorkflowCreationWizard({
                         projectLoading
                           ? "Chargement des projets en cours…"
                           : projectReadError
-                            ? "Lecture des projets impossible."
-                            : "Aucun projet disponible — créez-en un depuis la Vue d’ensemble."
+                            ? t(
+                                "ui.components.wizards.WorkflowCreationWizard.lecture_des_projets_impossib_f241b4",
+                              )
+                            : t(
+                                "ui.components.wizards.WorkflowCreationWizard.aucun_projet_disponible_cree_3937df",
+                              )
                       }
                     />
                     {projectLoading ? (
                       <p className="space-muted" role="status">
-                        Chargement de la liste des projets…
+                        {t(
+                          "ui.components.wizards.WorkflowCreationWizard.chargement_de_la_liste_des_p_ff60ca",
+                        )}{" "}
                       </p>
                     ) : null}
                     {projectReadError ? (
@@ -1024,20 +1173,29 @@ export function WorkflowCreationWizard({
                         role="alert"
                         data-testid="workflow-wizard-projects-error"
                       >
-                        <span>Impossible de lire la liste des projets : {projectReadError}</span>
+                        <span>
+                          {t(
+                            "ui.components.wizards.WorkflowCreationWizard.impossible_de_lire_la_liste__3d48d8",
+                          )}{" "}
+                          {projectReadError}
+                        </span>
                         <Button
                           className="control-button"
                           onPress={() => {
                             setProjectAttempt((n) => n + 1);
                           }}
                         >
-                          Réessayer la lecture des projets
+                          {t(
+                            "ui.components.wizards.WorkflowCreationWizard.reessayer_la_lecture_des_pro_401368",
+                          )}{" "}
                         </Button>
                       </div>
                     ) : null}
                     {activeProjectId && initialProjectId && activeProjectId !== initialProjectId ? (
                       <p className="space-muted" role="status">
-                        L’ouverture du brouillon basculera la vue vers le projet cible sélectionné.
+                        {t(
+                          "ui.components.wizards.WorkflowCreationWizard.l_ouverture_du_brouillon_bas_58395c",
+                        )}{" "}
                       </p>
                     ) : null}
                   </div>
@@ -1047,31 +1205,47 @@ export function WorkflowCreationWizard({
                     <CheckCircle2 size={18} strokeWidth={2} aria-hidden="true" />
                     <strong>
                       {template.kind === "outline"
-                        ? "Objectifs du canevas à compléter"
-                        : "Objectifs du modèle"}
+                        ? t(
+                            "ui.components.wizards.WorkflowCreationWizard.objectifs_du_canevas_a_compl_e09049",
+                          )
+                        : t(
+                            "ui.components.wizards.WorkflowCreationWizard.objectifs_du_modele_f264e1",
+                          )}
                     </strong>
                     <span className="badge">
                       {policy === "forbidden"
-                        ? "Sans appel IA"
+                        ? t("ui.components.wizards.WorkflowCreationWizard.sans_appel_ia_8d63d3")
                         : runtime.localOnlyEnforced
-                          ? "IA locale encadrée"
-                          : "IA encadrée"}
+                          ? t(
+                              "ui.components.wizards.WorkflowCreationWizard.ia_locale_encadree_000ea9",
+                            )
+                          : t("ui.components.wizards.WorkflowCreationWizard.ia_encadree_b61d11")}
                     </span>
                   </div>
                   <p>
                     {actionCount === null ? (
-                      "Aperçu indisponible"
+                      t("ui.components.wizards.WorkflowCreationWizard.apercu_indisponible_d0ce70")
                     ) : (
                       <>
-                        Actions et tâches définies · {String(actionCount)} ·{" "}
-                        {actionCount === 0 ? "Brouillon à compléter" : "Tous chemins confondus"}
+                        {t(
+                          "ui.components.wizards.WorkflowCreationWizard.actions_et_taches_definies_e0e50c",
+                        )}{" "}
+                        {String(actionCount)} ·{" "}
+                        {actionCount === 0
+                          ? t(
+                              "ui.components.wizards.WorkflowCreationWizard.brouillon_a_completer_21f8b0",
+                            )
+                          : t(
+                              "ui.components.wizards.WorkflowCreationWizard.tous_chemins_confondus_9773ec",
+                            )}
                       </>
                     )}
                   </p>
                   {template.kind === "outline" ? (
                     <p className="space-muted">
-                      Ce canevas crée un point de départ provisoire à compléter dans l’éditeur
-                      visuel avec vos propres étapes.
+                      {t(
+                        "ui.components.wizards.WorkflowCreationWizard.ce_canevas_cree_un_point_de__2756e9",
+                      )}{" "}
                     </p>
                   ) : null}
                   <ol className="ui-struct-timeline">
@@ -1093,11 +1267,17 @@ export function WorkflowCreationWizard({
                     data-testid="workflow-wizard-uncertain-outcome"
                   >
                     <strong>
-                      Résultat incertain : vérifiez avant de créer un nouveau brouillon
+                      {t(
+                        "ui.components.wizards.WorkflowCreationWizard.resultat_incertain_verifiez__1882f4",
+                      )}{" "}
                     </strong>
                     <span>{uncertainOutcome.message}</span>
                     <p className="space-muted">
-                      Référence du brouillon : <code>{uncertainOutcome.draftId}</code> · Commande :{" "}
+                      {t(
+                        "ui.components.wizards.WorkflowCreationWizard.reference_du_brouillon_7a8632",
+                      )}{" "}
+                      <code>{uncertainOutcome.draftId}</code>{" "}
+                      {t("ui.components.wizards.WorkflowCreationWizard.commande_ed6895")}{" "}
                       <code>{uncertainOutcome.commandId}</code>
                     </p>
                     {uncertainOutcome.checkMessage ? (
@@ -1113,7 +1293,9 @@ export function WorkflowCreationWizard({
                           void verifyUncertainOutcome();
                         }}
                       >
-                        Vérifier le brouillon existant
+                        {t(
+                          "ui.components.wizards.WorkflowCreationWizard.verifier_le_brouillon_exista_ad6413",
+                        )}{" "}
                       </Button>
                       {!uncertainOutcome.confirmedAbsent ? (
                         <Button
@@ -1133,7 +1315,9 @@ export function WorkflowCreationWizard({
                             );
                           }}
                         >
-                          Autoriser une nouvelle tentative
+                          {t(
+                            "ui.components.wizards.WorkflowCreationWizard.autoriser_une_nouvelle_tenta_35f461",
+                          )}{" "}
                         </Button>
                       ) : null}
                     </div>
@@ -1164,7 +1348,9 @@ export function WorkflowCreationWizard({
           <div className="ui-modal-footer">
             {savedNotice ? (
               <Button className="control-button control-button-primary" onPress={handleCloseWizard}>
-                Ouvrir le brouillon enregistré
+                {t(
+                  "ui.components.wizards.WorkflowCreationWizard.ouvrir_le_brouillon_enregist_a083c2",
+                )}{" "}
               </Button>
             ) : step > 1 ? (
               <Button
@@ -1176,11 +1362,11 @@ export function WorkflowCreationWizard({
                 }}
               >
                 <ArrowLeft size={14} strokeWidth={1.85} aria-hidden="true" />
-                <span>Retour</span>
+                <span>{t("ui.components.wizards.ProviderSetupWizard.retour_e5befb")}</span>
               </Button>
             ) : (
               <Button className="control-button" onPress={handleCloseWizard}>
-                Annuler
+                {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
               </Button>
             )}
             {savedNotice ? null : step < 2 ? (
@@ -1209,7 +1395,9 @@ export function WorkflowCreationWizard({
                   void saveDraft();
                 }}
               >
-                {saving ? "Enregistrement…" : "Enregistrer et ouvrir"}
+                {saving
+                  ? "Enregistrement…"
+                  : t("ui.components.wizards.WorkflowCreationWizard.enregistrer_et_ouvrir_1e4b75")}
               </Button>
             )}
           </div>

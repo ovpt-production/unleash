@@ -25,6 +25,7 @@ import { TechnicalDetails } from "./ui/TechnicalDetails";
 import "../styles/home-diagnostics.css";
 
 import type { DiagnosticsProps } from "./HomeDiagnostics";
+import { t, useI18n } from "../i18n";
 
 export function HomeDiagnosticsContents({
   status,
@@ -42,6 +43,7 @@ export function HomeDiagnosticsContents({
   timeline,
   active = true,
 }: DiagnosticsProps) {
+  useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const isRemoteOrConfined =
@@ -175,11 +177,11 @@ export function HomeDiagnosticsContents({
       {connected && reports.state === "error" ? (
         <div className="space-error-box" role="alert" data-testid="diagnostics-reports-error">
           <span>
-            Impossible de charger la liste des rapports
+            {t("ui.components.HomeDiagnosticsContents.impossible_de_charger_la_lis_3be895")}{" "}
             {reports.code ? ` (${reports.code})` : ""}.
           </span>
           <Button className="control-button" onPress={onRefresh}>
-            Actualiser les rapports
+            {t("ui.components.HomeDiagnosticsContents.actualiser_les_rapports_2c934c")}{" "}
           </Button>
         </div>
       ) : connected && snapshotRequest && snapshot.state === "error" ? (
@@ -189,11 +191,12 @@ export function HomeDiagnosticsContents({
           data-testid="diagnostics-report-snapshot-error"
         >
           <span>
-            Le rapport complet est indisponible{snapshot.code ? ` (${snapshot.code})` : ""} — seul
-            le résumé du rapport est affiché ci-dessous.
+            {t("ui.components.HomeDiagnosticsContents.le_rapport_complet_est_indis_f8e0f9")}
+            {snapshot.code ? ` (${snapshot.code})` : ""}{" "}
+            {t("ui.components.HomeDiagnosticsContents.seul_le_resume_du_rapport_es_5ff33a")}{" "}
           </span>
           <Button className="control-button" onPress={onRefresh}>
-            Actualiser les rapports
+            {t("ui.components.HomeDiagnosticsContents.actualiser_les_rapports_2c934c")}{" "}
           </Button>
         </div>
       ) : null}
@@ -222,25 +225,29 @@ export function HomeDiagnosticsContents({
           connected && diffOutcome?.kind === "empty"
             ? diffOutcome.emptyLabel
             : !demo && !connected
-              ? `Diff indisponible tant que le ${serviceLabel} n’est pas connecté.`
-              : "Aucun dépôt ou espace de travail Git sélectionné."
+              ? t("ui.components.HomeDiagnosticsContents.diff_indisponible_tant_que_l_40e62d", {
+                  p0: serviceLabel,
+                })
+              : t("ui.components.HomeDiagnosticsContents.aucun_depot_ou_espace_de_tra_942f09")
         }
         reportEmptyLabel={
           !demo && !connected
-            ? `Rapport indisponible tant que le ${serviceLabel} n’est pas connecté.`
+            ? t("ui.components.HomeDiagnosticsContents.rapport_indisponible_tant_qu_302704", {
+                p0: serviceLabel,
+              })
             : connected && !initialReportAst && reports.state === "loading"
               ? "Chargement des rapports…"
-              : "Aucun rapport généré pour le moment."
+              : t("ui.components.DiffAndReportPanel.aucun_rapport_genere_pour_le_4257cd")
         }
       />
       {connected && terminals.state === "error" ? (
         <div className="space-error-box" role="alert" data-testid="diagnostics-terminals-error">
           <span>
-            Impossible de charger les processus et terminaux
+            {t("ui.components.HomeDiagnosticsContents.impossible_de_charger_les_pr_d68d06")}{" "}
             {terminals.code ? ` (${terminals.code})` : ""}.
           </span>
           <Button className="control-button" onPress={onRefresh}>
-            Actualiser les terminaux
+            {t("ui.components.HomeDiagnosticsContents.actualiser_les_terminaux_8dcb26")}{" "}
           </Button>
         </div>
       ) : null}
@@ -250,12 +257,14 @@ export function HomeDiagnosticsContents({
         showInput={!readOnlySession}
         emptyLabel={
           !demo && !connected
-            ? `Terminal indisponible tant que le ${serviceLabel} n’est pas connecté.`
+            ? t("ui.components.HomeDiagnosticsContents.terminal_indisponible_tant_q_3baf44", {
+                p0: serviceLabel,
+              })
             : connected && terminals.state === "loading"
               ? "Chargement des terminaux…"
               : connected && terminals.state === "error"
                 ? `Terminaux indisponibles${terminals.code ? ` (${terminals.code})` : ""}.`
-                : "Aucun terminal actif."
+                : t("ui.components.HomeDiagnosticsContents.aucun_terminal_actif_dfaf32")
         }
       />
     </div>
@@ -263,6 +272,7 @@ export function HomeDiagnosticsContents({
 }
 
 function DemoMissionSummary() {
+  useI18n();
   const headingId = useId();
   const { title, objective, ownerLabel, blockedIntegrationNote, staleDocumentNote, cost } =
     M0_MISSION_SUMMARY;
@@ -273,12 +283,14 @@ function DemoMissionSummary() {
       </h2>
       <p className="mission-objective">{objective}</p>
       <div className="status-strip">
-        <span className="badge">Responsable · {ownerLabel}</span>
+        <span className="badge">
+          {t("ui.components.HomeDiagnosticsContents.responsable_362554")} {ownerLabel}
+        </span>
         <span className="badge badge-danger">{blockedIntegrationNote}</span>
         <span className="badge badge-attention">{staleDocumentNote}</span>
         <span className="badge badge-unknown">
-          Coût (USD) : estimé {cost.estimatedUsd} / engagé {cost.committedUsd} / confirmé{" "}
-          {cost.confirmedUsd}
+          {t("ui.components.HomeDiagnosticsContents.cout_usd_estime_e3fb96")} {cost.estimatedUsd} /
+          engagé {cost.committedUsd} / confirmé {cost.confirmedUsd}
           {cost.hasUnknownUsage ? " (+ usage inconnu)" : ""}
         </span>
       </div>
@@ -300,25 +312,36 @@ function ConnectedMissionSummary({
   pool: DiagnosticsProps["agentTree"]["pool"];
   reportCost: string | null;
 }) {
+  useI18n();
   const headingId = useId();
   const stats = overview.state === "ready" ? overview.data : (overview.previousData ?? null);
   const countersUnavailable = projects.state === "error" || overview.state === "error";
   const count = stats?.projectsCount ?? (projects.state === "ready" ? projects.data.length : null);
   let title = missionTitle;
   if (!title) {
-    if (countersUnavailable && !stats) title = "État des projets indisponible";
-    else if (count === 0) title = "Aucun projet ni mission active";
+    if (countersUnavailable && !stats)
+      title = t("ui.components.HomeDiagnosticsContents.etat_des_projets_indisponibl_75ae93");
+    else if (count === 0)
+      title = t("ui.components.HomeDiagnosticsContents.aucun_projet_ni_mission_acti_20876d");
     else if (count !== null)
-      title = `Accueil connecté — ${String(count)} ${count > 1 ? "projets" : "projet"}`;
-    else title = "Projets et missions";
+      title = t("ui.components.HomeDiagnosticsContents.accueil_connecte_p0_p1_626ca4", {
+        p0: String(count),
+        p1: count > 1 ? "projets" : "projet",
+      });
+    else title = t("ui.components.HomeDiagnosticsContents.projets_et_missions_443719");
   }
   const cost = stats?.cost;
   const costSummary = stats?.costSummaryText ?? reportCost;
   const costLabel = cost
-    ? `Coût (USD) : estimé ${cost.estimatedUsd} / engagé ${cost.committedUsd} / confirmé ${cost.confirmedUsd}${cost.hasUnknownUsage ? " (+ usage inconnu)" : ""}`
+    ? t("ui.components.HomeDiagnosticsContents.cout_usd_estime_p0_engage_p1_e95d19", {
+        p0: cost.estimatedUsd,
+        p1: cost.committedUsd,
+        p2: cost.confirmedUsd,
+        p3: cost.hasUnknownUsage ? " (+ usage inconnu)" : "",
+      })
     : costSummary
-      ? `Coût : ${costSummary}`
-      : "Coût inconnu";
+      ? t("ui.components.HomeDiagnosticsContents.cout_p0_0de782", { p0: costSummary })
+      : t("ui.components.HomeDiagnosticsContents.cout_inconnu_738fd1");
 
   return (
     <section
@@ -336,7 +359,7 @@ function ConnectedMissionSummary({
           </p>
           <TechnicalDetails
             className="space-mt-2"
-            title="Détails techniques"
+            title={t("topbar.technicalDetails")}
             entries={[
               { label: "Identifiant de mission", value: mission.missionId, copyable: true },
               { label: "État", value: formatEnumLabel(mission.state), mono: false },
@@ -359,36 +382,45 @@ function ConnectedMissionSummary({
       <div className="status-strip">
         {stats ? (
           <span className="badge">
-            Projets : {stats.projectsCount} · Objectifs : {stats.activeGoalsCount} · Missions :{" "}
-            {stats.activeMissionsCount} · Exécutions : {stats.activeRunsCount}
-            {countersUnavailable ? " (périmé)" : ""}
+            {t("ui.components.HomeDiagnosticsContents.projets_db603a")} {stats.projectsCount}{" "}
+            {t("ui.components.HomeDiagnosticsContents.objectifs_d48434")} {stats.activeGoalsCount}{" "}
+            {t("ui.components.HomeDiagnosticsContents.missions_8ff3a9")} {stats.activeMissionsCount}{" "}
+            {t("ui.components.HomeDiagnosticsContents.executions_74d213")} {stats.activeRunsCount}
+            {countersUnavailable ? t("ui.components.HomeDiagnosticsContents.perime_bb9274") : ""}
           </span>
         ) : !countersUnavailable ? (
           <span className="badge" role="status">
-            Chargement des compteurs…
+            {t("ui.components.HomeDiagnosticsContents.chargement_des_compteurs_618107")}{" "}
           </span>
         ) : null}
         {countersUnavailable ? (
           <span className="badge badge-danger" role="alert">
-            <span>Compteurs indisponibles · </span>
+            <span>
+              {t("ui.components.HomeDiagnosticsContents.compteurs_indisponibles_7af961")}{" "}
+            </span>
             <Button className="control-button" onPress={onRefresh}>
-              Réessayer
+              {t("errorBoundary.retry")}{" "}
             </Button>
           </span>
         ) : null}
         {pool ? (
           <span className="badge badge-attention">
-            Capacité globale : {pool.activeSlots}/{pool.configuredLimit} (max {pool.hardMaxLimit})
+            {t("ui.components.HomeDiagnosticsContents.capacite_globale_ec1e60")} {pool.activeSlots}/
+            {pool.configuredLimit} (max {pool.hardMaxLimit})
           </span>
         ) : (
-          <span className="badge">Capacité globale : indisponible</span>
+          <span className="badge">
+            {t("ui.components.HomeDiagnosticsContents.capacite_globale_indisponibl_d971bd")}
+          </span>
         )}
         {stats ? (
           <span className={stats.alerts.length > 0 ? "badge badge-danger" : "badge"}>
-            Alertes : {stats.alerts.length}
+            {t("ui.components.HomeDiagnosticsContents.alertes_15e29f")} {stats.alerts.length}
           </span>
         ) : countersUnavailable ? (
-          <span className="badge">Alertes : indisponibles</span>
+          <span className="badge">
+            {t("ui.components.HomeDiagnosticsContents.alertes_indisponibles_0d5ecf")}
+          </span>
         ) : null}
         <span className="badge badge-unknown">{costLabel}</span>
       </div>

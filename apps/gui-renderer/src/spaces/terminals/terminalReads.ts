@@ -11,6 +11,7 @@ import {
   readOptionalString,
   readString,
 } from "../shared";
+import { t } from "../../i18n";
 
 export type ProcessRow = {
   readonly terminalId: string | null;
@@ -118,8 +119,12 @@ function compactReference(id: string): string {
 
 export function processSessionOptions(processes: readonly ProcessRow[]) {
   const options = processes.map((process, index) => ({
-    label: process.label ?? `Session ${String(index + 1)}`,
-    description: `Dernier état observé : ${formatProcessState(process.state)}`,
+    label:
+      process.label ??
+      t("ui.spaces.terminals.terminalReads.session_p0_958a00", { p0: String(index + 1) }),
+    description: t("ui.spaces.terminals.terminalReads.dernier_etat_observe_p0_6b8aa5", {
+      p0: formatProcessState(process.state),
+    }),
     value: process.processRunUuid,
     keywords: [process.worktree, process.processRunUuid, process.directory],
     reference: compactReference(process.terminalId ?? process.processRunUuid),
@@ -236,7 +241,7 @@ export function decodeTerminalLog(value: unknown): LogPage {
   }
 
   if (lines === null) {
-    throw new Error("Journal terminal illisible");
+    throw new Error(t("ui.spaces.terminals.terminalReads.journal_terminal_illisible_15222a"));
   }
 
   // Cursor units are bytes. durable_log_seq is a segment sequence, not an offset.

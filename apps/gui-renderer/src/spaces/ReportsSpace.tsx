@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { formatLocalizedNumber, getDateTimeFormatter } from "../i18n/formatters";
 import { NavigationTargetContext } from "../ipc/navigationTarget";
 import { FileText } from "lucide-react";
 import { Button } from "react-aria-components";
@@ -57,18 +58,23 @@ import {
   readUrlSearchParam,
   useUrlSearchParamSync,
 } from "./shared";
+import { t, useI18n } from "../i18n";
 
 const REPORT_WINDOW_SIZE = 100;
 const MAX_AUTOMATION_AUTO_HOPS = 10;
 const EXPORT_ARTIFACT_CHUNK_BYTES = 1_048_576;
 const MAX_EXPORT_ARTIFACT_CHUNKS = 64;
 
-const COMPACT_REPORT_DATE = new Intl.DateTimeFormat("fr-FR", {
-  day: "2-digit",
-  month: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-});
+const COMPACT_REPORT_DATE = {
+  format(value: Date | number): string {
+    return getDateTimeFormatter("compact-report-date", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(value);
+  },
+};
 
 function compactReportDate(timestamp: number | null): string | null {
   if (timestamp === null) return null;
@@ -281,12 +287,14 @@ function buildCompleteReportMarkdown(
   const lines: string[] = [
     `# ${heading}`,
     "",
-    `- **Portée** : ${reportScopeLabel(snapshot.scope)}`,
-    `- **Statut** : ${reportStatusLabel(snapshot.status || report.status)}`,
+    t("ui.spaces.ReportsSpace.portee_p0_9ac613", { p0: reportScopeLabel(snapshot.scope) }),
+    t("ui.spaces.ReportsSpace.statut_p0_00e664", {
+      p0: reportStatusLabel(snapshot.status || report.status),
+    }),
   ];
   const capturedLabel = reportDate(snapshot.capturedAt ?? report.capturedAt);
   if (capturedLabel) {
-    lines.push(`- **Capturé le** : ${capturedLabel}`);
+    lines.push(t("ui.spaces.ReportsSpace.capture_le_p0_0fd296", { p0: capturedLabel }));
   }
   lines.push("");
 
@@ -299,7 +307,10 @@ function buildCompleteReportMarkdown(
     }
     if (snapshot.missing.length > 0) {
       lines.push(
-        `- **Sources indisponibles (${String(snapshot.missing.length)})** : ${snapshot.missing.join(", ")}`,
+        t("ui.spaces.ReportsSpace.sources_indisponibles_p0_p1_8faff6", {
+          p0: String(snapshot.missing.length),
+          p1: snapshot.missing.join(", "),
+        }),
       );
     }
     lines.push("");
@@ -322,14 +333,18 @@ function buildCompleteReportMarkdown(
     const title = section.label || reportSectionLabel(section.key);
     lines.push(`## ${title}`);
     if (section.status && section.status !== "complete") {
-      lines.push(`- **Statut de section** : ${reportStatusLabel(section.status)}`);
+      lines.push(
+        t("ui.spaces.ReportsSpace.statut_de_section_p0_8efab1", {
+          p0: reportStatusLabel(section.status),
+        }),
+      );
     }
     if (section.measures.length > 0) {
       for (const m of section.measures) {
         lines.push(`- **${m.label}** : ${String(m.value)}`);
       }
     } else {
-      lines.push("_Aucune mesure projetée pour cette section._");
+      lines.push(t("ui.spaces.ReportsSpace.aucune_mesure_projetee_pour__829032"));
     }
     lines.push("");
   }
@@ -367,6 +382,7 @@ function exportBaseFilename(report: ReportChoice): string {
 }
 
 function ReportStatus({ status }: { status: string }) {
+  useI18n();
   return (
     <CatalogStatus
       label={reportStatusLabel(status)}
@@ -393,6 +409,7 @@ function ReportList({
   projectName: string | null;
   onSelect: (id: string | null) => void;
 }) {
+  useI18n();
   const [windowIndex, setWindowIndex] = useState(0);
   const [searchText, setSearchText] = useState("");
   const totalPages = Math.max(1, Math.ceil(reports.length / REPORT_WINDOW_SIZE));
@@ -441,7 +458,7 @@ function ReportList({
     <>
       {reports.length > 1 ? (
         <SmartField
-          label="Rechercher un rapport"
+          label={t("ui.spaces.ReportsSpace.rechercher_un_rapport_9bea51")}
           options={smartFieldOptions}
           value={selectedReport?.reportId ?? ""}
           onInputChange={setSearchText}
@@ -460,11 +477,11 @@ function ReportList({
         <div
           className="space-actions space-mt-1"
           role="navigation"
-          aria-label="Pagination de la liste des rapports"
+          aria-label={t("ui.spaces.ReportsSpace.pagination_de_la_liste_des_r_9a9b63")}
           data-testid="reports-window-pagination"
         >
           <span className="catalog-caption">
-            Rapports {String(start + 1)} à{" "}
+            {t("ui.ipc.router.rapports_db7d9f")} {String(start + 1)} à{" "}
             {String(Math.min(start + REPORT_WINDOW_SIZE, reports.length))} sur{" "}
             {String(reports.length)}
           </span>
@@ -475,7 +492,7 @@ function ReportList({
               setWindowIndex((n) => Math.max(0, n - 1));
             }}
           >
-            Afficher les précédents
+            {t("ui.spaces.ReportsSpace.afficher_les_precedents_1980d2")}{" "}
           </Button>
           <Button
             className="control-button"
@@ -484,7 +501,7 @@ function ReportList({
               setWindowIndex((n) => Math.min(totalPages - 1, n + 1));
             }}
           >
-            Afficher les suivants
+            {t("ui.spaces.ReportsSpace.afficher_les_suivants_8cf364")}{" "}
           </Button>
         </div>
       ) : null}
@@ -518,6 +535,7 @@ function ReportList({
 }
 
 function SnapshotSectionView({ section }: { section: ReportSection }) {
+  useI18n();
   return (
     <section className="catalog-pane" aria-label={section.label}>
       <h3>{section.label}</h3>
@@ -527,7 +545,9 @@ function SnapshotSectionView({ section }: { section: ReportSection }) {
       {section.measures.length > 0 ? (
         <CatalogMeta rows={section.measures.map((item) => [item.label, item.value])} />
       ) : (
-        <p className="catalog-caption">Aucune mesure projetée pour cette section.</p>
+        <p className="catalog-caption">
+          {t("ui.spaces.ReportsSpace.aucune_mesure_projetee_pour__59a8ae")}
+        </p>
       )}
     </section>
   );
@@ -546,6 +566,7 @@ export function ReportsSpace({
   demoMode?: boolean;
   daemonReady?: boolean;
 }) {
+  const { t } = useI18n();
   const headingId = useId();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
@@ -873,39 +894,39 @@ export function ReportsSpace({
   const canRequestRepair =
     actionsEnabled && automationsRead.state === "ready" && repairAutomationVersionId !== null;
 
-  const triggerLocalProjectionDownload = useCallback((artifact: ExportedReportArtifact) => {
-    setExportDownloadFeedback(null);
-    if (!artifact.snapshot) {
+  const triggerLocalProjectionDownload = useCallback(
+    (artifact: ExportedReportArtifact) => {
+      setExportDownloadFeedback(null);
+      if (!artifact.snapshot) {
+        setExportDownloadFeedback({
+          kind: "error",
+          message: t("ui.spaces.ReportsSpace.la_projection_complete_du_ra_0ec650"),
+        });
+        return;
+      }
+      const content =
+        artifact.format === "json"
+          ? buildCompleteReportJson(artifact.report, artifact.snapshot, artifact.projectName)
+          : buildCompleteReportMarkdown(artifact.report, artifact.snapshot, artifact.projectName);
+      const baseName = exportBaseFilename(artifact.report);
+      const ok =
+        artifact.format === "json"
+          ? downloadJsonFile(`${baseName}.json`, content)
+          : downloadMarkdownFile(`${baseName}.md`, content);
+      if (!ok) {
+        setExportDownloadFeedback({
+          kind: "error",
+          message: t("ui.spaces.ReportsSpace.le_navigateur_n_a_pas_pu_lan_a60e80"),
+        });
+        return;
+      }
       setExportDownloadFeedback({
-        kind: "error",
-        message:
-          "La projection complète du rapport n’est pas disponible pour produire une copie locale.",
+        kind: "notice",
+        message: t("ui.spaces.ReportsSpace.copie_locale_generee_depuis__fbf1d1"),
       });
-      return;
-    }
-    const content =
-      artifact.format === "json"
-        ? buildCompleteReportJson(artifact.report, artifact.snapshot, artifact.projectName)
-        : buildCompleteReportMarkdown(artifact.report, artifact.snapshot, artifact.projectName);
-    const baseName = exportBaseFilename(artifact.report);
-    const ok =
-      artifact.format === "json"
-        ? downloadJsonFile(`${baseName}.json`, content)
-        : downloadMarkdownFile(`${baseName}.md`, content);
-    if (!ok) {
-      setExportDownloadFeedback({
-        kind: "error",
-        message:
-          "Le navigateur n’a pas pu lancer le téléchargement du fichier. Vérifiez les autorisations puis utilisez le bouton de reprise ci-dessous.",
-      });
-      return;
-    }
-    setExportDownloadFeedback({
-      kind: "notice",
-      message:
-        "Copie locale générée depuis la projection de l’interface (distincte du fichier exporté côté service).",
-    });
-  }, []);
+    },
+    [t],
+  );
 
   const triggerExportDownload = useCallback(
     async (artifact: ExportedReportArtifact) => {
@@ -928,7 +949,11 @@ export function ReportsSpace({
           if (readResult.kind === "truncated") {
             setExportDownloadFeedback({
               kind: "error",
-              message: `Le document exporté dépasse la limite de lecture navigateur (${String(MAX_EXPORT_ARTIFACT_CHUNKS)} blocs, ${readResult.bytesRead.toLocaleString("fr-FR")} octets lus, suite à l’octet ${String(readResult.nextOffsetBytes)}). Téléchargement interrompu pour éviter un fichier tronqué.`,
+              message: t("ui.spaces.ReportsSpace.le_document_exporte_depasse__7ee199", {
+                p0: String(MAX_EXPORT_ARTIFACT_CHUNKS),
+                p1: formatLocalizedNumber(readResult.bytesRead),
+                p2: String(readResult.nextOffsetBytes),
+              }),
             });
             setExportLocalFallbackOffer(artifact.snapshot !== null);
             return;
@@ -937,8 +962,8 @@ export function ReportsSpace({
             setExportDownloadFeedback({
               kind: "error",
               message: artifact.snapshot
-                ? "Impossible de relire le document exporté depuis le service. Vous pouvez réessayer la lecture du service ou télécharger explicitement une copie locale générée depuis la projection."
-                : "Le document exporté est enregistré côté service mais sa lecture directe et la projection complète du rapport sont actuellement indisponibles. Réessayez après actualisation.",
+                ? t("ui.spaces.ReportsSpace.impossible_de_relire_le_docu_7b35ed")
+                : t("ui.spaces.ReportsSpace.le_document_exporte_est_enre_91bb71"),
             });
             setExportLocalFallbackOffer(artifact.snapshot !== null);
             return;
@@ -947,8 +972,7 @@ export function ReportsSpace({
           if (extracted.kind === "missing_content") {
             setExportDownloadFeedback({
               kind: "error",
-              message:
-                "L’enveloppe renvoyée par le service ne contient pas le contenu du rapport demandé (report_content absent). Aucun fichier brut n’a été enregistré.",
+              message: t("ui.spaces.ReportsSpace.l_enveloppe_renvoyee_par_le__580d41"),
             });
             setExportLocalFallbackOffer(artifact.snapshot !== null);
             return;
@@ -958,8 +982,7 @@ export function ReportsSpace({
           if (!artifact.snapshot) {
             setExportDownloadFeedback({
               kind: "error",
-              message:
-                "La projection complète du rapport n’est pas disponible pour produire le fichier localement.",
+              message: t("ui.spaces.ReportsSpace.la_projection_complete_du_ra_1a3b3b"),
             });
             return;
           }
@@ -980,35 +1003,35 @@ export function ReportsSpace({
         if (!ok) {
           setExportDownloadFeedback({
             kind: "error",
-            message:
-              "Le navigateur n’a pas pu lancer le téléchargement du fichier. Vérifiez les autorisations puis utilisez le bouton de reprise ci-dessous.",
+            message: t("ui.spaces.ReportsSpace.le_navigateur_n_a_pas_pu_lan_a60e80"),
           });
         } else if (!artifact.resultRef?.startsWith("export:")) {
           setExportDownloadFeedback({
             kind: "notice",
-            message:
-              "Copie locale générée depuis la projection de l’interface (aucune référence d’export distante fournie).",
+            message: t("ui.spaces.ReportsSpace.copie_locale_generee_depuis__ed3cdb"),
           });
         }
       } catch (err) {
         setExportDownloadFeedback({
           kind: "error",
-          message: `Impossible de récupérer le document exporté : ${extractErrorDetails(err).message}`,
+          message: t("ui.spaces.ReportsSpace.impossible_de_recuperer_le_d_4137c5", {
+            p0: extractErrorDetails(err).message,
+          }),
         });
       } finally {
         setExportDownloadBusy(false);
       }
     },
-    [transport],
+    [transport, t],
   );
 
   const exportDisabledMessage = readOnlySession
-    ? "Export désactivé en session lecture seule."
+    ? t("ui.spaces.ReportsSpace.export_desactive_en_session__0852de")
     : busy
-      ? "Une commande est en cours d’exécution sur ce rapport…"
+      ? t("ui.spaces.ReportsSpace.une_commande_est_en_cours_d__75ce71")
       : reportsRead.state !== "ready"
-        ? "Attendez la fin de la lecture du catalogue des rapports avant d’exporter."
-        : "Sélectionnez un rapport dans un projet actif pour l’exporter.";
+        ? t("ui.spaces.ReportsSpace.attendez_la_fin_de_la_lectur_81c7d8")
+        : t("ui.spaces.ReportsSpace.selectionnez_un_rapport_dans_98c1e1");
 
   const activeExportArtifact =
     exportedArtifact && exportedArtifact.reportId === selectedReport?.reportId
@@ -1034,11 +1057,17 @@ export function ReportsSpace({
     snapshot?.capturedAt ?? selectedReport?.capturedAt ?? null,
   );
   const reportReaderSubtitle = isIndependentDemoReport
-    ? "Exemple de démonstration indépendant de la liste des rapports du projet."
+    ? t("ui.spaces.ReportsSpace.exemple_de_demonstration_ind_6891a1")
     : selectedReport
       ? selectedCapturedLabel
-        ? `Capturé le ${selectedCapturedLabel} · ${reportStatusLabel(selectedReport.status)}`
-        : `Date de capture non renseignée · ${reportReference(selectedReport.reportId)} · ${reportStatusLabel(selectedReport.status)}`
+        ? t("ui.spaces.ReportsSpace.capture_le_p0_p1_caa85f", {
+            p0: selectedCapturedLabel,
+            p1: reportStatusLabel(selectedReport.status),
+          })
+        : t("ui.spaces.ReportsSpace.date_de_capture_non_renseign_e6088b", {
+            p0: reportReference(selectedReport.reportId),
+            p1: reportStatusLabel(selectedReport.status),
+          })
       : null;
 
   const activeRepairDraft =
@@ -1052,12 +1081,12 @@ export function ReportsSpace({
     <section className="catalog-page reports-space" aria-labelledby={headingId}>
       <CatalogHeader
         id={headingId}
-        title="Rapports"
-        description="Consultez et comparez les résultats de votre projet."
+        title={t("ui.ipc.router.rapports_db7d9f")}
+        description={t("ui.spaces.ReportsSpace.consultez_et_comparez_les_re_860406")}
         actions={
           <>
             <Button className="control-button" onPress={refresh}>
-              Actualiser
+              {t("ui.components.HierarchyPanel.actualiser_9d3b2a")}{" "}
             </Button>
             <Button
               className="control-button control-button-primary"
@@ -1076,7 +1105,7 @@ export function ReportsSpace({
                   });
               }}
             >
-              Créer un rapport
+              {t("ui.spaces.ReportsSpace.creer_un_rapport_753ede")}{" "}
             </Button>
           </>
         }
@@ -1101,17 +1130,17 @@ export function ReportsSpace({
           ref={reportListRef}
           tabIndex={-1}
           className="catalog-pane"
-          aria-label="Rapports disponibles"
+          aria-label={t("ui.spaces.ReportsSpace.rapports_disponibles_60ff3a")}
         >
           <div className="panel-header">
-            <h3>Rapports du projet</h3>
+            <h3>{t("ui.spaces.ReportsSpace.rapports_du_projet_9dbff5")}</h3>
             {selectedReport || effectiveAst ? (
               <Button
                 className="control-button"
                 data-testid="jump-to-report-reader"
                 onPress={scrollToReportReader}
               >
-                Lire le rapport sélectionné
+                {t("ui.spaces.ReportsSpace.lire_le_rapport_selectionne_2c1fab")}{" "}
               </Button>
             ) : null}
           </div>
@@ -1121,38 +1150,36 @@ export function ReportsSpace({
               role="status"
               data-testid="report-demo-provenance-notice"
             >
-              Le rapport affiché dans le lecteur est un exemple de démonstration indépendant de
-              cette liste.
+              {t("ui.spaces.ReportsSpace.le_rapport_affiche_dans_le_l_05db8a")}{" "}
             </p>
           ) : null}
           {selectedReportId && !listedReport && reportsRead.state === "ready" ? (
-            <p role="status">
-              Le rapport demandé est absent de cette page. Sélectionnez un rapport ou chargez les
-              rapports suivants.
-            </p>
+            <p role="status">{t("ui.spaces.ReportsSpace.le_rapport_demande_est_absen_84c93e")} </p>
           ) : null}
           {!activeProject ? (
             demoMode ? (
-              <p className="catalog-caption">Le rapport d’exemple est ouvert.</p>
+              <p className="catalog-caption">
+                {t("ui.spaces.ReportsSpace.le_rapport_d_exemple_est_ouv_76a682")}
+              </p>
             ) : projectsDir.projectsRead.state === "error" ? (
               <div role="alert" className="space-error-box">
-                <span>Impossible de charger les projets.</span>
+                <span>{t("ui.spaces.ReportsSpace.impossible_de_charger_les_pr_f8c705")}</span>
                 <Button className="control-button" onPress={refresh}>
-                  Réessayer
+                  {t("errorBoundary.retry")}{" "}
                 </Button>
               </div>
             ) : (
               <p className="catalog-empty">
-                Sélectionnez un projet pour créer ou consulter un rapport.
+                {t("ui.spaces.ReportsSpace.selectionnez_un_projet_pour__400e48")}{" "}
               </p>
             )
           ) : (
             <QueryStateView
               reading={reportsRead}
               emptyCheck={() => false}
-              emptyLabel="Aucun rapport pour ce projet."
-              loadingLabel="Chargement des rapports…"
-              errorLabel="Impossible de charger les rapports."
+              emptyLabel={t("ui.spaces.ReportsSpace.aucun_rapport_pour_ce_projet_7d62a0")}
+              loadingLabel={t("ui.spaces.ReportsSpace.chargement_des_rapports_e30eef")}
+              errorLabel={t("ui.spaces.ReportsSpace.impossible_de_charger_les_ra_2d26a8")}
               onRetry={() => {
                 setAttempt((n) => n + 1);
               }}
@@ -1162,8 +1189,8 @@ export function ReportsSpace({
                   <div data-testid="reports-empty-state">
                     <EmptyState
                       icon={<FileText size={20} strokeWidth={1.75} />}
-                      title="Aucun rapport pour ce projet."
-                      description="Les rapports capturent les résultats, verdicts et métriques de vos missions pour suivre la qualité et comparer vos exécutions."
+                      title={t("ui.spaces.ReportsSpace.aucun_rapport_pour_ce_projet_7d62a0")}
+                      description={t("ui.spaces.ReportsSpace.les_rapports_capturent_les_r_c3ab98")}
                       action={
                         <Button
                           className="control-button control-button-primary"
@@ -1175,7 +1202,7 @@ export function ReportsSpace({
                             }
                           }}
                         >
-                          Lancer une mission pour générer un rapport
+                          {t("ui.spaces.ReportsSpace.lancer_une_mission_pour_gene_e390d9")}{" "}
                         </Button>
                       }
                     />
@@ -1199,7 +1226,7 @@ export function ReportsSpace({
                           });
                         }}
                       >
-                        Charger les rapports suivants
+                        {t("ui.spaces.ReportsSpace.charger_les_rapports_suivant_281cb5")}{" "}
                       </Button>
                     ) : null}
                   </>
@@ -1214,7 +1241,7 @@ export function ReportsSpace({
             {outcome ? <SnapshotSectionView section={outcome} /> : null}
             {reportId && snapshotReq && snapshotRead.state === "loading" && !effectiveAst ? (
               <p role="status" className="catalog-pane">
-                Chargement du rapport…
+                {t("ui.spaces.ReportsSpace.chargement_du_rapport_e62fe7")}{" "}
               </p>
             ) : (
               <DiffAndReportPanel
@@ -1230,7 +1257,7 @@ export function ReportsSpace({
                       data-testid="return-to-report-list"
                       onPress={scrollToReportList}
                     >
-                      Retour à la liste
+                      {t("ui.spaces.ReportsSpace.retour_a_la_liste_7753f5")}{" "}
                     </Button>
                   ) : null
                 }
@@ -1243,7 +1270,7 @@ export function ReportsSpace({
             )}
             {snapshot?.unavailableSections.length ? (
               <p className="catalog-pane" role="status">
-                Sections indisponibles dans cette projection.{" "}
+                {t("ui.spaces.ReportsSpace.sections_indisponibles_dans__5a7aa1")}{" "}
                 {snapshot.unavailableSections.map(reportSectionLabel).join(", ")}.
               </p>
             ) : null}
@@ -1255,17 +1282,20 @@ export function ReportsSpace({
               </p>
             ) : null}
             {supportingSections.length > 0 ? (
-              <CatalogDetails title="Autres sections du rapport">
+              <CatalogDetails title={t("ui.spaces.ReportsSpace.autres_sections_du_rapport_8d4f0b")}>
                 {supportingSections.map((section) => (
                   <SnapshotSectionView key={section.key} section={section} />
                 ))}
               </CatalogDetails>
             ) : null}
             {selectedReport ? (
-              <section className="catalog-pane" aria-label="Actions pour le rapport sélectionné">
+              <section
+                className="catalog-pane"
+                aria-label={t("ui.spaces.ReportsSpace.actions_pour_le_rapport_sele_c8e8b0")}
+              >
                 <div className="space-actions space-actions-align-end">
                   <label className="space-field">
-                    <span>Format d’export</span>
+                    <span>{t("ui.spaces.ReportsSpace.format_d_export_86f0ee")}</span>
                     <select
                       className="control-input"
                       value={exportFormat}
@@ -1273,8 +1303,10 @@ export function ReportsSpace({
                         setExportFormat(event.currentTarget.value === "json" ? "json" : "markdown");
                       }}
                     >
-                      <option value="markdown">Markdown (.md)</option>
-                      <option value="json">JSON (.json)</option>
+                      <option value="markdown">
+                        {t("ui.spaces.ReportsSpace.markdown_md_b8306d")}
+                      </option>
+                      <option value="json">{t("ui.spaces.ReportsSpace.json_json_d49304")}</option>
                     </select>
                   </label>
                   <Button
@@ -1330,7 +1362,7 @@ export function ReportsSpace({
                       })();
                     }}
                   >
-                    Exporter
+                    {t("ui.spaces.ReportsSpace.exporter_0cd84b")}{" "}
                   </Button>
                 </div>
                 {!actionsEnabled ? (
@@ -1342,20 +1374,22 @@ export function ReportsSpace({
                   <div
                     className="space-receipt-card space-mt-2"
                     role="region"
-                    aria-label="Document exporté prêt"
+                    aria-label={t("ui.spaces.ReportsSpace.document_exporte_pret_0a177f")}
                     data-testid="report-export-ready"
                   >
                     <p className="space-subtitle">
                       <strong>
-                        Export {activeExportArtifact.format === "json" ? "JSON" : "Markdown"} prêt
+                        Export {activeExportArtifact.format === "json" ? "JSON" : "Markdown"}{" "}
+                        {t("ui.spaces.ReportsSpace.pret_1c8236")}{" "}
                       </strong>
                       {activeExportArtifact.resultRef ? (
                         <>
-                          {" · "}Référence :{" "}
+                          {" · "}
+                          {t("ui.spaces.ReportsSpace.reference_d3ebb8")}{" "}
                           <span className="mono">{activeExportArtifact.resultRef}</span>
                         </>
                       ) : (
-                        <> · Copie locale uniquement (projection)</>
+                        <> {t("ui.spaces.ReportsSpace.copie_locale_uniquement_proj_28ec83")}</>
                       )}
                     </p>
                     <div className="space-actions space-mt-1">
@@ -1368,8 +1402,8 @@ export function ReportsSpace({
                         }}
                       >
                         {activeExportArtifact.resultRef?.startsWith("export:")
-                          ? "Télécharger le document exporté"
-                          : "Télécharger la copie locale (projection)"}
+                          ? t("ui.spaces.ReportsSpace.telecharger_le_document_expo_0771b6")
+                          : t("ui.spaces.ReportsSpace.telecharger_la_copie_locale__ffcf0d")}
                       </Button>
                       {exportLocalFallbackOffer && activeExportArtifact.snapshot ? (
                         <Button
@@ -1379,7 +1413,7 @@ export function ReportsSpace({
                             triggerLocalProjectionDownload(activeExportArtifact);
                           }}
                         >
-                          Télécharger une copie locale (projection)
+                          {t("ui.spaces.ReportsSpace.telecharger_une_copie_locale_878899")}{" "}
                         </Button>
                       ) : null}
                       {activeExportArtifact.resultRef ? (
@@ -1445,7 +1479,9 @@ export function ReportsSpace({
                             }
                           }}
                         >
-                          {exportRefCopied ? "Référence copiée" : "Copier la référence"}
+                          {exportRefCopied
+                            ? t("ui.spaces.ReportsSpace.reference_copiee_7265cc")
+                            : t("ui.spaces.ReportsSpace.copier_la_reference_6b9646")}
                         </Button>
                       ) : null}
                     </div>
@@ -1479,7 +1515,9 @@ export function ReportsSpace({
                           type="text"
                           readOnly
                           className="control-input mono"
-                          aria-label="Référence d’export à copier manuellement"
+                          aria-label={t(
+                            "ui.spaces.ReportsSpace.reference_d_export_a_copier__6fa580",
+                          )}
                           value={activeExportArtifact.resultRef}
                           onFocus={(event) => {
                             event.currentTarget.select();
@@ -1502,20 +1540,21 @@ export function ReportsSpace({
                     attempt={attempt}
                   />
                 ) : null}
-                <CatalogDetails title="Réparation d’automatisation">
+                <CatalogDetails
+                  title={t("ui.spaces.ReportsSpace.reparation_d_automatisation_c51851")}
+                >
                   <p className="catalog-caption">
-                    La demande crée un brouillon de réparation d’automatisation relié au rapport
-                    sélectionné, consultable dans l’espace Automatisations.
+                    {t("ui.spaces.ReportsSpace.la_demande_cree_un_brouillon_943f7f")}{" "}
                   </p>
                   {automationsRead.state === "loading" ? (
-                    <p role="status">Lecture du catalogue…</p>
+                    <p role="status">{t("ui.spaces.ReportsSpace.lecture_du_catalogue_b72276")}</p>
                   ) : automationsRead.state === "error" ? (
                     <div role="alert" className="space-error-box">
                       <span>
-                        Lecture du catalogue impossible.
+                        {t("ui.spaces.ReportsSpace.lecture_du_catalogue_impossi_105442")}{" "}
                         {repairTargets.length > 0
-                          ? " Dernière lecture connue affichée (non vérifiée)."
-                          : " Actualisez les rapports ou réessayez le catalogue."}
+                          ? t("ui.spaces.ReportsSpace.derniere_lecture_connue_affi_490b2c")
+                          : t("ui.spaces.ReportsSpace.actualisez_les_rapports_ou_r_a9e4ae")}
                       </span>
                       <Button
                         className="control-button"
@@ -1523,7 +1562,9 @@ export function ReportsSpace({
                           setAutomationsAttempt((n) => n + 1);
                         }}
                       >
-                        Réessayer le catalogue
+                        {t(
+                          "ui.components.workflows.AutomationDataTools.reessayer_le_catalogue_c4b0ac",
+                        )}{" "}
                       </Button>
                     </div>
                   ) : !noPublishedAutomation &&
@@ -1532,18 +1573,15 @@ export function ReportsSpace({
                     !selectedRepairTarget ? (
                     automationsNextCursor && automationsNextCursor !== autoPage?.cursor ? (
                       <p role="status" data-testid="repair-target-not-loaded-yet">
-                        La version cible n’est pas encore chargée dans les pages suivantes du
-                        catalogue. Chargez les automatisations suivantes pour la retrouver ou
-                        choisissez une autre version.
+                        {t("ui.spaces.ReportsSpace.la_version_cible_n_est_pas_e_0b8964")}{" "}
                       </p>
                     ) : selectedRepairAutomationKey !== null ? (
                       <p role="alert">
-                        La version choisie ne figure plus dans le catalogue. Choisissez une autre
-                        version.
+                        {t("ui.spaces.ReportsSpace.la_version_choisie_ne_figure_ac5935")}{" "}
                       </p>
                     ) : (
                       <p role="status" className="catalog-caption">
-                        Choisissez explicitement l’automatisation publiée à réparer pour ce rapport.
+                        {t("ui.spaces.ReportsSpace.choisissez_explicitement_l_a_735b63")}{" "}
                       </p>
                     )
                   ) : !noPublishedAutomation &&
@@ -1551,16 +1589,20 @@ export function ReportsSpace({
                     !selectedRepairTarget &&
                     repairTargets.length > 0 ? (
                     <p role="status" className="catalog-caption">
-                      Choisissez explicitement l’automatisation publiée à réparer pour ce rapport.
+                      {t("ui.spaces.ReportsSpace.choisissez_explicitement_l_a_735b63")}{" "}
                     </p>
                   ) : selectedRepairTarget && repairVersionRead.state === "loading" ? (
-                    <p role="status">Lecture de la version source…</p>
+                    <p role="status">
+                      {t("ui.spaces.ReportsSpace.lecture_de_la_version_source_f88c1d")}
+                    </p>
                   ) : selectedRepairTarget && !repairAutomationVersionId ? (
-                    <p role="alert">Version source indisponible. Actualisez les rapports.</p>
+                    <p role="alert">
+                      {t("ui.spaces.ReportsSpace.version_source_indisponible__fae1e5")}
+                    </p>
                   ) : null}
                   {repairTargets.length > 0 ? (
                     <SmartField
-                      label="Automatisation à réparer"
+                      label={t("ui.spaces.ReportsSpace.automatisation_a_reparer_26f9c9")}
                       disabled={automationsRead.state === "error"}
                       options={repairTargets.map((item) => {
                         const updatedLabel = compactReportDate(item.updatedAtMs);
@@ -1585,8 +1627,7 @@ export function ReportsSpace({
                     />
                   ) : noPublishedAutomation ? (
                     <p className="catalog-caption">
-                      Aucune automatisation publiée dans ce projet — publiez une automatisation
-                      avant de lancer une réparation.
+                      {t("ui.spaces.ReportsSpace.aucune_automatisation_publie_ac697a")}{" "}
                     </p>
                   ) : null}
                   {automationsNextCursor && automationsNextCursor !== autoPage?.cursor ? (
@@ -1604,7 +1645,7 @@ export function ReportsSpace({
                           });
                         }}
                       >
-                        Charger les automatisations suivantes
+                        {t("ui.spaces.ReportsSpace.charger_les_automatisations__fcaf8c")}{" "}
                       </Button>
                     </div>
                   ) : null}
@@ -1629,7 +1670,7 @@ export function ReportsSpace({
                         });
                       }}
                     >
-                      Demander une réparation
+                      {t("ui.spaces.ReportsSpace.demander_une_reparation_b7695d")}{" "}
                     </Button>
                   </div>
                   {activeRepairDraft ? (
@@ -1639,14 +1680,16 @@ export function ReportsSpace({
                       data-testid="repair-draft-created"
                     >
                       <p className="space-subtitle">
-                        Brouillon de réparation créé :{" "}
-                        <span className="mono">{activeRepairDraft.draftRef}</span>. Retrouvez-le
-                        dans l’espace Automatisations pour le relire et le publier.
+                        {t("ui.spaces.ReportsSpace.brouillon_de_reparation_cree_482e46")}{" "}
+                        <span className="mono">{activeRepairDraft.draftRef}</span>
+                        {t("ui.spaces.ReportsSpace.retrouvez_le_dans_l_espace_a_24f569")}{" "}
                       </p>
                     </div>
                   ) : null}
                 </CatalogDetails>
-                <CatalogDetails title="Références et métadonnées du rapport">
+                <CatalogDetails
+                  title={t("ui.spaces.ReportsSpace.references_et_metadonnees_du_d2084c")}
+                >
                   <CatalogMeta
                     rows={[
                       ["Identifiant", selectedReport.reportId],
@@ -1684,7 +1727,7 @@ export function ReportsSpace({
         ) : null}
       </div>
       {effectiveDiff ? (
-        <CatalogDetails title="Modifications Git associées">
+        <CatalogDetails title={t("ui.spaces.ReportsSpace.modifications_git_associees_f74864")}>
           <DiffAndReportPanel mode="diff" diff={effectiveDiff} reportAst={null} />
         </CatalogDetails>
       ) : null}

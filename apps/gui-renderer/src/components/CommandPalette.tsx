@@ -17,6 +17,7 @@ import type { ThemeMode } from "../ipc/types";
 import { getSpaceDefinition, PARITY_GROUPS } from "../spaces/registry";
 import { ShellIcon } from "./ShellIcon";
 import { type Destination, destinations, destinationLabel } from "./ShellNavigation";
+import { useI18n } from "../i18n";
 
 function normalizeSearchText(value: string): string {
   return value
@@ -28,19 +29,50 @@ function normalizeSearchText(value: string): string {
 
 /** AUI-3452 / AUI-4856 : synonymes d'espaces couvrant les modes standard et entreprise. */
 const DESTINATION_SEARCH_KEYWORDS: ReadonlyMap<Destination, readonly string[]> = new Map([
-  ["chat", ["chat", "poser une question", "assistant", "conversation"]],
-  ["overview", ["vue d'ensemble", "accueil", "overview", "tableau de bord"]],
-  ["workflows", ["workflows", "procedures", "executions", "runs", "brouillons"]],
-  ["automations", ["automatisations", "automations", "planification"]],
-  ["conversations", ["missions", "echanges", "conversations", "objectifs"]],
-  ["agents", ["agents", "hierarchie", "equipe"]],
-  ["knowledge", ["connaissances", "knowledge", "documents", "index"]],
-  ["activity", ["activite", "terminaux", "processus", "sauvegardes", "journal"]],
-  ["reports", ["rapports", "reports", "diff"]],
-  ["skills", ["competences", "roles", "rôles", "atelier", "studio", "skills", "contrats"]],
-  ["connectors", ["connecteurs", "connectors", "comptes", "integrations"]],
-  ["workspaces", ["espaces de travail", "dossier", "workspaces", "git", "worktrees"]],
-  ["settings", ["parametres", "reglages", "modeles", "securite", "garde", "settings"]],
+  ["chat", ["chat", "poser une question", "ask a question", "assistant", "conversation", "prompt"]],
+  ["overview", ["vue d'ensemble", "accueil", "overview", "home", "dashboard", "tableau de bord"]],
+  ["workflows", ["workflows", "procedures", "executions", "runs", "brouillons", "drafts"]],
+  ["automations", ["automatisations", "automations", "planification", "schedule"]],
+  ["conversations", ["missions", "echanges", "conversations", "objectifs", "goals", "exchanges"]],
+  ["agents", ["agents", "hierarchie", "hierarchy", "equipe", "team"]],
+  ["knowledge", ["connaissances", "knowledge", "documents", "index", "rag", "aifm"]],
+  [
+    "activity",
+    [
+      "activite",
+      "activity",
+      "terminaux",
+      "terminals",
+      "processus",
+      "processes",
+      "sauvegardes",
+      "backups",
+      "journal",
+      "log",
+    ],
+  ],
+  ["reports", ["rapports", "reports", "diff", "export"]],
+  [
+    "skills",
+    ["competences", "roles", "rôles", "atelier", "studio", "skills", "contrats", "contracts"],
+  ],
+  ["connectors", ["connecteurs", "connectors", "comptes", "accounts", "integrations"]],
+  ["workspaces", ["espaces de travail", "dossier", "folder", "workspaces", "git", "worktrees"]],
+  [
+    "settings",
+    [
+      "parametres",
+      "reglages",
+      "modeles",
+      "models",
+      "securite",
+      "security",
+      "garde",
+      "guard",
+      "budget",
+      "settings",
+    ],
+  ],
 ]);
 
 export function CommandPalette({
@@ -74,6 +106,7 @@ export function CommandPalette({
   onOpenTerminals?: () => void;
   onOpenDiffTerminal?: () => void;
 }) {
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const listboxId = useId();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -155,7 +188,7 @@ export function CommandPalette({
     if (!readOnly) {
       items.push({
         id: "switch-model",
-        label: "Changer de modèle…",
+        label: t("ui.components.CommandPalette.changer_de_modele_dc5268"),
         testId: "command-palette-model-switch",
         icon: "cpu",
         run: () => {
@@ -169,7 +202,7 @@ export function CommandPalette({
       });
       items.push({
         id: "create-project",
-        label: "Créer un projet",
+        label: t("chat.quickstart.step1CtaCreate"),
         keywords: ["creer projet", "nouveau projet", "createproject"],
         testId: "command-palette-create-project",
         icon: "plus",
@@ -183,7 +216,7 @@ export function CommandPalette({
     if (canAddProvider && onAddProvider) {
       items.push({
         id: "add-provider",
-        label: "Ajouter un fournisseur IA",
+        label: t("ui.components.CommandPalette.ajouter_un_fournisseur_ia_6f5b74"),
         icon: "plus",
         run: () => {
           onAddProvider();
@@ -197,7 +230,7 @@ export function CommandPalette({
     ) {
       items.push({
         id: "enterprise-models",
-        label: "Voir les modèles de l’organisation",
+        label: t("ui.components.CommandPalette.voir_les_modeles_de_l_organi_fe67ee"),
         keywords: ["modeles", "entreprise", "organisation", "fournisseur", "provider"],
         testId: "command-palette-enterprise-models",
         icon: "cpu",
@@ -214,7 +247,7 @@ export function CommandPalette({
     if (!readOnly && onCreateWorkflow) {
       items.push({
         id: "create-workflow",
-        label: "Nouveau workflow guidé",
+        label: t("ui.components.CommandPalette.nouveau_workflow_guide_ab63b1"),
         icon: "sparkles",
         run: () => {
           onCreateWorkflow();
@@ -225,7 +258,7 @@ export function CommandPalette({
     if (onOpenDiff) {
       items.push({
         id: "open-diff",
-        label: "Voir les différences",
+        label: t("ui.components.CommandPalette.voir_les_differences_71eee4"),
         keywords: ["diff", "git", "modifications"],
         testId: "command-palette-open-diff",
         icon: "diff",
@@ -238,7 +271,7 @@ export function CommandPalette({
     if (onOpenTerminals) {
       items.push({
         id: "open-terminals",
-        label: "Ouvrir les terminaux",
+        label: t("ui.components.CommandPalette.ouvrir_les_terminaux_fa66e1"),
         keywords: ["terminal", "console", "activite", "processus"],
         testId: "command-palette-open-terminals",
         icon: "terminal",
@@ -251,7 +284,7 @@ export function CommandPalette({
     if (!onOpenDiff && !onOpenTerminals && onOpenDiffTerminal) {
       items.push({
         id: "open-diff-terminal",
-        label: "Ouvrir Diff & Terminal",
+        label: t("ui.components.CommandPalette.ouvrir_diff_terminal_1b9889"),
         icon: "diff",
         run: () => {
           onOpenDiffTerminal();
@@ -262,7 +295,7 @@ export function CommandPalette({
     if (onOpenSecurityGuard) {
       items.push({
         id: "open-security-guard",
-        label: "Sécurité & approbations",
+        label: t("ui.components.CommandPalette.securite_approbations_02bac4"),
         icon: "shield",
         run: () => {
           onOpenSecurityGuard();
@@ -288,6 +321,7 @@ export function CommandPalette({
     readOnly,
     runtime,
     selectSpace,
+    t,
   ]);
 
   const visibleQuickActions = useMemo(() => {
@@ -341,7 +375,7 @@ export function CommandPalette({
       isDismissable
     >
       <Modal className="palette-modal" data-theme={theme}>
-        <Dialog aria-label="Palette de commandes OVPT · Unleash">
+        <Dialog aria-label={t("ui.components.CommandPalette.palette_de_commandes_ovpt_un_93f139")}>
           <div
             data-theme={theme}
             className="palette-dialog panel-card ui-palette-2026"
@@ -355,7 +389,7 @@ export function CommandPalette({
                 aria-hidden="true"
               />
               <label className="sr-only" htmlFor="palette-search-input">
-                Filtrer un espace ou une action
+                {t("ui.components.CommandPalette.filtrer_un_espace_ou_une_act_63c859")}{" "}
               </label>
               <input
                 id="palette-search-input"
@@ -367,7 +401,7 @@ export function CommandPalette({
                 aria-autocomplete="list"
                 aria-activedescendant={searchFocused ? activeOptionId : undefined}
                 className="ui-palette-input"
-                placeholder="Page ou action…"
+                placeholder={t("ui.components.CommandPalette.page_ou_action_caabc0")}
                 value={paletteQuery}
                 onFocus={() => {
                   setSearchFocused(true);
@@ -410,21 +444,25 @@ export function CommandPalette({
                   closePalette("cancel");
                 }}
               >
-                <span>Fermer</span>
-                <kbd>Échap</kbd>
+                <span>{t("shell.close")}</span>
+                <kbd>{t("ui.components.CommandPalette.echap_23e62a")}</kbd>
               </Button>
             </div>
 
             <div
               id={listboxId}
               role="listbox"
-              aria-label="Résultats de la palette de commandes"
+              aria-label={t("ui.components.CommandPalette.resultats_de_la_palette_de_c_5921b1")}
               className="ui-palette-body"
             >
-              <h2 className="sr-only">Palette de commandes et espaces</h2>
+              <h2 className="sr-only">
+                {t("ui.components.CommandPalette.palette_de_commandes_et_espa_d51e10")}
+              </h2>
               {visibleQuickActions.length > 0 ? (
                 <div className="palette-section">
-                  <h3 className="ui-palette-section-title">Actions rapides</h3>
+                  <h3 className="ui-palette-section-title">
+                    {t("ui.components.CommandPalette.actions_rapides_abe69a")}
+                  </h3>
                   <div className="space-shortcuts quick-actions">
                     {visibleQuickActions.map((action, idx) => {
                       const optId = `${listboxId}-action-${action.id}`;
@@ -530,7 +568,7 @@ export function CommandPalette({
                 )}
                 {resultCount === 0 && (
                   <p role="status" className="ui-palette-empty">
-                    Aucune commande correspondante.
+                    {t("ui.components.CommandPalette.aucune_commande_correspondan_084245")}{" "}
                   </p>
                 )}
                 {filteredPaletteGroups.length > 0 ? (
@@ -570,7 +608,10 @@ export function CommandPalette({
                               openGroup(group);
                             }}
                           >
-                            <span>Aller à {getSpaceDefinition(group.spaceId).label}</span>
+                            <span>
+                              {t("ui.components.CommandPalette.aller_a_90e837")}{" "}
+                              {getSpaceDefinition(group.spaceId).label}
+                            </span>
                             <ArrowRight size={14} strokeWidth={1.85} aria-hidden="true" />
                           </button>
                         </li>
@@ -588,8 +629,8 @@ export function CommandPalette({
                 data-testid="command-palette-truncated-notice"
               >
                 <span className="space-muted">
-                  {String(hiddenGroupsCount)} autres groupes correspondent à cette recherche —
-                  affinez le filtre ou développez la liste.
+                  {String(hiddenGroupsCount)}{" "}
+                  {t("ui.components.CommandPalette.autres_groupes_correspondent_301606")}{" "}
                 </span>
                 <Button
                   className="control-button"
@@ -602,7 +643,9 @@ export function CommandPalette({
                     searchInputRef.current?.focus();
                   }}
                 >
-                  Afficher les {String(hiddenGroupsCount)} autres résultats
+                  {t("ui.components.CommandPalette.afficher_les_ea9ebd")}{" "}
+                  {String(hiddenGroupsCount)}{" "}
+                  {t("ui.components.CommandPalette.autres_resultats_9b4ba9")}{" "}
                 </Button>
               </div>
             ) : null}
@@ -622,19 +665,21 @@ export function CommandPalette({
                     <kbd>↵</kbd> ouvrir
                   </span>
                   <span>
-                    <kbd>Échap</kbd> fermer
+                    <kbd>{t("ui.components.CommandPalette.echap_23e62a")}</kbd> fermer
                   </span>
                 </>
               ) : (
                 <>
                   <span>
-                    <kbd>Maj</kbd>+<kbd>Tab</kbd> revenir à la recherche
+                    <kbd>Maj</kbd>+<kbd>Tab</kbd>{" "}
+                    {t("ui.components.CommandPalette.revenir_a_la_recherche_1057e0")}{" "}
                   </span>
                   <span>
-                    <kbd>↵</kbd> activer le bouton ciblé
+                    <kbd>↵</kbd>{" "}
+                    {t("ui.components.CommandPalette.activer_le_bouton_cible_29198f")}{" "}
                   </span>
                   <span>
-                    <kbd>Échap</kbd> fermer
+                    <kbd>{t("ui.components.CommandPalette.echap_23e62a")}</kbd> fermer
                   </span>
                 </>
               )}

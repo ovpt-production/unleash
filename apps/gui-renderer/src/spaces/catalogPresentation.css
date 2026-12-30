@@ -31,6 +31,7 @@
   gap: var(--space-3) var(--space-5);
 }
 
+.catalog-header h1,
 .catalog-header h2 {
   margin: 0;
   font-size: clamp(1.7rem, 3.2vw, 2.45rem);

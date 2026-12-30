@@ -5,6 +5,7 @@ import { Button } from "react-aria-components";
 import { profileDetail } from "../ipc/providerProfileViews";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { CommandReceipt, GuiCommandInput, TransportAdapter } from "../ipc/types";
+import { t, useI18n } from "../i18n";
 
 type Submission =
   | { state: "editing"; error?: string }
@@ -97,10 +98,10 @@ export function useProfileCreation(transport: TransportAdapter, onSaved: () => v
       ) {
         const errorMessage =
           code === "InvalidArgument"
-            ? "Paramètres refusés : vérifiez l’adresse, le modèle, les tarifs ou les options saisies."
+            ? t("ui.components.profileCreation.parametres_refuses_verifiez__6657b2")
             : code === "ScopeDenied"
-              ? "Accès refusé pour cette portée : changez de portée ou demandez l’autorisation à un administrateur."
-              : "Action non autorisée pour votre rôle actuel : contactez un administrateur.";
+              ? t("ui.components.profileCreation.acces_refuse_pour_cette_port_357328")
+              : t("ui.components.profileCreation.action_non_autorisee_pour_vo_3df686");
         setSubmission({ state: "editing", error: errorMessage });
       } else {
         await readVersion(request, null);
@@ -115,8 +116,8 @@ export function useProfileCreation(transport: TransportAdapter, onSaved: () => v
         state: "editing",
         error:
           receipt.state === "blocked"
-            ? "Enregistrement bloqué par la politique active (sécurité ou localité). Vérifiez les paramètres ou contactez un administrateur."
-            : "Enregistrement rejeté par le service : vérifiez la validité des champs saisis.",
+            ? t("ui.components.profileCreation.enregistrement_bloque_par_la_4886ae")
+            : t("ui.components.profileCreation.enregistrement_rejete_par_le_f040ac"),
       });
       return;
     }
@@ -143,13 +144,14 @@ export function useProfileCreation(transport: TransportAdapter, onSaved: () => v
 
 export function ProfileCreationFeedback({
   creation,
-  submitLabel = "Enregistrer le profil",
+  submitLabel = t("ui.components.CloudProviderProfileForm.enregistrer_le_profil_f563d0"),
   disabled = false,
 }: {
   creation: ReturnType<typeof useProfileCreation>;
   submitLabel?: string;
   disabled?: boolean;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const isRemoteOrWeb =
     runtime.runtimeMode === "web" || runtime.remoteSession?.remote_mode === true;
@@ -192,16 +194,18 @@ export function ProfileCreationFeedback({
               {submission.error}
             </p>
           ) : null}
-          {submission.state === "pending" ? <p role="status">Enregistrement en cours…</p> : null}
+          {submission.state === "pending" ? (
+            <p role="status">{t("ui.components.profileCreation.enregistrement_en_cours_6695f7")}</p>
+          ) : null}
         </div>
       ) : null}
       {submission.state === "saved" ? (
         <div>
           <p ref={feedback} role="status" tabIndex={-1}>
-            Profil enregistré.
+            {t("ui.components.profileCreation.profil_enregistre_b915d6")}{" "}
           </p>
           <details className="local-disclosure">
-            <summary>Référence du profil</summary>
+            <summary>{t("ui.components.profileCreation.reference_du_profil_3890fd")}</summary>
             <p className="mono">{submission.reference}</p>
           </details>
         </div>
@@ -210,8 +214,8 @@ export function ProfileCreationFeedback({
         <div className="provider-create-actions">
           <p ref={feedback} role="alert" tabIndex={-1}>
             {isRemoteOrWeb
-              ? "Le service Unleash hôte a redémarré. Vérifiez la portée et les profils existants avant de reprendre la saisie."
-              : "Le service local Unleash a redémarré. Vérifiez la portée et les profils existants avant de reprendre la saisie."}
+              ? t("ui.components.profileCreation.le_service_unleash_hote_a_re_84dc8b")
+              : t("ui.components.profileCreation.le_service_local_unleash_a_r_5b1810")}
           </p>
           <Button
             className="control-button"
@@ -219,14 +223,14 @@ export function ProfileCreationFeedback({
               creation.setSubmission({ state: "editing" });
             }}
           >
-            Reprendre la saisie
+            {t("ui.components.profileCreation.reprendre_la_saisie_2649f7")}{" "}
           </Button>
         </div>
       ) : null}
       {submission.state === "unconfirmed" ? (
         <div className="provider-create-actions">
           <p ref={feedback} role="alert" tabIndex={-1}>
-            Résultat de l’enregistrement indisponible.
+            {t("ui.components.profileCreation.resultat_de_l_enregistrement_e9ddc6")}{" "}
           </p>
           <Button
             className="control-button"
@@ -234,14 +238,14 @@ export function ProfileCreationFeedback({
               perform(() => readVersion(submission.request, submission.receiptId));
             }}
           >
-            Relire le profil
+            {t("ui.components.profileCreation.relire_le_profil_403429")}{" "}
           </Button>
         </div>
       ) : null}
       {submission.state === "retryable" ? (
         <div className="provider-create-actions">
           <p ref={feedback} role="alert" tabIndex={-1}>
-            Enregistrement temporairement indisponible.
+            {t("ui.components.profileCreation.enregistrement_temporairemen_adcd73")}{" "}
           </p>
           <Button
             className="control-button"
@@ -249,7 +253,7 @@ export function ProfileCreationFeedback({
               perform(() => send(submission.request));
             }}
           >
-            Reprendre l’enregistrement
+            {t("ui.components.profileCreation.reprendre_l_enregistrement_25e72c")}{" "}
           </Button>
         </div>
       ) : null}

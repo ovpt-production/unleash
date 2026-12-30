@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { AlertTriangle, ArrowLeft, Cpu, Lock, ShieldCheck } from "lucide-react";
+import { useI18n } from "../i18n";
 import {
   formatReadableWorkspaceLabel,
   formatWorkspaceScopeTooltip,
@@ -21,18 +22,6 @@ export type PersistentWorkspaceBannerProps = {
   readonly fallbackLocal?: boolean;
 };
 
-function normalizePersistentWorkspaceLabel(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return "";
-  }
-  // AUI-3835 : remplacer la seule valeur de secours anglaise par son équivalent français.
-  if (/^workspace\s+persistant$/i.test(trimmed)) {
-    return "Espace persistant";
-  }
-  return trimmed;
-}
-
 export function PersistentWorkspaceBanner({
   workspace,
   dataWorkspaceScope = null,
@@ -41,17 +30,21 @@ export function PersistentWorkspaceBanner({
   modelsCatalogStatus,
   fallbackLocal = false,
 }: PersistentWorkspaceBannerProps) {
+  const { t } = useI18n();
   const safeReturnUrl = workspace.return_url ? sanitizeHttpsUrl(workspace.return_url) : null;
   const guardRequired = workspace.guardport_mode === "required_fail_closed";
-  // R2-VIS-B-017 : machine d'état unifiée sécurité/modèles — ne jamais cumuler badge vert positif
-  // et état indisponible/vérification en cours.
   const guardUnavailable = connected && guardRequired && guardHealthStatus === "unavailable";
   const guardDegraded = connected && guardRequired && guardHealthStatus === "degraded";
   const guardChecking =
     connected && guardRequired && (guardHealthStatus === "unknown" || guardHealthStatus === null);
   const guardVerifiedHealthy =
     connected && (guardHealthStatus === "healthy" || guardHealthStatus === undefined);
-  const displayWorkspaceLabel = normalizePersistentWorkspaceLabel(workspace.label);
+
+  const trimmedLabel = workspace.label.trim();
+  const displayWorkspaceLabel = /^workspace\s+persistant$/i.test(trimmedLabel)
+    ? t("banner.persistentWorkspaceFallback")
+    : trimmedLabel;
+
   const effectiveScope: DataWorkspaceScopeStatus | null =
     dataWorkspaceScope ??
     (workspace.data_workspace_id || workspace.data_workspace_slug || workspace.data_workspace_label
@@ -80,31 +73,29 @@ export function PersistentWorkspaceBanner({
         ? "ok"
         : "neutral";
   const confinementBadgeLabel = guardUnavailable
-    ? "Confinement AI-Guard · indisponible"
+    ? t("banner.confinedUnavailable")
     : guardDegraded
-      ? "Confinement AI-Guard · dégradé"
+      ? t("banner.confinedDegraded")
       : guardChecking
-        ? "Confinement AI-Guard · vérification en cours"
-        : "Confiné par AI-Guard";
+        ? t("banner.confinedChecking")
+        : t("banner.confined");
   const showSeparateGuardPill = !guardUnavailable && !guardDegraded && !guardChecking;
 
   const guardTooltip = guardRequired
     ? guardVerifiedHealthy
-      ? "Protection GuardPort v1.1 active"
+      ? t("banner.guardTooltipActive")
       : guardUnavailable
-        ? "Protection GuardPort v1.1 indisponible"
+        ? t("banner.guardTooltipUnavailable")
         : connected
-          ? "Protection GuardPort v1.1 en cours de vérification"
-          : "Protection GuardPort v1.1 requise"
-    : "Protection AI-Guard";
+          ? t("banner.guardTooltipChecking")
+          : t("banner.guardTooltipRequired")
+    : t("banner.guardTooltipGeneric");
   const guardVisibleLabel = guardRequired
     ? guardVerifiedHealthy
-      ? "Protection active"
-      : "Protection requise"
-    : "Protection AI-Guard";
+      ? t("banner.guardActive")
+      : t("banner.guardRequired")
+    : t("banner.guardGeneric");
 
-  // R2-VIS-B-017 : ne déclarer les modèles entreprise actifs (classe positive) que lorsque le
-  // catalogue confirme `available` sans repli local ni indisponibilité de la garde ; zéro mention (C14).
   const isFallbackLocal = fallbackLocal || modelsCatalogStatus === "fallback_local";
   const effectiveModelsState = !workspace.c14_relay_configured
     ? "unconfigured"
@@ -120,45 +111,45 @@ export function PersistentWorkspaceBanner({
     !isFallbackLocal &&
     modelsCatalogStatus === "available";
   const modelsTooltip = !workspace.c14_relay_configured
-    ? "Modèle non raccordé — relais IA entreprise sans jeton d’atelier"
+    ? t("banner.modelsUnconfiguredTooltip")
     : !connected
       ? workspace.model_profile_id
-        ? `Relais IA entreprise configuré (${workspace.model_profile_id}) — connexion au service requise`
-        : "Relais IA entreprise configuré — connexion au service requise"
+        ? t("banner.modelsOfflineTooltipProfile", { profile: workspace.model_profile_id })
+        : t("banner.modelsOfflineTooltip")
       : isFallbackLocal
-        ? "Passerelle IA entreprise indisponible — repli local sur les profils du service"
+        ? t("banner.modelsFallbackTooltip")
         : modelsCatalogStatus === "loading" ||
             modelsCatalogStatus === null ||
             modelsCatalogStatus === undefined
-          ? "Vérification de la disponibilité des modèles entreprise en cours"
+          ? t("banner.modelsCheckingTooltip")
           : modelsCatalogStatus === "empty"
-            ? "Relais IA entreprise configuré, mais aucun modèle n’est actuellement disponible"
+            ? t("banner.modelsEmptyTooltip")
             : modelsCatalogStatus === "error"
-              ? "Relais IA entreprise configuré, mais le catalogue de modèles est indisponible"
+              ? t("banner.modelsErrorTooltip")
               : workspace.model_profile_id
-                ? `Relais IA entreprise · ${workspace.model_profile_id}`
-                : "Relais IA entreprise actif";
+                ? t("banner.modelsActiveTooltipProfile", { profile: workspace.model_profile_id })
+                : t("banner.modelsActiveTooltip");
   const modelsVisibleLabel = !workspace.c14_relay_configured
-    ? "Modèle non raccordé"
+    ? t("banner.modelsUnconfigured")
     : !connected
-      ? "Relais configuré (hors ligne)"
+      ? t("banner.modelsOffline")
       : isFallbackLocal
-        ? "Modèles · repli local"
+        ? t("banner.modelsFallback")
         : modelsCatalogStatus === "loading" ||
             modelsCatalogStatus === null ||
             modelsCatalogStatus === undefined
-          ? "Vérification des modèles…"
+          ? t("banner.modelsChecking")
           : modelsCatalogStatus === "empty"
-            ? "Relais configuré · aucun modèle"
+            ? t("banner.modelsEmpty")
             : modelsCatalogStatus === "error"
-              ? "Relais configuré · catalogue indisponible"
-              : "Modèles entreprise actifs";
+              ? t("banner.modelsError")
+              : t("banner.modelsActive");
 
   return (
     <div
       className="persistent-workspace-banner"
       role="region"
-      aria-label="Espace persistant confiné"
+      aria-label={t("banner.regionAria")}
       data-testid="persistent-workspace-banner"
       data-guard-health={guardHealthStatus ?? "unknown"}
     >
@@ -190,10 +181,10 @@ export function PersistentWorkspaceBanner({
             }
             data-testid="data-workspace-scope-badge"
             title={scopeTooltip}
-            aria-label={`Espace : ${scopeLabel} — ${scopeTooltip}`}
+            aria-label={t("banner.scopeAria", { label: scopeLabel, tooltip: scopeTooltip })}
           >
             <Lock size={13} strokeWidth={2} aria-hidden="true" />
-            <span>Espace : {scopeLabel}</span>
+            <span>{t("banner.scopeText", { label: scopeLabel })}</span>
           </span>
         ) : null}
       </div>
@@ -233,10 +224,10 @@ export function PersistentWorkspaceBanner({
             rel="noopener noreferrer"
             className="persistent-workspace-return-link"
             data-testid="persistent-workspace-return-link"
-            title="Revenir dans AI-Guard"
+            title={t("banner.returnTitle")}
           >
             <ArrowLeft size={14} strokeWidth={2} aria-hidden="true" />
-            <span>Retour AI-Guard</span>
+            <span>{t("banner.returnLabel")}</span>
           </a>
         ) : null}
       </div>

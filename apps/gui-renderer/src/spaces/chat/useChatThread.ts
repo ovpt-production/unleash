@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TransportAdapter } from "../../ipc/types";
 import type { Reading } from "../../ipc/useIpcRead";
 import { conversationDetail, type AssistantTurn, type ChatMessage } from "./chatViews";
+import { t } from "../../i18n";
 
 export const CHAT_PAGE_SIZE = 40;
 const POLL_DELAY_MS = 900;
@@ -78,7 +79,7 @@ async function fetchConversationPage(
   const projection = conversationDetail(result);
   const { conversation } = projection;
   if (conversation.id !== request.threadId || conversation.projectId !== request.projectId) {
-    throw new Error("La projection ne correspond pas à la conversation ouverte.");
+    throw new Error(t("ui.spaces.chat.useChatThread.la_projection_ne_correspond__e70110"));
   }
   return projection;
 }
@@ -103,7 +104,8 @@ async function scanThread(
     }
   }
   while (isCurrent()) {
-    if (seenCursors.has(cursor)) throw new Error("Le curseur de la conversation se répète.");
+    if (seenCursors.has(cursor))
+      throw new Error(t("ui.spaces.chat.useChatThread.le_curseur_de_la_conversatio_1fad1a"));
     seenCursors.add(cursor);
     const projection = await fetchConversationPage(request, cursor);
     const { conversation } = projection;
@@ -191,7 +193,7 @@ async function readThread(
     const result = await scanThread(request, isCurrent);
     if (result !== null) return result;
   }
-  throw new Error("La conversation a changé pendant sa lecture.");
+  throw new Error(t("ui.spaces.chat.useChatThread.la_conversation_a_change_pen_3b79ff"));
 }
 
 export function useChatThread(
@@ -320,9 +322,7 @@ export function useChatThread(
       return true;
     } catch {
       if (requestRef.current === activeRequest && attemptRef.current === targetAttempt) {
-        setOlderPagesError(
-          "Impossible de charger les messages précédents. Les messages affichés sont conservés.",
-        );
+        setOlderPagesError(t("ui.spaces.chat.useChatThread.impossible_de_charger_les_me_94a3bb"));
       }
       return false;
     } finally {

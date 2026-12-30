@@ -41,34 +41,40 @@ import {
   useProjectDirectory,
   useUrlSearchParamSync,
 } from "./shared";
+import { t, useI18n, createLocalizedMap } from "../i18n";
 
 // AUI-0785 : seuls les types réellement distincts renvoyés par le service figurent dans le filtre
 // (`relation` et `symbol` sont tous deux projetés comme `symbol` côté daemon).
-const kindLabels: ReadonlyMap<string, string> = new Map([
-  ["document", "Document"],
-  ["symbol", "Symbole"],
-  ["snapshot", "Version capturée"],
-  ["artifact", "Espace de travail"],
+const kindLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["document", "ui.spaces.KnowledgeSpace.document_e214b8"],
+  ["symbol", "ui.spaces.KnowledgeSpace.symbole_1030a1"],
+  ["snapshot", "ui.spaces.KnowledgeSpace.version_capturee_8d1fb7"],
+  ["artifact", "ui.spaces.KnowledgeSpace.espace_de_travail_24aa02"],
 ]);
 const kindOptions = [
-  { value: "all", label: "Tous les types" },
+  {
+    value: "all",
+    get label() {
+      return t("ui.spaces.KnowledgeSpace.tous_les_types_5a6be2");
+    },
+  },
   ...[...kindLabels.entries()].map(([value, label]) => ({ value, label })),
 ];
 
 // AUI-0791 : traduction française des valeurs internes de provenance et de confiance.
-const confidenceLabels: ReadonlyMap<string, string> = new Map([
-  ["verified", "Vérifiée"],
-  ["inferred", "Déduite"],
-  ["unverified", "Non vérifiée"],
+const confidenceLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["verified", "ui.spaces.KnowledgeSpace.verifiee_3fd060"],
+  ["inferred", "ui.spaces.KnowledgeSpace.deduite_8fd2ce"],
+  ["unverified", "ui.spaces.KnowledgeSpace.non_verifiee_2e3ee6"],
 ]);
-const sourceKindLabels: ReadonlyMap<string, string> = new Map([
-  ["source_snapshot", "Capture de source"],
-  ["workspace", "Espace de travail"],
-  ["discovery_receipt", "Reçu de découverte"],
-  ["registry_entry", "Entrée de registre"],
-  ["aifm_cdr_artifact", "Document AIFM assaini"],
-  ["local_repo", "Dépôt local"],
-  ["artifact", "Artefact"],
+const sourceKindLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["source_snapshot", "ui.spaces.KnowledgeSpace.capture_de_source_7e0b26"],
+  ["workspace", "ui.spaces.KnowledgeSpace.espace_de_travail_24aa02"],
+  ["discovery_receipt", "ui.spaces.KnowledgeSpace.recu_de_decouverte_452c6b"],
+  ["registry_entry", "ui.spaces.KnowledgeSpace.entree_de_registre_b3f964"],
+  ["aifm_cdr_artifact", "ui.spaces.KnowledgeSpace.document_aifm_assaini_059a7f"],
+  ["local_repo", "ui.spaces.KnowledgeSpace.depot_local_d15034"],
+  ["artifact", "ui.spaces.KnowledgeSpace.artefact_c6fe33"],
 ]);
 
 const KNOWLEDGE_VIEW_STATE_KEY = "unleash.knowledge.viewState.v1";
@@ -125,15 +131,17 @@ function writeSavedKnowledgeState(state: SavedKnowledgeViewState): void {
 function knowledgeDisplayTitle(title: string, sourceKind: string | null): string {
   const trimmed = title.trim();
   if (sourceKind === "discovery_receipt") {
-    if (trimmed === "create") return "Décision de création consignée";
-    if (trimmed === "reuse") return "Décision de réutilisation consignée";
-    return "Décision de découverte consignée";
+    if (trimmed === "create")
+      return t("ui.spaces.KnowledgeSpace.decision_de_creation_consign_bd82cb");
+    if (trimmed === "reuse")
+      return t("ui.spaces.KnowledgeSpace.decision_de_reutilisation_co_06b542");
+    return t("ui.spaces.KnowledgeSpace.decision_de_decouverte_consi_6bcf80");
   }
   if (trimmed.startsWith("/")) {
     const base = trimmed.split("/").filter(Boolean).at(-1);
-    if (base) return `Dépôt local · ${base}`;
+    if (base) return t("ui.spaces.KnowledgeSpace.depot_local_p0_edbb12", { p0: base });
   }
-  return trimmed || "Entrée sans titre";
+  return trimmed || t("ui.spaces.KnowledgeSpace.entree_sans_titre_f1e4a5");
 }
 
 const SAFE_AIFM_DOC_ID_RE = /^[A-Za-z0-9._-]{2,128}$/;
@@ -314,13 +322,32 @@ async function loadAllConnectorAccountPages(
 }
 
 function IndexStatus({ data }: { data: KnowledgeData }) {
+  useI18n();
   if (data.freshness === "unavailable" || data.coverage === "unavailable")
-    return <CatalogStatus label="Index indisponible" tone="attention" />;
+    return (
+      <CatalogStatus
+        label={t("ui.spaces.KnowledgeSpace.index_indisponible_583b56")}
+        tone="attention"
+      />
+    );
   if (data.freshness === "stale")
-    return <CatalogStatus label="Index à actualiser" tone="attention" />;
-  if (data.coverage === "partial") return <CatalogStatus label="Index partiel" tone="attention" />;
-  if (data.freshness === "fresh") return <CatalogStatus label="Index à jour" tone="success" />;
-  return <CatalogStatus label="Fraîcheur de l’index inconnue" />;
+    return (
+      <CatalogStatus
+        label={t("ui.spaces.KnowledgeSpace.index_a_actualiser_6f3522")}
+        tone="attention"
+      />
+    );
+  if (data.coverage === "partial")
+    return (
+      <CatalogStatus label={t("ui.spaces.KnowledgeSpace.index_partiel_743859")} tone="attention" />
+    );
+  if (data.freshness === "fresh")
+    return (
+      <CatalogStatus label={t("ui.spaces.KnowledgeSpace.index_a_jour_19f044")} tone="success" />
+    );
+  return (
+    <CatalogStatus label={t("ui.spaces.KnowledgeSpace.fraicheur_de_l_index_inconnu_5e59cf")} />
+  );
 }
 
 const EMPTY_ACCOUNTS_REQ: GuiQueryInput = { project_id: null, payload: {} };
@@ -338,6 +365,7 @@ export function KnowledgeSpace({
   demoMode?: boolean;
   daemonReady?: boolean;
 }) {
+  useI18n();
   const headingId = useId();
   const runtime = useRuntimeContext();
   const { scribePublicUrl } = runtime;
@@ -665,10 +693,10 @@ export function KnowledgeSpace({
                   <CatalogStatus
                     label={
                       entry.freshness === "fresh"
-                        ? "À jour"
+                        ? t("ui.spaces.KnowledgeSpace.a_jour_11a56f")
                         : entry.freshness === "stale"
-                          ? "À vérifier"
-                          : "Fraîcheur inconnue"
+                          ? t("ui.spaces.KnowledgeSpace.a_verifier_8f5f72")
+                          : t("ui.spaces.KnowledgeSpace.fraicheur_inconnue_798a53")
                     }
                     tone={
                       entry.freshness === "fresh"
@@ -688,11 +716,11 @@ export function KnowledgeSpace({
                       target="_blank"
                       rel="noopener noreferrer"
                     >
-                      Ouvrir dans Scribe
+                      {t("ui.spaces.KnowledgeSpace.ouvrir_dans_scribe_931b33")}{" "}
                     </a>
                   </div>
                 ) : null}
-                <CatalogDetails title="Provenance">
+                <CatalogDetails title={t("ui.spaces.KnowledgeSpace.provenance_dd35a8")}>
                   <CatalogMeta
                     rows={[
                       ["Source", entry.source],
@@ -717,7 +745,7 @@ export function KnowledgeSpace({
                       ],
                     ]}
                   />
-                  <CatalogDetails title="Détails techniques">
+                  <CatalogDetails title={t("topbar.technicalDetails")}>
                     <CatalogMeta
                       rows={[
                         ["Identifiant", entry.id],
@@ -734,18 +762,18 @@ export function KnowledgeSpace({
         ) : (
           <p className="catalog-empty">
             {data.freshness === "unavailable" || data.coverage === "unavailable"
-              ? "La recherche sera disponible quand l’index sera prêt."
+              ? t("ui.spaces.KnowledgeSpace.la_recherche_sera_disponible_a5f029")
               : data.coverage === "partial" ||
                   data.coverage === "stale" ||
                   data.freshness === "stale"
-                ? "Aucun résultat dans la partie consultable de l’index."
+                ? t("ui.spaces.KnowledgeSpace.aucun_resultat_dans_la_parti_9111ad")
                 : query.trim()
-                  ? "Aucun résultat pour cette recherche."
-                  : "Aucune connaissance indexée pour ce projet."}
+                  ? t("ui.spaces.KnowledgeSpace.aucun_resultat_pour_cette_re_7e7f8c")
+                  : t("ui.spaces.KnowledgeSpace.aucune_connaissance_indexee__199bf5")}
           </p>
         )}
         {data.limitations.length > 0 ? (
-          <CatalogDetails title="Limites de l’index">
+          <CatalogDetails title={t("ui.spaces.KnowledgeSpace.limites_de_l_index_9a36f7")}>
             <ul>
               {data.limitations.map((entry, index) => (
                 <li key={index}>{entry}</li>
@@ -754,7 +782,10 @@ export function KnowledgeSpace({
           </CatalogDetails>
         ) : null}
         {data.nextCursor || effectiveCursor ? (
-          <div className="space-actions" aria-label="Pagination de la recherche">
+          <div
+            className="space-actions"
+            aria-label={t("ui.spaces.KnowledgeSpace.pagination_de_la_recherche_8dab48")}
+          >
             {effectiveCursorHistory.length > 0 ? (
               <Button
                 className="control-button"
@@ -772,7 +803,7 @@ export function KnowledgeSpace({
                   });
                 }}
               >
-                Page précédente
+                {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
               </Button>
             ) : null}
             {effectiveCursor ? (
@@ -789,7 +820,7 @@ export function KnowledgeSpace({
                   }));
                 }}
               >
-                Première page
+                {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
               </Button>
             ) : null}
             {data.nextCursor ? (
@@ -807,7 +838,7 @@ export function KnowledgeSpace({
                   }));
                 }}
               >
-                Page suivante
+                {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
               </Button>
             ) : null}
           </div>
@@ -820,8 +851,8 @@ export function KnowledgeSpace({
     <section className="catalog-page exploration-page knowledge-page" aria-labelledby={headingId}>
       <CatalogHeader
         id={headingId}
-        title="Connaissances"
-        description="Retrouvez les documents et ressources du projet."
+        title={t("ui.ipc.router.connaissances_ca209b")}
+        description={t("ui.spaces.KnowledgeSpace.retrouvez_les_documents_et_r_17156b")}
         actions={
           activeProject && knowledgeData ? (
             <KnowledgeIndexAction
@@ -837,26 +868,27 @@ export function KnowledgeSpace({
       />
       {!activeProject ? (
         <div className="catalog-empty">
-          Sélectionnez un projet pour parcourir ses connaissances.
+          {t("ui.spaces.KnowledgeSpace.selectionnez_un_projet_pour__81d2b5")}{" "}
         </div>
       ) : (
         <div className="catalog-layout">
-          <section className="catalog-pane" aria-label="Index de connaissance et fraîcheur">
+          <section
+            className="catalog-pane"
+            aria-label={t("ui.spaces.KnowledgeSpace.index_de_connaissance_et_fra_2c2709")}
+          >
             {indexKnownUnavailable ? (
               <p
                 className="catalog-caption"
                 role="status"
                 data-testid="knowledge-index-unavailable-banner"
               >
-                L’index de connaissances n’est pas encore prêt pour ce projet. Votre saisie est
-                conservée localement et la recherche ne s’exécutera qu’après construction ou
-                vérification de l’index.
+                {t("ui.spaces.KnowledgeSpace.l_index_de_connaissances_n_e_bb1791")}{" "}
               </p>
             ) : null}
             <div className="catalog-search">
               <SmartField
-                label="Rechercher dans la connaissance"
-                placeholder="Document, symbole ou ressource"
+                label={t("ui.spaces.KnowledgeSpace.rechercher_dans_la_connaissa_2ddf03")}
+                placeholder={t("ui.spaces.KnowledgeSpace.document_symbole_ou_ressourc_654b9c")}
                 allowCustomValue
                 options={suggestions}
                 value={query}
@@ -874,7 +906,7 @@ export function KnowledgeSpace({
                 }}
               />
               <SmartField
-                label="Type de résultat"
+                label={t("ui.spaces.KnowledgeSpace.type_de_resultat_f37ed3")}
                 options={kindOptions}
                 value={kind}
                 onValueChange={(value) => {
@@ -897,14 +929,14 @@ export function KnowledgeSpace({
                   onPress={refreshSearch}
                 >
                   {indexKnownUnavailable
-                    ? "Vérifier l’état de l’index"
-                    : "Actualiser les résultats"}
+                    ? t("ui.spaces.KnowledgeSpace.verifier_l_etat_de_l_index_38c3a4")
+                    : t("ui.spaces.KnowledgeSpace.actualiser_les_resultats_c1cc83")}
                 </Button>
               ) : null}
             </div>
             {knowledgeRefreshing ? (
               <p role="status" className="catalog-caption">
-                Actualisation des résultats…
+                {t("ui.spaces.KnowledgeSpace.actualisation_des_resultats_7834fd")}{" "}
               </p>
             ) : null}
             {knowledgeRefreshing && knowledgeData ? (
@@ -915,8 +947,8 @@ export function KnowledgeSpace({
                   reading={knowledge}
                   emptyCheck={() => false}
                   emptyLabel=""
-                  loadingLabel="Recherche en cours…"
-                  errorLabel="Impossible de charger l’index."
+                  loadingLabel={t("ui.spaces.KnowledgeSpace.recherche_en_cours_a16747")}
+                  errorLabel={t("ui.spaces.KnowledgeSpace.impossible_de_charger_l_inde_1969f7")}
                 >
                   {(data) => renderKnowledgeResults(data)}
                 </QueryStateView>
@@ -928,7 +960,7 @@ export function KnowledgeSpace({
                       data-testid="knowledge-retry-index"
                       onPress={refreshSearch}
                     >
-                      Réessayer la lecture de l’index
+                      {t("ui.spaces.KnowledgeSpace.reessayer_la_lecture_de_l_in_6b1ae9")}{" "}
                     </Button>
                   </div>
                 ) : null}
@@ -949,7 +981,7 @@ export function KnowledgeSpace({
                       }));
                     }}
                   >
-                    Page précédente
+                    {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                   </Button>
                 ) : null}
                 <Button
@@ -963,14 +995,17 @@ export function KnowledgeSpace({
                     }));
                   }}
                 >
-                  Revenir à la première page
+                  {t("ui.spaces.KnowledgeSpace.revenir_a_la_premiere_page_4118aa")}{" "}
                 </Button>
               </div>
             ) : null}
           </section>
 
-          <aside className="catalog-pane" aria-label="Sources du projet">
-            <h3>Sources du projet</h3>
+          <aside
+            className="catalog-pane"
+            aria-label={t("ui.spaces.KnowledgeSpace.sources_du_projet_072a92")}
+          >
+            <h3>{t("ui.spaces.KnowledgeSpace.sources_du_projet_072a92")}</h3>
             <details
               className="ovpt-disclosure catalog-details"
               open={resourcesOpen}
@@ -978,10 +1013,10 @@ export function KnowledgeSpace({
                 setResourcesOpen(event.currentTarget.open);
               }}
             >
-              <summary>Documents connectés</summary>
+              <summary>{t("ui.spaces.KnowledgeSpace.documents_connectes_93a13d")}</summary>
               {activeAccounts.length > 1 ? (
                 <SmartField
-                  label="Compte connecteur"
+                  label={t("ui.spaces.KnowledgeSpace.compte_connecteur_2bed56")}
                   options={activeAccounts.map((acc) => ({
                     value: acc.id,
                     label: acc.alias
@@ -1000,18 +1035,18 @@ export function KnowledgeSpace({
               {noActiveConnectorAccounts ? (
                 <p data-testid="knowledge-no-connector-message">
                   {readOnlySession
-                    ? "Aucun compte connecteur actif. En session lecture seule, contactez un opérateur habilité pour connecter un compte."
-                    : "Aucun compte connecteur actif. Connectez un compte dans « Connecteurs » pour parcourir vos documents."}
+                    ? t("ui.spaces.KnowledgeSpace.aucun_compte_connecteur_acti_d63dcc")
+                    : t("ui.spaces.KnowledgeSpace.aucun_compte_connecteur_acti_5ff004")}
                 </p>
               ) : resources.state === "error" && resources.code === "CapabilityDenied" ? (
                 <>
                   <p data-testid="knowledge-capability-denied-message">
                     {readOnlySession
-                      ? "Accès restreint aux documents connectés pour cette session en lecture seule. Demandez à un opérateur habilité d’autoriser ou de connecter un compte."
-                      : "Aucun connecteur documentaire actif ou accès restreint pour cette session. Connectez un compte dans « Connecteurs » pour parcourir vos documents."}
+                      ? t("ui.spaces.KnowledgeSpace.acces_restreint_aux_document_108a81")
+                      : t("ui.spaces.KnowledgeSpace.aucun_connecteur_documentair_2c5eb6")}
                   </p>
-                  <CatalogDetails title="Détails techniques">
-                    <p>Accès non autorisé sur la lecture des ressources connectées.</p>
+                  <CatalogDetails title={t("topbar.technicalDetails")}>
+                    <p>{t("ui.spaces.KnowledgeSpace.acces_non_autorise_sur_la_le_6cfc62")}</p>
                   </CatalogDetails>
                 </>
               ) : (
@@ -1019,8 +1054,8 @@ export function KnowledgeSpace({
                   <QueryStateView
                     reading={resources}
                     emptyCheck={(page) => page.items.length === 0}
-                    emptyLabel="Aucun document connecté à ce projet."
-                    errorLabel="Impossible de consulter les documents connectés."
+                    emptyLabel={t("ui.spaces.KnowledgeSpace.aucun_document_connecte_a_ce_0ddf78")}
+                    errorLabel={t("ui.spaces.KnowledgeSpace.impossible_de_consulter_les__b7ee32")}
                     onRetry={refreshResources}
                   >
                     {(page) => (
@@ -1031,7 +1066,7 @@ export function KnowledgeSpace({
                               <strong>{item.title}</strong>
                               <span className="catalog-caption">{item.source}</span>
                               {item.access ? (
-                                <CatalogDetails title="Accès">
+                                <CatalogDetails title={t("ui.spaces.KnowledgeSpace.acces_6e47e6")}>
                                   <p>{item.access}</p>
                                 </CatalogDetails>
                               ) : null}
@@ -1041,7 +1076,9 @@ export function KnowledgeSpace({
                         {page.nextCursor || resourcesPagination.cursor ? (
                           <div
                             className="space-actions"
-                            aria-label="Pagination des documents connectés"
+                            aria-label={t(
+                              "ui.spaces.KnowledgeSpace.pagination_des_documents_con_27bac5",
+                            )}
                           >
                             {resourcesPagination.history.length > 0 ? (
                               <Button
@@ -1053,7 +1090,7 @@ export function KnowledgeSpace({
                                   }));
                                 }}
                               >
-                                Page précédente
+                                {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                               </Button>
                             ) : null}
                             {resourcesPagination.cursor ? (
@@ -1063,7 +1100,7 @@ export function KnowledgeSpace({
                                   setResourcesPagination({ cursor: null, history: [] });
                                 }}
                               >
-                                Première page
+                                {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                               </Button>
                             ) : null}
                             {page.nextCursor ? (
@@ -1077,7 +1114,7 @@ export function KnowledgeSpace({
                                   }));
                                 }}
                               >
-                                Page suivante
+                                {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                               </Button>
                             ) : null}
                           </div>
@@ -1093,7 +1130,7 @@ export function KnowledgeSpace({
                           setResourcesPagination({ cursor: null, history: [] });
                         }}
                       >
-                        Revenir à la première page des documents
+                        {t("ui.spaces.ConnectorsSpace.revenir_a_la_premiere_page_d_7cf170")}{" "}
                       </Button>
                     </div>
                   ) : null}
@@ -1101,12 +1138,14 @@ export function KnowledgeSpace({
               )}
             </details>
             {activeRepoId ? (
-              <CatalogDetails title="Dépôt Git et copies de travail">
+              <CatalogDetails
+                title={t("ui.spaces.KnowledgeSpace.depot_git_et_copies_de_trava_a580e6")}
+              >
                 <QueryStateView
                   reading={worktrees}
                   emptyCheck={(items) => items.length === 0}
-                  emptyLabel="Aucune copie Git observée."
-                  errorLabel="Impossible d’observer le dépôt Git."
+                  emptyLabel={t("ui.spaces.KnowledgeSpace.aucune_copie_git_observee_b2ff6f")}
+                  errorLabel={t("ui.spaces.KnowledgeSpace.impossible_d_observer_le_dep_b3863d")}
                   onRetry={refreshGit}
                 >
                   {(items) => (
@@ -1123,7 +1162,7 @@ export function KnowledgeSpace({
                                 ? "Propre"
                                 : item.dirty === "dirty"
                                   ? "Modifications locales"
-                                  : "État inconnu"
+                                  : t("ui.spaces.KnowledgeSpace.etat_inconnu_93cc4b")
                             }
                           />
                           <CatalogDetails title="Chemin">
@@ -1136,23 +1175,25 @@ export function KnowledgeSpace({
                 </QueryStateView>
               </CatalogDetails>
             ) : (
-              <p className="catalog-caption">Aucun dépôt Git dans la sélection actuelle.</p>
+              <p className="catalog-caption">
+                {t("ui.spaces.KnowledgeSpace.aucun_depot_git_dans_la_sele_97f77d")}
+              </p>
             )}
             {activeRepoId || effectiveDiff || effectiveAst ? (
               <CatalogDetails
                 title={
                   !activeRepoId
                     ? demoMode
-                      ? "Comparer les modifications (exemple de démonstration)"
-                      : "Comparer les modifications (aperçu hors dépôt)"
-                    : "Comparer les modifications"
+                      ? t("ui.spaces.KnowledgeSpace.comparer_les_modifications_e_215029")
+                      : t("ui.spaces.KnowledgeSpace.comparer_les_modifications_a_96b6ca")
+                    : t("ui.spaces.KnowledgeSpace.comparer_les_modifications_bde5c2")
                 }
               >
                 {!activeRepoId ? (
                   <p className="catalog-caption" data-testid="knowledge-demo-diff-note">
                     {demoMode
-                      ? "Exemple synthétique de comparaison : indépendant du projet sélectionné sans dépôt Git."
-                      : "Aperçu de comparaison fourni hors dépôt Git pour la sélection actuelle."}
+                      ? t("ui.spaces.KnowledgeSpace.exemple_synthetique_de_compa_b461f1")
+                      : t("ui.spaces.KnowledgeSpace.apercu_de_comparaison_fourni_a7fabc")}
                   </p>
                 ) : null}
                 <DiffAndReportPanel
@@ -1161,7 +1202,7 @@ export function KnowledgeSpace({
                   reportAst={effectiveAst}
                   diffErrorLabel={
                     providedDiff === undefined && !demoMode && diffRead.state === "error"
-                      ? "Impossible de comparer les modifications."
+                      ? t("ui.spaces.KnowledgeSpace.impossible_de_comparer_les_m_a1067f")
                       : null
                   }
                   diffBadgeLabel={
@@ -1173,10 +1214,10 @@ export function KnowledgeSpace({
                   }
                   diffEmptyLabel={
                     diffLoading
-                      ? "Comparaison des modifications en cours…"
+                      ? t("ui.spaces.KnowledgeSpace.comparaison_des_modification_7e76db")
                       : diffOutcome?.kind === "empty"
                         ? diffOutcome.emptyLabel
-                        : "Aucune comparaison visible pour ce dépôt."
+                        : t("ui.spaces.KnowledgeSpace.aucune_comparaison_visible_p_f88016")
                   }
                 />
               </CatalogDetails>
@@ -1188,8 +1229,8 @@ export function KnowledgeSpace({
         <CatalogDetails
           title={
             demoMode
-              ? "Comparer les modifications (exemple de démonstration)"
-              : "Comparer les modifications (aperçu hors dépôt)"
+              ? t("ui.spaces.KnowledgeSpace.comparer_les_modifications_e_215029")
+              : t("ui.spaces.KnowledgeSpace.comparer_les_modifications_a_96b6ca")
           }
         >
           <DiffAndReportPanel diff={effectiveDiff} reportAst={effectiveAst} />

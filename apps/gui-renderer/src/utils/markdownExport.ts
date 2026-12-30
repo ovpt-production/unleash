@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatLocalizedLocaleString } from "../i18n/formatters";
 import { redactSecretsForAiPrompt } from "./secretRedaction";
+import { t } from "../i18n";
 
 export type ExportableChatMessage = {
   readonly role: string;
@@ -22,11 +24,11 @@ export function sanitizeFilenameSegment(raw: string, fallback: string): string {
 
 function formatExportTimestamp(value: number | string | null | undefined, exact = false): string {
   if (value === null || value === undefined) {
-    return new Date().toLocaleString("fr-FR");
+    return formatLocalizedLocaleString(new Date());
   }
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
-  const local = date.toLocaleString("fr-FR");
+  const local = formatLocalizedLocaleString(date);
   return exact ? `${local} [${date.toISOString()}]` : local;
 }
 
@@ -44,25 +46,30 @@ export function buildChatMarkdown({
   const lines: string[] = [
     `# ${title.trim() || "Conversation OVPT Unleash"}`,
     "",
-    `- **Date d’export** : ${formatExportTimestamp(Date.now())}`,
+    t("ui.spaces.ChatSpace.date_d_export_p0_52f25c", { p0: formatExportTimestamp(Date.now()) }),
   ];
   if (projectName) {
-    lines.push(`- **Projet** : ${projectName}`);
+    lines.push(t("ui.utils.markdownExport.projet_p0_1096f5", { p0: projectName }));
   }
   if (modelLabel) {
-    lines.push(`- **Modèle actif** : ${modelLabel}`);
+    lines.push(t("ui.spaces.ChatSpace.modele_actif_p0_64ba67", { p0: modelLabel }));
   }
-  lines.push(`- **Messages** : ${String(messages.length)}`, "", "---", "");
+  lines.push(
+    t("ui.spaces.ChatSpace.messages_p0_f44063", { p0: String(messages.length) }),
+    "",
+    "---",
+    "",
+  );
 
   if (messages.length === 0) {
-    lines.push("_Aucun message enregistré dans cette conversation._", "");
+    lines.push(t("ui.spaces.ChatSpace.aucun_message_enregistre_dan_e73e28"), "");
   } else {
     for (const msg of messages) {
       const speaker =
         msg.role === "assistant"
           ? `Assistant${msg.model ? ` (${msg.model})` : ""}`
           : msg.role === "system"
-            ? "Système"
+            ? t("ui.spaces.ChatSpace.systeme_62d095")
             : "Vous";
       const when =
         msg.createdAt !== null && msg.createdAt !== undefined
@@ -96,24 +103,24 @@ export function buildWorkflowMarkdown({
 }): string {
   const policyLabel =
     modelPolicy === "forbidden"
-      ? "Sans appel IA (exécution déterministe)"
+      ? t("ui.utils.markdownExport.sans_appel_ia_execution_dete_07020a")
       : modelPolicy === "local_only"
-        ? "Modèle local uniquement"
-        : "Modèle autorisé sous budget borné";
+        ? t("ui.utils.markdownExport.modele_local_uniquement_799adc")
+        : t("ui.utils.markdownExport.modele_autorise_sous_budget__cdf173");
 
   const lines: string[] = [
     `# Workflow : ${name.trim() || "Workflow sans titre"}`,
     "",
-    `- **Exporté le** : ${formatExportTimestamp(Date.now())}`,
-    `- **Politique IA** : ${policyLabel}`,
-    `- **Nombre d’étapes** : ${String(steps.length)}`,
+    t("ui.utils.markdownExport.exporte_le_p0_c187c3", { p0: formatExportTimestamp(Date.now()) }),
+    t("ui.utils.markdownExport.politique_ia_p0_4cb2c0", { p0: policyLabel }),
+    t("ui.utils.markdownExport.nombre_d_etapes_p0_045545", { p0: String(steps.length) }),
   ];
   if (description && description.trim().length > 0) {
     lines.push("", "## Objectif", "", redactSecretsForAiPrompt(description.trim()).redacted);
   }
   lines.push("", "## Étapes", "");
   if (steps.length === 0) {
-    lines.push("_Aucune étape structurée détectée._");
+    lines.push(t("ui.utils.markdownExport.aucune_etape_structuree_dete_86f58a"));
   } else {
     steps.forEach((step, idx) => {
       lines.push(

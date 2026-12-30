@@ -1097,7 +1097,8 @@ describe("M309 v2 Shard B — Core Shell, Routing, TopBar, Auth, Palette, Health
     expect(panel).toHaveTextContent("Instance Web");
 
     // AUI-4830 : sans projet sélectionné, l'espace de travail ne prétend pas être « Racine du projet »
-    const wsInput = screen.getByRole("combobox", { name: "Espace de travail" });
+    await user.click(screen.getByTestId("shell-context-trigger"));
+    const wsInput = screen.getByRole("combobox", { name: "Dossier Git" });
     expect(wsInput).toHaveValue("");
     expect(wsInput).toHaveAttribute("placeholder", "Sélectionnez d’abord un projet");
     expect(wsInput).toBeDisabled();
@@ -1288,9 +1289,13 @@ describe("M309 v2 Shard B — Core Shell, Routing, TopBar, Auth, Palette, Health
 
     const firstMount = render(<App transport={ctxTransport} />);
     await waitFor(() => {
-      expect(screen.getByRole("combobox", { name: "Projet actif" })).toHaveValue("Boreale");
-      expect(screen.getByRole("combobox", { name: "Espace de travail" })).toHaveValue("boreale-wt");
+      const ctx = screen.getByTestId("shell-context-trigger");
+      expect(ctx).toHaveTextContent("Boreale");
+      expect(ctx).toHaveTextContent("boreale-wt");
     });
+    await user.click(screen.getByTestId("shell-context-trigger"));
+    expect(screen.getByRole("combobox", { name: "Projet actif" })).toHaveValue("Boreale");
+    expect(screen.getByRole("combobox", { name: "Dossier Git" })).toHaveValue("boreale-wt");
     firstMount.unmount();
 
     // Si PROJECT_B disparaît au rechargement suivant : repli explicite annoncé
@@ -1343,6 +1348,11 @@ describe("M309 v2 Shard B — Core Shell, Routing, TopBar, Auth, Palette, Health
       }),
     );
     const webMount1 = render(<App />);
+    const ctxTriggerWeb = await screen.findByTestId("shell-context-trigger");
+    await waitFor(() => {
+      expect(ctxTriggerWeb).toHaveTextContent(/Juridique/i);
+    });
+    await user.click(ctxTriggerWeb);
     const wsSelect = await screen.findByTestId("data-workspace-scope-select");
     expect(wsSelect).toHaveValue("ws-juridique");
     await user.selectOptions(wsSelect, "ws-finance");
@@ -1724,7 +1734,13 @@ describe("M309 v2 Shard B — Core Shell, Routing, TopBar, Auth, Palette, Health
     expect(trigger.querySelector(".connection-status-icon")).not.toBeNull();
     expect(statusBadge).toHaveAttribute("data-status-label", "connecté");
     expect(screen.getByText("Connexion locale · connecté")).toBe(statusBadge);
-    // AUI-3176 : infobulle du nom complet présente sur le choix de projet
+    // AUI-3176 : infobulle du nom complet présente sur le sélecteur de contexte compact ET dans le popover
+    const ctxTriggerLong = screen.getByTestId("shell-context-trigger");
+    expect(ctxTriggerLong).toHaveAttribute(
+      "title",
+      expect.stringContaining("Projet Longue Dénomination Alpha"),
+    );
+    fireEvent.click(ctxTriggerLong);
     expect(
       document.querySelector('.shell-context-choice[title*="Projet Longue Dénomination Alpha"]'),
     ).not.toBeNull();

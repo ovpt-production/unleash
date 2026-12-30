@@ -242,6 +242,7 @@ describe("M183 Audit Remediations (RED -> GREEN)", () => {
         onSelectDataWorkspace={onSelectDataWorkspace}
       />,
     );
+    fireEvent.click(screen.getByTestId("shell-context-trigger"));
     const select = screen.getByTestId<HTMLSelectElement>("data-workspace-scope-select");
     fireEvent.change(select, { target: { value: "ws-beta" } });
     expect(onSelectDataWorkspace).toHaveBeenCalledWith("ws-beta");

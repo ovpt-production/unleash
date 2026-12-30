@@ -9,12 +9,14 @@ import {
   formatVersionClipboardText,
   type ProductVersionInfo,
 } from "../ipc/version";
+import { t, useI18n } from "../i18n";
 
 export type VersionBadgeProps = {
   readonly version: ProductVersionInfo;
 };
 
 export const VersionBadge = memo(function VersionBadge({ version }: VersionBadgeProps) {
+  useI18n();
   const [open, setOpen] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -103,8 +105,13 @@ export const VersionBadge = memo(function VersionBadge({ version }: VersionBadge
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls={open ? popoverId : undefined}
-        aria-label={`À propos · Version ${version.release}`}
-        title={`${UNLEASH_PRODUCT_DISPLAY} · ${version.release} — Cliquer pour les détails de version`}
+        aria-label={t("ui.components.VersionBadge.a_propos_version_p0_200055", {
+          p0: version.release,
+        })}
+        title={t("ui.components.VersionBadge.p0_p1_cliquer_pour_les_detai_efb616", {
+          p0: UNLEASH_PRODUCT_DISPLAY,
+          p1: version.release,
+        })}
         onClick={() => {
           setOpen((current) => !current);
         }}
@@ -124,12 +131,12 @@ export const VersionBadge = memo(function VersionBadge({ version }: VersionBadge
         >
           <div className="ovpt-version-popover-head">
             <h2 id={titleId} className="ovpt-version-popover-title">
-              À propos · Version
+              {t("ui.components.VersionBadge.a_propos_version_8fecb7")}{" "}
             </h2>
             <button
               type="button"
               className="ovpt-version-popover-close"
-              aria-label="Fermer les informations de version"
+              aria-label={t("ui.components.VersionBadge.fermer_les_informations_de_v_e2126c")}
               onClick={() => {
                 closePopover(true);
               }}
@@ -143,13 +150,13 @@ export const VersionBadge = memo(function VersionBadge({ version }: VersionBadge
               <dd data-testid="ovpt-version-product">{UNLEASH_PRODUCT_DISPLAY}</dd>
             </div>
             <div className="ovpt-version-meta-row">
-              <dt>Version</dt>
+              <dt>{t("ui.components.VersionBadge.version_2da600")}</dt>
               <dd className="mono" data-testid="ovpt-version-release">
                 {version.release}
               </dd>
             </div>
             <div className="ovpt-version-meta-row">
-              <dt>Révision</dt>
+              <dt>{t("ui.components.VersionBadge.revision_d6cbfa")}</dt>
               <dd className="mono" data-testid="ovpt-version-revision">
                 {revisionDisplay}
               </dd>
@@ -171,17 +178,19 @@ export const VersionBadge = memo(function VersionBadge({ version }: VersionBadge
               )}
               <span>
                 {copyState === "copied"
-                  ? "Copié"
+                  ? t("ui.components.VersionBadge.copie_b3ae01")
                   : copyState === "error"
-                    ? "Copie indisponible"
-                    : "Copier la version"}
+                    ? t("ui.components.VersionBadge.copie_indisponible_88ea60")
+                    : t("ui.components.VersionBadge.copier_la_version_e20165")}
               </span>
             </button>
             <span className="sr-only" role="status" aria-live="polite">
               {copyState === "copied"
-                ? `Informations de version copiées : ${formatVersionClipboardText(version)}`
+                ? t("ui.components.VersionBadge.informations_de_version_copi_6c6282", {
+                    p0: formatVersionClipboardText(version),
+                  })
                 : copyState === "error"
-                  ? "Impossible de copier les informations de version."
+                  ? t("ui.components.VersionBadge.impossible_de_copier_les_inf_425267")
                   : ""}
             </span>
           </div>

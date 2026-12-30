@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, isTransportDisconnectError } from "../App";
@@ -252,21 +252,23 @@ describe("Lot 3 — Correctifs architecture & modernisation UI 2026", () => {
 
     expect(screen.getByRole("button", { name: "Palette de commandes (⌘K)" })).toBeInTheDocument();
 
-    const trigger = screen.getByTestId("connection-popover-trigger");
+    // UNLEASH-B01 : statut réseau/connexion fusionné dans la pilule Santé unique
+    const trigger = screen.getByTestId("global-health-pill");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("connection-popover-trigger")).not.toBeInTheDocument();
 
     await user.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
-    const panel = screen.getByTestId("connection-popover-panel");
+    const panel = screen.getByTestId("global-health-popover");
 
     // Le protocole technique est replié dans Détails techniques, hors vue principale ouverte
     const techDetails = within(panel).getByText("Détails techniques").closest("details");
     expect(techDetails?.open).toBe(false);
     expect(techDetails).toHaveTextContent("IPC Unleash v2");
 
-    fireEvent(document, new Event("pointerdown", { bubbles: true }));
+    await user.keyboard("{Escape}");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByTestId("connection-popover-panel")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("global-health-popover")).not.toBeInTheDocument();
   });
 
   it("détecte les erreurs socket plateforme et guide vers unleashd quand déconnecté", () => {

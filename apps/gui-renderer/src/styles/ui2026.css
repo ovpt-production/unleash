@@ -397,6 +397,45 @@
   color: var(--color-success);
 }
 
+.ui-user-chevron {
+  flex: none;
+  color: var(--color-text-secondary);
+}
+
+.ui-user-menu-footer {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
+.ui-user-menu-logout {
+  width: 100%;
+  justify-content: center;
+}
+
+.connection-detail-body {
+  display: grid;
+  gap: 8px;
+  font-size: 0.8125rem;
+}
+
+.ui-health-connection-section {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
+.ui-health-connection-heading {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-secondary);
+}
+
 .remote-session-controls {
   display: inline-flex;
   align-items: center;

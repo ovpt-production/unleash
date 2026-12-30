@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 import { asOptionalRecord, readNumber, readOptionalString, readString } from "../../spaces/shared";
+import { t, createLocalizedMap } from "../../i18n";
 
 export type WorkflowDocument = Record<string, unknown>;
 
-const actionExecutionLabels: ReadonlyMap<string, string> = new Map([
-  ["qualified_local_replay", "Exécution locale qualifiée"],
-  ["publication_only", "Publication seulement"],
-  ["unavailable", "Exécution indisponible"],
+const actionExecutionLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  [
+    "qualified_local_replay",
+    "ui.components.workflows.visualWorkflowEditorModel.execution_locale_qualifiee_de586c",
+  ],
+  [
+    "publication_only",
+    "ui.components.workflows.visualWorkflowEditorModel.publication_seulement_6eb65c",
+  ],
+  [
+    "unavailable",
+    "ui.components.workflows.visualWorkflowEditorModel.execution_indisponible_e6fd1d",
+  ],
 ]);
 
 export type WorkflowActionOption = {
@@ -30,7 +40,9 @@ export function decodeWorkflowActionCatalogue(value: unknown): WorkflowActionOpt
     operations.set(`${id}@${String(version)}`, {
       id,
       version,
-      executionLabel: actionExecutionLabels.get(support) ?? "Exécution non renseignée",
+      executionLabel:
+        actionExecutionLabels.get(support) ??
+        t("ui.components.workflows.visualWorkflowEditorModel.execution_non_renseignee_59c428"),
       unavailableReason:
         support === "unavailable" ? readOptionalString(entry, "unavailable_reason") : null,
     });
@@ -40,8 +52,14 @@ export function decodeWorkflowActionCatalogue(value: unknown): WorkflowActionOpt
 
 const placeholderMessages = {
   path: "Définissez la suite de ce chemin.",
-  branch: "Définissez ce chemin.",
-  batch: "Définissez le traitement après chaque lot.",
+  get branch() {
+    return t("ui.components.workflows.visualWorkflowEditorModel.definissez_ce_chemin_8bf67f");
+  },
+  get batch() {
+    return t(
+      "ui.components.workflows.visualWorkflowEditorModel.definissez_le_traitement_apr_f09258",
+    );
+  },
 } as const;
 
 export function workflowDraftPlaceholder(id: string, type: keyof typeof placeholderMessages) {

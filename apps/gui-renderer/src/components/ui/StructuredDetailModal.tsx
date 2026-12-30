@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { Check, ChevronRight, Clock, Copy, FileCode2, X } from "lucide-react";
+import { formatLocalizedNumber } from "../../i18n/formatters";
 import { formatExactTimeFr, HumanTime } from "./HumanTime";
 import { looksLikeMachineId } from "./humanIdentity";
 import { useToast } from "./ToastProvider";
+import { t, useI18n } from "../../i18n";
 
 const rawSerializationCache = new WeakMap<object, string>();
 
@@ -60,35 +62,67 @@ const HUMAN_KEY_LABELS: Readonly<Record<string, string>> = {
   state: "État",
   mode: "Mode",
   name: "Nom",
-  title: "Titre",
-  description: "Description",
+  get title() {
+    return t("ui.components.ui.StructuredDetailModal.titre_eb9789");
+  },
+  get description() {
+    return t("ui.components.ui.StructuredDetailModal.description_55f8eb");
+  },
   reason: "Motif",
-  phase: "Étape",
-  outcome: "Résultat",
+  get phase() {
+    return t("ui.components.ui.StructuredDetailModal.etape_13146b");
+  },
+  get outcome() {
+    return t("ui.components.ui.StructuredDetailModal.resultat_7186e8");
+  },
   model: "Modèle",
   provider_kind: "Fournisseur",
   data_locality: "Localité des données",
   placement_class: "Hébergement",
-  model_policy: "Politique IA",
-  workflow_id: "Procédure",
+  get model_policy() {
+    return t("ui.components.ui.StructuredDetailModal.politique_ia_505950");
+  },
+  get workflow_id() {
+    return t("ui.components.ui.StructuredDetailModal.procedure_21a628");
+  },
   version: "Version",
-  revision: "Révision",
-  scope: "Portée",
+  get revision() {
+    return t("ui.components.VersionBadge.revision_d6cbfa");
+  },
+  get scope() {
+    return t("ui.components.ProviderProfilesPanel.portee_f42a1d");
+  },
   scope_kind: "Portée",
   classification: "Catégorie",
-  decision: "Décision",
+  get decision() {
+    return t("ui.components.ui.StructuredDetailModal.decision_288791");
+  },
   verdict: "Verdict",
-  duration_ms: "Durée (ms)",
+  get duration_ms() {
+    return t("ui.components.ui.StructuredDetailModal.duree_ms_077413");
+  },
   latency_ms: "Latence (ms)",
   count: "Nombre",
-  total: "Total",
-  step_count: "Étapes",
-  steps: "Étapes",
-  nodes: "Étapes",
+  get total() {
+    return t("ui.components.ui.StructuredDetailModal.total_b25928");
+  },
+  get step_count() {
+    return t("ui.components.ui.StructuredDetailModal.etapes_adabc0");
+  },
+  get steps() {
+    return t("ui.components.ui.StructuredDetailModal.etapes_adabc0");
+  },
+  get nodes() {
+    return t("ui.components.ui.StructuredDetailModal.etapes_adabc0");
+  },
   actions: "Actions",
   warnings: "Avertissements",
-  errors: "Erreurs",
-  diagnostics: "Diagnostics",
+  get errors() {
+    return t("ui.components.ui.StructuredDetailModal.erreurs_e10ab7");
+  },
+  get diagnostics() {
+    return t("ui.components.ui.StructuredDetailModal.diagnostics_3af227");
+  },
 };
 
 function humanizeKey(key: string): string {
@@ -99,14 +133,18 @@ function humanizeKey(key: string): string {
 }
 
 function summarizeScalar(value: unknown, includeIdentifiers = false): string {
-  if (value === null || value === undefined) return "Non renseigné";
-  if (typeof value === "boolean") return value ? "Oui" : "Non";
-  if (typeof value === "number") return value.toLocaleString("fr-FR");
+  if (value === null || value === undefined)
+    return t("ui.components.ui.StructuredDetailModal.non_renseigne_9ccfe1");
+  if (typeof value === "boolean")
+    return value
+      ? t("ui.components.ui.StructuredDetailModal.oui_eaa02f")
+      : t("ui.components.ui.StructuredDetailModal.non_a72199");
+  if (typeof value === "number") return formatLocalizedNumber(value);
   if (typeof value === "string") {
     const trimmed = value.trim();
-    if (trimmed === "") return "Vide";
+    if (trimmed === "") return t("ui.components.ui.StructuredDetailModal.vide_10784a");
     if (!includeIdentifiers && looksLikeMachineId(trimmed)) {
-      return "Référence interne (voir source technique)";
+      return t("ui.components.ui.StructuredDetailModal.reference_interne_voir_sourc_477aeb");
     }
     return trimmed.length > 140 ? `${trimmed.slice(0, 137)}…` : trimmed;
   }
@@ -117,7 +155,7 @@ function summarizeScalar(value: unknown, includeIdentifiers = false): string {
     const count = Object.keys(value).length;
     return `${String(count)} ${count > 1 ? "propriétés" : "propriété"}`;
   }
-  return "Donnée structurée";
+  return t("ui.components.ui.StructuredDetailModal.donnee_structuree_947f62");
 }
 
 export function extractStructuredFields(
@@ -170,12 +208,21 @@ export function extractStructuredFields(
 
   if (Array.isArray(data)) {
     data.slice(0, 4).forEach((item, idx) => {
-      pushEntry(`Entrée ${String(idx + 1)}`, item, 1);
+      pushEntry(
+        t("ui.components.ui.StructuredDetailModal.entree_p0_54573f", { p0: String(idx + 1) }),
+        item,
+        1,
+      );
     });
     return fields;
   }
   if (typeof data !== "object") {
-    return [{ label: "Valeur", value: summarizeScalar(data, includeIdentifiers) }];
+    return [
+      {
+        label: t("ui.components.ui.StructuredDetailModal.valeur_68f92b"),
+        value: summarizeScalar(data, includeIdentifiers),
+      },
+    ];
   }
   for (const [key, val] of Object.entries(data as Record<string, unknown>)) {
     if (val === null || val === undefined) continue;
@@ -232,17 +279,31 @@ export function computeSimpleLineDiff(
 }
 
 export function VisualDiffView({ diff }: { readonly diff: StructuredDiffBlock }) {
+  useI18n();
   const rows = computeSimpleLineDiff(diff.before, diff.after);
   const addedCount = rows.filter((row) => row.kind === "add").length;
   const removedCount = rows.filter((row) => row.kind === "remove").length;
   return (
-    <div className="ui-diff-view" role="region" aria-label="Comparaison avant et après">
+    <div
+      className="ui-diff-view"
+      role="region"
+      aria-label={t("ui.components.ui.StructuredDetailModal.comparaison_avant_et_apres_8de2cf")}
+    >
       <div className="ui-diff-header">
         <span className="ui-diff-pill ui-diff-pill-remove">{diff.beforeLabel ?? "Avant"}</span>
-        <span className="ui-diff-pill ui-diff-pill-add">{diff.afterLabel ?? "Après"}</span>
+        <span className="ui-diff-pill ui-diff-pill-add">
+          {diff.afterLabel ?? t("ui.components.ui.StructuredDetailModal.apres_546e1c")}
+        </span>
         <span className="sr-only">
-          {String(addedCount)} {addedCount > 1 ? "lignes ajoutées" : "ligne ajoutée"},{" "}
-          {String(removedCount)} {removedCount > 1 ? "lignes supprimées" : "ligne supprimée"}.
+          {String(addedCount)}{" "}
+          {addedCount > 1
+            ? t("ui.components.ui.StructuredDetailModal.lignes_ajoutees_dd8764")
+            : t("ui.components.ui.StructuredDetailModal.ligne_ajoutee_e2e886")}
+          , {String(removedCount)}{" "}
+          {removedCount > 1
+            ? t("ui.components.ui.StructuredDetailModal.lignes_supprimees_6561d8")
+            : t("ui.components.ui.StructuredDetailModal.ligne_supprimee_abd422")}
+          .
         </span>
       </div>
       <div className="ui-diff-lines">
@@ -257,10 +318,10 @@ export function VisualDiffView({ diff }: { readonly diff: StructuredDiffBlock })
             </span>
             <span className="sr-only">
               {row.kind === "add"
-                ? "Ligne ajoutée : "
+                ? t("ui.components.ui.StructuredDetailModal.ligne_ajoutee_a443f0")
                 : row.kind === "remove"
-                  ? "Ligne supprimée : "
-                  : "Ligne inchangée : "}
+                  ? t("ui.components.ui.StructuredDetailModal.ligne_supprimee_2ffbf3")
+                  : t("ui.components.ui.StructuredDetailModal.ligne_inchangee_322a9b")}
             </span>
             <code className="ui-diff-text">{row.line || " "}</code>
           </div>
@@ -281,7 +342,7 @@ export function StructuredDataView({
   badges,
   timeline,
   diff,
-  rawLabel = "Source technique",
+  rawLabel = t("ui.components.ui.StructuredDetailModal.source_technique_fc16ec"),
   rawTestId,
   copyTestId,
   compact = false,
@@ -299,6 +360,7 @@ export function StructuredDataView({
   readonly compact?: boolean;
   readonly includeIdentifiers?: boolean;
 }) {
+  const { t } = useI18n();
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [copiedRaw, setCopiedRaw] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
@@ -330,20 +392,20 @@ export function StructuredDataView({
       const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
       if (!clipboard?.writeText) {
         notify({
-          title: "Copie indisponible",
+          title: t("ui.components.VersionBadge.copie_indisponible_88ea60"),
           description: isInsecureContext
-            ? "Le presse-papiers automatique requiert une connexion sécurisée (HTTPS ou localhost). Sélectionnez le texte manuellement pour le copier."
-            : "Le presse-papiers automatique est indisponible dans cet environnement. Sélectionnez le texte manuellement pour le copier.",
+            ? t("ui.components.ui.StructuredDetailModal.le_presse_papiers_automatiqu_b54205")
+            : t("ui.components.ui.StructuredDetailModal.le_presse_papiers_automatiqu_146f88"),
           tone: "attention",
         });
         return;
       }
       const notifyDenied = () => {
         notify({
-          title: "Copie refusée",
+          title: t("ui.components.ui.CopyIdButton.copie_refusee_c000d4"),
           description: isInsecureContext
-            ? "Le presse-papiers automatique requiert une connexion sécurisée (HTTPS ou localhost). Sélectionnez le texte manuellement pour le copier."
-            : "Le navigateur a refusé l’accès au presse-papiers. Sélectionnez le texte manuellement pour le copier.",
+            ? t("ui.components.ui.StructuredDetailModal.le_presse_papiers_automatiqu_b54205")
+            : t("ui.components.ui.StructuredDetailModal.le_navigateur_a_refuse_l_acc_583ccb"),
           tone: "attention",
         });
       };
@@ -356,7 +418,7 @@ export function StructuredDataView({
         notifyDenied();
       }
     },
-    [notify],
+    [notify, t],
   );
 
   const copySummary = useCallback(() => {
@@ -371,8 +433,8 @@ export function StructuredDataView({
           ? formatExactTimeFr(f.timestamp)
           : typeof f.value === "boolean"
             ? f.value
-              ? "Oui"
-              : "Non"
+              ? t("ui.components.ui.StructuredDetailModal.oui_eaa02f")
+              : t("ui.components.ui.StructuredDetailModal.non_a72199")
             : String(f.value);
         return `${f.label}: ${displayValue}`;
       });
@@ -380,28 +442,36 @@ export function StructuredDataView({
     if (!textToCopy) {
       return;
     }
-    writeClipboardText(textToCopy, "Résumé copié", () => {
-      setCopiedSummary(true);
-      if (summaryTimerRef.current !== null) window.clearTimeout(summaryTimerRef.current);
-      summaryTimerRef.current = window.setTimeout(() => {
-        setCopiedSummary(false);
-      }, 1600);
-    });
-  }, [resolvedFields, writeClipboardText]);
+    writeClipboardText(
+      textToCopy,
+      t("ui.components.ui.StructuredDetailModal.resume_copie_e5363e"),
+      () => {
+        setCopiedSummary(true);
+        if (summaryTimerRef.current !== null) window.clearTimeout(summaryTimerRef.current);
+        summaryTimerRef.current = window.setTimeout(() => {
+          setCopiedSummary(false);
+        }, 1600);
+      },
+    );
+  }, [resolvedFields, writeClipboardText, t]);
 
   const copyRawSource = useCallback(() => {
     const textToCopy = serializeRawData(data);
     if (!textToCopy) {
       return;
     }
-    writeClipboardText(textToCopy, "Source technique copiée", () => {
-      setCopiedRaw(true);
-      if (rawTimerRef.current !== null) window.clearTimeout(rawTimerRef.current);
-      rawTimerRef.current = window.setTimeout(() => {
-        setCopiedRaw(false);
-      }, 1600);
-    });
-  }, [data, writeClipboardText]);
+    writeClipboardText(
+      textToCopy,
+      t("ui.components.ui.StructuredDetailModal.source_technique_copiee_bb62b3"),
+      () => {
+        setCopiedRaw(true);
+        if (rawTimerRef.current !== null) window.clearTimeout(rawTimerRef.current);
+        rawTimerRef.current = window.setTimeout(() => {
+          setCopiedRaw(false);
+        }, 1600);
+      },
+    );
+  }, [data, writeClipboardText, t]);
 
   return (
     <div className={compact ? "ui-struct-card ui-struct-card-compact" : "ui-struct-card"}>
@@ -435,7 +505,7 @@ export function StructuredDataView({
               type="button"
               className="ui-copy-id-btn ui-copy-id-btn-compact"
               data-testid={copyTestId}
-              aria-label="Copier le résumé"
+              aria-label={t("ui.components.ui.StructuredDetailModal.copier_le_resume_d124ea")}
               onClick={copySummary}
             >
               {copiedSummary ? (
@@ -443,7 +513,11 @@ export function StructuredDataView({
               ) : (
                 <Copy size={13} strokeWidth={1.85} aria-hidden="true" />
               )}
-              <span>{copiedSummary ? "Résumé copié" : "Copier le résumé"}</span>
+              <span>
+                {copiedSummary
+                  ? t("ui.components.ui.StructuredDetailModal.resume_copie_e5363e")
+                  : t("ui.components.ui.StructuredDetailModal.copier_le_resume_d124ea")}
+              </span>
             </button>
           ) : null}
         </div>
@@ -466,9 +540,9 @@ export function StructuredDataView({
                     <HumanTime value={field.timestamp} />
                   ) : typeof field.value === "boolean" ? (
                     field.value ? (
-                      "Oui"
+                      t("ui.components.ui.StructuredDetailModal.oui_eaa02f")
                     ) : (
-                      "Non"
+                      t("ui.components.ui.StructuredDetailModal.non_a72199")
                     )
                   ) : (
                     String(field.value)
@@ -533,7 +607,9 @@ export function StructuredDataView({
               type="button"
               className="ui-copy-id-btn ui-copy-id-btn-compact"
               data-testid={copyTestId ? `${copyTestId}-raw` : "structured-detail-copy-raw"}
-              aria-label="Copier la source technique"
+              aria-label={t(
+                "ui.components.ui.StructuredDetailModal.copier_la_source_technique_a21c58",
+              )}
               onClick={copyRawSource}
             >
               {copiedRaw ? (
@@ -541,7 +617,11 @@ export function StructuredDataView({
               ) : (
                 <Copy size={13} strokeWidth={1.85} aria-hidden="true" />
               )}
-              <span>{copiedRaw ? "Source copiée" : "Copier la source technique"}</span>
+              <span>
+                {copiedRaw
+                  ? t("ui.components.ui.StructuredDetailModal.source_copiee_fc0360")
+                  : t("ui.components.ui.StructuredDetailModal.copier_la_source_technique_a21c58")}
+              </span>
             </button>
           </div>
           {rawOpen && rawText !== null ? (
@@ -576,6 +656,7 @@ export function StructuredDetailModal({
   readonly diff?: StructuredDiffBlock | undefined;
   readonly rawData?: unknown;
 }) {
+  useI18n();
   if (!isOpen) return null;
 
   return (
@@ -603,7 +684,9 @@ export function StructuredDetailModal({
             <Button
               className="shell-icon-button ui-modal-close"
               data-testid="structured-detail-close"
-              aria-label="Fermer la fenêtre de détail"
+              aria-label={t(
+                "ui.components.ui.StructuredDetailModal.fermer_la_fenetre_de_detail_5c65de",
+              )}
               onPress={onClose}
             >
               <X size={16} strokeWidth={1.85} aria-hidden="true" />

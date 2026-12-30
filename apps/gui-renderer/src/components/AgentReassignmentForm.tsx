@@ -14,6 +14,7 @@ import {
 } from "../spaces/shared";
 import { SmartField } from "./SmartField";
 import { decodeMissionRows, missionTitle, type MissionRow } from "./hierarchyData";
+import { useI18n } from "../i18n";
 
 type MissionPage = {
   items: MissionRow[];
@@ -48,6 +49,7 @@ export function AgentReassignmentForm({
   command: ReturnType<typeof useSpaceCommand>;
   refresh: () => void;
 }) {
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const isReadOnly = readOnly || runtime.remoteSession?.read_only === true;
   const panelId = useId();
@@ -135,7 +137,7 @@ export function AgentReassignmentForm({
               items: prev.key === requestScopeKey ? prev.items : [],
               nextCursor: cursorToFetch,
               loading: false,
-              error: "Impossible de charger les missions suivantes.",
+              error: t("ui.components.AgentReassignmentForm.impossible_de_charger_les_mi_09cf2b"),
             };
           });
         },
@@ -147,6 +149,7 @@ export function AgentReassignmentForm({
     pageScopeKey,
     projectId,
     transport,
+    t,
   ]);
 
   const missions = allLoadedMissions;
@@ -167,19 +170,19 @@ export function AgentReassignmentForm({
     alreadyRequested;
 
   const unavailableReason = isReadOnly
-    ? "Réaffectation indisponible en session lecture seule."
+    ? t("ui.components.AgentReassignmentForm.reaffectation_indisponible_e_c968ae")
     : read.state === "error"
-      ? "La lecture des missions de destination a échoué. Réessayez avant de réaffecter."
+      ? t("ui.components.AgentReassignmentForm.la_lecture_des_missions_de_d_a56cf0")
       : read.state === "loading"
         ? "Chargement des missions de destination en cours."
         : disabled
-          ? "Réaffectation temporairement verrouillée pendant une commande ou une actualisation."
+          ? t("ui.components.AgentReassignmentForm.reaffectation_temporairement_61c9ce")
           : revision === null
-            ? "Révision de l’agent non encore confirmée."
+            ? t("ui.components.AgentReassignmentForm.revision_de_l_agent_non_enco_126b04")
             : !target
-              ? "Sélectionnez une mission de destination pour activer la réaffectation."
+              ? t("ui.components.AgentReassignmentForm.selectionnez_une_mission_de__e4aefe")
               : alreadyRequested
-                ? "Une réaffectation vers cette mission a déjà été demandée."
+                ? t("ui.components.AgentReassignmentForm.une_reaffectation_vers_cette_bb774c")
                 : null;
 
   const isExpanded = expanded && !isReadOnly;
@@ -197,34 +200,39 @@ export function AgentReassignmentForm({
             setExpanded((prev) => !prev);
           }}
         >
-          Préparer une réaffectation
+          {t("ui.components.AgentReassignmentForm.preparer_une_reaffectation_c98134")}{" "}
         </Button>
       </div>
       {isReadOnly ? (
-        <p className="space-muted">Réaffectation indisponible en session lecture seule.</p>
+        <p className="space-muted">
+          {t("ui.components.AgentReassignmentForm.reaffectation_indisponible_e_c968ae")}
+        </p>
       ) : null}
       {isExpanded ? (
         <div id={panelId} className="space-stack">
           <QueryStateView
             reading={read}
             emptyCheck={() => missions.length === 0}
-            emptyLabel="Aucune mission de destination dans le projet de cet agent."
-            errorLabel="Impossible de charger les missions de destination."
+            emptyLabel={t(
+              "ui.components.AgentReassignmentForm.aucune_mission_de_destinatio_97b185",
+            )}
+            errorLabel={t(
+              "ui.components.AgentReassignmentForm.impossible_de_charger_les_mi_0020ff",
+            )}
             onRetry={refresh}
           >
             {() => null}
           </QueryStateView>
           {read.state === "error" && missions.length > 0 ? (
             <p className="space-muted" role="status">
-              Liste précédente conservée à titre indicatif ; relancez la lecture pour réactiver la
-              réaffectation.
+              {t("ui.components.AgentReassignmentForm.liste_precedente_conservee_a_2bf96b")}{" "}
             </p>
           ) : null}
           {missions.length > 0 ? (
             <div className="hierarchy-reassignment-fields">
               <SmartField
-                label="Mission de destination"
-                placeholder="Choisir la mission"
+                label={t("ui.components.AgentReassignmentForm.mission_de_destination_19ab78")}
+                placeholder={t("ui.components.AgentReassignmentForm.choisir_la_mission_fc3692")}
                 value={target?.id ?? ""}
                 loading={read.state === "loading" || activeExtra?.loading === true}
                 disabled={read.state === "error"}
@@ -245,10 +253,15 @@ export function AgentReassignmentForm({
                   >
                     {activeExtra?.loading === true
                       ? "Chargement des missions suivantes…"
-                      : "Charger les missions suivantes"}
+                      : t(
+                          "ui.components.AgentReassignmentForm.charger_les_missions_suivant_53e693",
+                        )}
                   </Button>
                   <span className="space-muted">
-                    {missions.length} missions chargées · d’autres pages sont disponibles.
+                    {missions.length}{" "}
+                    {t(
+                      "ui.components.AgentReassignmentForm.missions_chargees_d_autres_p_1de9cc",
+                    )}{" "}
                   </span>
                 </div>
               ) : null}
@@ -274,7 +287,7 @@ export function AgentReassignmentForm({
                   });
                 }}
               >
-                Réaffecter au point sûr
+                {t("ui.components.AgentReassignmentForm.reaffecter_au_point_sur_7ccc20")}{" "}
               </Button>
               {unavailableReason ? <p className="space-muted">{unavailableReason}</p> : null}
             </div>

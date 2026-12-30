@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+import { t } from "../i18n"; // SPDX-License-Identifier: Apache-2.0
 
 export type CsvColumnType =
   | "identifier_string"
@@ -69,14 +69,14 @@ function parseCsvRecords(raw: string, separator: "," | ";"): string[][] {
     }
 
     if (ch === "\r" && raw[i + 1] !== "\n") {
-      throw new Error("Retour chariot CR isolé interdit hors cellule citée.");
+      throw new Error(t("ui.ipc.csvEditor.retour_chariot_cr_isole_inte_8c42ac"));
     }
     if (afterClosingQuote && ch !== separator && ch !== "\r" && ch !== "\n") {
-      throw new Error("Guillemet CSV suivi de caractères inattendus.");
+      throw new Error(t("ui.ipc.csvEditor.guillemet_csv_suivi_de_carac_438805"));
     }
     if (ch === '"') {
       if (currentField.length > 0) {
-        throw new Error("Guillemet CSV inattendu dans une cellule non citée.");
+        throw new Error(t("ui.ipc.csvEditor.guillemet_csv_inattendu_dans_ad8b90"));
       }
       inQuotes = true;
     } else if (ch === separator) {
@@ -104,7 +104,7 @@ function parseCsvRecords(raw: string, separator: "," | ";"): string[][] {
   }
 
   if (inQuotes) {
-    throw new Error("Guillemets CSV non refermés (syntaxe RFC 4180 invalide).");
+    throw new Error(t("ui.ipc.csvEditor.guillemets_csv_non_refermes__77fd36"));
   }
   if (afterClosingQuote || currentField.length > 0 || currentRow.length > 0) {
     currentRow.push(currentField);
@@ -119,20 +119,24 @@ export function parseCsvText(raw: string, separator: "," | ";" = ","): ParsedCsv
   const cleaned = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
   const records = parseCsvRecords(cleaned, separator);
   if (records.length === 0) {
-    throw new Error("Fichier CSV vide : ligne d'en-tête requise.");
+    throw new Error(t("ui.ipc.csvEditor.fichier_csv_vide_ligne_d_en__9a3561"));
   }
   const [headerRow, ...dataRows] = records;
   const headers = headerRow ?? [];
   if (headers.length === 0 || headers.some((h) => h.trim().length === 0)) {
-    throw new Error("En-tête CSV invalide : nom de colonne vide.");
+    throw new Error(t("ui.ipc.csvEditor.en_tete_csv_invalide_nom_de__8d1037"));
   }
   if (new Set(headers).size !== headers.length) {
-    throw new Error("En-tête CSV invalide : nom de colonne dupliqué.");
+    throw new Error(t("ui.ipc.csvEditor.en_tete_csv_invalide_nom_de__280267"));
   }
   const rows = dataRows.map((row, index) => {
     if (row.length !== headers.length) {
       throw new Error(
-        `Nombre de colonnes incohérent à la ligne ${String(index + 2)} : attendu ${String(headers.length)}, observé ${String(row.length)}.`,
+        t("ui.ipc.csvEditor.nombre_de_colonnes_incoheren_8a26fb", {
+          p0: String(index + 2),
+          p1: String(headers.length),
+          p2: String(row.length),
+        }),
       );
     }
     return row;
@@ -174,35 +178,35 @@ export function parseCsvSchemaJson(
   }
   const parsed: unknown = JSON.parse(trimmed);
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error("Schéma CSV invalide : objet JSON attendu.");
+    throw new Error(t("ui.ipc.csvEditor.schema_csv_invalide_objet_js_d531b9"));
   }
   const rec = parsed as Record<string, unknown>;
   if (!Array.isArray(rec.columns)) {
-    throw new Error("Schéma CSV invalide : champ columns attendu.");
+    throw new Error(t("ui.ipc.csvEditor.schema_csv_invalide_champ_co_52b6a4"));
   }
   if (
     Object.keys(rec).some((key) => !["columns", "row_id_column", "max_rows"].includes(key)) ||
     (rec.row_id_column != null && typeof rec.row_id_column !== "string")
   ) {
-    throw new Error("Propriété de schéma non reconnue.");
+    throw new Error(t("ui.ipc.csvEditor.propriete_de_schema_non_reco_4c84dc"));
   }
   function columnName(name: string) {
     if (headers.includes(name)) return name;
     const trimmed = name.trim();
     const matches = headers.filter((header) => header.trim() === trimmed);
     if (matches.length > 1)
-      throw new Error("Nom de colonne ambigu. Utilisez le nom exact de l’en-tête.");
+      throw new Error(t("ui.ipc.csvEditor.nom_de_colonne_ambigu_utilis_10383d"));
     return matches[0] ?? trimmed;
   }
   const columns: CsvColumnRule[] = rec.columns.map((entry) => {
     if (typeof entry !== "object" || entry === null) {
-      throw new Error("Définition de colonne CSV invalide.");
+      throw new Error(t("ui.ipc.csvEditor.definition_de_colonne_csv_in_2e93a0"));
     }
     const c = entry as Record<string, unknown>;
     const name = typeof c.name === "string" ? columnName(c.name) : "";
     const colType = typeof c.column_type === "string" ? c.column_type : "text";
     if (!name) {
-      throw new Error("Nom de colonne manquant dans schema_ref.");
+      throw new Error(t("ui.ipc.csvEditor.nom_de_colonne_manquant_dans_f40949"));
     }
     const validType: CsvColumnType =
       colType === "identifier_string" ||
@@ -219,7 +223,7 @@ export function parseCsvSchemaJson(
       (c.required !== undefined && typeof c.required !== "boolean") ||
       (c.unique !== undefined && typeof c.unique !== "boolean")
     ) {
-      throw new Error("Option de colonne CSV non reconnue.");
+      throw new Error(t("ui.ipc.csvEditor.option_de_colonne_csv_non_re_836f3a"));
     }
     return {
       name,
@@ -237,7 +241,9 @@ export function parseCsvSchemaJson(
       rec.max_rows > MAX_CSV_EDITOR_ROWS
     ) {
       throw new Error(
-        `Schéma CSV invalide : max_rows doit être un entier entre 1 et ${String(MAX_CSV_EDITOR_ROWS)}.`,
+        t("ui.ipc.csvEditor.schema_csv_invalide_max_rows_1f4240", {
+          p0: String(MAX_CSV_EDITOR_ROWS),
+        }),
       );
     }
     schemaMaxRows = rec.max_rows;
@@ -317,7 +323,7 @@ export function validateCsvTable(
           colIndex: -1,
           columnName: rule.name,
           value: "",
-          reason: `Colonne obligatoire « ${rule.name} » absente de l'en-tête CSV.`,
+          reason: t("ui.ipc.csvEditor.colonne_obligatoire_p0_absen_7dcf46", { p0: rule.name }),
         });
       }
     }
@@ -335,7 +341,10 @@ export function validateCsvTable(
         colIndex: -1,
         columnName: "max_rows",
         value: String(effectiveMaxRows),
-        reason: `max_rows doit être un entier >= 1 (et <= ${String(MAX_CSV_EDITOR_ROWS)}).`,
+        reason: t(
+          "ui.components.workflows.AutomationDataTools.max_rows_doit_etre_un_entier_bd8181",
+          { p0: String(MAX_CSV_EDITOR_ROWS) },
+        ),
       });
     } else if (table.rows.length > effectiveMaxRows) {
       issues.push({
@@ -343,7 +352,10 @@ export function validateCsvTable(
         colIndex: -1,
         columnName: "max_rows",
         value: String(table.rows.length),
-        reason: `Nombre de lignes (${String(table.rows.length)}) supérieur à la borne max_rows (${String(effectiveMaxRows)}).`,
+        reason: t("ui.ipc.csvEditor.nombre_de_lignes_p0_superieu_347b45", {
+          p0: String(table.rows.length),
+          p1: String(effectiveMaxRows),
+        }),
       });
     }
   }
@@ -385,7 +397,7 @@ export function validateCsvTable(
           colIndex,
           columnName: colName,
           value: cell,
-          reason: `Colonne « ${colName} » obligatoire : cellule vide.`,
+          reason: t("ui.ipc.csvEditor.colonne_p0_obligatoire_cellu_7c08ee", { p0: colName }),
         });
         continue;
       }
@@ -424,7 +436,10 @@ export function validateCsvTable(
             colIndex,
             columnName: colName,
             value: cell,
-            reason: `Doublon détecté sur la colonne unique « ${colName} » (« ${key} »).`,
+            reason: t("ui.ipc.csvEditor.doublon_detecte_sur_la_colon_8a136e", {
+              p0: colName,
+              p1: key,
+            }),
           });
         } else {
           seen.add(key);

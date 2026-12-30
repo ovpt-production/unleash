@@ -10,25 +10,27 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { ArrowLeft, ChevronDown, ChevronRight, LogOut } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, Compass, LogOut } from "lucide-react";
 import { Dialog, Modal, ModalOverlay } from "react-aria-components";
+import { t as translateGlobal, useI18n } from "../i18n";
 import { buildCanonicalUrl, readDemoPreserveQuery } from "../ipc/router";
 import type { SpaceId, ThemeMode } from "../ipc/types";
 import { buildFallbackProductVersion, type ProductVersionInfo } from "../ipc/version";
 import { sanitizeHttpsUrl, type WebAuthStatus } from "../ipc/webBridge";
 import { getSpaceDefinition } from "../spaces/registry";
 import { BrandLogo } from "./BrandLogo";
+import { LanguageSelector } from "./LanguageSelector";
 import { ShellIcon } from "./ShellIcon";
 import { resolveHumanActor } from "./ui/humanIdentity";
 import { VersionBadge } from "./VersionBadge";
 
 export type Destination = SpaceId | "chat" | "automations" | "connectors";
 
-const sections: ReadonlyArray<{ title: string; items: readonly Destination[] }> = [
-  { title: "Commencer", items: ["chat", "overview"] },
-  { title: "Orchestrer", items: ["workflows", "conversations", "agents"] },
-  { title: "Explorer", items: ["knowledge", "activity", "reports"] },
-  { title: "Configurer", items: ["skills", "connectors", "workspaces", "settings"] },
+const sectionDefs: ReadonlyArray<{ titleKey: string; items: readonly Destination[] }> = [
+  { titleKey: "nav.section.start", items: ["chat", "overview"] },
+  { titleKey: "nav.section.orchestrate", items: ["workflows", "conversations", "agents"] },
+  { titleKey: "nav.section.explore", items: ["knowledge", "activity", "reports"] },
+  { titleKey: "nav.section.configure", items: ["skills", "connectors", "workspaces", "settings"] },
 ];
 
 export const ENTERPRISE_PRIMARY_DESTINATIONS: readonly Destination[] = [
@@ -49,24 +51,24 @@ export const ENTERPRISE_ADVANCED_DESTINATIONS: readonly Destination[] = [
   "settings",
 ];
 
-const navigationDestinations = sections.flatMap((section) => section.items);
+const navigationDestinations = sectionDefs.flatMap((section) => section.items);
 // The guided automation destination stays addressable by the command palette.
 export const destinations: readonly Destination[] = [...navigationDestinations, "automations"];
 
 export function destinationLabel(id: Destination): string {
-  if (id === "chat") return "Poser une question";
-  if (id === "activity") return "Activité et terminaux";
-  if (id === "automations") return "Automatisations";
-  if (id === "connectors") return "Connecteurs";
+  if (id === "chat") return translateGlobal("nav.dest.chat");
+  if (id === "activity") return translateGlobal("nav.dest.activity");
+  if (id === "automations") return translateGlobal("nav.dest.automations");
+  if (id === "connectors") return translateGlobal("nav.dest.connectors");
   return getSpaceDefinition(id).label;
 }
 
 function enterpriseDestinationLabel(id: Destination): string {
-  if (id === "chat") return "Chat";
-  if (id === "skills") return "Compétences";
-  if (id === "workspaces") return "Dossier";
-  if (id === "workflows") return "Workflows";
-  if (id === "activity") return "Activité";
+  if (id === "chat") return translateGlobal("nav.enterprise.chat");
+  if (id === "skills") return translateGlobal("nav.enterprise.skills");
+  if (id === "workspaces") return translateGlobal("nav.enterprise.workspaces");
+  if (id === "workflows") return translateGlobal("nav.enterprise.workflows");
+  if (id === "activity") return translateGlobal("nav.enterprise.activity");
   return destinationLabel(id);
 }
 
@@ -80,6 +82,7 @@ export const ShellNavigation = memo(function ShellNavigation({
   remoteSession = null,
   onLogout,
   loggingOut = false,
+  onStartTour,
   mobileContext,
   versionInfo,
   onSelect,
@@ -95,12 +98,14 @@ export const ShellNavigation = memo(function ShellNavigation({
   remoteSession?: WebAuthStatus | null;
   onLogout?: () => void;
   loggingOut?: boolean;
+  onStartTour?: () => void;
   mobileContext?: ReactNode;
   versionInfo?: ProductVersionInfo;
   onSelect: (id: Destination) => void;
   onClose: () => void;
   onAdvancedOpenChange?: (open: boolean) => void;
 }) {
+  const { t } = useI18n();
   const isUnifiedNav = enterpriseMode || unifiedNav;
   const resolvedVersion = useMemo(
     () => versionInfo ?? buildFallbackProductVersion(),
@@ -220,6 +225,7 @@ export const ShellNavigation = memo(function ShellNavigation({
         href={href}
         role="tab"
         className="nav-button"
+        data-tour={`unleash-nav-${id}`}
         aria-label={label}
         aria-describedby={navSubtitle ? skillsDescId : undefined}
         title={navSubtitle ? `${label} — ${navSubtitle}` : label}
@@ -254,17 +260,17 @@ export const ShellNavigation = memo(function ShellNavigation({
     <nav
       id="shell-navigation"
       className="sidebar-nav"
-      aria-label="Espaces principaux OVPT · Unleash"
+      aria-label={t("nav.mainAria")}
       data-enterprise-mode={isUnifiedNav ? "true" : undefined}
     >
       <span id={skillsDescId} className="sr-only">
-        Inclut la gestion des compétences, des rôles et des contrats
+        {t("nav.skillsDesc")}
       </span>
       {narrow && (
         <div className="drawer-header" data-testid="mobile-drawer-brand">
           <BrandLogo theme={theme} size="sm" />
           <button className="drawer-close" type="button" onClick={onClose}>
-            Fermer le menu
+            {t("nav.closeMenu")}
           </button>
         </div>
       )}
@@ -277,7 +283,7 @@ export const ShellNavigation = memo(function ShellNavigation({
         <div className="nav-list">
           <div
             role="tablist"
-            aria-label="Navigation principale"
+            aria-label={t("nav.primaryAria")}
             aria-orientation="vertical"
             className="nav-section"
             data-testid="nav-primary-section"
@@ -290,12 +296,8 @@ export const ShellNavigation = memo(function ShellNavigation({
             <button
               type="button"
               className="nav-button"
-              aria-label="Avancé"
-              title={
-                advancedOpen
-                  ? "Avancé — masquer les vues avancées"
-                  : "Avancé — afficher les vues avancées"
-              }
+              aria-label={t("nav.advanced")}
+              title={advancedOpen ? t("nav.advancedHideTitle") : t("nav.advancedShowTitle")}
               aria-expanded={advancedOpen}
               aria-controls={advancedOpen ? "shell-nav-advanced-section" : undefined}
               data-testid="nav-advanced-toggle"
@@ -308,13 +310,13 @@ export const ShellNavigation = memo(function ShellNavigation({
               ) : (
                 <ChevronRight size={15} strokeWidth={1.85} aria-hidden="true" />
               )}
-              <span>Avancé</span>
+              <span>{t("nav.advanced")}</span>
             </button>
             {advancedOpen ? (
               <div
                 id="shell-nav-advanced-section"
                 role="tablist"
-                aria-label="Vues avancées"
+                aria-label={t("nav.advancedAria")}
                 aria-orientation="vertical"
                 className="nav-section"
                 data-testid="nav-advanced-section"
@@ -329,20 +331,41 @@ export const ShellNavigation = memo(function ShellNavigation({
       ) : (
         <div
           role="tablist"
-          aria-label="Navigation"
+          aria-label={t("nav.navigationAria")}
           aria-orientation="vertical"
           className="nav-list"
         >
-          {sections.map((section) => (
-            <div key={section.title} className="nav-section" role="presentation">
+          {sectionDefs.map((section) => (
+            <div key={section.titleKey} className="nav-section" role="presentation">
               <p className="nav-group-title" aria-hidden="true">
-                {section.title}
+                {t(section.titleKey)}
               </p>
               {section.items.map((id) => renderNavLink(id, destinationLabel(id)))}
             </div>
           ))}
         </div>
       )}
+      {narrow ? (
+        <div className="drawer-utility-footer" data-testid="mobile-drawer-utilities">
+          {onStartTour ? (
+            <button
+              type="button"
+              className="control-button drawer-tour-button"
+              data-tour-trigger="true"
+              data-testid="mobile-drawer-tour-trigger"
+              aria-label={t("tour.triggerAria")}
+              onClick={() => {
+                onClose();
+                onStartTour();
+              }}
+            >
+              <Compass size={16} strokeWidth={1.9} aria-hidden="true" />
+              <span>{t("tour.triggerLabelLong")}</span>
+            </button>
+          ) : null}
+          <LanguageSelector testId="mobile-drawer-language-selector" />
+        </div>
+      ) : null}
       {narrow && resolvedActor ? (
         <div className="drawer-account-footer" data-testid="mobile-drawer-account">
           <div className="drawer-account-identity">
@@ -359,7 +382,7 @@ export const ShellNavigation = memo(function ShellNavigation({
               data-testid="mobile-drawer-return-link"
             >
               <ArrowLeft size={14} strokeWidth={2} aria-hidden="true" />
-              <span>Retour AI-Guard</span>
+              <span>{t("nav.returnAiGuard")}</span>
             </a>
           ) : null}
           {showDrawerLogout ? (
@@ -374,7 +397,7 @@ export const ShellNavigation = memo(function ShellNavigation({
               }}
             >
               <LogOut size={15} strokeWidth={1.85} aria-hidden="true" />
-              <span>{loggingOut ? "Déconnexion…" : "Se déconnecter"}</span>
+              <span>{loggingOut ? t("topbar.signingOut") : t("topbar.signOut")}</span>
             </button>
           ) : null}
         </div>
@@ -396,7 +419,7 @@ export const ShellNavigation = memo(function ShellNavigation({
       }}
     >
       <Modal className="navigation-modal">
-        <Dialog aria-label="Menu de navigation">{nav}</Dialog>
+        <Dialog aria-label={t("nav.drawerDialogAria")}>{nav}</Dialog>
       </Modal>
     </ModalOverlay>
   );

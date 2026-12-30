@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { createLocalizedMap, t, translate, useI18n } from "../i18n";
+import { formatLocalizedLocaleString } from "../i18n/formatters";
 import {
   memo,
   useCallback,
@@ -67,18 +69,61 @@ type ChatSpaceProps = {
   active?: boolean;
   daemonReady?: boolean;
   demoMode?: boolean;
+  unifiedMode?: boolean;
+  onCreateProject?: () => void;
 };
 
+const CHAT_QUICKSTART_DISMISSED_KEY = "ovpt.unleash.chatQuickstart.dismissed";
+let memoryChatQuickstartDismissed = false;
+
+function readChatQuickstartDismissed(): boolean {
+  if (typeof window === "undefined") return memoryChatQuickstartDismissed;
+  try {
+    return window.localStorage.getItem(CHAT_QUICKSTART_DISMISSED_KEY) === "1";
+  } catch {
+    return memoryChatQuickstartDismissed;
+  }
+}
+
+function writeChatQuickstartDismissed(dismissed: boolean): void {
+  memoryChatQuickstartDismissed = dismissed;
+  if (typeof window === "undefined") return;
+  try {
+    if (dismissed) {
+      window.localStorage.setItem(CHAT_QUICKSTART_DISMISSED_KEY, "1");
+    } else {
+      window.localStorage.removeItem(CHAT_QUICKSTART_DISMISSED_KEY);
+    }
+  } catch {
+    // Fallback to memory flag when storage is restricted.
+  }
+}
+
 const INTENTIONS = [
-  { label: "Faire le point", body: "Résume l’état de mon projet et les prochaines étapes." },
   {
-    label: "Créer un workflow",
-    body: "Aide-moi à préparer un workflow étape par étape.",
+    get label() {
+      return t("chat.intent.recap");
+    },
+    get body() {
+      return t("ui.spaces.ChatSpace.resume_l_etat_de_mon_projet__419817");
+    },
+  },
+  {
+    get label() {
+      return t("ui.spaces.ChatSpace.creer_un_workflow_22f995");
+    },
+    get body() {
+      return t("ui.spaces.ChatSpace.aide_moi_a_preparer_un_workf_744b53");
+    },
     journey: "workflows",
   },
   {
-    label: "Organiser une mission",
-    body: "Aide-moi à définir le résultat attendu et les rôles pour une mission.",
+    get label() {
+      return t("chat.intent.mission");
+    },
+    get body() {
+      return t("ui.spaces.ChatSpace.aide_moi_a_definir_le_result_f521d0");
+    },
     journey: "conversations",
   },
 ] as const;
@@ -86,11 +131,11 @@ const INTENTIONS = [
 type Draft = { body: string; references: ChatReference[] };
 const EMPTY_DRAFT: Draft = { body: "", references: [] };
 
-const REFERENCE_LABELS = new Map([
-  ["provider_profile", "Profil de modèle"],
-  ["project", "Projet"],
-  ["workflow_version", "Workflow"],
-  ["skill_version", "Compétence"],
+const REFERENCE_LABELS = createLocalizedMap([
+  ["provider_profile", "ui.spaces.ChatSpace.profil_de_modele_2bdf8a"],
+  ["project", "ui.components.WorkflowRunPanel.projet_a9de3a"],
+  ["workflow_version", "ui.spaces.ChatSpace.workflow_d7a484"],
+  ["skill_version", "ui.spaces.ChatSpace.competence_af548e"],
 ]);
 
 function savedThread(projectId: string | null) {
@@ -224,20 +269,25 @@ function formatTranscriptExportMarkdown({
   const formatTs = (value: number, exact = false): string => {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return String(value);
-    const local = date.toLocaleString("fr-FR");
+    const local = formatLocalizedLocaleString(date);
     return exact ? `${local} [${date.toISOString()}]` : local;
   };
   const lines: string[] = [
     `# ${title.trim() || "Conversation OVPT Unleash"}`,
     "",
-    `- **Date d’export** : ${formatTs(Date.now())}`,
+    t("ui.spaces.ChatSpace.date_d_export_p0_52f25c", { p0: formatTs(Date.now()) }),
   ];
   if (modelLabel) {
-    lines.push(`- **Modèle actif** : ${modelLabel}`);
+    lines.push(t("ui.spaces.ChatSpace.modele_actif_p0_64ba67", { p0: modelLabel }));
   }
-  lines.push(`- **Messages** : ${String(messages.length)}`, "", "---", "");
+  lines.push(
+    t("ui.spaces.ChatSpace.messages_p0_f44063", { p0: String(messages.length) }),
+    "",
+    "---",
+    "",
+  );
   if (messages.length === 0) {
-    lines.push("_Aucun message enregistré dans cette conversation._", "");
+    lines.push(t("ui.spaces.ChatSpace.aucun_message_enregistre_dan_e73e28"), "");
   } else {
     for (const msg of messages) {
       const when = ` · ${formatTs(msg.createdAt, true)}`;
@@ -269,11 +319,12 @@ const ChatTranscript = memo(function ChatTranscript({
   transcriptRef: Ref<HTMLDivElement>;
   onOpenJourney?: ChatSpaceProps["onOpenJourney"];
 }) {
+  useI18n();
   return (
     <div
       className="chat-transcript"
       role="group"
-      aria-label="Messages de la conversation"
+      aria-label={t("ui.spaces.ChatSpace.messages_de_la_conversation_a3618f")}
       ref={transcriptRef}
       tabIndex={-1}
     >
@@ -306,6 +357,7 @@ const ChatTranscript = memo(function ChatTranscript({
 });
 
 export function ChatSpace({ active = true, composeRequest, ...props }: ChatSpaceProps) {
+  useI18n();
   const initialMountedProjectRef = useRef<string | null>(props.projectId);
   const [openedProjects, setOpenedProjects] = useState<(string | null)[]>(() =>
     active ? [props.projectId] : [],
@@ -369,6 +421,7 @@ function ScopedChat(
     setAllDrafts: React.Dispatch<React.SetStateAction<Map<string, Draft>>>;
   },
 ) {
+  useI18n();
   const [threadId, setThreadId] = useState<string | null>(() =>
     props.demoMode
       ? null
@@ -505,6 +558,8 @@ function ScopedChatInner({
   active = true,
   daemonReady = true,
   demoMode = false,
+  unifiedMode = false,
+  onCreateProject,
   allDrafts,
   setAllDrafts,
   sender,
@@ -537,6 +592,11 @@ function ScopedChatInner({
   >;
   onIsolateUnknownSend: (record: TrackedUnknownSend) => void;
 }) {
+  const { t } = useI18n();
+  const [quickstartDismissed, setQuickstartDismissed] = useState<boolean>(() =>
+    readChatQuickstartDismissed(),
+  );
+  const [quickstartCollapsed, setQuickstartCollapsed] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -844,8 +904,15 @@ function ScopedChatInner({
       };
       setLiveAnnouncement(
         snippet.length > 0
-          ? `Nouvelle réponse de l’assistant reçue. Tour ${String(turnNumber)} (#${String(nextSeq)}) : ${snippet}`
-          : `Nouvelle réponse de l’assistant reçue. Tour ${String(turnNumber)} (#${String(nextSeq)}).`,
+          ? translate("ui.spaces.ChatSpace.nouvelle_reponse_de_l_assist_914a09", {
+              p0: String(turnNumber),
+              p1: String(nextSeq),
+              p2: snippet,
+            })
+          : translate("ui.spaces.ChatSpace.nouvelle_reponse_de_l_assist_283d3c", {
+              p0: String(turnNumber),
+              p1: String(nextSeq),
+            }),
       );
     }
   }, [detail, reading.state, threadId]);
@@ -897,9 +964,7 @@ function ScopedChatInner({
             itemId: threadIdRef.current,
             query: queryWithoutSkill(parsed.query),
           });
-          setLiveAnnouncement(
-            "Changement de fil suspendu : vérifiez ou terminez l’envoi en cours avant de naviguer.",
-          );
+          setLiveAnnouncement(translate("ui.spaces.ChatSpace.changement_de_fil_suspendu_v_4463c2"));
           return;
         }
         const nextThread = parsed.itemId && isValidUuid(parsed.itemId) ? parsed.itemId : null;
@@ -963,7 +1028,9 @@ function ScopedChatInner({
         });
         const ref: ChatReference = {
           label: entry.name,
-          description: entry.description || "Compétence synchronisée AIFM",
+          description:
+            entry.description ||
+            translate("ui.spaces.ChatSpace.competence_synchronisee_aifm_6002d1"),
           attachment: {
             kind: "skill_version",
             id: entry.id,
@@ -986,7 +1053,9 @@ function ScopedChatInner({
         threadSet.add(skillParam);
         appliedSkillsByKeyRef.current.set(targetDraftKey, threadSet);
         clearUrlSkillParam();
-        setLiveAnnouncement(`Compétence « ${entry.name} » ajoutée à la question.`);
+        setLiveAnnouncement(
+          translate("ui.spaces.ChatSpace.competence_p0_ajoutee_a_la_q_5827fa", { p0: entry.name }),
+        );
         const activeEl = typeof document !== "undefined" ? document.activeElement : null;
         if (
           activeEl === initialFocusEl ||
@@ -1031,7 +1100,7 @@ function ScopedChatInner({
               message:
                 err instanceof Error
                   ? err.message
-                  : "Impossible de consulter le catalogue des compétences.",
+                  : translate("ui.spaces.ChatSpace.impossible_de_consulter_le_c_0561c8"),
             });
             return next;
           });
@@ -1213,8 +1282,12 @@ function ScopedChatInner({
         return (
           retained ?? {
             attachment,
-            label: REFERENCE_LABELS.get(attachment.kind) ?? "Référence",
-            description: REFERENCE_LABELS.get(attachment.kind) ?? "Élément joint",
+            label:
+              REFERENCE_LABELS.get(attachment.kind) ??
+              t("ui.components.charts.ModelCostComparisonChart.reference_f8130b"),
+            description:
+              REFERENCE_LABELS.get(attachment.kind) ??
+              t("ui.spaces.ChatSpace.element_joint_574096"),
           }
         );
       }),
@@ -1291,30 +1364,27 @@ function ScopedChatInner({
       : selectedModel === null
         ? isEnterpriseMode
           ? enterprisePickerStatus.kind === "loading"
-            ? "Chargement du modèle entreprise…"
+            ? t("ui.spaces.ChatSpace.chargement_du_modele_entrepr_7a0eed")
             : enterprisePickerStatus.kind === "ready"
-              ? "Choisissez un modèle entreprise pour recevoir une réponse."
+              ? t("ui.spaces.ChatSpace.choisissez_un_modele_entrepr_4ccc5a")
               : enterprisePickerStatus.reason
-          : "Choisissez un modèle pour recevoir une réponse."
+          : t("ui.spaces.ChatSpace.choisissez_un_modele_pour_re_3cc5b6")
         : null;
   if (demoMode)
     noticeText = isRemoteMode
-      ? "Aperçu démo. Connectez le service Unleash pour envoyer un message."
-      : "Aperçu démo. Connectez le service local pour envoyer un message.";
+      ? t("ui.spaces.ChatSpace.apercu_demo_connectez_le_ser_9edf1f")
+      : t("ui.spaces.ChatSpace.apercu_demo_connectez_le_ser_e33108");
   else if (!enabled)
     noticeText = isRemoteMode
-      ? "Connexion au service de l’espace en cours…"
+      ? t("ui.spaces.ChatSpace.connexion_au_service_de_l_es_a1a593")
       : "Connectez le service local pour envoyer un message.";
   else if (conversation?.missionId) noticeText = "Poursuivez ce fil depuis Missions.";
   else if (readOnlySession)
-    noticeText = "Session en lecture seule — l'envoi de messages est désactivé.";
-  else if (readOnlyThread) noticeText = "Cette conversation est archivée.";
-  else if (sender.locked)
-    noticeText =
-      "Envoi en cours ou en attente de vérification — vérifiez le reçu avant un nouvel envoi.";
-  else if (generating)
-    noticeText =
-      "Réponse de l’assistant en cours — vous pourrez envoyer un autre message une fois la réponse terminée.";
+    noticeText = t("ui.spaces.ChatSpace.session_en_lecture_seule_l_e_76171e");
+  else if (readOnlyThread)
+    noticeText = t("ui.spaces.ChatSpace.cette_conversation_est_archi_ec663c");
+  else if (sender.locked) noticeText = t("ui.spaces.ChatSpace.envoi_en_cours_ou_en_attente_e89b8b");
+  else if (generating) noticeText = t("ui.spaces.ChatSpace.reponse_de_l_assistant_en_co_df15bb");
   const showEnterpriseActionButton =
     enabled &&
     !readOnlyThread &&
@@ -1358,7 +1428,7 @@ function ScopedChatInner({
         let cursor: string | null = olderCursor;
         while (cursor !== null) {
           if (seenCursors.has(cursor)) {
-            throw new Error("Curseur de pagination répété pendant l’export.");
+            throw new Error(t("ui.spaces.ChatSpace.curseur_de_pagination_repete_4e426e"));
           }
           seenCursors.add(cursor);
           const { result } = await transport.executeQuery("GetConversation", {
@@ -1371,7 +1441,7 @@ function ScopedChatInner({
           });
           const page = conversationDetail(result);
           if (page.conversation.id !== threadId || page.conversation.projectId !== projectId) {
-            throw new Error("La conversation exportée ne correspond plus au fil ouvert.");
+            throw new Error(t("ui.spaces.ChatSpace.la_conversation_exportee_ne__afdead"));
           }
           olderPages.unshift(page);
           exportConversation = page.conversation;
@@ -1388,9 +1458,7 @@ function ScopedChatInner({
         allMessages = [...mergedMessages.values()];
         allTurns = [...mergedTurns.values()];
       } catch {
-        setExportError(
-          "Impossible de récupérer toutes les pages de la conversation pour l’export. Réessayez.",
-        );
+        setExportError(t("ui.spaces.ChatSpace.impossible_de_recuperer_tout_8870d7"));
         return;
       } finally {
         setExportingMarkdown(false);
@@ -1415,7 +1483,7 @@ function ScopedChatInner({
       const speaker = isAssistant
         ? `Assistant${relatedTurn?.model ? ` (${relatedTurn.model})` : ""}`
         : isSystem
-          ? "Système"
+          ? t("ui.spaces.ChatSpace.systeme_62d095")
           : isMine
             ? "Vous"
             : participantDetail
@@ -1449,7 +1517,7 @@ function ScopedChatInner({
         <Button
           ref={historyToggleRef}
           className="chat-text-button chat-history-toggle"
-          aria-label="Historique"
+          aria-label={t("ui.spaces.ChatSpace.historique_34f3a0")}
           aria-expanded={historyOpen}
           {...(historyOpen ? { "aria-controls": historyId } : {})}
           onPress={() => {
@@ -1457,7 +1525,7 @@ function ScopedChatInner({
           }}
         >
           <PanelLeft size={16} strokeWidth={1.75} aria-hidden="true" />
-          <span>Historique</span>
+          <span>{t("ui.spaces.ChatSpace.historique_34f3a0")}</span>
         </Button>
         {!historyOpen ? (
           <div className="chat-inline">
@@ -1469,11 +1537,11 @@ function ScopedChatInner({
                 selectThread(null);
               }}
             >
-              <Icon name="plus" /> Nouvelle question
+              <Icon name="plus" /> {t("ui.spaces.ChatSpace.nouvelle_question_d06813")}{" "}
             </Button>
             {readOnlySession ? (
               <span id={readOnlyCreateHintId} className="chat-muted chat-readonly-hint">
-                Création désactivée en lecture seule.
+                {t("ui.spaces.ChatSpace.creation_desactivee_en_lectu_af928e")}{" "}
               </span>
             ) : null}
           </div>
@@ -1485,7 +1553,7 @@ function ScopedChatInner({
             aria-label={
               exportingMarkdown
                 ? "Export de la conversation en cours"
-                : "Exporter la conversation en Markdown"
+                : t("ui.spaces.ChatSpace.exporter_la_conversation_en__4877f9")
             }
             isDisabled={!canExportMarkdown}
             onPress={() => {
@@ -1493,7 +1561,9 @@ function ScopedChatInner({
             }}
           >
             <Download size={15} strokeWidth={1.85} aria-hidden="true" />
-            <span>{exportingMarkdown ? "Export en cours…" : "Exporter .md"}</span>
+            <span>
+              {exportingMarkdown ? "Export en cours…" : t("ui.spaces.ChatSpace.exporter_md_98fea6")}
+            </span>
           </Button>
         ) : null}
       </header>
@@ -1503,7 +1573,7 @@ function ScopedChatInner({
           data-testid="chat-history-mobile-drawer"
           role="dialog"
           aria-modal="true"
-          aria-label="Conversations récentes"
+          aria-label={t("ui.spaces.ChatSpace.conversations_recentes_52d3a7")}
         >
           <div ref={mobileDrawerSheetRef} className="chat-history-mobile-sheet" tabIndex={-1}>
             <ChatHistory
@@ -1532,7 +1602,7 @@ function ScopedChatInner({
             type="button"
             className="chat-history-mobile-scrim"
             tabIndex={-1}
-            aria-label="Fermer l’historique"
+            aria-label={t("ui.spaces.ChatSpace.fermer_l_historique_19966f")}
             onClick={() => {
               setHistoryOpen(false);
             }}
@@ -1570,30 +1640,34 @@ function ScopedChatInner({
                 void exportCurrentChatMarkdown();
               }}
             >
-              Réessayer l’export
+              {t("ui.spaces.ChatSpace.reessayer_l_export_9efbb6")}{" "}
             </Button>
           </div>
         ) : null}
         {threadId === null ? (
-          <div className="chat-welcome">
-            <h1 id={titleId}>Poser une question</h1>
+          <div className="chat-welcome" data-tour="unleash-welcome-chat">
+            <h1 id={titleId}>{t("nav.dest.chat")}</h1>
             <p className="chat-welcome-subtitle">
-              Posez une question sur votre code, préparez un workflow ou lancez une mission.
+              {t("ui.spaces.ChatSpace.posez_une_question_sur_votre_836c5d")}{" "}
             </p>
-            <div className="chat-intentions" role="group" aria-label="Suggestions de questions">
+            <div
+              className="chat-intentions"
+              role="group"
+              aria-label={t("ui.spaces.ChatSpace.suggestions_de_questions_406d72")}
+            >
               {INTENTIONS.map((intention, index) => {
                 const opensOtherSpace = "journey" in intention && Boolean(onOpenJourney);
                 const hintId = `${titleId}-intention-${String(index)}`;
                 const destinationText = opensOtherSpace
                   ? intention.journey === "workflows"
-                    ? "Ouvrir Workflows"
-                    : "Ouvrir Missions"
-                  : "Préremplir";
+                    ? t("ui.spaces.ChatSpace.ouvrir_workflows_d04f61")
+                    : t("ui.spaces.ChatSpace.ouvrir_missions_abc7b9")
+                  : t("ui.spaces.ChatSpace.preremplir_506986");
                 const srDescription = opensOtherSpace
                   ? intention.journey === "workflows"
-                    ? "Ouvre l’espace Workflows"
-                    : "Ouvre l’espace Missions & Échanges"
-                  : "Préremplit la zone de rédaction dans le chat";
+                    ? t("ui.spaces.ChatSpace.ouvre_l_espace_workflows_c21647")
+                    : t("ui.spaces.ChatSpace.ouvre_l_espace_missions_echa_1e3df2")
+                  : t("ui.spaces.ChatSpace.preremplit_la_zone_de_redact_d7c00f");
                 return (
                   <span key={intention.label} className="chat-intention-wrapper">
                     <Button
@@ -1630,22 +1704,168 @@ function ScopedChatInner({
             </div>
             {enabled && selectedModel === null && !isEnterpriseMode ? (
               <div className="chat-welcome-model-tip">
-                <span>Sélectionnez ou configurez un modèle prêt pour démarrer.</span>
+                <span>{t("ui.spaces.ChatSpace.selectionnez_ou_configurez_u_52473d")}</span>
                 <Button className="control-button" onPress={onConfigureModel}>
-                  Gérer les profils de modèles
+                  {t("ui.spaces.ChatSpace.gerer_les_profils_de_modeles_b6f34e")}{" "}
                 </Button>
               </div>
             ) : null}
+            {(unifiedMode || isEnterpriseMode) && !readOnlySession && !quickstartDismissed ? (
+              <section
+                className="chat-j0-quickstart"
+                aria-label={t("chat.quickstart.title")}
+                data-testid="chat-j0-quickstart"
+              >
+                <div className="chat-j0-quickstart-head">
+                  <div className="chat-j0-quickstart-title-group">
+                    <h2>{t("chat.quickstart.title")}</h2>
+                    <span className="space-muted">{t("chat.quickstart.subtitle")}</span>
+                  </div>
+                  <div className="chat-j0-quickstart-controls">
+                    <Button
+                      className="control-button"
+                      data-testid="chat-quickstart-toggle"
+                      aria-expanded={!quickstartCollapsed}
+                      onPress={() => {
+                        setQuickstartCollapsed((current) => !current);
+                      }}
+                    >
+                      {quickstartCollapsed
+                        ? t("chat.quickstart.expand")
+                        : t("chat.quickstart.collapse")}
+                    </Button>
+                    <Button
+                      className="control-button"
+                      data-testid="chat-quickstart-dismiss"
+                      onPress={() => {
+                        writeChatQuickstartDismissed(true);
+                        setQuickstartDismissed(true);
+                      }}
+                    >
+                      {t("chat.quickstart.dismiss")}
+                    </Button>
+                  </div>
+                </div>
+                {!quickstartCollapsed ? (
+                  <ol className="chat-j0-quickstart-steps">
+                    <li
+                      className="chat-j0-quickstart-step"
+                      data-done={projectId !== null}
+                      data-testid="chat-quickstart-step-project"
+                    >
+                      <div>
+                        <div className="chat-j0-quickstart-step-head">
+                          <span className="chat-j0-quickstart-index" aria-hidden="true">
+                            {projectId !== null ? <Icon name="check" /> : "1"}
+                          </span>
+                          <strong>{t("chat.quickstart.step1Title")}</strong>
+                        </div>
+                        <p>
+                          {projectId !== null
+                            ? t("chat.quickstart.step1Done")
+                            : t("chat.quickstart.step1Todo")}
+                        </p>
+                      </div>
+                      <div className="chat-j0-quickstart-actions">
+                        <Button
+                          className="control-button"
+                          onPress={() => {
+                            const trigger = document.querySelector<HTMLButtonElement>(
+                              '[data-testid="shell-context-trigger"]',
+                            );
+                            const input = document.querySelector<HTMLInputElement>(
+                              '[data-tour="unleash-context-bar"] input',
+                            );
+                            if (trigger) {
+                              trigger.focus();
+                              trigger.click();
+                            } else if (input) {
+                              input.focus();
+                              input.click();
+                            } else if (onCreateProject) {
+                              onCreateProject();
+                            }
+                          }}
+                        >
+                          {t("chat.quickstart.step1CtaChoose")}
+                        </Button>
+                        {onCreateProject && !isK8sManagedWorkspace(runtime.remoteSession) ? (
+                          <Button className="control-button" onPress={onCreateProject}>
+                            {t("chat.quickstart.step1CtaCreate")}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </li>
+                    <li
+                      className="chat-j0-quickstart-step"
+                      data-done={draft.body.trim().length > 0}
+                      data-testid="chat-quickstart-step-prompt"
+                    >
+                      <div>
+                        <div className="chat-j0-quickstart-step-head">
+                          <span className="chat-j0-quickstart-index" aria-hidden="true">
+                            {draft.body.trim().length > 0 ? <Icon name="check" /> : "2"}
+                          </span>
+                          <strong>{t("chat.quickstart.step2Title")}</strong>
+                        </div>
+                        <p>
+                          {draft.body.trim().length > 0
+                            ? t("chat.quickstart.step2Done")
+                            : t("chat.quickstart.step2Todo")}
+                        </p>
+                      </div>
+                      <div className="chat-j0-quickstart-actions">
+                        <Button
+                          className="control-button control-button-primary"
+                          onPress={() => {
+                            textbox.current?.focus();
+                          }}
+                        >
+                          {t("chat.quickstart.step2Cta")}
+                        </Button>
+                      </div>
+                    </li>
+                    <li
+                      className="chat-j0-quickstart-step"
+                      data-done={false}
+                      data-testid="chat-quickstart-step-tools"
+                    >
+                      <div>
+                        <div className="chat-j0-quickstart-step-head">
+                          <span className="chat-j0-quickstart-index" aria-hidden="true">
+                            3
+                          </span>
+                          <strong>{t("chat.quickstart.step3Title")}</strong>
+                        </div>
+                        <p>{t("chat.quickstart.step3Todo")}</p>
+                      </div>
+                      <div className="chat-j0-quickstart-actions">
+                        {onOpenJourney ? (
+                          <Button
+                            className="control-button"
+                            onPress={() => {
+                              onOpenJourney("workflows");
+                            }}
+                          >
+                            {t("chat.quickstart.step3CtaWorkflows")}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </li>
+                  </ol>
+                ) : null}
+              </section>
+            ) : null}
           </div>
         ) : (
-          <div className="chat-thread">
+          <div className="chat-thread" data-tour="unleash-welcome-chat">
             <div className="chat-thread-header">
               <h1 id={titleId}>
                 {conversation ? conversationLabel(conversation) : "Conversation"}
               </h1>
               {enabled ? (
                 <Button className="chat-text-button" onPress={refresh}>
-                  Actualiser
+                  {t("ui.components.HierarchyPanel.actualiser_9d3b2a")}{" "}
                 </Button>
               ) : null}
             </div>
@@ -1654,9 +1874,9 @@ function ScopedChatInner({
                 <QueryStateView
                   reading={visibleReading}
                   emptyCheck={(value) => value.messages.length === 0 && value.turns.length === 0}
-                  emptyLabel="Ce fil est vide."
-                  loadingLabel="Chargement de la conversation…"
-                  errorLabel="Impossible de charger la conversation."
+                  emptyLabel={t("ui.spaces.ChatSpace.ce_fil_est_vide_f3f5a1")}
+                  loadingLabel={t("ui.spaces.ChatSpace.chargement_de_la_conversatio_aff798")}
+                  errorLabel={t("ui.spaces.ChatSpace.impossible_de_charger_la_con_46fe45")}
                   onRetry={refresh}
                 >
                   {({ messages, turns }) => (
@@ -1728,8 +1948,8 @@ function ScopedChatInner({
                             }}
                           >
                             {loadingOlderPages
-                              ? "Chargement des messages précédents…"
-                              : "Afficher les messages précédents"}
+                              ? t("ui.spaces.ChatSpace.chargement_des_messages_prec_838d06")
+                              : t("ui.spaces.ChatSpace.afficher_les_messages_preced_7a461a")}
                           </Button>
                         </div>
                       ) : null}
@@ -1752,7 +1972,7 @@ function ScopedChatInner({
                               });
                             }}
                           >
-                            Réessayer
+                            {t("errorBoundary.retry")}{" "}
                           </Button>
                         </div>
                       ) : null}
@@ -1764,7 +1984,7 @@ function ScopedChatInner({
                     reading={reading}
                     emptyCheck={() => false}
                     emptyLabel=""
-                    errorLabel="Impossible d’actualiser la conversation."
+                    errorLabel={t("ui.spaces.ChatSpace.impossible_d_actualiser_la_c_374571")}
                     onRetry={refresh}
                   >
                     {() => null}
@@ -1780,12 +2000,16 @@ function ScopedChatInner({
         {trackedUnknownForThread ? (
           <div className="chat-feedback" role="status" data-testid="chat-tracked-unknown-banner">
             <strong>
-              Envoi précédent non confirmé (
-              {trackedUnknownForThread.check === "expired" ? "reçu expiré" : "lignée historique"}).
+              {t("ui.spaces.ChatSpace.envoi_precedent_non_confirme_e4a6c0")}{" "}
+              {trackedUnknownForThread.check === "expired"
+                ? t("ui.spaces.ChatSpace.recu_expire_fa766d")
+                : t("ui.spaces.ChatSpace.lignee_historique_98bfa6")}
+              ).
             </strong>
             <p className="chat-muted">
-              Référence conservée : <code>{trackedUnknownForThread.commandId}</code>. Vérifiez
-              l’historique du fil avant tout nouvel envoi.
+              {t("ui.spaces.ChatSpace.reference_conservee_5a0814")}{" "}
+              <code>{trackedUnknownForThread.commandId}</code>
+              {t("ui.spaces.ChatSpace.verifiez_l_historique_du_fil_616c16")}{" "}
             </p>
             <Button
               className="chat-text-button"
@@ -1798,7 +2022,7 @@ function ScopedChatInner({
                 });
               }}
             >
-              Masquer ce rappel
+              {t("ui.spaces.ChatSpace.masquer_ce_rappel_c17f6d")}{" "}
             </Button>
           </div>
         ) : null}
@@ -1810,17 +2034,24 @@ function ScopedChatInner({
           >
             <strong>
               {isolatedNewQuestionUnknowns.length === 1
-                ? "1 nouvelle question précédente non confirmée a été isolée."
-                : `${String(isolatedNewQuestionUnknowns.length)} nouvelles questions précédentes non confirmées ont été isolées.`}
+                ? t("ui.spaces.ChatSpace.1_nouvelle_question_preceden_5e6416")
+                : t("ui.spaces.ChatSpace.p0_nouvelles_questions_prece_8aabd0", {
+                    p0: String(isolatedNewQuestionUnknowns.length),
+                  })}
             </strong>
             <ul className="chat-isolated-unknown-list">
               {isolatedNewQuestionUnknowns.map((record) => (
                 <li key={record.commandId}>
                   <span>
-                    Demande <code>{record.commandId}</code> (fil{" "}
+                    {t("ui.spaces.ChatSpace.demande_8a42d9")} <code>{record.commandId}</code> (fil{" "}
                     <code>{record.conversationId}</code>,{" "}
-                    {record.check === "expired" ? "reçu expiré" : "lignée historique"})
-                    {record.isolatedDraftBody ? ` — « ${record.isolatedDraftBody} »` : ""}
+                    {record.check === "expired"
+                      ? t("ui.spaces.ChatSpace.recu_expire_fa766d")
+                      : t("ui.spaces.ChatSpace.lignee_historique_98bfa6")}
+                    )
+                    {record.isolatedDraftBody
+                      ? t("ui.spaces.ChatSpace.p0_eaed93", { p0: record.isolatedDraftBody })
+                      : ""}
                   </span>
                   <Button
                     className="chat-text-button"
@@ -1835,7 +2066,7 @@ function ScopedChatInner({
                       });
                     }}
                   >
-                    Masquer
+                    {t("auth.hide")}{" "}
                   </Button>
                 </li>
               ))}
@@ -1844,7 +2075,7 @@ function ScopedChatInner({
         ) : null}
         {pendingSuggestionBody !== null ? (
           <div className="chat-feedback" role="status" data-testid="chat-suggestion-confirm">
-            <span>Votre brouillon contient déjà du texte. Que souhaitez-vous faire ?</span>
+            <span>{t("ui.spaces.ChatSpace.votre_brouillon_contient_dej_c59b29")}</span>
             <div className="chat-inline">
               <Button
                 className="control-button"
@@ -1863,7 +2094,7 @@ function ScopedChatInner({
                   textbox.current?.focus();
                 }}
               >
-                Remplacer le texte
+                {t("ui.spaces.ChatSpace.remplacer_le_texte_1dee91")}{" "}
               </Button>
               <Button
                 className="control-button"
@@ -1885,7 +2116,7 @@ function ScopedChatInner({
                   textbox.current?.focus();
                 }}
               >
-                Ajouter à la suite
+                {t("ui.spaces.ChatSpace.ajouter_a_la_suite_be1f96")}{" "}
               </Button>
               <Button
                 className="chat-text-button"
@@ -1898,14 +2129,16 @@ function ScopedChatInner({
                   textbox.current?.focus();
                 }}
               >
-                Annuler
+                {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
               </Button>
             </div>
           </div>
         ) : null}
         {previousDraftSnapshot !== null ? (
           <div className="chat-inline" role="status">
-            <span className="chat-muted">Brouillon précédent mis de côté.</span>
+            <span className="chat-muted">
+              {t("ui.spaces.ChatSpace.brouillon_precedent_mis_de_c_b34938")}
+            </span>
             <Button
               className="chat-text-button"
               onPress={() => {
@@ -1918,21 +2151,25 @@ function ScopedChatInner({
                 textbox.current?.focus();
               }}
             >
-              Restaurer le brouillon précédent
+              {t("ui.spaces.ChatSpace.restaurer_le_brouillon_prece_6a879b")}{" "}
             </Button>
           </div>
         ) : null}
-        <div className="chat-compose" hidden={readOnlyThread}>
+        <div className="chat-compose" hidden={readOnlyThread} data-tour="unleash-chat-composer">
           {skillIssue ? (
             <div className="chat-feedback" role="alert" data-testid="chat-skill-issue-banner">
               <strong>
                 {skillIssue.kind === "not_found"
-                  ? `Compétence introuvable : « ${skillIssue.skillId} ».`
-                  : `Impossible de charger la compétence « ${skillIssue.skillId} ».`}
+                  ? t("ui.spaces.ChatSpace.competence_introuvable_p0_2b3ee7", {
+                      p0: skillIssue.skillId,
+                    })
+                  : t("ui.spaces.ChatSpace.impossible_de_charger_la_com_ab3857", {
+                      p0: skillIssue.skillId,
+                    })}
               </strong>
               <p className="chat-muted">
                 {skillIssue.kind === "not_found"
-                  ? "Cette référence n’apparaît pas dans le catalogue synchronisé et n’a pas été jointe à votre question."
+                  ? t("ui.spaces.ChatSpace.cette_reference_n_apparait_p_132d0e")
                   : skillIssue.message}
               </p>
               <div className="chat-inline">
@@ -1942,7 +2179,7 @@ function ScopedChatInner({
                     setSkillRetryNonce((n) => n + 1);
                   }}
                 >
-                  Réessayer
+                  {t("errorBoundary.retry")}{" "}
                 </Button>
                 <Button
                   className="chat-text-button"
@@ -1955,7 +2192,7 @@ function ScopedChatInner({
                     clearUrlSkillParam();
                   }}
                 >
-                  Retirer
+                  {t("ui.components.workflows.AutomationDataTools.retirer_54ec24")}{" "}
                 </Button>
               </div>
             </div>
@@ -1968,18 +2205,22 @@ function ScopedChatInner({
             >
               <Sparkles size={15} strokeWidth={1.85} aria-hidden="true" />
               <span>
-                <strong>Compétence active : {activeSkill.name}</strong>
+                <strong>
+                  {t("ui.spaces.ChatSpace.competence_active_aad8f7")} {activeSkill.name}
+                </strong>
                 {activeSkill.description ? ` — ${activeSkill.description}` : ""}
               </span>
               <Button
                 className="chat-text-button"
-                aria-label={`Retirer la compétence ${activeSkill.name}`}
+                aria-label={t("ui.spaces.ChatSpace.retirer_la_competence_p0_e9eecd", {
+                  p0: activeSkill.name,
+                })}
                 isDisabled={sender.locked}
                 onPress={() => {
                   removeSkillFromCurrentDraft(activeSkill.id);
                 }}
               >
-                Retirer
+                {t("ui.components.workflows.AutomationDataTools.retirer_54ec24")}{" "}
               </Button>
             </div>
           ) : null}
@@ -1991,7 +2232,7 @@ function ScopedChatInner({
             }}
           >
             <label htmlFor={titleId + "-question"} className="sr-only">
-              Votre question
+              {t("ui.spaces.ChatSpace.votre_question_4a7d3c")}{" "}
             </label>
             <textarea
               id={titleId + "-question"}
@@ -2000,8 +2241,10 @@ function ScopedChatInner({
               ref={textbox}
               placeholder={
                 activeSkill
-                  ? `Posez votre question avec la compétence « ${activeSkill.name} »…`
-                  : "Écrivez votre question…"
+                  ? t("ui.spaces.ChatSpace.posez_votre_question_avec_la_adac0e", {
+                      p0: activeSkill.name,
+                    })
+                  : t("ui.spaces.ChatSpace.ecrivez_votre_question_e9cb95")
               }
               value={draft.body}
               readOnly={sender.locked || readOnlyThread}
@@ -2012,13 +2255,18 @@ function ScopedChatInner({
               onKeyDown={onComposerKey}
             />
             {draft.references.length > 0 ? (
-              <ul className="chat-reference-chips" aria-label="Références jointes">
+              <ul
+                className="chat-reference-chips"
+                aria-label={t("ui.spaces.ChatSpace.references_jointes_953937")}
+              >
                 {draft.references.map((reference, index) => (
                   <li key={`${referenceKey(reference.attachment)}-${String(index)}`}>
                     <span title={reference.description}>{reference.label}</span>
                     <Button
                       className="chat-text-button"
-                      aria-label={`Retirer ${reference.label}`}
+                      aria-label={t("ui.spaces.ChatSpace.retirer_p0_63fa25", {
+                        p0: reference.label,
+                      })}
                       isDisabled={sender.locked}
                       onPress={() => {
                         if (reference.attachment.kind === "skill_version") {
@@ -2066,14 +2314,15 @@ function ScopedChatInner({
               <div className="chat-compose-submit-group">
                 <Button
                   className="chat-text-button"
-                  aria-label="Ajouter une référence"
+                  aria-label={t("ui.spaces.ChatSpace.ajouter_une_reference_ccaa72")}
                   isDisabled={!enabled || sender.locked}
                   onPress={() => {
                     atTriggerCaretRef.current = null;
                     setReferencesOpen(true);
                   }}
                 >
-                  Référence <span aria-hidden="true">@</span>
+                  {t("ui.components.charts.ModelCostComparisonChart.reference_f8130b")}{" "}
+                  <span aria-hidden="true">@</span>
                 </Button>
                 <Button
                   type="submit"
@@ -2081,7 +2330,7 @@ function ScopedChatInner({
                   {...(active ? { "data-testid": "chat-composer-send" } : {})}
                   isDisabled={!canSend}
                 >
-                  Envoyer <Icon name="arrow-up" />
+                  {t("ui.spaces.ChatSpace.envoyer_e9ce24")} <Icon name="arrow-up" />
                 </Button>
               </div>
             </div>
@@ -2092,11 +2341,15 @@ function ScopedChatInner({
             noticeText
           ) : (
             <span className="chat-shortcuts-group">
-              <span className="chat-shortcut-item">Entrée pour envoyer</span>
+              <span className="chat-shortcut-item">
+                {t("ui.spaces.ChatSpace.entree_pour_envoyer_f850b2")}
+              </span>
               <span className="chat-shortcut-sep" aria-hidden="true">
                 ·
               </span>
-              <span className="chat-shortcut-item">Maj + Entrée pour une nouvelle ligne</span>
+              <span className="chat-shortcut-item">
+                {t("ui.spaces.ChatSpace.maj_entree_pour_une_nouvelle_3ba797")}
+              </span>
             </span>
           )}
           {modelValidationError !== null ? (
@@ -2111,7 +2364,7 @@ function ScopedChatInner({
                   }));
                 }}
               >
-                Corriger la limite
+                {t("ui.spaces.ChatSpace.corriger_la_limite_bc4493")}{" "}
               </Button>
             </>
           ) : null}
@@ -2124,7 +2377,7 @@ function ScopedChatInner({
                   setLocalModelOpenRequest((n) => n + 1);
                 }}
               >
-                Ouvrir les modèles
+                {t("ui.spaces.ChatSpace.ouvrir_les_modeles_4085d7")}{" "}
               </Button>
             </>
           ) : null}
@@ -2159,9 +2412,9 @@ function ScopedChatInner({
       </div>
       <InlineConfirmDialog
         open={pendingRetryMessage !== null}
-        title="Remplacer votre brouillon en cours ?"
-        description="Votre compositeur contient déjà du texte ou des références jointes. Reprendre la question précédente remplacera ce brouillon (vous pourrez le restaurer ensuite)."
-        confirmLabel="Reprendre cette question"
+        title={t("ui.spaces.ChatSpace.remplacer_votre_brouillon_en_44c55e")}
+        description={t("ui.spaces.ChatSpace.votre_compositeur_contient_d_22163c")}
+        confirmLabel={t("ui.spaces.ChatSpace.reprendre_cette_question_239972")}
         testId="chat-retry-replace-confirm"
         onConfirm={() => {
           const target = pendingRetryMessage;

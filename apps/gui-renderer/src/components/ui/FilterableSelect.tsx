@@ -15,6 +15,7 @@ import {
   useFilter,
 } from "react-aria-components";
 import { Check, ChevronDown, Search, X } from "lucide-react";
+import { t, useI18n } from "../../i18n";
 
 export type FilterableSelectOption = {
   readonly value: string;
@@ -55,17 +56,18 @@ export function FilterableSelect({
   id,
   name,
   className,
-  placeholder = "Rechercher ou choisir…",
+  placeholder = t("ui.components.ui.FilterableSelect.rechercher_ou_choisir_a11a73"),
   description,
   hideLabel = false,
   disabled = false,
   loading = false,
   required = false,
   clearable = false,
-  emptyMessage = "Aucun choix disponible.",
+  emptyMessage = t("ui.components.SmartField.aucun_choix_disponible_d6b990"),
   testIdPrefix,
   renderOptionExtras,
 }: FilterableSelectProps) {
+  useI18n();
   const { contains } = useFilter({ sensitivity: "base" });
   const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<{ value: string; text: string } | null>(null);
@@ -142,7 +144,7 @@ export function FilterableSelect({
           <Button
             slot={null}
             className="ui-fselect-btn"
-            aria-label={`Effacer ${label}`}
+            aria-label={t("ui.components.SmartField.effacer_p0_b09008", { p0: label })}
             isDisabled={disabled}
             onPress={() => {
               setDraft(null);
@@ -153,7 +155,12 @@ export function FilterableSelect({
             <X size={14} strokeWidth={2} aria-hidden="true" />
           </Button>
         ) : null}
-        <Button className="ui-fselect-btn" aria-label={`Afficher les options pour ${label}`}>
+        <Button
+          className="ui-fselect-btn"
+          aria-label={t("ui.components.ui.FilterableSelect.afficher_les_options_pour_p0_7e4c24", {
+            p0: label,
+          })}
+        >
           <ChevronDown size={15} strokeWidth={1.85} aria-hidden="true" />
         </Button>
       </Group>

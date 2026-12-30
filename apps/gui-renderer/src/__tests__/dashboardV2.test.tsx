@@ -59,8 +59,12 @@ describe("REQ-UI-001 — contexte explicite et navigation V2", () => {
     // FIAB-1619: deux espaces homonymes doivent transmettre chacun son objet complet.
     const other = { ...workspace, id: "ws-2", worktreeId: "tree-2", rootPath: "/archive/source" };
     render(<TopBar {...props} workspaces={[workspace, other]} onSelect={onSelect} />);
+    // UNLEASH-B01 : 1 sélecteur de contexte hiérarchique unique dans la barre supérieure
+    const ctxTrigger = screen.getByTestId("shell-context-trigger");
+    expect(ctxTrigger).toHaveTextContent("Alpha");
+    await user.click(ctxTrigger);
     expect(screen.getByRole("combobox", { name: "Projet actif" })).toHaveValue("Alpha");
-    const spaces = screen.getByRole("combobox", { name: "Espace de travail" });
+    const spaces = screen.getByRole("combobox", { name: "Dossier Git" });
     await user.click(spaces);
     await user.keyboard("{ArrowDown}");
     await user.click(await screen.findByText("/work/source"));
@@ -79,7 +83,8 @@ describe("REQ-UI-001 — contexte explicite et navigation V2", () => {
     const user = userEvent.setup();
     const onCreateWorkspace = vi.fn();
     render(<TopBar {...props} workspaces={[]} onCreateWorkspace={onCreateWorkspace} />);
-    await user.click(screen.getByRole("button", { name: "Ajouter un espace de travail" }));
+    await user.click(screen.getByTestId("shell-context-trigger"));
+    await user.click(screen.getByRole("button", { name: "Ajouter un dossier Git" }));
     expect(onCreateWorkspace).toHaveBeenCalledOnce();
   });
 
@@ -98,13 +103,21 @@ describe("REQ-UI-001 — contexte explicite et navigation V2", () => {
         />
       </div>,
     );
-    const project = screen.getByRole("combobox", { name: "Projet actif" });
-    const spaces = screen.getByRole("combobox", { name: "Espace de travail" });
-    expect(project).toHaveValue("devseed-alpha");
-    expect(spaces).toHaveValue("workspace-documents");
+    const ctxTrigger = screen.getByTestId("shell-context-trigger");
+    expect(ctxTrigger).toHaveTextContent("devseed-alpha");
+    expect(ctxTrigger).toHaveTextContent("workspace-documents");
 
     await user.tab();
     expect(screen.getByRole("button", { name: "Menu de navigation" })).toHaveFocus();
+    await user.tab();
+    expect(ctxTrigger).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    const project = screen.getByRole("combobox", { name: "Projet actif" });
+    const spaces = screen.getByRole("combobox", { name: "Dossier Git" });
+    expect(project).toHaveValue("devseed-alpha");
+    expect(spaces).toHaveValue("workspace-documents");
+
     await user.tab();
     expect(project).toHaveFocus();
     await user.tab();
@@ -117,7 +130,7 @@ describe("REQ-UI-001 — contexte explicite et navigation V2", () => {
     await user.keyboard("{Escape}");
     expect(spaces).toHaveFocus();
     await user.tab();
-    expect(screen.getByRole("button", { name: "Ajouter un espace de travail" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Ajouter un dossier Git" })).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(onCreateWorkspace).toHaveBeenCalledOnce();
   });
@@ -133,12 +146,14 @@ describe("REQ-UI-001 — contexte explicite et navigation V2", () => {
     expect(screen.getByText("État Git inconnu")).toBeVisible();
 
     rerender(<TopBar {...props} workspace={workspace} gitState="clean" gitBranch="dev" />);
-    const cleanPill = screen.getByText("Git propre", { selector: ".shell-git-status" });
+    expect(document.querySelector('.shell-git-dot[data-state="clean"]')).toBeInTheDocument();
+    await user.click(screen.getByTestId("shell-context-trigger"));
+    const cleanPill = screen.getByText(/Git propre/, { selector: ".shell-git-status" });
     expect(cleanPill).toBeVisible();
     expect(cleanPill).toHaveAttribute("title", "dev");
 
     rerender(<TopBar {...props} workspace={workspace} gitState="dirty" gitBranch="dev" />);
-    expect(screen.getByText("Git modifié", { selector: ".shell-git-status" })).toBeVisible();
+    expect(screen.getByText(/Git modifié/, { selector: ".shell-git-status" })).toBeVisible();
   });
 
   it("garde Automatisations accessible par palette et conserve un seul accès latéral Workflows", () => {

@@ -33,18 +33,19 @@ import {
 import { useHierarchyActivity } from "./useHierarchyActivity";
 import { createRolePolicyReader, type RolePolicyReader } from "./useRoleModelPolicy";
 import "./HierarchyPanel.css";
+import { useI18n, createLocalizedMap } from "../i18n";
 
 const PAGE_SIZE = 100;
 const GRAPH_AGENTS_PER_LEVEL = 3;
 const MAX_ROLE_POLICY_CONCURRENCY = 4;
 const MAX_EXTRA_PAGES = 10;
 
-const EXTRA_EVENT_TYPE_LABELS: ReadonlyMap<string, string> = new Map([
-  ["ActionDispatched", "Action transmise"],
-  ["ObservationRecorded", "Observation enregistrée"],
-  ["CheckpointReached", "Point de contrôle atteint"],
-  ["IntegrationBlocked", "Intégration bloquée"],
-  ["DocumentStaleDetected", "Document périmé détecté"],
+const EXTRA_EVENT_TYPE_LABELS: ReadonlyMap<string, string> = createLocalizedMap([
+  ["ActionDispatched", "ui.components.HierarchyPanel.action_transmise_3d3665"],
+  ["ObservationRecorded", "ui.components.HierarchyPanel.observation_enregistree_a4d3a4"],
+  ["CheckpointReached", "ui.components.HierarchyPanel.point_de_controle_atteint_4110a9"],
+  ["IntegrationBlocked", "ui.components.HierarchyPanel.integration_bloquee_dd8d7f"],
+  ["DocumentStaleDetected", "ui.components.HierarchyPanel.document_perime_detecte_8597e8"],
 ]);
 
 function displayEventTitle(item: TimelineEventItem): string {
@@ -122,6 +123,7 @@ type Props = {
 };
 
 export function HierarchyPanel(props: Props) {
+  useI18n();
   return (
     <ScopedHierarchyPanel
       key={`${props.projectId ?? "global"}:${props.selectedAgentId ?? "none"}`}
@@ -149,6 +151,7 @@ function ScopedHierarchyPanel({
   onOpenTerminal,
   onOpenRun,
 }: Props) {
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const effectiveOnCreateAgent = readOnlySession ? undefined : onCreateAgent;
@@ -450,7 +453,7 @@ function ScopedHierarchyPanel({
           loading: false,
           complete: false,
           truncated: false,
-          error: "Impossible de charger les pages suivantes pour la recherche.",
+          error: t("ui.components.HierarchyPanel.impossible_de_charger_les_pa_147bc0"),
         });
       }
     })();
@@ -464,6 +467,7 @@ function ScopedHierarchyPanel({
     projectId,
     searchScopeKey,
     transport,
+    t,
   ]);
 
   const allAgents = useMemo(() => {
@@ -668,13 +672,16 @@ function ScopedHierarchyPanel({
         {allAgents.length > GRAPH_AGENTS_PER_LEVEL || isPaginatedProject ? (
           <div className="space-stack">
             <SmartField
-              label="Rechercher un agent"
-              placeholder="Nom, rôle ou état"
+              label={t("ui.components.HierarchyPanel.rechercher_un_agent_57789a")}
+              placeholder={t("ui.components.HierarchyPanel.nom_role_ou_etat_49b219")}
               value={focusedAgentId}
               loading={activeSearchCache?.loading === true}
               {...(isPaginatedProject && !activeSearchCache?.complete
                 ? {
-                    description: `Recherche sur ${String(searchableAgents.length)} agents chargés (page courante).`,
+                    description: t(
+                      "ui.components.HierarchyPanel.recherche_sur_p0_agents_char_64ed66",
+                      { p0: String(searchableAgents.length) },
+                    ),
                   }
                 : {})}
               onInputChange={(text) => {
@@ -702,7 +709,7 @@ function ScopedHierarchyPanel({
                 >
                   {activeSearchCache?.loading === true
                     ? "Chargement des autres pages…"
-                    : "Rechercher sur tout le projet"}
+                    : t("ui.components.HierarchyPanel.rechercher_sur_tout_le_proje_2308bb")}
                 </Button>
               </div>
             ) : null}
@@ -712,9 +719,11 @@ function ScopedHierarchyPanel({
                 role="status"
                 data-testid="hierarchy-search-truncated"
               >
-                Recherche limitée aux {String(MAX_EXTRA_PAGES)} premières pages du projet (
-                {String(searchableAgents.length)} agents indexés) : certains agents des pages
-                suivantes peuvent ne pas apparaître.
+                {t("ui.components.HierarchyPanel.recherche_limitee_aux_bce954")}{" "}
+                {String(MAX_EXTRA_PAGES)}{" "}
+                {t("ui.components.HierarchyPanel.premieres_pages_du_projet_898112")}{" "}
+                {String(searchableAgents.length)}{" "}
+                {t("ui.components.HierarchyPanel.agents_indexes_certains_agen_1c8c30")}{" "}
               </p>
             ) : null}
             {activeSearchCache?.error ? (
@@ -739,9 +748,9 @@ function ScopedHierarchyPanel({
         />
         {ancestorsRead.state === "error" || activeExtraAncestors?.error ? (
           <div className="space-error-box" role="alert">
-            <span>Certains agents parents externes à cette page n’ont pas pu être résolus.</span>
+            <span>{t("ui.components.HierarchyPanel.certains_agents_parents_exte_7a04fb")}</span>
             <Button className="control-button" onPress={onRefresh}>
-              Réessayer
+              {t("errorBoundary.retry")}{" "}
             </Button>
           </div>
         ) : activeExtraAncestors?.truncated && unresolvedParentsCount > 0 ? (
@@ -750,26 +759,35 @@ function ScopedHierarchyPanel({
             role="status"
             data-testid="hierarchy-ancestors-truncated"
           >
-            Résolution des ancêtres interrompue après {String(MAX_EXTRA_PAGES)} pages :{" "}
+            {t("ui.components.HierarchyPanel.resolution_des_ancetres_inte_704ea9")}{" "}
+            {String(MAX_EXTRA_PAGES)} {t("ui.components.HierarchyPanel.pages_97bd05")}{" "}
             {unresolvedParentsCount === 1
-              ? "1 ancêtre externe reste non résolu."
-              : `${String(unresolvedParentsCount)} ancêtres externes restent non résolus.`}
+              ? t("ui.components.HierarchyPanel.1_ancetre_externe_reste_non__f86e59")
+              : t("ui.components.HierarchyPanel.p0_ancetres_externes_restent_75e6d1", {
+                  p0: String(unresolvedParentsCount),
+                })}
           </p>
         ) : unresolvedParentsCount > 0 ? (
           <p className="space-muted" role="status">
             {unresolvedParentsCount === 1
-              ? "1 rattachement ancêtre externe n’a pas pu être résolu (données incomplètes)."
-              : `${String(unresolvedParentsCount)} rattachements ancêtres externes n’ont pas pu être résolus (données incomplètes).`}
+              ? t("ui.components.HierarchyPanel.1_rattachement_ancetre_exter_93d226")
+              : t("ui.components.HierarchyPanel.p0_rattachements_ancetres_ex_af9ac2", {
+                  p0: String(unresolvedParentsCount),
+                })}
           </p>
         ) : null}
         {visibleAgents.length < allAgents.length || showAllAgents ? (
           <div className="hierarchy-graph-footer">
             <span>
               {visibleAgents.length}{" "}
-              {visibleAgents.length === 1 ? "agent affiché" : "agents affichés"} sur{" "}
-              {allAgents.length}
+              {visibleAgents.length === 1
+                ? t("ui.components.HierarchyPanel.agent_affiche_f3c2fd")
+                : t("ui.components.HierarchyPanel.agents_affiches_f0aa26")}{" "}
+              sur {allAgents.length}
               {isPaginatedProject ? " de cette page" : ""}
-              {hasMorePages ? " (d’autres pages disponibles)" : ""}
+              {hasMorePages
+                ? t("ui.components.HierarchyPanel.d_autres_pages_disponibles_7b75eb")
+                : ""}
             </span>
             {visibleAgents.length < allAgents.length ? (
               <Button
@@ -778,7 +796,9 @@ function ScopedHierarchyPanel({
                   setShowAllAgents(true);
                 }}
               >
-                {isPaginatedProject ? "Développer cette page" : "Voir tous les agents"}
+                {isPaginatedProject
+                  ? t("ui.components.HierarchyPanel.developper_cette_page_91e2c1")
+                  : t("ui.components.HierarchyPanel.voir_tous_les_agents_d5fd26")}
               </Button>
             ) : (
               <Button
@@ -787,7 +807,7 @@ function ScopedHierarchyPanel({
                   setShowAllAgents(false);
                 }}
               >
-                Vue condensée
+                {t("ui.components.HierarchyPanel.vue_condensee_d51cdc")}{" "}
               </Button>
             )}
             {focusedAgent ? (
@@ -799,7 +819,7 @@ function ScopedHierarchyPanel({
                   setPendingEventUrlId(null);
                 }}
               >
-                Revoir l’organisation
+                {t("ui.components.HierarchyPanel.revoir_l_organisation_a40e98")}{" "}
               </Button>
             ) : null}
           </div>
@@ -818,9 +838,15 @@ function ScopedHierarchyPanel({
         }}
       >
         <summary className="hierarchy-summary-group">
-          {allAgents.length} {allAgents.length === 1 ? "agent chargé" : "agents chargés"} · N+2 :{" "}
-          {allAgents.filter(({ node }) => node.level === "N+2").length} · N+1 :{" "}
-          {allAgents.filter(({ node }) => node.level === "N+1").length} · N :{" "}
+          {allAgents.length}{" "}
+          {allAgents.length === 1
+            ? t("ui.components.HierarchyPanel.agent_charge_c9327c")
+            : t("ui.components.HierarchyPanel.agents_charges_24ce98")}{" "}
+          {t("ui.components.HierarchyPanel.n_2_036261")}{" "}
+          {allAgents.filter(({ node }) => node.level === "N+2").length}{" "}
+          {t("ui.components.HierarchyPanel.n_1_e2e8c5")}{" "}
+          {allAgents.filter(({ node }) => node.level === "N+1").length}{" "}
+          {t("ui.components.HierarchyPanel.n_0c044c")}{" "}
           {allAgents.filter(({ node }) => node.level === "N").length}
         </summary>
         {graph}
@@ -844,10 +870,10 @@ function ScopedHierarchyPanel({
   return (
     <section className="hierarchy-section" aria-labelledby={titleId}>
       <div className="hierarchy-heading">
-        <h3 id={titleId}>Organisation des agents</h3>
+        <h3 id={titleId}>{t("ui.components.HierarchyPanel.organisation_des_agents_261f75")}</h3>
         {enabled && showRefresh ? (
           <Button className="control-button" onPress={onRefresh}>
-            Actualiser
+            {t("ui.components.HierarchyPanel.actualiser_9d3b2a")}{" "}
           </Button>
         ) : null}
       </div>
@@ -856,16 +882,20 @@ function ScopedHierarchyPanel({
           {demo ? (
             organizationGraph
           ) : !enabled ? (
-            <p className="space-empty-note">Connectez le service pour voir les agents.</p>
+            <p className="space-empty-note">
+              {t("ui.components.HierarchyPanel.connectez_le_service_pour_vo_7dd053")}
+            </p>
           ) : (
             <QueryStateView
               reading={agentsRead}
               emptyCheck={(data) => data.items.length === 0}
               emptyLabel={
-                projectId ? "Aucun agent enregistré dans ce projet." : "Aucun agent enregistré."
+                projectId
+                  ? t("ui.components.HierarchyPanel.aucun_agent_enregistre_dans__3b0dc7")
+                  : t("ui.components.HierarchyPanel.aucun_agent_enregistre_4a3c13")
               }
-              errorLabel="Impossible de charger les agents."
-              loadingLabel="Chargement des agents…"
+              errorLabel={t("ui.components.HierarchyPanel.impossible_de_charger_les_ag_01ad77")}
+              loadingLabel={t("ui.components.HierarchyPanel.chargement_des_agents_c086f5")}
               onRetry={onRefresh}
             >
               {() => null}
@@ -873,7 +903,7 @@ function ScopedHierarchyPanel({
           )}
           {directAgentRequest && !directResolvedAgent && directAgentRead.state === "loading" ? (
             <p className="space-muted" role="status" data-testid="hierarchy-direct-agent-loading">
-              Recherche de l’agent demandé hors de la page courante…
+              {t("ui.components.HierarchyPanel.recherche_de_l_agent_demande_f39f72")}{" "}
             </p>
           ) : null}
           {directAgentRequest &&
@@ -885,11 +915,12 @@ function ScopedHierarchyPanel({
               data-testid="hierarchy-direct-agent-missing"
             >
               <span>
-                L’agent demandé (<code className="mono">{directAgentTargetId}</code>) est
-                introuvable ou hors de cette portée.
+                {t("ui.components.HierarchyPanel.l_agent_demande_5924a2")}
+                <code className="mono">{directAgentTargetId}</code>
+                {t("ui.components.HierarchyPanel.est_introuvable_ou_hors_de_c_87eacf")}{" "}
               </span>
               <Button className="control-button" onPress={closeInspector}>
-                Fermer la sélection
+                {t("ui.components.HierarchyPanel.fermer_la_selection_17cd34")}{" "}
               </Button>
             </div>
           ) : null}
@@ -909,12 +940,14 @@ function ScopedHierarchyPanel({
                       effectiveOnCreateAgent("N+2");
                     }}
                   >
-                    Ajouter un agent
+                    {t("ui.components.HierarchyDiagram.ajouter_un_agent_f503c2")}{" "}
                   </Button>
                 </div>
               ) : null}
               <details className="ovpt-disclosure space-muted">
-                <summary>Comprendre les niveaux N+2, N+1 et N</summary>
+                <summary>
+                  {t("ui.components.HierarchyPanel.comprendre_les_niveaux_n_2_n_008833")}
+                </summary>
                 <div className="hierarchy-empty-organization">
                   {HIERARCHY_LEVELS.map((level) => (
                     <div key={level}>
@@ -922,10 +955,10 @@ function ScopedHierarchyPanel({
                       <strong>{LEVEL_ROLE[level]}</strong>
                       <p>
                         {level === "N+2"
-                          ? "Définir l’objectif et l’organisation."
+                          ? t("ui.components.HierarchyPanel.definir_l_objectif_et_l_orga_49126b")
                           : level === "N+1"
                             ? "Coordonner la mission et ses ressources."
-                            : "Réaliser une tâche bornée."}
+                            : t("ui.components.HierarchyPanel.realiser_une_tache_bornee_1980d9")}
                       </p>
                     </div>
                   ))}
@@ -945,10 +978,10 @@ function ScopedHierarchyPanel({
                   <strong>{LEVEL_ROLE[level]}</strong>
                   <p>
                     {level === "N+2"
-                      ? "Définir l’objectif et l’organisation."
+                      ? t("ui.components.HierarchyPanel.definir_l_objectif_et_l_orga_49126b")
                       : level === "N+1"
                         ? "Coordonner la mission et ses ressources."
-                        : "Réaliser une tâche bornée."}
+                        : t("ui.components.HierarchyPanel.realiser_une_tache_bornee_1980d9")}
                   </p>
                   {effectiveOnCreateAgent ? (
                     <Button
@@ -957,7 +990,7 @@ function ScopedHierarchyPanel({
                         effectiveOnCreateAgent(level);
                       }}
                     >
-                      Ajouter un agent · {level}
+                      {t("ui.components.HierarchyPanel.ajouter_un_agent_52da06")} {level}
                     </Button>
                   ) : null}
                 </div>
@@ -973,7 +1006,7 @@ function ScopedHierarchyPanel({
                   setPage((history) => history.slice(0, -1));
                 }}
               >
-                Agents précédents
+                {t("ui.components.HierarchyPanel.agents_precedents_ebbbc1")}{" "}
               </Button>
               <Button
                 className="control-button"
@@ -982,7 +1015,7 @@ function ScopedHierarchyPanel({
                   if (page?.nextCursor) setPage((history) => [...history, page.nextCursor]);
                 }}
               >
-                Agents suivants
+                {t("ui.components.HierarchyPanel.agents_suivants_081165")}{" "}
               </Button>
             </div>
           ) : null}
@@ -1020,10 +1053,12 @@ function ScopedHierarchyPanel({
 
         <section className="hierarchy-timeline" aria-labelledby={timelineTitleId}>
           <div className="hierarchy-timeline-heading">
-            <h4 id={timelineTitleId}>Activité récente</h4>
+            <h4 id={timelineTitleId}>
+              {t("ui.components.HierarchyPanel.activite_recente_524eaf")}
+            </h4>
             {onOpenActivity ? (
               <Button className="control-button" onPress={onOpenActivity}>
-                Voir le journal
+                {t("ui.components.HierarchyPanel.voir_le_journal_2d6bf0")}{" "}
               </Button>
             ) : null}
           </div>
@@ -1059,7 +1094,10 @@ function ScopedHierarchyPanel({
                       ? `${isGenericTitle ? `${envelope.event_type} · ` : ""}#${String(envelope.sequence)}`
                       : null,
                   ].filter((part): part is string => part !== null && part.length > 0);
-                  const openAriaLabel = `Ouvrir l’élément · ${openTargetParts.join(" — ")}`;
+                  const openAriaLabel = t(
+                    "ui.components.HierarchyPanel.ouvrir_l_element_p0_57fb81",
+                    { p0: openTargetParts.join(" — ") },
+                  );
                   return (
                     <li key={envelope.event_id}>
                       <div className="hierarchy-event-main">
@@ -1139,7 +1177,9 @@ function ScopedHierarchyPanel({
                         </button>
                         {isGenericTitle ? (
                           <details className="space-muted hierarchy-event-type">
-                            <summary>Type de l’événement</summary>
+                            <summary>
+                              {t("ui.components.HierarchyPanel.type_de_l_evenement_012c79")}
+                            </summary>
                             <code>{envelope.event_type}</code>
                           </details>
                         ) : null}
@@ -1153,7 +1193,8 @@ function ScopedHierarchyPanel({
                             onOpenRelated(item);
                           }}
                         >
-                          Ouvrir <Icon name="arrow-up-right" />
+                          {t("ui.components.HierarchyPanel.ouvrir_42c077")}{" "}
+                          <Icon name="arrow-up-right" />
                         </button>
                       ) : null}
                     </li>
@@ -1164,15 +1205,15 @@ function ScopedHierarchyPanel({
           ) : (
             <p className="space-empty-note" role="status">
               {activity.state === "error" || activity.state === "idle"
-                ? "Activité indisponible."
+                ? t("ui.components.HierarchyPanel.activite_indisponible_10214b")
                 : activity.state === "loading"
-                  ? "Chargement de l’activité…"
-                  : "Aucun événement récent."}
+                  ? t("ui.components.HierarchyPanel.chargement_de_l_activite_ebe29a")
+                  : t("ui.components.HierarchyPanel.aucun_evenement_recent_d1a056")}
             </p>
           )}
           {activity.disconnected && activity.events.length > 0 ? (
             <p className="space-muted" role="status">
-              Suivi en direct interrompu. Derniers événements lus.
+              {t("ui.components.HierarchyPanel.suivi_en_direct_interrompu_d_a4fd9e")}{" "}
             </p>
           ) : null}
         </section>

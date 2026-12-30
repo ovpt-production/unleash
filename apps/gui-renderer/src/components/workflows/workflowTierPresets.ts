@@ -16,6 +16,7 @@ import {
   suggestedActivations,
   type WorkflowDocument,
 } from "./visualWorkflowEditorModel";
+import { t } from "../../i18n";
 
 export type WorkflowTierId = "tier-1-debutant" | "tier-2-pro" | "tier-3-avance" | "tier-4-audit-26";
 
@@ -61,12 +62,19 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
     {
       id: "tier-1-debutant",
       tierNumber: 1,
-      tierLabel: "Débutant",
-      title: "Analyse & synthèse rapide (2 étapes)",
+      get tierLabel() {
+        return t("ui.components.workflows.workflowTierPresets.debutant_8ead10");
+      },
+      get title() {
+        return t("ui.components.workflows.workflowTierPresets.analyse_synthese_rapide_2_et_5f70a6");
+      },
       workflowIdBase: "wf.palier1.debutant",
-      summary:
-        "Prise en main immédiate en 2 étapes déterministes : collecte des données projet et synthèse prête à vérifier.",
-      badge: "Palier 1 · 2 étapes",
+      get summary() {
+        return t("ui.components.workflows.workflowTierPresets.prise_en_main_immediate_en_2_5263e1");
+      },
+      get badge() {
+        return t("ui.components.workflows.workflowTierPresets.palier_1_2_etapes_3d59dc");
+      },
       defaultPolicy: "forbidden",
       stepCountHint: 2,
       highlightPoints: ["Collecte FinOps / dépôt", "Synthèse structurée en 1 clic"],
@@ -76,8 +84,16 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
         id: "palier1_seq",
         kind: "sequence",
         steps: [
-          makeActionNode("step_1_collecte", "demo.data.observe", "Collecte des données FinOps"),
-          makeActionNode("step_2_synthese", "demo.data.observe", "Synthèse rapide prête à auditer"),
+          makeActionNode(
+            "step_1_collecte",
+            "demo.data.observe",
+            t("ui.components.workflows.workflowTierPresets.collecte_des_donnees_finops_f7a497"),
+          ),
+          makeActionNode(
+            "step_2_synthese",
+            "demo.data.observe",
+            t("ui.components.workflows.workflowTierPresets.synthese_rapide_prete_a_audi_23726e"),
+          ),
         ],
       }),
     },
@@ -87,8 +103,9 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
       tierLabel: "Pro",
       title: "Conditionnel, outil & revue (Pro)",
       workflowIdBase: "wf.palier2.pro",
-      summary:
-        "Ingestion contrôlée, branchement conditionnel, rapprochement outillé déterministe et clôture.",
+      get summary() {
+        return t("ui.components.workflows.workflowTierPresets.ingestion_controlee_branchem_14e768");
+      },
       badge: "Palier 2 · Conditionnel",
       defaultPolicy: "forbidden",
       stepCountHint: 4,
@@ -102,7 +119,7 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
           makeActionNode(
             "step_p1_ingest",
             "demo.data.observe",
-            "Chargement et contrôle factures CSV",
+            t("ui.components.workflows.workflowTierPresets.chargement_et_controle_factu_a96418"),
           ),
           {
             id: "step_p2_condition",
@@ -117,28 +134,39 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
                 then: makeActionNode(
                   "step_p3_reconcile",
                   "demo.data.observe",
-                  "Rapprochement comptable outillé",
+                  t(
+                    "ui.components.workflows.workflowTierPresets.rapprochement_comptable_outi_8f6106",
+                  ),
                 ),
               },
             ],
             otherwise: makeActionNode(
               "step_p3_revue",
               "demo.data.observe",
-              "Revue manuelle des écarts détectés",
+              t("ui.components.workflows.workflowTierPresets.revue_manuelle_des_ecarts_de_6a5cc3"),
             ),
           },
-          makeActionNode("step_p4_audit", "demo.data.observe", "Consolidation et clôture auditée"),
+          makeActionNode(
+            "step_p4_audit",
+            "demo.data.observe",
+            t("ui.components.workflows.workflowTierPresets.consolidation_et_cloture_aud_36715c"),
+          ),
         ],
       }),
     },
     {
       id: "tier-3-avance",
       tierNumber: 3,
-      tierLabel: "Avancé",
-      title: "Multi-branches parallèles Entreprise",
+      get tierLabel() {
+        return t("nav.advanced");
+      },
+      get title() {
+        return t("ui.components.workflows.workflowTierPresets.multi_branches_paralleles_en_ec45e9");
+      },
       workflowIdBase: "wf.palier3.avance",
-      summary:
-        "Orchestration parallèle Coûts & Conformité avec réconciliation croisée et verdict conditionnel.",
+      get summary() {
+        return t("ui.components.workflows.workflowTierPresets.orchestration_parallele_cout_b43b76");
+      },
       badge: "Palier 3 · Multi-branches",
       defaultPolicy: "forbidden",
       stepCountHint: 7,
@@ -155,7 +183,7 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
           makeActionNode(
             "step_a1_init",
             "demo.data.observe",
-            "Initialisation périmètre Entreprise",
+            t("ui.components.workflows.workflowTierPresets.initialisation_perimetre_ent_1006ee"),
           ),
           {
             id: "step_a2_parallel",
@@ -166,7 +194,11 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
                 id: "branche_finops_p3",
                 kind: "sequence",
                 steps: [
-                  makeActionNode("step_a2a_quotas", "demo.data.observe", "Contrôle quotas jetons"),
+                  makeActionNode(
+                    "step_a2a_quotas",
+                    "demo.data.observe",
+                    t("ui.components.workflows.workflowTierPresets.controle_quotas_jetons_63b665"),
+                  ),
                   makeActionNode(
                     "step_a2b_plafond",
                     "demo.data.observe",
@@ -181,12 +213,16 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
                   makeActionNode(
                     "step_a2c_policy",
                     "demo.data.observe",
-                    "Contrôle de politique de sécurité",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.controle_de_politique_de_sec_203289",
+                    ),
                   ),
                   makeActionNode(
                     "step_a2d_egress",
                     "demo.data.observe",
-                    "Contrôle allowlist egress",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.controle_allowlist_egress_bfa4dd",
+                    ),
                   ),
                 ],
               },
@@ -205,14 +241,16 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
                 then: makeActionNode(
                   "step_a4_validation",
                   "demo.data.observe",
-                  "Validation finale multi-zones",
+                  t(
+                    "ui.components.workflows.workflowTierPresets.validation_finale_multi_zone_b4a30f",
+                  ),
                 ),
               },
             ],
             otherwise: makeActionNode(
               "step_a4_escalade",
               "demo.data.observe",
-              "Escalade contrôle gouvernance",
+              t("ui.components.workflows.workflowTierPresets.escalade_controle_gouvernanc_d041f8"),
             ),
           },
         ],
@@ -221,12 +259,19 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
     {
       id: "tier-4-audit-26",
       tierNumber: 4,
-      tierLabel: "Audit complet multi-équipes",
-      title: "Audit complet multi-équipes (26 étapes)",
+      get tierLabel() {
+        return t("ui.components.workflows.workflowTierPresets.audit_complet_multi_equipes_947fcf");
+      },
+      get title() {
+        return t("ui.components.workflows.workflowTierPresets.audit_complet_multi_equipes__5ae60d");
+      },
       workflowIdBase: "wf.palier4.audit.multi.equipes",
-      summary:
-        "Orchestration grande échelle à 26 étapes d’action : 4 branches parallèles, traitement par lots, branchement conditionnel, outils, sous-agents et validation humaine.",
-      badge: "Palier 4 · 26 étapes",
+      get summary() {
+        return t("ui.components.workflows.workflowTierPresets.orchestration_grande_echelle_452eeb");
+      },
+      get badge() {
+        return t("ui.components.workflows.workflowTierPresets.palier_4_26_etapes_9c0a6c");
+      },
       defaultPolicy: "forbidden",
       stepCountHint: 26,
       highlightPoints: [
@@ -247,12 +292,12 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
           makeActionNode(
             "step_02_chargement_referentiel",
             "demo.data.observe",
-            "Chargement référentiel DORA",
+            t("ui.components.workflows.workflowTierPresets.chargement_referentiel_dora_2daa91"),
           ),
           makeActionNode(
             "step_03_preaudit_guardport",
             "demo.data.observe",
-            "Pré-vérification politiques actives",
+            t("ui.components.workflows.workflowTierPresets.pre_verification_politiques__8e644b"),
           ),
           {
             id: "par_quatre_zones",
@@ -266,22 +311,28 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
                   makeActionNode(
                     "step_04_plafonds_globaux",
                     "demo.data.observe",
-                    "Contrôle plafonds globaux",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.controle_plafonds_globaux_4add31",
+                    ),
                   ),
                   makeActionNode(
                     "step_05_quotas_projets",
                     "demo.data.observe",
-                    "Contrôle quotas projets",
+                    t("ui.components.workflows.workflowTierPresets.controle_quotas_projets_82d4a5"),
                   ),
                   makeActionNode(
                     "step_06_derive_couts",
                     "demo.data.observe",
-                    "Rapprochement dérives coûts",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.rapprochement_derives_couts_e98f93",
+                    ),
                   ),
                   makeActionNode(
                     "step_07_journal_ecarts_v2",
                     "demo.data.observe",
-                    "Journalisation écarts FinOps",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.journalisation_ecarts_finops_2ecb01",
+                    ),
                   ),
                 ],
               },
@@ -292,22 +343,30 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
                   makeActionNode(
                     "step_08_isolation_tenants",
                     "demo.data.observe",
-                    "Contrôle isolation multi-org",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.controle_isolation_multi_org_730b07",
+                    ),
                   ),
                   makeActionNode(
                     "step_09_audit_secrets",
                     "demo.data.observe",
-                    "Vérification zéro secret en clair",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.verification_zero_secret_en__2d4083",
+                    ),
                   ),
                   makeActionNode(
                     "step_10_signatures_guardport",
                     "demo.data.observe",
-                    "Validation signatures GuardPort",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.validation_signatures_guardp_1b17de",
+                    ),
                   ),
                   makeActionNode(
                     "step_11_matrice_egress",
                     "demo.data.observe",
-                    "Contrôle allowlist egress",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.controle_allowlist_egress_bfa4dd",
+                    ),
                   ),
                 ],
               },
@@ -318,22 +377,28 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
                   makeActionNode(
                     "step_12_inventaire_skills_v2",
                     "demo.data.observe",
-                    "Inventaire skills signés",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.inventaire_skills_signes_441295",
+                    ),
                   ),
                   makeActionNode(
                     "step_13_contrats_hierarchie",
                     "demo.data.observe",
-                    "Validation contrats N+2/N+1/N",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.validation_contrats_n_2_n_1__3e7497",
+                    ),
                   ),
                   makeActionNode(
                     "step_14_coherence_git",
                     "demo.data.observe",
-                    "Cohérence Git worktrees",
+                    t("ui.components.workflows.workflowTierPresets.coherence_git_worktrees_2e297c"),
                   ),
                   makeActionNode(
                     "step_15_index_knowledge_v2",
                     "demo.data.observe",
-                    "Contrôle index connaissances",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.controle_index_connaissances_241f0d",
+                    ),
                   ),
                 ],
               },
@@ -344,7 +409,9 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
                   makeActionNode(
                     "step_16_outil_parse_csv",
                     "demo.data.observe",
-                    "Outil réconciliation lots CSV",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.outil_reconciliation_lots_cs_175f77",
+                    ),
                   ),
                   makeActionNode(
                     "step_17_sous_agent_n1",
@@ -354,12 +421,16 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
                   makeActionNode(
                     "step_18_sous_agent_n0",
                     "demo.data.observe",
-                    "Sous-agent N contrôle terrain",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.sous_agent_n_controle_terrai_bd1240",
+                    ),
                   ),
                   makeActionNode(
                     "step_19_preuve_terminale",
                     "demo.data.observe",
-                    "Collecte preuves d'exécution",
+                    t(
+                      "ui.components.workflows.workflowTierPresets.collecte_preuves_d_execution_824b2e",
+                    ),
                   ),
                 ],
               },
@@ -374,12 +445,12 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
             body: makeActionNode(
               "step_20_verification_lot",
               "demo.data.observe",
-              "Vérification lot unitaire",
+              t("ui.components.workflows.workflowTierPresets.verification_lot_unitaire_ea6a1e"),
             ),
             after_batch: makeActionNode(
               "step_21_consolidation_lot",
               "demo.data.observe",
-              "Consolidation lot périodique",
+              t("ui.components.workflows.workflowTierPresets.consolidation_lot_periodique_e9adf0"),
             ),
           },
           {
@@ -395,17 +466,23 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
                     makeActionNode(
                       "step_22_agregation_croisee_v2",
                       "demo.data.observe",
-                      "Agrégation croisée 4 zones",
+                      t(
+                        "ui.components.workflows.workflowTierPresets.agregation_croisee_4_zones_d86d9d",
+                      ),
                     ),
                     makeActionNode(
                       "step_23_empreinte_sha256",
                       "demo.data.observe",
-                      "Contrôle d'intégrité SHA-256",
+                      t(
+                        "ui.components.workflows.workflowTierPresets.controle_d_integrite_sha_256_6895dd",
+                      ),
                     ),
                     makeActionNode(
                       "step_24_checkpoint_validation",
                       "demo.data.observe",
-                      "Point de contrôle validation humaine",
+                      t(
+                        "ui.components.workflows.workflowTierPresets.point_de_controle_validation_6487ba",
+                      ),
                     ),
                   ],
                 },
@@ -414,7 +491,7 @@ export const WORKFLOW_TIER_PRESETS: readonly [WorkflowTierPresetSpec, ...Workflo
             otherwise: makeActionNode(
               "step_25_repli_controle_v2",
               "demo.data.observe",
-              "Branche repli déterministe",
+              t("ui.components.workflows.workflowTierPresets.branche_repli_deterministe_b302d9"),
             ),
           },
           makeActionNode(
@@ -534,14 +611,21 @@ function collectionSummary(node: WorkflowDocument): string {
   const size = readOptionalNumber(node, "batch_size");
   const bound =
     max === null
-      ? "Maximum non renseigné"
-      : String(max) + (max === 1 ? " élément au plus" : " éléments au plus");
+      ? t("ui.components.workflows.workflowTierPresets.maximum_non_renseigne_260c02")
+      : String(max) +
+        (max === 1
+          ? t("ui.components.workflows.workflowTierPresets.element_au_plus_b6808d")
+          : t("ui.components.workflows.workflowTierPresets.elements_au_plus_b9b5f1"));
   return size === null ? bound : bound + " · " + String(size) + " par lot";
 }
 
 function repeatSummary(node: WorkflowDocument): string {
   const max = readOptionalNumber(node, "max_iterations");
-  return max === null ? "Répétition, maximum non renseigné" : `Répétition (max ${String(max)})`;
+  return max === null
+    ? t("ui.components.workflows.workflowTierPresets.repetition_maximum_non_rense_74f474")
+    : t("ui.components.workflows.workflowTierPresets.repetition_max_p0_080be5", {
+        p0: String(max),
+      });
 }
 
 function canMoveSibling(
@@ -581,7 +665,9 @@ export function flattenWorkflowSteps(doc: WorkflowDocument | null): FlatWorkflow
       const branchCount = Array.isArray(node.branches) ? node.branches.length : 0;
       const summary =
         kind === "parallel"
-          ? `${String(branchCount)} branches parallèles`
+          ? t("ui.components.workflows.workflowTierPresets.p0_branches_paralleles_7ebb26", {
+              p0: String(branchCount),
+            })
           : kind === "choice"
             ? `${String(Array.isArray(node.cases) ? node.cases.length : 0)} condition(s)`
             : kind === "for_each"
@@ -589,7 +675,9 @@ export function flattenWorkflowSteps(doc: WorkflowDocument | null): FlatWorkflow
               : kind === "repeat"
                 ? repeatSummary(node)
                 : operationId
-                  ? `Opération ${operationId}`
+                  ? t("ui.components.workflows.workflowTierPresets.operation_p0_999774", {
+                      p0: operationId,
+                    })
                   : readString(node, "task_type", readString(node, "code", "Étape structurée"));
 
       result.push({
@@ -692,7 +780,9 @@ export function summarizeWorkflowScale(doc: WorkflowDocument | null): WorkflowSc
     loopCount,
     modelPolicy,
     modelPolicyLabel:
-      modelPolicy === "forbidden" ? "Sans modèle (déterministe)" : "IA bornée par budget",
+      modelPolicy === "forbidden"
+        ? t("ui.components.workflows.workflowTierPresets.sans_modele_deterministe_cd9f03")
+        : t("ui.components.workflows.workflowTierPresets.ia_bornee_par_budget_39b00d"),
     maxLlmCalls,
     maxOutputTokens,
     maxDurationSeconds,
@@ -915,7 +1005,10 @@ export function parseImportedWorkflowJson(
   | { readonly ok: false; readonly error: string } {
   const trimmed = rawText.trim();
   if (!trimmed) {
-    return { ok: false, error: "Collez ou chargez d’abord un document workflow JSON." };
+    return {
+      ok: false,
+      error: t("ui.components.workflows.workflowTierPresets.collez_ou_chargez_d_abord_un_a507a1"),
+    };
   }
   let parsed: unknown;
   try {
@@ -926,7 +1019,10 @@ export function parseImportedWorkflowJson(
   }
   const rec = asOptionalRecord(parsed);
   if (!rec) {
-    return { ok: false, error: "Le workflow importé doit être un objet JSON racine." };
+    return {
+      ok: false,
+      error: t("ui.components.workflows.workflowTierPresets.le_workflow_importe_doit_etr_368dc4"),
+    };
   }
   const schema = readOptionalString(rec, "schema_version");
   if (!schema || !schema.startsWith("unleash.workflow.")) {
@@ -943,7 +1039,10 @@ export function parseImportedWorkflowJson(
     return { ok: false, error: "Champ `body.kind` requis pour le graphe du workflow." };
   }
   if (!asOptionalRecord(rec.completion)) {
-    return { ok: false, error: "Champ `completion` requis (condition de complétion bornée)." };
+    return {
+      ok: false,
+      error: t("ui.components.workflows.workflowTierPresets.champ_completion_requis_cond_428bef"),
+    };
   }
   return {
     ok: true,

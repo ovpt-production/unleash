@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /* eslint-disable jsx-a11y/no-noninteractive-element-interactions -- Named overflow region supports native reading keys (WCAG 2.1.1), without application-mode semantics. */
 
-import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "../styles/terminal-emulator.css";
@@ -12,7 +12,9 @@ import { buildSendTerminalInputCommand } from "../ipc/terminalInput";
 import type { CommandReceipt, TerminalProjection, TransportAdapter } from "../ipc/types";
 import { extractErrorDetails } from "../spaces/shared";
 import { formatPlainTerminalLog } from "../spaces/terminals/terminalReads";
+import { EmptyState } from "./ui/EmptyState";
 import { TechnicalDetails } from "./ui/TechnicalDetails";
+import { t, useI18n } from "../i18n";
 
 /**
  * Intercepter `document.createElement("style")` pour que le moteur DOM de xterm.js
@@ -325,6 +327,8 @@ type TerminalPanelProps = {
   terminal: TerminalProjection | null;
   transport: TransportAdapter;
   emptyLabel?: string;
+  emptyTitle?: string;
+  emptyAction?: ReactNode;
   showInput?: boolean;
   onInputSent?: () => void;
   historyKey?: string;
@@ -334,12 +338,15 @@ type TerminalPanelProps = {
 export function TerminalPanel({
   terminal,
   transport,
-  emptyLabel = "Aucun terminal actif rattaché au service local.",
+  emptyLabel = t("ui.components.TerminalPanel.aucun_terminal_actif_rattach_47a07b"),
+  emptyTitle,
+  emptyAction,
   showInput = true,
   onInputSent,
   historyKey = "live",
   demoNotice = null,
 }: TerminalPanelProps) {
+  useI18n();
   const runtime = useRuntimeContext();
   const projectCtx = useContext(ProjectContext);
   const readOnlySession = runtime.remoteSession?.read_only === true;
@@ -374,13 +381,15 @@ export function TerminalPanel({
   const [statusMessageState, setStatusMessageState] = useState<{
     readonly key: string;
     readonly message: string;
-  }>({ key: "", message: "Lecture bornée active" });
+  }>({ key: "", message: t("ui.components.TerminalPanel.lecture_bornee_active_ab3193") });
   const [sendingForKey, setSendingForKey] = useState<string | null>(null);
 
   const commandInput = commandInputState.key === terminalKey ? commandInputState.value : "";
   const lastReceipt = lastReceiptState.key === terminalKey ? lastReceiptState.receipt : null;
   const statusMessage =
-    statusMessageState.key === terminalKey ? statusMessageState.message : "Lecture bornée active";
+    statusMessageState.key === terminalKey
+      ? statusMessageState.message
+      : t("ui.components.TerminalPanel.lecture_bornee_active_ab3193");
   const isSending = sendingForKey === terminalKey;
 
   const lines = useMemo<readonly string[]>(() => {
@@ -706,11 +715,22 @@ export function TerminalPanel({
               Terminal
             </h2>
           </div>
-          <span className="badge">Inactif</span>
+          <span className="badge">{t("ui.components.TerminalPanel.inactif_d2e033")}</span>
         </div>
-        <p className="space-empty-note" role="status" data-testid="terminal-empty-state">
-          {emptyLabel}
-        </p>
+        {emptyAction ? (
+          <div role="status" data-testid="terminal-empty-state">
+            <EmptyState
+              compact
+              title={emptyTitle ?? emptyLabel}
+              {...(emptyTitle ? { description: emptyLabel } : {})}
+              action={emptyAction}
+            />
+          </div>
+        ) : (
+          <p className="space-empty-note" role="status" data-testid="terminal-empty-state">
+            {emptyLabel}
+          </p>
+        )}
       </section>
     );
   }
@@ -726,15 +746,15 @@ export function TerminalPanel({
     commandInput.trim().length > 0,
   );
   const sendDisabledReason = readOnlySession
-    ? "Envoi désactivé en session lecture seule."
+    ? t("ui.components.TerminalPanel.envoi_desactive_en_session_l_b11ea9")
     : isSending
       ? "Envoi de la commande en cours…"
       : !hasVerifiedTarget
-        ? "Vue consultative : le projet associé à ce terminal n’est pas attesté par cette projection. Ouvrez l’espace Activité et terminaux pour interagir."
+        ? t("ui.components.TerminalPanel.vue_consultative_le_projet_a_18582a")
         : !terminal.leaseId
-          ? "Session interactive non acquise : obtenez un bail de contrôle avant d’envoyer une commande."
+          ? t("ui.components.TerminalPanel.session_interactive_non_acqu_3ef3d9")
           : commandInput.trim().length === 0
-            ? "Saisissez une commande pour activer l’envoi."
+            ? t("ui.components.TerminalPanel.saisissez_une_commande_pour__7ab543")
             : null;
 
   const handleSendCommand = async (): Promise<void> => {
@@ -767,7 +787,10 @@ export function TerminalPanel({
           key: targetKey,
           lines: prev.key === targetKey ? [...prev.lines, echoLine].slice(-2000) : [echoLine],
         }));
-        setStatusMessageState({ key: targetKey, message: "Commande envoyée" });
+        setStatusMessageState({
+          key: targetKey,
+          message: t("ui.components.TerminalPanel.commande_envoyee_00277c"),
+        });
         setCommandInputState((prev) =>
           prev.key === targetKey && prev.value === submittedText
             ? { key: targetKey, value: "" }
@@ -776,14 +799,19 @@ export function TerminalPanel({
         setInputSeq(effectiveSeq + 1);
         onInputSent?.();
       } else {
-        setStatusMessageState({ key: targetKey, message: "Envoi refusé par le service" });
+        setStatusMessageState({
+          key: targetKey,
+          message: t("ui.components.TerminalPanel.envoi_refuse_par_le_service_5210f3"),
+        });
         ptyInputRef.current?.focus();
       }
     } catch (error) {
       const details = extractErrorDetails(error);
       setStatusMessageState({
         key: targetKey,
-        message: `Échec de l’envoi vers le terminal : ${details.message}`,
+        message: t("ui.components.TerminalPanel.echec_de_l_envoi_vers_le_ter_6edfdb", {
+          p0: details.message,
+        }),
       });
       ptyInputRef.current?.focus();
     } finally {
@@ -796,7 +824,9 @@ export function TerminalPanel({
       <div className="panel-header">
         <div>
           <h2 id={titleId} className="panel-title">
-            {demoNotice ? "Terminal (exemple de démonstration)" : "Terminal"}
+            {demoNotice
+              ? t("ui.components.TerminalPanel.terminal_exemple_de_demonstr_baf705")
+              : "Terminal"}
           </h2>
           {demoNotice ? (
             <p className="space-subtitle" data-testid="terminal-demo-provenance-notice">
@@ -804,7 +834,7 @@ export function TerminalPanel({
             </p>
           ) : null}
           <TechnicalDetails
-            title="Détails techniques du terminal"
+            title={t("ui.components.TerminalPanel.details_techniques_du_termin_f7ab83")}
             entries={[
               { label: "Processus", value: terminal.processRunUuid, copyable: true },
               { label: "Espace de travail", value: terminal.worktree },
@@ -828,8 +858,7 @@ export function TerminalPanel({
           className="space-muted space-mb-2"
           data-testid="terminal-emulator-fallback-notice"
         >
-          L’émulateur terminal interactif est indisponible dans cet environnement. La sortie
-          textuelle bornée ci-dessous prend le relais.
+          {t("ui.components.TerminalPanel.l_emulateur_terminal_interac_d65f7f")}{" "}
         </p>
       ) : null}
 
@@ -838,7 +867,7 @@ export function TerminalPanel({
         className="xterm-host terminal-emulator"
         data-testid="xterm-container"
         role="region"
-        aria-label="Vue émulateur terminal"
+        aria-label={t("ui.components.TerminalPanel.vue_emulateur_terminal_52c20f")}
         hidden={emulatorUnavailable}
         aria-hidden={emulatorUnavailable || undefined}
         tabIndex={emulatorUnavailable ? -1 : 0}
@@ -919,8 +948,11 @@ export function TerminalPanel({
         className="ovpt-disclosure local-disclosure terminal-text-view"
         {...(emulatorUnavailable ? { open: true } : {})}
       >
-        <summary>Sortie en texte</summary>
-        <pre className="mono space-code-preview" aria-label="Journal textuel borné du terminal">
+        <summary>{t("ui.components.TerminalPanel.sortie_en_texte_91837b")}</summary>
+        <pre
+          className="mono space-code-preview"
+          aria-label={t("ui.components.TerminalPanel.journal_textuel_borne_du_ter_aeedb4")}
+        >
           {formatPlainTerminalLog(lines)}
         </pre>
       </details>
@@ -934,14 +966,14 @@ export function TerminalPanel({
           }}
         >
           <label className="space-field">
-            <span>Commande</span>
+            <span>{t("ui.components.TerminalPanel.commande_478443")}</span>
             <input
               ref={ptyInputRef}
               className="control-input mono"
               data-testid="terminals-pty-input"
               value={commandInput}
               disabled={readOnlySession}
-              placeholder="Saisir une commande"
+              placeholder={t("ui.components.TerminalPanel.saisir_une_commande_b774e1")}
               onChange={(e) => {
                 const nextValue = e.currentTarget.value;
                 setCommandInputState({ key: terminalKey, value: nextValue });
@@ -954,7 +986,7 @@ export function TerminalPanel({
             isPending={isSending}
             isDisabled={!canSend}
           >
-            Envoyer au terminal
+            {t("ui.components.TerminalPanel.envoyer_au_terminal_ca5742")}{" "}
           </Button>
         </form>
       ) : null}
@@ -971,7 +1003,7 @@ export function TerminalPanel({
               runtime.openTerminalActivity();
             }}
           >
-            Ouvrir dans Activité et terminaux
+            {t("ui.components.TerminalPanel.ouvrir_dans_activite_et_term_dd653c")}{" "}
           </Button>
         </div>
       ) : showInput && sendDisabledReason ? (
@@ -980,7 +1012,7 @@ export function TerminalPanel({
 
       {lastReceipt ? (
         <TechnicalDetails
-          title="Dernier accusé d’envoi"
+          title={t("ui.components.TerminalPanel.dernier_accuse_d_envoi_efb36d")}
           className="space-mt-2"
           entries={[
             { label: "Reçu", value: lastReceipt.receipt_id, copyable: true },

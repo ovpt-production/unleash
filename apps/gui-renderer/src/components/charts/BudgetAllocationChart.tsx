@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
+import { getActiveIntlLocale } from "../../i18n/formatters";
 import { formatUsdMicros } from "../../ipc/usdAmount";
 import { ChartFrame } from "./ChartFrame";
 import {
@@ -9,6 +10,7 @@ import {
   CHART_TOOLTIP_STYLE,
   prefersReducedMotion,
 } from "./chartHelpers";
+import { t, useI18n } from "../../i18n";
 
 type CategoryTickProps = {
   readonly x?: string | number;
@@ -17,6 +19,7 @@ type CategoryTickProps = {
 };
 
 function SingleLineYAxisTick({ x = 0, y = 0, payload }: CategoryTickProps) {
+  useI18n();
   return (
     <g transform={`translate(${String(x)},${String(y)})`}>
       <text x={-6} y={0} dy={4} textAnchor="end" fill="var(--color-text-secondary)" fontSize={12}>
@@ -27,13 +30,19 @@ function SingleLineYAxisTick({ x = 0, y = 0, payload }: CategoryTickProps) {
 }
 
 function formatBudgetAxisTick(usdValue: number): string {
+  const intlLocale = getActiveIntlLocale();
   if (!Number.isFinite(usdValue) || usdValue === 0) {
-    return "0 $US";
+    return new Intl.NumberFormat(intlLocale, {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    }).format(0);
   }
   const abs = Math.abs(usdValue);
   const maxDigits = abs < 0.01 ? 7 : 2;
   const minDigits = abs >= 0.01 && !Number.isInteger(usdValue) ? 2 : 0;
-  return new Intl.NumberFormat("fr-FR", {
+  return new Intl.NumberFormat(intlLocale, {
     style: "currency",
     currency: "USD",
     minimumFractionDigits: minDigits,
@@ -54,6 +63,7 @@ export function BudgetAllocationChart({
   readonly modelPolicyCount: number | null;
   readonly policyReadState?: "complete" | "loading" | "error" | "partial";
 }) {
+  useI18n();
   const animate = !prefersReducedMotion();
   const requested =
     previewLimitMicros ??
@@ -72,8 +82,8 @@ export function BudgetAllocationChart({
   const policyPillLabel =
     policyReadState === "error" || policyReadState === "partial" || modelPolicyCount === null
       ? policyReadState === "loading"
-        ? "Lecture en cours…"
-        : "Indisponible / partiel"
+        ? t("ui.components.charts.BudgetAllocationChart.lecture_en_cours_11e0bb")
+        : t("ui.components.charts.BudgetAllocationChart.indisponible_partiel_87bf22")
       : `${String(modelPolicyCount)} ${modelPolicyCount > 1 ? "versions de politique lues" : "version de politique lue"}`;
   const policyPillUnavailable =
     policyReadState === "error" ||
@@ -89,7 +99,7 @@ export function BudgetAllocationChart({
       fill: "var(--color-attention)",
     },
     {
-      label: "Critique (90 %)",
+      label: t("ui.components.charts.BudgetAllocationChart.critique_90_06cfb4"),
       usd: baseLimit * 0.9,
       display: formatUsdMicros(micros, 9),
       fill: "var(--color-danger)",
@@ -107,20 +117,27 @@ export function BudgetAllocationChart({
       className="ui-chart-card ui-chart-card-compact"
       data-testid="budget-allocation-chart"
       aria-description={data.map((row) => row.label + " " + row.display).join(" · ")}
-      aria-label={`Paliers budgétaires sur la base de ${display}`}
+      aria-label={t(
+        "ui.components.charts.BudgetAllocationChart.paliers_budgetaires_sur_la_b_22824f",
+        { p0: display },
+      )}
     >
       <div className="ui-chart-header">
         <div>
           <span className="ui-chart-kicker">
             {isPreview
-              ? "Aperçu de modification des paliers"
+              ? t("ui.components.charts.BudgetAllocationChart.apercu_de_modification_des_p_3a5442")
               : hasPersistedCurrent
-                ? "Plafond actuel (enregistré)"
-                : "Modèle de paliers budgétaires (réf. 10 $)"}
+                ? t("ui.components.charts.BudgetAllocationChart.plafond_actuel_enregistre_a5ec04")
+                : t(
+                    "ui.components.charts.BudgetAllocationChart.modele_de_paliers_budgetaire_41a0f5",
+                  )}
           </span>
           <div className="ui-chart-metric-row">
             <strong className="ui-chart-metric-value tabular-nums">{display}</strong>
-            <span className="ui-chart-metric-unit">plafond global USD</span>
+            <span className="ui-chart-metric-unit">
+              {t("ui.components.charts.BudgetAllocationChart.plafond_global_usd_26b129")}
+            </span>
           </div>
         </div>
         <span
