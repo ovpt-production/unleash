@@ -505,6 +505,9 @@ pub struct SendArtifactToHectorRequest {
     /// Espace de travail logique optionnel.
     #[serde(default)]
     pub workspace: Option<String>,
+    /// Identifiant de run Unleash optionnel (`R-05` — transmis à Hector).
+    #[serde(default)]
+    pub run_id: Option<String>,
     /// Identifiant de corrélation optionnel.
     #[serde(default)]
     pub correlation_id: Option<String>,
@@ -573,6 +576,12 @@ pub(crate) fn validate_send_artifact_to_hector_request(
     {
         return Err(HttpApiError::bad_request("workspace invalide."));
     }
+    if let Some(ref run_id) = req.run_id
+        && !run_id.trim().is_empty()
+        && !is_safe_slug_or_id(run_id, 128)
+    {
+        return Err(HttpApiError::bad_request("run_id invalide."));
+    }
     if req.content_markdown.trim().is_empty()
         || req.content_markdown.len() > MAX_PUBLISH_ARTIFACT_CONTENT_BYTES
     {
@@ -614,6 +623,152 @@ pub fn build_send_artifact_to_hector_fallback(
         correlation_id,
         audited_at: Utc::now().to_rfc3339(),
     }
+}
+
+/// Construit le corps JSON canonique pour `POST {hector}/v1/missions/{id}/artifacts/ingest` (`R-05`).
+///
+/// N'inclut que les champs attendus par `MissionArtifactIngestRequest` côté Hector (`run_id`,
+/// `source_app`, `title`, `kind`, `content_markdown`), le `correlation_id` étant déjà transmis
+/// dans l'en-tête `X-OVPT-Correlation-Id`.
+#[must_use]
+pub fn build_hector_mission_artifact_ingest_payload(
+    req: &SendArtifactToHectorRequest,
+    fallback: &SendArtifactToHectorResponse,
+) -> Value {
+    let run_id = req
+        .run_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&fallback.correlation_id);
+    serde_json::json!({
+        "run_id": run_id,
+        "source_app": "unleash",
+        "title": fallback.title,
+        "kind": req.artifact_kind,
+        "content_markdown": req.content_markdown,
+    })
+}
+
+/// Requête canonique `POST /api/v1/suite/workspaces/provision` (`LEV-18`, `R-02`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SuiteProvisionWorkspaceRequest {
+    /// Slug unique de l'espace provisionné.
+    pub slug: String,
+    /// Nom d'affichage optionnel (défaut = `slug`).
+    #[serde(default)]
+    pub display_name: Option<String>,
+    /// Groupe `IdP` associé optionnel.
+    #[serde(default)]
+    pub idp_group: Option<String>,
+    /// Profil de sécurité optionnel (ex. `strict`, `airgap`, `standard`).
+    #[serde(default)]
+    pub security_profile: Option<String>,
+    /// Applications cibles déclarées dans le fan-out suite.
+    #[serde(default)]
+    pub apps: Vec<String>,
+    /// Clé d'idempotence optionnelle propagée par l'orchestrateur.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+}
+
+/// Enregistrement interne d'un espace provisionné côté Unleash (`R-02`).
+#[derive(Debug, Clone)]
+pub(crate) struct SuiteProvisionedWorkspaceRecord {
+    pub(crate) display_name: String,
+    pub(crate) idp_group: Option<String>,
+    pub(crate) security_profile: Option<String>,
+    pub(crate) idempotency_key: String,
+}
+
+/// Réponse canonique `POST /api/v1/suite/workspaces/provision` (`201 created` / `200 already_exists`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SuiteProvisionWorkspaceResponse {
+    /// Application répondante (`unleash`).
+    pub app: String,
+    /// Statut idempotent (`created` ou `already_exists`).
+    pub status: String,
+    /// Slug normalisé de l'espace.
+    pub slug: String,
+    /// Nom d'affichage retenu.
+    pub display_name: String,
+    /// Groupe `IdP` associé.
+    pub idp_group: Option<String>,
+    /// Profil de sécurité appliqué.
+    pub security_profile: Option<String>,
+    /// Clé d'idempotence retenue.
+    pub idempotency_key: String,
+    /// Acteur ayant déclenché le provisionnement.
+    pub actor_sub: String,
+    /// Identifiant de corrélation d'audit.
+    pub correlation_id: String,
+    /// Horodatage ISO-8601 UTC.
+    pub audited_at: String,
+}
+
+/// Valeurs normalisées et validées d'une requête [`SuiteProvisionWorkspaceRequest`].
+pub(crate) struct ValidatedProvisionWorkspace {
+    pub(crate) slug: String,
+    pub(crate) display_name: String,
+    pub(crate) idp_group: Option<String>,
+    pub(crate) security_profile: Option<String>,
+    pub(crate) idempotency_key: String,
+}
+
+/// Valide une requête [`SuiteProvisionWorkspaceRequest`] côté serveur (fail-closed).
+pub(crate) fn validate_provision_workspace_request(
+    req: &SuiteProvisionWorkspaceRequest,
+) -> Result<ValidatedProvisionWorkspace, HttpApiError> {
+    let slug = req.slug.trim().to_ascii_lowercase();
+    let slug_starts_ok = slug
+        .bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_alphanumeric());
+    if !slug_starts_ok || !is_safe_slug_or_id(&slug, 128) || slug.contains(':') {
+        return Err(HttpApiError::bad_request(
+            "slug invalide (alphanumérique, '-', '_', '.', 1..=128 caractères).",
+        ));
+    }
+    let display_name = match req.display_name.as_deref().map(str::trim) {
+        Some(name) if !name.is_empty() => {
+            if name.len() > 200 || name.chars().any(char::is_control) {
+                return Err(HttpApiError::bad_request(
+                    "display_name invalide (1..=200 caractères sans contrôle).",
+                ));
+            }
+            name.to_owned()
+        }
+        _ => slug.clone(),
+    };
+    let clean_opt = |raw: Option<&str>, field: &str| -> Result<Option<String>, HttpApiError> {
+        let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(None);
+        };
+        if trimmed.len() > 160 || trimmed.chars().any(char::is_control) {
+            return Err(HttpApiError::bad_request(format!("{field} invalide.")));
+        }
+        Ok(Some(trimmed.to_owned()))
+    };
+    let idp_group = clean_opt(req.idp_group.as_deref(), "idp_group")?;
+    let security_profile = clean_opt(req.security_profile.as_deref(), "security_profile")?;
+    let idempotency_key = clean_opt(req.idempotency_key.as_deref(), "idempotency_key")?
+        .unwrap_or_else(|| format!("prov-unleash-{slug}"));
+    if req.apps.len() > 16
+        || req
+            .apps
+            .iter()
+            .any(|a| a.trim().is_empty() || a.len() > 32 || a.chars().any(char::is_control))
+    {
+        return Err(HttpApiError::bad_request("apps invalide."));
+    }
+    Ok(ValidatedProvisionWorkspace {
+        slug,
+        display_name,
+        idp_group,
+        security_profile,
+        idempotency_key,
+    })
 }
 
 /// Requête canonique `POST /api/v1/suite/emergency-revoke` (`LEV-18`, `B-07`).
@@ -663,15 +818,28 @@ pub struct SuiteEmergencyRevokeResponse {
 pub(crate) fn validate_emergency_revoke_request(
     req: &SuiteEmergencyRevokeRequest,
 ) -> Result<(String, String, String, String), HttpApiError> {
-    let raw_subject = req
-        .subject
-        .as_deref()
-        .or(req.target_subject.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            HttpApiError::bad_request("Champ subject (ou target_subject) obligatoire.")
-        })?;
+    let raw_subject = match (
+        req.subject
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+        req.target_subject
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    ) {
+        (Some(s), Some(t)) if s != t => {
+            return Err(HttpApiError::bad_request(
+                "subject et target_subject doivent correspondre lorsqu'ils sont tous deux fournis.",
+            ));
+        }
+        (Some(s), _) | (None, Some(s)) => s,
+        (None, None) => {
+            return Err(HttpApiError::bad_request(
+                "Champ subject (ou target_subject) obligatoire.",
+            ));
+        }
+    };
     if raw_subject.len() > 256 || raw_subject.chars().any(char::is_control) {
         return Err(HttpApiError::bad_request("subject invalide."));
     }
@@ -1268,19 +1436,59 @@ mod tests {
         headers.remove(SUITE_ACTOR_SUB_HEADER);
         assert!(verify_suite_bridge_headers(&headers, Some("super-secret-token")).is_err());
 
-        // Hector artifact validation
+        // Hector artifact validation + R-05 wire payload contract
         let hector_req = SendArtifactToHectorRequest {
             mission_id: String::from("mission-42"),
             title: String::from("Rapport Q4"),
             content_markdown: String::from("# Synthèse\nValidée."),
             artifact_kind: String::from("report"),
             workspace: Some(String::from("finance-2026")),
+            run_id: Some(String::from("run-unleash-99")),
             correlation_id: None,
         };
         assert!(validate_send_artifact_to_hector_request(&hector_req).is_ok());
         let hector_fb = build_send_artifact_to_hector_fallback(&hector_req);
         assert_eq!(hector_fb.hector_params.action, "attach");
         assert_eq!(hector_fb.hector_params.inspect, "mission-42");
+        let ingest_payload = build_hector_mission_artifact_ingest_payload(&hector_req, &hector_fb);
+        assert_eq!(
+            ingest_payload.get("run_id").and_then(Value::as_str),
+            Some("run-unleash-99")
+        );
+        assert_eq!(
+            ingest_payload.get("source_app").and_then(Value::as_str),
+            Some("unleash")
+        );
+        assert_eq!(
+            ingest_payload.get("title").and_then(Value::as_str),
+            Some("Rapport Q4")
+        );
+        assert_eq!(
+            ingest_payload.get("kind").and_then(Value::as_str),
+            Some("report")
+        );
+        assert!(ingest_payload.get("workspace").is_none());
+        assert!(ingest_payload.get("correlation_id").is_none());
+
+        // R-02: Workspace provisioning request validation
+        let prov_req = SuiteProvisionWorkspaceRequest {
+            slug: String::from("FinOps-EU"),
+            display_name: Some(String::from("FinOps Europe")),
+            idp_group: Some(String::from("ovpt-finops")),
+            security_profile: Some(String::from("strict")),
+            apps: vec![String::from("unleash"), String::from("dam")],
+            idempotency_key: Some(String::from("idem-001")),
+        };
+        let validated_prov =
+            validate_provision_workspace_request(&prov_req).expect("valid provision");
+        assert_eq!(validated_prov.slug, "finops-eu");
+        assert_eq!(validated_prov.display_name, "FinOps Europe");
+        assert_eq!(validated_prov.idempotency_key, "idem-001");
+        let bad_slug_prov = SuiteProvisionWorkspaceRequest {
+            slug: String::from("../etc/passwd"),
+            ..prov_req
+        };
+        assert!(validate_provision_workspace_request(&bad_slug_prov).is_err());
 
         // Emergency revoke validation (accepts subject or target_subject, enforces confirm_subject & reason >= 5)
         let ok_rev = SuiteEmergencyRevokeRequest {

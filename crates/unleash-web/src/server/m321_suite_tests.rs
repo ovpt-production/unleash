@@ -466,6 +466,96 @@ async fn m321_suite_pending_summary_and_commands_enforce_hmac_v3_and_return_cano
     assert_eq!(rev_json.subject, "m321-owner");
     assert_eq!(rev_json.revocation_receipt_id, "rev-m321-001");
 
+    // 8. R-02: POST /api/v1/suite/workspaces/provision (401 unauth / bad bridge, 201 created, 200 already_exists idempotent)
+    let prov_target = "/api/v1/suite/workspaces/provision";
+    let prov_body = serde_json::to_vec(&json!({
+        "slug": "finops-eu",
+        "display_name": "FinOps Europe",
+        "idp_group": "ovpt-finops",
+        "security_profile": "strict",
+        "apps": ["unleash", "dam", "aifm"],
+        "idempotency_key": "idem-m321-001"
+    }))
+    .expect("serialize provision");
+
+    let unauth_prov = http
+        .post(format!("http://{addr}{prov_target}"))
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(prov_body.clone())
+        .send()
+        .await
+        .expect("unauth prov");
+    assert_eq!(unauth_prov.status().as_u16(), 401);
+
+    let bad_bridge_prov = http
+        .post(format!("http://{addr}{prov_target}"))
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(crate::suite::SUITE_BRIDGE_TOKEN_HEADER, "invalid-token")
+        .header(crate::suite::SUITE_ACTOR_SUB_HEADER, "admin-sec")
+        .body(prov_body.clone())
+        .send()
+        .await
+        .expect("bad bridge prov");
+    assert_eq!(bad_bridge_prov.status().as_u16(), 401);
+
+    // 8a. First call creates workspace -> 201 Created
+    let (ts8, nonce8, body_sha8, sig8) =
+        sign_aiguard_v3(&hmac_key, tenant_id, ws_id, "POST", prov_target, &prov_body);
+    let prov_created = http
+        .post(format!("http://{addr}{prov_target}"))
+        .header(http::header::ORIGIN, format!("http://{addr}"))
+        .header(crate::CSRF_HEADER_NAME, &csrf_token)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(ap::HEADER_AIGUARD_AUTH_VERSION, ap::AIGUARD_AUTH_VERSION_V3)
+        .header(ap::HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+        .header(ap::HEADER_AIGUARD_OWNER_PRINCIPAL, "m321-owner")
+        .header(ap::HEADER_AIGUARD_OWNER_DISPLAY_NAME, "M321 Owner")
+        .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
+        .header(ap::HEADER_AIGUARD_GENERATION, "1")
+        .header(ap::HEADER_AIGUARD_AUTH_TS, ts8.to_string())
+        .header(ap::HEADER_AIGUARD_NONCE, &nonce8)
+        .header(ap::HEADER_AIGUARD_BODY_SHA256, &body_sha8)
+        .header(ap::HEADER_AIGUARD_AUTH_SIG, &sig8)
+        .body(prov_body.clone())
+        .send()
+        .await
+        .expect("prov created");
+    assert_eq!(prov_created.status().as_u16(), 201);
+    let prov_json_1: crate::suite::SuiteProvisionWorkspaceResponse =
+        serde_json::from_str(&prov_created.text().await.expect("prov body 1")).expect("prov json");
+    assert_eq!(prov_json_1.app, "unleash");
+    assert_eq!(prov_json_1.status, "created");
+    assert_eq!(prov_json_1.slug, "finops-eu");
+    assert_eq!(prov_json_1.idempotency_key, "idem-m321-001");
+
+    // 8b. Second call for same slug -> 200 OK already_exists (idempotent)
+    let (ts9, nonce9, body_sha9, sig9) =
+        sign_aiguard_v3(&hmac_key, tenant_id, ws_id, "POST", prov_target, &prov_body);
+    let prov_existing = http
+        .post(format!("http://{addr}{prov_target}"))
+        .header(http::header::ORIGIN, format!("http://{addr}"))
+        .header(crate::CSRF_HEADER_NAME, &csrf_token)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(ap::HEADER_AIGUARD_AUTH_VERSION, ap::AIGUARD_AUTH_VERSION_V3)
+        .header(ap::HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+        .header(ap::HEADER_AIGUARD_OWNER_PRINCIPAL, "m321-owner")
+        .header(ap::HEADER_AIGUARD_OWNER_DISPLAY_NAME, "M321 Owner")
+        .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
+        .header(ap::HEADER_AIGUARD_GENERATION, "1")
+        .header(ap::HEADER_AIGUARD_AUTH_TS, ts9.to_string())
+        .header(ap::HEADER_AIGUARD_NONCE, &nonce9)
+        .header(ap::HEADER_AIGUARD_BODY_SHA256, &body_sha9)
+        .header(ap::HEADER_AIGUARD_AUTH_SIG, &sig9)
+        .body(prov_body)
+        .send()
+        .await
+        .expect("prov existing");
+    assert_eq!(prov_existing.status().as_u16(), 200);
+    let prov_json_2: crate::suite::SuiteProvisionWorkspaceResponse =
+        serde_json::from_str(&prov_existing.text().await.expect("prov body 2")).expect("prov json");
+    assert_eq!(prov_json_2.status, "already_exists");
+    assert_eq!(prov_json_2.slug, "finops-eu");
+
     let _ = stop_tx.send(());
     let _ = handle.await;
 }

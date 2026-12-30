@@ -244,6 +244,9 @@ struct WebAppState {
     ai_guard_providers_url: Option<String>,
     /// Cache court (`5 s`) de la mesure bornée d'utilisation disque de `workspace_dir`.
     storage_usage_cache: Arc<tokio::sync::RwLock<Option<(u64, Instant)>>>,
+    /// Registre idempotent en mémoire des espaces provisionnés via `POST /api/v1/suite/workspaces/provision` (`R-02`).
+    provisioned_workspaces:
+        Arc<Mutex<HashMap<String, crate::suite::SuiteProvisionedWorkspaceRecord>>>,
     keyring: Arc<dyn KeyringPort>,
     heartbeat_interval: Duration,
     body_read_timeout: Duration,
@@ -1250,6 +1253,9 @@ async fn route_request(
         (Method::POST, "/api/v1/suite/emergency-revoke") => {
             Box::pin(handle_suite_emergency_revoke(req, peer, state)).await
         }
+        (Method::POST, "/api/v1/suite/workspaces/provision") => {
+            Box::pin(handle_suite_provision_workspace(req, peer, state)).await
+        }
         (Method::POST, "/api/v1/command/PublishArtifactToDam") => {
             Box::pin(handle_publish_artifact_to_dam(req, peer, state)).await
         }
@@ -1318,6 +1324,7 @@ fn is_known_api_path(path: &str) -> bool {
             | "/api/v1/operations"
             | "/api/v1/suite/pending-summary"
             | "/api/v1/suite/emergency-revoke"
+            | "/api/v1/suite/workspaces/provision"
             | "/api/v1/markdown"
             | "/api/v1/events"
             | "/api/v1/secrets/import-write-only"
@@ -1524,6 +1531,7 @@ fn build_web_app_state(
         storage_limit_mib: runtime_ctx.storage_limit_mib,
         ai_guard_providers_url: runtime_ctx.ai_guard_providers_url,
         storage_usage_cache: Arc::new(tokio::sync::RwLock::new(None)),
+        provisioned_workspaces: Arc::new(Mutex::new(HashMap::new())),
         keyring,
         heartbeat_interval: options.heartbeat_interval,
         body_read_timeout: options.body_read_timeout.max(Duration::from_millis(50)),
@@ -4008,6 +4016,132 @@ async fn handle_suite_emergency_revoke(
     build_json_response(StatusCode::OK, &resp, peer.is_secure, &[], false)
 }
 
+async fn authorize_suite_provision_actor(
+    req: &WebRequest,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Result<String, Response<BoxBody<Bytes, std::io::Error>>> {
+    if req
+        .headers()
+        .contains_key(crate::suite::SUITE_BRIDGE_TOKEN_HEADER)
+    {
+        let expected = crate::suite::read_suite_bridge_token_from_env();
+        return crate::suite::verify_suite_bridge_headers(req.headers(), expected.as_deref())
+            .map_err(|err| build_error_response(&err, peer.is_secure));
+    }
+    let (_, session, _) = require_authenticated_session(
+        req.headers(),
+        req.verified_aiguard.as_ref(),
+        peer,
+        state,
+        true,
+    )
+    .await
+    .map_err(|err| build_error_response(&err, peer.is_secure))?;
+    if session.read_only {
+        return Err(build_error_response(
+            &HttpApiError::forbidden(
+                "Accès lecture seule (rôle viewer) : provisionnement d'espace interdit.",
+            ),
+            peer.is_secure,
+        ));
+    }
+    Ok(session.actor_label)
+}
+
+async fn handle_suite_provision_workspace(
+    req: WebRequest,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Response<BoxBody<Bytes, std::io::Error>> {
+    let actor_sub = match authorize_suite_provision_actor(&req, peer, state).await {
+        Ok(actor) => actor,
+        Err(resp) => return resp,
+    };
+    let correlation_id = req
+        .headers()
+        .get("x-ovpt-correlation-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))
+        .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
+
+    let body = match read_bounded_body(req, MAX_GUI_PAYLOAD_BYTES, state.body_read_timeout).await {
+        Ok(b) => b,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
+    let payload: crate::suite::SuiteProvisionWorkspaceRequest = match serde_json::from_slice(&body)
+    {
+        Ok(p) => p,
+        Err(err) => {
+            return build_error_response(
+                &HttpApiError::bad_request(format!("SuiteProvisionWorkspace invalide : {err}")),
+                peer.is_secure,
+            );
+        }
+    };
+    let validated = match crate::suite::validate_provision_workspace_request(&payload) {
+        Ok(v) => v,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
+
+    let active_ws_matches = match &state.auth {
+        AuthRuntime::PersistentConfinedUi(proxy_auth) => proxy_auth
+            .config()
+            .data_workspace_slug
+            .as_deref()
+            .is_some_and(|slug| slug.eq_ignore_ascii_case(&validated.slug)),
+        _ => false,
+    };
+
+    let (http_status, status_label, record) = {
+        let mut guard = state
+            .provisioned_workspaces
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(existing) = guard.get(&validated.slug) {
+            (StatusCode::OK, "already_exists", existing.clone())
+        } else {
+            let new_record = crate::suite::SuiteProvisionedWorkspaceRecord {
+                display_name: validated.display_name.clone(),
+                idp_group: validated.idp_group.clone(),
+                security_profile: validated.security_profile.clone(),
+                idempotency_key: validated.idempotency_key.clone(),
+            };
+            guard.insert(validated.slug.clone(), new_record.clone());
+            if active_ws_matches {
+                (StatusCode::OK, "already_exists", new_record)
+            } else {
+                (StatusCode::CREATED, "created", new_record)
+            }
+        }
+    };
+
+    tracing::info!(
+        audit_event = "suite_provision_workspace",
+        actor_sub = %actor_sub,
+        slug = %validated.slug,
+        status = %status_label,
+        idempotency_key = %record.idempotency_key,
+        correlation_id = %correlation_id,
+        "Provisionnement d'espace multi-apps exécuté sur Unleash"
+    );
+
+    let resp = crate::suite::SuiteProvisionWorkspaceResponse {
+        app: String::from("unleash"),
+        status: String::from(status_label),
+        slug: validated.slug,
+        display_name: record.display_name,
+        idp_group: record.idp_group,
+        security_profile: record.security_profile,
+        idempotency_key: record.idempotency_key,
+        actor_sub,
+        correlation_id,
+        audited_at: chrono::Utc::now().to_rfc3339(),
+    };
+    build_json_response(http_status, &resp, peer.is_secure, &[], false)
+}
+
 fn read_first_non_empty_env(vars: &[&str]) -> Option<String> {
     vars.iter().find_map(|name| {
         std::env::var(name)
@@ -4320,14 +4454,8 @@ async fn handle_send_artifact_to_hector(
 
     let fallback = crate::suite::build_send_artifact_to_hector_fallback(&payload);
     let target_path = format!("v1/missions/{}/artifacts/ingest", payload.mission_id.trim());
-    let ingest_body = serde_json::json!({
-        "source_app": "unleash",
-        "title": fallback.title,
-        "kind": payload.artifact_kind,
-        "content_markdown": payload.content_markdown,
-        "workspace": fallback.hector_params.ws,
-        "correlation_id": fallback.correlation_id
-    });
+    let ingest_body =
+        crate::suite::build_hector_mission_artifact_ingest_payload(&payload, &fallback);
     if let Ok(serialized_body) = serde_json::to_vec(&ingest_body) {
         match post_suite_bridge_json(
             &["UNLEASH_HECTOR_BRIDGE_URL", "HECTOR_BRIDGE_BASE_URL"],
