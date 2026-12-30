@@ -7,11 +7,17 @@ import { FileText } from "lucide-react";
 import { Button } from "react-aria-components";
 import { DiffAndReportPanel } from "../components/DiffAndReportPanel";
 import { SmartField } from "../components/SmartField";
+import {
+  buildUnleashToHectorArtifactLink,
+  buildUnleashToScribeDeepLink,
+  resolveOvptSuiteContext,
+} from "../components/suite/ovptSuiteContext";
 import { EmptyState } from "../components/ui/EmptyState";
 import { buildInitialReportAst, buildTenThousandLineDiff } from "../data/m0Fixtures";
 import { reportSnapshotToMarkdownAst } from "../ipc/connectedProjections";
 import { pushUnleashRoute } from "../ipc/router";
 import { useRuntimeContext } from "../ipc/runtimeContext";
+import { publishArtifactToDam } from "../ipc/suiteApi";
 import type {
   DiffDocument,
   GuiQueryInput,
@@ -566,7 +572,7 @@ export function ReportsSpace({
   demoMode?: boolean;
   daemonReady?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const headingId = useId();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
@@ -719,6 +725,15 @@ export function ReportsSpace({
     for (const report of resultPage?.items ?? []) byId.set(report.reportId, report);
     return [...byId.values()];
   }, [page, resultPage]);
+  const [damPublishBusy, setDamPublishBusy] = useState(false);
+  const [damPublishStatus, setDamPublishStatus] = useState<{
+    readonly text: string;
+    readonly scribeUrl: string | null;
+  } | null>(null);
+  const suiteContext = useMemo(() => resolveOvptSuiteContext({ currentApp: "unleash" }), []);
+  const hectorBaseUrl = suiteContext.byId.hector ?? null;
+  const scribeBaseUrl = suiteContext.byId.scribe ?? null;
+  const activeLocale = locale;
   const listedReport = selectedReportId
     ? (reports.find((report) => report.reportId === selectedReportId) ?? null)
     : (reports[0] ?? null);
@@ -1364,7 +1379,149 @@ export function ReportsSpace({
                   >
                     {t("ui.spaces.ReportsSpace.exporter_0cd84b")}{" "}
                   </Button>
+                  <Button
+                    className="control-button control-button-primary"
+                    data-testid="publish-artifact-dam-btn"
+                    isPending={damPublishBusy}
+                    isDisabled={damPublishBusy}
+                    onPress={() => {
+                      const title = reportTitle(
+                        selectedReport.title,
+                        selectedReport.scope,
+                        selectedReport.reportId,
+                        projectName,
+                      );
+                      const mdContent =
+                        snapshot && snapshot.id === selectedReport.reportId
+                          ? buildCompleteReportMarkdown(selectedReport, snapshot, projectName)
+                          : `# ${title}\n\nID: ${selectedReport.reportId}`;
+                      setDamPublishBusy(true);
+                      setDamPublishStatus(null);
+                      void publishArtifactToDam({
+                        title,
+                        format: "md",
+                        content_markdown: mdContent,
+                        dam_workspace_id: activeProject ?? "default",
+                        open_in_scribe: true,
+                      })
+                        .then((res) => {
+                          const scribeUrl = buildUnleashToScribeDeepLink(scribeBaseUrl, {
+                            action: "publish",
+                            query: res.title,
+                            workspace: res.dam_workspace_id,
+                            lang: activeLocale,
+                          });
+                          setDamPublishStatus({
+                            text:
+                              res.status === "published" && res.asset_id
+                                ? t("m321.dam.publishedOk", { id: res.asset_id })
+                                : t("m321.dam.publishedFallback"),
+                            scribeUrl,
+                          });
+                        })
+                        .catch(() => {
+                          const scribeUrl = buildUnleashToScribeDeepLink(scribeBaseUrl, {
+                            action: "publish",
+                            query: title,
+                            workspace: activeProject,
+                            lang: activeLocale,
+                          });
+                          setDamPublishStatus({
+                            text: t("m321.dam.publishedFallback"),
+                            scribeUrl,
+                          });
+                        })
+                        .finally(() => {
+                          setDamPublishBusy(false);
+                        });
+                    }}
+                  >
+                    {damPublishBusy ? t("m321.dam.publishing") : t("m321.dam.publishAndScribe")}
+                  </Button>
+                  {hectorBaseUrl ? (
+                    <a
+                      href={
+                        buildUnleashToHectorArtifactLink(suiteContext, {
+                          missionId: selectedReport.reportId,
+                          title: reportTitle(
+                            selectedReport.title,
+                            selectedReport.scope,
+                            selectedReport.reportId,
+                            projectName,
+                          ),
+                          workspace: activeProject,
+                          lang: activeLocale,
+                        }) ?? hectorBaseUrl
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="control-button"
+                      data-testid="report-send-to-hector"
+                    >
+                      {t("m321.hector.sendReportToMission")}
+                    </a>
+                  ) : null}
+                  <Button
+                    className="control-button"
+                    data-testid="report-discuss-chat"
+                    onPress={() => {
+                      const title = reportTitle(
+                        selectedReport.title,
+                        selectedReport.scope,
+                        selectedReport.reportId,
+                        projectName,
+                      );
+                      if (typeof window !== "undefined") {
+                        pushUnleashRoute({
+                          destination: "chat",
+                          query: {
+                            compose: `${title} (${selectedReport.reportId})`,
+                          },
+                        });
+                        window.dispatchEvent(new PopStateEvent("popstate"));
+                      }
+                    }}
+                  >
+                    {t("m321.reports.discussInChat")}
+                  </Button>
+                  <Button
+                    className="control-button"
+                    data-testid="report-inspect-timeline"
+                    onPress={() => {
+                      if (typeof window !== "undefined") {
+                        pushUnleashRoute({
+                          destination: "activity",
+                          query: {
+                            eventSearch: selectedReport.reportId,
+                          },
+                        });
+                        window.dispatchEvent(new PopStateEvent("popstate"));
+                      }
+                    }}
+                  >
+                    {t("m321.reports.inspectInTimeline")}
+                  </Button>
                 </div>
+                {damPublishStatus ? (
+                  <div
+                    className="space-receipt-card space-actions space-mt-2"
+                    role="status"
+                    data-testid="report-dam-publish-status"
+                  >
+                    <span>{damPublishStatus.text}</span>
+                    {damPublishStatus.scribeUrl ? (
+                      <a
+                        href={damPublishStatus.scribeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="control-button control-button-primary"
+                        data-testid="report-dam-open-scribe"
+                      >
+                        {t("m321.dam.openInScribe")}
+                      </a>
+                    ) : null}
+                  </div>
+                ) : null}
                 {!actionsEnabled ? (
                   <p className="space-muted" data-testid="report-export-disabled-hint">
                     {exportDisabledMessage}
@@ -1732,6 +1889,7 @@ export function ReportsSpace({
         </CatalogDetails>
       ) : null}
       <ParityOperationDrawer
+        requireDiagnosticMode
         spaceId="reports"
         transport={transport}
         projectId={activeProject}

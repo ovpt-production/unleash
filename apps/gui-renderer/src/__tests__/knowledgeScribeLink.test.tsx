@@ -135,7 +135,15 @@ describe("KnowledgeSpace — raccourci documentaire OVPT Scribe (/doc/<doc_id>)"
 
     const links = await screen.findAllByTestId("knowledge-scribe-link");
     expect(links).toHaveLength(1);
-    expect(links[0]).toHaveAttribute("href", "https://scribe.ovpt.test/doc/doc-finops-2026-q4");
+    const href = links[0]?.getAttribute("href") ?? "";
+    const parsedUrl = new URL(href);
+    expect(`${parsedUrl.origin}${parsedUrl.pathname}`).toBe(
+      "https://scribe.ovpt.test/doc/doc-finops-2026-q4",
+    );
+    expect(parsedUrl.searchParams.get("from")).toBe("unleash");
+    expect(parsedUrl.searchParams.get("doc")).toBe("doc-finops-2026-q4");
+    expect(parsedUrl.searchParams.get("return")).toBeTruthy();
+    expect(parsedUrl.searchParams.get("lang")).toBe("fr");
     expect(links[0]).toHaveAttribute("rel", "noopener noreferrer");
     unmount();
 

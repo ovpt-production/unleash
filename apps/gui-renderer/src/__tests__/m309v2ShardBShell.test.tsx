@@ -953,7 +953,7 @@ describe("M309 v2 Shard B — Core Shell, Routing, TopBar, Auth, Palette, Health
 
     const { rerender } = render(
       <ShellNavigation
-        active="settings"
+        active="agents"
         narrow={false}
         expanded
         enterpriseMode

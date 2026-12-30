@@ -226,8 +226,29 @@ export function ReportComparison({
       : null;
   const left = leftSnapshot?.id === reportId ? leftSnapshot : null;
 
+  const previousCandidate = candidates[0] ?? null;
+
   return (
-    <details
+    <div className="catalog-stack">
+      {previousCandidate ? (
+        <div className="space-actions">
+          <Button
+            className="control-button"
+            data-testid="report-compare-previous"
+            onPress={() => {
+              setSelection({
+                rightId: previousCandidate.reportId,
+                cursor: null,
+                cursorHistory: [],
+              });
+              setDetailsOpen(true);
+            }}
+          >
+            {t("m321.reports.comparePrevious")}
+          </Button>
+        </div>
+      ) : null}
+      <details
       className="catalog-details"
       open={detailsOpen}
       onToggle={(event) => {
@@ -516,5 +537,6 @@ export function ReportComparison({
         ) : null}
       </div>
     </details>
+    </div>
   );
 }

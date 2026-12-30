@@ -69,7 +69,9 @@ type Props = {
   workspace: WorkspaceChoice | null;
   onSelect: (projectId: string, workspace: WorkspaceChoice | null) => void;
   onCreate: () => void;
+  onCreateProjectInline?: (name: string) => Promise<void>;
   onCreateWorkspace?: () => void;
+  onOpenWorkspaceModal?: () => void;
   gitState?: "clean" | "dirty" | "unknown";
   gitBranch?: string | null;
   onMenu: () => void;
@@ -86,6 +88,8 @@ type Props = {
   liveStatus: string;
   healthPill?: ReactNode;
   renderHealthPill?: (connectionDetails: ReactNode) => ReactNode;
+  actionInbox?: ReactNode;
+  pendingCount?: number;
   remoteSession?: WebAuthStatus | null;
   activeDataWorkspace?: string | null;
   onSelectDataWorkspace?: (slug: string) => void;
@@ -101,6 +105,10 @@ export const TopBar = memo(function TopBar(props: Props) {
   const contextContainerRef = useRef<HTMLDivElement>(null);
   const contextTriggerRef = useRef<HTMLButtonElement>(null);
   const [contextOpen, setContextOpen] = useState(false);
+  const [inlineProjectOpen, setInlineProjectOpen] = useState(false);
+  const [inlineProjectName, setInlineProjectName] = useState("");
+  const [inlineProjectBusy, setInlineProjectBusy] = useState(false);
+  const [inlineProjectError, setInlineProjectError] = useState<string | null>(null);
   const contextPanelId = useId();
   const connectionContainerRef = useRef<HTMLDivElement>(null);
   const connectionTriggerRef = useRef<HTMLButtonElement>(null);
@@ -595,18 +603,87 @@ export const TopBar = memo(function TopBar(props: Props) {
                       <button
                         type="button"
                         className="shell-icon-button"
+                        data-testid="topbar-new-project-trigger"
                         aria-label={t("topbar.newProject")}
                         title={createProjectTitle}
                         disabled={readOnly}
                         onClick={() => {
-                          setContextOpen(false);
-                          props.onCreate();
+                          if (props.onCreateProjectInline) {
+                            setInlineProjectError(null);
+                            setInlineProjectOpen((curr) => !curr);
+                          } else {
+                            setContextOpen(false);
+                            props.onCreate();
+                          }
                         }}
                       >
                         <ShellIcon name="plus" />
                       </button>
                     ) : null}
                   </div>
+                  {inlineProjectOpen && props.onCreateProjectInline && !readOnly ? (
+                    <form
+                      className="space-inline-form space-mt-2"
+                      data-testid="topbar-inline-create-project-form"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const trimmed = inlineProjectName.trim();
+                        if (!trimmed || inlineProjectBusy) return;
+                        setInlineProjectBusy(true);
+                        setInlineProjectError(null);
+                        void props
+                          .onCreateProjectInline?.(trimmed)
+                          .then(() => {
+                            setInlineProjectName("");
+                            setInlineProjectOpen(false);
+                            setContextOpen(false);
+                          })
+                          .catch((err: unknown) => {
+                            const msg = err instanceof Error ? err.message : String(err);
+                            setInlineProjectError(t("m321.topbar.inlineProjectError", { error: msg }));
+                          })
+                          .finally(() => {
+                            setInlineProjectBusy(false);
+                          });
+                      }}
+                    >
+                      <input
+                        type="text"
+                        className="control-input"
+                        data-testid="topbar-inline-project-input"
+                        value={inlineProjectName}
+                        placeholder={t("m321.topbar.inlineProjectPlaceholder")}
+                        aria-label={t("m321.topbar.inlineProjectPlaceholder")}
+                        disabled={inlineProjectBusy}
+                        onChange={(e) => {
+                          setInlineProjectName(e.currentTarget.value);
+                        }}
+                      />
+                      <button
+                        type="submit"
+                        className="control-button control-button-primary"
+                        data-testid="topbar-inline-project-submit"
+                        disabled={inlineProjectBusy || inlineProjectName.trim().length === 0}
+                      >
+                        {t("m321.topbar.inlineProjectCreate")}
+                      </button>
+                      <button
+                        type="button"
+                        className="control-button"
+                        onClick={() => {
+                          setInlineProjectOpen(false);
+                          setInlineProjectError(null);
+                        }}
+                      >
+                        {t("m321.topbar.inlineProjectCancel")}
+                      </button>
+                      {inlineProjectError ? (
+                        <span className="space-error-box" role="alert">
+                          {inlineProjectError}
+                        </span>
+                      ) : null}
+                    </form>
+                  ) : null}
                 </div>
 
                 {!isConfinedK8s ? (
@@ -639,16 +716,21 @@ export const TopBar = memo(function TopBar(props: Props) {
                             : t("topbar.noMatchingFolder")
                         }
                       />
-                      {props.onCreateWorkspace ? (
+                      {props.onOpenWorkspaceModal || props.onCreateWorkspace ? (
                         <button
                           type="button"
                           className="shell-icon-button"
+                          data-testid="topbar-add-workspace-trigger"
                           aria-label={t("topbar.addGitFolder")}
                           title={addWorkspaceTitle}
                           disabled={!projectId || readOnly}
                           onClick={() => {
                             setContextOpen(false);
-                            props.onCreateWorkspace?.();
+                            if (props.onOpenWorkspaceModal) {
+                              props.onOpenWorkspaceModal();
+                            } else {
+                              props.onCreateWorkspace?.();
+                            }
                           }}
                         >
                           <ShellIcon name="plus" />
@@ -675,6 +757,7 @@ export const TopBar = memo(function TopBar(props: Props) {
       </div>
 
       <div className="shell-tools">
+        {props.actionInbox}
         {renderedHealthPill}
 
         {!hasMergedHealthPill ? (
@@ -751,7 +834,7 @@ export const TopBar = memo(function TopBar(props: Props) {
         </button>
 
         {/* Canonical OVPT utility zone: [App Switcher 3×3] · [Guide] · [FR/EN] · [Theme] · [Profile ▾] */}
-        <OvptAppSwitcher currentApp="unleash" t={t} />
+        <OvptAppSwitcher currentApp="unleash" t={t} pendingCount={props.pendingCount ?? 0} />
 
         {props.onStartTour ? (
           <button

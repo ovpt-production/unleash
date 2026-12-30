@@ -43,6 +43,7 @@ export function ChatHistory({
   searchState,
   onSearchStateChange,
   onSelect,
+  onSelectProject,
   onNew,
   onClose,
   closeButtonRef,
@@ -60,6 +61,7 @@ export function ChatHistory({
   searchState?: ChatHistorySearchState;
   onSearchStateChange?: (next: ChatHistorySearchState) => void;
   onSelect: (id: string) => void;
+  onSelectProject?: (nextProjectId: string) => void;
   onNew: () => void;
   onClose?: () => void;
   closeButtonRef?: Ref<HTMLButtonElement>;
@@ -86,39 +88,46 @@ export function ChatHistory({
   }
 
   const [attempt, setAttempt] = useState(0);
+  const [allProjectsMode, setAllProjectsMode] = useState(false);
   const [cachedPage, setCachedPage] = useState<{
     projectId: string | null;
+    allProjects: boolean;
     data: ConversationPageData;
   } | null>(null);
   const term = useSearchTerm(input);
   const cursor = page?.term === term ? page.cursor : null;
   const cursorStack = page?.term === term ? page.stack : [];
   const debouncing = input.trim() !== term;
+  const effectiveProjectScope = allProjectsMode ? null : projectId;
 
   const request = useMemo<GuiQueryInput | null>(
     () =>
       enabled && !debouncing
         ? {
-            project_id: projectId,
+            project_id: effectiveProjectScope,
             payload: {
               page_size: 24,
+              ...(allProjectsMode ? { all_projects: true } : {}),
               ...(term ? { query: term } : {}),
               ...(cursor === null ? {} : { opaque_cursor: cursor }),
             },
           }
         : null,
-    [enabled, debouncing, cursor, projectId, term],
+    [allProjectsMode, cursor, debouncing, effectiveProjectScope, enabled, term],
   );
   const operation = term ? "SearchConversations" : "ListConversations";
   const reading = useIpcRead(transport, operation, request, conversationPage, attempt + refresh);
 
   useEffect(() => {
     if (reading.state === "ready") {
-      setCachedPage({ projectId, data: reading.data });
+      setCachedPage({ projectId, allProjects: allProjectsMode, data: reading.data });
     }
-  }, [projectId, reading]);
+  }, [allProjectsMode, projectId, reading]);
 
-  const staleData = cachedPage?.projectId === projectId ? cachedPage.data : null;
+  const staleData =
+    cachedPage?.projectId === projectId && cachedPage.allProjects === allProjectsMode
+      ? cachedPage.data
+      : null;
   const isUpdating = (debouncing || reading.state === "loading") && staleData !== null;
   const displayReading: Reading<ConversationPageData> = isUpdating
     ? { state: "ready", data: staleData }
@@ -174,6 +183,21 @@ export function ChatHistory({
           updateSearch({ input: event.currentTarget.value, page: null });
         }}
       />
+      {enabled ? (
+        <label className="space-checkbox chat-history-all-projects">
+          <input
+            type="checkbox"
+            data-testid="chat-history-all-projects-toggle"
+            aria-label={t("m321.chat.historyAllProjectsAria")}
+            checked={allProjectsMode}
+            onChange={(event) => {
+              setAllProjectsMode(event.currentTarget.checked);
+              updateSearch({ input, page: null });
+            }}
+          />
+          <span>{t("m321.chat.historyAllProjects")}</span>
+        </label>
+      ) : null}
       <h2>{t("ui.spaces.ChatSpace.conversations_recentes_52d3a7")}</h2>
       {isUpdating ? (
         <p className="chat-muted" role="status">
@@ -185,8 +209,10 @@ export function ChatHistory({
           <QueryStateView
             reading={displayReading}
             emptyCheck={(value) =>
-              value.rows.filter((row) => row.projectId === projectId).length === 0 &&
-              value.next === null
+              (allProjectsMode
+                ? value.rows
+                : value.rows.filter((row) => row.projectId === projectId)
+              ).length === 0 && value.next === null
             }
             emptyLabel={
               term
@@ -200,7 +226,9 @@ export function ChatHistory({
             }}
           >
             {({ rows }) => {
-              const visibleRows = rows.filter((row) => row.projectId === projectId);
+              const visibleRows = allProjectsMode
+                ? rows
+                : rows.filter((row) => row.projectId === projectId);
               return visibleRows.length === 0 ? (
                 <p className="chat-muted">
                   {term
@@ -218,10 +246,28 @@ export function ChatHistory({
                         aria-pressed={row.id === activeId}
                         isDisabled={selectionLocked}
                         onPress={() => {
+                          if (
+                            allProjectsMode &&
+                            row.projectId &&
+                            row.projectId !== projectId &&
+                            onSelectProject
+                          ) {
+                            onSelectProject(row.projectId);
+                          }
                           onSelect(row.id);
                         }}
                       >
                         <span>{conversationLabel(row)}</span>
+                        {allProjectsMode && row.projectId ? (
+                          <span
+                            className="badge chat-history-project-badge"
+                            data-testid="chat-history-project-badge"
+                          >
+                            {t("m321.chat.historyProjectBadge", {
+                              name: row.projectId.slice(0, 8),
+                            })}
+                          </span>
+                        ) : null}
                         {row.preview && row.preview !== conversationLabel(row) ? (
                           <span className="chat-history-preview">{row.preview}</span>
                         ) : null}

@@ -31,6 +31,7 @@ import {
   formatEnumLabel,
   inspectRunControlReceipt,
   isValidUuid,
+  openShellContextSelector,
   readUrlSearchParam,
   syncUrlSearchParams,
   useProjectDirectory,
@@ -44,6 +45,7 @@ import {
   type LiveWorkflowStepState,
 } from "./charts/WorkflowRunFlowChart";
 import { EmptyState } from "./ui/EmptyState";
+import { AiGuardBlockCta } from "./suite/AiGuardBlockCta";
 import { StructuredDataView, StructuredDetailModal } from "./ui/StructuredDetailModal";
 import { PublishedWorkflowGraph } from "./workflows/PublishedWorkflowGraph";
 import { workflowLabel } from "./workflows/workflowGraphModel";
@@ -855,6 +857,34 @@ function RunDetail({
               }
             : {})}
         />
+      ) : null}
+      {detail &&
+      (detail.rawState === "blocked" ||
+        detail.liveSteps.some((step) => step.state === "awaiting_approval") ||
+        feedback?.kind === "refused") ? (
+        <AiGuardBlockCta
+          kind="approval"
+          inspect={detail.runId}
+          compact
+        />
+      ) : null}
+      {detail && detail.liveSteps.length > 0 ? (
+        <div
+          className="space-subcard space-stack"
+          data-testid="workflow-inline-step-logs"
+          role="region"
+          aria-label={t("m321.workflows.inlineStepLogsTitle")}
+        >
+          <strong>{t("m321.workflows.inlineStepLogsTitle")}</strong>
+          <ul className="space-list">
+            {detail.liveSteps.slice(-6).map((step) => (
+              <li key={step.id} className="space-list-row">
+                <span>{step.label}</span>
+                <span className="badge">{formatEnumLabel(step.state)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       {detail === null ? null : (
         <details className="ovpt-disclosure workflow-run-expert">
@@ -2286,13 +2316,7 @@ export function WorkflowRunPanel({
               className="control-button control-button-primary"
               data-testid="workflow-runs-empty-choose-project"
               onPress={() => {
-                const input = document.querySelector<HTMLInputElement>(
-                  '[data-tour="unleash-context-bar"] input',
-                );
-                if (input) {
-                  input.focus();
-                  input.click();
-                }
+                openShellContextSelector();
               }}
             >
               {t("empty.chooseProjectCta")}

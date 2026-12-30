@@ -344,6 +344,7 @@ export function MaintenanceSettings({
       />
 
       <ParityOperationDrawer
+        requireDiagnosticMode
         spaceId="settings"
         transport={transport}
         defaultAggregateId={generation}

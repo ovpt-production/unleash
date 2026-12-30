@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * M321 — Typed frontend helpers for Unleash inter-service BFF endpoints:
+ * - GET /api/v1/suite/pending-summary (LEV-04)
+ * - POST /api/v1/command/PublishArtifactToDam (LEV-01)
+ * - POST /api/v1/command/PromoteSkillToAifm (LEV-18)
+ */
+
+import { readWebBasePath } from "./webBridge";
+
+export type SuitePendingBucket = {
+  readonly kind: string;
+  readonly count: number;
+  readonly target_path: string;
+};
+
+export type SuitePendingItem = {
+  readonly id: string;
+  readonly kind: string;
+  readonly title: string;
+  readonly workspace: string;
+  readonly priority: "high" | "normal" | "low";
+  readonly created_at: string;
+  readonly expires_at: string | null;
+  readonly target_path: string;
+  readonly actor: string;
+};
+
+export type SuitePendingSummary = {
+  readonly app: string;
+  readonly total_pending: number;
+  readonly urgent_count: number;
+  readonly buckets: readonly SuitePendingBucket[];
+  readonly items: readonly SuitePendingItem[];
+  readonly generated_at: string;
+};
+
+export type PublishArtifactToDamInput = {
+  readonly dam_workspace_id: string;
+  readonly folder_id?: string | null;
+  readonly title: string;
+  readonly format?: "md" | "docx" | "pdf";
+  readonly content_markdown: string;
+  readonly reindex_aifm?: boolean;
+  readonly open_in_scribe?: boolean;
+  readonly correlation_id?: string;
+};
+
+export type PublishArtifactToDamResult = {
+  readonly status: "published" | "queued" | "deep_link_fallback";
+  readonly mode: "server_bridge" | "deep_link_fallback";
+  readonly asset_id: string | null;
+  readonly dam_workspace_id: string;
+  readonly title: string;
+  readonly format: string;
+  readonly scribe_params: {
+    readonly from: string;
+    readonly action: string;
+    readonly q: string;
+    readonly ws: string;
+  };
+  readonly correlation_id: string;
+  readonly audited_at: string;
+};
+
+export type PromoteSkillContractPayload = {
+  readonly skill_slug: string;
+  readonly version: string;
+  readonly source_app: "unleash";
+  readonly manifest: Record<string, unknown>;
+};
+
+export type PromoteSkillToAifmResult = {
+  readonly status: "promoted" | "deep_link_fallback";
+  readonly mode: "server_bridge" | "deep_link_fallback";
+  readonly contract: PromoteSkillContractPayload;
+  readonly correlation_id: string;
+  readonly audited_at: string;
+};
+
+export async function fetchSuitePendingSummary(
+  fetchImpl: typeof fetch = fetch,
+): Promise<SuitePendingSummary | null> {
+  if (typeof window === "undefined" || typeof fetchImpl !== "function") {
+    return null;
+  }
+  try {
+    const basePath = readWebBasePath();
+    const res = await fetchImpl(`${basePath}/api/v1/suite/pending-summary`, {
+      method: "GET",
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return null;
+    const parsed = (await res.json()) as SuitePendingSummary;
+    if (typeof parsed.total_pending !== "number") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function publishArtifactToDam(
+  payload: PublishArtifactToDamInput,
+  options?: { readonly csrfToken?: string | null; readonly fetchImpl?: typeof fetch },
+): Promise<PublishArtifactToDamResult> {
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const fallback: PublishArtifactToDamResult = {
+    status: "deep_link_fallback",
+    mode: "deep_link_fallback",
+    asset_id: null,
+    dam_workspace_id: payload.dam_workspace_id,
+    title: payload.title,
+    format: payload.format ?? "md",
+    scribe_params: {
+      from: "unleash",
+      action: "publish",
+      q: payload.title,
+      ws: payload.dam_workspace_id,
+    },
+    correlation_id: payload.correlation_id ?? `local-${String(Date.now())}`,
+    audited_at: new Date().toISOString(),
+  };
+
+  if (typeof fetchImpl !== "function") {
+    return fallback;
+  }
+  try {
+    const basePath = readWebBasePath();
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    };
+    if (options?.csrfToken) {
+      headers["X-Unleash-CSRF"] = options.csrfToken;
+    }
+    const res = await fetchImpl(`${basePath}/api/v1/command/PublishArtifactToDam`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      return fallback;
+    }
+    return (await res.json()) as PublishArtifactToDamResult;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function promoteSkillToAifm(
+  contract: PromoteSkillContractPayload,
+  options?: { readonly csrfToken?: string | null; readonly fetchImpl?: typeof fetch },
+): Promise<PromoteSkillToAifmResult> {
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const fallback: PromoteSkillToAifmResult = {
+    status: "deep_link_fallback",
+    mode: "deep_link_fallback",
+    contract,
+    correlation_id: `local-${String(Date.now())}`,
+    audited_at: new Date().toISOString(),
+  };
+
+  if (typeof fetchImpl !== "function") {
+    return fallback;
+  }
+  try {
+    const basePath = readWebBasePath();
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    };
+    if (options?.csrfToken) {
+      headers["X-Unleash-CSRF"] = options.csrfToken;
+    }
+    const res = await fetchImpl(`${basePath}/api/v1/command/PromoteSkillToAifm`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers,
+      body: JSON.stringify(contract),
+    });
+    if (!res.ok) {
+      return fallback;
+    }
+    return (await res.json()) as PromoteSkillToAifmResult;
+  } catch {
+    return fallback;
+  }
+}

@@ -460,6 +460,7 @@ export function AutomationsSpace({
   );
   const [sourcesText, setSourcesText] = useState(initialDefaults.sourcesText);
   const [pickedSource, setPickedSource] = useState("");
+  const [inlineCsvStatus, setInlineCsvStatus] = useState<string | null>(null);
   const [templateSearch, setTemplateSearch] = useState(
     () => readUrlSearchParam("autoSearch") ?? "",
   );
@@ -2690,6 +2691,72 @@ export function AutomationsSpace({
                 </Button>
               </div>
             ) : null}
+            <div
+              className="space-subcard space-stack space-mb-2"
+              data-testid="automation-inline-csv-import"
+            >
+              <label className="space-field">
+                <span>{t("m321.workflows.inlineCsvLabel")}</span>
+                <input
+                  type="file"
+                  accept=".csv,.tsv,text/csv"
+                  className="control-input"
+                  data-testid="automation-inline-csv-input"
+                  disabled={readOnlySession}
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    if (!file) return;
+                    const readPromise =
+                      typeof file.text === "function"
+                        ? file.text()
+                        : new Promise<string>((resolve, reject) => {
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              resolve(typeof reader.result === "string" ? reader.result : "");
+                            };
+                            reader.onerror = () => {
+                              reject(reader.error ?? new Error("CSV read failed"));
+                            };
+                            reader.readAsText(file);
+                          });
+                    void readPromise.then((raw) => {
+                      const lines = raw
+                        .split(/\r?\n/)
+                        .map((line) => line.trim())
+                        .filter((line) => line.length > 0);
+                      if (lines.length < 2) {
+                        setInlineCsvStatus(t("m321.workflows.inlineCsvTooShort"));
+                        return;
+                      }
+                      const sep = lines[0]?.includes(";") ? ";" : ",";
+                      const headers = (lines[0] ?? "")
+                        .split(sep)
+                        .map((h) => h.trim())
+                        .filter(Boolean);
+                      const dataRows = lines.length - 1;
+                      const ref = `csv://${file.name}`;
+                      setSourcesText((prev) => {
+                        const existing = splitNonEmptyLines(prev);
+                        return existing.includes(ref) ? prev : [...existing, ref].join("\n");
+                      });
+                      invalidateValidationAndPreview(true);
+                      setInlineCsvStatus(
+                        t("m321.workflows.inlineCsvValid", {
+                          file: file.name,
+                          rows: String(dataRows),
+                          cols: String(headers.length),
+                        }),
+                      );
+                    });
+                  }}
+                />
+              </label>
+              {inlineCsvStatus ? (
+                <p className="space-muted" role="status" data-testid="automation-inline-csv-status">
+                  {inlineCsvStatus}
+                </p>
+              ) : null}
+            </div>
             <div className="space-form-grid">
               <label className="space-field">
                 <span>{t("ui.spaces.AutomationsSpace.sources_une_par_ligne_e4d4de")}</span>
@@ -3310,6 +3377,7 @@ export function AutomationsSpace({
 
       {showParityDrawer ? (
         <ParityOperationDrawer
+        requireDiagnosticMode
           spaceId="workflows"
           transport={transport}
           projectId={projectId}

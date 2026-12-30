@@ -1320,6 +1320,7 @@ export function MissionsSpace({
         }}
       />
       <ParityOperationDrawer
+        requireDiagnosticMode
         spaceId="conversations"
         transport={transport}
         projectId={mission?.projectId || projectId}

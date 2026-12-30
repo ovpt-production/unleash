@@ -7,6 +7,7 @@ import { SmartField } from "../components/SmartField";
 import { TerminalPanel } from "../components/TerminalPanel";
 import { M0_TERMINAL_INITIAL } from "../data/m0Fixtures";
 import { buildSendTerminalInputCommand } from "../ipc/terminalInput";
+import { pushUnleashRoute } from "../ipc/router";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TerminalProjection, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
@@ -20,6 +21,7 @@ import {
   formatApprovalReason,
   formatEnumLabel,
   isValidUuid,
+  openShellContextSelector,
   readOptionalString,
   readString,
   readUrlSearchParam,
@@ -943,6 +945,12 @@ export function TerminalsSpace({
     !commandLocked &&
     hasTerminalTarget &&
     (isProcessActive || selectedProcess?.state === "suspect");
+  const canAutoAcquireLease =
+    !readOnlySession &&
+    !commandLocked &&
+    hasTerminalTarget &&
+    isProcessActive &&
+    selectedProcess?.state !== "suspect";
   const actionRevision = selectedProcess?.actionRevision ?? null;
   const hasControlLease = Boolean(selectedProcess?.leaseId);
   const canUseLease =
@@ -1261,13 +1269,7 @@ export function TerminalsSpace({
                     className="control-button control-button-primary"
                     data-testid="terminals-empty-choose-project"
                     onPress={() => {
-                      const input = document.querySelector<HTMLInputElement>(
-                        '[data-tour="unleash-context-bar"] input',
-                      );
-                      if (input) {
-                        input.focus();
-                        input.click();
-                      }
+                      openShellContextSelector();
                     }}
                   >
                     {t("empty.chooseProjectCta")}
@@ -1418,9 +1420,9 @@ export function TerminalsSpace({
                         : t("ui.spaces.TerminalsSpace.revision_de_controle_non_con_59ae63")}
               </p>
             ) : null}
-            {!readOnlySession && isProcessActive && !hasControlLease ? (
-              <p className="space-muted">
-                {t("ui.spaces.TerminalsSpace.prenez_le_controle_pour_ecri_73d9b0")}
+            {canAutoAcquireLease && !hasControlLease ? (
+              <p className="space-muted" data-testid="terminals-auto-lease-hint">
+                {t("m321.terminals.autoLeaseHint")}
               </p>
             ) : null}
 
@@ -1511,44 +1513,71 @@ export function TerminalsSpace({
               className="space-inline-form space-mt-2"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!canUseLease) return;
+                const canAutoAcquire =
+                  !canUseLease &&
+                  canAcquireControl &&
+                  Boolean(activeProject) &&
+                  Boolean(selectedProcess.terminalId);
+                if (!canUseLease && !canAutoAcquire) return;
                 const sentSeq = effectiveInputSeq;
-                const built = buildSendTerminalInputCommand({
-                  projectId: activeProject,
-                  terminalId: selectedProcess.terminalId,
-                  processRunUuid: selectedProcess.processRunUuid,
-                  leaseId: selectedProcess.leaseId,
-                  fence: selectedProcess.fence,
-                  controlRevision: selectedProcess.controlRevision,
-                  inputSeq: sentSeq,
-                  inputText: ptyInput,
-                });
-                if (!built) {
-                  return;
-                }
-                void cmd
-                  .submit("SendTerminalInput", {
+                void (async () => {
+                  let leaseIdToUse = selectedProcess.leaseId;
+                  let fenceToUse = selectedProcess.fence;
+                  let controlRevToUse = selectedProcess.controlRevision;
+                  if (!canUseLease && canAutoAcquire && activeProject && selectedProcess.terminalId) {
+                    const acqReceipt = await cmd.submitReceipt("AcquireTerminal", {
+                      projectId: activeProject,
+                      aggregateId: selectedProcess.terminalId,
+                      expectedRevision: selectedProcess.controlRevision,
+                      payload: {
+                        terminal_id: selectedProcess.terminalId,
+                        process_run_uuid: selectedProcess.processRunUuid,
+                        scope_revision: projectsDir.selectedProject?.revision ?? 1,
+                        control_mode: "exclusive",
+                      },
+                    });
+                    if (!acqReceipt) return;
+                    leaseIdToUse =
+                      acqReceipt.result_ref?.replace(/^terminal-lease:/, "") ??
+                      selectedProcess.leaseId ??
+                      acqReceipt.aggregate_id;
+                    controlRevToUse = acqReceipt.new_revision;
+                    fenceToUse = selectedProcess.fence;
+                  }
+                  const built = buildSendTerminalInputCommand({
+                    projectId: activeProject,
+                    terminalId: selectedProcess.terminalId,
+                    processRunUuid: selectedProcess.processRunUuid,
+                    leaseId: leaseIdToUse,
+                    fence: fenceToUse,
+                    controlRevision: controlRevToUse,
+                    inputSeq: sentSeq,
+                    inputText: ptyInput,
+                  });
+                  if (!built) {
+                    return;
+                  }
+                  const ok = await cmd.submit("SendTerminalInput", {
                     projectId: built.project_id,
                     aggregateId: built.aggregate_id,
                     expectedRevision: built.expected_revision,
                     payload: built.payload,
-                  })
-                  .then((ok) => {
-                    if (ok) {
-                      setDrafts((previous) =>
-                        previous[terminalKey] === ptyInput
-                          ? { ...previous, [terminalKey]: "" }
-                          : previous,
-                      );
-                      setInputSeqs((previous) => ({ ...previous, [terminalKey]: sentSeq + 1 }));
-                    } else {
-                      pendingPtyFocusRef.current = true;
-                      if (ptyInputRef.current && !ptyInputRef.current.disabled) {
-                        pendingPtyFocusRef.current = false;
-                        ptyInputRef.current.focus();
-                      }
-                    }
                   });
+                  if (ok) {
+                    setDrafts((previous) =>
+                      previous[terminalKey] === ptyInput
+                        ? { ...previous, [terminalKey]: "" }
+                        : previous,
+                    );
+                    setInputSeqs((previous) => ({ ...previous, [terminalKey]: sentSeq + 1 }));
+                  } else {
+                    pendingPtyFocusRef.current = true;
+                    if (ptyInputRef.current && !ptyInputRef.current.disabled) {
+                      pendingPtyFocusRef.current = false;
+                      ptyInputRef.current.focus();
+                    }
+                  }
+                })();
               }}
             >
               <label className="space-field">
@@ -1558,8 +1587,14 @@ export function TerminalsSpace({
                   className="control-input mono"
                   data-testid="terminals-pty-input"
                   value={ptyInput}
-                  placeholder={canUseLease ? "Saisir une commande" : undefined}
-                  disabled={!canUseLease}
+                  placeholder={
+                    canUseLease
+                      ? "Saisir une commande"
+                      : canAutoAcquireLease
+                        ? t("m321.terminals.autoLeasePlaceholder")
+                        : undefined
+                  }
+                  disabled={!canUseLease && !canAutoAcquireLease}
                   onChange={(e) => {
                     const value = e.currentTarget.value;
                     setDrafts((previous) => ({ ...previous, [terminalKey]: value }));
@@ -1569,8 +1604,10 @@ export function TerminalsSpace({
               <Button
                 type="submit"
                 className="control-button control-button-primary"
-                isDisabled={!canUseLease || !ptyInput.trim()}
-                isPending={pendingOperation === "SendTerminalInput"}
+                isDisabled={(!canUseLease && !canAutoAcquireLease) || !ptyInput.trim()}
+                isPending={
+                  pendingOperation === "SendTerminalInput" || pendingOperation === "AcquireTerminal"
+                }
               >
                 {t("ui.components.TerminalPanel.envoyer_au_terminal_ca5742")}{" "}
               </Button>
@@ -1587,10 +1624,42 @@ export function TerminalsSpace({
               >
                 {(page) => (
                   <>
-                    <pre className="mono space-code-preview">
+                    <pre
+                      className="mono space-code-preview"
+                      data-testid="terminal-continuous-log"
+                      onScroll={(event) => {
+                        const el = event.currentTarget;
+                        if (
+                          page.nextOffset !== null &&
+                          el.scrollTop + el.clientHeight >= el.scrollHeight - 24
+                        ) {
+                          setLogs({
+                            key: terminalKey,
+                            processRunUuid: selectedProcess.processRunUuid,
+                            offset: page.nextOffset,
+                          });
+                        }
+                      }}
+                    >
                       {formatPlainTerminalLog(page.lines)}
                     </pre>
                     <div className="space-actions space-mt-2">
+                      {logOffset > 0 ? (
+                        <Button
+                          className="control-button control-button-primary"
+                          data-testid="terminal-log-back-live"
+                          onPress={() => {
+                            setLogs({
+                              key: terminalKey,
+                              processRunUuid: selectedProcess.processRunUuid,
+                              offset: 0,
+                            });
+                            refreshLive();
+                          }}
+                        >
+                          {t("m321.terminals.backToLive")}
+                        </Button>
+                      ) : null}
                       <Button
                         className="control-button"
                         isDisabled={logOffset === 0}
@@ -2155,6 +2224,21 @@ export function TerminalsSpace({
         }}
       >
         <summary>{t("ui.spaces.TerminalsSpace.sauvegardes_et_restauration_3a551b")}</summary>
+        <div className="space-actions space-mb-2">
+          <span className="space-muted">{t("m321.backups.unifiedHint")}</span>
+          <Button
+            className="control-button"
+            data-testid="terminals-open-settings-backups"
+            onPress={() => {
+              if (typeof window !== "undefined") {
+                pushUnleashRoute({ destination: "settings", subView: "system/backups" });
+                window.dispatchEvent(new PopStateEvent("popstate"));
+              }
+            }}
+          >
+            {t("m321.backups.openSettingsBackups")}
+          </Button>
+        </div>
         {backupsInitialized ? (
           <BackupsPanel
             transport={transport}
@@ -2167,6 +2251,7 @@ export function TerminalsSpace({
       </details>
 
       <ParityOperationDrawer
+        requireDiagnosticMode
         spaceId="activity"
         transport={transport}
         projectId={activeProject}

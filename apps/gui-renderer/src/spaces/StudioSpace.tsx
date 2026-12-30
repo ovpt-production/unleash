@@ -544,6 +544,25 @@ export function StudioSpace({
     return loadSyncedSkills();
   }, [loadSyncedSkills]);
 
+  // M321 (UC-UNLEASH-018) : rafraîchir automatiquement les compétences AIFM au retour sur l’onglet.
+  useEffect(() => {
+    if (!shouldProbeSyncedSkills || typeof window === "undefined") return;
+    let lastAutoRefreshAt = Date.now();
+    const triggerRefresh = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastAutoRefreshAt < 15_000) return;
+      lastAutoRefreshAt = now;
+      loadSyncedSkills();
+    };
+    window.addEventListener("focus", triggerRefresh);
+    document.addEventListener("visibilitychange", triggerRefresh);
+    return () => {
+      window.removeEventListener("focus", triggerRefresh);
+      document.removeEventListener("visibilitychange", triggerRefresh);
+    };
+  }, [loadSyncedSkills, shouldProbeSyncedSkills]);
+
   const applyDraftSwitch = useCallback(
     (
       action:
@@ -1574,6 +1593,74 @@ export function StudioSpace({
                       >
                         {t("ui.spaces.StudioSpace.voir_le_role_et_ses_autorisa_059199")}{" "}
                       </Button>
+                      {isRoleDraft && !readOnlySession ? (
+                        <Button
+                          className="control-button control-button-primary"
+                          data-testid={`role-validate-and-publish-${entry.aggregateId}`}
+                          isDisabled={busy || commandBlocked}
+                          onPress={() => {
+                            const draftUuid = entry.aggregateId;
+                            if (!draftUuid || busy || commandBlocked) return;
+                            setOpenRoleLifecycleKey(key);
+                            void (async () => {
+                              let receiptIdToUse = selectedRoleReceiptId || "";
+                              if (!receiptIdToUse && activeProject) {
+                                const newReceiptId = newUuid();
+                                try {
+                                  await transport.submitCommand("DiscoverResources", {
+                                    command_id: newUuid(),
+                                    project_id: activeProject,
+                                    aggregate_id: draftUuid,
+                                    expected_revision: 0,
+                                    payload: { query: entry.id, resource_kind: "role" },
+                                  });
+                                  const rec = await transport.submitCommand(
+                                    "RecordDiscoveryDecision",
+                                    {
+                                      command_id: newUuid(),
+                                      project_id: activeProject,
+                                      aggregate_id: newReceiptId,
+                                      expected_revision: 0,
+                                      payload: {
+                                        kind: "role",
+                                        candidate: entry.id,
+                                        decision: "create_new",
+                                        source: "studio_inline",
+                                      },
+                                    },
+                                  );
+                                  receiptIdToUse = rec.aggregate_id || newReceiptId;
+                                  setRoleReceiptByDraft((prev) => {
+                                    const next = new Map(prev);
+                                    next.set(draftUuid, receiptIdToUse);
+                                    return next;
+                                  });
+                                } catch {
+                                  // Fall through to let authoritative command report if receipt required
+                                }
+                              }
+                              if (!roleValidated) {
+                                await command.submit("ValidateRole", {
+                                  projectId: activeProject,
+                                  aggregateId: draftUuid,
+                                  expectedRevision: effectiveRoleRevision,
+                                  payload: {},
+                                });
+                              }
+                              await command.submit("PublishRoleVersion", {
+                                projectId: activeProject,
+                                aggregateId: draftUuid,
+                                expectedRevision: effectiveRoleRevision,
+                                payload: receiptIdToUse
+                                  ? { discovery_receipt_id: receiptIdToUse }
+                                  : {},
+                              });
+                            })();
+                          }}
+                        >
+                          {t("m321.studio.roleValidateAndPublish")}
+                        </Button>
+                      ) : null}
                     </div>
                     {preview?.kind === "role" && preview.key === key ? (
                       <RegistryPreview
@@ -2175,6 +2262,7 @@ export function StudioSpace({
         }}
       />
       <ParityOperationDrawer
+        requireDiagnosticMode
         spaceId="skills"
         transport={transport}
         projectId={activeProject}

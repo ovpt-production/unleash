@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { Activity, ArrowRight, Cpu, RefreshCw, ShieldCheck, Wifi, WifiOff } from "lucide-react";
+import { AiGuardBlockCta } from "../suite/AiGuardBlockCta";
 import type { ConnectionNoticeState } from "../HomeConnectionNotice";
 import { profilePage, type ProviderProfileRow } from "../../ipc/providerProfileViews";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
@@ -837,6 +838,19 @@ export function GlobalHealthPill({
               )}
             </li>
           </ul>
+
+          {enterpriseManaged ? (
+            <div
+              className="ui-health-connection-section"
+              data-testid="enterprise-quota-summary"
+            >
+              <strong className="ui-health-connection-heading">
+                {t("m321.budgets.enterpriseQuotaTitle")}
+              </strong>
+              <p className="space-muted">{t("m321.budgets.enterpriseQuotaHint")}</p>
+              <AiGuardBlockCta kind="quota" compact />
+            </div>
+          ) : null}
 
           {runtime.runtimeMode === "web" ? (
             <div

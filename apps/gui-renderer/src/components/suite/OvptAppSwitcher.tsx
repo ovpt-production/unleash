@@ -13,6 +13,7 @@ export interface OvptAppSwitcherProps {
   readonly t: (key: string, params?: TranslationParams) => string;
   readonly overrides?: OvptSuiteOverrides;
   readonly locationOverride?: Pick<Location, "protocol" | "hostname" | "port">;
+  readonly pendingCount?: number;
   readonly className?: string;
 }
 
@@ -37,6 +38,7 @@ export function OvptAppSwitcher({
   t,
   overrides,
   locationOverride,
+  pendingCount = 0,
   className,
 }: OvptAppSwitcherProps) {
   const [open, setOpen] = useState(false);
@@ -115,6 +117,15 @@ export function OvptAppSwitcher({
           <rect x="6.5" y="11.5" width="3" height="3" rx="0.7" />
           <rect x="11.5" y="11.5" width="3" height="3" rx="0.7" />
         </svg>
+        {pendingCount > 0 ? (
+          <span
+            className="ovpt-suite-switcher-badge"
+            data-testid="ovpt-app-switcher-badge"
+            aria-label={t("m321.switcher.pendingBadge", { count: String(pendingCount) })}
+          >
+            {pendingCount > 99 ? "99+" : String(pendingCount)}
+          </span>
+        ) : null}
       </button>
 
       {open ? (
@@ -146,6 +157,14 @@ export function OvptAppSwitcher({
                 >
                   <span className="ovpt-suite-switcher-app-name" translate="no">
                     {t(keys.name)}
+                    {app.current && pendingCount > 0 ? (
+                      <span
+                        className="ovpt-suite-switcher-item-badge"
+                        data-testid={`ovpt-app-badge-${app.id}`}
+                      >
+                        {String(pendingCount)}
+                      </span>
+                    ) : null}
                   </span>
                   <span className="ovpt-suite-switcher-app-desc">{t(keys.desc)}</span>
                 </a>

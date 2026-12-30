@@ -42,6 +42,7 @@ export {
 
 const SHORTCUT_MODE_KEY = "unleash.gui.shortcutMode";
 const UI_SCALE_KEY = "unleash.gui.uiScale";
+export const DIAGNOSTIC_IPC_MODE_KEY = "unleash.gui.diagnosticIpcMode";
 export const THEME_PREFERENCE_KEY = "unleash.gui.theme";
 export const OVPT_THEME_STORAGE_KEY = "ovpt_theme";
 export const OVPT_THEME_COOKIE_NAME = "ovpt_theme";
@@ -443,4 +444,33 @@ export function writeUiScalePreference(scale: UiScalePercent): void {
     uiScaleMemoryOnly = true;
   }
   window.dispatchEvent(new CustomEvent(UI_PREFERENCES_CHANGED_EVENT, { detail: { scale } }));
+}
+
+export function readDiagnosticIpcModePreference(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  try {
+    return window.localStorage.getItem(DIAGNOSTIC_IPC_MODE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeDiagnosticIpcModePreference(enabled: boolean): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    if (enabled) {
+      window.localStorage.setItem(DIAGNOSTIC_IPC_MODE_KEY, "1");
+    } else {
+      window.localStorage.removeItem(DIAGNOSTIC_IPC_MODE_KEY);
+    }
+  } catch {
+    // Ignore restricted storage contexts.
+  }
+  window.dispatchEvent(
+    new CustomEvent(UI_PREFERENCES_CHANGED_EVENT, { detail: { diagnosticIpcMode: enabled } }),
+  );
 }

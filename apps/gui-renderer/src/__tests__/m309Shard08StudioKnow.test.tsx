@@ -788,9 +788,15 @@ describe("M309 Shard 08 — KnowledgeSpace & KnowledgeDiscovery", () => {
 
     expect(await screen.findByText("Décision de découverte consignée")).toBeVisible();
 
-    // AUI-0790 : lien Scribe canonique /doc/<id> sans fragment #doc/.
+    // AUI-0790 + M321 LEV-16 : lien Scribe canonique /doc/<id> avec contexte ?from=unleash&doc=&return=&lang=.
     const scribeLink = screen.getByTestId("knowledge-scribe-link");
-    expect(scribeLink).toHaveAttribute("href", "https://scribe.ovpt.test/doc/doc-finops-9");
+    const scribeHref = new URL(scribeLink.getAttribute("href") ?? "");
+    expect(`${scribeHref.origin}${scribeHref.pathname}`).toBe(
+      "https://scribe.ovpt.test/doc/doc-finops-9",
+    );
+    expect(scribeHref.searchParams.get("from")).toBe("unleash");
+    expect(scribeHref.searchParams.get("doc")).toBe("doc-finops-9");
+    expect(scribeHref.searchParams.get("return")).toBeTruthy();
 
     // AUI-0791 : confiance et type de source traduits en français dans Provenance.
     await user.click(screen.getByText("Provenance", { selector: "summary" }));

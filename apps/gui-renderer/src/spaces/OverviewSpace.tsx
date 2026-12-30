@@ -1315,7 +1315,7 @@ export function OverviewSpace({
         overview={displayedOverview}
         refresh={refresh}
       />
-      <ParityOperationDrawer spaceId="overview" transport={transport} projectId={projectId} />
+      <ParityOperationDrawer requireDiagnosticMode spaceId="overview" transport={transport} projectId={projectId} />
     </section>
   );
 }

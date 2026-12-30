@@ -342,9 +342,9 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
       weight: 1,
     });
 
-    // Ouverture du démarrage guidé dans Overview : pas de tiroir PAR "workflows" dupliqué
+    // M321 LEV-11 : ParityOperationDrawer est masqué par défaut (mode diagnostic IPC off) et unique en mode diagnostic
     await user.click(screen.getByRole("button", { name: /Préparer une automatisation/i }));
-    expect(screen.getAllByText(/Parité catalogue/i)).toHaveLength(1);
+    expect(screen.queryByText(/Parité catalogue/i)).toBeNull();
   });
 
   it("OverviewSpace : affiche un état disconnected/error explicite si GetDaemonStatus échoue", async () => {
@@ -540,7 +540,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
       await screen.findByRole("heading", { name: "Exécutions de workflow" }),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /Brouillons & Validation/i }));
+    await user.click(screen.getByRole("button", { name: /Modèles & Brouillons/i }));
     expect(await screen.findByText("Wf demo · v1")).toBeInTheDocument();
 
     await user.click(screen.getByText("Édition avancée et contrôle des exécutions"));
@@ -1618,9 +1618,14 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
       stream: { cursor: { stream_id: STREAM_ID, sequence: 7 } },
     });
 
-    // Test dans SettingsSpace (Maintenance) : tiroir structuré avec validation JSON et garde destructive
+    // Test dans SettingsSpace (Maintenance) : tiroir structuré masqué par défaut (M321 LEV-11) puis activé via Mode diagnostic IPC
     const firstRender = render(<SettingsSpace transport={transport} />);
     await user.click(screen.getByRole("tab", { name: "Système & Sauvegardes" }));
+    await user.click(screen.getByRole("button", { name: "Maintenance" }));
+    expect(screen.queryByText("Commandes avancées", { selector: "summary" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Affichage & raccourcis" }));
+    await user.selectOptions(screen.getByTestId("display-diagnostic-ipc-toggle"), "1");
     await user.click(screen.getByRole("button", { name: "Maintenance" }));
 
     await user.click(screen.getByText("Commandes avancées", { selector: "summary" }));
@@ -1641,6 +1646,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     expect(execBtn).toBeEnabled();
     await user.click(execBtn);
     expect(transport.commands("PurgeHistory")).toHaveLength(1);
+    window.localStorage.removeItem("unleash.display.diagnosticIpcMode.v1");
     firstRender.unmount();
 
     // Test SubscribeEvents via Activity drawer (reste ouvert et reçoit les notifications jusqu'à Arrêter)

@@ -35,6 +35,7 @@ const sectionDefs: ReadonlyArray<{ titleKey: string; items: readonly Destination
 
 export const ENTERPRISE_PRIMARY_DESTINATIONS: readonly Destination[] = [
   "chat",
+  "overview",
   "skills",
   "workspaces",
   "workflows",
@@ -42,14 +43,37 @@ export const ENTERPRISE_PRIMARY_DESTINATIONS: readonly Destination[] = [
 ];
 
 export const ENTERPRISE_ADVANCED_DESTINATIONS: readonly Destination[] = [
-  "overview",
   "reports",
   "conversations",
   "agents",
   "knowledge",
   "connectors",
-  "settings",
 ];
+
+export const ENTERPRISE_PINNED_FOOTER_DESTINATIONS: readonly Destination[] = ["settings"];
+
+const NAV_ADVANCED_OPEN_STORAGE_KEY = "unleash.nav.advancedOpen.v1";
+
+function readStoredAdvancedOpen(): boolean | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(NAV_ADVANCED_OPEN_STORAGE_KEY);
+    if (raw === "1") return true;
+    if (raw === "0") return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredAdvancedOpen(open: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(NAV_ADVANCED_OPEN_STORAGE_KEY, open ? "1" : "0");
+  } catch {
+    // Ignore storage restrictions.
+  }
+}
 
 const navigationDestinations = sectionDefs.flatMap((section) => section.items);
 // The guided automation destination stays addressable by the command palette.
@@ -115,7 +139,11 @@ export const ShellNavigation = memo(function ShellNavigation({
   const skillsDescId = useId();
   const activeTab = active === "automations" ? "workflows" : active;
   const activeIsAdvanced = ENTERPRISE_ADVANCED_DESTINATIONS.includes(activeTab);
-  const [advancedOpen, setAdvancedOpen] = useState<boolean>(() => isUnifiedNav && activeIsAdvanced);
+  const [advancedOpen, setAdvancedOpen] = useState<boolean>(() => {
+    if (!isUnifiedNav) return false;
+    if (activeIsAdvanced) return true;
+    return readStoredAdvancedOpen() ?? false;
+  });
 
   useEffect(() => {
     if (isUnifiedNav && activeIsAdvanced) {
@@ -132,8 +160,12 @@ export const ShellNavigation = memo(function ShellNavigation({
       return navigationDestinations;
     }
     return advancedOpen
-      ? [...ENTERPRISE_PRIMARY_DESTINATIONS, ...ENTERPRISE_ADVANCED_DESTINATIONS]
-      : ENTERPRISE_PRIMARY_DESTINATIONS;
+      ? [
+          ...ENTERPRISE_PRIMARY_DESTINATIONS,
+          ...ENTERPRISE_ADVANCED_DESTINATIONS,
+          ...ENTERPRISE_PINNED_FOOTER_DESTINATIONS,
+        ]
+      : [...ENTERPRISE_PRIMARY_DESTINATIONS, ...ENTERPRISE_PINNED_FOOTER_DESTINATIONS];
   }, [advancedOpen, isUnifiedNav]);
 
   const resolvedActor =
@@ -302,7 +334,11 @@ export const ShellNavigation = memo(function ShellNavigation({
               aria-controls={advancedOpen ? "shell-nav-advanced-section" : undefined}
               data-testid="nav-advanced-toggle"
               onClick={() => {
-                setAdvancedOpen((current) => !current);
+                setAdvancedOpen((current) => {
+                  const next = !current;
+                  writeStoredAdvancedOpen(next);
+                  return next;
+                });
               }}
             >
               {advancedOpen ? (
@@ -326,6 +362,17 @@ export const ShellNavigation = memo(function ShellNavigation({
                 )}
               </div>
             ) : null}
+          </div>
+          <div
+            role="tablist"
+            aria-label={destinationLabel("settings")}
+            aria-orientation="vertical"
+            className="nav-section nav-pinned-footer"
+            data-testid="nav-settings-footer"
+          >
+            {ENTERPRISE_PINNED_FOOTER_DESTINATIONS.map((id) =>
+              renderNavLink(id, destinationLabel(id)),
+            )}
           </div>
         </div>
       ) : (

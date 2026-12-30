@@ -184,15 +184,21 @@ export function ChatReferencePicker({
   transport,
   projectId,
   onSelect,
+  onSelectMany,
   onClose,
 }: {
   transport: TransportAdapter;
   projectId: string | null;
   onSelect: (reference: ChatReference) => void;
+  onSelectMany?: (references: readonly ChatReference[]) => void;
   onClose: () => void;
 }) {
   useI18n();
   const [input, setInput] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<
+    "all" | "skills" | "workflows" | "knowledge" | "projects"
+  >("all");
+  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const term = useSearchTerm(input);
   const [attempts, setAttempts] = useState({
     projects: 0,
@@ -438,6 +444,84 @@ export function ChatReferencePicker({
     }
   }
 
+  const filteredItems = useMemo(() => {
+    const projectItems = projectId !== null && projects.state === "ready" ? projects.data : [];
+    const workflowItems = [
+      ...(projectId !== null && workflows.state === "ready" ? workflows.data.items : []),
+      ...extraWorkflows.items,
+    ];
+    const skillItems = [
+      ...(skills.state === "ready" ? skills.data.items : []),
+      ...extraSkills.items,
+    ];
+    const knowledgeItems = [
+      ...(projectId !== null && knowledge.state === "ready" ? knowledge.data.items : []),
+      ...extraKnowledge.items,
+    ];
+    let listByCategory: ChatReference[];
+    switch (categoryFilter) {
+      case "projects":
+        listByCategory = projectItems;
+        break;
+      case "workflows":
+        listByCategory = workflowItems;
+        break;
+      case "skills":
+        listByCategory = skillItems;
+        break;
+      case "knowledge":
+        listByCategory = knowledgeItems;
+        break;
+      default:
+        listByCategory = allItems;
+    }
+    const q = term.trim().toLowerCase();
+    if (!q) return listByCategory;
+    return listByCategory.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q) ||
+        item.attachment.id.toLowerCase().includes(q),
+    );
+  }, [
+    allItems,
+    categoryFilter,
+    extraKnowledge.items,
+    extraSkills.items,
+    extraWorkflows.items,
+    knowledge,
+    projectId,
+    projects,
+    skills,
+    term,
+    workflows,
+  ]);
+
+  const toggleMultiSelection = (key: string) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const confirmMultiSelection = () => {
+    const chosen: ChatReference[] = [];
+    for (const key of selectedKeys) {
+      const ref = options.get(key);
+      if (ref) chosen.push(ref);
+    }
+    if (chosen.length === 0) return;
+    if (onSelectMany) {
+      onSelectMany(chosen);
+    } else {
+      for (const ref of chosen) {
+        onSelect(ref);
+      }
+    }
+  };
+
   return (
     <ModalOverlay
       className="chat-overlay"
@@ -450,10 +534,45 @@ export function ChatReferencePicker({
       <Modal className="chat-dialog-shell">
         <Dialog className="chat-dialog">
           <Heading slot="title">{t("ui.spaces.ChatSpace.ajouter_une_reference_ccaa72")}</Heading>
+          <div
+            className="space-actions"
+            role="group"
+            aria-label={t("ui.spaces.chat.ChatReferencePicker.rechercher_une_reference_def5a7")}
+            data-testid="chat-ref-category-filters"
+          >
+            {(
+              [
+                ["all", t("m321.chat.refFilterAll")],
+                ["skills", t("m321.chat.refFilterSkills")],
+                ...(projectId !== null
+                  ? ([
+                      ["workflows", t("m321.chat.refFilterWorkflows")],
+                      ["knowledge", t("m321.chat.refFilterKnowledge")],
+                      ["projects", t("m321.chat.refFilterProjects")],
+                    ] as const)
+                  : []),
+              ] as const
+            ).map(([cat, label]) => (
+              <button
+                key={cat}
+                type="button"
+                className={
+                  categoryFilter === cat ? "control-button control-button-primary" : "control-button"
+                }
+                data-testid={`chat-ref-filter-${cat}`}
+                aria-pressed={categoryFilter === cat}
+                onClick={() => {
+                  setCategoryFilter(cat);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <SmartField
             label={t("ui.spaces.chat.ChatReferencePicker.rechercher_une_reference_def5a7")}
-            options={[...options].map(([value, reference]) => ({
-              value,
+            options={filteredItems.map((reference) => ({
+              value: referenceKey(reference.attachment),
               label: reference.label,
               description: reference.description,
               keywords: [reference.attachment.id, ...(reference.keywords ?? [])],
@@ -478,6 +597,60 @@ export function ChatReferencePicker({
               if (reference) onSelect(reference);
             }}
           />
+          {filteredItems.length > 0 ? (
+            <ul
+              className="space-list chat-ref-multi-list"
+              data-testid="chat-ref-multi-list"
+              onScroll={(event) => {
+                const el = event.currentTarget;
+                if (el.scrollTop + el.clientHeight < el.scrollHeight - 24) return;
+                if (
+                  (categoryFilter === "all" || categoryFilter === "workflows") &&
+                  workflowNextCursor &&
+                  !extraWorkflows.loading
+                ) {
+                  void loadMoreWorkflows();
+                }
+                if (
+                  (categoryFilter === "all" || categoryFilter === "skills") &&
+                  skillsNextCursor &&
+                  !extraSkills.loading
+                ) {
+                  void loadMoreSkills();
+                }
+                if (
+                  (categoryFilter === "all" || categoryFilter === "knowledge") &&
+                  knowledgeNextCursor &&
+                  !extraKnowledge.loading
+                ) {
+                  void loadMoreKnowledge();
+                }
+              }}
+            >
+              {filteredItems.map((reference) => {
+                const key = referenceKey(reference.attachment);
+                const checked = selectedKeys.has(key);
+                return (
+                  <li key={key} className="space-list-row">
+                    <label className="space-checkbox">
+                      <input
+                        type="checkbox"
+                        data-testid={`chat-ref-checkbox-${reference.attachment.id}`}
+                        checked={checked}
+                        onChange={() => {
+                          toggleMultiSelection(key);
+                        }}
+                      />
+                      <span>
+                        <strong>{reference.label}</strong>
+                        <span className="chat-muted"> · {reference.description}</span>
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
           {knowledgeWarnings.length > 0 ? (
             <p className="chat-muted" role="status">
               {t("ui.spaces.chat.ChatReferencePicker.connaissances_couverture_ou__45b0fb")}{" "}
@@ -566,9 +739,20 @@ export function ChatReferencePicker({
               {t("ui.spaces.chat.ChatReferencePicker.impossible_de_charger_la_pag_85f3f9")}{" "}
             </p>
           ) : null}
-          <Button className="control-button" onPress={onClose}>
-            {t("shell.close")}{" "}
-          </Button>
+          <div className="space-actions">
+            {selectedKeys.size > 0 ? (
+              <Button
+                className="control-button control-button-primary"
+                data-testid="chat-ref-confirm-multi"
+                onPress={confirmMultiSelection}
+              >
+                {t("m321.chat.refAttachCount", { count: String(selectedKeys.size) })}
+              </Button>
+            ) : null}
+            <Button className="control-button" onPress={onClose}>
+              {t("shell.close")}{" "}
+            </Button>
+          </div>
         </Dialog>
       </Modal>
     </ModalOverlay>

@@ -1402,10 +1402,11 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
       </NavigationTargetContext.Provider>,
     );
 
-    // AUI-4494 : après consommation de nonce=1, quitter Exécutions vers Journal et Automatisations reste sur l’onglet choisi.
+    // AUI-4494 + M321 LEV-13 : après consommation de nonce=1, quitter Exécutions vers Journal et Automatisations (via Modèles & Brouillons) reste sur l’onglet choisi.
     await user.click(screen.getByRole("button", { name: "Journal" }));
     expect(await screen.findByRole("heading", { name: "Workflows · Journal" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Automatisations" }));
+    await user.click(screen.getByRole("button", { name: "Modèles & Brouillons" }));
+    await user.click(screen.getByTestId("workflow-mode-automations"));
     expect(
       await screen.findByRole("heading", { name: "Workflows · Automatisations" }),
     ).toBeVisible();

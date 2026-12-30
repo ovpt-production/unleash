@@ -1238,6 +1238,16 @@ async fn route_request(
         (Method::GET, "/api/v1/operations") => {
             handle_list_operations(req.headers(), req.verified_aiguard.as_ref(), peer, state).await
         }
+        (Method::GET, "/api/v1/suite/pending-summary") => {
+            handle_suite_pending_summary(req.headers(), req.verified_aiguard.as_ref(), peer, state)
+                .await
+        }
+        (Method::POST, "/api/v1/command/PublishArtifactToDam") => {
+            handle_publish_artifact_to_dam(req, peer, state).await
+        }
+        (Method::POST, "/api/v1/command/PromoteSkillToAifm") => {
+            handle_promote_skill_to_aifm(req, peer, state).await
+        }
         (Method::POST, "/api/v1/markdown") => handle_markdown(req, peer, state).await,
         (Method::GET, "/api/v1/events") => handle_sse_events(req, peer, state).await,
         (Method::POST, "/api/v1/secrets/import-write-only") => {
@@ -1295,6 +1305,7 @@ fn is_known_api_path(path: &str) -> bool {
             | "/api/v1/skills/synced"
             | "/api/v1/skills/sync"
             | "/api/v1/operations"
+            | "/api/v1/suite/pending-summary"
             | "/api/v1/markdown"
             | "/api/v1/events"
             | "/api/v1/secrets/import-write-only"
@@ -3766,6 +3777,354 @@ async fn handle_list_operations(
     build_json_response(StatusCode::OK, &ops, peer.is_secure, &[], false)
 }
 
+async fn handle_suite_pending_summary(
+    headers: &HeaderMap,
+    verified_aiguard: Option<&crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Response<BoxBody<Bytes, std::io::Error>> {
+    let (_, session, active_ws) = match require_authenticated_session_with_workspace(
+        headers,
+        verified_aiguard,
+        None,
+        peer,
+        state,
+        false,
+        false,
+    )
+    .await
+    {
+        Ok(triple) => triple,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
+
+    let op_actor = ipc_operator_actor_for_session(&session.actor_label);
+    let empty_input = || GuiQueryInput {
+        project_id: None,
+        payload: serde_json::Map::new(),
+    };
+    const SUMMARY_QUERY_TIMEOUT: Duration = Duration::from_millis(1_200);
+
+    let (recovery_res, alerts_res, missions_res) = tokio::join!(
+        tokio::time::timeout(
+            SUMMARY_QUERY_TIMEOUT,
+            state.core.execute_query_as_operator(
+                OperationName::InspectRecovery,
+                empty_input(),
+                op_actor.as_deref(),
+            ),
+        ),
+        tokio::time::timeout(
+            SUMMARY_QUERY_TIMEOUT,
+            state.core.execute_query_as_operator(
+                OperationName::ListAlerts,
+                empty_input(),
+                op_actor.as_deref(),
+            ),
+        ),
+        tokio::time::timeout(
+            SUMMARY_QUERY_TIMEOUT,
+            state.core.execute_query_as_operator(
+                OperationName::ListMissions,
+                empty_input(),
+                op_actor.as_deref(),
+            ),
+        ),
+    );
+
+    let mut recovery_val = recovery_res.ok().and_then(Result::ok).map(|r| r.result);
+    let mut alerts_val = alerts_res.ok().and_then(Result::ok).map(|r| r.result);
+    let mut missions_val = missions_res.ok().and_then(Result::ok).map(|r| r.result);
+
+    if let Some(ref ws) = active_ws {
+        if let Some(ref mut v) = recovery_val {
+            let _ = filter_query_response_for_workspace(
+                state,
+                ws.clone(),
+                OperationName::InspectRecovery,
+                None,
+                &session.actor_label,
+                v,
+            );
+        }
+        if let Some(ref mut v) = alerts_val {
+            let _ = filter_query_response_for_workspace(
+                state,
+                ws.clone(),
+                OperationName::ListAlerts,
+                None,
+                &session.actor_label,
+                v,
+            );
+        }
+        if let Some(ref mut v) = missions_val {
+            let _ = filter_query_response_for_workspace(
+                state,
+                ws.clone(),
+                OperationName::ListMissions,
+                None,
+                &session.actor_label,
+                v,
+            );
+        }
+    }
+
+    let default_ws = active_ws.as_deref().unwrap_or("default");
+    let summary = crate::suite::build_pending_summary_from_values(
+        recovery_val.as_ref(),
+        alerts_val.as_ref(),
+        missions_val.as_ref(),
+        default_ws,
+        &session.actor_label,
+    );
+    build_json_response(StatusCode::OK, &summary, peer.is_secure, &[], false)
+}
+
+async fn handle_publish_artifact_to_dam(
+    req: WebRequest,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Response<BoxBody<Bytes, std::io::Error>> {
+    let (_, session, active_ws) = match require_authenticated_session(
+        req.headers(),
+        req.verified_aiguard.as_ref(),
+        peer,
+        state,
+        true,
+    )
+    .await
+    {
+        Ok(triple) => triple,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
+    if session.read_only {
+        return build_error_response(
+            &HttpApiError::forbidden(
+                "Accès lecture seule (rôle viewer) : publication d'artefact DAM interdite.",
+            ),
+            peer.is_secure,
+        );
+    }
+
+    let body = match read_bounded_body(req, MAX_GUI_PAYLOAD_BYTES, state.body_read_timeout).await {
+        Ok(b) => b,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
+    let payload: crate::suite::PublishArtifactToDamRequest = match serde_json::from_slice(&body) {
+        Ok(p) => p,
+        Err(err) => {
+            return build_error_response(
+                &HttpApiError::bad_request(format!("PublishArtifactToDam invalide : {err}")),
+                peer.is_secure,
+            );
+        }
+    };
+    if let Err(err) = crate::suite::validate_publish_artifact_request(&payload) {
+        return build_error_response(&err, peer.is_secure);
+    }
+    if let Some(ref ws) = active_ws
+        && ws != payload.dam_workspace_id.trim()
+        && !session
+            .authorized_workspaces
+            .iter()
+            .any(|allowed| allowed == payload.dam_workspace_id.trim())
+    {
+        return build_error_response(
+            &HttpApiError::forbidden(
+                "Espace DAM cible hors périmètre autorisé pour la session active.",
+            ),
+            peer.is_secure,
+        );
+    }
+
+    let fallback = crate::suite::build_publish_artifact_fallback(&payload);
+    let airgap_enforced = resolve_local_only_enforced(state, None);
+    let allowlist = crate::suite::read_suite_bridge_allowlist_from_env();
+    let bridge_env = std::env::var("UNLEASH_DAM_BRIDGE_URL")
+        .ok()
+        .or_else(|| std::env::var("DAM_BRIDGE_BASE_URL").ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+
+    if let Some(raw_bridge) = bridge_env {
+        let base_url =
+            match crate::suite::validate_suite_bridge_url(&raw_bridge, airgap_enforced, &allowlist)
+            {
+                Ok(u) => u,
+                Err(reason) => {
+                    tracing::warn!(
+                        error_code = "DAM_BRIDGE_URL_BLOCKED",
+                        actor = %session.actor_label,
+                        reason = %reason,
+                        "URL bridge DAM rejetée par politique anti-SSRF / Airgap"
+                    );
+                    return build_error_response(&HttpApiError::forbidden(reason), peer.is_secure);
+                }
+            };
+        let target_path = format!(
+            "v1/workspaces/{}/artifacts/ingest",
+            payload.dam_workspace_id.trim()
+        );
+        if let Ok(target_url) = base_url.join(&target_path)
+            && let Ok(serialized_body) = serde_json::to_vec(&payload)
+            && let Ok(client) = reqwest::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+            && let Ok(resp) = client
+                .post(target_url)
+                .header(CONTENT_TYPE, "application/json")
+                .header("X-OVPT-Correlation-Id", &fallback.correlation_id)
+                .header("X-OVPT-Source-App", "unleash")
+                .body(serialized_body)
+                .send()
+                .await
+            && resp.status().is_success()
+        {
+            let asset_id = resp
+                .bytes()
+                .await
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .and_then(|v| {
+                    v.get("asset_id")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                });
+            let published = crate::suite::PublishArtifactToDamResponse {
+                status: String::from("published"),
+                mode: String::from("server_bridge"),
+                asset_id,
+                ..fallback
+            };
+            tracing::info!(
+                actor = %session.actor_label,
+                correlation_id = %published.correlation_id,
+                workspace = %published.dam_workspace_id,
+                "PublishArtifactToDam exécuté via bridge serveur"
+            );
+            return build_json_response(StatusCode::OK, &published, peer.is_secure, &[], false);
+        }
+    }
+
+    tracing::info!(
+        actor = %session.actor_label,
+        correlation_id = %fallback.correlation_id,
+        workspace = %fallback.dam_workspace_id,
+        "PublishArtifactToDam servi en mode repli structuré Scribe"
+    );
+    build_json_response(StatusCode::OK, &fallback, peer.is_secure, &[], false)
+}
+
+async fn handle_promote_skill_to_aifm(
+    req: WebRequest,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Response<BoxBody<Bytes, std::io::Error>> {
+    let (_, session, _) = match require_authenticated_session(
+        req.headers(),
+        req.verified_aiguard.as_ref(),
+        peer,
+        state,
+        true,
+    )
+    .await
+    {
+        Ok(triple) => triple,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
+    if session.read_only {
+        return build_error_response(
+            &HttpApiError::forbidden(
+                "Accès lecture seule (rôle viewer) : promotion de compétence vers AIFM interdite.",
+            ),
+            peer.is_secure,
+        );
+    }
+
+    let body = match read_bounded_body(req, MAX_GUI_PAYLOAD_BYTES, state.body_read_timeout).await {
+        Ok(b) => b,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
+    let payload: crate::suite::PromoteSkillToAifmRequest = match serde_json::from_slice(&body) {
+        Ok(p) => p,
+        Err(err) => {
+            return build_error_response(
+                &HttpApiError::bad_request(format!("PromoteSkillToAifm invalide : {err}")),
+                peer.is_secure,
+            );
+        }
+    };
+    let contract = match crate::suite::validate_promote_skill_request(&payload) {
+        Ok(c) => c,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
+    let fallback =
+        crate::suite::build_promote_skill_fallback(contract, payload.correlation_id.as_deref());
+
+    let airgap_enforced = resolve_local_only_enforced(state, None);
+    let allowlist = crate::suite::read_suite_bridge_allowlist_from_env();
+    let bridge_env = std::env::var("UNLEASH_AIFM_BRIDGE_URL")
+        .ok()
+        .or_else(|| std::env::var("AIFM_BRIDGE_BASE_URL").ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+
+    if let Some(raw_bridge) = bridge_env {
+        let base_url =
+            match crate::suite::validate_suite_bridge_url(&raw_bridge, airgap_enforced, &allowlist)
+            {
+                Ok(u) => u,
+                Err(reason) => {
+                    tracing::warn!(
+                        error_code = "AIFM_BRIDGE_URL_BLOCKED",
+                        actor = %session.actor_label,
+                        reason = %reason,
+                        "URL bridge AIFM rejetée par politique anti-SSRF / Airgap"
+                    );
+                    return build_error_response(&HttpApiError::forbidden(reason), peer.is_secure);
+                }
+            };
+        if let Ok(target_url) = base_url.join("api/v1/console/skills/promote")
+            && let Ok(serialized_body) = serde_json::to_vec(&fallback.contract)
+            && let Ok(client) = reqwest::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+            && let Ok(resp) = client
+                .post(target_url)
+                .header(CONTENT_TYPE, "application/json")
+                .header("X-OVPT-Correlation-Id", &fallback.correlation_id)
+                .header("X-OVPT-Source-App", "unleash")
+                .body(serialized_body)
+                .send()
+                .await
+            && resp.status().is_success()
+        {
+            let promoted = crate::suite::PromoteSkillToAifmResponse {
+                status: String::from("promoted"),
+                mode: String::from("server_bridge"),
+                ..fallback
+            };
+            tracing::info!(
+                actor = %session.actor_label,
+                correlation_id = %promoted.correlation_id,
+                skill_slug = %promoted.contract.skill_slug,
+                "PromoteSkillToAifm exécuté via bridge serveur"
+            );
+            return build_json_response(StatusCode::OK, &promoted, peer.is_secure, &[], false);
+        }
+    }
+
+    tracing::info!(
+        actor = %session.actor_label,
+        correlation_id = %fallback.correlation_id,
+        skill_slug = %fallback.contract.skill_slug,
+        "PromoteSkillToAifm servi en mode repli structuré AIFM"
+    );
+    build_json_response(StatusCode::OK, &fallback, peer.is_secure, &[], false)
+}
+
 async fn authorize_query_workspace(
     state: &WebAppState,
     ws: &str,
@@ -4432,6 +4791,9 @@ mod cldb_404_tests;
 
 #[cfg(test)]
 mod m314_security_audit_tests;
+
+#[cfg(test)]
+mod m321_suite_tests;
 
 async fn handle_secret_import_write_only(
     req: WebRequest,

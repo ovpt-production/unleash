@@ -174,6 +174,8 @@ export function WorkspaceIntegration({
     target: string;
     selection: string;
   } | null>(null);
+  const [retireAfterPublish, setRetireAfterPublish] = useState(false);
+  const [oneClickBusy, setOneClickBusy] = useState(false);
   const submitted = useRef<{ target: string; selection: string } | null>(null);
   const command = useSpaceCommand(transport, (operation, receipt) => {
     if (operation === "PrepareIntegration" && submitted.current) {
@@ -219,10 +221,14 @@ export function WorkspaceIntegration({
   const hexValid = isValidGitObjectIdHex(trimmedHex, expectedOidFormat);
   const hexInvalid = trimmedHex.length > 0 && !hexValid;
 
+  const latestRunningRun = useMemo(() => {
+    if (runs.length === 0) return undefined;
+    return [...runs].sort((a, b) => (b.startedAtMs ?? 0) - (a.startedAtMs ?? 0))[0];
+  }, [runs]);
   const selectedRun = manualRunMode
     ? undefined
     : (runs.find((run) => run.id === selectedRunId) ??
-      (!advancedRunId && selectedRunId === null && runs.length === 1 ? runs[0] : undefined));
+      (!advancedRunId && selectedRunId === null ? latestRunningRun : undefined));
   const runId = selectedRun?.id ?? advancedRunId.trim();
   // AUI-3421 : lorsque l’exécution est saisie manuellement, relire GetRun pour en retrouver la mission.
   const manualRunRequest = useMemo<GuiQueryInput | null>(
@@ -564,9 +570,81 @@ export function WorkspaceIntegration({
           </div>
         </CatalogDetails>
       ) : null}
+      <div className="space-stack">
+        {source.worktreeId ? (
+          <label className="space-checkbox">
+            <input
+              type="checkbox"
+              data-testid="workspace-integrate-retire-after"
+              checked={retireAfterPublish}
+              disabled={readOnlySession || busy || oneClickBusy}
+              onChange={(e) => {
+                setRetireAfterPublish(e.currentTarget.checked);
+              }}
+            />
+            <span>{t("m321.workspaces.integrateRetireAfter")}</span>
+          </label>
+        ) : null}
+      </div>
       <div className="space-actions">
         <Button
           className="control-button control-button-primary"
+          data-testid="workspace-integrate-one-click"
+          isDisabled={!canPrepare || oneClickBusy}
+          isPending={oneClickBusy}
+          onPress={() => {
+            if (!source.headOid || !missionId || !canPrepare || oneClickBusy) return;
+            setOneClickBusy(true);
+            submitted.current = { target: targetRef, selection };
+            void (async () => {
+              try {
+                const prepReceipt = await command.submitReceipt("PrepareIntegration", {
+                  projectId: activeProject,
+                  payload: {
+                    repo_id: activeRepoId,
+                    mission_id: missionId,
+                    source_oid: source.headOid,
+                    target_ref: targetRef,
+                    expected_target_oid: {
+                      format: expectedOidFormat,
+                      hex: trimmedHex,
+                    },
+                    strategy,
+                    workflow_run_id: runId,
+                    policy_version: policyVersion,
+                    required_validation_ids: [],
+                  },
+                });
+                if (!prepReceipt || prepReceipt.state !== "completed") return;
+                const candidatePrefix = "integration-candidate:";
+                const candidateId =
+                  prepReceipt.result_ref && prepReceipt.result_ref.startsWith(candidatePrefix)
+                    ? prepReceipt.result_ref.slice(candidatePrefix.length)
+                    : prepReceipt.aggregate_id;
+                const pubReceipt = await command.submitReceipt("PublishIntegration", {
+                  projectId: activeProject,
+                  aggregateId: candidateId,
+                  expectedRevision: prepReceipt.new_revision,
+                  payload: { target_ref: targetRef },
+                });
+                if (pubReceipt && retireAfterPublish && source.worktreeId) {
+                  await command.submitReceipt("RetireWorktree", {
+                    projectId: activeProject,
+                    aggregateId: source.worktreeId,
+                    expectedRevision: 1,
+                    payload: { worktree_id: source.worktreeId, reason: "Retired after publish" },
+                  });
+                }
+              } finally {
+                setOneClickBusy(false);
+              }
+            })();
+          }}
+        >
+          {t("m321.workspaces.integrateOneClick", { branch: targetName || "main" })}
+        </Button>
+        <Button
+          className="control-button"
           isDisabled={!canPrepare}
           onPress={() => {
             if (!source.headOid || !missionId || !canPrepare) return;

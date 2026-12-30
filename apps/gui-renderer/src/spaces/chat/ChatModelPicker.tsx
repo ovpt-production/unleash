@@ -12,6 +12,7 @@ import {
 } from "react-aria-components";
 import { RefreshCw } from "lucide-react";
 import { Icon } from "../../components/Icons";
+import { AiGuardBlockCta } from "../../components/suite/AiGuardBlockCta";
 import { LocalProviderProfileForm } from "../../components/LocalProviderProfileForm";
 import { ProviderProbeOutcome } from "../../components/ProviderProbeOutcome";
 import { SmartField } from "../../components/SmartField";
@@ -1389,8 +1390,87 @@ function LocalChatModelPicker({
     }
   }
 
+  const [inlineQualifying, setInlineQualifying] = useState(false);
+  const [inlineQualifiedNotice, setInlineQualifiedNotice] = useState<string | null>(null);
+  const recommendedReadyProfile = useMemo(
+    () =>
+      choices.find(
+        (profile) =>
+          isProfileUsable(profile) &&
+          (profile.qualification === "qualified" || profile.qualification === "ready") &&
+          profile.reference !== selected?.reference,
+      ) ?? null,
+    [choices, selected],
+  );
+  const isSelectedBlockedOrUnqualified = Boolean(
+    selected &&
+      (exactSuspended ||
+        (!isProfileDetailQualified(exact) &&
+          selected.qualification !== "qualified" &&
+          selected.qualification !== "ready")),
+  );
+
   return (
     <div className="chat-models">
+      {isSelectedBlockedOrUnqualified ? (
+        <div
+          className="space-warning-box space-actions"
+          role="status"
+          data-testid="chat-model-recovery-banner"
+        >
+          <span>{t("m321.chat.modelBlockedTitle")}</span>
+          {recommendedReadyProfile ? (
+            <Button
+              className="control-button control-button-primary"
+              data-testid="chat-model-switch-recommended"
+              isDisabled={writeLocked}
+              onPress={() => {
+                setChosen(recommendedReadyProfile);
+                setInlineQualifiedNotice(null);
+              }}
+            >
+              {t("m321.chat.modelSwitchRecommended", {
+                model: formatFriendlyModelLabel(recommendedReadyProfile.model),
+              })}
+            </Button>
+          ) : null}
+          {selected && !exactSuspended && !writeLocked ? (
+            <Button
+              className="control-button"
+              data-testid="chat-model-qualify-inline"
+              isPending={inlineQualifying}
+              isDisabled={inlineQualifying}
+              onPress={() => {
+                setInlineQualifying(true);
+                setInlineQualifiedNotice(null);
+                void transport
+                  .submitCommand("TestProviderProfile", {
+                    command_id: newUuid(),
+                    project_id: selected.projectId,
+                    aggregate_id: selected.id,
+                    expected_revision: exact?.version ?? 1,
+                    payload: { profile_id: selected.id },
+                  })
+                  .then(() => {
+                    setInlineQualifiedNotice(t("m321.chat.modelQualified"));
+                    refresh();
+                  })
+                  .finally(() => {
+                    setInlineQualifying(false);
+                  });
+              }}
+            >
+              {inlineQualifying ? t("m321.chat.modelQualifying") : t("m321.chat.modelQualifyHere")}
+            </Button>
+          ) : null}
+          <AiGuardBlockCta kind="model" query={selected?.model ?? null} compact />
+        </div>
+      ) : null}
+      {inlineQualifiedNotice ? (
+        <p className="space-muted" role="status" data-testid="chat-model-qualified-notice">
+          {inlineQualifiedNotice}
+        </p>
+      ) : null}
       <DialogTrigger
         isOpen={open}
         onOpenChange={(nextOpen) => {

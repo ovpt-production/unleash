@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
+import { AiGuardBlockCta } from "../components/suite/AiGuardBlockCta";
 import { SmartField } from "../components/SmartField";
 import { isK8sManagedWorkspace, resolvePersistentWorkspaceInfo } from "../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../ipc/runtimeContext";
@@ -788,6 +789,22 @@ export function ConnectorsSpace({
                             )}{" "}
                           </p>
                         )}
+                        <div className="space-actions space-mt-1">
+                          <AiGuardBlockCta
+                            kind="simulate"
+                            workspaceId={activeProject}
+                            domain={account.provider}
+                            compact
+                            testId={`connector-aiguard-simulate-${account.id}`}
+                          />
+                          <AiGuardBlockCta
+                            kind="secret"
+                            workspaceId={activeProject}
+                            query={account.secretRefId ?? account.id}
+                            compact
+                            testId={`connector-aiguard-secret-${account.id}`}
+                          />
+                        </div>
                         <CatalogDetails
                           title={t("ui.spaces.ConnectorsSpace.details_techniques_du_compte_20f9c5")}
                         >
@@ -1467,6 +1484,7 @@ export function ConnectorsSpace({
         }}
       />
       <ParityOperationDrawer
+        requireDiagnosticMode
         spaceId="settings"
         groupFilter={["PAR-SETTINGS-02"]}
         transport={transport}

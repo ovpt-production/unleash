@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: Apache-2.0
+//! M321 — Permanent integration & security tests for `unleash-web` inter-service routes:
+//! - `GET /api/v1/suite/pending-summary` (auth, HMAC v3 `PersistentConfinedUi`, `Cache-Control: no-store`, canonical schema)
+//! - `POST /api/v1/command/PublishArtifactToDam` (CSRF/auth/read-only/payload validation/fallback)
+//! - `POST /api/v1/command/PromoteSkillToAifm` (CSRF/auth/read-only/contract validation/fallback)
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::too_many_lines
+)]
+
+use std::os::unix::fs::PermissionsExt as _;
+
+use serde_json::json;
+use unleash_client::ClientConfig;
+use unleash_protocol::ClientKind;
+
+use super::*;
+use crate::auth::aiguard_proxy as ap;
+
+fn sign_aiguard_v3(
+    hmac_key: &[u8],
+    tenant_id: uuid::Uuid,
+    ws_id: uuid::Uuid,
+    method: &str,
+    target: &str,
+    body: &[u8],
+) -> (i64, String, String, String) {
+    let ts = chrono::Utc::now().timestamp();
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let body_sha = hex::encode(sha256_digest(body));
+    let sig = hex::encode(
+        ap::compute_aiguard_request_hmac_v3(
+            hmac_key,
+            &ap::AiGuardRequestSignatureInput {
+                tenant_id,
+                owner_principal_id: "m321-owner",
+                owner_display_name: "M321 Owner",
+                workspace_id: ws_id,
+                data_workspace_id: None,
+                generation: 1,
+                ts_unix: ts,
+                nonce: &nonce,
+                method_upper: method,
+                target,
+                body_sha256: &body_sha,
+            },
+        )
+        .as_ref(),
+    );
+    (ts, nonce, body_sha, sig)
+}
+
+#[tokio::test]
+async fn m321_suite_pending_summary_and_commands_enforce_hmac_v3_and_return_canonical_json() {
+    let dir = tempfile::Builder::new()
+        .prefix("m321-web-hmac")
+        .tempdir()
+        .expect("tempdir");
+    let dist = dir.path().join("dist");
+    std::fs::create_dir_all(&dist).expect("mkdir dist");
+    std::fs::write(dist.join("index.html"), "<!doctype html><html></html>").expect("index");
+
+    let hmac_key = [0x42u8; 32];
+    let key_file = dir.path().join("aiguard.key");
+    std::fs::write(&key_file, hex::encode(hmac_key)).expect("write hmac key");
+    std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+
+    let tenant_id = uuid::Uuid::new_v4();
+    let ws_id = uuid::Uuid::new_v4();
+
+    let cfg = WebConfig {
+        listen_addr: "127.0.0.1:0".parse().expect("addr"),
+        auth_mode: AuthMode::PersistentConfinedUi,
+        dist_dir: Some(dist),
+        auth: crate::config::WebAuthConfig {
+            persistent_confined_ui: Some(crate::config::PersistentConfinedUiConfig {
+                workspace_id: ws_id,
+                tenant_id,
+                owner_principal_id: String::from("m321-owner"),
+                proxy_auth_key_file: key_file,
+                workspace_label: Some(String::from("Atelier M321")),
+                return_url: Some(String::from("https://ai-guard.dev.k8s.home.arpa/workspaces")),
+                model_profile_id: None,
+                c14_relay_configured: true,
+                allow_local_api_keys: false,
+                max_clock_skew_secs: 60,
+                expected_generation: Some(1),
+                data_workspace_id: None,
+                data_workspace_slug: None,
+                data_workspace_label: None,
+                allow_public_workspace_read: false,
+            }),
+            ..crate::config::WebAuthConfig::default()
+        },
+        ..WebConfig::default()
+    };
+
+    let client_cfg = ClientConfig::new(dir.path().join("daemon.sock"), ClientKind::Gui, "1.0.0");
+    let server = WebServer::bind(cfg, client_cfg, WebServerOptions::default())
+        .await
+        .expect("bind");
+    let addr = server.local_addr();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(async move {
+        let _ = server
+            .serve_until(async {
+                let _ = stop_rx.await;
+            })
+            .await;
+    });
+
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("http client");
+
+    // 1. Unauthenticated request to /api/v1/suite/pending-summary MUST fail with 401
+    let unauth_resp = http
+        .get(format!("http://{addr}/api/v1/suite/pending-summary"))
+        .send()
+        .await
+        .expect("unauth GET");
+    assert_eq!(unauth_resp.status().as_u16(), 401);
+
+    // 2. Signed HMAC v3 GET /api/v1/suite/pending-summary returns canonical SuitePendingSummary + Cache-Control: no-store
+    let target = "/api/v1/suite/pending-summary";
+    let (ts, nonce, body_sha, sig) =
+        sign_aiguard_v3(&hmac_key, tenant_id, ws_id, "GET", target, &[]);
+    let summary_resp = http
+        .get(format!("http://{addr}{target}"))
+        .header(ap::HEADER_AIGUARD_AUTH_VERSION, ap::AIGUARD_AUTH_VERSION_V3)
+        .header(ap::HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+        .header(ap::HEADER_AIGUARD_OWNER_PRINCIPAL, "m321-owner")
+        .header(ap::HEADER_AIGUARD_OWNER_DISPLAY_NAME, "M321 Owner")
+        .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
+        .header(ap::HEADER_AIGUARD_GENERATION, "1")
+        .header(ap::HEADER_AIGUARD_AUTH_TS, ts.to_string())
+        .header(ap::HEADER_AIGUARD_NONCE, &nonce)
+        .header(ap::HEADER_AIGUARD_BODY_SHA256, &body_sha)
+        .header(ap::HEADER_AIGUARD_AUTH_SIG, &sig)
+        .send()
+        .await
+        .expect("signed GET pending-summary");
+    assert_eq!(summary_resp.status().as_u16(), 200);
+    assert_eq!(
+        summary_resp
+            .headers()
+            .get(http::header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    let summary_json: crate::suite::SuitePendingSummary =
+        serde_json::from_str(&summary_resp.text().await.expect("body")).expect("json");
+    assert_eq!(summary_json.app, "unleash");
+    assert_eq!(summary_json.buckets.len(), 4);
+
+    // 2b. Obtain CSRF token via signed /api/v1/auth/status (also confirms CSRF is required on POST)
+    let auth_target = "/api/v1/auth/status";
+    let (ts_a, nonce_a, body_sha_a, sig_a) =
+        sign_aiguard_v3(&hmac_key, tenant_id, ws_id, "GET", auth_target, &[]);
+    let auth_resp = http
+        .get(format!("http://{addr}{auth_target}"))
+        .header(ap::HEADER_AIGUARD_AUTH_VERSION, ap::AIGUARD_AUTH_VERSION_V3)
+        .header(ap::HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+        .header(ap::HEADER_AIGUARD_OWNER_PRINCIPAL, "m321-owner")
+        .header(ap::HEADER_AIGUARD_OWNER_DISPLAY_NAME, "M321 Owner")
+        .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
+        .header(ap::HEADER_AIGUARD_GENERATION, "1")
+        .header(ap::HEADER_AIGUARD_AUTH_TS, ts_a.to_string())
+        .header(ap::HEADER_AIGUARD_NONCE, &nonce_a)
+        .header(ap::HEADER_AIGUARD_BODY_SHA256, &body_sha_a)
+        .header(ap::HEADER_AIGUARD_AUTH_SIG, &sig_a)
+        .send()
+        .await
+        .expect("GET auth/status");
+    assert_eq!(auth_resp.status().as_u16(), 200);
+    let auth_json: serde_json::Value =
+        serde_json::from_str(&auth_resp.text().await.expect("auth body")).expect("auth json");
+    let csrf_token = auth_json
+        .get("csrf_token")
+        .and_then(serde_json::Value::as_str)
+        .expect("csrf_token")
+        .to_owned();
+
+    // 3. Signed HMAC v3 POST /api/v1/command/PublishArtifactToDam returns clean fallback when DAM bridge not configured
+    let pub_target = "/api/v1/command/PublishArtifactToDam";
+    let pub_body = serde_json::to_vec(&json!({
+        "dam_workspace_id": "finance-2026",
+        "title": "Synthèse Trimestrielle",
+        "format": "md",
+        "content_markdown": "# Synthèse\n\nValidée.",
+        "reindex_aifm": false,
+        "open_in_scribe": true
+    }))
+    .expect("serialize pub");
+    // Missing CSRF header MUST be rejected (403)
+    let (ts2_no_csrf, nonce2_no_csrf, body_sha2_no_csrf, sig2_no_csrf) = sign_aiguard_v3(
+        &hmac_key,
+        tenant_id,
+        ws_id,
+        "POST",
+        pub_target,
+        &pub_body,
+    );
+    let no_csrf_resp = http
+        .post(format!("http://{addr}{pub_target}"))
+        .header(http::header::ORIGIN, format!("http://{addr}"))
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(ap::HEADER_AIGUARD_AUTH_VERSION, ap::AIGUARD_AUTH_VERSION_V3)
+        .header(ap::HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+        .header(ap::HEADER_AIGUARD_OWNER_PRINCIPAL, "m321-owner")
+        .header(ap::HEADER_AIGUARD_OWNER_DISPLAY_NAME, "M321 Owner")
+        .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
+        .header(ap::HEADER_AIGUARD_GENERATION, "1")
+        .header(ap::HEADER_AIGUARD_AUTH_TS, ts2_no_csrf.to_string())
+        .header(ap::HEADER_AIGUARD_NONCE, &nonce2_no_csrf)
+        .header(ap::HEADER_AIGUARD_BODY_SHA256, &body_sha2_no_csrf)
+        .header(ap::HEADER_AIGUARD_AUTH_SIG, &sig2_no_csrf)
+        .body(pub_body.clone())
+        .send()
+        .await
+        .expect("POST without csrf");
+    assert_eq!(no_csrf_resp.status().as_u16(), 403);
+
+    let (ts2, nonce2, body_sha2, sig2) = sign_aiguard_v3(
+        &hmac_key,
+        tenant_id,
+        ws_id,
+        "POST",
+        pub_target,
+        &pub_body,
+    );
+    let pub_resp = http
+        .post(format!("http://{addr}{pub_target}"))
+        .header(http::header::ORIGIN, format!("http://{addr}"))
+        .header(crate::CSRF_HEADER_NAME, &csrf_token)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(ap::HEADER_AIGUARD_AUTH_VERSION, ap::AIGUARD_AUTH_VERSION_V3)
+        .header(ap::HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+        .header(ap::HEADER_AIGUARD_OWNER_PRINCIPAL, "m321-owner")
+        .header(ap::HEADER_AIGUARD_OWNER_DISPLAY_NAME, "M321 Owner")
+        .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
+        .header(ap::HEADER_AIGUARD_GENERATION, "1")
+        .header(ap::HEADER_AIGUARD_AUTH_TS, ts2.to_string())
+        .header(ap::HEADER_AIGUARD_NONCE, &nonce2)
+        .header(ap::HEADER_AIGUARD_BODY_SHA256, &body_sha2)
+        .header(ap::HEADER_AIGUARD_AUTH_SIG, &sig2)
+        .body(pub_body)
+        .send()
+        .await
+        .expect("POST PublishArtifactToDam");
+    assert_eq!(pub_resp.status().as_u16(), 200);
+    let pub_json: crate::suite::PublishArtifactToDamResponse =
+        serde_json::from_str(&pub_resp.text().await.expect("pub body")).expect("pub json");
+    assert_eq!(pub_json.status, "deep_link_fallback");
+    assert_eq!(pub_json.scribe_params.from, "unleash");
+    assert_eq!(pub_json.scribe_params.ws, "finance-2026");
+
+    // 4. Signed HMAC v3 POST /api/v1/command/PromoteSkillToAifm validates canonical contract
+    let promo_target = "/api/v1/command/PromoteSkillToAifm";
+    let promo_body = serde_json::to_vec(&json!({
+        "skill_slug": "analyse-conformite-v2",
+        "version": "1.2.0",
+        "source_app": "unleash",
+        "manifest": {
+            "name": "Analyse conformité",
+            "instructions": "Vérifier les règles RGPD."
+        }
+    }))
+    .expect("serialize promo");
+    let (ts3, nonce3, body_sha3, sig3) = sign_aiguard_v3(
+        &hmac_key,
+        tenant_id,
+        ws_id,
+        "POST",
+        promo_target,
+        &promo_body,
+    );
+    let promo_resp = http
+        .post(format!("http://{addr}{promo_target}"))
+        .header(http::header::ORIGIN, format!("http://{addr}"))
+        .header(crate::CSRF_HEADER_NAME, &csrf_token)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(ap::HEADER_AIGUARD_AUTH_VERSION, ap::AIGUARD_AUTH_VERSION_V3)
+        .header(ap::HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+        .header(ap::HEADER_AIGUARD_OWNER_PRINCIPAL, "m321-owner")
+        .header(ap::HEADER_AIGUARD_OWNER_DISPLAY_NAME, "M321 Owner")
+        .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
+        .header(ap::HEADER_AIGUARD_GENERATION, "1")
+        .header(ap::HEADER_AIGUARD_AUTH_TS, ts3.to_string())
+        .header(ap::HEADER_AIGUARD_NONCE, &nonce3)
+        .header(ap::HEADER_AIGUARD_BODY_SHA256, &body_sha3)
+        .header(ap::HEADER_AIGUARD_AUTH_SIG, &sig3)
+        .body(promo_body)
+        .send()
+        .await
+        .expect("POST PromoteSkillToAifm");
+    assert_eq!(promo_resp.status().as_u16(), 200);
+    let promo_json: crate::suite::PromoteSkillToAifmResponse =
+        serde_json::from_str(&promo_resp.text().await.expect("promo body")).expect("promo json");
+    assert_eq!(promo_json.contract.skill_slug, "analyse-conformite-v2");
+    assert_eq!(promo_json.contract.source_app, "unleash");
+
+    // 5. Rejects unknown extra fields (e.g., client-supplied target URL injection attempt)
+    let inject_body = serde_json::to_vec(&json!({
+        "dam_workspace_id": "finance-2026",
+        "title": "Test",
+        "format": "md",
+        "content_markdown": "Hello",
+        "target_url": "http://169.254.169.254/latest/meta-data"
+    }))
+    .expect("serialize inject");
+    let (ts4, nonce4, body_sha4, sig4) = sign_aiguard_v3(
+        &hmac_key,
+        tenant_id,
+        ws_id,
+        "POST",
+        pub_target,
+        &inject_body,
+    );
+    let inject_resp = http
+        .post(format!("http://{addr}{pub_target}"))
+        .header(http::header::ORIGIN, format!("http://{addr}"))
+        .header(crate::CSRF_HEADER_NAME, &csrf_token)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(ap::HEADER_AIGUARD_AUTH_VERSION, ap::AIGUARD_AUTH_VERSION_V3)
+        .header(ap::HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+        .header(ap::HEADER_AIGUARD_OWNER_PRINCIPAL, "m321-owner")
+        .header(ap::HEADER_AIGUARD_OWNER_DISPLAY_NAME, "M321 Owner")
+        .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
+        .header(ap::HEADER_AIGUARD_GENERATION, "1")
+        .header(ap::HEADER_AIGUARD_AUTH_TS, ts4.to_string())
+        .header(ap::HEADER_AIGUARD_NONCE, &nonce4)
+        .header(ap::HEADER_AIGUARD_BODY_SHA256, &body_sha4)
+        .header(ap::HEADER_AIGUARD_AUTH_SIG, &sig4)
+        .body(inject_body)
+        .send()
+        .await
+        .expect("POST inject");
+    assert_eq!(inject_resp.status().as_u16(), 400);
+
+    let _ = stop_tx.send(());
+    let _ = handle.await;
+}

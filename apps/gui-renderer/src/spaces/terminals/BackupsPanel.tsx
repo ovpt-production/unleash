@@ -484,6 +484,33 @@ export function BackupsPanel({
         });
         setRestoreConfirmTarget(null);
         setRestoreCancelNotice(null);
+        if (receipt.state === "completed") {
+          const createdId = receipt.aggregate_id;
+          lastBackupTargetRef.current = createdId;
+          void transport
+            .submitCommand("ValidateBackup", {
+              command_id: newUuid(),
+              project_id: null,
+              aggregate_id: createdId,
+              expected_revision: receipt.new_revision,
+              payload: { backup_id: createdId },
+            })
+            .then((valReceipt) => {
+              if (valReceipt.state === "completed") {
+                setValidatedBackupsById((prev) => {
+                  const next = new Map(prev);
+                  next.set(createdId, {
+                    checkedAt: formatLocalizedTimeString(new Date()),
+                    ref: valReceipt.result_ref ?? null,
+                  });
+                  return next;
+                });
+              }
+            })
+            .catch(() => {
+              // Best-effort auto-validation; user can still click ValidateBackup manually.
+            });
+        }
       } else if (op === "ValidateBackup") {
         const targetBackup = lastBackupTargetRef.current ?? effectiveBackupId;
         if (targetBackup) {
@@ -938,6 +965,11 @@ export function BackupsPanel({
                         })}
                 </span>
               </div>
+            ) : null}
+            {effectiveBackupId && validatedBackupsById.has(effectiveBackupId) ? (
+              <span className="badge badge-success space-mb-1" data-testid="backup-integrity-verified">
+                {t("m321.backups.integrityVerified")}
+              </span>
             ) : null}
             <details className="ovpt-disclosure local-disclosure">
               <summary>

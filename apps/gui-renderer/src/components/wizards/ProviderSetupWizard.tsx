@@ -554,6 +554,7 @@ function ProviderSetupWizardSession({
   const [step2ErrorField, setStep2ErrorField] = useState<"endpoint" | "maxInflight" | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [autoTestAndDefault, setAutoTestAndDefault] = useState(true);
   const [cleaningUp, setCleaningUp] = useState(false);
   const [cleanupError, setCleanupError] = useState<{
     readonly message: string;
@@ -1517,6 +1518,33 @@ function ProviderSetupWizardSession({
         return;
       }
       savedFinalRef.current = true;
+      if (autoTestAndDefault) {
+        const savedProfileId = profileIdRef.current;
+        const savedVersion = committedStateRef.current.version;
+        if (savedProfileId) {
+          try {
+            await transport.submitCommand("TestProviderProfile", {
+              command_id: newUuid(),
+              project_id: scope,
+              aggregate_id: savedProfileId,
+              expected_revision: savedVersion,
+              payload: { profile_id: savedProfileId },
+            });
+          } catch {
+            // Best-effort auto-qualification; profile is already persisted.
+          }
+          try {
+            if (typeof window !== "undefined") {
+              window.localStorage.setItem(
+                `unleash.chat.profile.${scope ?? "global"}`,
+                savedProfileId,
+              );
+            }
+          } catch {
+            // Ignore restricted storage.
+          }
+        }
+      }
       clearWizardDraft(scope);
       onSaved();
       if (mountedRef.current) {
@@ -2453,6 +2481,19 @@ function ProviderSetupWizardSession({
                     </details>
                   </>
                 ) : null}
+
+                <label className="space-checkbox">
+                  <input
+                    type="checkbox"
+                    data-testid="provider-wizard-auto-test-default"
+                    checked={autoTestAndDefault}
+                    disabled={saving}
+                    onChange={(event) => {
+                      setAutoTestAndDefault(event.currentTarget.checked);
+                    }}
+                  />
+                  <span>{t("m321.provider.autoTestAndDefault")}</span>
+                </label>
 
                 {saveError ? (
                   <div className="space-error-box space-stack" role="alert">
