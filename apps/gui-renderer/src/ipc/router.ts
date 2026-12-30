@@ -2,6 +2,7 @@
 import type { Destination } from "../components/ShellNavigation";
 import type { NavigationTarget } from "./navigationTarget";
 import { readWebBasePath, sanitizeWebBasePath } from "./webBridge";
+import { t } from "../i18n";
 
 export type { Destination };
 
@@ -46,18 +47,38 @@ const VALID_DESTINATIONS: ReadonlySet<string> = new Set<Destination>([
 
 const DESTINATION_TITLES: Readonly<Record<Destination, string>> = {
   chat: "Chat",
-  overview: "Vue d'ensemble",
+  get overview() {
+    return t("ui.ipc.router.vue_d_ensemble_23bca7");
+  },
   workflows: "Workflows",
-  automations: "Automatisations",
-  conversations: "Missions & Échanges",
+  get automations() {
+    return t("nav.dest.automations");
+  },
+  get conversations() {
+    return t("ui.ipc.router.missions_echanges_436dcd");
+  },
   agents: "Agents",
-  knowledge: "Connaissances",
-  activity: "Activité et terminaux",
-  reports: "Rapports",
-  skills: "Compétences",
-  connectors: "Connecteurs",
-  workspaces: "Espaces de travail",
-  settings: "Paramètres",
+  get knowledge() {
+    return t("ui.ipc.router.connaissances_ca209b");
+  },
+  get activity() {
+    return t("shell.activityHeading");
+  },
+  get reports() {
+    return t("ui.ipc.router.rapports_db7d9f");
+  },
+  get skills() {
+    return t("nav.enterprise.skills");
+  },
+  get connectors() {
+    return t("nav.dest.connectors");
+  },
+  get workspaces() {
+    return t("ui.ipc.router.espaces_de_travail_4ec862");
+  },
+  get settings() {
+    return t("ui.ipc.router.parametres_ef8f01");
+  },
 };
 
 const VALID_SETTINGS_SUBVIEWS: ReadonlySet<string> = new Set([

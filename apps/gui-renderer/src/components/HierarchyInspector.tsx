@@ -34,6 +34,7 @@ import {
 } from "./hierarchyData";
 import { rolePolicyLabel, useRoleModelPolicy, type RolePolicyReader } from "./useRoleModelPolicy";
 import { TechnicalDetails } from "./ui/TechnicalDetails";
+import { t, useI18n } from "../i18n";
 
 export type HierarchyMission = {
   id: string;
@@ -80,13 +81,15 @@ function missionAvailableOperations(
 
 function missionTransitionNotice(state: string | undefined): string | null {
   if (!state || state === "unknown") {
-    return "État de la mission non confirmé : actualisez pour connaître les commandes disponibles.";
+    return t("ui.components.HierarchyInspector.etat_de_la_mission_non_confi_2bf2da");
   }
   if (TERMINAL_MISSION_STATES.has(state)) {
-    return `Mission terminée (${formatEnumLabel(state)}) : aucune pause ni reprise disponible.`;
+    return t("ui.components.HierarchyInspector.mission_terminee_p0_aucune_p_132d65", {
+      p0: formatEnumLabel(state),
+    });
   }
   if (state === "proposed") {
-    return "Mission à l’état « Proposée » : pause et reprise indisponibles.";
+    return t("ui.components.HierarchyInspector.mission_a_l_etat_proposee_pa_bb573a");
   }
   return null;
 }
@@ -178,6 +181,7 @@ export function HierarchyInspector({
   onOpenDecision: (() => void) | undefined;
   onSelectEvent: (item: TimelineEventItem) => void;
 }) {
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const isReadOnly = readOnly || runtime.remoteSession?.read_only === true;
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -314,12 +318,12 @@ export function HierarchyInspector({
               items: prev.key === requestScopeKey ? prev.items : [],
               nextCursor: cursorToFetch,
               loading: false,
-              error: "Impossible de charger les exécutions suivantes.",
+              error: t("ui.components.HierarchyInspector.impossible_de_charger_les_ex_f88ca9"),
             };
           });
         },
       );
-  }, [activeExtraInv?.loading, agentId, invocationsNextCursor, projectId, scopeKey, transport]);
+  }, [activeExtraInv?.loading, agentId, invocationsNextCursor, projectId, scopeKey, transport, t]);
 
   const loadMoreTerminals = useCallback(() => {
     if (!agentId || !projectId || !terminalsNextCursor || activeExtraTerm?.loading) return;
@@ -361,12 +365,12 @@ export function HierarchyInspector({
               items: prev.key === requestScopeKey ? prev.items : [],
               nextCursor: cursorToFetch,
               loading: false,
-              error: "Impossible de charger les terminaux suivants.",
+              error: t("ui.components.HierarchyInspector.impossible_de_charger_les_te_e2af77"),
             };
           });
         },
       );
-  }, [activeExtraTerm?.loading, agentId, projectId, scopeKey, terminalsNextCursor, transport]);
+  }, [activeExtraTerm?.loading, agentId, projectId, scopeKey, terminalsNextCursor, transport, t]);
 
   const detail =
     agentRead.state === "ready" &&
@@ -441,20 +445,20 @@ export function HierarchyInspector({
     ? eventLabel(event)
     : parent && agent
       ? `${parent.name} → ${agent.name}`
-      : (agent?.name ?? "Sélection");
+      : (agent?.name ?? t("ui.components.HierarchyInspector.selection_ac0002"));
   const eventText = event ? eventDescription(event) : null;
 
   return (
     <aside
       ref={inspectorRef}
       className="hierarchy-inspector"
-      aria-label="Détail de la sélection"
+      aria-label={t("ui.components.HierarchyInspector.detail_de_la_selection_54b3f6")}
       data-testid="hierarchy-inspector"
     >
       <div className="hierarchy-inspector-header">
         <h4>{detailTitle}</h4>
         <Button ref={closeRef} className="control-button" onPress={onClose}>
-          Fermer le détail
+          {t("ui.components.HierarchyInspector.fermer_le_detail_37e25c")}{" "}
         </Button>
       </div>
       {event ? (
@@ -465,10 +469,18 @@ export function HierarchyInspector({
             </time>
           ) : null}
           {eventText ? <p>{eventText}</p> : null}
-          {agent ? <p>Agent lié · {agent.name}</p> : null}
-          {eventMission ? <p>Mission liée · {eventMission.title}</p> : null}
+          {agent ? (
+            <p>
+              {t("ui.components.HierarchyInspector.agent_lie_f8ed4d")} {agent.name}
+            </p>
+          ) : null}
+          {eventMission ? (
+            <p>
+              {t("ui.components.HierarchyInspector.mission_liee_487c92")} {eventMission.title}
+            </p>
+          ) : null}
           <TechnicalDetails
-            title="Détails techniques de l’événement"
+            title={t("ui.components.HierarchyInspector.details_techniques_de_l_even_5fcca5")}
             entries={[
               { label: "Type", value: event.envelope.event_type },
               {
@@ -486,39 +498,39 @@ export function HierarchyInspector({
           />
         </>
       ) : parent ? (
-        <p>Rattachement organisationnel enregistré</p>
+        <p>{t("ui.components.HierarchyInspector.rattachement_organisationnel_959c39")}</p>
       ) : null}
 
       {agent ? (
         <dl className="space-kv-list">
           <div>
-            <dt>Niveau hiérarchique</dt>
+            <dt>{t("ui.components.HierarchyInspector.niveau_hierarchique_713918")}</dt>
             <dd>
               {agent.node.level} · {LEVEL_ROLE[agent.node.level]}
             </dd>
           </div>
           {agent.node.role && agent.node.role !== "non renseigné" ? (
             <div>
-              <dt>Rôle</dt>
+              <dt>{t("ui.components.HierarchyInspector.role_8b8247")}</dt>
               <dd>{formatAgentRoleLabel(agent.node.role)}</dd>
             </div>
           ) : null}
           <div>
-            <dt>État d’activité</dt>
+            <dt>{t("ui.components.HierarchyInspector.etat_d_activite_86c421")}</dt>
             <dd>{formatEnumLabel(agent.node.logicalState)}</dd>
           </div>
           {roleVersionId ? (
             <div>
-              <dt>Rôle publié</dt>
+              <dt>{t("ui.components.HierarchyDiagram.role_publie_8bb2bc")}</dt>
               <dd title={roleVersionId}>
                 {policy.roleName
                   ? `${policy.roleName}${policy.roleVersion !== undefined ? ` v${String(policy.roleVersion)}` : ""}`
-                  : "Rôle publié"}
+                  : t("ui.components.HierarchyDiagram.role_publie_8bb2bc")}
               </dd>
             </div>
           ) : null}
           <div>
-            <dt>Politique modèle du rôle</dt>
+            <dt>{t("ui.components.HierarchyInspector.politique_modele_du_role_687b0b")}</dt>
             <dd>{policyLabel}</dd>
           </div>
           {linkedMission ? (
@@ -529,7 +541,7 @@ export function HierarchyInspector({
           ) : null}
           {agent.node.model !== "non renseigné" ? (
             <div>
-              <dt>Modèle</dt>
+              <dt>{t("ui.components.CloudProviderProfileForm.modele_985317")}</dt>
               <dd>{agent.node.model}</dd>
             </div>
           ) : null}
@@ -543,14 +555,14 @@ export function HierarchyInspector({
       ) : null}
 
       {agent && invokeReq ? (
-        <section aria-label="Exécutions liées">
-          <h5>Exécutions</h5>
+        <section aria-label={t("ui.components.HierarchyInspector.executions_liees_3606df")}>
+          <h5>{t("ui.components.HierarchyInspector.executions_a6d49e")}</h5>
           <QueryStateView
             reading={invocationsRead}
             emptyCheck={() => allInvocations.length === 0}
-            emptyLabel="Aucune exécution enregistrée pour cet agent."
-            loadingLabel="Chargement des exécutions…"
-            errorLabel="Exécutions indisponibles."
+            emptyLabel={t("ui.components.HierarchyInspector.aucune_execution_enregistree_aa4988")}
+            loadingLabel={t("ui.components.HierarchyInspector.chargement_des_executions_084bc1")}
+            errorLabel={t("ui.components.HierarchyInspector.executions_indisponibles_d93ab6")}
             onRetry={onRefresh}
           >
             {() => (
@@ -571,7 +583,7 @@ export function HierarchyInspector({
                             if (item.runId) onOpenRun(item.runId);
                           }}
                         >
-                          Ouvrir le run lié
+                          {t("ui.components.HierarchyInspector.ouvrir_le_run_lie_9e50f5")}{" "}
                         </Button>
                       ) : null}
                       {item.revision !== null && projectId ? (
@@ -589,10 +601,12 @@ export function HierarchyInspector({
                               setPendingInterrupt(item);
                             }}
                           >
-                            Interrompre
+                            {t("ui.components.HierarchyInspector.interrompre_f36bd2")}{" "}
                           </Button>
                         ) : (
-                          <span className="space-muted">Interruption indisponible</span>
+                          <span className="space-muted">
+                            {t("ui.components.HierarchyInspector.interruption_indisponible_bbf6b6")}
+                          </span>
                         )
                       ) : null}
                     </li>
@@ -606,15 +620,20 @@ export function HierarchyInspector({
                       onPress={loadMoreInvocations}
                     >
                       {activeExtraInv?.loading === true
-                        ? "Chargement des exécutions…"
-                        : "Charger plus d’exécutions"}
+                        ? t("ui.components.HierarchyInspector.chargement_des_executions_084bc1")
+                        : t("ui.components.HierarchyInspector.charger_plus_d_executions_636889")}
                     </Button>
                     <span className="space-muted">
-                      {allInvocations.length} affichées · d’autres exécutions existent.
+                      {allInvocations.length}{" "}
+                      {t(
+                        "ui.components.HierarchyInspector.affichees_d_autres_execution_6dd713",
+                      )}{" "}
                     </span>
                     {onOpenActivity ? (
                       <Button className="control-button" onPress={onOpenActivity}>
-                        Voir l’historique complet
+                        {t(
+                          "ui.components.HierarchyInspector.voir_l_historique_complet_f0d0fd",
+                        )}{" "}
                       </Button>
                     ) : null}
                   </div>
@@ -629,13 +648,17 @@ export function HierarchyInspector({
           </QueryStateView>
           <InlineConfirmDialog
             open={pendingInterrupt !== null && !isReadOnly}
-            title="Confirmer l’interruption de l’exécution ?"
+            title={t("ui.components.HierarchyInspector.confirmer_l_interruption_de__25592f")}
             description={
               pendingInterrupt
-                ? `Une demande d’interruption va être envoyée pour l’exécution ${pendingInterrupt.id.slice(0, 8)} (${formatEnumLabel(pendingInterrupt.state)}) de ${agent.name}.`
+                ? t("ui.components.HierarchyInspector.une_demande_d_interruption_v_733e13", {
+                    p0: pendingInterrupt.id.slice(0, 8),
+                    p1: formatEnumLabel(pendingInterrupt.state),
+                    p2: agent.name,
+                  })
                 : ""
             }
-            confirmLabel="Confirmer l’interruption"
+            confirmLabel={t("ui.components.HierarchyInspector.confirmer_l_interruption_a67901")}
             tone="warning"
             isPending={mutationBlocked}
             testId="hierarchy-interrupt-confirm"
@@ -668,14 +691,14 @@ export function HierarchyInspector({
       ) : null}
 
       {agent && terminalsReq ? (
-        <section aria-label="Terminaux liés">
-          <h5>Terminaux liés</h5>
+        <section aria-label={t("ui.components.HierarchyInspector.terminaux_lies_f29929")}>
+          <h5>{t("ui.components.HierarchyInspector.terminaux_lies_f29929")}</h5>
           <QueryStateView
             reading={terminalsRead}
             emptyCheck={() => terminals.length === 0}
-            emptyLabel="Aucun terminal lié à cet agent."
-            loadingLabel="Chargement des terminaux liés…"
-            errorLabel="Terminaux liés indisponibles."
+            emptyLabel={t("ui.components.HierarchyInspector.aucun_terminal_lie_a_cet_age_5f46aa")}
+            loadingLabel={t("ui.components.HierarchyInspector.chargement_des_terminaux_lie_a99d8e")}
+            errorLabel={t("ui.components.HierarchyInspector.terminaux_lies_indisponibles_1a3ec4")}
             onRetry={onRefresh}
           >
             {() => (
@@ -687,7 +710,7 @@ export function HierarchyInspector({
                         <strong>{terminal.name}</strong>
                         {terminal.ownerAgentId !== agentId ? (
                           <div className="space-muted">
-                            Terminal de la mission
+                            {t("ui.components.HierarchyInspector.terminal_de_la_mission_193131")}{" "}
                             {mission?.id === terminal.missionId ? ` ${mission.title}` : ""}
                           </div>
                         ) : null}
@@ -700,7 +723,7 @@ export function HierarchyInspector({
                             onOpenTerminal(terminal.id);
                           }}
                         >
-                          Ouvrir ce terminal
+                          {t("ui.components.HierarchyInspector.ouvrir_ce_terminal_9576db")}{" "}
                         </Button>
                       ) : null}
                     </li>
@@ -715,10 +738,13 @@ export function HierarchyInspector({
                     >
                       {activeExtraTerm?.loading === true
                         ? "Chargement des terminaux…"
-                        : "Charger plus de terminaux"}
+                        : t("ui.components.HierarchyInspector.charger_plus_de_terminaux_899b50")}
                     </Button>
                     <span className="space-muted">
-                      {terminals.length} affichés · d’autres terminaux existent.
+                      {terminals.length}{" "}
+                      {t(
+                        "ui.components.HierarchyInspector.affiches_d_autres_terminaux__1a10b0",
+                      )}{" "}
                     </span>
                   </div>
                 ) : null}
@@ -729,7 +755,7 @@ export function HierarchyInspector({
                 ) : null}
                 {onOpenActivity && !onOpenTerminal ? (
                   <Button className="control-button" onPress={onOpenActivity}>
-                    Ouvrir les terminaux
+                    {t("ui.components.CommandPalette.ouvrir_les_terminaux_fa66e1")}{" "}
                   </Button>
                 ) : null}
               </>
@@ -739,8 +765,8 @@ export function HierarchyInspector({
       ) : null}
 
       {!event && relatedEvents.length > 0 ? (
-        <section aria-label="Activité liée">
-          <h5>Activité liée</h5>
+        <section aria-label={t("ui.components.HierarchyInspector.activite_liee_96839c")}>
+          <h5>{t("ui.components.HierarchyInspector.activite_liee_96839c")}</h5>
           <ul className="hierarchy-related">
             {relatedEvents.map((item) => (
               <li key={item.envelope.event_id}>
@@ -761,7 +787,7 @@ export function HierarchyInspector({
 
       {agent ? (
         <TechnicalDetails
-          title="Détails techniques de l’agent"
+          title={t("ui.components.HierarchyInspector.details_techniques_de_l_agen_7918af")}
           entries={[
             { label: "Identifiant", value: agent.node.id, copyable: true },
             {
@@ -804,12 +830,12 @@ export function HierarchyInspector({
               >
                 {operation === "PauseMission"
                   ? "Mettre la mission en pause"
-                  : "Reprendre la mission"}
+                  : t("ui.components.HierarchyInspector.reprendre_la_mission_ed13f3")}
               </Button>
             ))}
             {onOpenDecision ? (
               <Button className="control-button" onPress={onOpenDecision}>
-                Examiner les décisions
+                {t("ui.components.HierarchyInspector.examiner_les_decisions_297b91")}{" "}
               </Button>
             ) : null}
           </>
@@ -819,10 +845,10 @@ export function HierarchyInspector({
       {controlsLocked ? (
         <p className="space-muted">
           {isReadOnly
-            ? "Session en lecture seule : les commandes de supervision et de modification sont désactivées."
+            ? t("ui.components.HierarchyInspector.session_en_lecture_seule_les_50f108")
             : mutationBlocked
-              ? "Commandes de pilotage temporairement verrouillées pendant une action en cours."
-              : "Actualisation de la hiérarchie en cours avant d’autoriser une commande."}
+              ? t("ui.components.HierarchyInspector.commandes_de_pilotage_tempor_b1ea7b")
+              : t("ui.components.HierarchyInspector.actualisation_de_la_hierarch_f99822")}
         </p>
       ) : null}
       {agentId && projectId ? (

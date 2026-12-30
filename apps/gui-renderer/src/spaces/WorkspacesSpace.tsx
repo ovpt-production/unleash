@@ -3,6 +3,9 @@
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { FolderCheck, FolderUp, GitBranch, HardDrive } from "lucide-react";
+import { EmptyState } from "../components/ui/EmptyState";
+import { createLocalizedMap, t, translate, useI18n } from "../i18n";
+import { formatLocalizedNumber, getDateTimeFormatter } from "../i18n/formatters";
 import { DiffAndReportPanel } from "../components/DiffAndReportPanel";
 import { SmartField } from "../components/SmartField";
 import { buildInitialReportAst, buildTenThousandLineDiff } from "../data/m0Fixtures";
@@ -71,23 +74,27 @@ function markNavNonceConsumed(transport: TransportAdapter, nonce: number): void 
   set.add(nonce);
 }
 
-const workspaceKindLabels: ReadonlyMap<string, string> = new Map([
-  ["git_worktree", "Copie Git"],
-  ["directory", "Dossier"],
-  ["document_scope", "Source documentaire"],
+const workspaceKindLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["git_worktree", "ui.spaces.WorkspacesSpace.copie_git_8f70e9"],
+  ["directory", "nav.enterprise.workspaces"],
+  ["document_scope", "ui.spaces.WorkspacesSpace.source_documentaire_471606"],
 ]);
-const workspaceStatusLabels: ReadonlyMap<string, string> = new Map([
-  ["active", "Actif"],
-  ["stale", "À vérifier"],
-  ["retired", "Retiré"],
-  ["ready", "Prêt"],
+const workspaceStatusLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["active", "ui.components.AgentGovernanceActions.actif_2eb75f"],
+  ["stale", "ui.spaces.KnowledgeSpace.a_verifier_8f5f72"],
+  ["retired", "ui.components.InspectorPanel.retire_37523b"],
+  ["ready", "ui.components.ProviderProfilesPanel.pret_c5e3c2"],
 ]);
 
-const storageClockFormat = new Intl.DateTimeFormat("fr-FR", {
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-});
+const storageClockFormat = {
+  format(value: Date | number): string {
+    return getDateTimeFormatter("workspace-storage-clock", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).format(value);
+  },
+};
 
 type WorkspaceListItem = {
   readonly id: string;
@@ -115,7 +122,7 @@ function decodeWorkspaces(value: unknown): WorkspacesPage {
       label: path
         ? fileLabel(path)
         : isValidUuid(id)
-          ? (workspaceKindLabels.get(kind) ?? "Espace sans nom")
+          ? (workspaceKindLabels.get(kind) ?? t("ui.spaces.WorkspacesSpace.espace_sans_nom_fce6c7"))
           : id,
       repoId: readOptionalString(record, "repo_id"),
       worktreeId: readOptionalString(record, "worktree_id"),
@@ -186,9 +193,9 @@ function decodeManagedWorktree(value: unknown) {
 }
 
 function ownershipLabel(state: string) {
-  if (state === "managed") return "Gérée par Unleash";
+  if (state === "managed") return t("ui.spaces.WorkspacesSpace.geree_par_unleash_298450");
   if (state === "external") return "Externe";
-  return "Propriété inconnue";
+  return t("ui.spaces.WorkspacesSpace.propriete_inconnue_29b9c7");
 }
 
 function normalizeFsPath(raw: string | null | undefined): string {
@@ -198,18 +205,18 @@ function normalizeFsPath(raw: string | null | undefined): string {
 function formatPersistentWorkspaceSummary(label: string | null): string {
   const trimmed = label?.trim() ?? "";
   if (trimmed.length === 0 || /^espace\s+persistant$/i.test(trimmed)) {
-    return "Votre dossier persistant est monté automatiquement. Vos fichiers et dépôts enregistrés dans ce dossier survivent aux mises en veille et redémarrages.";
+    return t("ui.spaces.WorkspacesSpace.votre_dossier_persistant_est_b2dc33");
   }
   if (/^espace\b/i.test(trimmed)) {
-    return `« ${trimmed} » est monté automatiquement. Vos fichiers et dépôts enregistrés dans ce dossier survivent aux mises en veille et redémarrages.`;
+    return t("ui.spaces.WorkspacesSpace.p0_est_monte_automatiquement_8a1e55", { p0: trimmed });
   }
-  return `Volume « ${trimmed} » monté automatiquement. Vos fichiers et dépôts enregistrés dans ce dossier survivent aux mises en veille et redémarrages.`;
+  return t("ui.spaces.WorkspacesSpace.volume_p0_monte_automatiquem_cec768", { p0: trimmed });
 }
 
 function dirtyStateDescription(dirty: string | undefined): string {
-  if (dirty === "dirty") return "avec modifications locales non intégrées";
+  if (dirty === "dirty") return t("ui.spaces.WorkspacesSpace.avec_modifications_locales_n_215d30");
   if (dirty === "clean") return "propre (aucune modification locale)";
-  return "état des modifications locales inconnu";
+  return t("ui.spaces.WorkspacesSpace.etat_des_modifications_local_ce3142");
 }
 
 export function WorkspacesSpace({
@@ -259,6 +266,7 @@ export function WorkspacesSpace({
   const [storageRefreshError, setStorageRefreshError] = useState<string | null>(null);
   const [quickGuideMode, setQuickGuideMode] = useState<"import" | "clone" | null>(null);
 
+  const { t } = useI18n();
   const headingId = useId();
   const [attempt, setAttempt] = useState(0);
   const context = useContext(ProjectContext);
@@ -405,7 +413,7 @@ export function WorkspacesSpace({
       markNavNonceConsumed(transport, nonce);
       if (foundInPage.status === "retired") {
         setNavTargetNotice({
-          text: "L’espace de travail demandé est retiré et ne peut plus être sélectionné.",
+          text: translate("ui.spaces.WorkspacesSpace.l_espace_de_travail_demande__f7190f"),
           retryable: false,
         });
         return;
@@ -451,8 +459,8 @@ export function WorkspacesSpace({
           setNavTargetNotice({
             text:
               status === "retired"
-                ? "L’espace de travail demandé est retiré."
-                : "L’espace de travail demandé est introuvable dans ce projet.",
+                ? translate("ui.spaces.WorkspacesSpace.l_espace_de_travail_demande__e4a3a7")
+                : translate("ui.spaces.WorkspacesSpace.l_espace_de_travail_demande__39dac0"),
             retryable: false,
           });
           return;
@@ -486,7 +494,7 @@ export function WorkspacesSpace({
       .catch(() => {
         if (!cancelled) {
           setNavTargetNotice({
-            text: "Impossible de charger l’espace de travail demandé.",
+            text: translate("ui.spaces.WorkspacesSpace.impossible_de_charger_l_espa_aeb153"),
             retryable: true,
           });
         }
@@ -579,11 +587,9 @@ export function WorkspacesSpace({
       activeProject !== retireConfirmTarget.projectId
     ) {
       setRetireConfirmTarget(null);
-      setRetireGuardNotice(
-        "La sélection a changé : la confirmation de retrait précédente a été annulée.",
-      );
+      setRetireGuardNotice(t("ui.spaces.WorkspacesSpace.la_selection_a_change_la_con_63c5c6"));
     }
-  }, [activeProject, activeRepoId, retireConfirmTarget, selectedId]);
+  }, [activeProject, activeRepoId, retireConfirmTarget, selectedId, t]);
 
   const refreshPersistentStorage = useCallback(async () => {
     if (!k8sManaged || typeof globalThis.fetch !== "function") return;
@@ -600,7 +606,7 @@ export function WorkspacesSpace({
       }
       const rawBody: unknown = await response.json();
       const body = asOptionalRecord(rawBody);
-      if (!body) throw new Error("Réponse invalide");
+      if (!body) throw new Error(t("ui.spaces.WorkspacesSpace.reponse_invalide_3ed27e"));
       const pw = asOptionalRecord(body.persistent_workspace);
       const rawDir =
         readOptionalString(body, "workspace_dir") ??
@@ -623,7 +629,7 @@ export function WorkspacesSpace({
     } finally {
       setStorageRefreshLoading(false);
     }
-  }, [k8sManaged]);
+  }, [k8sManaged, t]);
 
   const refresh = useCallback(() => {
     setAttempt((number) => number + 1);
@@ -838,31 +844,31 @@ export function WorkspacesSpace({
     selectedId !== uncertainRetireId,
   );
   const retireDisabledReason = readOnlySession
-    ? "Action désactivée en session lecture seule."
+    ? t("ui.spaces.ConnectorSetup.action_desactivee_en_session_be752b")
     : command.state.kind === "submitting"
       ? "Retrait en cours…"
       : command.state.kind === "outcome_unknown"
-        ? "Issue du retrait précédent inconnue : inspectez le reçu ci-dessous avant toute nouvelle demande."
+        ? t("ui.spaces.WorkspacesSpace.issue_du_retrait_precedent_i_82aa4b")
         : command.state.kind === "retryable"
-          ? "Retrait précédent en attente de reprise : utilisez « Réessayer la même demande en sécurité » ci-dessous."
+          ? t("ui.spaces.WorkspacesSpace.retrait_precedent_en_attente_fbf85d")
           : command.state.kind === "stale_lineage"
-            ? "Session du service obsolète : actualisez les espaces avant de réessayer."
+            ? t("ui.spaces.WorkspacesSpace.session_du_service_obsolete__29bda0")
             : !managed || managed.revision === null
-              ? "Seule une copie gérée par Unleash peut être retirée."
+              ? t("ui.spaces.WorkspacesSpace.seule_une_copie_geree_par_un_183a6c")
               : managed.state === "retired"
-                ? "Cette copie est déjà retirée."
+                ? t("ui.spaces.WorkspacesSpace.cette_copie_est_deja_retiree_7ed3cb")
                 : null;
 
   return (
     <section className="catalog-page exploration-page workspaces-page" aria-labelledby={headingId}>
       <CatalogHeader
         id={headingId}
-        title="Dossier de travail"
+        title={t("ui.spaces.WorkspacesSpace.dossier_de_travail_96b630")}
         description={
           k8sManaged
             ? effectiveDirConfirmed
-              ? "Votre dossier de travail persistant est monté automatiquement et conservé au redémarrage."
-              : "Votre espace de travail est géré par la plateforme ; l’état de montage du dossier persistant reste à confirmer."
+              ? t("ui.spaces.WorkspacesSpace.votre_dossier_de_travail_per_415022")
+              : t("ui.spaces.WorkspacesSpace.votre_espace_de_travail_est__ff1c35")
             : "Retrouvez les dossiers et copies Git de votre projet."
         }
         actions={
@@ -878,11 +884,11 @@ export function WorkspacesSpace({
                   setAdding(true);
                 }}
               >
-                Ajouter un espace de travail
+                {t("ui.spaces.WorkspaceAddForm.ajouter_un_espace_de_travail_0932c1")}{" "}
               </Button>
             ) : null}
             <Button className="control-button" onPress={refresh}>
-              Actualiser les espaces
+              {t("ui.spaces.WorkspacesSpace.actualiser_les_espaces_01ff89")}{" "}
             </Button>
           </>
         }
@@ -902,7 +908,7 @@ export function WorkspacesSpace({
                 setNavTargetRetry((n) => n + 1);
               }}
             >
-              Réessayer la sélection
+              {t("ui.spaces.WorkspacesSpace.reessayer_la_selection_57ee11")}{" "}
             </Button>
           ) : null}
         </div>
@@ -910,27 +916,29 @@ export function WorkspacesSpace({
       {k8sManaged && persistentInfo ? (
         <section
           className="persistent-workspace-card"
-          aria-label="Dossier de travail persistant"
+          aria-label={t("ui.spaces.WorkspacesSpace.dossier_de_travail_persistan_15cbad")}
           data-testid="persistent-workspace-card"
         >
           <div className="catalog-row">
             <div className="ui-remote-card-head">
               <FolderCheck size={18} strokeWidth={1.85} aria-hidden="true" />
-              <h3>Dossier de travail persistant</h3>
+              <h3>{t("ui.spaces.WorkspacesSpace.dossier_de_travail_persistan_15cbad")}</h3>
             </div>
             <span
               className={effectiveDirConfirmed ? "badge badge-success" : "badge badge-attention"}
               data-testid="persistent-workspace-badge"
             >
               {effectiveDirConfirmed
-                ? "Persistant · conservé au redémarrage"
-                : "Persistant · montage non confirmé"}
+                ? t("ui.spaces.WorkspacesSpace.persistant_conserve_au_redem_c0734c")
+                : t("ui.spaces.WorkspacesSpace.persistant_montage_non_confi_cdd5e8")}
             </span>
           </div>
           <p className="space-subtitle">
             {effectiveDirConfirmed
               ? formatPersistentWorkspaceSummary(persistentInfo.label)
-              : `Emplacement par défaut attendu (${effectiveWorkspaceDir}) : le montage effectif n’est pas encore confirmé par le service.`}
+              : t("ui.spaces.WorkspacesSpace.emplacement_par_defaut_atten_8d1472", {
+                  p0: effectiveWorkspaceDir,
+                })}
           </p>
           {persistentWorkspaceRow &&
           workspaceId !== null &&
@@ -943,14 +951,16 @@ export function WorkspacesSpace({
                   selectWorkspaceItem(persistentWorkspaceRow);
                 }}
               >
-                Revenir au dossier persistant
+                {t("ui.spaces.WorkspacesSpace.revenir_au_dossier_persistan_810b21")}{" "}
               </Button>
             </div>
           ) : null}
           <dl className="ui-struct-kv-grid">
             <div className="ui-struct-kv-item">
               <dt>
-                {effectiveDirConfirmed ? "Dossier monté" : "Emplacement attendu (par défaut)"}
+                {effectiveDirConfirmed
+                  ? t("ui.spaces.WorkspacesSpace.dossier_monte_7a7e5b")
+                  : t("ui.spaces.WorkspacesSpace.emplacement_attendu_par_defa_552a5c")}
               </dt>
               <dd className="mono" data-testid="persistent-workspace-dir">
                 {effectiveWorkspaceDir}
@@ -958,34 +968,39 @@ export function WorkspacesSpace({
             </div>
             <div className="ui-struct-kv-item" data-testid="persistent-workspace-storage-gauge">
               <dt>
-                <HardDrive size={13} strokeWidth={1.85} aria-hidden="true" /> Stockage persistant
+                <HardDrive size={13} strokeWidth={1.85} aria-hidden="true" />{" "}
+                {t("ui.spaces.WorkspacesSpace.stockage_persistant_2c868b")}{" "}
               </dt>
               <dd className="space-stack">
                 {usedBytes === null ? (
                   <span>
-                    Occupation indisponible
-                    {limitMib !== null ? ` · plafond ${limitMib.toLocaleString("fr-FR")} Mio` : ""}
+                    {t("ui.spaces.WorkspacesSpace.occupation_indisponible_8f93bf")}{" "}
+                    {limitMib !== null ? ` · plafond ${formatLocalizedNumber(limitMib)} Mio` : ""}
                   </span>
                 ) : (
                   <>
                     <span>
                       {limitMib !== null
-                        ? `${formatBytesAsMib(usedBytes)} / ${limitMib.toLocaleString("fr-FR")} Mio${storagePercent !== null ? ` (~${String(storagePercent)} % estimés)` : ""}`
-                        : `${formatBytesAsMib(usedBytes)} estimés`}
+                        ? `${formatBytesAsMib(usedBytes)} / ${formatLocalizedNumber(limitMib)} Mio${storagePercent !== null ? ` (~${String(storagePercent)} % estimés)` : ""}`
+                        : t("ui.spaces.WorkspacesSpace.p0_estimes_2a17cb", {
+                            p0: formatBytesAsMib(usedBytes),
+                          })}
                     </span>
                     {limitMib !== null && limitMib > 0 && usedMibExact !== null ? (
                       <progress
                         value={Math.min(usedMibExact, limitMib)}
                         max={limitMib}
-                        aria-label="Occupation estimée du dossier de travail persistant"
+                        aria-label={t(
+                          "ui.spaces.WorkspacesSpace.occupation_estimee_du_dossie_3f2669",
+                        )}
                       />
                     ) : null}
                     <span
                       className="catalog-caption"
-                      title="Estimation plafonnée à 10 000 entrées (profondeur 16)"
+                      title={t("ui.spaces.WorkspacesSpace.estimation_plafonnee_a_10_00_5224d8")}
                       data-testid="persistent-workspace-storage-caption"
                     >
-                      Occupation estimée · relevé à{" "}
+                      {t("ui.spaces.WorkspacesSpace.occupation_estimee_releve_a_063d82")}{" "}
                       <span className="tabular-nums">
                         {storageClockFormat.format(storageMeasuredAt)}
                       </span>
@@ -1000,7 +1015,9 @@ export function WorkspacesSpace({
                       void refreshPersistentStorage();
                     }}
                   >
-                    {storageRefreshLoading ? "Actualisation…" : "Actualiser la mesure"}
+                    {storageRefreshLoading
+                      ? "Actualisation…"
+                      : t("ui.spaces.WorkspacesSpace.actualiser_la_mesure_c4e4ee")}
                   </Button>
                   {storageRefreshError ? (
                     <span className="catalog-caption" role="status">
@@ -1020,7 +1037,7 @@ export function WorkspacesSpace({
                 }}
               >
                 <FolderUp size={15} strokeWidth={1.85} aria-hidden="true" />
-                <span>Importer des fichiers</span>
+                <span>{t("ui.spaces.WorkspacesSpace.importer_des_fichiers_29d729")}</span>
               </Button>
               <Button
                 className="control-button"
@@ -1029,7 +1046,7 @@ export function WorkspacesSpace({
                 }}
               >
                 <GitBranch size={15} strokeWidth={1.85} aria-hidden="true" />
-                <span>Cloner un dépôt Git</span>
+                <span>{t("ui.spaces.WorkspacesSpace.cloner_un_depot_git_e400f2")}</span>
               </Button>
             </div>
           ) : null}
@@ -1037,13 +1054,13 @@ export function WorkspacesSpace({
             <div
               className="space-receipt-card space-mt-2"
               role="region"
-              aria-label="Importer des fichiers dans le dossier persistant"
+              aria-label={t("ui.spaces.WorkspacesSpace.importer_des_fichiers_dans_l_4560b6")}
               data-testid="workspace-quick-import-guide"
             >
               <p className="space-subtitle">
-                Déposez vos fichiers directement dans{" "}
-                <code className="mono">{effectiveWorkspaceDir}</code> via une conversation (pièces
-                jointes) ou un connecteur documentaire.
+                {t("ui.spaces.WorkspacesSpace.deposez_vos_fichiers_directe_ca7490")}{" "}
+                <code className="mono">{effectiveWorkspaceDir}</code>{" "}
+                {t("ui.spaces.WorkspacesSpace.via_une_conversation_pieces__c22851")}{" "}
               </p>
               <div className="space-actions space-mt-1">
                 <Button
@@ -1055,7 +1072,7 @@ export function WorkspacesSpace({
                     }
                   }}
                 >
-                  Ouvrir le Chat pour déposer des fichiers
+                  {t("ui.spaces.WorkspacesSpace.ouvrir_le_chat_pour_deposer__48df5f")}{" "}
                 </Button>
               </div>
             </div>
@@ -1063,13 +1080,15 @@ export function WorkspacesSpace({
             <div
               className="space-receipt-card space-mt-2"
               role="region"
-              aria-label="Cloner un dépôt Git dans le dossier persistant"
+              aria-label={t("ui.spaces.WorkspacesSpace.cloner_un_depot_git_dans_le__3fb4b8")}
               data-testid="workspace-quick-clone-guide"
             >
               <p className="space-subtitle">
-                Ouvrez un terminal dans <code className="mono">{effectiveWorkspaceDir}</code> pour
-                cloner un dépôt Git (<code className="mono">git clone &lt;url&gt;</code>) et suivre
-                ses copies de travail ici.
+                {t("ui.spaces.WorkspacesSpace.ouvrez_un_terminal_dans_9206e8")}{" "}
+                <code className="mono">{effectiveWorkspaceDir}</code>{" "}
+                {t("ui.spaces.WorkspacesSpace.pour_cloner_un_depot_git_9c8f98")}
+                <code className="mono">{t("ui.spaces.WorkspacesSpace.git_clone_url_d23fb4")}</code>
+                {t("ui.spaces.WorkspacesSpace.et_suivre_ses_copies_de_trav_e67643")}{" "}
               </p>
               <div className="space-actions space-mt-1">
                 <Button
@@ -1081,7 +1100,7 @@ export function WorkspacesSpace({
                     }
                   }}
                 >
-                  Ouvrir un terminal
+                  {t("ui.spaces.WorkspacesSpace.ouvrir_un_terminal_9f1de3")}{" "}
                 </Button>
               </div>
             </div>
@@ -1107,30 +1126,57 @@ export function WorkspacesSpace({
         />
       ) : null}
       <div className={activeRepoId ? "catalog-layout" : "catalog-stack"}>
-        <section className="catalog-pane" aria-label="Espaces enregistrés">
-          <h3>Espaces du projet</h3>
+        <section
+          className="catalog-pane"
+          aria-label={t("ui.spaces.WorkspacesSpace.espaces_enregistres_bb5d0b")}
+        >
+          <h3>{t("ui.spaces.WorkspacesSpace.espaces_du_projet_7554b0")}</h3>
           {!activeProject ? (
-            <p className="catalog-empty">Sélectionnez un projet pour afficher ses espaces.</p>
+            <EmptyState
+              compact
+              icon={<FolderCheck size={18} strokeWidth={1.85} aria-hidden="true" />}
+              title={t("empty.noProjectTitle")}
+              description={t("empty.workspacesNoProject")}
+              action={
+                <Button
+                  className="control-button control-button-primary"
+                  data-testid="workspaces-empty-choose-project"
+                  onPress={() => {
+                    const input = document.querySelector<HTMLInputElement>(
+                      '[data-tour="unleash-context-bar"] input',
+                    );
+                    if (input) {
+                      input.focus();
+                      input.click();
+                    }
+                  }}
+                >
+                  {t("empty.chooseProjectCta")}
+                </Button>
+              }
+            />
           ) : (
             <>
               <QueryStateView
                 reading={workspacesRead}
                 emptyCheck={() => false}
-                emptyLabel="Aucun espace enregistré pour ce projet."
-                loadingLabel="Chargement des espaces…"
-                errorLabel="Impossible de charger les espaces."
+                emptyLabel={t("ui.spaces.WorkspacesSpace.aucun_espace_enregistre_pour_7ce193")}
+                loadingLabel={t("ui.spaces.WorkspacesSpace.chargement_des_espaces_cad4f2")}
+                errorLabel={t("ui.spaces.WorkspacesSpace.impossible_de_charger_les_es_086118")}
                 onRetry={refresh}
               >
                 {(page) =>
                   page.items.length === 0 ? (
                     <div className="exploration-empty">
-                      <h4>Votre projet, à portée de main</h4>
+                      <h4>{t("ui.spaces.WorkspacesSpace.votre_projet_a_portee_de_mai_dec01a")}</h4>
                       <p>
                         {k8sManaged && persistentInfo
                           ? effectiveDirConfirmed
-                            ? `Votre dossier persistant (${effectiveWorkspaceDir}) est prêt et monté automatiquement.`
+                            ? t("ui.spaces.WorkspacesSpace.votre_dossier_persistant_p0__b7fb04", {
+                                p0: effectiveWorkspaceDir,
+                              })
                             : `Emplacement persistant attendu (${effectiveWorkspaceDir}) : montage en attente de confirmation.`
-                          : "Aucun espace enregistré pour ce projet."}
+                          : t("ui.spaces.WorkspacesSpace.aucun_espace_enregistre_pour_7ce193")}
                       </p>
                       {!k8sManaged && !readOnlySession && !demoMode ? (
                         <Button
@@ -1139,7 +1185,7 @@ export function WorkspacesSpace({
                             setAdding(true);
                           }}
                         >
-                          Ajouter un espace de travail
+                          {t("ui.spaces.WorkspaceAddForm.ajouter_un_espace_de_travail_0932c1")}{" "}
                         </Button>
                       ) : !k8sManaged && demoMode ? (
                         <p
@@ -1147,11 +1193,11 @@ export function WorkspacesSpace({
                           role="note"
                           data-testid="workspace-add-demo-note"
                         >
-                          L’ajout d’espace de travail est indisponible en mode démonstration.
+                          {t("ui.spaces.WorkspacesSpace.l_ajout_d_espace_de_travail__c4229c")}{" "}
                         </p>
                       ) : !k8sManaged && readOnlySession ? (
                         <p className="catalog-caption" role="note">
-                          L’ajout d’espace de travail est désactivé en session lecture seule.
+                          {t("ui.spaces.WorkspacesSpace.l_ajout_d_espace_de_travail__6cfc9a")}{" "}
                         </p>
                       ) : null}
                     </div>
@@ -1171,11 +1217,16 @@ export function WorkspacesSpace({
                                   <strong>{item.label}</strong>
                                   <span className="catalog-caption">
                                     {workspaceKindLabels.get(item.kind) ?? item.kind}
-                                    {item.id === workspaceId ? " · Sélectionné" : ""}
+                                    {item.id === workspaceId
+                                      ? t("ui.spaces.WorkspacesSpace.selectionne_b96d1d")
+                                      : ""}
                                   </span>
                                 </div>
                                 <CatalogStatus
-                                  label={workspaceStatusLabels.get(item.status) ?? "État inconnu"}
+                                  label={
+                                    workspaceStatusLabels.get(item.status) ??
+                                    t("ui.spaces.KnowledgeSpace.etat_inconnu_93cc4b")
+                                  }
                                   tone={
                                     item.status === "active" || item.status === "ready"
                                       ? "success"
@@ -1200,7 +1251,7 @@ export function WorkspacesSpace({
                                 </Button>
                               ) : null}
                               {/* AUI-3635 : afficher l’identifiant complet recherchable dans le sélecteur global. */}
-                              <CatalogDetails title="Détails techniques">
+                              <CatalogDetails title={t("topbar.technicalDetails")}>
                                 <CatalogMeta
                                   rows={[
                                     ["Identifiant", item.id],
@@ -1214,7 +1265,10 @@ export function WorkspacesSpace({
                         })}
                       </ul>
                       {page.nextCursor || workspacesPagination.cursor ? (
-                        <div className="space-actions" aria-label="Pagination des espaces">
+                        <div
+                          className="space-actions"
+                          aria-label={t("ui.spaces.WorkspacesSpace.pagination_des_espaces_85b208")}
+                        >
                           {workspacesPagination.history.length > 0 ? (
                             <Button
                               className="control-button"
@@ -1225,7 +1279,7 @@ export function WorkspacesSpace({
                                 }));
                               }}
                             >
-                              Page précédente
+                              {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                             </Button>
                           ) : null}
                           {workspacesPagination.cursor ? (
@@ -1235,7 +1289,7 @@ export function WorkspacesSpace({
                                 setWorkspacesPagination({ cursor: null, history: [] });
                               }}
                             >
-                              Première page
+                              {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                             </Button>
                           ) : null}
                           {page.nextCursor ? (
@@ -1249,7 +1303,7 @@ export function WorkspacesSpace({
                                 }));
                               }}
                             >
-                              Page suivante
+                              {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                             </Button>
                           ) : null}
                         </div>
@@ -1266,34 +1320,40 @@ export function WorkspacesSpace({
                       setWorkspacesPagination({ cursor: null, history: [] });
                     }}
                   >
-                    Revenir à la première page des espaces
+                    {t("ui.spaces.WorkspacesSpace.revenir_a_la_premiere_page_d_157f48")}{" "}
                   </Button>
                 </div>
               ) : null}
             </>
           )}
           {activeProject && !activeRepoId ? (
-            <p className="catalog-caption">Aucun dépôt Git dans la sélection actuelle.</p>
+            <p className="catalog-caption">
+              {t("ui.spaces.KnowledgeSpace.aucun_depot_git_dans_la_sele_97f77d")}
+            </p>
           ) : null}
         </section>
 
         {activeProject && activeRepoId ? (
-          <section className="catalog-pane" aria-label="Copies Git">
+          <section
+            className="catalog-pane"
+            aria-label={t("ui.spaces.WorkspacesSpace.copies_git_181fbc")}
+          >
             <h3>
-              Copies Git{selectedRepo?.rootPath ? ` · ${fileLabel(selectedRepo.rootPath)}` : ""}
+              {t("ui.spaces.WorkspacesSpace.copies_git_181fbc")}
+              {selectedRepo?.rootPath ? ` · ${fileLabel(selectedRepo.rootPath)}` : ""}
             </h3>
             <QueryStateView
               reading={worktreesRead}
               emptyCheck={() => selectableWorktrees.length === 0}
-              emptyLabel="Aucune copie Git observée pour ce dépôt."
-              loadingLabel="Observation du dépôt…"
-              errorLabel="Impossible d’observer les copies Git."
+              emptyLabel={t("ui.spaces.WorkspacesSpace.aucune_copie_git_observee_po_9808c1")}
+              loadingLabel={t("ui.spaces.WorkspacesSpace.observation_du_depot_405426")}
+              errorLabel={t("ui.spaces.WorkspacesSpace.impossible_d_observer_les_co_544f59")}
               onRetry={refresh}
             >
               {(data) => (
                 <>
                   <SmartField
-                    label="Copie de travail"
+                    label={t("ui.spaces.WorkspacesSpace.copie_de_travail_7685a4")}
                     value={preferredWorktree?.path ?? ""}
                     options={selectableWorktrees.map((item) => ({
                       value: item.path,
@@ -1316,7 +1376,7 @@ export function WorkspacesSpace({
                             ? "Propre"
                             : preferredWorktree.dirty === "dirty"
                               ? "Modifications locales"
-                              : "État inconnu"
+                              : t("ui.spaces.KnowledgeSpace.etat_inconnu_93cc4b")
                         }
                         tone={preferredWorktree.dirty === "clean" ? "success" : "attention"}
                       />
@@ -1326,9 +1386,14 @@ export function WorkspacesSpace({
                     </div>
                   ) : null}
                   {data.coverage !== "complete" ? (
-                    <CatalogStatus label="Inventaire incomplet ou non confirmé" tone="attention" />
+                    <CatalogStatus
+                      label={t("ui.spaces.WorkspacesSpace.inventaire_incomplet_ou_non__d09514")}
+                      tone="attention"
+                    />
                   ) : null}
-                  <CatalogDetails title="Détails techniques de la copie">
+                  <CatalogDetails
+                    title={t("ui.spaces.WorkspacesSpace.details_techniques_de_la_cop_93db6d")}
+                  >
                     <CatalogMeta
                       rows={[
                         ["Chemin", preferredWorktree?.path],
@@ -1346,9 +1411,9 @@ export function WorkspacesSpace({
             {missingRequestedWorktree ? (
               <div className="space-warning-box" role="alert" data-testid="missing-worktree-alert">
                 <span>
-                  La copie Git demandée (<code className="mono">{requestedWorktreePath}</code>) est
-                  absente de l’inventaire de ce dépôt. Sélectionnez explicitement une autre copie
-                  avant toute action.
+                  {t("ui.spaces.WorkspacesSpace.la_copie_git_demandee_ae5dbd")}
+                  <code className="mono">{requestedWorktreePath}</code>
+                  {t("ui.spaces.WorkspacesSpace.est_absente_de_l_inventaire__0a32f3")}{" "}
                 </span>
                 {selectableWorktrees.length > 0 ? (
                   <Button
@@ -1357,7 +1422,7 @@ export function WorkspacesSpace({
                       setRequestedWorktreePath(null);
                     }}
                   >
-                    Choisir une autre copie disponible
+                    {t("ui.spaces.WorkspacesSpace.choisir_une_autre_copie_disp_f1d52a")}{" "}
                   </Button>
                 ) : null}
               </div>
@@ -1365,8 +1430,8 @@ export function WorkspacesSpace({
             {contextWorktreeId && !preferredWorktree && !missingRequestedWorktree ? (
               <p role="status" className="catalog-caption">
                 {detail.state === "loading"
-                  ? "Lecture de la copie sélectionnée…"
-                  : "La copie sélectionnée est indisponible dans cet inventaire."}
+                  ? t("ui.spaces.WorkspacesSpace.lecture_de_la_copie_selectio_7ec695")
+                  : t("ui.spaces.WorkspacesSpace.la_copie_selectionnee_est_in_901649")}
               </p>
             ) : null}
             {preferredWorktree?.headOid ? (
@@ -1386,10 +1451,12 @@ export function WorkspacesSpace({
               />
             ) : null}
             {selectedId ? (
-              <CatalogDetails title="Retirer la copie gérée">
+              <CatalogDetails title={t("ui.spaces.WorkspacesSpace.retirer_la_copie_geree_42a96b")}>
                 <p>{preferredWorktree?.path}</p>
                 {detail.state === "error" ? (
-                  <p role="alert">Impossible de vérifier l’état de cette copie.</p>
+                  <p role="alert">
+                    {t("ui.spaces.WorkspacesSpace.impossible_de_verifier_l_eta_a51cd9")}
+                  </p>
                 ) : null}
                 <div className="space-actions">
                   <Button
@@ -1409,7 +1476,7 @@ export function WorkspacesSpace({
                       });
                     }}
                   >
-                    Retirer cette copie
+                    {t("ui.spaces.WorkspacesSpace.retirer_cette_copie_094c2b")}{" "}
                   </Button>
                 </div>
                 {retireDisabledReason ? (
@@ -1426,13 +1493,15 @@ export function WorkspacesSpace({
                 ) : null}
                 <InlineConfirmDialog
                   open={retireConfirmTarget !== null}
-                  title="Retirer cette copie gérée ?"
+                  title={t("ui.spaces.WorkspacesSpace.retirer_cette_copie_geree_cfb8a0")}
                   description={
                     retireConfirmTarget
                       ? `La copie Git « ${retireConfirmTarget.path} »${retireConfirmTarget.branchRef ? ` (branche ${branchLabel(retireConfirmTarget.branchRef)})` : ""}, actuellement ${dirtyStateDescription(retireConfirmTarget.dirty)}, sera retirée de cet espace de travail.`
                       : ""
                   }
-                  confirmLabel="Confirmer le retrait"
+                  confirmLabel={t(
+                    "ui.components.ProviderProfilesPanel.confirmer_le_retrait_832b24",
+                  )}
                   isPending={command.state.kind === "submitting"}
                   testId="worktree-retire-confirm-dialog"
                   onConfirm={() => {
@@ -1496,7 +1565,7 @@ export function WorkspacesSpace({
       {activeRepoId || effectiveDiff || effectiveAst ? (
         <section
           className="workspace-diff-preview"
-          aria-label="Modifications de l’espace de travail"
+          aria-label={t("ui.spaces.WorkspacesSpace.modifications_de_l_espace_de_66d73e")}
         >
           <DiffAndReportPanel
             mode={effectiveAst ? "both" : "diff"}
@@ -1507,7 +1576,7 @@ export function WorkspacesSpace({
             }
             diffErrorLabel={
               diffRequest && diffRead.state === "error"
-                ? "Impossible de comparer les modifications."
+                ? t("ui.spaces.KnowledgeSpace.impossible_de_comparer_les_m_a1067f")
                 : null
             }
             diffBadgeLabel={
@@ -1521,14 +1590,16 @@ export function WorkspacesSpace({
             }
             diffEmptyLabel={
               diffLoading
-                ? "Comparaison des modifications en cours…"
+                ? t("ui.spaces.KnowledgeSpace.comparaison_des_modification_7e76db")
                 : externalDiffAmbiguous && preferredWorktree
                   ? hasOtherActiveManagedWorktree
-                    ? `La comparaison directe de la copie externe « ${preferredWorktree.path} » est indisponible tant qu’une copie gérée active existe sur ce dépôt (le service résout prioritairement la copie gérée). Sélectionnez une copie gérée pour consulter son diff.`
+                    ? t("ui.spaces.WorkspacesSpace.la_comparaison_directe_de_la_74091a", {
+                        p0: preferredWorktree.path,
+                      })
                     : `La comparaison directe de la copie externe « ${preferredWorktree.path} » est indisponible sans identifiant de copie gérée : le service résout la racine du dépôt${selectedRepo?.rootPath ? ` (« ${selectedRepo.rootPath} »)` : ""} au lieu de ce chemin externe. Sélectionnez la racine du dépôt ou une copie gérée pour consulter son diff.`
                   : diffOutcome?.kind === "empty"
                     ? diffOutcome.emptyLabel
-                    : "Aucune comparaison visible pour cet espace."
+                    : t("ui.spaces.WorkspacesSpace.aucune_comparaison_visible_p_e5dd8c")
             }
           />
         </section>

@@ -16,6 +16,7 @@ import {
 } from "react-aria-components";
 import { Icon } from "./Icons";
 import "./smartField.css";
+import { t, useI18n } from "../i18n";
 
 export interface SmartFieldOption {
   readonly value: string;
@@ -66,9 +67,10 @@ export function SmartField({
   required = false,
   clearable = false,
   allowCustomValue = false,
-  emptyMessage = "Aucun choix disponible.",
+  emptyMessage = t("ui.components.SmartField.aucun_choix_disponible_d6b990"),
   emptyAction,
 }: SmartFieldProps) {
+  useI18n();
   const { contains } = useFilter({ sensitivity: "base" });
   const inputRef = useRef<HTMLInputElement>(null);
   const triggerButtonId = useId();
@@ -143,7 +145,7 @@ export function SmartField({
           <Button
             slot={null}
             className="smart-field-button"
-            aria-label={`Effacer ${label}`}
+            aria-label={t("ui.components.SmartField.effacer_p0_b09008", { p0: label })}
             isDisabled={disabled}
             onPress={() => {
               setDraft(null);
@@ -157,7 +159,9 @@ export function SmartField({
         <Button
           id={triggerButtonId}
           className="smart-field-button"
-          aria-label={`Afficher les choix pour ${label}`}
+          aria-label={t("ui.components.SmartField.afficher_les_choix_pour_p0_899d5e", {
+            p0: label,
+          })}
           aria-labelledby={triggerButtonId}
         >
           <span className="smart-field-chevron" aria-hidden="true" />

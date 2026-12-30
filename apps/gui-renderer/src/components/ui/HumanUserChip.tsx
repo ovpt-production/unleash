@@ -1,29 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useId, useRef, useState } from "react";
-import { ShieldCheck, UserCheck } from "lucide-react";
+import { ChevronDown, LogOut, ShieldCheck, UserCheck } from "lucide-react";
 import type { WebAuthMode, WebAuthStatus } from "../../ipc/webBridge";
 import { resolveHumanActor } from "./humanIdentity";
 import { TechnicalDetails } from "./TechnicalDetails";
+import { useI18n } from "../../i18n";
 
-function formatAuthModeLabel(mode: WebAuthMode): string {
-  switch (mode) {
-    case "none":
-      return "Sans authentification";
-    case "one_time_code":
-      return "Code à usage unique";
-    case "password":
-      return "Compte opérateur";
-    case "oidc":
-      return "Connexion unique SSO";
-    case "trusted_proxy":
-      return "Proxy de confiance";
-    case "persistent_confined_ui":
-      return "Passerelle AI-Guard";
-  }
-}
-
-export function HumanUserChip({ session }: { readonly session: WebAuthStatus }) {
+export function HumanUserChip({
+  session,
+  onLogout,
+  loggingOut,
+}: {
+  readonly session: WebAuthStatus;
+  readonly onLogout?: () => void;
+  readonly loggingOut?: boolean;
+}) {
+  const { t } = useI18n();
+  const formatAuthModeLabel = (mode: WebAuthMode): string => t(`userMenu.authMode.${mode}`);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -74,8 +68,12 @@ export function HumanUserChip({ session }: { readonly session: WebAuthStatus }) 
         data-testid="remote-actor-badge"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        title={`Compte connecté · ${actor.displayName}`}
-        aria-label={`Compte connecté : ${actor.displayName}`}
+        title={t("ui.components.ui.HumanUserChip.compte_connecte_p0_db5168", {
+          p0: actor.displayName,
+        })}
+        aria-label={t("ui.components.ui.HumanUserChip.compte_connecte_p0_e7d1fa", {
+          p0: actor.displayName,
+        })}
         onClick={() => {
           setOpen((current) => !current);
         }}
@@ -84,12 +82,13 @@ export function HumanUserChip({ session }: { readonly session: WebAuthStatus }) 
           {actor.initials}
         </span>
         <span className="ui-user-name">{actor.displayName}</span>
+        <ChevronDown size={13} strokeWidth={2} className="ui-user-chevron" aria-hidden="true" />
       </button>
       {open ? (
         <section
           id={menuId}
           className="ui-user-menu"
-          aria-label="Session utilisateur"
+          aria-label={t("ui.components.ui.HumanUserChip.session_utilisateur_075592")}
           data-testid="human-user-menu"
         >
           <div className="ui-user-menu-head">
@@ -106,24 +105,59 @@ export function HumanUserChip({ session }: { readonly session: WebAuthStatus }) 
           </div>
           <p className="ui-user-menu-note">
             <ShieldCheck size={13} strokeWidth={1.85} aria-hidden="true" />
-            Session sécurisée protégée côté serveur.
+            {t("ui.components.ui.HumanUserChip.session_securisee_protegee_c_022ca6")}
           </p>
           {actor.technicalId ? (
             <TechnicalDetails
-              title="Détails techniques"
+              title={t("topbar.technicalDetails")}
               entries={[
                 {
-                  label: "Identifiant du compte",
+                  label: t("userMenu.accountId"),
                   value: actor.technicalId,
                   copyable: true,
                 },
                 {
-                  label: "Mode d’authentification",
+                  label: t("userMenu.authMode"),
                   value: formatAuthModeLabel(session.auth_mode),
                   mono: false,
                 },
               ]}
             />
+          ) : null}
+          {session.auth_mode === "trusted_proxy" ? (
+            <div className="ui-user-menu-footer">
+              <span className="remote-proxy-session-note" data-testid="remote-proxy-session-note">
+                {t("topbar.proxySessionNote")}
+              </span>
+            </div>
+          ) : session.auth_mode === "persistent_confined_ui" ? (
+            !session.persistent_workspace ? (
+              <div className="ui-user-menu-footer">
+                <span className="remote-proxy-session-note" data-testid="remote-proxy-session-note">
+                  {t("topbar.confinedShort")}
+                </span>
+              </div>
+            ) : null
+          ) : onLogout ? (
+            <div className="ui-user-menu-footer">
+              <button
+                type="button"
+                className="control-button remote-logout-button ui-user-menu-logout"
+                data-testid="remote-logout-button"
+                aria-label={loggingOut === true ? t("topbar.signingOutAria") : t("topbar.signOut")}
+                title={loggingOut === true ? t("topbar.signingOut") : t("topbar.signOut")}
+                disabled={loggingOut === true}
+                onClick={() => {
+                  setOpen(false);
+                  onLogout();
+                }}
+              >
+                <LogOut size={15} strokeWidth={1.85} aria-hidden="true" />
+                <span className="remote-logout-label">
+                  {loggingOut === true ? t("topbar.signingOut") : t("topbar.signOut")}
+                </span>
+              </button>
+            </div>
           ) : null}
         </section>
       ) : null}

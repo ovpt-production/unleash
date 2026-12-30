@@ -17,15 +17,16 @@ import {
   readString,
   useSpaceCommand,
 } from "./shared";
+import { t, useI18n, createLocalizedMap } from "../i18n";
 
 // AUI-0918 : seul `technical_resource` est accepté par `crates/unleash-store/src/discovery/query.rs:350-362`.
 const supportedCategories = [{ value: "technical_resource", label: "Ressource technique" }];
 
-const coverageLabels: ReadonlyMap<string, string> = new Map([
-  ["complete", "Couverture complète"],
-  ["partial", "Couverture partielle"],
-  ["stale", "Couverture obsolète"],
-  ["unavailable", "Couverture indisponible"],
+const coverageLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["complete", "ui.spaces.KnowledgeDiscovery.couverture_complete_2b499c"],
+  ["partial", "ui.spaces.KnowledgeDiscovery.couverture_partielle_4c16cd"],
+  ["stale", "ui.spaces.KnowledgeDiscovery.couverture_obsolete_e5872e"],
+  ["unavailable", "ui.spaces.KnowledgeDiscovery.couverture_indisponible_5af6c9"],
 ]);
 
 type DiscoveryResultItem = {
@@ -66,8 +67,7 @@ function decodeDiscoveryReceiptPage(raw: unknown):
   if (!page || rev === null || !Number.isSafeInteger(rev) || rev < 0) {
     return {
       ok: false,
-      message:
-        "La révision du catalogue retournée par le reçu de recherche est absente ou invalide.",
+      message: t("ui.spaces.KnowledgeDiscovery.la_revision_du_catalogue_ret_d3b07d"),
     };
   }
   const rawResults = Array.isArray(page.results) ? page.results : [];
@@ -118,6 +118,7 @@ export function KnowledgeDiscovery({
   returnDraftId?: string | null;
   onChange: () => void;
 }) {
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const [panelOpen, setPanelOpen] = useState(initialOpen || returnDraftId !== null);
@@ -204,12 +205,14 @@ export function KnowledgeDiscovery({
             status: "error",
             message:
               error instanceof Error && error.message.trim().length > 0
-                ? `Impossible de lire le reçu de recherche : ${error.message}`
-                : "Impossible de lire la révision du catalogue pour cette recherche.",
+                ? t("ui.spaces.KnowledgeDiscovery.impossible_de_lire_le_recu_d_e5c8de", {
+                    p0: error.message,
+                  })
+                : t("ui.spaces.KnowledgeDiscovery.impossible_de_lire_la_revisi_60d732"),
           });
         });
     },
-    [transport],
+    [transport, t],
   );
 
   const command = useSpaceCommand(transport, (operation, receipt) => {
@@ -339,23 +342,19 @@ export function KnowledgeDiscovery({
             setPanelOpen(event.currentTarget.open);
           }}
         >
-          <summary>Découvrir une ressource</summary>
+          <summary>{t("ui.spaces.KnowledgeDiscovery.decouvrir_une_ressource_cf8ee1")}</summary>
           <div className="catalog-details-body">
             <CatalogSteps
-              label="Étapes de recherche de ressources"
+              label={t("ui.spaces.KnowledgeDiscovery.etapes_de_recherche_de_resso_74d4c4")}
               labels={["Objectif", "Recherche", "Décision"]}
               activeStep={queryInfo && !intentDiverged ? 2 : intent && !intentDiverged ? 1 : 0}
             />
             <p className="catalog-caption" role="note" data-testid="discovery-capability-note">
-              Contrôle préalable du registre technique du projet : seule la catégorie « Ressource
-              technique » est prise en charge (les autres catégories — compétence, rôle,
-              automatisation, fonction, API, contrat — ne sont pas disponibles dans ce parcours). La
-              vérification confirme actuellement la vacuité d’un registre technique vide ; un
-              registre technique déjà peuplé retourne une indisponibilité de capacité.
+              {t("ui.spaces.KnowledgeDiscovery.controle_prealable_du_regist_436bda")}{" "}
             </p>
             <div className="catalog-fields">
               <SmartField
-                label="Catégorie de ressource"
+                label={t("ui.spaces.KnowledgeDiscovery.categorie_de_ressource_ec02f4")}
                 options={supportedCategories}
                 value={category}
                 onValueChange={(value) => {
@@ -368,10 +367,12 @@ export function KnowledgeDiscovery({
                 disabled={locked}
               />
               <label className="space-field">
-                <span>Objectif</span>
+                <span>{t("ui.components.wizards.WorkflowCreationWizard.objectif_47d1c2")}</span>
                 <input
                   className="control-input"
-                  placeholder="Ex. trouver un modèle de rapport"
+                  placeholder={t(
+                    "ui.spaces.KnowledgeDiscovery.ex_trouver_un_modele_de_rapp_a34608",
+                  )}
                   value={objective}
                   disabled={locked}
                   onChange={(event) => {
@@ -384,20 +385,20 @@ export function KnowledgeDiscovery({
             </div>
             {intent && !intentDiverged ? (
               <p className="catalog-caption" data-testid="discovery-recorded-intent">
-                Objectif enregistré : « {intent.objective} » · Catégorie : Ressource technique
+                {t("ui.spaces.KnowledgeDiscovery.objectif_enregistre_8aafcb")} {intent.objective}{" "}
+                {t("ui.spaces.KnowledgeDiscovery.categorie_ressource_techniqu_51529d")}{" "}
               </p>
             ) : null}
             {intentDiverged ? (
               <p className="catalog-caption" role="status" data-testid="discovery-intent-stale">
-                L’objectif a été modifié depuis son enregistrement : enregistrez à nouveau
-                l’objectif avant de relancer la recherche.
+                {t("ui.spaces.KnowledgeDiscovery.l_objectif_a_ete_modifie_dep_b6fc2c")}{" "}
               </p>
             ) : null}
             {readOnlySession || !objective.trim() ? (
               <p className="space-muted">
                 {readOnlySession
-                  ? "La découverte et la création de ressources sont désactivées en session lecture seule."
-                  : "Renseignez un objectif pour enregistrer votre demande de découverte."}
+                  ? t("ui.spaces.KnowledgeDiscovery.la_decouverte_et_la_creation_d82faa")
+                  : t("ui.spaces.KnowledgeDiscovery.renseignez_un_objectif_pour__a66077")}
               </p>
             ) : null}
             <div className="space-actions">
@@ -423,7 +424,7 @@ export function KnowledgeDiscovery({
                   });
                 }}
               >
-                Enregistrer l’objectif
+                {t("ui.spaces.KnowledgeDiscovery.enregistrer_l_objectif_54634c")}{" "}
               </Button>
               {intent ? (
                 <Button
@@ -452,7 +453,7 @@ export function KnowledgeDiscovery({
                     });
                   }}
                 >
-                  Lancer la recherche
+                  {t("ui.spaces.KnowledgeDiscovery.lancer_la_recherche_f7aac2")}{" "}
                 </Button>
               ) : null}
             </div>
@@ -460,7 +461,7 @@ export function KnowledgeDiscovery({
               <div className="catalog-stack">
                 {loadingReceipt ? (
                   <p role="status" className="catalog-caption">
-                    Lecture du reçu de recherche et de la révision du catalogue…
+                    {t("ui.spaces.KnowledgeDiscovery.lecture_du_recu_de_recherche_5751e0")}{" "}
                   </p>
                 ) : null}
                 {errorReceipt ? (
@@ -482,20 +483,24 @@ export function KnowledgeDiscovery({
                         );
                       }}
                     >
-                      Relire le reçu de recherche
+                      {t("ui.spaces.KnowledgeDiscovery.relire_le_recu_de_recherche_3b59fd")}{" "}
                     </Button>
                   </div>
                 ) : null}
                 {readyReceipt ? (
                   <div className="exploration-contract" data-testid="discovery-results-summary">
                     <p className="catalog-caption">
-                      Révision du catalogue vérifiée : {String(readyReceipt.catalogRevision)}
+                      {t("ui.spaces.KnowledgeDiscovery.revision_du_catalogue_verifi_ad7c3a")}{" "}
+                      {String(readyReceipt.catalogRevision)}
                       {readyReceipt.coverageStatus
                         ? ` · ${coverageLabels.get(readyReceipt.coverageStatus) ?? readyReceipt.coverageStatus}`
                         : ""}
                     </p>
                     {readyReceipt.results.length > 0 ? (
-                      <ul className="catalog-list" aria-label="Ressources trouvées">
+                      <ul
+                        className="catalog-list"
+                        aria-label={t("ui.spaces.KnowledgeDiscovery.ressources_trouvees_fd390e")}
+                      >
                         {readyReceipt.results.map((item) => (
                           <li key={item.id} className="catalog-row">
                             <strong>{item.title}</strong>
@@ -507,19 +512,26 @@ export function KnowledgeDiscovery({
                       </ul>
                     ) : (
                       <p className="catalog-caption">
-                        Aucune ressource existante dans le registre technique exploré (registre vide
-                        confirmé).
+                        {t("ui.spaces.KnowledgeDiscovery.aucune_ressource_existante_d_301828")}{" "}
                       </p>
                     )}
                     {readyReceipt.limitations.length > 0 ? (
-                      <ul aria-label="Limites de couverture de la découverte">
+                      <ul
+                        aria-label={t(
+                          "ui.spaces.KnowledgeDiscovery.limites_de_couverture_de_la__c2bfce",
+                        )}
+                      >
                         {readyReceipt.limitations.map((limitation, index) => (
                           <li key={index}>{limitation}</li>
                         ))}
                       </ul>
                     ) : null}
                     {readyReceipt.warnings.length > 0 ? (
-                      <ul aria-label="Avertissements de la découverte">
+                      <ul
+                        aria-label={t(
+                          "ui.spaces.KnowledgeDiscovery.avertissements_de_la_decouve_992201",
+                        )}
+                      >
                         {readyReceipt.warnings.map((warning, index) => (
                           <li key={index}>{warning}</li>
                         ))}
@@ -536,8 +548,10 @@ export function KnowledgeDiscovery({
                     data-testid="discovery-justification-origin-notice"
                   >
                     <span className="catalog-caption">
-                      Motif repris du brouillon précédent (« {justificationOrigin.objective} ») :
-                      vérifiez qu’il correspond bien à « {intent.objective} ».
+                      {t("ui.spaces.KnowledgeDiscovery.motif_repris_du_brouillon_pr_a9ac1c")}{" "}
+                      {justificationOrigin.objective}{" "}
+                      {t("ui.spaces.KnowledgeDiscovery.verifiez_qu_il_correspond_bi_dab4ed")}{" "}
+                      {intent.objective} ».
                     </span>
                     <Button
                       className="control-button"
@@ -546,17 +560,19 @@ export function KnowledgeDiscovery({
                         updateJustificationOrigin(null);
                       }}
                     >
-                      Effacer le motif
+                      {t("ui.spaces.KnowledgeDiscovery.effacer_le_motif_7e8ef8")}{" "}
                     </Button>
                   </div>
                 ) : null}
                 <label className="space-field">
-                  <span>Motif de création</span>
+                  <span>{t("ui.spaces.KnowledgeDiscovery.motif_de_creation_0c4d41")}</span>
                   <input
                     className="control-input"
                     value={justification}
                     disabled={locked}
-                    placeholder="Expliquez pourquoi une nouvelle ressource est nécessaire"
+                    placeholder={t(
+                      "ui.spaces.KnowledgeDiscovery.expliquez_pourquoi_une_nouve_d084b6",
+                    )}
                     onChange={(event) => {
                       const nextVal = event.currentTarget.value;
                       setJustification(nextVal);
@@ -594,19 +610,19 @@ export function KnowledgeDiscovery({
                       });
                     }}
                   >
-                    Consigner la création d’une ressource
+                    {t("ui.spaces.KnowledgeDiscovery.consigner_la_creation_d_une__ed411f")}{" "}
                   </Button>
                 </div>
                 {!canRecordDecision ? (
                   <p className="space-muted">
                     {readOnlySession
-                      ? "Consignation désactivée en session lecture seule."
+                      ? t("ui.spaces.KnowledgeDiscovery.consignation_desactivee_en_s_eefb3b")
                       : loadingReceipt
-                        ? "Synchronisation de la révision du catalogue en cours…"
+                        ? t("ui.spaces.KnowledgeDiscovery.synchronisation_de_la_revisi_83a3d1")
                         : errorReceipt
-                          ? "Relisez d’abord le reçu de recherche pour confirmer la révision du catalogue."
+                          ? t("ui.spaces.KnowledgeDiscovery.relisez_d_abord_le_recu_de_r_130b97")
                           : !justification.trim()
-                            ? "Renseignez un motif de création pour consigner cette décision."
+                            ? t("ui.spaces.KnowledgeDiscovery.renseignez_un_motif_de_creat_264371")
                             : "Enregistrement en cours…"}
                   </p>
                 ) : null}
@@ -622,7 +638,7 @@ export function KnowledgeDiscovery({
                       returnToStudio(recordedReceiptId);
                     }}
                   >
-                    Revenir à l’Atelier avec ce reçu
+                    {t("ui.spaces.KnowledgeDiscovery.revenir_a_l_atelier_avec_ce__9ecbbb")}{" "}
                   </Button>
                 ) : (
                   <Button
@@ -631,7 +647,7 @@ export function KnowledgeDiscovery({
                       returnToStudio(null);
                     }}
                   >
-                    Retourner au brouillon dans l’Atelier
+                    {t("ui.spaces.KnowledgeDiscovery.retourner_au_brouillon_dans__b7d4d9")}{" "}
                   </Button>
                 )}
               </div>

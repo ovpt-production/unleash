@@ -10,15 +10,23 @@ import type {
   MarkdownInlineNode,
   TransportAdapter,
 } from "../../ipc/types";
+import { t, useI18n } from "../../i18n";
 
-export function CopyText({ text, label = "Copier" }: { text: string; label?: string }) {
+export function CopyText({
+  text,
+  label = t("ui.components.wizards.RemoteAccessWizard.copier_cdd28e"),
+}: {
+  text: string;
+  label?: string;
+}) {
+  useI18n();
   const [feedback, setFeedback] = useState<string | null>(null);
   async function copy() {
     try {
       await navigator.clipboard.writeText(text);
-      setFeedback("Copié");
+      setFeedback(t("ui.components.VersionBadge.copie_b3ae01"));
     } catch {
-      setFeedback("Copie indisponible. Sélectionnez le texte pour le copier.");
+      setFeedback(t("ui.spaces.chat.ChatMarkdown.copie_indisponible_selection_e98ded"));
     }
   }
   return (
@@ -43,6 +51,7 @@ function InlineContent({
   nodes: readonly MarkdownInlineNode[];
   newTabHintId: string;
 }) {
+  useI18n();
   return nodes.map((node, index) => {
     switch (node.kind) {
       case "text":
@@ -105,6 +114,7 @@ function Blocks({
   blocks: readonly MarkdownBlockNode[];
   newTabHintId: string;
 }) {
+  useI18n();
   return blocks.map((block, index) => {
     switch (block.kind) {
       case "heading": {
@@ -163,10 +173,13 @@ function Blocks({
           <div className="chat-code" key={index}>
             <div className="chat-code-header">
               <span>{block.language ?? "Code"}</span>
-              <CopyText text={block.code} label="Copier le code" />
+              <CopyText
+                text={block.code}
+                label={t("ui.spaces.chat.ChatMarkdown.copier_le_code_ffdfce")}
+              />
             </div>
             {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users need to scroll long code without moving the page. */}
-            <pre tabIndex={0} aria-label="Bloc de code">
+            <pre tabIndex={0} aria-label={t("ui.spaces.chat.ChatMarkdown.bloc_de_code_316127")}>
               <code>{block.code}</code>
             </pre>
           </div>
@@ -181,7 +194,7 @@ function Blocks({
             // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The table scroll region must be reachable by keyboard.
             tabIndex={0}
             role="region"
-            aria-label="Tableau de la réponse"
+            aria-label={t("ui.spaces.chat.ChatMarkdown.tableau_de_la_reponse_bf933d")}
           >
             <table>
               <thead>
@@ -212,6 +225,7 @@ function Blocks({
 }
 
 export function ChatMarkdown({ body, transport }: { body: string; transport: TransportAdapter }) {
+  useI18n();
   const newTabHintId = useId();
   const [parsed, setParsed] = useState<{ body: string; ast: MarkdownDocumentAst } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -239,7 +253,7 @@ export function ChatMarkdown({ body, transport }: { body: string; transport: Tra
         <p className="chat-message-body">
           {body}
           <small className="chat-markdown-fallback">
-            Mise en forme indisponible. Texte intégral conservé.
+            {t("ui.spaces.chat.ChatMarkdown.mise_en_forme_indisponible_t_748723")}{" "}
           </small>
         </p>
       );
@@ -247,7 +261,7 @@ export function ChatMarkdown({ body, transport }: { body: string; transport: Tra
     return (
       <Skeleton
         variant="inline"
-        label="Mise en forme de la réponse…"
+        label={t("ui.spaces.chat.ChatMarkdown.mise_en_forme_de_la_reponse_2ae61e")}
         className="chat-markdown-pending"
       />
     );
@@ -255,12 +269,12 @@ export function ChatMarkdown({ body, transport }: { body: string; transport: Tra
   return (
     <div className="chat-markdown">
       <span id={newTabHintId} className="sr-only">
-        Ouvre dans un nouvel onglet
+        {t("ui.spaces.chat.ChatMarkdown.ouvre_dans_un_nouvel_onglet_684535")}{" "}
       </span>
       <Blocks blocks={parsed.ast.blocks} newTabHintId={newTabHintId} />
       {parsed.ast.truncated ? (
         <p role="status" className="chat-muted">
-          Mise en forme limitée à la taille autorisée.
+          {t("ui.spaces.chat.ChatMarkdown.mise_en_forme_limitee_a_la_t_739257")}{" "}
         </p>
       ) : null}
     </div>

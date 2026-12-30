@@ -24,6 +24,7 @@ import { asOptionalRecord } from "../../spaces/shared";
 import { redactSecretsForAiPrompt } from "../../utils/secretRedaction";
 import { VisualDiffView } from "./StructuredDetailModal";
 import { resolveSovereigntyTier } from "./PlacementBadge";
+import { t, translate, useI18n } from "../../i18n";
 
 export type AiLogicAssistDomain = "workflow" | "provider" | "guard" | "automation";
 
@@ -69,15 +70,15 @@ function buildDeterministicLocalSuggestion(
         const fixes: string[] = [];
         if (typeof doc.schema_version !== "string") {
           doc.schema_version = "unleash.workflow.v1.2";
-          fixes.push("ajout de la version de définition attendue");
+          fixes.push(t("ui.components.ui.AiLogicAssistModal.ajout_de_la_version_de_defin_570697"));
         }
         if (typeof doc.name !== "string" || doc.name.trim() === "") {
-          doc.name = "Workflow corrigé";
-          fixes.push("renseignement d’un titre lisible");
+          doc.name = t("ui.components.ui.AiLogicAssistModal.workflow_corrige_20c8bb");
+          fixes.push(t("ui.components.ui.AiLogicAssistModal.renseignement_d_un_titre_lis_99bce3"));
         }
         if (typeof doc.model_policy !== "string") {
           doc.model_policy = "forbidden";
-          fixes.push("définition d’une politique IA explicite sans appel externe");
+          fixes.push(t("ui.components.ui.AiLogicAssistModal.definition_d_une_politique_i_31345e"));
         }
         if (typeof doc.budget !== "object" || doc.budget === null) {
           doc.budget = {
@@ -89,21 +90,23 @@ function buildDeterministicLocalSuggestion(
             max_agent_executions: 0,
             max_concurrent_action_executions: 0,
           };
-          fixes.push("ajout d’un budget borné obligatoire");
+          fixes.push(t("ui.components.ui.AiLogicAssistModal.ajout_d_un_budget_borne_obli_535d9b"));
         } else if (doc.model_policy === "forbidden") {
           const budget = { ...(doc.budget as Record<string, unknown>) };
           if (Number(budget.max_llm_calls ?? 0) > 0 || Number(budget.max_output_tokens ?? 0) > 0) {
             budget.max_llm_calls = 0;
             budget.max_output_tokens = 0;
             doc.budget = budget;
-            fixes.push("mise à zéro des appels et jetons IA cohérente avec la politique sans IA");
+            fixes.push(
+              t("ui.components.ui.AiLogicAssistModal.mise_a_zero_des_appels_et_je_f0aa96"),
+            );
           }
         }
         if (typeof doc.completion !== "object" || doc.completion === null) {
           doc.completion = {
             success_when: { op: "exists", path: "/results/root/status" },
           };
-          fixes.push("ajout de la condition de succès");
+          fixes.push(t("ui.components.ui.AiLogicAssistModal.ajout_de_la_condition_de_suc_355824"));
         } else {
           const completionRec = { ...(doc.completion as Record<string, unknown>) };
           const sw = completionRec.success_when;
@@ -114,7 +117,9 @@ function buildDeterministicLocalSuggestion(
               swRec.path = trimmed.includes("/") ? `/${trimmed}` : "/results/root/status";
               completionRec.success_when = swRec;
               doc.completion = completionRec;
-              fixes.push("correction du pointeur JSON de complétion (/results/…)");
+              fixes.push(
+                t("ui.components.ui.AiLogicAssistModal.correction_du_pointeur_json__ebb435"),
+              );
             }
           }
         }
@@ -122,21 +127,30 @@ function buildDeterministicLocalSuggestion(
         return {
           explanation:
             fixes.length > 0
-              ? `Incohérence détectée : ${cleanSummary}. Proposition de correction structurelle : ${fixes.join(", ")}. La validation serveur vérifiera ensuite l’ensemble.`
-              : `Analyse du diagnostic : ${cleanSummary}. Vérifiez la structure des étapes, le budget borné et les références de politique avant nouvelle validation.`,
+              ? t("ui.components.ui.AiLogicAssistModal.incoherence_detectee_p0_prop_e36c60", {
+                  p0: cleanSummary,
+                  p1: fixes.join(", "),
+                })
+              : t("ui.components.ui.AiLogicAssistModal.analyse_du_diagnostic_p0_ver_36e437", {
+                  p0: cleanSummary,
+                }),
           proposedValue: proposed,
         };
       }
     } catch {
       return {
-        explanation: `La définition contient une erreur de syntaxe (${cleanSummary}). Proposition d’une base valide et bornée que vous pouvez ajuster.`,
+        explanation: t("ui.components.ui.AiLogicAssistModal.la_definition_contient_une_e_0abdb8", {
+          p0: cleanSummary,
+        }),
         proposedValue: JSON.stringify(
           {
             schema_version: "unleash.workflow.v1.2",
             workflow_id: "wf.corrige",
             version: 1,
             name: "Workflow corrigé",
-            description: "Définition restaurée et bornée.",
+            description: t(
+              "ui.components.ui.AiLogicAssistModal.definition_restauree_et_born_678dea",
+            ),
             model_policy: "forbidden",
             bindings: {},
             budget: {
@@ -152,7 +166,7 @@ function buildDeterministicLocalSuggestion(
               id: "root",
               kind: "fail",
               code: "DONE",
-              message: "Terminaison bornée",
+              message: t("ui.components.ui.AiLogicAssistModal.terminaison_bornee_92f71c"),
             },
             completion: {
               success_when: { op: "exists", path: "/results/root/status" },
@@ -176,23 +190,31 @@ function buildDeterministicLocalSuggestion(
     const suggested = hasNormalizedChange ? cleaned : trimmed;
     return {
       explanation: hasNormalizedChange
-        ? `La vérification du fournisseur a échoué (${cleanSummary}). L’adresse contenait un suffixe de route ou des paramètres : la proposition ci-dessous la ramène à la racine du serveur.`
-        : `La vérification du fournisseur a échoué (${cleanSummary}). L’adresse actuelle est déjà normalisée : vérifiez que le service cible est démarré, accessible et compatible avec le fournisseur choisi.`,
+        ? t("ui.components.ui.AiLogicAssistModal.la_verification_du_fournisse_76dde0", {
+            p0: cleanSummary,
+          })
+        : t("ui.components.ui.AiLogicAssistModal.la_verification_du_fournisse_52fc5b", {
+            p0: cleanSummary,
+          }),
       proposedValue: suggested,
     };
   }
 
   if (domain === "guard") {
     return {
-      explanation: `Incohérence dans la règle de protection (${cleanSummary}). En mode garde facultative, un repli local explicite est requis ; en mode strict, une adresse HTTPS vérifiée est attendue.`,
+      explanation: t("ui.components.ui.AiLogicAssistModal.incoherence_dans_la_regle_de_8fb302", {
+        p0: cleanSummary,
+      }),
       proposedValue: safeCurrent.includes("guard_optional")
-        ? "Repli local préautorisé (policy.local.fallback.v1)"
+        ? t("ui.components.ui.AiLogicAssistModal.repli_local_preautorise_poli_6e35b8")
         : "Courtier local seul",
     };
   }
 
   return {
-    explanation: `Erreur détectée dans l’automatisation (${cleanSummary}). Vérifiez les paramètres et la politique IA autorisée avant de relancer la validation.`,
+    explanation: t("ui.components.ui.AiLogicAssistModal.erreur_detectee_dans_l_autom_f5dcbb", {
+      p0: cleanSummary,
+    }),
     proposedValue: safeCurrent,
   };
 }
@@ -353,7 +375,7 @@ async function loadAllProviderProfilePages(
 
   while (nextCursor) {
     if (seenCursors.has(nextCursor)) {
-      throw new Error("Pagination des profils modèles répétée.");
+      throw new Error(t("ui.components.ui.AiLogicAssistModal.pagination_des_profils_model_107fb2"));
     }
     seenCursors.add(nextCursor);
     const pageReply = await transport.executeQuery("ListProviderProfiles", {
@@ -395,6 +417,7 @@ function isListRowDirectlyQualified(qualification: string): boolean {
 }
 
 export function AiLogicAssistButton(props: AiLogicAssistProps) {
+  useI18n();
   const [open, setOpen] = useState(false);
 
   return (
@@ -409,7 +432,10 @@ export function AiLogicAssistButton(props: AiLogicAssistProps) {
         }}
       >
         <Sparkles size={14} strokeWidth={1.85} aria-hidden="true" />
-        <span>{props.buttonLabel ?? "Expliquer & corriger avec l’IA"}</span>
+        <span>
+          {props.buttonLabel ??
+            t("ui.components.ui.AiLogicAssistModal.expliquer_corriger_avec_l_ia_795979")}
+        </span>
       </Button>
       {open ? (
         <AiLogicAssistModal
@@ -439,6 +465,7 @@ export function AiLogicAssistModal({
   readonly isOpen: boolean;
   readonly onClose: () => void;
 }) {
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const isEnterpriseLocked =
@@ -510,7 +537,9 @@ export function AiLogicAssistModal({
             state: "error",
             models: [],
             defaultModelId: null,
-            errorMessage: "Impossible de lire le catalogue de modèles entreprise.",
+            errorMessage: translate(
+              "ui.components.ui.AiLogicAssistModal.impossible_de_lire_le_catalo_8f7277",
+            ),
           });
         }
       });
@@ -730,21 +759,29 @@ export function AiLogicAssistModal({
     const errors: { readonly scope: string; readonly message: string }[] = [];
     if (profileReq !== null && profilesRead.state === "error") {
       errors.push({
-        scope: projectId !== null ? "Portée projet" : "Portée personnelle",
-        message: profilesRead.message ?? "Erreur de lecture de l’inventaire des modèles.",
+        scope:
+          projectId !== null
+            ? t("ui.components.ui.AiLogicAssistModal.portee_projet_4004ab")
+            : t("ui.components.ui.AiLogicAssistModal.portee_personnelle_7bb091"),
+        message:
+          profilesRead.message ??
+          t("ui.components.ui.AiLogicAssistModal.erreur_de_lecture_de_l_inven_db61b9"),
       });
     }
     if (personalProfileReq !== null && personalProfilesRead.state === "error") {
       errors.push({
-        scope: "Portée personnelle",
-        message: personalProfilesRead.message ?? "Erreur de lecture des profils personnels.",
+        scope: t("ui.components.ui.AiLogicAssistModal.portee_personnelle_7bb091"),
+        message:
+          personalProfilesRead.message ??
+          t("ui.components.ui.AiLogicAssistModal.erreur_de_lecture_des_profil_0486a7"),
       });
     }
     if (enterpriseCatalogExpected && enterpriseCatalog.state === "error") {
       errors.push({
-        scope: "Catalogue entreprise",
+        scope: t("ui.components.ui.AiLogicAssistModal.catalogue_entreprise_69daf0"),
         message:
-          enterpriseCatalog.errorMessage ?? "Erreur de lecture du catalogue de modèles entreprise.",
+          enterpriseCatalog.errorMessage ??
+          t("ui.components.ui.AiLogicAssistModal.erreur_de_lecture_du_catalog_759038"),
       });
     }
     return errors;
@@ -757,6 +794,7 @@ export function AiLogicAssistModal({
     profileReq,
     profilesRead,
     projectId,
+    t,
   ]);
 
   const excludedRevokedCount = useMemo(() => {
@@ -941,7 +979,7 @@ export function AiLogicAssistModal({
       if (isStale()) return;
       if (receipt.state === "blocked" || receipt.state === "rejected") {
         setInvokeNotice(
-          "La politique de sécurité a bloqué l’appel au modèle. Un diagnostic local sans IA vous est proposé ci-dessous.",
+          t("ui.components.ui.AiLogicAssistModal.la_politique_de_securite_a_b_c594c7"),
         );
         setProposal({
           ...localFallback,
@@ -974,7 +1012,10 @@ export function AiLogicAssistModal({
           if (turn && (turn.state === "failed" || turn.state === "blocked")) {
             pollOutcome = "turn_failed";
             setInvokeNotice(
-              `Le modèle « ${effectiveModelLabel} » n’a pas pu finaliser la réponse (${turn.reason ?? turn.state}). Diagnostic local conservé ci-dessous.`,
+              t("ui.components.ui.AiLogicAssistModal.le_modele_p0_n_a_pas_pu_fina_9561d0", {
+                p0: effectiveModelLabel,
+                p1: turn.reason ?? turn.state,
+              }),
             );
             break;
           }
@@ -1018,11 +1059,15 @@ export function AiLogicAssistModal({
 
       if (pollOutcome === "read_error") {
         setInvokeNotice(
-          `Impossible de lire la réponse du modèle « ${effectiveModelLabel} ». Le diagnostic hors-ligne est conservé ci-dessous.`,
+          t("ui.components.ui.AiLogicAssistModal.impossible_de_lire_la_repons_dc352d", {
+            p0: effectiveModelLabel,
+          }),
         );
       } else if (pollOutcome === "timeout") {
         setInvokeNotice(
-          `Le modèle « ${effectiveModelLabel} » n’a renvoyé aucune réponse dans le délai imparti. Le diagnostic hors-ligne est conservé ci-dessous.`,
+          t("ui.components.ui.AiLogicAssistModal.le_modele_p0_n_a_renvoye_auc_dccf8f", {
+            p0: effectiveModelLabel,
+          }),
         );
       }
       setProposal({
@@ -1033,9 +1078,7 @@ export function AiLogicAssistModal({
       });
     } catch {
       if (isStale()) return;
-      setInvokeNotice(
-        "Le modèle n’est pas joignable pour l’instant. Une explication et correction hors-ligne restent disponibles.",
-      );
+      setInvokeNotice(t("ui.components.ui.AiLogicAssistModal.le_modele_n_est_pas_joignabl_ff88be"));
       setProposal({
         ...localFallback,
         explanationSource: "local_rule",
@@ -1065,6 +1108,7 @@ export function AiLogicAssistModal({
     redactedSource.redacted,
     requestedModelPolicy,
     transport,
+    t,
   ]);
 
   if (!isOpen) return null;
@@ -1091,21 +1135,21 @@ export function AiLogicAssistModal({
       <Modal className="ui-modal-shell ui-modal-lg">
         <Dialog
           className="ui-modal-dialog"
-          aria-label="Assistance IA pour expliquer et corriger"
+          aria-label={t("ui.components.ui.AiLogicAssistModal.assistance_ia_pour_expliquer_9a74dd")}
           data-testid="ai-logic-assist-modal"
         >
           <div className="ui-modal-header">
             <div className="ui-modal-heading">
               <Heading slot="title" className="ui-modal-title">
-                Expliquer &amp; corriger l’erreur
+                {t("ui.components.ui.AiLogicAssistModal.expliquer_corriger_l_erreur_9e2f34")}{" "}
               </Heading>
               <p className="ui-modal-subtitle">
-                Assistance opt-in sécurisée : aucune modification n’est appliquée sans votre clic.
+                {t("ui.components.ui.AiLogicAssistModal.assistance_opt_in_securisee__1c6e77")}{" "}
               </p>
             </div>
             <Button
               className="shell-icon-button ui-modal-close"
-              aria-label="Fermer l’assistant"
+              aria-label={t("ui.components.ui.AiLogicAssistModal.fermer_l_assistant_8e113f")}
               onPress={handleClose}
             >
               <X size={16} strokeWidth={1.85} aria-hidden="true" />
@@ -1116,15 +1160,15 @@ export function AiLogicAssistModal({
             <div className="ui-ai-shield-bar" role="status">
               <ShieldCheck size={15} strokeWidth={2} aria-hidden="true" />
               <span>
-                Protection Zéro-Secret active :{" "}
+                {t("ui.components.ui.AiLogicAssistModal.protection_zero_secret_activ_9eb096")}{" "}
                 {totalRedactions > 0
                   ? `${String(totalRedactions)} ${totalRedactions > 1 ? "éléments sensibles masqués" : "élément sensible masqué"} avant analyse.`
-                  : "aucun secret détecté dans le contexte."}
+                  : t("ui.components.ui.AiLogicAssistModal.aucun_secret_detecte_dans_le_9dc952")}
               </span>
             </div>
 
             <div className="ui-ai-error-summary">
-              <strong>Problème observé</strong>
+              <strong>{t("ui.components.ui.AiLogicAssistModal.probleme_observe_07ae4c")}</strong>
               <p>{redactedError.redacted}</p>
             </div>
 
@@ -1136,11 +1180,13 @@ export function AiLogicAssistModal({
               >
                 <AlertTriangle size={16} strokeWidth={2} aria-hidden="true" />
                 <div>
-                  <strong>Analyse IA distante indisponible en session lecture seule</strong>
+                  <strong>
+                    {t("ui.components.ui.AiLogicAssistModal.analyse_ia_distante_indispon_7626fd")}
+                  </strong>
                   <p>
-                    Votre session est en mode consultation : aucune requête modèle ni modification
-                    ne peut être soumise. Le diagnostic local hors-ligne reste consultable
-                    ci-dessous.
+                    {t(
+                      "ui.components.ui.AiLogicAssistModal.votre_session_est_en_mode_co_9c8189",
+                    )}{" "}
                   </p>
                 </div>
               </div>
@@ -1154,35 +1200,57 @@ export function AiLogicAssistModal({
                 <div>
                   <strong>
                     {isForbiddenByPolicy
-                      ? "Assistance IA externe désactivée par la politique active"
+                      ? t("ui.components.ui.AiLogicAssistModal.assistance_ia_externe_desact_01a825")
                       : inventoryLoading
-                        ? "Vérification des modèles disponibles en cours…"
+                        ? t(
+                            "ui.components.ui.AiLogicAssistModal.verification_des_modeles_dis_7a5e1d",
+                          )
                         : scopeErrors.length > 0
-                          ? "Impossible de lire l’inventaire des modèles"
+                          ? t(
+                              "ui.components.ui.AiLogicAssistModal.impossible_de_lire_l_inventa_c7a404",
+                            )
                           : unqualifiedCount > 0 ||
                               unknownQualificationCount > 0 ||
                               excludedRevokedCount > 0
-                            ? "Aucun modèle qualifié et actif disponible"
-                            : "Aucun modèle IA disponible pour cette politique"}
+                            ? t(
+                                "ui.components.ui.AiLogicAssistModal.aucun_modele_qualifie_et_act_07b144",
+                              )
+                            : t(
+                                "ui.components.ui.AiLogicAssistModal.aucun_modele_ia_disponible_p_a9b87e",
+                              )}
                   </strong>
                   <p>
                     {isForbiddenByPolicy
-                      ? "Cette procédure interdit tout appel de modèle. Aucun modèle n’a été contacté ; un diagnostic local déterministe est affiché ci-dessous."
+                      ? t("ui.components.ui.AiLogicAssistModal.cette_procedure_interdit_tou_7e8b05")
                       : inventoryLoading
-                        ? "Lecture des profils configurés et vérification de leur qualification en cours."
+                        ? t(
+                            "ui.components.ui.AiLogicAssistModal.lecture_des_profils_configur_194e84",
+                          )
                         : scopeErrors.length > 0
                           ? scopeErrors.map((err) => `${err.scope} : ${err.message}`).join(" · ")
                           : unqualifiedCount > 0
-                            ? "Un ou plusieurs profils configurés ne sont pas encore qualifiés. Qualifiez un profil avant de lancer une analyse IA ; le diagnostic hors-ligne reste disponible."
+                            ? t(
+                                "ui.components.ui.AiLogicAssistModal.un_ou_plusieurs_profils_conf_49156f",
+                              )
                             : unknownQualificationCount > 0
-                              ? "L’état de qualification des profils configurés est inconnu (vérification indisponible). Le diagnostic hors-ligne reste disponible."
+                              ? t(
+                                  "ui.components.ui.AiLogicAssistModal.l_etat_de_qualification_des__712c89",
+                                )
                               : excludedRevokedCount > 0
-                                ? "Les profils détectés pour cette portée sont retirés ou suspendus et ne peuvent pas être utilisés."
+                                ? t(
+                                    "ui.components.ui.AiLogicAssistModal.les_profils_detectes_pour_ce_746419",
+                                  )
                                 : isLocalOnlyPolicy
-                                  ? "Votre politique limite l’exécution aux modèles locaux. Aucun profil local qualifié et attesté n’est disponible pour le moment ; le diagnostic hors-ligne reste consultable."
+                                  ? t(
+                                      "ui.components.ui.AiLogicAssistModal.votre_politique_limite_l_exe_6d175a",
+                                    )
                                   : isEnterpriseLocked
-                                    ? "Aucun modèle entreprise actif n’a été renvoyé pour le moment. Vous pouvez vérifier la correction structurelle proposée hors-ligne."
-                                    : "Aucun modèle prêt n’est configuré pour le moment. Vous pouvez tout de même vérifier la correction structurelle proposée hors-ligne."}
+                                    ? t(
+                                        "ui.components.ui.AiLogicAssistModal.aucun_modele_entreprise_acti_556dcf",
+                                      )
+                                    : t(
+                                        "ui.components.ui.AiLogicAssistModal.aucun_modele_pret_n_est_conf_2ce29b",
+                                      )}
                   </p>
                   {!isForbiddenByPolicy && scopeErrors.length > 0 ? (
                     <Button
@@ -1192,7 +1260,7 @@ export function AiLogicAssistModal({
                         setEnterpriseCatalogAttempt((n) => n + 1);
                       }}
                     >
-                      Réessayer la lecture
+                      {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
                     </Button>
                   ) : null}
                   {!isForbiddenByPolicy &&
@@ -1207,7 +1275,7 @@ export function AiLogicAssistModal({
                         onConfigureModel();
                       }}
                     >
-                      Configurer un modèle IA
+                      {t("ui.components.ui.AiLogicAssistModal.configurer_un_modele_ia_8092bf")}{" "}
                     </Button>
                   ) : null}
                 </div>
@@ -1215,11 +1283,16 @@ export function AiLogicAssistModal({
             ) : (
               <div className="ui-ai-optin-bar">
                 <div>
-                  <strong>Modèle autorisé prêt : {effectiveModelLabel}</strong>
+                  <strong>
+                    {t("ui.components.ui.AiLogicAssistModal.modele_autorise_pret_ef0d1f")}{" "}
+                    {effectiveModelLabel}
+                  </strong>
                   <p className="space-muted">
                     {isLocalOnlyPolicy
-                      ? "L’appel reste strictement opt-in, borné en jetons et limité aux modèles locaux attestés (local_only)."
-                      : "L’appel reste strictement opt-in, borné en jetons et soumis à la politique active."}
+                      ? t("ui.components.ui.AiLogicAssistModal.l_appel_reste_strictement_op_fcf133")
+                      : t(
+                          "ui.components.ui.AiLogicAssistModal.l_appel_reste_strictement_op_829c18",
+                        )}
                   </p>
                 </div>
                 <Button
@@ -1231,7 +1304,11 @@ export function AiLogicAssistModal({
                   }}
                 >
                   <Sparkles size={14} strokeWidth={1.85} aria-hidden="true" />
-                  <span>{analyzing ? "Analyse en cours…" : "Analyser avec l’IA"}</span>
+                  <span>
+                    {analyzing
+                      ? "Analyse en cours…"
+                      : t("ui.components.ui.AiLogicAssistModal.analyser_avec_l_ia_f928a3")}
+                  </span>
                 </Button>
               </div>
             )}
@@ -1244,8 +1321,8 @@ export function AiLogicAssistModal({
                 data-testid="ai-logic-assist-recalculating"
               >
                 {proposal
-                  ? "Recalcul de la proposition en cours… L’application est temporairement désactivée jusqu’à la réception du nouveau résultat."
-                  : "Analyse IA en cours… L’application est temporairement désactivée jusqu’à la fin de l’analyse."}
+                  ? t("ui.components.ui.AiLogicAssistModal.recalcul_de_la_proposition_e_399be1")
+                  : t("ui.components.ui.AiLogicAssistModal.analyse_ia_en_cours_l_applic_bab820")}
               </p>
             ) : null}
 
@@ -1258,11 +1335,13 @@ export function AiLogicAssistModal({
             <div className="ui-ai-explanation">
               <div className="ui-ai-explanation-head">
                 <CheckCircle2 size={15} strokeWidth={2} aria-hidden="true" />
-                <strong>Explication en langage clair</strong>
+                <strong>
+                  {t("ui.components.ui.AiLogicAssistModal.explication_en_langage_clair_330717")}
+                </strong>
                 <span className="badge" data-testid="ai-logic-assist-explanation-badge">
                   {displayedProposal.explanationSource === "ai_model"
                     ? "Explication IA"
-                    : "Diagnostic hors-ligne"}
+                    : t("ui.components.ui.AiLogicAssistModal.diagnostic_hors_ligne_6c203b")}
                 </span>
               </div>
               <p>{displayedProposal.explanation}</p>
@@ -1270,18 +1349,21 @@ export function AiLogicAssistModal({
 
             <div data-testid="ai-logic-assist-diff" className="space-stack">
               <div className="ui-ai-explanation-head">
-                <strong>Correctif proposé à l’application</strong>
+                <strong>
+                  {t("ui.components.ui.AiLogicAssistModal.correctif_propose_a_l_applic_58f272")}
+                </strong>
                 <span className="badge" data-testid="ai-logic-assist-patch-source">
                   {displayedProposal.proposalSource === "ai_model"
-                    ? "Proposition structurée du modèle (forme JSON contrôlée — validation serveur requise)"
-                    : "Correction locale déterministe (règles hors-ligne)"}
+                    ? t("ui.components.ui.AiLogicAssistModal.proposition_structuree_du_mo_8f6077")
+                    : t("ui.components.ui.AiLogicAssistModal.correction_locale_determinis_bf71ef")}
                 </span>
               </div>
               {displayedProposal.explanationSource === "ai_model" &&
               displayedProposal.proposalSource === "local_rule" ? (
                 <p className="space-muted">
-                  L’explication ci-dessus provient du modèle ; le correctif ci-dessous reste généré
-                  par les règles locales déterministes.
+                  {t(
+                    "ui.components.ui.AiLogicAssistModal.l_explication_ci_dessus_prov_353919",
+                  )}{" "}
                 </p>
               ) : null}
               <VisualDiffView
@@ -1304,7 +1386,7 @@ export function AiLogicAssistModal({
               data-testid="ai-logic-assist-cancel"
               onPress={handleClose}
             >
-              Annuler
+              {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </Button>
             {onApplyProposal && !readOnlySession ? (
               <Button

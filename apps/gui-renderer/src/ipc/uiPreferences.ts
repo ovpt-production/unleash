@@ -31,6 +31,15 @@ declare global {
   }
 }
 
+export {
+  appendUiLocalesParam,
+  OVPT_LOCALE_COOKIE,
+  OVPT_LOCALE_STORAGE_KEY,
+  readLocaleCookie,
+  resolveParentCookieDomain,
+  writeLocaleCookie,
+} from "../i18n/ovptLocaleCookie";
+
 const SHORTCUT_MODE_KEY = "unleash.gui.shortcutMode";
 const UI_SCALE_KEY = "unleash.gui.uiScale";
 export const THEME_PREFERENCE_KEY = "unleash.gui.theme";

@@ -82,18 +82,20 @@ import {
   Trash2,
 } from "lucide-react";
 import "./providerProfilesV2.css";
+import { t, useI18n, createLocalizedMap } from "../i18n";
 
-const PHASE_LABELS = new Map([
-  ["validate_config", "Configuration"],
-  ["connect", "Connexion"],
-  ["inventory", "Inventaire"],
-  ["generation_probe", "Génération"],
+const PHASE_LABELS = createLocalizedMap([
+  ["validate_config", "ui.components.ProviderProfilesPanel.configuration_754164"],
+  ["connect", "ui.components.ProviderProfilesPanel.connexion_a33c58"],
+  ["inventory", "ui.components.ProviderProfilesPanel.inventaire_10ad1a"],
+  ["generation_probe", "ui.components.ProviderProfilesPanel.generation_27d4d5"],
 ]);
 
 function qualificationLabel(value: string) {
   if (value === "required") return "Qualification requise";
-  if (value === "qualified" || value === "ready") return "Prêt";
-  return "Qualification non renseignée";
+  if (value === "qualified" || value === "ready")
+    return t("ui.components.ProviderProfilesPanel.pret_c5e3c2");
+  return t("ui.components.ProviderProfilesPanel.qualification_non_renseignee_7b0db5");
 }
 
 function providerCaption(
@@ -102,40 +104,50 @@ function providerCaption(
   placement?: ProviderPlacementClass | null,
 ) {
   const name = providerLabel(provider);
-  if (placement === "self_hosted_private") return name + " · Auto-hébergé privé";
-  if (locality === "local_only") return name + " · Local uniquement";
-  if (locality === "approved_remote") return name + " · Distant autorisé (cloud possible)";
-  return name + " · Localité non renseignée";
+  if (placement === "self_hosted_private")
+    return name + t("ui.components.ProviderProfilesPanel.auto_heberge_prive_efeb78");
+  if (locality === "local_only")
+    return name + t("ui.components.ProviderProfilesPanel.local_uniquement_518250");
+  if (locality === "approved_remote")
+    return name + t("ui.components.ProviderProfilesPanel.distant_autorise_cloud_possi_ec6e0a");
+  return name + t("ui.components.ProviderProfilesPanel.localite_non_renseignee_816ced");
 }
 
-const OUTCOME_LABELS = new Map([
-  ["complete", "Génération terminée"],
-  ["refusal", "Génération refusée"],
-  ["truncated", "Génération tronquée"],
-  ["invalid_contract", "Sortie incompatible avec le contrat"],
-  ["connected", "Connexion observée"],
-  ["inventory_observed", "Inventaire observé"],
-  ["validated", "Configuration validée"],
-  ["generation_observed", "Génération observée"],
-  ["succeeded", "Réussie"],
-  ["refused", "Refusée"],
-  ["pending", "En attente"],
-  ["unknown", "Inconnue"],
-  ["failed", "Échouée"],
+const OUTCOME_LABELS = createLocalizedMap([
+  ["complete", "ui.components.ProviderProfilesPanel.generation_terminee_33eeeb"],
+  ["refusal", "ui.components.ProviderProfilesPanel.generation_refusee_8d96f6"],
+  ["truncated", "ui.components.ProviderProfilesPanel.generation_tronquee_698b00"],
+  ["invalid_contract", "ui.components.ProviderProfilesPanel.sortie_incompatible_avec_le__e5898d"],
+  ["connected", "ui.components.ProviderProfilesPanel.connexion_observee_714d83"],
+  ["inventory_observed", "ui.components.ProviderProfilesPanel.inventaire_observe_a59682"],
+  ["validated", "ui.components.ProviderProfilesPanel.configuration_validee_683b01"],
+  ["generation_observed", "ui.components.ProviderProfilesPanel.generation_observee_64563c"],
+  ["succeeded", "ui.components.ProviderProfilesPanel.reussie_14860f"],
+  ["refused", "ui.components.ProviderProfilesPanel.refusee_ce45da"],
+  ["pending", "ui.components.ProviderProfilesPanel.en_attente_523115"],
+  ["unknown", "ui.components.ProviderProfilesPanel.inconnue_ca7b3b"],
+  ["failed", "ui.components.ProviderProfilesPanel.echouee_bf14ba"],
 ]);
 
 function observationLabel(phase: string, status: string) {
   return (
-    OUTCOME_LABELS.get(status) ?? (PHASE_LABELS.get(phase) ?? "Sonde") + " · Résultat enregistré"
+    OUTCOME_LABELS.get(status) ??
+    (PHASE_LABELS.get(phase) ?? "Sonde") +
+      t("ui.components.ProviderProfilesPanel.resultat_enregistre_a1e67f")
   );
 }
 
 const MODELS_PER_PAGE = 25;
 
 function InventoryModels({ models }: { models: InventoryModel[] }) {
+  useI18n();
   const [page, setPage] = useState(0);
   if (models.length === 0) {
-    return <p className="provider-inventory">Aucun modèle dans cet inventaire.</p>;
+    return (
+      <p className="provider-inventory">
+        {t("ui.components.ProviderProfilesPanel.aucun_modele_dans_cet_invent_7c7416")}
+      </p>
+    );
   }
 
   const start = page * MODELS_PER_PAGE;
@@ -151,7 +163,7 @@ function InventoryModels({ models }: { models: InventoryModel[] }) {
               setPage(page - 1);
             }}
           >
-            Modèles précédents
+            {t("ui.components.ProviderProfilesPanel.modeles_precedents_033a99")}{" "}
           </Button>
           <Button
             className="control-button"
@@ -160,22 +172,30 @@ function InventoryModels({ models }: { models: InventoryModel[] }) {
               setPage(page + 1);
             }}
           >
-            Modèles suivants
+            {t("ui.components.ProviderProfilesPanel.modeles_suivants_03af36")}{" "}
           </Button>
           <span role="status">
-            Page {page + 1} sur {pageCount}
+            {t("ui.components.ProviderProfilesPanel.page_fb0627")} {page + 1} sur {pageCount}
           </span>
         </div>
       ) : null}
-      <ul aria-label="Modèles observés">
+      <ul aria-label={t("ui.components.ProviderProfilesPanel.modeles_observes_f9ed3e")}>
         {models
           .slice(start, start + MODELS_PER_PAGE)
           .map(({ name, format, quantization }, index) => (
             <li key={start + index}>
-              <span>{name.trim() === "" ? "Nom non renseigné" : name}</span>
+              <span>
+                {name.trim() === ""
+                  ? t("ui.components.ProviderProfilesPanel.nom_non_renseigne_f11dc4")
+                  : name}
+              </span>
               {format !== null || quantization !== null ? (
                 <small className="provider-model-details">
-                  {format === null ? null : <span>Format {format}</span>}
+                  {format === null ? null : (
+                    <span>
+                      {t("ui.components.ProviderProfilesPanel.format_041a5d")} {format}
+                    </span>
+                  )}
                   {quantization === null ? null : <span>Quantification {quantization}</span>}
                 </small>
               ) : null}
@@ -366,36 +386,86 @@ const TRANSPORT_PROBE_LABELS: Record<
 > = {
   connect: {
     mandate: "de connexion",
-    start: "Tester la connexion",
-    resume: "Reprendre le test de connexion",
-    readResult: "Relire le résultat du test de connexion",
+    get start() {
+      return t("ui.components.ProviderProfilesPanel.tester_la_connexion_541b74");
+    },
+    get resume() {
+      return t("ui.components.ProviderProfilesPanel.reprendre_le_test_de_connexi_6ca0b6");
+    },
+    get readResult() {
+      return t("ui.components.ProviderProfilesPanel.relire_le_resultat_du_test_d_71ebb1");
+    },
     pending: "Test de connexion en cours…",
-    unconfirmed: "Demande de connexion non confirmée.",
-    refused: "Connexion refusée.",
-    missing: "Résultat de ce test de connexion indisponible.",
-    observed: "Connexion enregistrée.",
+    get unconfirmed() {
+      return t("ui.components.ProviderProfilesPanel.demande_de_connexion_non_con_92d616");
+    },
+    get refused() {
+      return t("ui.components.ProviderProfilesPanel.connexion_refusee_d34297");
+    },
+    get missing() {
+      return t("ui.components.ProviderProfilesPanel.resultat_de_ce_test_de_conne_fe892b");
+    },
+    get observed() {
+      return t("ui.components.ProviderProfilesPanel.connexion_enregistree_e91ebe");
+    },
   },
   inventory: {
-    mandate: "d’inventaire",
-    start: "Lancer l’inventaire",
-    resume: "Reprendre l’inventaire",
-    readResult: "Relire le résultat de l’inventaire",
-    pending: "Demande d’inventaire en cours…",
-    unconfirmed: "Demande d’inventaire non confirmée.",
-    refused: "Inventaire refusé.",
-    missing: "Résultat de cet inventaire indisponible.",
-    observed: "Inventaire enregistré.",
+    get mandate() {
+      return t("ui.components.ProviderProfilesPanel.d_inventaire_8ff934");
+    },
+    get start() {
+      return t("ui.components.ProviderProfilesPanel.lancer_l_inventaire_aec232");
+    },
+    get resume() {
+      return t("ui.components.ProviderProfilesPanel.reprendre_l_inventaire_00de44");
+    },
+    get readResult() {
+      return t("ui.components.ProviderProfilesPanel.relire_le_resultat_de_l_inve_6bb4ec");
+    },
+    get pending() {
+      return t("ui.components.ProviderProfilesPanel.demande_d_inventaire_en_cour_635f87");
+    },
+    get unconfirmed() {
+      return t("ui.components.ProviderProfilesPanel.demande_d_inventaire_non_con_ef7812");
+    },
+    get refused() {
+      return t("ui.components.ProviderProfilesPanel.inventaire_refuse_775254");
+    },
+    get missing() {
+      return t("ui.components.ProviderProfilesPanel.resultat_de_cet_inventaire_i_cb35c7");
+    },
+    get observed() {
+      return t("ui.components.ProviderProfilesPanel.inventaire_enregistre_50b170");
+    },
   },
   generation_probe: {
-    mandate: "de génération",
-    start: "Lancer la sonde de génération",
-    resume: "Reprendre la sonde de génération",
-    readResult: "Relire le résultat de la sonde de génération",
-    pending: "Sonde de génération en cours…",
-    unconfirmed: "Demande de sonde de génération non confirmée.",
-    refused: "Sonde de génération refusée.",
-    missing: "Résultat de cette sonde de génération indisponible.",
-    observed: "Génération observée et enregistrée.",
+    get mandate() {
+      return t("ui.components.ProviderProfilesPanel.de_generation_181da9");
+    },
+    get start() {
+      return t("ui.components.ProviderProfilesPanel.lancer_la_sonde_de_generatio_2b6c61");
+    },
+    get resume() {
+      return t("ui.components.ProviderProfilesPanel.reprendre_la_sonde_de_genera_b11b57");
+    },
+    get readResult() {
+      return t("ui.components.ProviderProfilesPanel.relire_le_resultat_de_la_son_9c8592");
+    },
+    get pending() {
+      return t("ui.components.ProviderProfilesPanel.sonde_de_generation_en_cours_7ead4b");
+    },
+    get unconfirmed() {
+      return t("ui.components.ProviderProfilesPanel.demande_de_sonde_de_generati_6e9946");
+    },
+    get refused() {
+      return t("ui.components.ProviderProfilesPanel.sonde_de_generation_refusee_a9bc58");
+    },
+    get missing() {
+      return t("ui.components.ProviderProfilesPanel.resultat_de_cette_sonde_de_g_6f6859");
+    },
+    get observed() {
+      return t("ui.components.ProviderProfilesPanel.generation_observee_et_enreg_6f6525");
+    },
   },
 };
 
@@ -416,6 +486,7 @@ function TransportProbeControls({
   readOnly?: boolean;
   suspended?: boolean;
 }) {
+  useI18n();
   const [attempt, setAttempt] = useState(0);
   const [reference, setReference] = useState("");
   const [granting, setGranting] = useState(false);
@@ -465,20 +536,20 @@ function TransportProbeControls({
       return grantStatus.message;
     }
     if (mandates.state === "loading") {
-      return "Demande d’autorisation enregistrée — vérification du mandat actif en cours…";
+      return t("ui.components.ProviderProfilesPanel.demande_d_autorisation_enreg_69274f");
     }
     if (mandates.state === "error") {
-      return "Demande enregistrée, mais la relecture des mandats actifs a échoué. Actualisez les mandats avant de lancer le test.";
+      return t("ui.components.ProviderProfilesPanel.demande_enregistree_mais_la__12307c");
     }
     const confirmed =
       available.some((mandate) => mandate.reference === grantStatus.receiptId) ||
       selected !== undefined;
     if (confirmed) {
-      return "Mandat temporaire confirmé et actif. Vous pouvez lancer le test.";
+      return t("ui.components.ProviderProfilesPanel.mandat_temporaire_confirme_e_f7262d");
     }
     return grantStatus.receiptState === "accepted"
-      ? "Demande d’autorisation acceptée, en attente de confirmation dans les mandats actifs. Actualisez les mandats."
-      : "Demande enregistrée, mais aucun mandat actif correspondant n’a été retrouvé. Actualisez les mandats ou demandez à un administrateur.";
+      ? t("ui.components.ProviderProfilesPanel.demande_d_autorisation_accep_5120b4")
+      : t("ui.components.ProviderProfilesPanel.demande_enregistree_mais_auc_9da61b");
   })();
 
   async function issueShortMandate() {
@@ -498,7 +569,7 @@ function TransportProbeControls({
       if (!principal || !authorityGeneration) {
         setGrantStatus({
           kind: "error",
-          message: "Impossible d’identifier la session opérateur pour émettre ce mandat.",
+          message: t("ui.components.ProviderProfilesPanel.impossible_d_identifier_la_s_05c0ac"),
         });
         return;
       }
@@ -546,8 +617,7 @@ function TransportProbeControls({
       if (receipt.state === "blocked" || receipt.state === "rejected") {
         setGrantStatus({
           kind: "refused",
-          message:
-            "L’émission du mandat a été refusée par la politique active. Demandez à un administrateur sécurité.",
+          message: t("ui.components.ProviderProfilesPanel.l_emission_du_mandat_a_ete_r_dc4ed4"),
         });
         return;
       }
@@ -561,8 +631,7 @@ function TransportProbeControls({
     } catch {
       setGrantStatus({
         kind: "error",
-        message:
-          "Impossible d’accorder ce mandat automatiquement. Demandez à un administrateur habilité.",
+        message: t("ui.components.ProviderProfilesPanel.impossible_d_accorder_ce_man_8be733"),
       });
     } finally {
       setGranting(false);
@@ -587,18 +656,30 @@ function TransportProbeControls({
           setAttempt((value) => value + 1);
         }}
       >
-        {opened ? "Actualiser les mandats" : "Choisir un mandat"} {labels.mandate}
+        {opened
+          ? t("ui.components.ProviderProfilesPanel.actualiser_les_mandats_c5ed6f")
+          : t("ui.components.ProviderProfilesPanel.choisir_un_mandat_47886e")}{" "}
+        {labels.mandate}
       </Button>
-      {opened && mandates.state === "loading" ? <p role="status">Lecture des mandats…</p> : null}
+      {opened && mandates.state === "loading" ? (
+        <p role="status">{t("ui.components.ProviderProfilesPanel.lecture_des_mandats_477cfd")}</p>
+      ) : null}
       {opened && mandates.state === "error" ? (
-        <p role="alert">Impossible de lire les mandats {labels.mandate}.</p>
+        <p role="alert">
+          {t("ui.components.ProviderProfilesPanel.impossible_de_lire_les_manda_c9ead5")}{" "}
+          {labels.mandate}.
+        </p>
       ) : null}
       {mandates.state === "ready" && profile && available.length === 0 ? (
         <div className="space-stack">
           <p className="space-muted">
             {actionBlocked
-              ? `Aucun mandat ${labels.mandate} disponible pour cette version. Seul un administrateur ou opérateur en écriture peut accorder une autorisation de test.`
-              : `Aucun mandat ${labels.mandate} actif pour cette version. Accordez une autorisation temporaire ci-dessous (ou demandez à un administrateur sécurité).`}
+              ? t("ui.components.ProviderProfilesPanel.aucun_mandat_p0_disponible_p_e3734e", {
+                  p0: labels.mandate,
+                })
+              : t("ui.components.ProviderProfilesPanel.aucun_mandat_p0_actif_pour_c_0ce185", {
+                  p0: labels.mandate,
+                })}
           </p>
           {!actionBlocked ? (
             <Button
@@ -668,10 +749,14 @@ function TransportProbeControls({
         <p role="alert">{labels.refused}</p>
       ) : null}
       {probe.terminalFailureOutcome?.outcome === "failed" ? (
-        <p role="alert">Sonde terminée en échec. Consultez le résultat ci-dessous.</p>
+        <p role="alert">
+          {t("ui.components.ProviderProfilesPanel.sonde_terminee_en_echec_cons_e06d58")}
+        </p>
       ) : null}
       {probe.terminalUnknownOutcome ? (
-        <p role="alert">Résultat de cette sonde inconnu. Relisez avant de relancer.</p>
+        <p role="alert">
+          {t("ui.components.ProviderProfilesPanel.resultat_de_cette_sonde_inco_5f7260")}
+        </p>
       ) : null}
       {probe.needsRead && !probe.checking && !probe.terminalUnknownOutcome ? (
         <p role="alert">{labels.missing}</p>
@@ -696,6 +781,7 @@ function SelectedProfile({
   refresh: () => void;
   readOnly?: boolean;
 }) {
+  useI18n();
   const isSuspended =
     profile.subjectStatus === "suspended" ||
     (read.state === "ready" && read.data.subjectStatus === "suspended");
@@ -714,10 +800,10 @@ function SelectedProfile({
       : profile.qualification;
 
   const actionLabel = needsRead
-    ? "Relire le résultat"
+    ? t("ui.components.ProviderProfilesPanel.relire_le_resultat_b74536")
     : verification.state === "retryable"
-      ? "Reprendre la vérification"
-      : "Vérifier la configuration";
+      ? t("ui.components.ProviderProfilesPanel.reprendre_la_verification_b7efe3")
+      : t("ui.components.ProviderProfilesPanel.verifier_la_configuration_aa6795");
 
   return (
     <section className="provider-detail" aria-labelledby="provider-detail-title">
@@ -728,24 +814,26 @@ function SelectedProfile({
           role="status"
           data-testid="selected-profile-revoked-notice"
         >
-          Ce profil a été retiré : la fiche est limitée à la consultation et les commandes de test
-          sont désactivées.
+          {t("ui.components.ProviderProfilesPanel.ce_profil_a_ete_retire_la_fi_b2f58e")}{" "}
         </p>
       ) : null}
       {isSuspended && !isRevoked ? (
         <p className="space-warning-box" role="status">
-          Ce profil est suspendu : les tests de configuration et de connexion sont désactivés.
+          {t("ui.components.ProviderProfilesPanel.ce_profil_est_suspendu_les_t_8cebad")}{" "}
         </p>
       ) : null}
       {readOnly ? (
         <p className="space-muted" role="status">
-          Session en lecture seule : consultation des observations autorisée, lancement de tests
-          réservé aux opérateurs en écriture.
+          {t("ui.components.ProviderProfilesPanel.session_en_lecture_seule_con_79bfb0")}{" "}
         </p>
       ) : null}
-      {read.state === "loading" ? <p role="status">Lecture du détail…</p> : null}
+      {read.state === "loading" ? (
+        <p role="status">{t("ui.components.ProviderProfilesPanel.lecture_du_detail_805c82")}</p>
+      ) : null}
       {read.state === "error" && !needsRead ? (
-        <p role="alert">Impossible de lire cette version.</p>
+        <p role="alert">
+          {t("ui.components.ProviderProfilesPanel.impossible_de_lire_cette_ver_100fe4")}
+        </p>
       ) : null}
       {read.state === "ready" ? (
         <div className="provider-readiness">
@@ -757,7 +845,11 @@ function SelectedProfile({
             )}
           </span>
           <span className="provider-badges">
-            {isRevoked ? <span className="badge badge-danger">Retiré</span> : null}
+            {isRevoked ? (
+              <span className="badge badge-danger">
+                {t("ui.components.InspectorPanel.retire_37523b")}
+              </span>
+            ) : null}
             {isSuspended && !isRevoked ? (
               <span className="badge badge-attention">Suspendu</span>
             ) : null}
@@ -790,21 +882,31 @@ function SelectedProfile({
         >
           {actionLabel}
         </Button>
-        {verification.state === "submitting" ? <p role="status">Vérification en cours…</p> : null}
+        {verification.state === "submitting" ? <p role="status">{t("auth.verifying")}</p> : null}
         {verification.state === "retryable" ? (
-          <p role="alert">Vérification non confirmée.</p>
+          <p role="alert">
+            {t("ui.components.ProviderProfilesPanel.verification_non_confirmee_ee41fe")}
+          </p>
         ) : null}
         {verification.state === "refused" ||
         verification.terminalFailureOutcome?.outcome === "refused" ? (
-          <p role="alert">Vérification refusée.</p>
+          <p role="alert">{t("ui.components.ProviderProfilesPanel.verification_refusee_5827eb")}</p>
         ) : null}
         {verification.terminalFailureOutcome?.outcome === "failed" ? (
-          <p role="alert">Vérification terminée en échec.</p>
+          <p role="alert">
+            {t("ui.components.ProviderProfilesPanel.verification_terminee_en_ech_3410df")}
+          </p>
         ) : null}
         {needsRead && !checking ? (
-          <p role="alert">Résultat de cette vérification indisponible.</p>
+          <p role="alert">
+            {t("ui.components.ProviderProfilesPanel.resultat_de_cette_verificati_44f79e")}
+          </p>
         ) : null}
-        {observed ? <p role="status">Vérification enregistrée.</p> : null}
+        {observed ? (
+          <p role="status">
+            {t("ui.components.ProviderProfilesPanel.verification_enregistree_c54f02")}
+          </p>
+        ) : null}
       </div>
       <TransportProbeControls
         phase="connect"
@@ -839,22 +941,23 @@ function SelectedProfile({
 }
 
 function ProfileObservations({ profile }: { profile: ProfileDetail }) {
+  useI18n();
   const currentInventory = currentProviderInventory(profile);
   const observations = [...profile.observations].sort((a, b) =>
     b.observedAt.localeCompare(a.observedAt),
   );
   return (
     <>
-      <section aria-label="Dernière sonde">
-        <h4>Dernière sonde</h4>
+      <section aria-label={t("ui.components.ProviderProfilesPanel.derniere_sonde_9c0ab0")}>
+        <h4>{t("ui.components.ProviderProfilesPanel.derniere_sonde_9c0ab0")}</h4>
         <ProviderProbeOutcome outcome={profile.latestProbeOutcome} inDetailView />
         {currentInventory === null ? null : (
           <InventoryModels key={profile.latestProbeOutcome?.probeId} models={currentInventory} />
         )}
       </section>
-      <h4>Observations enregistrées</h4>
+      <h4>{t("ui.components.ProviderProfilesPanel.observations_enregistrees_1a319b")}</h4>
       {observations.length === 0 ? (
-        <p>Aucune observation enregistrée pour cette version.</p>
+        <p>{t("ui.components.ProviderProfilesPanel.aucune_observation_enregistr_e2ece3")}</p>
       ) : (
         <ul className="provider-observations">
           {observations.map(
@@ -863,7 +966,9 @@ function ProfileObservations({ profile }: { profile: ProfileDetail }) {
                 <span>{observationLabel(phase, generationOutcome ?? status)}</span>
                 <HumanTime value={observedAt} />
                 {index === 0 && !profile.latestProbeOutcome ? (
-                  <small>Dernière observation</small>
+                  <small>
+                    {t("ui.components.ProviderProfilesPanel.derniere_observation_d40b77")}
+                  </small>
                 ) : null}
                 {models === null || models === currentInventory ? null : (
                   <InventoryModels models={models} />
@@ -874,7 +979,7 @@ function ProfileObservations({ profile }: { profile: ProfileDetail }) {
         </ul>
       )}
       <TechnicalDetails
-        title="Détails du profil"
+        title={t("ui.components.ProviderProfilesPanel.details_du_profil_ffe90c")}
         entries={[
           { label: "Version configurée", value: profile.version, mono: false },
           { label: "Référence de version", value: profile.reference, copyable: true },
@@ -966,6 +1071,7 @@ function ProfileRow({
   onObservedQualification?: (reference: string, qualified: boolean) => void;
   onEagerDetailLoaded?: (reference: string, detail: ProfileDetail) => void;
 }) {
+  const { t } = useI18n();
   const defaultReasonId = useId();
   const [attempt, setAttempt] = useState(0);
   const [loadingMandate, setLoadingMandate] = useState(false);
@@ -1032,8 +1138,8 @@ function ProfileRow({
     if (readOnly || isSuspended) {
       setNotice(
         isSuspended
-          ? "Ce profil est suspendu et ne peut pas être testé."
-          : "Session en lecture seule : les tests sont réservés aux opérateurs en écriture.",
+          ? t("ui.components.ProviderProfilesPanel.ce_profil_est_suspendu_et_ne_3fba7e")
+          : t("ui.components.ProviderProfilesPanel.session_en_lecture_seule_les_6a3df2"),
       );
       return;
     }
@@ -1062,8 +1168,8 @@ function ProfileRow({
       if (!mandate) {
         setNotice(
           available.length === 0
-            ? "Accordez une autorisation de test dans Détails (ou demandez à un administrateur habilité) pour cette version."
-            : "Plusieurs autorisations sont disponibles. Choisissez-en une dans Détails.",
+            ? t("ui.components.ProviderProfilesPanel.accordez_une_autorisation_de_7cb052")
+            : t("ui.components.ProviderProfilesPanel.plusieurs_autorisations_sont_df981a"),
         );
         onSelect();
         return;
@@ -1077,7 +1183,7 @@ function ProfileRow({
         }),
       );
     } catch {
-      setNotice("Impossible de lire l’autorisation de test. Réessayez.");
+      setNotice(t("ui.components.ProviderProfilesPanel.impossible_de_lire_l_autoris_57aca0"));
     } finally {
       pending.current = false;
       setLoadingMandate(false);
@@ -1093,6 +1199,7 @@ function ProfileRow({
     readOnly,
     scope,
     transport,
+    t,
   ]);
 
   useEffect(() => {
@@ -1102,9 +1209,9 @@ function ProfileRow({
       void runTest();
     } else if (read.state === "error") {
       setPendingTestAfterLoad(false);
-      setNotice("Impossible de lire cette version pour lancer le test.");
+      setNotice(t("ui.components.ProviderProfilesPanel.impossible_de_lire_cette_ver_3e4b07"));
     }
-  }, [pendingTestAfterLoad, read.state, runTest]);
+  }, [pendingTestAfterLoad, read.state, runTest, t]);
 
   const effectivePlacement =
     (read.state === "ready" ? read.data.placementClass : null) ?? profile.placementClass;
@@ -1143,21 +1250,27 @@ function ProfileRow({
           </span>
         </span>
       </Button>
-      {isDefault ? <span className="badge">Par défaut pour cette portée</span> : null}
+      {isDefault ? (
+        <span className="badge">
+          {t("ui.components.ProviderProfilesPanel.par_defaut_pour_cette_portee_db71c7")}
+        </span>
+      ) : null}
       {isSuspended ? (
         <p id={defaultReasonId} className="space-muted">
-          Ce profil est suspendu et ne peut pas être testé ni défini par défaut.
+          {t("ui.components.ProviderProfilesPanel.ce_profil_est_suspendu_et_ne_690f8a")}{" "}
         </p>
       ) : null}
       {read.state === "ready" ? (
         <ProviderProbeOutcome outcome={read.data.latestProbeOutcome} />
       ) : !shouldFetchDetail ? (
-        <p className="space-muted">Sélectionnez le profil pour consulter sa dernière sonde.</p>
+        <p className="space-muted">
+          {t("ui.components.ProviderProfilesPanel.selectionnez_le_profil_pour__a85464")}
+        </p>
       ) : (
         <p className="space-muted">
           {read.state === "loading"
-            ? "Lecture de la dernière sonde…"
-            : "Dernière sonde indisponible."}
+            ? t("ui.components.ProviderProfilesPanel.lecture_de_la_derniere_sonde_0b8e8f")
+            : t("ui.components.ProviderProfilesPanel.derniere_sonde_indisponible_c4773c")}
         </p>
       )}
       <div className="provider-row-actions">
@@ -1183,26 +1296,28 @@ function ProfileRow({
           }}
         >
           {pendingTestAfterLoad
-            ? "Préparation du test…"
+            ? t("ui.components.ProviderProfilesPanel.preparation_du_test_4ebeb6")
             : loadingMandate || probe.checking
               ? "Test en cours…"
               : probe.needsRead
-                ? "Relire le résultat"
+                ? t("ui.components.ProviderProfilesPanel.relire_le_resultat_b74536")
                 : probe.state === "retryable"
-                  ? "Reprendre le test"
-                  : "Tester"}
+                  ? t("ui.components.ProviderProfilesPanel.reprendre_le_test_04944f")
+                  : t("ui.components.ProviderProfilesPanel.tester_9264a6")}
         </Button>
         {!isDefault ? (
           <Button
             className="control-button"
-            aria-label={`Définir ${displayName} par défaut`}
+            aria-label={t("ui.components.ProviderProfilesPanel.definir_p0_par_defaut_f1a873", {
+              p0: displayName,
+            })}
             {...(isSuspended || (!canSetDefault && defaultDisabledReason !== null)
               ? { "aria-describedby": defaultReasonId }
               : {})}
             isDisabled={!canSetDefault || isSuspended}
             onPress={onSetDefault}
           >
-            Définir par défaut
+            {t("ui.components.ProviderProfilesPanel.definir_par_defaut_a8ce62")}{" "}
           </Button>
         ) : null}
         <ActionOverflowMenu
@@ -1260,14 +1375,24 @@ function ProfileRow({
       ) : null}
       {notice ? <p role="status">{notice}</p> : null}
       {probe.state === "refused" || probe.terminalFailureOutcome?.outcome === "refused" ? (
-        <p role="alert">Test refusé. Consultez le résultat de la sonde.</p>
+        <p role="alert">
+          {t("ui.components.ProviderProfilesPanel.test_refuse_consultez_le_res_cfb4e8")}
+        </p>
       ) : null}
       {probe.terminalFailureOutcome?.outcome === "failed" ? (
-        <p role="alert">Test terminé en échec. Consultez le résultat de la sonde.</p>
+        <p role="alert">
+          {t("ui.components.ProviderProfilesPanel.test_termine_en_echec_consul_e5a7b7")}
+        </p>
       ) : null}
-      {probe.observed ? <p role="status">Test observé et enregistré.</p> : null}
+      {probe.observed ? (
+        <p role="status">
+          {t("ui.components.ProviderProfilesPanel.test_observe_et_enregistre_36f41c")}
+        </p>
+      ) : null}
       {probe.needsRead && !probe.checking ? (
-        <p role="status">Résultat du test en attente de confirmation.</p>
+        <p role="status">
+          {t("ui.components.ProviderProfilesPanel.resultat_du_test_en_attente__743d61")}
+        </p>
       ) : null}
       <StructuredDetailModal
         isOpen={inspectOpen}
@@ -1277,8 +1402,13 @@ function ProfileRow({
         title={displayName}
         subtitle={
           read.state === "error"
-            ? `${providerCaption(profile.provider, effectiveLocality, effectivePlacement)} · Détail indisponible (erreur de lecture)`
-            : `${providerCaption(profile.provider, effectiveLocality, effectivePlacement)} · Modèle ${profile.model}`
+            ? t("ui.components.ProviderProfilesPanel.p0_detail_indisponible_erreu_6b5924", {
+                p0: providerCaption(profile.provider, effectiveLocality, effectivePlacement),
+              })
+            : t("ui.components.ProviderProfilesPanel.p0_modele_p1_d26d8f", {
+                p0: providerCaption(profile.provider, effectiveLocality, effectivePlacement),
+                p1: profile.model,
+              })
         }
         badges={[
           ...(isSuspended ? [{ label: "Suspendu", tone: "attention" as const }] : []),
@@ -1357,12 +1487,52 @@ const ENTERPRISE_MODEL_STATUS_LABELS: ReadonlyMap<
   ["available", { label: "Disponible", badgeClass: "badge badge-success" }],
   ["active", { label: "Disponible", badgeClass: "badge badge-success" }],
   ["ready", { label: "Disponible", badgeClass: "badge badge-success" }],
-  ["degraded", { label: "Dégradé", badgeClass: "badge badge-attention" }],
+  [
+    "degraded",
+    {
+      get label() {
+        return t("ui.components.ProviderProfilesPanel.degrade_f9382d");
+      },
+      badgeClass: "badge badge-attention",
+    },
+  ],
   ["suspended", { label: "Suspendu", badgeClass: "badge badge-attention" }],
-  ["revoked", { label: "Révoqué", badgeClass: "badge badge-danger" }],
-  ["deprecated", { label: "Obsolète", badgeClass: "badge" }],
-  ["unavailable", { label: "Indisponible", badgeClass: "badge badge-danger" }],
-  ["disabled", { label: "Indisponible", badgeClass: "badge badge-danger" }],
+  [
+    "revoked",
+    {
+      get label() {
+        return t("ui.components.AgentGovernanceActions.revoque_4298ba");
+      },
+      badgeClass: "badge badge-danger",
+    },
+  ],
+  [
+    "deprecated",
+    {
+      get label() {
+        return t("ui.components.ProviderProfilesPanel.obsolete_566a37");
+      },
+      badgeClass: "badge",
+    },
+  ],
+  [
+    "unavailable",
+    {
+      get label() {
+        return t("ui.components.DiffAndReportPanel.indisponible_c04980");
+      },
+      badgeClass: "badge badge-danger",
+    },
+  ],
+  [
+    "disabled",
+    {
+      get label() {
+        return t("ui.components.DiffAndReportPanel.indisponible_c04980");
+      },
+      badgeClass: "badge badge-danger",
+    },
+  ],
   ["policy_blocked", { label: "Restreint", badgeClass: "badge" }],
 ]);
 
@@ -1380,7 +1550,7 @@ function formatEnterpriseModelStatus(status: string): {
 } {
   return (
     ENTERPRISE_MODEL_STATUS_LABELS.get(normalizeEnterpriseModelStatus(status)) ?? {
-      label: "Statut indéterminé",
+      label: t("ui.components.ProviderProfilesPanel.statut_indetermine_7cd70f"),
       badgeClass: "badge",
     }
   );
@@ -1441,6 +1611,7 @@ function computeEnterpriseDisplayTitles(
 }
 
 function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapter }) {
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const aiGuardProvidersUrl = resolveAiGuardProvidersUrl(runtime.remoteSession);
   const [catalog, setCatalog] = useState<DynamicModelCatalogResponse | null>(null);
@@ -1568,13 +1739,15 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
             activeControllerRef.current = null;
           }
           setErrorMessage(
-            err instanceof Error ? err.message : "Impossible de lire le catalogue de modèles.",
+            err instanceof Error
+              ? err.message
+              : t("ui.components.ProviderProfilesPanel.impossible_de_lire_le_catalo_0edfcb"),
           );
           setLoading(false);
           setRefreshing(false);
         });
     },
-    [collectFallbackPages],
+    [collectFallbackPages, t],
   );
 
   useEffect(() => {
@@ -1659,13 +1832,15 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
     >
       <div className="provider-settings-header">
         <div>
-          <h2 id="provider-settings-title">Modèles gouvernés par votre entreprise (AI-Guard)</h2>
+          <h2 id="provider-settings-title">
+            {t("ui.components.ProviderProfilesPanel.modeles_gouvernes_par_votre__f3c019")}
+          </h2>
           <p className="space-subtitle">
             {isFallbackSource
-              ? "Repli local actif : liste reconstruite à partir des profils du service en l’absence de réponse de la passerelle entreprise."
+              ? t("ui.components.ProviderProfilesPanel.repli_local_actif_liste_reco_b9c968")
               : isEmptyUnconfigured
-                ? "Aucune passerelle de catalogue n’est configurée pour cet environnement."
-                : "Catalogue découvert automatiquement depuis la passerelle entreprise — prêt à l’emploi sans clé API locale."}
+                ? t("ui.components.ProviderProfilesPanel.aucune_passerelle_de_catalog_ad70ae")
+                : t("ui.components.ProviderProfilesPanel.catalogue_decouvert_automati_0b12bf")}
           </p>
         </div>
         <div className="space-actions">
@@ -1679,7 +1854,9 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
             }}
           >
             <RefreshCw size={14} strokeWidth={1.85} aria-hidden="true" />
-            <span>{refreshing ? "Actualisation…" : "Actualiser"}</span>
+            <span>
+              {refreshing ? "Actualisation…" : t("ui.components.HierarchyPanel.actualiser_9d3b2a")}
+            </span>
           </Button>
           {aiGuardProvidersUrl ? (
             <a
@@ -1689,7 +1866,7 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
               className="control-button control-button-primary"
               data-testid="enterprise-models-aiguard-link"
             >
-              <span>Gérer dans AI-Guard</span>
+              <span>{t("ui.components.ProviderProfilesPanel.gerer_dans_ai_guard_ce0d2d")}</span>
               <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
             </a>
           ) : null}
@@ -1703,26 +1880,40 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
           data-testid="enterprise-models-fallback-notice"
         >
           <span>
-            <strong>Repli local sur les profils du service</strong> — la passerelle entreprise est
-            indisponible ; cette liste provient des profils locaux actifs et peut différer du
-            catalogue de l’organisation.
+            <strong>
+              {t("ui.components.ProviderProfilesPanel.repli_local_sur_les_profils__42f802")}
+            </strong>{" "}
+            {t("ui.components.ProviderProfilesPanel.la_passerelle_entreprise_est_2a319e")}{" "}
             {lastGatewayLabel
-              ? ` Dernière découverte passerelle réussie : ${lastGatewayLabel}.`
-              : " Aucune découverte passerelle réussie dans cette session."}
-            {fetchedLabel ? ` Lecture du repli : ${fetchedLabel}.` : ""}
+              ? t("ui.components.ProviderProfilesPanel.derniere_decouverte_passerel_3dc4ea", {
+                  p0: lastGatewayLabel,
+                })
+              : t("ui.components.ProviderProfilesPanel.aucune_decouverte_passerelle_77a323")}
+            {fetchedLabel
+              ? t("ui.components.ProviderProfilesPanel.lecture_du_repli_p0_34473a", {
+                  p0: fetchedLabel,
+                })
+              : ""}
           </span>
         </div>
       ) : (
         <div className="ui-wizard-info-box" role="note" data-testid="managed-models-aifm-notice">
           <ShieldCheck size={16} strokeWidth={1.85} aria-hidden="true" />
           <span>
-            <strong>Modèles gérés par votre organisation via AIFM</strong> — les clés API et
-            fournisseurs sont gouvernés de manière centralisée dans AI-Guard pour cet espace de
-            travail confiné.
+            <strong>
+              {t("ui.components.ProviderProfilesPanel.modeles_geres_par_votre_orga_8e2b6a")}
+            </strong>{" "}
+            {t("ui.components.ProviderProfilesPanel.les_cles_api_et_fournisseurs_5ae8cd")}{" "}
             {catalog
-              ? ` Source : ${isEmptyUnconfigured ? "catalogue non configuré" : "passerelle entreprise"}.`
+              ? t("ui.components.ProviderProfilesPanel.source_p0_ce7df8", {
+                  p0: isEmptyUnconfigured ? "catalogue non configuré" : "passerelle entreprise",
+                })
               : ""}
-            {fetchedLabel ? ` Dernière découverte réussie : ${fetchedLabel}.` : ""}
+            {fetchedLabel
+              ? t("ui.components.ProviderProfilesPanel.derniere_decouverte_reussie__571b08", {
+                  p0: fetchedLabel,
+                })
+              : ""}
           </span>
         </div>
       )}
@@ -1734,11 +1925,13 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
           data-testid="enterprise-models-truncated-notice"
         >
           <span>
-            Limite du catalogue atteinte ({String(catalog.models.length)} modèles reçus
+            {t("ui.components.ProviderProfilesPanel.limite_du_catalogue_atteinte_1c1943")}
+            {String(catalog.models.length)}{" "}
+            {t("ui.components.ProviderProfilesPanel.modeles_recus_45dc57")}{" "}
             {truncationMeta.totalCount !== null
               ? ` sur ${String(truncationMeta.totalCount)} au total`
               : ""}
-            ) : des modèles supplémentaires de la passerelle peuvent ne pas être affichés.
+            {t("ui.components.ProviderProfilesPanel.des_modeles_supplementaires__37bf13")}{" "}
           </span>
         </div>
       ) : null}
@@ -1751,7 +1944,7 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
         >
           <ShieldCheck size={16} strokeWidth={1.85} aria-hidden="true" />
           <span>
-            Modèle par défaut de l’organisation (hors fenêtre affichée) :{" "}
+            {t("ui.components.ProviderProfilesPanel.modele_par_defaut_de_l_organ_231a8a")}{" "}
             <strong>{defaultModelOutsideList}</strong>
           </span>
         </div>
@@ -1765,8 +1958,8 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
         >
           <span>
             {fallbackNextCursor !== null
-              ? "Lecture de secours partielle : d’autres pages de profils locaux existent au-delà de cette tranche."
-              : "Lecture de secours potentiellement partielle : la limite d’une page de 50 profils locaux est atteinte."}
+              ? t("ui.components.ProviderProfilesPanel.lecture_de_secours_partielle_6f399b")
+              : t("ui.components.ProviderProfilesPanel.lecture_de_secours_potentiel_114ce7")}
           </span>
           {fallbackNextCursor !== null ? (
             <div className="space-actions">
@@ -1779,7 +1972,9 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
                   void loadMoreFallbackPages();
                 }}
               >
-                {loadingMoreFallback ? "Chargement…" : "Charger la suite des profils"}
+                {loadingMoreFallback
+                  ? "Chargement…"
+                  : t("ui.components.ProviderProfilesPanel.charger_la_suite_des_profils_26fd8e")}
               </Button>
             </div>
           ) : null}
@@ -1788,7 +1983,7 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
 
       {loading && catalog === null ? (
         <p role="status" className="space-muted">
-          Découverte des modèles entreprise en cours…
+          {t("ui.components.ProviderProfilesPanel.decouverte_des_modeles_entre_d1ef60")}{" "}
         </p>
       ) : null}
 
@@ -1804,8 +1999,12 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
         >
           <span>
             {catalog === null
-              ? `Impossible de lire le catalogue de modèles : ${errorMessage}`
-              : `Actualisation impossible (affichage des données précédentes) : ${errorMessage}`}
+              ? t("ui.components.ProviderProfilesPanel.impossible_de_lire_le_catalo_80c04c", {
+                  p0: errorMessage,
+                })
+              : t("ui.components.ProviderProfilesPanel.actualisation_impossible_aff_6738ba", {
+                  p0: errorMessage,
+                })}
           </span>
           <div className="space-actions">
             <Button
@@ -1815,7 +2014,9 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
                 loadModels(catalog !== null);
               }}
             >
-              {catalog === null ? "Réessayer la lecture" : "Réessayer l’actualisation"}
+              {catalog === null
+                ? t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")
+                : t("ui.components.ProviderProfilesPanel.reessayer_l_actualisation_e0cb19")}
             </Button>
           </div>
         </div>
@@ -1824,15 +2025,15 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
       {!loading && catalog !== null && activeModels.length === 0 ? (
         <EmptyState
           icon={<Cpu size={20} strokeWidth={1.75} />}
-          title="Aucun modèle entreprise actif détecté."
-          description="Vérifiez les fournisseurs activés pour votre organisation dans AI-Guard puis actualisez la liste."
+          title={t("ui.components.ProviderProfilesPanel.aucun_modele_entreprise_acti_195dfa")}
+          description={t("ui.components.ProviderProfilesPanel.verifiez_les_fournisseurs_ac_8f802a")}
         />
       ) : null}
 
       {activeModels.length > 0 ? (
         <ul
           className="enterprise-models-list"
-          aria-label="Modèles entreprise disponibles"
+          aria-label={t("ui.components.ProviderProfilesPanel.modeles_entreprise_disponibl_d1f0cb")}
           data-testid="enterprise-models-list"
         >
           {activeModels.map((entry) => {
@@ -1863,10 +2064,14 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
                         className="badge"
                         data-testid={`enterprise-model-fallback-default-${entry.id}`}
                       >
-                        Proposition de secours
+                        {t(
+                          "ui.components.ProviderProfilesPanel.proposition_de_secours_88431f",
+                        )}{" "}
                       </span>
                     ) : (
-                      <span className="badge badge-success">Par défaut</span>
+                      <span className="badge badge-success">
+                        {t("ui.components.ProviderProfilesPanel.par_defaut_4550c6")}
+                      </span>
                     )
                   ) : null}
                   {capabilityLabels.map((label) => (
@@ -1885,13 +2090,18 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
       {inactiveModels.length > 0 ? (
         <section
           className="space-stack"
-          aria-label="Modèles non disponibles"
+          aria-label={t("ui.components.ProviderProfilesPanel.modeles_non_disponibles_09c19a")}
           data-testid="enterprise-inactive-models-section"
         >
-          <h3>Modèles indisponibles ou non actifs ({String(inactiveModels.length)})</h3>
+          <h3>
+            {t("ui.components.ProviderProfilesPanel.modeles_indisponibles_ou_non_30f707")}
+            {String(inactiveModels.length)})
+          </h3>
           <ul
             className="enterprise-models-list"
-            aria-label="Modèles entreprise indisponibles ou non actifs"
+            aria-label={t(
+              "ui.components.ProviderProfilesPanel.modeles_entreprise_indisponi_eb8cce",
+            )}
             data-testid="enterprise-inactive-models-list"
           >
             {inactiveModels.map((entry) => {
@@ -1929,6 +2139,7 @@ export function ProviderProfilesPanel({
   transport: TransportAdapter;
   openWizardRequest?: number;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const isEnterpriseMode =
     isEnterprisePolicyLocked(runtime.remoteSession) ||
@@ -2011,14 +2222,18 @@ export function ProviderProfilesPanel({
   return (
     <section className="provider-settings" aria-labelledby="provider-settings-title">
       <div className="provider-settings-header">
-        <h2 id="provider-settings-title">Profils de modèles</h2>
+        <h2 id="provider-settings-title">
+          {t("ui.components.ProviderProfilesPanel.profils_de_modeles_1f069d")}
+        </h2>
         <SmartField
           className="provider-scope"
-          label="Portée"
+          label={t("ui.components.ProviderProfilesPanel.portee_f42a1d")}
           description={
             scope === null
-              ? "Profils rattachés à votre compte."
-              : `Projet ${activeProject?.name ?? scope}`
+              ? t("ui.components.ProviderProfilesPanel.profils_rattaches_a_votre_co_c54c54")
+              : t("ui.components.ProviderProfilesPanel.projet_p0_a8ccd6", {
+                  p0: activeProject?.name ?? scope,
+                })
           }
           value={scope ?? USER_SCOPE}
           options={[
@@ -2049,7 +2264,9 @@ export function ProviderProfilesPanel({
         />
       </div>
       {projects.projectsRead.state === "error" ? (
-        <p role="alert">Impossible de lire les projets.</p>
+        <p role="alert">
+          {t("ui.components.ProviderProfilesPanel.impossible_de_lire_les_proje_70c832")}
+        </p>
       ) : null}
       {missingUrlProjectId ? (
         <div
@@ -2058,14 +2275,15 @@ export function ProviderProfilesPanel({
           data-testid="provider-missing-scope-project"
         >
           <span>
-            Le projet demandé dans l’adresse (<code>{missingUrlProjectId}</code>) est introuvable.
-            Sélectionnez une portée disponible ci-dessus.
+            {t("ui.components.ProviderProfilesPanel.le_projet_demande_dans_l_adr_9e2f06")}
+            <code>{missingUrlProjectId}</code>
+            {t("ui.components.ProviderProfilesPanel.est_introuvable_selectionnez_8339e2")}{" "}
           </span>
         </div>
       ) : null}
       {urlProjectPending ? (
         <p role="status" className="space-muted">
-          Résolution du projet demandé…
+          {t("ui.components.ProviderProfilesPanel.resolution_du_projet_demande_e8ae75")}{" "}
         </p>
       ) : missingUrlProjectId ? null : (
         <ScopedProfiles
@@ -2091,7 +2309,7 @@ function defaultProfileSettings(value: unknown) {
   const record = asRecord(value);
   const revision = readOptionalNumber(record, "revision");
   if (revision === null || !Object.hasOwn(record, "chat_default_profile"))
-    throw new Error("Préférence modèle indisponible");
+    throw new Error(t("ui.components.ProviderProfilesPanel.preference_modele_indisponib_6c102e"));
   const profile =
     record.chat_default_profile === null ? null : asRecord(record.chat_default_profile);
   return {
@@ -2148,6 +2366,7 @@ function ScopedProfiles({
   openWizardRequest?: number;
   refreshProjects: () => void;
 }) {
+  useI18n();
   const target = useContext(NavigationTargetContext);
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
@@ -2286,17 +2505,17 @@ function ScopedProfiles({
     !isOrchestrationCommandLocked(defaultCommand.state),
   );
   const defaultDisabledReason = readOnlySession
-    ? "Session en lecture seule : le choix par défaut est réservé aux opérateurs en écriture."
+    ? t("ui.components.ProviderProfilesPanel.session_en_lecture_seule_le__837068")
     : isOrchestrationCommandLocked(defaultCommand.state)
-      ? "Mise à jour du modèle par défaut en cours…"
+      ? t("ui.components.ProviderProfilesPanel.mise_a_jour_du_modele_par_de_49f0a9")
       : defaultRead.state === "loading" ||
           (scope === null && defaultRead.state === "ready" && generation.state === "loading")
-        ? "Lecture de la préférence de modèle en cours…"
+        ? t("ui.components.ProviderProfilesPanel.lecture_de_la_preference_de__afb0d7")
         : defaultRead.state === "error" ||
             (scope === null && generation.state === "error") ||
             !settings ||
             !aggregate
-          ? "Préférence de modèle indisponible : impossible de modifier le choix par défaut."
+          ? t("ui.components.ProviderProfilesPanel.preference_de_modele_indispo_ea9396")
           : null;
   function setDefault(profile: ProviderProfileRow) {
     if (!settings || !aggregate || !canSetDefault || profile.subjectStatus === "suspended") return;
@@ -2523,9 +2742,35 @@ function ScopedProfiles({
   const qualifiedSummary =
     activeProfiles.length > 0
       ? verifiedActiveCount < activeProfiles.length
-        ? `${String(qualifiedCount)} prêt${qualifiedCount > 1 ? "s" : ""} sur ${String(verifiedActiveCount)} ${verifiedActiveCount > 1 ? "profils vérifiés" : "profil vérifié"} (${String(activeProfiles.length)} actifs)`
-        : `${String(qualifiedCount)} / ${String(activeProfiles.length)} ${activeProfiles.length > 1 ? "profils qualifiés" : "profil qualifié"}`
-      : "Aucun profil actif";
+        ? qualifiedCount > 1
+          ? t("ui.components.ProviderProfilesPanel.readyOutOfVerifiedPlural", {
+              ready: String(qualifiedCount),
+              verified: String(verifiedActiveCount),
+              verifiedLabel:
+                verifiedActiveCount > 1
+                  ? t("ui.components.ProviderProfilesPanel.verifiedProfilesPlural")
+                  : t("ui.components.ProviderProfilesPanel.verifiedProfilesSingular"),
+              active: String(activeProfiles.length),
+            })
+          : t("ui.components.ProviderProfilesPanel.readyOutOfVerifiedSingular", {
+              ready: String(qualifiedCount),
+              verified: String(verifiedActiveCount),
+              verifiedLabel:
+                verifiedActiveCount > 1
+                  ? t("ui.components.ProviderProfilesPanel.verifiedProfilesPlural")
+                  : t("ui.components.ProviderProfilesPanel.verifiedProfilesSingular"),
+              active: String(activeProfiles.length),
+            })
+        : activeProfiles.length > 1
+          ? t("ui.components.ProviderProfilesPanel.qualifiedOfActivePlural", {
+              ready: String(qualifiedCount),
+              active: String(activeProfiles.length),
+            })
+          : t("ui.components.ProviderProfilesPanel.qualifiedOfActiveSingular", {
+              ready: String(qualifiedCount),
+              active: String(activeProfiles.length),
+            })
+      : t("ui.components.ProviderProfilesPanel.aucun_profil_actif_90d8c2");
   const selectedIsRevoked =
     selectedProfile !== null &&
     (selectedProfile.subjectStatus === "revoked" || optimisticRevokedIds.has(selectedProfile.id));
@@ -2537,7 +2782,9 @@ function ScopedProfiles({
   async function duplicateProfile(profile: ProviderProfileRow) {
     if (mutatingRow || readOnlySession || managedModelsOnly) {
       if (readOnlySession) {
-        setRowActionMessage("Session en lecture seule : la duplication est désactivée.");
+        setRowActionMessage(
+          t("ui.components.ProviderProfilesPanel.session_en_lecture_seule_la__82f44a"),
+        );
       }
       return;
     }
@@ -2558,7 +2805,7 @@ function ScopedProfiles({
           : "self_hosted_private");
       if (runtime.localOnlyEnforced && effectivePlacement === "external_cloud") {
         setRowActionMessage(
-          "Mode Airgap actif : impossible de dupliquer un fournisseur Cloud externe.",
+          t("ui.components.ProviderProfilesPanel.mode_airgap_actif_impossible_ba05a1"),
         );
         return;
       }
@@ -2570,7 +2817,7 @@ function ScopedProfiles({
         effectivePlacement === "external_cloud" || (rawAuth !== null && rawAuth.kind !== "none");
       if (requiresSecretAuth) {
         setRowActionMessage(
-          "Les profils authentifiés par clé API exigent leur propre secret : ouvrez « Ajouter un fournisseur IA » pour créer un doublon sécurisé.",
+          t("ui.components.ProviderProfilesPanel.les_profils_authentifies_par_9f791c"),
         );
         return;
       }
@@ -2590,7 +2837,7 @@ function ScopedProfiles({
         });
         setWizardOpen(true);
         setRowActionMessage(
-          "Vérifiez l’adresse et les limites du doublon dans l’assistant avant d’enregistrer.",
+          t("ui.components.ProviderProfilesPanel.verifiez_l_adresse_et_les_li_5ddd0b"),
         );
         return;
       }
@@ -2642,25 +2889,37 @@ function ScopedProfiles({
           payload,
         });
         if (receipt.state === "blocked" || receipt.state === "rejected") {
-          setRowActionMessage("Impossible de dupliquer automatiquement ce profil.");
+          setRowActionMessage(
+            t("ui.components.ProviderProfilesPanel.impossible_de_dupliquer_auto_c64b53"),
+          );
           return;
         }
         if (receipt.state === "completed") {
-          setRowActionMessage(`Profil « ${copyLabel || profile.model} » dupliqué et confirmé.`);
+          setRowActionMessage(
+            t("ui.components.ProviderProfilesPanel.profil_p0_duplique_et_confir_1d8891", {
+              p0: copyLabel || profile.model,
+            }),
+          );
         } else {
           setRowActionMessage(
-            `Demande de duplication enregistrée (${receipt.receipt_id}) — relecture des profils en cours pour confirmation.`,
+            t("ui.components.ProviderProfilesPanel.demande_de_duplication_enreg_185c67", {
+              p0: receipt.receipt_id,
+            }),
           );
         }
         reload();
       } catch {
         setRowActionNeedsReconcile(true);
         setRowActionMessage(
-          `Résultat de la duplication incertain (référence ${commandId}). Relisez la liste des profils avant de relancer.`,
+          t("ui.components.ProviderProfilesPanel.resultat_de_la_duplication_i_767b46", {
+            p0: commandId,
+          }),
         );
       }
     } catch {
-      setRowActionMessage("Impossible de lire le profil à dupliquer.");
+      setRowActionMessage(
+        t("ui.components.ProviderProfilesPanel.impossible_de_lire_le_profil_1c8bce"),
+      );
     } finally {
       setMutatingRow(false);
     }
@@ -2669,7 +2928,9 @@ function ScopedProfiles({
   async function deleteProfile(profile: ProviderProfileRow) {
     if (mutatingRow || readOnlySession || managedModelsOnly) {
       if (readOnlySession) {
-        setRowActionMessage("Session en lecture seule : le retrait de profil est désactivé.");
+        setRowActionMessage(
+          t("ui.components.ProviderProfilesPanel.session_en_lecture_seule_le__426b72"),
+        );
       }
       return;
     }
@@ -2692,7 +2953,9 @@ function ScopedProfiles({
         },
       });
       if (receipt.state === "blocked" || receipt.state === "rejected") {
-        setRowActionMessage("Le retrait du profil a été refusé par la politique active.");
+        setRowActionMessage(
+          t("ui.components.ProviderProfilesPanel.le_retrait_du_profil_a_ete_r_e3ef46"),
+        );
         return;
       }
       if (selected?.id === profile.id) {
@@ -2701,17 +2964,25 @@ function ScopedProfiles({
       }
       if (receipt.state === "completed") {
         setOptimisticRevokedIds((prev) => new Set(prev).add(profile.id));
-        setRowActionMessage(`Profil « ${profileDisplayName(profile)} » retiré et confirmé.`);
+        setRowActionMessage(
+          t("ui.components.ProviderProfilesPanel.profil_p0_retire_et_confirme_63c87e", {
+            p0: profileDisplayName(profile),
+          }),
+        );
       } else {
         setRowActionMessage(
-          `Demande de retrait enregistrée (${receipt.receipt_id}) — relecture des profils en cours pour confirmation.`,
+          t("ui.components.ProviderProfilesPanel.demande_de_retrait_enregistr_b286ff", {
+            p0: receipt.receipt_id,
+          }),
         );
       }
       reload();
     } catch {
       setRowActionNeedsReconcile(true);
       setRowActionMessage(
-        `Résultat du retrait incertain (référence ${commandId}). Relisez la liste des profils avant de réessayer.`,
+        t("ui.components.ProviderProfilesPanel.resultat_du_retrait_incertai_8d7a79", {
+          p0: commandId,
+        }),
       );
     } finally {
       setMutatingRow(false);
@@ -2728,10 +2999,13 @@ function ScopedProfiles({
         >
           <Cpu size={16} strokeWidth={1.85} aria-hidden="true" />
           <span>
-            <strong>Modèles gérés par votre organisation via AIFM</strong> — les clés API locales
-            sont désactivées dans cet espace géré ; sélectionnez directement un modèle autorisé par
-            votre organisation.
-            {readOnlySession ? " (Session en lecture seule.)" : ""}
+            <strong>
+              {t("ui.components.ProviderProfilesPanel.modeles_geres_par_votre_orga_8e2b6a")}
+            </strong>{" "}
+            {t("ui.components.ProviderProfilesPanel.les_cles_api_locales_sont_de_6ea061")}{" "}
+            {readOnlySession
+              ? t("ui.components.ProviderProfilesPanel.session_en_lecture_seule_ea59d4")
+              : ""}
           </span>
         </div>
       ) : readOnlySession ? (
@@ -2742,8 +3016,10 @@ function ScopedProfiles({
         >
           <ShieldCheck size={16} strokeWidth={1.85} aria-hidden="true" />
           <span>
-            <strong>Session en lecture seule</strong> — la création, la duplication, le test et le
-            retrait de profils sont réservés aux opérateurs disposant des droits d’écriture.
+            <strong>
+              {t("ui.components.ProviderProfilesPanel.session_en_lecture_seule_063dab")}
+            </strong>{" "}
+            {t("ui.components.ProviderProfilesPanel.la_creation_la_duplication_l_70b638")}{" "}
           </span>
         </div>
       ) : null}
@@ -2759,7 +3035,9 @@ function ScopedProfiles({
               }}
             >
               <PlusCircle size={15} strokeWidth={1.85} aria-hidden="true" />
-              <span>Assistant d’ajout de fournisseur</span>
+              <span>
+                {t("ui.components.ProviderProfilesPanel.assistant_d_ajout_de_fournis_728adc")}
+              </span>
             </Button>
             {creating !== null ? (
               <Button
@@ -2768,11 +3046,13 @@ function ScopedProfiles({
                   setCreating(null);
                 }}
               >
-                {creating === "cloud" ? "Fermer l’ajout cloud" : "Fermer l’ajout"}
+                {creating === "cloud"
+                  ? t("ui.components.ProviderProfilesPanel.fermer_l_ajout_cloud_646d5e")
+                  : t("ui.components.ProviderProfilesPanel.fermer_l_ajout_86e47a")}
               </Button>
             ) : null}
             <ActionOverflowMenu
-              label="Plus d’actions profils"
+              label={t("ui.components.ProviderProfilesPanel.plus_d_actions_profils_096e14")}
               triggerLabel="Plus"
               testId="provider-settings-overflow"
               items={((): ActionOverflowMenuItem[] => {
@@ -2813,7 +3093,7 @@ function ScopedProfiles({
           </>
         ) : (
           <Button className="control-button" onPress={reload}>
-            Actualiser les profils
+            {t("ui.components.ProviderProfilesPanel.actualiser_les_profils_ae4214")}{" "}
           </Button>
         )}
       </div>
@@ -2828,7 +3108,7 @@ function ScopedProfiles({
                 reload();
               }}
             >
-              Relire les profils
+              {t("ui.components.ProviderProfilesPanel.relire_les_profils_3671a8")}{" "}
             </Button>
           ) : null}
         </div>
@@ -2880,14 +3160,14 @@ function ScopedProfiles({
         <>
           {isPaginatedView && activeProfiles.length > 0 ? (
             <p className="space-muted" role="status" data-testid="provider-fleet-page-scope">
-              Statistiques calculées sur cette page ({String(activeProfiles.length)} profils
-              affichés ; d’autres pages existent).
+              {t("ui.components.ProviderProfilesPanel.statistiques_calculees_sur_c_9d2cb2")}
+              {String(activeProfiles.length)}{" "}
+              {t("ui.components.ProviderProfilesPanel.profils_affiches_d_autres_pa_af101e")}{" "}
             </p>
           ) : null}
           {isStaleAnalytics ? (
             <p className="space-muted" role="status" data-testid="provider-analytics-stale-notice">
-              Actualisation échouée : les graphiques affichent les dernières données lues
-              précédemment.
+              {t("ui.components.ProviderProfilesPanel.actualisation_echouee_les_gr_292d54")}{" "}
             </p>
           ) : null}
           <div className="ui-analytics-grid">
@@ -2909,15 +3189,17 @@ function ScopedProfiles({
           className="space-muted provider-qualified-summary"
           data-testid="provider-qualified-summary"
         >
-          Synthèse : <strong>{qualifiedSummary}</strong>
+          {t("ui.components.ProviderProfilesPanel.synthese_0b6aae")}{" "}
+          <strong>{qualifiedSummary}</strong>
         </p>
       ) : null}
 
       {missingTargetId ? (
         <div className="space-warning-box" role="alert" data-testid="provider-missing-target">
           <span>
-            Le modèle ciblé (<code>{missingTargetId}</code>) est introuvable sur cette page ou
-            indisponible dans cette portée.
+            {t("ui.components.ProviderProfilesPanel.le_modele_cible_9a6df2")}
+            <code>{missingTargetId}</code>
+            {t("ui.components.ProviderProfilesPanel.est_introuvable_sur_cette_pa_6623d0")}{" "}
           </span>
         </div>
       ) : null}
@@ -2925,8 +3207,9 @@ function ScopedProfiles({
       {urlProfileLookup?.status === "missing" ? (
         <div className="space-warning-box" role="alert" data-testid="provider-missing-url-profile">
           <span>
-            Le profil demandé dans l’adresse (<code>{urlProfileLookup.id}</code>) est introuvable
-            dans cette portée.
+            {t("ui.components.ProviderProfilesPanel.le_profil_demande_dans_l_adr_a82eb6")}
+            <code>{urlProfileLookup.id}</code>
+            {t("ui.components.ProviderProfilesPanel.est_introuvable_dans_cette_p_257e7c")}{" "}
           </span>
         </div>
       ) : null}
@@ -2938,8 +3221,9 @@ function ScopedProfiles({
           data-testid="provider-revoked-target-notice"
         >
           <span>
-            Le profil ciblé (« {profileDisplayName(selectedProfile)} ») a été retiré : consultation
-            seule disponible.
+            {t("ui.components.ProviderProfilesPanel.le_profil_cible_13b1d5")}{" "}
+            {profileDisplayName(selectedProfile)}{" "}
+            {t("ui.components.ProviderProfilesPanel.a_ete_retire_consultation_se_06e1e4")}{" "}
           </span>
         </div>
       ) : null}
@@ -2951,8 +3235,9 @@ function ScopedProfiles({
           data-testid="provider-suspended-target-notice"
         >
           <span>
-            Le profil ciblé (« {profileDisplayName(selectedProfile)} ») est actuellement suspendu et
-            exclu de la flotte active.
+            {t("ui.components.ProviderProfilesPanel.le_profil_cible_13b1d5")}{" "}
+            {profileDisplayName(selectedProfile)}{" "}
+            {t("ui.components.ProviderProfilesPanel.est_actuellement_suspendu_et_3492ae")}{" "}
           </span>
         </div>
       ) : null}
@@ -2962,8 +3247,8 @@ function ScopedProfiles({
           {profiles.state === "loading" ? (
             <p role="status">
               {isRetryingRead
-                ? "Nouvelle tentative de lecture des profils en cours…"
-                : "Lecture des profils…"}
+                ? t("ui.components.ProviderProfilesPanel.nouvelle_tentative_de_lectur_2d1922")
+                : t("ui.components.ProviderProfilesPanel.lecture_des_profils_c76ad9")}
             </p>
           ) : null}
           {profiles.state === "error" ? (
@@ -2974,9 +3259,13 @@ function ScopedProfiles({
             >
               <div className="provider-profiles-error-head">
                 <AlertCircle size={16} strokeWidth={2} aria-hidden="true" />
-                <strong>Échec de lecture des profils</strong>
+                <strong>
+                  {t("ui.components.ProviderProfilesPanel.echec_de_lecture_des_profils_c16e2e")}
+                </strong>
               </div>
-              <span>Impossible de lire les profils.</span>
+              <span>
+                {t("ui.components.ProviderProfilesPanel.impossible_de_lire_les_profi_fc6580")}
+              </span>
               <div className="space-actions">
                 <Button
                   className="control-button"
@@ -2986,7 +3275,7 @@ function ScopedProfiles({
                     reload();
                   }}
                 >
-                  Réessayer la lecture
+                  {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
                 </Button>
               </div>
             </div>
@@ -2995,19 +3284,26 @@ function ScopedProfiles({
             activeProfiles.length === 0 ? (
               <EmptyState
                 icon={<Cpu size={20} strokeWidth={1.75} />}
-                title="Aucun profil dans cette portée."
+                title={t("ui.components.ProviderProfilesPanel.aucun_profil_dans_cette_port_e0276a")}
                 description={
                   aifmManagedOnly
-                    ? "Aucun modèle provisionné dans cette portée. Demandez à votre administrateur d’activer un modèle pour votre organisation."
+                    ? t("ui.components.ProviderProfilesPanel.aucun_modele_provisionne_dan_45ff20")
                     : readOnlySession
-                      ? "Aucun profil configuré dans cette portée. Contactez un opérateur habilité pour ajouter un modèle."
+                      ? t("ui.components.ProviderProfilesPanel.aucun_profil_configure_dans__4c22ac")
                       : runtime.localOnlyEnforced
-                        ? "Ajoutez un modèle local (Ollama, LM Studio, llama.cpp, MLX) ou auto-hébergé privé (vLLM, LiteLLM, Nemotron)."
-                        : "Ajoutez un modèle local (Ollama, LM Studio, llama.cpp, MLX), auto-hébergé privé (vLLM, LiteLLM) ou cloud chiffré (Google Gemini, OpenAI, Anthropic, Mistral)."
+                        ? t(
+                            "ui.components.ProviderProfilesPanel.ajoutez_un_modele_local_olla_3bb949",
+                          )
+                        : t(
+                            "ui.components.ProviderProfilesPanel.ajoutez_un_modele_local_olla_063ad4",
+                          )
                 }
               />
             ) : (
-              <ul className="provider-list" aria-label="Profils configurés">
+              <ul
+                className="provider-list"
+                aria-label={t("ui.components.ProviderProfilesPanel.profils_configures_bba3db")}
+              >
                 {activeProfiles.map((profile) => {
                   const rowSelected = selectedProfile?.reference === profile.reference;
                   return (
@@ -3056,8 +3352,14 @@ function ScopedProfiles({
               open
               data-testid="provider-suspended-profiles"
             >
-              <summary>Suspendus ({String(suspendedProfiles.length)})</summary>
-              <ul className="space-list space-mt-1" aria-label="Profils suspendus">
+              <summary>
+                {t("ui.components.ProviderProfilesPanel.suspendus_fa0fdf")}
+                {String(suspendedProfiles.length)})
+              </summary>
+              <ul
+                className="space-list space-mt-1"
+                aria-label={t("ui.components.ProviderProfilesPanel.profils_suspendus_e4afb1")}
+              >
                 {suspendedProfiles.map((p) => (
                   <li key={p.reference} className="space-list-row">
                     <span>
@@ -3071,14 +3373,17 @@ function ScopedProfiles({
           ) : null}
           {revokedProfiles.length > 0 ? (
             <details className="local-disclosure space-mt-2">
-              <summary>Profils retirés ({String(revokedProfiles.length)})</summary>
+              <summary>
+                {t("ui.components.ProviderProfilesPanel.profils_retires_dc179e")}
+                {String(revokedProfiles.length)})
+              </summary>
               <ul className="space-list space-mt-1">
                 {revokedProfiles.map((p) => (
                   <li key={p.reference} className="space-list-row">
                     <span>
                       {profileDisplayName(p)} · {providerLabel(p.provider)}
                     </span>
-                    <span className="badge">Retiré</span>
+                    <span className="badge">{t("ui.components.InspectorPanel.retire_37523b")}</span>
                   </li>
                 ))}
               </ul>
@@ -3092,7 +3397,7 @@ function ScopedProfiles({
                   moveToPage(null);
                 }}
               >
-                Première page
+                {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
               </Button>
             ) : null}
             {profiles.state === "ready" && profiles.data.next !== null ? (
@@ -3102,7 +3407,7 @@ function ScopedProfiles({
                   moveToPage(profiles.data.next);
                 }}
               >
-                Profils suivants
+                {t("ui.components.ProviderProfilesPanel.profils_suivants_8e6e44")}{" "}
               </Button>
             ) : null}
           </div>
@@ -3128,17 +3433,20 @@ function ScopedProfiles({
             setMobileAnalyticsOpen(event.currentTarget.open);
           }}
         >
-          <summary>Synthèse flotte et coûts ({qualifiedSummary})</summary>
+          <summary>
+            {t("ui.components.ProviderProfilesPanel.synthese_flotte_et_couts_f37df7")}
+            {qualifiedSummary})
+          </summary>
           {isPaginatedView && activeProfiles.length > 0 ? (
             <p className="space-muted" role="status" data-testid="provider-fleet-page-scope">
-              Statistiques calculées sur cette page ({String(activeProfiles.length)} profils
-              affichés ; d’autres pages existent).
+              {t("ui.components.ProviderProfilesPanel.statistiques_calculees_sur_c_9d2cb2")}
+              {String(activeProfiles.length)}{" "}
+              {t("ui.components.ProviderProfilesPanel.profils_affiches_d_autres_pa_af101e")}{" "}
             </p>
           ) : null}
           {isStaleAnalytics ? (
             <p className="space-muted" role="status" data-testid="provider-analytics-stale-notice">
-              Actualisation échouée : les graphiques affichent les dernières données lues
-              précédemment.
+              {t("ui.components.ProviderProfilesPanel.actualisation_echouee_les_gr_292d54")}{" "}
             </p>
           ) : null}
           <div className="ui-analytics-grid">
@@ -3156,12 +3464,12 @@ function ScopedProfiles({
       ) : null}
       {defaultRead.state === "error" ? (
         <p className="space-muted">
-          Préférence de modèle indisponible. Actualisez les profils pour réessayer.
+          {t("ui.components.ProviderProfilesPanel.preference_de_modele_indispo_4ee4fd")}{" "}
         </p>
       ) : null}
       <InlineConfirmDialog
         open={pendingDeleteProfile !== null}
-        title="Retirer ce profil de modèle ?"
+        title={t("ui.components.ProviderProfilesPanel.retirer_ce_profil_de_modele_09762d")}
         description={
           pendingDeleteProfile
             ? `Le profil « ${profileDisplayName(pendingDeleteProfile)} » (modèle ${pendingDeleteProfile.model}, version ${String(pendingDeleteProfile.version)}, ${scopeLabel})${
@@ -3172,7 +3480,7 @@ function ScopedProfiles({
               } sera révoqué et ne pourra plus être utilisé dans vos conversations.`
             : ""
         }
-        confirmLabel="Confirmer le retrait"
+        confirmLabel={t("ui.components.ProviderProfilesPanel.confirmer_le_retrait_832b24")}
         isPending={mutatingRow}
         testId="provider-delete-confirm-dialog"
         onConfirm={() => {

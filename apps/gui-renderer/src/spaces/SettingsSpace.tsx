@@ -20,28 +20,74 @@ import { MaintenanceSettings } from "./settings/MaintenanceSettings";
 import { NativeSecretsSettings } from "./settings/NativeSecretsSettings";
 import { SpaceSubNav } from "./shared";
 import "../styles/settings-terminals.css";
+import { t, useI18n } from "../i18n";
 
 const categories = [
-  { id: "models", label: "Modèles IA" },
-  { id: "security", label: "Sécurité & Garde" },
-  { id: "capacity", label: "Budgets & Capacité" },
-  { id: "system", label: "Système & Sauvegardes" },
+  {
+    id: "models",
+    get label() {
+      return t("ui.components.ui.GlobalHealthPill.modeles_ia_efc4e1");
+    },
+  },
+  {
+    id: "security",
+    get label() {
+      return t("ui.spaces.SettingsSpace.securite_garde_a244f3");
+    },
+  },
+  {
+    id: "capacity",
+    get label() {
+      return t("ui.spaces.SettingsSpace.budgets_capacite_86c337");
+    },
+  },
+  {
+    id: "system",
+    get label() {
+      return t("ui.spaces.SettingsSpace.systeme_sauvegardes_80b24b");
+    },
+  },
 ] as const;
 
 const enterpriseCategories = [
-  { id: "models", label: "Modèles entreprise" },
-  { id: "security", label: "Gouvernance AI-Guard" },
+  {
+    id: "models",
+    get label() {
+      return t("ui.components.charts.ModelCostComparisonChart.modeles_entreprise_a26d8e");
+    },
+  },
+  {
+    id: "security",
+    get label() {
+      return t("ui.spaces.SettingsSpace.gouvernance_ai_guard_4b5804");
+    },
+  },
   { id: "system", label: "Affichage" },
 ] as const;
 
 const securitySections = [
-  { id: "guard_isolation", label: "Protection et approbations" },
+  {
+    id: "guard_isolation",
+    get label() {
+      return t("ui.spaces.SettingsSpace.protection_et_approbations_f53b4c");
+    },
+  },
   { id: "secrets", label: "Coffre de secrets" },
-  { id: "connectors", label: "Connecteurs" },
+  {
+    id: "connectors",
+    get label() {
+      return t("nav.dest.connectors");
+    },
+  },
 ] as const;
 
 const systemSections = [
-  { id: "backups", label: "Sauvegardes" },
+  {
+    id: "backups",
+    get label() {
+      return t("ui.spaces.SettingsSpace.sauvegardes_64fb00");
+    },
+  },
   { id: "accessibility", label: "Affichage & raccourcis" },
   { id: "maintenance", label: "Maintenance" },
 ] as const;
@@ -177,6 +223,7 @@ export function SettingsSpace({
   onSubViewChange?: (subView: string) => void;
   onMutation?: () => void;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const isDemoMode =
     runtime.runtimeMode === "demo" ||
@@ -309,9 +356,9 @@ export function SettingsSpace({
       aria-labelledby={titleId}
       data-enterprise-mode={isEnterpriseMode ? "true" : undefined}
     >
-      <h2 className="local-page-heading" id={titleId}>
-        Paramètres
-      </h2>
+      <h1 className="local-page-heading" id={titleId}>
+        {t("ui.ipc.router.parametres_ef8f01")}{" "}
+      </h1>
 
       <Tabs
         selectedKey={selectedCategory}
@@ -326,7 +373,7 @@ export function SettingsSpace({
         }}
         className="settings-tabs"
       >
-        <TabList aria-label="Paramètres" className="settings-tablist">
+        <TabList aria-label={t("ui.ipc.router.parametres_ef8f01")} className="settings-tablist">
           {visibleCategories.map(({ id, label }) => (
             <Tab key={id} id={id} className="settings-tab">
               {label}
@@ -346,7 +393,7 @@ export function SettingsSpace({
                     syncSettingsRoute("models");
                   }}
                 >
-                  Revenir aux modèles entreprise
+                  {t("ui.spaces.SettingsSpace.revenir_aux_modeles_entrepri_03aebc")}{" "}
                 </Button>
               </div>
               <BudgetSettings transport={transport} projectId={activeProject} />
@@ -367,7 +414,7 @@ export function SettingsSpace({
           ) : (
             <>
               <SpaceSubNav
-                label="Réglages de sécurité"
+                label={t("ui.spaces.SettingsSpace.reglages_de_securite_f8d4f4")}
                 items={securitySections}
                 activeId={security}
                 onChange={(id) => {
@@ -411,7 +458,7 @@ export function SettingsSpace({
                       data-testid="settings-connectors-draft-banner"
                     >
                       <span>
-                        Brouillon conservé pour la session Connecteurs :{" "}
+                        {t("ui.spaces.SettingsSpace.brouillon_conserve_pour_la_s_b006da")}{" "}
                         <strong className="mono">{connectorsDraft}</strong>
                       </span>
                       <Button
@@ -421,13 +468,21 @@ export function SettingsSpace({
                           writeConnectorsDraft("");
                         }}
                       >
-                        Effacer le brouillon
+                        {t("ui.spaces.SettingsSpace.effacer_le_brouillon_f1f861")}{" "}
                       </Button>
                     </div>
                   ) : null}
-                  <SpaceErrorBoundary spaceLabel="les connecteurs" resetKey="settings/connectors">
+                  <SpaceErrorBoundary
+                    spaceLabel={t("ui.spaces.SettingsSpace.les_connecteurs_8559a3")}
+                    resetKey="settings/connectors"
+                  >
                     <Suspense
-                      fallback={<Skeleton variant="space" label="Chargement des connecteurs…" />}
+                      fallback={
+                        <Skeleton
+                          variant="space"
+                          label={t("ui.spaces.SettingsSpace.chargement_des_connecteurs_496c1c")}
+                        />
+                      }
                     >
                       <ConnectorsSpace transport={transport} />
                     </Suspense>
@@ -450,7 +505,7 @@ export function SettingsSpace({
           ) : (
             <>
               <SpaceSubNav
-                label="Réglages du système"
+                label={t("ui.spaces.SettingsSpace.reglages_du_systeme_389d58")}
                 items={systemSections}
                 activeId={system}
                 onChange={(id) => {
@@ -484,37 +539,42 @@ export function SettingsSpace({
               >
                 <summary>
                   {isDemoMode
-                    ? "Mode démonstration (données synthétiques)"
-                    : "Accès distant et appairage"}
+                    ? t("ui.spaces.SettingsSpace.mode_demonstration_donnees_s_637220")
+                    : t("ui.spaces.SettingsSpace.acces_distant_et_appairage_35fe9a")}
                 </summary>
                 {isDemoMode ? (
                   <section
                     className="panel-card space-panel space-mt-2"
-                    aria-label="Mode démonstration"
+                    aria-label={t("ui.spaces.SettingsSpace.mode_demonstration_a6d1ba")}
                     data-testid="demo-runtime-mode-card"
                   >
                     <div className="panel-header">
                       <div>
-                        <h3 className="panel-title">Démonstration avec données synthétiques</h3>
+                        <h3 className="panel-title">
+                          {t("ui.spaces.SettingsSpace.demonstration_avec_donnees_s_6ca184")}
+                        </h3>
                         <p className="space-subtitle">
-                          Aperçu local simulé sans connexion à un service réel ni session de bureau
-                          active.
+                          {t("ui.spaces.SettingsSpace.apercu_local_simule_sans_con_5b1d22")}{" "}
                         </p>
                       </div>
-                      <span className="badge badge-attention">Mode simulé</span>
+                      <span className="badge badge-attention">
+                        {t("ui.spaces.SettingsSpace.mode_simule_7b6a78")}
+                      </span>
                     </div>
                     <dl className="space-kv-list">
                       <div>
                         <dt>Environnement</dt>
-                        <dd>Démonstration avec données synthétiques (aucun service local relié)</dd>
+                        <dd>{t("ui.spaces.SettingsSpace.demonstration_avec_donnees_s_f62ed9")}</dd>
                       </div>
                       <div>
-                        <dt>Session</dt>
-                        <dd>Session de démonstration simulée</dd>
+                        <dt>{t("ui.spaces.SettingsSpace.session_f7f199")}</dt>
+                        <dd>{t("ui.spaces.SettingsSpace.session_de_demonstration_sim_2aa366")}</dd>
                       </div>
                       <div>
-                        <dt>Flux temps réel</dt>
-                        <dd>Simulé (non connecté au service local)</dd>
+                        <dt>
+                          {t("ui.components.wizards.RemoteAccessWizard.flux_temps_reel_5e20cb")}
+                        </dt>
+                        <dd>{t("ui.spaces.SettingsSpace.simule_non_connecte_au_servi_4687d3")}</dd>
                       </div>
                     </dl>
                   </section>

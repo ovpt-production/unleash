@@ -19,6 +19,7 @@ import {
   useSpaceCommand,
 } from "./shared";
 import { isOrchestrationCommandLocked } from "./useOrchestrationCommand";
+import { t, useI18n } from "../i18n";
 
 const TERMINAL_MISSION_STATES = new Set(["succeeded", "failed", "cancelled"]);
 
@@ -78,7 +79,7 @@ function decodeMissionTaskEventsPage(value: unknown): MissionTaskEventsPage {
       readOptionalString(payload, "title") ??
       readOptionalString(payload, "contract_version_id") ??
       readOptionalString(payload, "definition_node_id") ??
-      "Tâche";
+      t("ui.spaces.AgentCreationForm.tache_43c842");
     const scopeId = readOptionalString(payload, "scope_id");
     const state = readString(payload, "state", "ready");
     const revision =
@@ -117,18 +118,20 @@ function formatTaskOption(item: TaskOptionItem): {
     scopePart = parenMatch[2]?.trim() || scopePart;
     baseLabel =
       !contractRaw || isValidUuid(contractRaw)
-        ? `Contrat ${contractRaw ? contractRaw.slice(0, 8) : item.id.slice(0, 8)}`
+        ? t("ui.spaces.AgentCreationForm.contrat_p0_b9925c", {
+            p0: contractRaw ? contractRaw.slice(0, 8) : item.id.slice(0, 8),
+          })
         : contractRaw;
   } else if (!rawTitle || isValidUuid(rawTitle) || rawTitle === "Tâche") {
-    baseLabel = `Tâche ${item.id.slice(0, 8)}`;
+    baseLabel = t("ui.spaces.AgentCreationForm.tache_p0_3b368f", { p0: item.id.slice(0, 8) });
   } else {
     baseLabel = rawTitle;
   }
 
   const scopeLabel = scopePart
     ? isValidUuid(scopePart)
-      ? `Périmètre ${scopePart.slice(0, 8)}`
-      : `Périmètre : ${scopePart}`
+      ? t("ui.spaces.AgentCreationForm.perimetre_p0_e12020", { p0: scopePart.slice(0, 8) })
+      : t("ui.spaces.AgentCreationForm.perimetre_p0_bed6c7", { p0: scopePart })
     : null;
   const description = [formatEnumLabel(item.state), scopeLabel]
     .filter((part): part is string => part !== null)
@@ -158,6 +161,7 @@ export function AgentCreationForm({
   draft?: AgentCreationDraft | undefined;
   onDraftChange?: ((next: AgentCreationDraft) => void) | undefined;
 }) {
+  const { t } = useI18n();
   const [pickedTaskId, setPickedTaskId] = useState(draft?.pickedTaskId ?? "");
   const [technicalTaskId, setTechnicalTaskId] = useState(draft?.technicalTaskId ?? "");
   const [technicalRevision, setTechnicalRevision] = useState<string | null>(
@@ -272,12 +276,20 @@ export function AgentCreationForm({
               tasks: prev.key === requestScopeKey ? prev.tasks : [],
               nextCursor: cursorToFetch,
               loading: false,
-              error: "Impossible de charger les tâches suivantes de cette mission.",
+              error: t("ui.spaces.AgentCreationForm.impossible_de_charger_les_ta_7e5726"),
             };
           });
         },
       );
-  }, [activeExtra?.loading, missionId, missionTasksNextCursor, pageScopeKey, projectId, transport]);
+  }, [
+    activeExtra?.loading,
+    missionId,
+    missionTasksNextCursor,
+    pageScopeKey,
+    projectId,
+    transport,
+    t,
+  ]);
 
   const tasks = useMemo(() => {
     const byId = new Map<string, TaskOptionItem>();
@@ -368,7 +380,7 @@ export function AgentCreationForm({
   return (
     <form
       className="space-subcard space-form-stack"
-      aria-label="Ajouter un agent"
+      aria-label={t("ui.components.HierarchyDiagram.ajouter_un_agent_f503c2")}
       onSubmit={(event) => {
         event.preventDefault();
         if (
@@ -392,15 +404,15 @@ export function AgentCreationForm({
         });
       }}
     >
-      <h3>Choisir la tâche de l’agent</h3>
+      <h3>{t("ui.spaces.AgentCreationForm.choisir_la_tache_de_l_agent_910034")}</h3>
       {tasksError ? (
         <div className="space-error-box" role="alert" data-testid="agent-tasks-source-error">
           <span>
             {overviewError && missionEventsError
-              ? "Catalogue des tâches indisponible (résumé et recherche d’événements en échec)."
+              ? t("ui.spaces.AgentCreationForm.catalogue_des_taches_indispo_a6e2ad")
               : missionEventsError
-                ? "La recherche des tâches de cette mission a échoué : la liste peut être incomplète."
-                : "Le résumé global des tâches du projet est indisponible : la liste peut être incomplète."}
+                ? t("ui.spaces.AgentCreationForm.la_recherche_des_taches_de_c_c21e03")
+                : t("ui.spaces.AgentCreationForm.le_resume_global_des_taches__afd20d")}
           </span>
           <Button
             className="control-button"
@@ -408,13 +420,13 @@ export function AgentCreationForm({
               setLocalRetry((n) => n + 1);
             }}
           >
-            Réessayer le chargement
+            {t("ui.spaces.AgentCreationForm.reessayer_le_chargement_c7cdd2")}{" "}
           </Button>
         </div>
       ) : null}
       <SmartField
-        label="Tâche"
-        placeholder="Rechercher par nom"
+        label={t("ui.spaces.AgentCreationForm.tache_43c842")}
+        placeholder={t("ui.spaces.AgentCreationForm.rechercher_par_nom_88b5f2")}
         value={pickedTaskId}
         loading={tasksLoading}
         options={tasks.map((item) => {
@@ -431,15 +443,15 @@ export function AgentCreationForm({
         }}
         emptyMessage={
           tasksLoading
-            ? "Chargement des tâches…"
+            ? t("ui.spaces.AgentCreationForm.chargement_des_taches_7fd1d3")
             : tasksError
-              ? "Catalogue des tâches incomplet ou indisponible."
-              : "Aucune tâche proposée pour cette mission."
+              ? t("ui.spaces.AgentCreationForm.catalogue_des_taches_incompl_4a5833")
+              : t("ui.spaces.AgentCreationForm.aucune_tache_proposee_pour_c_76007a")
         }
         {...(tasksError
           ? {
               emptyAction: {
-                label: "Réessayer le chargement",
+                label: t("ui.spaces.AgentCreationForm.reessayer_le_chargement_c7cdd2"),
                 onPress: () => {
                   setLocalRetry((n) => n + 1);
                 },
@@ -455,12 +467,12 @@ export function AgentCreationForm({
             onPress={loadMoreMissionTasks}
           >
             {activeExtra?.loading === true
-              ? "Chargement des tâches suivantes…"
-              : "Charger plus de tâches pour cette mission"}
+              ? t("ui.spaces.AgentCreationForm.chargement_des_taches_suivan_9989d8")
+              : t("ui.spaces.AgentCreationForm.charger_plus_de_taches_pour__1e40f2")}
           </Button>
           {overviewMayBeTruncated ? (
             <span className="space-muted">
-              Des tâches antérieures de cette mission peuvent se trouver sur les pages suivantes.
+              {t("ui.spaces.AgentCreationForm.des_taches_anterieures_de_ce_c9c8bb")}{" "}
             </span>
           ) : null}
         </div>
@@ -472,14 +484,14 @@ export function AgentCreationForm({
       ) : null}
       {isResolvingRevision ? (
         <p className="space-muted" role="status">
-          Récupération automatique de la révision de la tâche…
+          {t("ui.spaces.AgentCreationForm.recuperation_automatique_de__7dc709")}{" "}
         </p>
       ) : revisionReadFailed || revisionUnavailableAfterRead ? (
         <div className="space-error-box" role="alert">
           <span>
             {revisionReadFailed
-              ? "Impossible de lire automatiquement la révision de cette tâche."
-              : "La révision de cette tâche n’a pas encore été renvoyée par le service."}
+              ? t("ui.spaces.AgentCreationForm.impossible_de_lire_automatiq_8fdcf2")
+              : t("ui.spaces.AgentCreationForm.la_revision_de_cette_tache_n_3e3c97")}
           </span>
           <Button
             className="control-button"
@@ -488,20 +500,20 @@ export function AgentCreationForm({
               setRevisionRetry((n) => n + 1);
             }}
           >
-            Réessayer la lecture de la révision
+            {t("ui.spaces.AgentCreationForm.reessayer_la_lecture_de_la_r_2375d0")}{" "}
           </Button>
         </div>
       ) : resolvedRevision !== undefined ? (
         <p className="space-muted" data-testid="agent-task-resolved-revision">
-          Révision de tâche détectée automatiquement :{" "}
+          {t("ui.spaces.AgentCreationForm.revision_de_tache_detectee_a_de3390")}{" "}
           <span className="tabular-nums">{String(resolvedRevision)}</span>.
         </p>
       ) : null}
       <details className="ovpt-disclosure space-muted">
-        <summary>Détails techniques de la tâche</summary>
+        <summary>{t("ui.spaces.AgentCreationForm.details_techniques_de_la_tac_3168d9")}</summary>
         <div className="space-form-grid">
           <label className="space-field">
-            <span>Tâche associée (identifiant technique)</span>
+            <span>{t("ui.spaces.AgentCreationForm.tache_associee_identifiant_t_b50f9e")}</span>
             <input
               className="control-input mono"
               value={technicalTaskId || task?.id || ""}
@@ -516,7 +528,7 @@ export function AgentCreationForm({
           </label>
           {technicalTaskId.trim().length > 0 ? (
             <label className="space-field">
-              <span>Révision technique (optionnel)</span>
+              <span>{t("ui.spaces.AgentCreationForm.revision_technique_optionnel_60d949")}</span>
               <input
                 type="number"
                 min={1}
@@ -533,14 +545,16 @@ export function AgentCreationForm({
       {!canCreate ? (
         <p className="space-muted">
           {!projectId || !mission || mission.projectId !== projectId
-            ? "Sélectionnez un projet et une mission non terminée avant de créer un agent."
+            ? t("ui.spaces.AgentCreationForm.selectionnez_un_projet_et_un_6a150d")
             : isMissionTerminal
-              ? `La mission sélectionnée est terminée (${formatEnumLabel(mission.state)}) : choisissez une mission non terminée pour créer un agent.`
+              ? t("ui.spaces.AgentCreationForm.la_mission_selectionnee_est__172757", {
+                  p0: formatEnumLabel(mission.state),
+                })
               : !isValidUuid(taskId)
-                ? "Choisissez une tâche associée pour activer la création."
+                ? t("ui.spaces.AgentCreationForm.choisissez_une_tache_associe_eadcf7")
                 : isResolvingRevision
-                  ? "Attente de la confirmation de révision de la tâche…"
-                  : "Relancez la lecture du catalogue pour synchroniser la révision de cette tâche."}
+                  ? t("ui.spaces.AgentCreationForm.attente_de_la_confirmation_d_d2749d")
+                  : t("ui.spaces.AgentCreationForm.relancez_la_lecture_du_catal_650b03")}
         </p>
       ) : null}
       <div className="space-actions">
@@ -549,7 +563,7 @@ export function AgentCreationForm({
           className="control-button control-button-primary"
           isDisabled={!canCreate || isOrchestrationCommandLocked(command.state)}
         >
-          Créer agent
+          {t("ui.spaces.AgentCreationForm.creer_agent_b6d6fd")}{" "}
         </Button>
       </div>
     </form>

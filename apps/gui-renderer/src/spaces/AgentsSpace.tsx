@@ -34,6 +34,7 @@ import {
 } from "./shared";
 import { isOrchestrationCommandLocked, useOrchestrationCommand } from "./useOrchestrationCommand";
 import "./orchestrationSpaces.css";
+import { useI18n } from "../i18n";
 
 const TERMINAL_MISSION_STATES = new Set(["succeeded", "failed", "cancelled"]);
 const TERMINAL_INVOCATION_STATES = new Set(["completed", "failed", "cancelled"]);
@@ -104,6 +105,7 @@ export function AgentsSpace({
   onOpenTerminal?: (terminalId: string) => void;
   onOpenRun?: (runId: string) => void;
 }) {
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const headingId = useId();
@@ -311,12 +313,12 @@ export function AgentsSpace({
               items: prev.key === requestScopeKey ? prev.items : [],
               nextCursor: cursorToFetch,
               loading: false,
-              error: "Impossible de charger les missions suivantes.",
+              error: t("ui.components.AgentReassignmentForm.impossible_de_charger_les_mi_09cf2b"),
             };
           });
         },
       );
-  }, [activeExtraMissions?.loading, missionsNextCursor, pageScopeKey, projectId, transport]);
+  }, [activeExtraMissions?.loading, missionsNextCursor, pageScopeKey, projectId, transport, t]);
 
   const loadMoreDirectoryAgents = useCallback(() => {
     if (!directoryNextCursor || activeExtraAgents?.loading) return;
@@ -358,12 +360,12 @@ export function AgentsSpace({
               items: prev.key === requestScopeKey ? prev.items : [],
               nextCursor: cursorToFetch,
               loading: false,
-              error: "Impossible de charger les agents suivants.",
+              error: t("ui.spaces.AgentDelegationForm.impossible_de_charger_les_ag_4dde89"),
             };
           });
         },
       );
-  }, [activeExtraAgents?.loading, directoryNextCursor, pageScopeKey, projectId, transport]);
+  }, [activeExtraAgents?.loading, directoryNextCursor, pageScopeKey, projectId, transport, t]);
 
   const loadMoreInvocations = useCallback(() => {
     if (!projectId || !invocationsNextCursor || activeExtraInvocations?.loading) return;
@@ -405,12 +407,19 @@ export function AgentsSpace({
               items: prev.key === requestScopeKey ? prev.items : [],
               nextCursor: cursorToFetch,
               loading: false,
-              error: "Impossible de charger les exécutions suivantes.",
+              error: t("ui.components.HierarchyInspector.impossible_de_charger_les_ex_f88ca9"),
             };
           });
         },
       );
-  }, [activeExtraInvocations?.loading, invocationsNextCursor, pageScopeKey, projectId, transport]);
+  }, [
+    activeExtraInvocations?.loading,
+    invocationsNextCursor,
+    pageScopeKey,
+    projectId,
+    transport,
+    t,
+  ]);
 
   const missions = useMemo(() => {
     if (missionsRead.state !== "ready") return [];
@@ -531,10 +540,10 @@ export function AgentsSpace({
     command.state.kind === "refused" ? (
       <div className="space-error-box" role="alert" data-testid="agents-command-feedback">
         <div>
-          <strong>L’action a été refusée par le service.</strong>
-          <p>Vérifiez les paramètres choisis et le périmètre de la mission avant de réessayer.</p>
+          <strong>{t("ui.spaces.AgentsSpace.l_action_a_ete_refusee_par_l_d0aade")}</strong>
+          <p>{t("ui.spaces.AgentsSpace.verifiez_les_parametres_choi_d6f13d")}</p>
           <details className="ovpt-disclosure space-muted">
-            <summary>Détails du refus</summary>
+            <summary>{t("ui.spaces.AgentsSpace.details_du_refus_0bad8b")}</summary>
             <p>{command.state.message}</p>
             <p>
               {command.state.code} · {command.state.operation}
@@ -557,41 +566,54 @@ export function AgentsSpace({
 
   const renderMissionSelector = (fieldLabel: string) => {
     if (!projectId) {
-      return <p className="space-muted">Choisissez un projet pour afficher ses missions.</p>;
+      return (
+        <p className="space-muted">
+          {t("ui.spaces.AgentsSpace.choisissez_un_projet_pour_af_fdb1e5")}
+        </p>
+      );
     }
     if (missionsRead.state === "loading") {
       return (
         <p className="space-muted" role="status">
-          Chargement des missions…
+          {t("ui.spaces.AgentsSpace.chargement_des_missions_3b04f5")}{" "}
         </p>
       );
     }
     if (missionsRead.state === "error") {
       return (
         <div className="space-error-box" role="alert">
-          <span>Impossible de charger les missions du projet.</span>
+          <span>{t("ui.spaces.AgentsSpace.impossible_de_charger_les_mi_988f8f")}</span>
           <Button className="control-button" onPress={refresh}>
-            Réessayer
+            {t("errorBoundary.retry")}{" "}
           </Button>
         </div>
       );
     }
     if (missions.length === 0 && !missingMissionTarget) {
-      return <p className="space-muted">Préparez une mission pour y rattacher un agent.</p>;
+      return (
+        <p className="space-muted">
+          {t("ui.spaces.AgentsSpace.preparez_une_mission_pour_y__8b8e4e")}
+        </p>
+      );
     }
-    const loadedMissionsCountLabel = `${String(missions.length)} ${
-      missions.length > 1 ? "missions chargées" : "mission chargée"
-    } · d’autres pages sont disponibles.`;
+    const loadedMissionsCountLabel = t(
+      "ui.spaces.AgentsSpace.p0_p1_d_autres_pages_sont_di_f2a604",
+      {
+        p0: String(missions.length),
+        p1: missions.length > 1 ? "missions chargées" : "mission chargée",
+      },
+    );
     return (
       <div className="space-stack">
         {missingMissionTarget ? (
           <div className="space-error-box" role="alert" data-testid="missing-mission-alert">
             <span>
-              La mission demandée (<code className="mono">{selectedMissionId}</code>) est absente
-              des pages chargées
+              {t("ui.spaces.AgentsSpace.la_mission_demandee_720025")}
+              <code className="mono">{selectedMissionId}</code>
+              {t("ui.spaces.AgentsSpace.est_absente_des_pages_charge_ee0e1f")}{" "}
               {missionsNextCursor
-                ? " : chargez les pages suivantes ou effacez la sélection."
-                : " ou n’existe plus : effacez la sélection avant toute commande."}
+                ? t("ui.spaces.AgentsSpace.chargez_les_pages_suivantes__234e6d")
+                : t("ui.spaces.AgentsSpace.ou_n_existe_plus_effacez_la__6bbe14")}
             </span>
             <div className="space-actions">
               {missionsNextCursor ? (
@@ -602,7 +624,7 @@ export function AgentsSpace({
                 >
                   {activeExtraMissions?.loading === true
                     ? "Chargement des missions…"
-                    : "Charger les missions suivantes"}
+                    : t("ui.components.AgentReassignmentForm.charger_les_missions_suivant_53e693")}
                 </Button>
               ) : null}
               <Button
@@ -611,7 +633,7 @@ export function AgentsSpace({
                   setSelectedMissionId("");
                 }}
               >
-                Effacer la sélection
+                {t("ui.spaces.AgentsSpace.effacer_la_selection_d8753c")}{" "}
               </Button>
               {missionsNextCursor ? (
                 <span className="space-muted">{loadedMissionsCountLabel}</span>
@@ -647,7 +669,7 @@ export function AgentsSpace({
             >
               {activeExtraMissions?.loading === true
                 ? "Chargement des missions…"
-                : "Charger les missions suivantes"}
+                : t("ui.components.AgentReassignmentForm.charger_les_missions_suivant_53e693")}
             </Button>
             <span className="space-muted">{loadedMissionsCountLabel}</span>
           </div>
@@ -683,7 +705,9 @@ export function AgentsSpace({
               }));
             }}
           >
-            {creationOpened ? "Fermer la création" : "Ajouter un agent"}
+            {creationOpened
+              ? t("ui.spaces.AgentsSpace.fermer_la_creation_5b47b4")
+              : t("ui.components.HierarchyDiagram.ajouter_un_agent_f503c2")}
           </Button>
         </div>
 
@@ -691,7 +715,7 @@ export function AgentsSpace({
           <section
             ref={creationPanel}
             className="orchestration-section"
-            aria-label="Mission de l’agent"
+            aria-label={t("ui.spaces.AgentsSpace.mission_de_l_agent_f6c19b")}
           >
             {renderMissionSelector("Mission")}
             <div className="space-actions">
@@ -708,7 +732,7 @@ export function AgentsSpace({
                   }));
                 }}
               >
-                Depuis une tâche
+                {t("ui.spaces.AgentsSpace.depuis_une_tache_423916")}{" "}
               </Button>
               <Button
                 className="control-button"
@@ -723,7 +747,7 @@ export function AgentsSpace({
                   }));
                 }}
               >
-                Déléguer un mandat
+                {t("ui.spaces.AgentsSpace.deleguer_un_mandat_11e914")}{" "}
               </Button>
             </div>
             {creationMode === "delegation" && projectId ? (
@@ -809,7 +833,7 @@ export function AgentsSpace({
               setInspectionOpen((open) => !open);
             }}
           >
-            Exécutions et commandes d’agent
+            {t("ui.spaces.AgentsSpace.executions_et_commandes_d_ag_228a1a")}{" "}
           </Button>
           <Button
             className="control-button"
@@ -818,19 +842,22 @@ export function AgentsSpace({
               setShowDirectory((open) => !open);
             }}
           >
-            Liste et détails techniques des agents
+            {t("ui.spaces.AgentsSpace.liste_et_details_techniques__8903c9")}{" "}
           </Button>
         </div>
 
         {inspectionOpen ? (
           <div className="space-stack space-mt-2">
-            <section className="space-subcard space-stack" aria-label="Commandes de mission">
-              <h3>Commandes de mission</h3>
-              {renderMissionSelector("Mission ciblée")}
+            <section
+              className="space-subcard space-stack"
+              aria-label={t("ui.spaces.AgentsSpace.commandes_de_mission_4ed14f")}
+            >
+              <h3>{t("ui.spaces.AgentsSpace.commandes_de_mission_4ed14f")}</h3>
+              {renderMissionSelector(t("ui.spaces.AgentsSpace.mission_ciblee_8fbfa8"))}
               {mission ? (
                 <p className="space-muted" data-testid="agents-mission-command-target">
-                  Cible explicite : <strong>{mission.title}</strong> ·{" "}
-                  {formatEnumLabel(mission.state)}
+                  {t("ui.spaces.AgentsSpace.cible_explicite_defc3e")}{" "}
+                  <strong>{mission.title}</strong> · {formatEnumLabel(mission.state)}
                 </p>
               ) : null}
               <div className="space-actions">
@@ -856,7 +883,7 @@ export function AgentsSpace({
                     });
                   }}
                 >
-                  Pause mission
+                  {t("ui.spaces.AgentsSpace.pause_mission_d231cc")}{" "}
                 </Button>
                 <Button
                   className="control-button"
@@ -880,48 +907,54 @@ export function AgentsSpace({
                     });
                   }}
                 >
-                  Reprise mission
+                  {t("ui.spaces.AgentsSpace.reprise_mission_edce04")}{" "}
                 </Button>
               </div>
               {readOnlySession ? (
                 <p className="space-muted">
-                  Les commandes de mission sont désactivées en lecture seule.
+                  {t("ui.spaces.AgentsSpace.les_commandes_de_mission_son_a0c74a")}{" "}
                 </p>
               ) : missingMissionTarget ? (
                 <p className="space-muted">
-                  La mission demandée n’est pas chargée : aucune commande ne cible une autre mission
-                  par défaut.
+                  {t("ui.spaces.AgentsSpace.la_mission_demandee_n_est_pa_555143")}{" "}
                 </p>
               ) : !projectId || !mission ? (
                 <p className="space-muted">
-                  Sélectionnez un projet et une mission pour piloter sa pause ou sa reprise.
+                  {t("ui.spaces.AgentsSpace.selectionnez_un_projet_et_un_67ebea")}{" "}
                 </p>
               ) : isTerminalMission ? (
                 <p className="space-muted">
-                  Mission terminée ({formatEnumLabel(mission.state)}) : pause et reprise
-                  indisponibles.
+                  {t("ui.spaces.AgentsSpace.mission_terminee_ee5635")}
+                  {formatEnumLabel(mission.state)}
+                  {t("ui.spaces.AgentsSpace.pause_et_reprise_indisponibl_595fda")}{" "}
                 </p>
               ) : !canPauseMission && !canResumeMission ? (
                 <p className="space-muted">
-                  Mission à l’état « {formatEnumLabel(mission.state)} » : aucune transition de pause
-                  ou de reprise applicable.
+                  {t("ui.spaces.AgentsSpace.mission_a_l_etat_54c9a2")}{" "}
+                  {formatEnumLabel(mission.state)}{" "}
+                  {t("ui.spaces.AgentsSpace.aucune_transition_de_pause_o_54b585")}{" "}
                 </p>
               ) : null}
             </section>
 
-            <section className="space-subcard space-stack" aria-label="Exécutions d’agent">
-              <h3>Exécutions d’agent</h3>
+            <section
+              className="space-subcard space-stack"
+              aria-label={t("ui.spaces.AgentsSpace.executions_d_agent_ec91a8")}
+            >
+              <h3>{t("ui.spaces.AgentsSpace.executions_d_agent_ec91a8")}</h3>
               {projectId ? (
                 <QueryStateView
                   reading={invocationsRead}
                   emptyCheck={() => invocations.length === 0}
-                  emptyLabel="Aucune exécution enregistrée."
+                  emptyLabel={t(
+                    "ui.components.WorkflowRunPanel.aucune_execution_enregistree_597cca",
+                  )}
                   onRetry={refresh}
                 >
                   {() => (
                     <div className="space-stack">
                       <SmartField
-                        label="Exécution"
+                        label={t("ui.components.WorkflowRunPanel.execution_9b1e0b")}
                         value={invocation?.id ?? ""}
                         loading={activeExtraInvocations?.loading === true}
                         options={invocations.map((item, index) => ({
@@ -940,12 +973,14 @@ export function AgentsSpace({
                             onPress={loadMoreInvocations}
                           >
                             {activeExtraInvocations?.loading === true
-                              ? "Chargement des exécutions…"
-                              : "Charger les exécutions suivantes"}
+                              ? t(
+                                  "ui.components.HierarchyInspector.chargement_des_executions_084bc1",
+                                )
+                              : t("ui.spaces.AgentsSpace.charger_les_executions_suiva_7c9481")}
                           </Button>
                           <span className="space-muted">
-                            {invocations.length} exécutions chargées · d’autres pages sont
-                            disponibles.
+                            {invocations.length}{" "}
+                            {t("ui.spaces.AgentsSpace.executions_chargees_d_autres_2b934e")}{" "}
                           </span>
                         </div>
                       ) : null}
@@ -958,7 +993,9 @@ export function AgentsSpace({
                   )}
                 </QueryStateView>
               ) : (
-                <p className="space-empty-note">Choisissez un projet pour voir ses exécutions.</p>
+                <p className="space-empty-note">
+                  {t("ui.spaces.AgentsSpace.choisissez_un_projet_pour_vo_9fae26")}
+                </p>
               )}
               {missingInvocationTarget ? (
                 <div
@@ -967,8 +1004,9 @@ export function AgentsSpace({
                   data-testid="missing-invocation-alert"
                 >
                   <span>
-                    L’exécution demandée ({selectedInvocationId}) est introuvable dans les résultats
-                    chargés. Sélectionnez une exécution valide avant toute commande.
+                    {t("ui.spaces.AgentsSpace.l_execution_demandee_af3c44")}
+                    {selectedInvocationId}
+                    {t("ui.spaces.AgentsSpace.est_introuvable_dans_les_res_b886d3")}{" "}
                   </span>
                   <Button
                     className="control-button"
@@ -976,13 +1014,13 @@ export function AgentsSpace({
                       setSelectedInvocationId("");
                     }}
                   >
-                    Effacer la cible introuvable
+                    {t("ui.spaces.AgentsSpace.effacer_la_cible_introuvable_ea5fb8")}{" "}
                   </Button>
                 </div>
               ) : null}
               {invocation ? (
                 <TechnicalDetails
-                  title="Détails techniques · session et contexte"
+                  title={t("ui.spaces.AgentsSpace.details_techniques_session_e_5f6352")}
                   className="space-mt-2"
                   entries={[
                     { label: "Exécution", value: invocation.id, copyable: true },
@@ -1003,8 +1041,8 @@ export function AgentsSpace({
                   <QueryStateView
                     reading={contextRead}
                     emptyCheck={(data) => !data.id}
-                    emptyLabel="Aucun manifeste de contexte."
-                    errorLabel="Contexte indisponible pour cette exécution."
+                    emptyLabel={t("ui.spaces.AgentsSpace.aucun_manifeste_de_contexte_010a99")}
+                    errorLabel={t("ui.spaces.AgentsSpace.contexte_indisponible_pour_c_c99458")}
                     onRetry={refresh}
                   >
                     {(context) => (
@@ -1014,11 +1052,11 @@ export function AgentsSpace({
                           <dd className="mono">{context.id}</dd>
                         </div>
                         <div>
-                          <dt>Sélection</dt>
+                          <dt>{t("ui.components.HierarchyInspector.selection_ac0002")}</dt>
                           <dd>{context.selection}</dd>
                         </div>
                         <div>
-                          <dt>Disponibilité</dt>
+                          <dt>{t("ui.spaces.AgentsSpace.disponibilite_0f06e6")}</dt>
                           <dd>{context.availability}</dd>
                         </div>
                         <div>
@@ -1057,7 +1095,7 @@ export function AgentsSpace({
                     });
                   }}
                 >
-                  Interrompre invocation
+                  {t("ui.spaces.AgentsSpace.interrompre_invocation_b7a80e")}{" "}
                 </Button>
               </div>
               {readOnlySession ||
@@ -1066,14 +1104,16 @@ export function AgentsSpace({
               isInvocationTerminal ? (
                 <p className="space-muted">
                   {readOnlySession
-                    ? "L’interruption d’exécution est désactivée en lecture seule."
+                    ? t("ui.spaces.AgentsSpace.l_interruption_d_execution_e_f6c2d1")
                     : !projectId
-                      ? "Sélectionnez un projet pour interrompre une exécution."
+                      ? t("ui.spaces.AgentsSpace.selectionnez_un_projet_pour__b5912a")
                       : missingInvocationTarget
-                        ? "Choisissez une exécution présente dans le projet pour activer son interruption."
+                        ? t("ui.spaces.AgentsSpace.choisissez_une_execution_pre_d0d9d7")
                         : isInvocationTerminal && invocation
-                          ? `Exécution déjà terminée (${formatEnumLabel(invocation.state)}) : interruption indisponible.`
-                          : "Sélectionnez une exécution avec révision confirmée pour autoriser son interruption."}
+                          ? t("ui.spaces.AgentsSpace.execution_deja_terminee_p0_i_70f0bf", {
+                              p0: formatEnumLabel(invocation.state),
+                            })
+                          : t("ui.spaces.AgentsSpace.selectionnez_une_execution_a_205f95")}
                 </p>
               ) : null}
             </section>
@@ -1116,10 +1156,11 @@ export function AgentsSpace({
               >
                 {activeExtraAgents?.loading === true
                   ? "Chargement des agents suivants…"
-                  : "Charger les agents suivants"}
+                  : t("ui.spaces.AgentsSpace.charger_les_agents_suivants_11a89c")}
               </Button>
               <span className="space-muted">
-                {agents.length} agents chargés · d’autres pages sont disponibles.
+                {agents.length}{" "}
+                {t("ui.spaces.AgentsSpace.agents_charges_d_autres_page_70aae0")}{" "}
               </span>
             </div>
           ) : null}

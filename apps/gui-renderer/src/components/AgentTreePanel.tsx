@@ -10,6 +10,7 @@ import { Network } from "lucide-react";
 import { EmptyState } from "./ui/EmptyState";
 import { toHierarchyAgents } from "./hierarchyData";
 import "./VirtualRows.css";
+import { t, useI18n } from "../i18n";
 
 type AgentTreePanelProps = {
   agents: readonly AgentNode[];
@@ -32,6 +33,7 @@ export function AgentTreePanel({
   selectedAgentId,
   onSelectAgent,
 }: AgentTreePanelProps) {
+  useI18n();
   const runtime = useRuntimeContext();
   const isReadOnly = readOnly || runtime.remoteSession?.read_only === true;
   const [filterInput, setFilterInput] = useState("");
@@ -241,30 +243,40 @@ export function AgentTreePanel({
           <h2 id="agents-panel-title" className="panel-title">
             {compact ? (
               <>
-                Agents du projet{" "}
+                {t("ui.components.AgentTreePanel.agents_du_projet_c842cb")}{" "}
                 <span className="badge ui-title-count" aria-hidden="true">
                   {agents.length}
                 </span>
               </>
             ) : (
-              `Arbre hiérarchique des agents (${String(agents.length)} logiques)`
+              t("ui.components.AgentTreePanel.arbre_hierarchique_des_agent_ed8ebe", {
+                p0: String(agents.length),
+              })
             )}
           </h2>
           <div className="header-meta panel-meta-offset" data-testid="agent-tree-summary-badges">
             <span className={activeCount > 0 ? "badge badge-success" : "badge"}>
-              Actifs : {activeCount}
+              {t("ui.components.AgentTreePanel.actifs_3cc7b0")} {activeCount}
             </span>
-            <span className="badge">Dormants : {dormantCount}</span>
+            <span className="badge">
+              {t("ui.components.AgentTreePanel.dormants_b426d3")} {dormantCount}
+            </span>
             <span className={blockedCount > 0 ? "badge badge-danger" : "badge"}>
-              Bloqués : {blockedCount}
+              {t("ui.components.AgentTreePanel.bloques_f959be")} {blockedCount}
             </span>
             <span className={errorCount > 0 ? "badge badge-danger" : "badge"}>
-              En erreur : {errorCount}
+              {t("ui.components.AgentTreePanel.en_erreur_38b881")} {errorCount}
             </span>
             {waitingCount > 0 ? (
-              <span className="badge badge-attention">En attente : {waitingCount}</span>
+              <span className="badge badge-attention">
+                {t("ui.components.AgentTreePanel.en_attente_43e36b")} {waitingCount}
+              </span>
             ) : null}
-            {otherCount > 0 ? <span className="badge">Autres : {otherCount}</span> : null}
+            {otherCount > 0 ? (
+              <span className="badge">
+                {t("ui.components.AgentTreePanel.autres_6cd51c")} {otherCount}
+              </span>
+            ) : null}
             {pool ? (
               <span
                 className={
@@ -279,18 +291,22 @@ export function AgentTreePanel({
                         : "badge badge-success"
                 }
               >
-                Pool global : {pool.activeSlots}/{pool.configuredLimit} (max {pool.hardMaxLimit},
-                réserve {pool.controlReserve !== null ? pool.controlReserve : "—"}
+                {t("ui.components.AgentTreePanel.pool_global_572380")} {pool.activeSlots}/
+                {pool.configuredLimit} (max {pool.hardMaxLimit}
+                {t("ui.components.AgentTreePanel.reserve_f56bb8")}{" "}
+                {pool.controlReserve !== null ? pool.controlReserve : "—"}
                 {pool.queuedCount !== null ? `, file ${String(pool.queuedCount)}` : ", file —"})
               </span>
             ) : (
-              <span className="badge">Pool global : indisponible</span>
+              <span className="badge">
+                {t("ui.components.AgentTreePanel.pool_global_indisponible_b0a4fa")}
+              </span>
             )}
           </div>
         </div>
 
         <SearchField
-          aria-label="Filtrer les agents logiques"
+          aria-label={t("ui.components.AgentTreePanel.filtrer_les_agents_logiques_1f1246")}
           value={filterInput}
           onChange={(nextValue) => {
             setFilterInput(nextValue);
@@ -299,10 +315,12 @@ export function AgentTreePanel({
             }
           }}
         >
-          <Label className="filter-label">Filtre agents</Label>
+          <Label className="filter-label">
+            {t("ui.components.AgentTreePanel.filtre_agents_89999a")}
+          </Label>
           <Input
             className="control-input"
-            placeholder="Nom, rôle, état, modèle…"
+            placeholder={t("ui.components.AgentTreePanel.nom_role_etat_modele_cdc988")}
             data-testid="agent-filter-input"
             onCompositionStart={() => {
               setIsComposing(true);
@@ -321,7 +339,7 @@ export function AgentTreePanel({
                 setCommittedFilter("");
               }}
             >
-              Effacer
+              {t("ui.components.AgentTreePanel.effacer_fe23de")}{" "}
             </button>
           ) : null}
         </SearchField>
@@ -330,7 +348,7 @@ export function AgentTreePanel({
       {loading ? (
         <Skeleton
           variant="list"
-          label="Chargement des agents logiques…"
+          label={t("ui.components.AgentTreePanel.chargement_des_agents_logiqu_680ebb")}
           testId="agents-loading-state"
         />
       ) : errorMessage ? (
@@ -342,11 +360,11 @@ export function AgentTreePanel({
           <EmptyState
             compact
             icon={<Network size={18} strokeWidth={1.75} />}
-            title="Aucun agent logique enregistré pour le moment."
+            title={t("ui.components.AgentTreePanel.aucun_agent_logique_enregist_1fd91a")}
             description={
               isReadOnly
-                ? "Aucun agent n’est actuellement disponible dans ce projet (session en lecture seule)."
-                : "Créez un agent stratégique (N+2), de pilotage (N+1) ou d’exécution (N) depuis l’espace Agents."
+                ? t("ui.components.AgentTreePanel.aucun_agent_n_est_actuelleme_763c11")
+                : t("ui.components.AgentTreePanel.creez_un_agent_strategique_n_75416a")
             }
           />
         </div>
@@ -355,8 +373,8 @@ export function AgentTreePanel({
           <EmptyState
             compact
             icon={<Network size={18} strokeWidth={1.75} />}
-            title="Aucun agent ne correspond à ce filtre."
-            description="Modifiez ou effacez le filtre pour afficher la hiérarchie complète."
+            title={t("ui.components.AgentTreePanel.aucun_agent_ne_correspond_a__5c646c")}
+            description={t("ui.components.AgentTreePanel.modifiez_ou_effacez_le_filtr_d5726f")}
             action={
               <button
                 type="button"
@@ -366,7 +384,7 @@ export function AgentTreePanel({
                   setCommittedFilter("");
                 }}
               >
-                Effacer le filtre
+                {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
               </button>
             }
           />
@@ -381,7 +399,7 @@ export function AgentTreePanel({
               : undefined
           }
           role="tree"
-          aria-label="Hiérarchie des agents logiques"
+          aria-label={t("ui.components.AgentTreePanel.hierarchie_des_agents_logiqu_75429f")}
           data-testid="agent-tree-scroll"
         >
           <div
@@ -454,7 +472,11 @@ export function AgentTreePanel({
                         type="button"
                         tabIndex={-1}
                         className="control-button tree-toggle-button"
-                        aria-label={isCollapsed ? `Déplier ${name}` : `Replier ${name}`}
+                        aria-label={
+                          isCollapsed
+                            ? t("ui.components.AgentTreePanel.deplier_p0_33c242", { p0: name })
+                            : `Replier ${name}`
+                        }
                         onClick={(event) => {
                           event.stopPropagation();
                           toggleCollapse(agent.id);
@@ -487,7 +509,8 @@ export function AgentTreePanel({
                               : ""
                       }`}
                     >
-                      {formatEnumLabel(agent.logicalState)} · exécution :{" "}
+                      {formatEnumLabel(agent.logicalState)}{" "}
+                      {t("ui.components.AgentTreePanel.execution_39cdf0")}{" "}
                       {formatEnumLabel(agent.invocationState)}
                     </span>
                   </span>
@@ -500,8 +523,9 @@ export function AgentTreePanel({
 
       {agents.length > 0 ? (
         <p className="panel-footer-note">
-          {visibleAgents.length} agent{visibleAgents.length > 1 ? "s" : ""} affiché
-          {visibleAgents.length > 1 ? "s" : ""} sur {agents.length}
+          {visibleAgents.length} agent{visibleAgents.length > 1 ? "s" : ""}{" "}
+          {t("ui.components.AgentTreePanel.affiche_6ef139")} {visibleAgents.length > 1 ? "s" : ""}{" "}
+          sur {agents.length}
         </p>
       ) : null}
     </section>

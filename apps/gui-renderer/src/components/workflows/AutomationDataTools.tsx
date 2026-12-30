@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
+import { formatLocalizedNumber } from "../../i18n/formatters";
 import { useWorkflowCommand } from "./useWorkflowCommand";
 import {
   MAX_CSV_EDITOR_ROWS,
@@ -42,6 +43,7 @@ import { PublishedWorkflowGraph } from "./PublishedWorkflowGraph";
 import { workflowLabel } from "./workflowGraphModel";
 import { modeBadge } from "./automationLabels";
 import "./automationDataTools.css";
+import { t, useI18n } from "../../i18n";
 
 /** Aligné sur `crates/unleash-harness/src/engine/automation/csv.rs::MAX_CSV_COLUMNS`. */
 const MAX_CSV_COLUMNS = 64;
@@ -333,9 +335,12 @@ function decodeCsvSources(value: unknown): string[] {
 }
 
 function evalTargetFrenchLabel(target: string): string {
-  if (target === "fixture" || target === "simulation") return "Simulation sans effet";
-  if (target === "test_service") return "Service de test";
-  if (target === "live") return "Cible réelle";
+  if (target === "fixture" || target === "simulation")
+    return t("ui.components.workflows.AutomationDataTools.simulation_sans_effet_d43f57");
+  if (target === "test_service")
+    return t("ui.components.workflows.AutomationDataTools.service_de_test_2d3966");
+  if (target === "live")
+    return t("ui.components.workflows.AutomationDataTools.cible_reelle_104c54");
   return formatEnumLabel(target);
 }
 
@@ -397,7 +402,9 @@ function deduplicateSchemaForValidation(schema: CsvSchemaSpec | null): {
     colIndex: -1,
     columnName: name,
     value: name,
-    reason: `Déclaration d’unicité redondante dans le schéma : la colonne « ${name} » comporte plusieurs règles unique=true. Supprimez la redondance dans le schéma JSON.`,
+    reason: t("ui.components.workflows.AutomationDataTools.declaration_d_unicite_redond_6c57ce", {
+      p0: name,
+    }),
   }));
   return {
     schema: { ...schema, columns: dedupedColumns },
@@ -424,6 +431,7 @@ export function AutomationDataTools({
   modelPolicy: string | null;
   active?: boolean;
 }) {
+  const { t } = useI18n();
   const { remoteSession } = useRuntimeContext();
   const readOnlySession = remoteSession?.read_only === true;
   const maxRowsHintId = useId();
@@ -822,7 +830,7 @@ export function AutomationDataTools({
     setRestoredData(null);
     if (editorSnapshot !== pristineEditor.current) {
       setRestoreError(
-        "Le brouillon CSV a été modifié. Conservez ou enregistrez vos modifications avant de reprendre une révision enregistrée.",
+        t("ui.components.workflows.AutomationDataTools.le_brouillon_csv_a_ete_modif_bd8aca"),
       );
       return;
     }
@@ -840,7 +848,7 @@ export function AutomationDataTools({
       selectedMode?.automation_mode !== targetMode
     ) {
       setRestoreError(
-        "Choisissez la version publiée et son mode avant de reprendre cette révision.",
+        t("ui.components.workflows.AutomationDataTools.choisissez_la_version_publie_73ee71"),
       );
       return;
     }
@@ -869,12 +877,12 @@ export function AutomationDataTools({
         )
       ) {
         throw new Error(
-          "La révision relue ne possède pas de validation scellée et de références de schéma vérifiables.",
+          t("ui.components.workflows.AutomationDataTools.la_revision_relue_ne_possede_1c7663"),
         );
       }
       if (!stillCurrent())
         throw new Error(
-          "Le contexte ou le brouillon a changé pendant la relecture. Relisez la révision dans le contexte actuel.",
+          t("ui.components.workflows.AutomationDataTools.le_contexte_ou_le_brouillon__fbddb4"),
         );
       const report = asRecord(revision.validation_report);
       const binding = asRecord(report.validated_binding);
@@ -893,12 +901,12 @@ export function AutomationDataTools({
         binding.model_policy !== "forbidden"
       ) {
         throw new Error(
-          "Le rapport lié ne valide pas cette révision pour la version et le mode sélectionnés.",
+          t("ui.components.workflows.AutomationDataTools.le_rapport_lie_ne_valide_pas_62c823"),
         );
       }
       if (!stillCurrent())
         throw new Error(
-          "Le contexte ou le brouillon a changé pendant la relecture. Relisez la révision dans le contexte actuel.",
+          t("ui.components.workflows.AutomationDataTools.le_contexte_ou_le_brouillon__fbddb4"),
         );
       setCsvRevisionView(decodeCsvRevisionView(response.result));
       setRestoredData({ context, revision: revisionId });
@@ -986,13 +994,21 @@ export function AutomationDataTools({
   const hasPassedEvaluation = draftProjectionEvaluationPassed || localEvaluationPassed;
   const publishMissingPrerequisites: string[] = [];
   if (evalDraft && !isDraftTerminal) {
-    if (!evalDraftDiscoveryReceipt) publishMissingPrerequisites.push("reçu de découverte");
+    if (!evalDraftDiscoveryReceipt)
+      publishMissingPrerequisites.push(
+        t("ui.components.workflows.AutomationDataTools.recu_de_decouverte_f2c9d7"),
+      );
     if (!evalDraftValidationReportId) {
       publishMissingPrerequisites.push("validation du brouillon");
     } else if (!evalDraftValidationValid) {
-      publishMissingPrerequisites.push("validation réussie du brouillon");
+      publishMissingPrerequisites.push(
+        t("ui.components.workflows.AutomationDataTools.validation_reussie_du_brouil_c876cc"),
+      );
     }
-    if (!hasPassedEvaluation) publishMissingPrerequisites.push("évaluation réussie");
+    if (!hasPassedEvaluation)
+      publishMissingPrerequisites.push(
+        t("ui.components.workflows.AutomationDataTools.evaluation_reussie_0c8467"),
+      );
   }
   const canPublishDraft = Boolean(
     !readOnlySession &&
@@ -1184,7 +1200,7 @@ export function AutomationDataTools({
       return {
         ok: false,
         value: null,
-        error: "max_rows doit être un entier >= 1 (et <= 10000).",
+        error: t("ui.components.workflows.AutomationDataTools.max_rows_doit_etre_un_entier_39723a"),
       };
     }
     const num = Number.parseInt(trimmed, 10);
@@ -1192,11 +1208,14 @@ export function AutomationDataTools({
       return {
         ok: false,
         value: null,
-        error: `max_rows doit être un entier >= 1 (et <= ${String(MAX_CSV_EDITOR_ROWS)}).`,
+        error: t(
+          "ui.components.workflows.AutomationDataTools.max_rows_doit_etre_un_entier_bd8181",
+          { p0: String(MAX_CSV_EDITOR_ROWS) },
+        ),
       };
     }
     return { ok: true, value: num, error: null };
-  }, [csvMaxRowsText, parsedCsvSchema.schema?.max_rows]);
+  }, [csvMaxRowsText, parsedCsvSchema.schema?.max_rows, t]);
 
   // AUI-1141 : évite toute sérialisation complète O(N) lors des frappes en grille (>200 lignes)
   const effectiveCsvBytes = useMemo(
@@ -1219,7 +1238,14 @@ export function AutomationDataTools({
         colIndex: -1,
         columnName: "columns",
         value: String(parsedCsv.table.headers.length),
-        reason: `Nombre de colonnes (${String(parsedCsv.table.headers.length)}) supérieur à la limite du service (${String(MAX_CSV_COLUMNS)}) — réduisez d’au moins ${String(parsedCsv.table.headers.length - MAX_CSV_COLUMNS)} colonne(s).`,
+        reason: t(
+          "ui.components.workflows.AutomationDataTools.nombre_de_colonnes_p0_superi_5ed8b4",
+          {
+            p0: String(parsedCsv.table.headers.length),
+            p1: String(MAX_CSV_COLUMNS),
+            p2: String(parsedCsv.table.headers.length - MAX_CSV_COLUMNS),
+          },
+        ),
       });
     }
     // AUI-4575 : contrôler le plafond d’envoi en ligne MAX_CLIENT_UPLOAD_BYTES (10 Mio UTF-8).
@@ -1229,7 +1255,13 @@ export function AutomationDataTools({
         colIndex: -1,
         columnName: "size_bytes",
         value: String(effectiveCsvBytes),
-        reason: `Taille UTF-8 du CSV (${effectiveCsvBytes.toLocaleString("fr-FR")} octets) supérieure au plafond d’envoi en ligne (${MAX_CLIENT_UPLOAD_BYTES.toLocaleString("fr-FR")} octets / 10 Mio). Réduisez le contenu ou importez un fichier projet.`,
+        reason: t(
+          "ui.components.workflows.AutomationDataTools.taille_utf_8_du_csv_p0_octet_ad9c14",
+          {
+            p0: formatLocalizedNumber(effectiveCsvBytes),
+            p1: formatLocalizedNumber(MAX_CLIENT_UPLOAD_BYTES),
+          },
+        ),
       });
     }
     if (!parsedCsvMaxRows.ok) {
@@ -1261,6 +1293,7 @@ export function AutomationDataTools({
     parsedCsvMaxRows.ok,
     parsedCsvMaxRows.value,
     parsedCsvSchema.schema,
+    t,
   ]);
 
   const csvIssueByCell = useMemo(() => {
@@ -1599,14 +1632,17 @@ export function AutomationDataTools({
       } catch {
         if (catalogLoad.state === "ready" && catalogLoad.truncated) {
           setPublishVersionWarning(
-            "Impossible de confirmer la dernière version publiée sur un catalogue tronqué : publication suspendue par sécurité.",
+            t("ui.components.workflows.AutomationDataTools.impossible_de_confirmer_la_d_67e295"),
           );
           return;
         }
       }
       if (resolutionTruncated) {
         setPublishVersionWarning(
-          `Résolution de la dernière version de « ${entry} » tronquée au-delà de ${String(MAX_CATALOG_PAGES)} pages : publication suspendue par sécurité.`,
+          t("ui.components.workflows.AutomationDataTools.resolution_de_la_derniere_ve_31e362", {
+            p0: entry,
+            p1: String(MAX_CATALOG_PAGES),
+          }),
         );
         return;
       }
@@ -1628,6 +1664,7 @@ export function AutomationDataTools({
     evalRevision,
     projectId,
     transport,
+    t,
   ]);
 
   const draftPickerOptions = useMemo(() => {
@@ -1644,27 +1681,42 @@ export function AutomationDataTools({
       const displayName = item.name?.trim() || workflowLabel(item.entryId);
       return {
         value: item.draftId,
-        label: `${displayName} · rév ${String(item.revision)} (${formatEnumLabel(item.state)})`,
+        label: t("ui.components.workflows.AutomationDataTools.p0_rev_p1_p2_48acf6", {
+          p0: displayName,
+          p1: String(item.revision),
+          p2: formatEnumLabel(item.state),
+        }),
         description: item.entryId,
         keywords: [item.draftId, item.entryId, displayName, workflowLabel(item.entryId)],
       };
     });
-  }, [knownDrafts, remoteDraftsLoad.items]);
+  }, [knownDrafts, remoteDraftsLoad.items, t]);
 
   const selectedDraftHumanLabel = evalDraftEntryId
-    ? `${workflowLabel(evalDraftEntryId)} · rév ${String(evalRevision)}`
+    ? t("ui.components.workflows.AutomationDataTools.p0_rev_p1_b87ca2", {
+        p0: workflowLabel(evalDraftEntryId),
+        p1: String(evalRevision),
+      })
     : "";
 
   return (
-    <section className="space-subcard" aria-label="Automatisations, données CSV et supervision">
-      <h3>Fichiers CSV et évaluation</h3>
+    <section
+      className="space-subcard"
+      aria-label={t(
+        "ui.components.workflows.AutomationDataTools.automatisations_donnees_csv__e02991",
+      )}
+    >
+      <h3>{t("ui.components.workflows.AutomationDataTools.fichiers_csv_et_evaluation_d68f1c")}</h3>
       <div className="space-form-grid">
         <SmartField
-          label="Version à examiner"
+          label={t("ui.components.workflows.AutomationDataTools.version_a_examiner_209d48")}
           className="csv-version-picker"
           {...(selectedVersion
             ? {
-                description: `${workflowLabel(selectedVersion.id)} · Version ${String(selectedVersion.version)}`,
+                description: t("ui.components.workflows.AutomationDataTools.p0_version_p1_a7f494", {
+                  p0: workflowLabel(selectedVersion.id),
+                  p1: String(selectedVersion.version),
+                }),
               }
             : {})}
           options={catalog
@@ -1679,8 +1731,8 @@ export function AutomationDataTools({
           loading={catalogLoad.state === "loading"}
           emptyMessage={
             catalogLoad.state === "error"
-              ? "Catalogue indisponible (erreur de lecture)."
-              : "Aucune automatisation publiée disponible."
+              ? t("ui.components.workflows.AutomationDataTools.catalogue_indisponible_erreu_fd893f")
+              : t("ui.components.workflows.AutomationDataTools.aucune_automatisation_publie_fc7f30")
           }
           clearable
           onValueChange={(value) => {
@@ -1695,15 +1747,18 @@ export function AutomationDataTools({
             role="status"
             data-testid="automation-catalog-truncated-warning"
           >
-            Catalogue partiel : plus de {String(MAX_CATALOG_PAGES)} pages d’automatisations existent
-            dans ce projet ({String(catalog.length)} entrées chargées). Certaines versions anciennes
-            peuvent ne pas apparaître dans ce sélecteur ; la publication interroge le service pour
-            vérifier la dernière version.
+            {t("ui.components.workflows.AutomationDataTools.catalogue_partiel_plus_de_69a8a5")}{" "}
+            {String(MAX_CATALOG_PAGES)}{" "}
+            {t("ui.components.workflows.AutomationDataTools.pages_d_automatisations_exis_b9afe5")}
+            {String(catalog.length)}{" "}
+            {t(
+              "ui.components.workflows.AutomationDataTools.entrees_chargees_certaines_v_9b1735",
+            )}{" "}
           </p>
         ) : null}
         {modes.length > 1 ? (
           <SmartField
-            label="Mode de la version"
+            label={t("ui.components.workflows.AutomationDataTools.mode_de_la_version_e14918")}
             options={modes.map((mode) => ({
               value: readString(mode, "automation_mode"),
               label: modeBadge(readString(mode, "automation_mode")).label,
@@ -1720,7 +1775,8 @@ export function AutomationDataTools({
           data-testid="automation-catalog-error"
         >
           <span>
-            Impossible de charger le catalogue des automatisations : {catalogLoad.message}
+            {t("ui.components.workflows.AutomationDataTools.impossible_de_charger_le_cat_0c6ace")}{" "}
+            {catalogLoad.message}
           </span>
           <Button
             className="control-button"
@@ -1728,13 +1784,15 @@ export function AutomationDataTools({
               setCatalogAttempt((n) => n + 1);
             }}
           >
-            Réessayer le catalogue
+            {t("ui.components.workflows.AutomationDataTools.reessayer_le_catalogue_c4b0ac")}{" "}
           </Button>
         </div>
       ) : null}
       {versionRead.state === "error" ? (
         <p className="space-empty-note" role="status">
-          Impossible de lire la définition de cette automatisation.
+          {t(
+            "ui.components.workflows.AutomationDataTools.impossible_de_lire_la_defini_8750ef",
+          )}{" "}
         </p>
       ) : null}
       {workflowRequest !== null && workflowRead.state === "error" ? (
@@ -1744,22 +1802,32 @@ export function AutomationDataTools({
           data-testid="workflow-version-error"
         >
           <span>
-            Impossible de lire la version du workflow associée ({workflowRead.message}) — la
-            vérification de révision CSV reste indisponible tant que son empreinte n’est pas relue.
+            {t("ui.components.workflows.AutomationDataTools.impossible_de_lire_la_versio_2899e1")}
+            {workflowRead.message}
+            {t(
+              "ui.components.workflows.AutomationDataTools.la_verification_de_revision__46456e",
+            )}{" "}
           </span>
           <Button className="control-button" onPress={retryWorkflowVersion}>
-            Relire la version du workflow
+            {t(
+              "ui.components.workflows.AutomationDataTools.relire_la_version_du_workflo_594222",
+            )}{" "}
           </Button>
         </div>
       ) : null}
       <details className="ovpt-disclosure q20-tech-details">
-        <summary>Reprendre une révision CSV enregistrée</summary>
+        <summary>
+          {t("ui.components.workflows.AutomationDataTools.reprendre_une_revision_csv_e_46f417")}
+        </summary>
         <p>
-          Relisez sa référence et son rapport de validation dans ce projet. Les lignes CSV restent
-          dans le service ; aucune réimportation ni revalidation n’est lancée.
+          {t(
+            "ui.components.workflows.AutomationDataTools.relisez_sa_reference_et_son__d104b3",
+          )}{" "}
         </p>
         <label className="space-field">
-          <span>Référence de révision CSV enregistrée</span>
+          <span>
+            {t("ui.components.workflows.AutomationDataTools.reference_de_revision_csv_en_f111e6")}
+          </span>
           <input
             className="control-input mono"
             value={sealedRevisionRef}
@@ -1781,19 +1849,29 @@ export function AutomationDataTools({
             void restoreSealedRevision();
           }}
         >
-          {restoreBusy ? "Relecture de la révision…" : "Relire et vérifier la révision"}
+          {restoreBusy
+            ? t("ui.components.workflows.AutomationDataTools.relecture_de_la_revision_ee3a19")
+            : t("ui.components.workflows.AutomationDataTools.relire_et_verifier_la_revisi_9fae52")}
         </Button>
         {!projectId || !selectedVersion || !sealedRevisionRef.trim() || !workflowDigest ? (
           <p className="space-muted space-mt-1">
             {!projectId
-              ? "Sélectionnez un projet actif."
+              ? t("ui.components.workflows.AutomationDataTools.selectionnez_un_projet_actif_07a7e4")
               : !selectedVersion
-                ? "Choisissez d’abord une version publiée ci-dessus."
+                ? t(
+                    "ui.components.workflows.AutomationDataTools.choisissez_d_abord_une_versi_9e3093",
+                  )
                 : !sealedRevisionRef.trim()
-                  ? "Renseignez la référence de la révision CSV enregistrée."
+                  ? t(
+                      "ui.components.workflows.AutomationDataTools.renseignez_la_reference_de_l_e6b4e4",
+                    )
                   : workflowRead.state === "error"
-                    ? "La version du workflow associée n’a pas pu être relue ; relancez sa lecture ci-dessus."
-                    : "Lecture de l’empreinte du workflow associé en cours…"}
+                    ? t(
+                        "ui.components.workflows.AutomationDataTools.la_version_du_workflow_assoc_002903",
+                      )
+                    : t(
+                        "ui.components.workflows.AutomationDataTools.lecture_de_l_empreinte_du_wo_a2377d",
+                      )}
           </p>
         ) : null}
         {restoreError ? (
@@ -1804,8 +1882,10 @@ export function AutomationDataTools({
         {restoredReady ? (
           <p role="status" data-testid="csv-restored-revision">
             {readOnlySession
-              ? "Révision enregistrée vérifiée pour cette version et ce mode (consultation seule — la préparation d’exécution nécessite un rôle opérateur)."
-              : "Révision enregistrée vérifiée pour cette version et ce mode. Vous pouvez préparer l’exécution avec la mission et la portée relues."}
+              ? t("ui.components.workflows.AutomationDataTools.revision_enregistree_verifie_5b5e91")
+              : t(
+                  "ui.components.workflows.AutomationDataTools.revision_enregistree_verifie_d804b4",
+                )}
           </p>
         ) : null}
       </details>
@@ -1815,16 +1895,20 @@ export function AutomationDataTools({
           transport={sharedWorkflowTransport}
           projectId={projectId}
           versionId={workflowVersionId}
-          title="Étapes de l’automatisation"
+          title={t("ui.components.workflows.AutomationDataTools.etapes_de_l_automatisation_faed38")}
         />
       ) : null}
 
       <div className="space-receipt-card space-mt-3" data-testid="csv-interactive-editor">
-        <h4>Vérifier et corriger un CSV</h4>
+        <h4>
+          {t("ui.components.workflows.AutomationDataTools.verifier_et_corriger_un_csv_754907")}
+        </h4>
 
         <div className="space-form-grid space-mt-2">
           <label className="space-field">
-            <span>Charger un fichier CSV local</span>
+            <span>
+              {t("ui.components.workflows.AutomationDataTools.charger_un_fichier_csv_local_1025bc")}
+            </span>
             <input
               type="file"
               accept=".csv,text/csv"
@@ -1878,7 +1962,9 @@ export function AutomationDataTools({
             />
           </label>
           <label className="space-field">
-            <span>Profil d&apos;analyse CSV</span>
+            <span>
+              {t("ui.components.workflows.AutomationDataTools.profil_d_analyse_csv_be3319")}
+            </span>
             <select
               className="control-input"
               value={csvParserProfile}
@@ -1895,13 +1981,19 @@ export function AutomationDataTools({
                 }
               }}
             >
-              <option value="rfc4180">RFC 4180 (virgule)</option>
-              <option value="csv_semicolon">CSV point-virgule (;)</option>
+              <option value="rfc4180">
+                {t("ui.components.workflows.AutomationDataTools.rfc_4180_virgule_f80add")}
+              </option>
+              <option value="csv_semicolon">
+                {t("ui.components.workflows.AutomationDataTools.csv_point_virgule_4a5081")}
+              </option>
             </select>
           </label>
           <div className="space-field">
             <label className="space-field">
-              <span>Nombre maximal de lignes</span>
+              <span>
+                {t("ui.components.workflows.AutomationDataTools.nombre_maximal_de_lignes_2fb890")}
+              </span>
               <input
                 type="number"
                 min={1}
@@ -1916,14 +2008,29 @@ export function AutomationDataTools({
             </label>
             <span id={maxRowsHintId} className="space-muted" data-testid="csv-max-rows-source">
               {!parsedCsvMaxRows.ok
-                ? `Bornes autorisées : 1 à ${String(MAX_CSV_EDITOR_ROWS)} lignes.`
+                ? t(
+                    "ui.components.workflows.AutomationDataTools.bornes_autorisees_1_a_p0_lig_c2ccbb",
+                    { p0: String(MAX_CSV_EDITOR_ROWS) },
+                  )
                 : maxRowsOverridesSchema
-                  ? `Plafond appliqué : ${String(parsedCsvMaxRows.value)} lignes (remplace la limite du schéma de ${String(schemaMaxRows)} lignes ; videz ce champ pour appliquer celle du schéma).`
+                  ? t(
+                      "ui.components.workflows.AutomationDataTools.plafond_applique_p0_lignes_r_f247ba",
+                      { p0: String(parsedCsvMaxRows.value), p1: String(schemaMaxRows) },
+                    )
                   : csvMaxRowsText.trim()
-                    ? `Plafond appliqué : ${String(parsedCsvMaxRows.value)} lignes (saisie locale ; videz le champ pour utiliser celle du schéma, borne max ${String(MAX_CSV_EDITOR_ROWS)}).`
+                    ? t(
+                        "ui.components.workflows.AutomationDataTools.plafond_applique_p0_lignes_s_9907bc",
+                        { p0: String(parsedCsvMaxRows.value), p1: String(MAX_CSV_EDITOR_ROWS) },
+                      )
                     : schemaMaxRows !== null
-                      ? `Plafond appliqué : ${String(schemaMaxRows)} lignes (issu du schéma CSV).`
-                      : `Aucun plafond local (borne du service : ${String(MAX_CSV_EDITOR_ROWS)} lignes).`}
+                      ? t(
+                          "ui.components.workflows.AutomationDataTools.plafond_applique_p0_lignes_i_c6dbe9",
+                          { p0: String(schemaMaxRows) },
+                        )
+                      : t(
+                          "ui.components.workflows.AutomationDataTools.aucun_plafond_local_borne_du_4ffcaa",
+                          { p0: String(MAX_CSV_EDITOR_ROWS) },
+                        )}
             </span>
             {maxRowsOverridesSchema ? (
               <Button
@@ -1932,7 +2039,10 @@ export function AutomationDataTools({
                   setCsvMaxRowsText("");
                 }}
               >
-                Utiliser la limite du schéma ({String(schemaMaxRows)})
+                {t(
+                  "ui.components.workflows.AutomationDataTools.utiliser_la_limite_du_schema_b08137",
+                )}
+                {String(schemaMaxRows)})
               </Button>
             ) : null}
           </div>
@@ -1940,8 +2050,11 @@ export function AutomationDataTools({
 
         {localFileLoadState.kind === "reading" ? (
           <p className="badge space-mt-2" role="status" data-testid="csv-file-reading-status">
-            Lecture du fichier « {localFileLoadState.fileName} » en cours… L’enregistrement du
-            contenu précédent est suspendu.
+            {t("ui.components.workflows.AutomationDataTools.lecture_du_fichier_af2f14")}{" "}
+            {localFileLoadState.fileName}{" "}
+            {t(
+              "ui.components.workflows.AutomationDataTools.en_cours_l_enregistrement_du_3d255b",
+            )}{" "}
           </p>
         ) : null}
         {localFileLoadState.kind === "error" ? (
@@ -1951,7 +2064,8 @@ export function AutomationDataTools({
             data-testid="csv-file-read-error"
           >
             <span>
-              Échec de lecture de « {localFileLoadState.fileName} » : {localFileLoadState.message}
+              {t("ui.components.workflows.AutomationDataTools.echec_de_lecture_de_93cc01")}{" "}
+              {localFileLoadState.fileName} » : {localFileLoadState.message}
             </span>
             {hasCsvPayload ? (
               <Button
@@ -1960,7 +2074,9 @@ export function AutomationDataTools({
                   setLocalFileLoadState({ kind: "idle" });
                 }}
               >
-                Conserver le contenu précédent
+                {t(
+                  "ui.components.workflows.AutomationDataTools.conserver_le_contenu_precede_e543e3",
+                )}{" "}
               </Button>
             ) : null}
           </div>
@@ -1968,8 +2084,11 @@ export function AutomationDataTools({
         {editedTable !== null ? (
           <div className="space-actions space-mt-2" data-testid="csv-raw-text-deferred">
             <span className="space-muted" role="status">
-              Mode grille actif ({String(editedTable.rows.length)} lignes) : la synchronisation en
-              texte brut est différée jusqu’à l’enregistrement ou la demande explicite.
+              {t("ui.components.workflows.AutomationDataTools.mode_grille_actif_240e97")}
+              {String(editedTable.rows.length)}{" "}
+              {t(
+                "ui.components.workflows.AutomationDataTools.lignes_la_synchronisation_en_45f535",
+              )}{" "}
             </span>
             <Button
               className="control-button"
@@ -1979,12 +2098,14 @@ export function AutomationDataTools({
                 setEditedCsvBytes(null);
               }}
             >
-              Éditer en texte brut
+              {t("ui.components.workflows.AutomationDataTools.editer_en_texte_brut_778823")}{" "}
             </Button>
           </div>
         ) : (
           <label className="space-field space-mt-2">
-            <span>Contenu CSV à éditer</span>
+            <span>
+              {t("ui.components.workflows.AutomationDataTools.contenu_csv_a_editer_f30181")}
+            </span>
             <textarea
               className="control-input mono"
               rows={4}
@@ -2005,7 +2126,9 @@ export function AutomationDataTools({
 
         {!hasCsvPayload ? (
           <p className="space-empty-note">
-            Charger un fichier ou coller son contenu pour afficher le tableau.
+            {t(
+              "ui.components.workflows.AutomationDataTools.charger_un_fichier_ou_coller_cb415f",
+            )}{" "}
           </p>
         ) : !parsedCsv.ok ? (
           <div
@@ -2013,7 +2136,10 @@ export function AutomationDataTools({
             role="alert"
             data-testid="csv-validation-issues"
           >
-            <span>Erreur de syntaxe CSV : {parsedCsv.error}</span>
+            <span>
+              {t("ui.components.workflows.AutomationDataTools.erreur_de_syntaxe_csv_5d6c7f")}{" "}
+              {parsedCsv.error}
+            </span>
           </div>
         ) : !parsedCsvSchema.ok ? (
           <div
@@ -2021,7 +2147,10 @@ export function AutomationDataTools({
             role="alert"
             data-testid="csv-validation-issues"
           >
-            <span>Schéma CSV invalide : {parsedCsvSchema.error}</span>
+            <span>
+              {t("ui.components.workflows.AutomationDataTools.schema_csv_invalide_1bf118")}{" "}
+              {parsedCsvSchema.error}
+            </span>
             <div className="space-actions">
               <Button
                 className="control-button"
@@ -2029,10 +2158,14 @@ export function AutomationDataTools({
                   setCsvSchemaJson(JSON.stringify(buildSchemaFromTable(parsedCsv.table), null, 2));
                 }}
               >
-                Déduire les colonnes du fichier
+                {t(
+                  "ui.components.workflows.AutomationDataTools.deduire_les_colonnes_du_fich_97d27a",
+                )}{" "}
               </Button>
               <span className="space-muted">
-                Remplace le schéma actuel à partir des en-têtes lus pour rouvrir le tableau.
+                {t(
+                  "ui.components.workflows.AutomationDataTools.remplace_le_schema_actuel_a__f9c67e",
+                )}{" "}
               </span>
             </div>
           </div>
@@ -2045,7 +2178,12 @@ export function AutomationDataTools({
                 data-testid="csv-validation-issues"
               >
                 <div>
-                  <strong>{String(csvIssues.length)} anomalie(s) CSV détectée(s) :</strong>
+                  <strong>
+                    {String(csvIssues.length)}{" "}
+                    {t(
+                      "ui.components.workflows.AutomationDataTools.anomalie_s_csv_detectee_s_b17f2e",
+                    )}
+                  </strong>
                   <ul className="space-list space-mt-1">
                     {visibleCsvIssues.map((issue, idx) => (
                       <li
@@ -2053,12 +2191,15 @@ export function AutomationDataTools({
                       >
                         {issue.rowIndex >= 0 ? (
                           <>
-                            Ligne {String(issue.rowIndex + 1)}, colonne{" "}
+                            {t("ui.components.workflows.AutomationDataTools.ligne_5f0238")}{" "}
+                            {String(issue.rowIndex + 1)}
+                            {t("ui.components.workflows.AutomationDataTools.colonne_74474b")}{" "}
                             <code>{issue.columnName}</code> : {issue.reason}
                           </>
                         ) : (
                           <>
-                            En-tête / schéma (<code>{issue.columnName}</code>) : {issue.reason}
+                            {t("ui.components.workflows.AutomationDataTools.en_tete_schema_2abb92")}
+                            <code>{issue.columnName}</code>) : {issue.reason}
                           </>
                         )}
                       </li>
@@ -2072,24 +2213,32 @@ export function AutomationDataTools({
                       }}
                     >
                       {showAllCsvIssues
-                        ? `Réduire aux ${String(CSV_ISSUES_PAGE_SIZE)} premières anomalies`
-                        : `Afficher toutes les anomalies (${String(csvIssues.length)})`}
+                        ? t(
+                            "ui.components.workflows.AutomationDataTools.reduire_aux_p0_premieres_ano_b090e2",
+                            { p0: String(CSV_ISSUES_PAGE_SIZE) },
+                          )
+                        : t(
+                            "ui.components.workflows.AutomationDataTools.afficher_toutes_les_anomalie_200e39",
+                            { p0: String(csvIssues.length) },
+                          )}
                     </Button>
                   ) : null}
                 </div>
               </div>
             ) : (
               <p className="badge badge-success space-mt-2" role="status">
-                Tableau CSV conforme ({String(parsedCsv.table.rows.length)} ligne(s))
+                {t("ui.components.workflows.AutomationDataTools.tableau_csv_conforme_da9577")}
+                {String(parsedCsv.table.rows.length)} ligne(s))
               </p>
             )}
 
             {totalCsvRows > CSV_GRID_PAGE_SIZE ? (
               <div className="csv-grid-pagination space-mt-2" data-testid="csv-grid-pagination">
                 <span className="space-muted">
-                  Lignes {String(pageRowStart + 1)}–
+                  {t("ui.components.workflows.AutomationDataTools.lignes_41c702")}{" "}
+                  {String(pageRowStart + 1)}–
                   {String(Math.min(pageRowStart + CSV_GRID_PAGE_SIZE, totalCsvRows))} sur{" "}
-                  {totalCsvRows.toLocaleString("fr-FR")} (page {String(clampedCsvPage + 1)}/
+                  {formatLocalizedNumber(totalCsvRows)} (page {String(clampedCsvPage + 1)}/
                   {String(totalCsvPages)})
                 </span>
                 <div className="space-actions">
@@ -2100,7 +2249,7 @@ export function AutomationDataTools({
                       setCsvPage((p) => Math.max(0, p - 1));
                     }}
                   >
-                    Page précédente
+                    {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                   </Button>
                   <Button
                     className="control-button"
@@ -2109,14 +2258,19 @@ export function AutomationDataTools({
                       setCsvPage((p) => Math.min(totalCsvPages - 1, p + 1));
                     }}
                   >
-                    Page suivante
+                    {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                   </Button>
                 </div>
               </div>
             ) : null}
 
             <div className="csv-grid-wrap space-mt-2">
-              <table className="csv-grid-table" aria-label="Tableau interactif des lignes CSV">
+              <table
+                className="csv-grid-table"
+                aria-label={t(
+                  "ui.components.workflows.AutomationDataTools.tableau_interactif_des_ligne_718e8c",
+                )}
+              >
                 <thead>
                   <tr>
                     <th>#</th>
@@ -2125,7 +2279,11 @@ export function AutomationDataTools({
                       return (
                         <th key={`${header}-${String(colIdx)}`}>
                           <span className="csv-header-literal">
-                            {sensitive ? `« ${header.replace(/ /g, "·")} »` : header}
+                            {sensitive
+                              ? t("ui.components.workflows.AutomationDataTools.p0_e45d26", {
+                                  p0: header.replace(/ /g, "·"),
+                                })
+                              : header}
                           </span>
                           {sensitive ? (
                             <span className="csv-header-col-badge">
@@ -2151,7 +2309,14 @@ export function AutomationDataTools({
                           );
                           const sensitive = whitespaceSensitiveHeaders.has(colIdx);
                           const ariaLabel = sensitive
-                            ? `Cellule L${String(rowIdx + 1)} colonne ${String(colIdx + 1)} « ${header.replace(/ /g, "␣")} »`
+                            ? t(
+                                "ui.components.workflows.AutomationDataTools.cellule_l_p0_colonne_p1_p2_ed8dcd",
+                                {
+                                  p0: String(rowIdx + 1),
+                                  p1: String(colIdx + 1),
+                                  p2: header.replace(/ /g, "␣"),
+                                },
+                              )
                             : `Cellule L${String(rowIdx + 1)} ${header}`;
                           return (
                             <td key={`${header}-${String(colIdx)}`}>
@@ -2174,12 +2339,15 @@ export function AutomationDataTools({
                         <td>
                           <Button
                             className="control-button"
-                            aria-label={`Retirer la ligne ${String(rowIdx + 1)}`}
+                            aria-label={t(
+                              "ui.components.workflows.AutomationDataTools.retirer_la_ligne_p0_289aeb",
+                              { p0: String(rowIdx + 1) },
+                            )}
                             onPress={() => {
                               removeCsvRow(rowIdx);
                             }}
                           >
-                            Retirer
+                            {t("ui.components.workflows.AutomationDataTools.retirer_54ec24")}{" "}
                           </Button>
                         </td>
                       </tr>
@@ -2195,20 +2363,24 @@ export function AutomationDataTools({
                 role="status"
                 data-testid="csv-row-undo-banner"
               >
-                <span>Ligne {String(lastRemovedRow.rowIndex + 1)} retirée.</span>
+                <span>
+                  {t("ui.components.workflows.AutomationDataTools.ligne_5f0238")}{" "}
+                  {String(lastRemovedRow.rowIndex + 1)}{" "}
+                  {t("ui.components.workflows.AutomationDataTools.retiree_7c9e46")}
+                </span>
                 <Button
                   ref={undoRemoveBtnRef}
                   className="control-button"
                   onPress={undoRemoveCsvRow}
                 >
-                  Annuler le retrait
+                  {t("ui.components.workflows.AutomationDataTools.annuler_le_retrait_76cf24")}{" "}
                 </Button>
               </div>
             ) : null}
 
             <div className="space-actions space-mt-2">
               <Button className="control-button" onPress={addCsvRow}>
-                Ajouter une ligne CSV
+                {t("ui.components.workflows.AutomationDataTools.ajouter_une_ligne_csv_9b96a0")}{" "}
               </Button>
               <Button
                 className="control-button"
@@ -2216,7 +2388,9 @@ export function AutomationDataTools({
                   setCsvSchemaJson(JSON.stringify(buildSchemaFromTable(parsedCsv.table), null, 2));
                 }}
               >
-                Déduire les colonnes du fichier
+                {t(
+                  "ui.components.workflows.AutomationDataTools.deduire_les_colonnes_du_fich_97d27a",
+                )}{" "}
               </Button>
               <Button
                 className="control-button control-button-primary"
@@ -2261,17 +2435,23 @@ export function AutomationDataTools({
                   });
                 }}
               >
-                Enregistrer révision CSV corrigée
+                {t(
+                  "ui.components.workflows.AutomationDataTools.enregistrer_revision_csv_cor_a6b9ed",
+                )}{" "}
               </Button>
             </div>
           </>
         )}
 
         <details className="q20-tech-details space-mt-2">
-          <summary>Options avancées schéma, liaison &amp; lignée CSV</summary>
+          <summary>
+            {t("ui.components.workflows.AutomationDataTools.options_avancees_schema_liai_3df894")}
+          </summary>
           <div className="space-form-grid space-mt-2">
             <label className="space-field">
-              <span>Provenance de correction</span>
+              <span>
+                {t("ui.components.workflows.AutomationDataTools.provenance_de_correction_0bf087")}
+              </span>
               <input
                 className="control-input mono"
                 value={correctionProvenance}
@@ -2281,7 +2461,11 @@ export function AutomationDataTools({
               />
             </label>
             <label className="space-field">
-              <span>Schéma JSON des colonnes (schema_ref)</span>
+              <span>
+                {t(
+                  "ui.components.workflows.AutomationDataTools.schema_json_des_colonnes_sch_b9cb10",
+                )}
+              </span>
               <textarea
                 className="control-input mono"
                 rows={4}
@@ -2292,7 +2476,11 @@ export function AutomationDataTools({
               />
             </label>
             <label className="space-field">
-              <span>Liaison source (source_binding_id)</span>
+              <span>
+                {t(
+                  "ui.components.workflows.AutomationDataTools.liaison_source_source_bindin_302da0",
+                )}
+              </span>
               <input
                 className="control-input mono"
                 value={sourceBindingId}
@@ -2302,7 +2490,11 @@ export function AutomationDataTools({
               />
             </label>
             <label className="space-field">
-              <span>Révision parente (parent_data_revision_ref)</span>
+              <span>
+                {t(
+                  "ui.components.workflows.AutomationDataTools.revision_parente_parent_data_10f02e",
+                )}
+              </span>
               <input
                 className="control-input mono"
                 value={parentDataRevisionId}
@@ -2312,7 +2504,11 @@ export function AutomationDataTools({
               />
             </label>
             <label className="space-field">
-              <span>Révision de données active (data_revision_id)</span>
+              <span>
+                {t(
+                  "ui.components.workflows.AutomationDataTools.revision_de_donnees_active_d_12f832",
+                )}
+              </span>
               <input
                 className="control-input mono"
                 value={dataRevisionId}
@@ -2334,7 +2530,8 @@ export function AutomationDataTools({
 
         {csvRevisionQueryError ? (
           <p className="badge badge-danger space-mt-2" role="alert">
-            Lecture révision CSV impossible : {csvRevisionQueryError}
+            {t("ui.components.workflows.AutomationDataTools.lecture_revision_csv_impossi_d961ea")}{" "}
+            {csvRevisionQueryError}
           </p>
         ) : null}
         {projectId && dataRevisionId.trim().length > 0 && visibleCsvRevisionView === null ? (
@@ -2344,8 +2541,11 @@ export function AutomationDataTools({
             data-testid="csv-revision-stale-notice"
           >
             <span>
-              Révision active modifiée (<code>{dataRevisionId.trim()}</code>) : son résumé n’est pas
-              encore relu.
+              {t("ui.components.workflows.AutomationDataTools.revision_active_modifiee_5ebc98")}
+              <code>{dataRevisionId.trim()}</code>
+              {t(
+                "ui.components.workflows.AutomationDataTools.son_resume_n_est_pas_encore__23c6af",
+              )}{" "}
             </span>
             <Button
               className="control-button"
@@ -2356,7 +2556,7 @@ export function AutomationDataTools({
                 void reloadActiveCsvRevision(dataRevisionId);
               }}
             >
-              Relire cette révision
+              {t("ui.components.workflows.AutomationDataTools.relire_cette_revision_dd3546")}{" "}
             </Button>
           </div>
         ) : null}
@@ -2366,15 +2566,25 @@ export function AutomationDataTools({
             role="status"
             data-testid="csv-revision-summary"
           >
-            <strong>Révision de données enregistrée</strong>{" "}
+            <strong>
+              {t("ui.components.workflows.AutomationDataTools.revision_de_donnees_enregist_cb7255")}
+            </strong>{" "}
             <p className="space-mt-2">
               {String(visibleCsvRevisionView.rowCount)}{" "}
-              {visibleCsvRevisionView.rowCount === 1 ? "ligne enregistrée" : "lignes enregistrées"}
+              {visibleCsvRevisionView.rowCount === 1
+                ? t("ui.components.workflows.AutomationDataTools.ligne_enregistree_b1cac5")
+                : t("ui.components.workflows.AutomationDataTools.lignes_enregistrees_b8abe5")}
             </p>
             <details className="ovpt-disclosure q20-tech-details">
-              <summary>Détails de la révision</summary>
+              <summary>
+                {t("ui.components.workflows.AutomationDataTools.details_de_la_revision_c52638")}
+              </summary>
               <label className="space-field">
-                <span>Référence de la révision CSV</span>
+                <span>
+                  {t(
+                    "ui.components.workflows.AutomationDataTools.reference_de_la_revision_csv_8aae7c",
+                  )}
+                </span>
                 <input
                   className="control-input mono"
                   value={visibleCsvRevisionView.dataRevisionId}
@@ -2385,7 +2595,9 @@ export function AutomationDataTools({
                 />
               </label>
               <div className="mono space-muted">
-                Révision {visibleCsvRevisionView.dataRevisionId} · liaison=
+                {t("ui.components.VersionBadge.revision_d6cbfa")}{" "}
+                {visibleCsvRevisionView.dataRevisionId}{" "}
+                {t("ui.components.workflows.AutomationDataTools.liaison_5f6107")}
                 {visibleCsvRevisionView.sourceBindingId}
                 {visibleCsvRevisionView.parentDataRevisionId
                   ? ` · parent=${visibleCsvRevisionView.parentDataRevisionId}`
@@ -2404,7 +2616,7 @@ export function AutomationDataTools({
 
       <div className="space-form-grid space-mt-3">
         <SmartField
-          label="Fichier CSV du projet"
+          label={t("ui.components.workflows.AutomationDataTools.fichier_csv_du_projet_95aab6")}
           options={[...new Set([...projectPaths, ...knownPaths])].map((path) => ({
             value: path,
             label: path,
@@ -2414,10 +2626,12 @@ export function AutomationDataTools({
           value={csvPath}
           onValueChange={setCsvPath}
           placeholder="data/ventes.csv"
-          description="Chemin du fichier dans le projet ou source déjà importée."
+          description={t(
+            "ui.components.workflows.AutomationDataTools.chemin_du_fichier_dans_le_pr_0b5709",
+          )}
         />
         <label className="space-field">
-          <span>Cible d&apos;évaluation</span>
+          <span>{t("ui.components.workflows.AutomationDataTools.cible_d_evaluation_d8a468")}</span>
           <select
             className="control-input"
             value={evalTarget}
@@ -2429,34 +2643,48 @@ export function AutomationDataTools({
               }
             }}
           >
-            <option value="fixture">Simulation sans effet (données d’essai)</option>
-            <option value="test_service">Service de test (effets de test)</option>
-            <option value="live">Cible réelle (effets externes explicites)</option>
+            <option value="fixture">
+              {t("ui.components.workflows.AutomationDataTools.simulation_sans_effet_donnee_1e49b0")}
+            </option>
+            <option value="test_service">
+              {t("ui.components.workflows.AutomationDataTools.service_de_test_effets_de_te_2a4cee")}
+            </option>
+            <option value="live">
+              {t("ui.components.workflows.AutomationDataTools.cible_reelle_effets_externes_a243e9")}
+            </option>
           </select>
         </label>
       </div>
       {projectFilePathChanged ? (
         <p className="badge badge-attention space-mt-2" role="status">
-          Le chemin affiché diffère du fichier importé (« {importedOrigin.path} ») — importez et
-          validez le nouveau fichier avant de préparer l’exécution.
+          {t("ui.components.workflows.AutomationDataTools.le_chemin_affiche_differe_du_1c7366")}{" "}
+          {importedOrigin.path}{" "}
+          {t(
+            "ui.components.workflows.AutomationDataTools.importez_et_validez_le_nouve_45be28",
+          )}{" "}
         </p>
       ) : null}
       {inlineEditsUnsavedSinceImport ? (
         <p className="badge badge-attention space-mt-2" role="status">
-          Le tableau CSV a été modifié depuis le dernier enregistrement — enregistrez une nouvelle
-          révision avant de valider.
+          {t(
+            "ui.components.workflows.AutomationDataTools.le_tableau_csv_a_ete_modifie_af61e3",
+          )}{" "}
         </p>
       ) : null}
 
       {evalId ? (
         <p className="space-muted">
-          Brouillon sélectionné · {selectedDraftHumanLabel} ({formatEnumLabel(evalDraftState)})
-          {dataRevisionId.trim() ? " · révision CSV associée" : ""}
+          {t("ui.components.workflows.AutomationDataTools.brouillon_selectionne_e6c8d9")}{" "}
+          {selectedDraftHumanLabel} ({formatEnumLabel(evalDraftState)})
+          {dataRevisionId.trim()
+            ? t("ui.components.workflows.AutomationDataTools.revision_csv_associee_faa523")
+            : ""}
         </p>
       ) : (
         <p className="space-muted">
-          Pour évaluer, choisissez d’abord un brouillon dans le volet « Brouillon, publication et
-          références avancées ».
+          {t(
+            "ui.components.workflows.AutomationDataTools.pour_evaluer_choisissez_d_ab_87f9a4",
+          )}{" "}
         </p>
       )}
       {/* AUI-4576 & AUI-4580 : distinguer cible proposée vs confirmée et désactiver l’accord en lecture seule */}
@@ -2467,18 +2695,25 @@ export function AutomationDataTools({
           data-testid="real-target-eval-warning"
         >
           <span>
-            Attention : la cible « {evalTargetFrenchLabel(evalTarget)} » peut exécuter de véritables
-            effets externes ; elle n&apos;est pas une simulation sans effet.{" "}
+            {t("ui.components.workflows.AutomationDataTools.attention_la_cible_2d4dfc")}{" "}
+            {evalTargetFrenchLabel(evalTarget)}{" "}
+            {t("ui.components.workflows.AutomationDataTools.peut_executer_de_veritables__5b0b05")}{" "}
             {confirmRealTarget
-              ? "Cible confirmée pour cette tentative : "
-              : "Cible proposée (confirmation requise) : "}
+              ? t("ui.components.workflows.AutomationDataTools.cible_confirmee_pour_cette_t_175223")
+              : t(
+                  "ui.components.workflows.AutomationDataTools.cible_proposee_confirmation__b665ca",
+                )}
             {selectedDraftHumanLabel}
-            {dataRevisionId.trim() ? " avec la révision CSV active" : " sans révision CSV"}.
+            {dataRevisionId.trim()
+              ? t("ui.components.workflows.AutomationDataTools.avec_la_revision_csv_active_ae8e9a")
+              : t("ui.components.workflows.AutomationDataTools.sans_revision_csv_fefba5")}
+            .
           </span>
           {readOnlySession ? (
             <p className="space-muted space-mt-1" data-testid="real-target-readonly-note">
-              Session en lecture seule : la confirmation et le lancement d’une évaluation sur cible
-              réelle nécessitent un rôle opérateur.
+              {t(
+                "ui.components.workflows.AutomationDataTools.session_en_lecture_seule_la__bd73b2",
+              )}{" "}
             </p>
           ) : (
             <label className="space-checkbox">
@@ -2489,7 +2724,11 @@ export function AutomationDataTools({
                   setConfirmedRealTargetKey(e.currentTarget.checked ? evalConfirmationKey : null);
                 }}
               />
-              <span>Confirmer l&apos;évaluation sur cible réelle</span>
+              <span>
+                {t(
+                  "ui.components.workflows.AutomationDataTools.confirmer_l_evaluation_sur_c_ca539c",
+                )}
+              </span>
             </label>
           )}
         </div>
@@ -2530,7 +2769,7 @@ export function AutomationDataTools({
             });
           }}
         >
-          Importer données CSV
+          {t("ui.components.workflows.AutomationDataTools.importer_donnees_csv_560606")}{" "}
         </Button>
         <Button
           className="control-button"
@@ -2560,7 +2799,7 @@ export function AutomationDataTools({
             });
           }}
         >
-          Valider données CSV
+          {t("ui.components.workflows.AutomationDataTools.valider_donnees_csv_29b71e")}{" "}
         </Button>
         <Button
           className="control-button"
@@ -2598,8 +2837,8 @@ export function AutomationDataTools({
           }}
         >
           {isRealEvalTarget
-            ? "Lancer l’évaluation sur cible réelle (effets explicites)"
-            : "Lancer la simulation sans effet"}
+            ? t("ui.components.workflows.AutomationDataTools.lancer_l_evaluation_sur_cibl_917f39")
+            : t("ui.components.workflows.AutomationDataTools.lancer_la_simulation_sans_ef_63a7a5")}
         </Button>
       </div>
       {readOnlySession ||
@@ -2610,20 +2849,32 @@ export function AutomationDataTools({
       !canValidateCsvRevision ? (
         <p className="space-muted space-mt-1">
           {readOnlySession
-            ? "Import, validation et évaluation sont désactivés en session lecture seule."
+            ? t("ui.components.workflows.AutomationDataTools.import_validation_et_evaluat_80eb66")
             : !projectId
-              ? "Sélectionnez un projet actif pour importer ou évaluer des données CSV."
+              ? t("ui.components.workflows.AutomationDataTools.selectionnez_un_projet_actif_c6bde9")
               : !canEvaluateDraft
                 ? isDraftTerminal
-                  ? "Le brouillon sélectionné est déjà publié ou archivé : créez ou choisissez un brouillon modifiable."
-                  : "Sélectionnez d’abord un brouillon d’automatisation évaluable avant de confirmer une cible ou lancer l’évaluation."
+                  ? t(
+                      "ui.components.workflows.AutomationDataTools.le_brouillon_selectionne_est_f2cfa1",
+                    )
+                  : t(
+                      "ui.components.workflows.AutomationDataTools.selectionnez_d_abord_un_brou_4a736e",
+                    )
                 : isRealEvalTarget && !confirmRealTarget
-                  ? "Cochez la confirmation explicite ci-dessus pour autoriser une évaluation sur cible réelle."
+                  ? t(
+                      "ui.components.workflows.AutomationDataTools.cochez_la_confirmation_expli_f1f0a7",
+                    )
                   : !csvPath.trim()
-                    ? "Renseignez un chemin de fichier CSV pour activer l’importation depuis le projet."
+                    ? t(
+                        "ui.components.workflows.AutomationDataTools.renseignez_un_chemin_de_fich_5515f7",
+                      )
                     : inlineEditsUnsavedSinceImport
-                      ? "Enregistrez vos dernières corrections CSV avant de valider la révision."
-                      : "Importez une révision CSV et choisissez une version publiée pour activer la validation."}
+                      ? t(
+                          "ui.components.workflows.AutomationDataTools.enregistrez_vos_dernieres_co_cd69e9",
+                        )
+                      : t(
+                          "ui.components.workflows.AutomationDataTools.importez_une_revision_csv_et_87362f",
+                        )}
         </p>
       ) : null}
 
@@ -2648,13 +2899,16 @@ export function AutomationDataTools({
         />
       ) : null}
       <details className="ovpt-disclosure q20-tech-details">
-        <summary>Brouillon, publication et références avancées</summary>
+        <summary>
+          {t("ui.components.workflows.AutomationDataTools.brouillon_publication_et_ref_963d5b")}
+        </summary>
         <p>
-          La référence de découverte est facultative pour créer et évaluer un brouillon, mais
-          obligatoire avant toute publication (avec validation et évaluation réussie).
+          {t(
+            "ui.components.workflows.AutomationDataTools.la_reference_de_decouverte_e_4e0828",
+          )}{" "}
         </p>
         <label className="space-field">
-          Référence de découverte (facultatif pour un brouillon, obligatoire pour publier)
+          {t("ui.components.workflows.AutomationDataTools.reference_de_decouverte_facu_33321a")}{" "}
           <input
             className="control-input"
             value={discoveryReceipt}
@@ -2666,23 +2920,32 @@ export function AutomationDataTools({
         {evalDraft ? (
           <div className="space-receipt-card space-mt-2" data-testid="draft-discovery-status">
             <p>
-              État du brouillon : <strong>{formatEnumLabel(evalDraftState)}</strong> · Reçu de
-              découverte :{" "}
+              {t("ui.components.workflows.AutomationDataTools.etat_du_brouillon_173555")}{" "}
+              <strong>{formatEnumLabel(evalDraftState)}</strong>{" "}
+              {t("ui.components.workflows.AutomationDataTools.recu_de_decouverte_012c62")}{" "}
               <strong>
                 {evalDraftDiscoveryReceipt
-                  ? `présent (${evalDraftDiscoveryReceipt})`
+                  ? t("ui.components.workflows.AutomationDataTools.present_p0_c84709", {
+                      p0: evalDraftDiscoveryReceipt,
+                    })
                   : "absent — requis pour publier"}
               </strong>
-              {" · "}Validation :{" "}
+              {" · "}
+              {t("ui.components.workflows.AutomationDataTools.validation_fd75eb")}{" "}
               <strong>
                 {evalDraftValidationValid
                   ? "valide"
                   : evalDraftValidationReportId
                     ? "non valide"
-                    : "à lancer"}
+                    : t("ui.components.workflows.AutomationDataTools.a_lancer_975bd2")}
               </strong>
-              {" · "}Évaluation :{" "}
-              <strong>{hasPassedEvaluation ? "réussie" : "non confirmée"}</strong>
+              {" · "}
+              {t("ui.components.workflows.AutomationDataTools.evaluation_a55070")}{" "}
+              <strong>
+                {hasPassedEvaluation
+                  ? t("ui.components.workflows.AutomationDataTools.reussie_b0b868")
+                  : t("ui.components.workflows.AutomationDataTools.non_confirmee_7d8cf9")}
+              </strong>
             </p>
             {!evalDraftDiscoveryReceipt && !isDraftTerminal ? (
               <div className="space-actions space-mt-1">
@@ -2693,7 +2956,9 @@ export function AutomationDataTools({
                     submitCreateDraft(evalDraftEntryId, discoveryReceipt.trim());
                   }}
                 >
-                  Créer un brouillon avec ce reçu de découverte
+                  {t(
+                    "ui.components.workflows.AutomationDataTools.creer_un_brouillon_avec_ce_r_7c414d",
+                  )}{" "}
                 </Button>
                 {partialReconcileSources ? (
                   <span
@@ -2701,13 +2966,15 @@ export function AutomationDataTools({
                     role="status"
                     data-testid="receipt-create-partial-reconcile-note"
                   >
-                    Renseignez les deux sources CSV (gauche et droite) ou videz-les pour créer ce
-                    brouillon.
+                    {t(
+                      "ui.components.workflows.AutomationDataTools.renseignez_les_deux_sources__f8ee42",
+                    )}{" "}
                   </span>
                 ) : !discoveryReceipt.trim() ? (
                   <span className="space-muted">
-                    Renseignez la référence de découverte ci-dessus pour créer un brouillon
-                    publiable.
+                    {t(
+                      "ui.components.workflows.AutomationDataTools.renseignez_la_reference_de_d_bf5d41",
+                    )}{" "}
                   </span>
                 ) : null}
               </div>
@@ -2717,7 +2984,7 @@ export function AutomationDataTools({
         {template === "template.reconcile-csv" ? (
           <div className="space-form-grid">
             <label className="space-field">
-              Source CSV gauche
+              {t("ui.components.workflows.AutomationDataTools.source_csv_gauche_d084c5")}{" "}
               <input
                 className="control-input"
                 value={leftSource}
@@ -2728,7 +2995,7 @@ export function AutomationDataTools({
               />
             </label>
             <label className="space-field">
-              Source CSV droite
+              {t("ui.components.workflows.AutomationDataTools.source_csv_droite_89482b")}{" "}
               <input
                 className="control-input"
                 value={rightSource}
@@ -2739,7 +3006,7 @@ export function AutomationDataTools({
               />
             </label>
             <label className="space-field">
-              Colonne de rapprochement
+              {t("ui.components.workflows.AutomationDataTools.colonne_de_rapprochement_3b861a")}{" "}
               <input
                 className="control-input"
                 value={joinKey}
@@ -2749,7 +3016,7 @@ export function AutomationDataTools({
               />
             </label>
             <label className="space-field">
-              Colonnes à comparer
+              {t("ui.components.workflows.AutomationDataTools.colonnes_a_comparer_d5542f")}{" "}
               <input
                 className="control-input"
                 value={compareColumns}
@@ -2766,19 +3033,25 @@ export function AutomationDataTools({
             role="alert"
             data-testid="reconcile-sources-warning"
           >
-            Renseignez les deux sources CSV (gauche et droite) pour le rapprochement, ou laissez les
-            deux vides pour utiliser les paramètres structurés par défaut.
+            {t(
+              "ui.components.workflows.AutomationDataTools.renseignez_les_deux_sources__0072fa",
+            )}{" "}
           </p>
         ) : template === "template.reconcile-csv" && hasLeftReconcile && hasRightReconcile ? (
           <p className="space-muted space-mt-1">
-            Paramètres retenus : gauche=<code>{leftSource.trim()}</code> · droite=
-            <code>{rightSource.trim()}</code> · clé=<code>{joinKey}</code> · colonnes=
+            {t("ui.components.workflows.AutomationDataTools.parametres_retenus_gauche_ec8aa9")}
+            <code>{leftSource.trim()}</code>{" "}
+            {t("ui.components.workflows.AutomationDataTools.droite_20054c")}{" "}
+            <code>{rightSource.trim()}</code>{" "}
+            {t("ui.components.workflows.AutomationDataTools.cle_a86eb2")}
+            <code>{joinKey}</code>{" "}
+            {t("ui.components.workflows.AutomationDataTools.colonnes_c43d92")}{" "}
             <code>{compareColumns}</code>
           </p>
         ) : null}
         <div className="space-form-grid">
           <SmartField
-            label="Identifiant du brouillon"
+            label={t("ui.components.workflows.AutomationDataTools.identifiant_du_brouillon_e2083a")}
             value={automationEntryId}
             options={Array.from(new Set(catalog.map((item) => item.id)), (id) => ({
               value: id,
@@ -2790,7 +3063,9 @@ export function AutomationDataTools({
             placeholder="auto.rapprochement"
           />
           <SmartField
-            label="Brouillon à évaluer ou publier"
+            label={t(
+              "ui.components.workflows.AutomationDataTools.brouillon_a_evaluer_ou_publi_70d592",
+            )}
             options={draftPickerOptions}
             value={automationDraftRef}
             loading={remoteDraftsLoad.state === "loading"}
@@ -2799,18 +3074,30 @@ export function AutomationDataTools({
             clearable
             emptyMessage={
               remoteDraftsLoad.state === "error"
-                ? "Impossible de lire les brouillons du projet."
-                : "Aucun brouillon trouvé dans ce projet."
+                ? t(
+                    "ui.components.workflows.AutomationDataTools.impossible_de_lire_les_broui_a27591",
+                  )
+                : t(
+                    "ui.components.workflows.AutomationDataTools.aucun_brouillon_trouve_dans__018ef9",
+                  )
             }
-            placeholder="Rechercher un brouillon par nom…"
+            placeholder={t(
+              "ui.components.workflows.AutomationDataTools.rechercher_un_brouillon_par__66f0ad",
+            )}
           />
           <details
             className="ovpt-disclosure space-field"
             data-testid="automation-draft-uuid-details"
           >
-            <summary>Saisir un identifiant technique (UUID) de brouillon</summary>
+            <summary>
+              {t("ui.components.workflows.AutomationDataTools.saisir_un_identifiant_techni_682ac8")}
+            </summary>
             <label className="space-field space-mt-1">
-              <span>Identifiant UUID du brouillon</span>
+              <span>
+                {t(
+                  "ui.components.workflows.AutomationDataTools.identifiant_uuid_du_brouillo_01623a",
+                )}
+              </span>
               <input
                 className="control-input mono"
                 placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
@@ -2828,15 +3115,21 @@ export function AutomationDataTools({
           ) : null}
           {draftRead.state === "error" && draftRequest ? (
             <p className="space-muted" role="status">
-              Brouillon indisponible dans ce projet.
+              {t(
+                "ui.components.workflows.AutomationDataTools.brouillon_indisponible_dans__d83ee5",
+              )}{" "}
             </p>
           ) : null}
           <div className="space-field">
-            <label htmlFor={stepIdInputId}>Identifiant de l’étape à accepter</label>
+            <label htmlFor={stepIdInputId}>
+              {t("ui.components.workflows.AutomationDataTools.identifiant_de_l_etape_a_acc_2c94c6")}
+            </label>
             <input
               id={stepIdInputId}
               className="control-input mono"
-              placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (UUID)"
+              placeholder={t(
+                "ui.components.workflows.AutomationDataTools.xxxxxxxx_xxxx_xxxx_xxxx_xxxx_ae7641",
+              )}
               aria-describedby={stepIdHintId}
               aria-invalid={stepIdInvalid ? "true" : undefined}
               value={stepId}
@@ -2851,21 +3144,27 @@ export function AutomationDataTools({
                 role="alert"
                 data-testid="step-id-format-hint"
               >
-                Format UUID requis (ex. 550e8400-e29b-41d4-a716-446655440000).
+                {t(
+                  "ui.components.workflows.AutomationDataTools.format_uuid_requis_ex_550e84_6980b3",
+                )}{" "}
               </span>
             ) : (
               <span id={stepIdHintId} className="space-muted" data-testid="step-id-format-hint">
-                Format attendu : identifiant UUID de l’étape en attente.
+                {t(
+                  "ui.components.workflows.AutomationDataTools.format_attendu_identifiant_u_114b0a",
+                )}{" "}
               </span>
             )}
           </div>
           <div className="space-field">
-            <label htmlFor={stepRevInputId}>Révision de l’étape</label>
+            <label htmlFor={stepRevInputId}>
+              {t("ui.components.workflows.AutomationDataTools.revision_de_l_etape_1fc7b3")}
+            </label>
             <input
               id={stepRevInputId}
               type="number"
               min={1}
-              placeholder="Entier ≥ 1"
+              placeholder={t("ui.components.workflows.AutomationDataTools.entier_1_29c6fa")}
               aria-describedby={stepRevInvalid ? stepRevHintId : undefined}
               aria-invalid={stepRevInvalid ? "true" : undefined}
               className="control-input"
@@ -2881,12 +3180,16 @@ export function AutomationDataTools({
                 role="alert"
                 data-testid="step-revision-format-hint"
               >
-                La révision de l’étape doit être un entier positif (≥ 1).
+                {t(
+                  "ui.components.workflows.AutomationDataTools.la_revision_de_l_etape_doit__9171f0",
+                )}{" "}
               </span>
             ) : null}
           </div>
           <label className="space-field">
-            <span>Identifiant technique de la version</span>
+            <span>
+              {t("ui.components.workflows.AutomationDataTools.identifiant_technique_de_la__0fbcbf")}
+            </span>
             <input
               className="control-input mono"
               value={automationVersionId}
@@ -2904,7 +3207,9 @@ export function AutomationDataTools({
               submitCreateDraft();
             }}
           >
-            Créer brouillon d&apos;automatisation
+            {t(
+              "ui.components.workflows.AutomationDataTools.creer_brouillon_d_automatisa_61fec9",
+            )}{" "}
           </Button>
           <Button
             className="control-button"
@@ -2919,7 +3224,9 @@ export function AutomationDataTools({
                 });
             }}
           >
-            Valider le brouillon d’automatisation
+            {t(
+              "ui.components.workflows.AutomationDataTools.valider_le_brouillon_d_autom_a34beb",
+            )}{" "}
           </Button>
           <Button
             className="control-button"
@@ -2928,7 +3235,7 @@ export function AutomationDataTools({
               void handlePublishVersion();
             }}
           >
-            Publier la version
+            {t("ui.components.workflows.AutomationDataTools.publier_la_version_a9d3ed")}{" "}
           </Button>
           <Button
             className="control-button"
@@ -2943,7 +3250,9 @@ export function AutomationDataTools({
               });
             }}
           >
-            Reprendre après étape humaine
+            {t(
+              "ui.components.workflows.AutomationDataTools.reprendre_apres_etape_humain_66e750",
+            )}{" "}
           </Button>
         </div>
         {!readOnlySession &&
@@ -2951,27 +3260,37 @@ export function AutomationDataTools({
         !isDraftTerminal &&
         publishMissingPrerequisites.length > 0 ? (
           <p className="space-muted space-mt-1" data-testid="publish-prerequisites-hint">
-            Prérequis manquants avant publication : {publishMissingPrerequisites.join(", ")}.
+            {t("ui.components.workflows.AutomationDataTools.prerequis_manquants_avant_pu_eb7972")}{" "}
+            {publishMissingPrerequisites.join(", ")}.
           </p>
         ) : null}
         {!readOnlySession && projectId && !hasStep ? (
           <p className="space-muted space-mt-1" data-testid="accept-step-requirements-hint">
             {stepIdInvalid && stepRevInvalid
-              ? "Reprise bloquée : l’identifiant d’étape doit être un UUID valide et la révision un entier ≥ 1."
+              ? t("ui.components.workflows.AutomationDataTools.reprise_bloquee_l_identifian_79d371")
               : stepIdInvalid
-                ? "Reprise bloquée : l’identifiant d’étape saisi n’est pas un UUID valide."
+                ? t(
+                    "ui.components.workflows.AutomationDataTools.reprise_bloquee_l_identifian_641a49",
+                  )
                 : stepRevInvalid
-                  ? "Reprise bloquée : la révision d’étape doit être un entier positif (≥ 1)."
+                  ? t(
+                      "ui.components.workflows.AutomationDataTools.reprise_bloquee_la_revision__a03666",
+                    )
                   : !stepIdTrimmed
-                    ? "Pour reprendre après étape humaine, saisissez un identifiant d’étape au format UUID et une révision ≥ 1."
-                    : "Pour reprendre après étape humaine, renseignez la révision entière positive (≥ 1) de l’étape."}
+                    ? t(
+                        "ui.components.workflows.AutomationDataTools.pour_reprendre_apres_etape_h_9371c4",
+                      )
+                    : t(
+                        "ui.components.workflows.AutomationDataTools.pour_reprendre_apres_etape_h_0f6566",
+                      )}
           </p>
         ) : null}
       </details>
 
       {evaluationQueryError ? (
         <p className="badge badge-danger space-mt-2" role="alert">
-          Lecture évaluation impossible : {evaluationQueryError}
+          {t("ui.components.workflows.AutomationDataTools.lecture_evaluation_impossibl_6696c6")}{" "}
+          {evaluationQueryError}
         </p>
       ) : null}
       {evaluationView ? (
@@ -2983,24 +3302,34 @@ export function AutomationDataTools({
           <div className="space-actions">
             <strong>
               {evaluationView.targetCategory === "fixture"
-                ? "Simulation sans effet"
-                : `Évaluation sur ${evalTargetFrenchLabel(evaluationView.targetCategory)} (effets réels)`}{" "}
+                ? t("ui.components.workflows.AutomationDataTools.simulation_sans_effet_d43f57")
+                : t(
+                    "ui.components.workflows.AutomationDataTools.evaluation_sur_p0_effets_ree_60a7a1",
+                    { p0: evalTargetFrenchLabel(evaluationView.targetCategory) },
+                  )}{" "}
               : {formatEnumLabel(evaluationView.state)}
             </strong>
             {evaluationStale ? (
               <span className="badge badge-attention" data-testid="evaluation-stale-badge">
-                Résultat antérieur (contexte modifié)
+                {t(
+                  "ui.components.workflows.AutomationDataTools.resultat_anterieur_contexte__8a8342",
+                )}{" "}
               </span>
             ) : null}
           </div>
           {evaluationContext ? (
             <p className="space-muted space-mt-1">
-              Brouillon évalué : {evaluationContext.draftLabel}
-              {evaluationContext.dataRevisionId ? " · avec révision CSV" : " · sans révision CSV"}
+              {t("ui.components.workflows.AutomationDataTools.brouillon_evalue_8ae509")}{" "}
+              {evaluationContext.draftLabel}
+              {evaluationContext.dataRevisionId
+                ? t("ui.components.workflows.AutomationDataTools.avec_revision_csv_ee9f93")
+                : t("ui.components.workflows.AutomationDataTools.sans_revision_csv_253b92")}
             </p>
           ) : null}
           <p className="space-muted space-mt-1">
-            Appels modèle : {String(evaluationView.modelDispatchCount)} · Refus modèle :{" "}
+            {t("ui.components.workflows.AutomationDataTools.appels_modele_66f68b")}{" "}
+            {String(evaluationView.modelDispatchCount)}{" "}
+            {t("ui.components.workflows.AutomationDataTools.refus_modele_beaa51")}{" "}
             {String(evaluationView.modelDeniedAttemptCount)}
           </p>
           {evaluationView.limitations.length > 0 ? (
@@ -3014,14 +3343,24 @@ export function AutomationDataTools({
                 setEvaluationContext(null);
               }}
             >
-              Masquer ce bilan antérieur
+              {t(
+                "ui.components.workflows.AutomationDataTools.masquer_ce_bilan_anterieur_b47b95",
+              )}{" "}
             </Button>
           ) : null}
           <details className="ovpt-disclosure q20-tech-details space-mt-1">
-            <summary>Détails techniques de l’évaluation</summary>
+            <summary>
+              {t("ui.components.workflows.AutomationDataTools.details_techniques_de_l_eval_e659c0")}
+            </summary>
             <div className="mono space-muted">
-              eval={evaluationView.evaluationId} · cible={evaluationView.targetCategory}
-              {evaluationView.dataRevisionId ? ` · données=${evaluationView.dataRevisionId}` : ""}
+              eval={evaluationView.evaluationId}{" "}
+              {t("ui.components.workflows.AutomationDataTools.cible_a2d6e9")}
+              {evaluationView.targetCategory}
+              {evaluationView.dataRevisionId
+                ? t("ui.components.workflows.AutomationDataTools.donnees_p0_a293b8", {
+                    p0: evaluationView.dataRevisionId,
+                  })
+                : ""}
               {evaluationView.evaluationRunId ? ` · run=${evaluationView.evaluationRunId}` : ""}
             </div>
           </details>

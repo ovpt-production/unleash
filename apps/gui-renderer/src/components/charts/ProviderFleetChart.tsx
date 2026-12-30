@@ -10,6 +10,7 @@ import {
   CHART_TOOLTIP_STYLE,
   prefersReducedMotion,
 } from "./chartHelpers";
+import { t, useI18n } from "../../i18n";
 
 export function ProviderFleetChart({
   profiles,
@@ -22,6 +23,7 @@ export function ProviderFleetChart({
   readonly checkedReferences?: ReadonlySet<string> | undefined;
   readonly suspendedCount?: number;
 }) {
+  useI18n();
   const animate = !prefersReducedMotion();
   let localReady = 0;
   let localPending = 0;
@@ -74,7 +76,7 @@ export function ProviderFleetChart({
   const data = [
     { tier: "Locaux", ready: localReady, pending: localPending, unchecked: localUnchecked },
     {
-      tier: "Auto-hébergés",
+      tier: t("ui.components.charts.ProviderFleetChart.auto_heberges_7fa5cf"),
       ready: selfHostedReady,
       pending: selfHostedPending,
       unchecked: selfHostedUnchecked,
@@ -90,7 +92,9 @@ export function ProviderFleetChart({
     >
       <div className="ui-chart-header">
         <div>
-          <span className="ui-chart-kicker">Souveraineté &amp; qualification de la flotte IA</span>
+          <span className="ui-chart-kicker">
+            {t("ui.components.charts.ProviderFleetChart.souverainete_qualification_d_b55e3d")}
+          </span>
           <div className="ui-chart-metric-row">
             <strong className="ui-chart-metric-value tabular-nums">
               {totalUnchecked > 0
@@ -99,12 +103,19 @@ export function ProviderFleetChart({
             </strong>
             <span className="ui-chart-metric-unit">
               {totalUnchecked > 0
-                ? `prêts sur ${String(totalChecked)} ${totalChecked > 1 ? "profils vérifiés" : "profil vérifié"} (${String(profiles.length)} au total)`
-                : "profils qualifiés"}
+                ? t("ui.components.charts.ProviderFleetChart.prets_sur_p0_p1_p2_au_total_efa3c7", {
+                    p0: String(totalChecked),
+                    p1: totalChecked > 1 ? "profils vérifiés" : "profil vérifié",
+                    p2: String(profiles.length),
+                  })
+                : t("ui.components.charts.ProviderFleetChart.profils_qualifies_ce67e8")}
             </span>
           </div>
         </div>
-        <span className="ui-chart-pill tabular-nums">{sovereignPct}% local / auto-hébergé</span>
+        <span className="ui-chart-pill tabular-nums">
+          {sovereignPct}
+          {t("ui.components.charts.ProviderFleetChart.local_auto_heberge_a4c7cf")}
+        </span>
       </div>
 
       <ChartFrame height={152} defaultWidth={340}>
@@ -171,22 +182,22 @@ export function ProviderFleetChart({
       <figcaption className="ui-chart-legend">
         <span className="ui-chart-legend-item">
           <span className="ui-chart-dot ui-chart-dot-success" aria-hidden="true" />
-          Prêts : {totalReady}
+          {t("ui.components.charts.ProviderFleetChart.prets_035a19")} {totalReady}
         </span>
         <span className="ui-chart-legend-item">
-          <span className="ui-chart-dot ui-chart-dot-amber" aria-hidden="true" />À qualifier :{" "}
-          {totalPending}
+          <span className="ui-chart-dot ui-chart-dot-amber" aria-hidden="true" />
+          {t("ui.components.charts.ProviderFleetChart.a_qualifier_fffaca")} {totalPending}
         </span>
         {totalUnchecked > 0 ? (
           <span className="ui-chart-legend-item">
             <span className="ui-chart-dot" aria-hidden="true" />
-            Non vérifiés : {totalUnchecked}
+            {t("ui.components.charts.ProviderFleetChart.non_verifies_dc8380")} {totalUnchecked}
           </span>
         ) : null}
         {suspendedCount > 0 ? (
           <span className="ui-chart-legend-item">
             <span className="ui-chart-dot" aria-hidden="true" />
-            Suspendus : {suspendedCount}
+            {t("ui.components.charts.ProviderFleetChart.suspendus_0580e1")} {suspendedCount}
           </span>
         ) : null}
       </figcaption>

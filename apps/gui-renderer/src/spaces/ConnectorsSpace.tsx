@@ -42,42 +42,37 @@ import {
   useSpaceCommand,
   useUrlSearchParamSync,
 } from "./shared";
+import { t, useI18n, createLocalizedMap } from "../i18n";
 
 // AUI-0911 : couvrir l'ensemble des états de ConnectorAccountState et AccountConnectionState.
-const states: ReadonlyMap<string, string> = new Map([
-  ["connected", "Connecté"],
-  ["active", "Actif"],
-  ["user_action_required", "Autorisation attendue"],
-  ["pending", "En attente"],
-  ["auth_required", "Autorisation à renouveler"],
-  ["access_unverified", "Accès à vérifier"],
-  ["access_revoked", "Accès révoqué"],
-  ["identity_mismatch", "Identité divergente"],
-  ["disconnected", "Déconnecté"],
-  ["cancelled", "Annulé"],
-  ["canceled", "Annulé"],
-  ["expired", "Expiré"],
-  ["failed", "Échec"],
+const states: ReadonlyMap<string, string> = createLocalizedMap([
+  ["connected", "ui.spaces.ConnectorsSpace.connecte_ce0995"],
+  ["active", "ui.components.AgentGovernanceActions.actif_2eb75f"],
+  ["user_action_required", "ui.spaces.ConnectorsSpace.autorisation_attendue_763fdb"],
+  ["pending", "ui.components.ProviderProfilesPanel.en_attente_523115"],
+  ["auth_required", "ui.spaces.ConnectorsSpace.autorisation_a_renouveler_fa6a8a"],
+  ["access_unverified", "ui.spaces.ConnectorsSpace.acces_a_verifier_0355dd"],
+  ["access_revoked", "ui.components.hierarchyData.acces_revoque_b94d44"],
+  ["identity_mismatch", "ui.spaces.ConnectorsSpace.identite_divergente_ec7a25"],
+  ["disconnected", "ui.spaces.ConnectorsSpace.deconnecte_3a67fd"],
+  ["cancelled", "ui.components.WorkflowRunPanel.annule_34cd87"],
+  ["canceled", "ui.components.WorkflowRunPanel.annule_34cd87"],
+  ["expired", "ui.spaces.ConnectorsSpace.expire_57dde6"],
+  ["failed", "ui.components.WorkflowRunPanel.echec_0ff45f"],
 ]);
 
-const accountStateGuidance: ReadonlyMap<string, string> = new Map([
-  ["auth_required", "Renouvelez l’autorisation de ce compte via « Ajouter un compte »."],
-  [
-    "access_revoked",
-    "L’accès a été révoqué par le fournisseur ou localement : reconnectez le compte pour rétablir la lecture.",
-  ],
-  [
-    "identity_mismatch",
-    "L’identité distante ne correspond plus au compte enregistré : vérifiez le compte cible avant de reconnecter.",
-  ],
-  ["access_unverified", "Lancez « Vérifier la connexion » pour confirmer les droits effectifs."],
-  ["disconnected", "Ce compte est déconnecté : lancez une nouvelle connexion pour le réactiver."],
+const accountStateGuidance: ReadonlyMap<string, string> = createLocalizedMap([
+  ["auth_required", "ui.spaces.ConnectorsSpace.renouvelez_l_autorisation_de_7ebc2e"],
+  ["access_revoked", "ui.spaces.ConnectorsSpace.l_acces_a_ete_revoque_par_le_27491f"],
+  ["identity_mismatch", "ui.spaces.ConnectorsSpace.l_identite_distante_ne_corre_758594"],
+  ["access_unverified", "ui.spaces.ConnectorsSpace.lancez_verifier_la_connexion_9aa4d3"],
+  ["disconnected", "ui.spaces.ConnectorsSpace.ce_compte_est_deconnecte_lan_285aea"],
 ]);
 
-const assignmentStateLabels: ReadonlyMap<string, string> = new Map([
-  ["active", "Actif"],
-  ["removed", "Retiré"],
-  ["access_revoked", "Accès révoqué"],
+const assignmentStateLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["active", "ui.components.AgentGovernanceActions.actif_2eb75f"],
+  ["removed", "ui.components.InspectorPanel.retire_37523b"],
+  ["access_revoked", "ui.components.hierarchyData.acces_revoque_b94d44"],
 ]);
 
 const permissionLabelsMap: ReadonlyMap<string, string> = new Map(Object.entries(permissionLabels));
@@ -260,20 +255,22 @@ function decodeConnection(value: unknown) {
 }
 
 function accessModeLabel(mode: string): string {
-  if (mode === "read_only") return "Lecture seule";
-  if (mode === "read_snapshot_pinned") return "Lecture de la version épinglée";
-  if (mode === "read_write") return "Lecture et écriture";
-  return "Accès non renseigné";
+  if (mode === "read_only") return t("topbar.connectionReadOnly");
+  if (mode === "read_snapshot_pinned")
+    return t("ui.spaces.ConnectorsSpace.lecture_de_la_version_epingl_385ebc");
+  if (mode === "read_write") return t("ui.spaces.ConnectorsSpace.lecture_et_ecriture_1efc37");
+  return t("ui.spaces.ConnectorsSpace.acces_non_renseigne_89cfa1");
 }
 
 function ConnectionStatus({ status, scopes = [] }: { status: string; scopes?: readonly string[] }) {
+  useI18n();
   if (status === "active" || status === "connected") {
     const canRead = scopes.some((scope) => readScopes.has(scope));
     const canWrite = scopes.some((scope) => writeScopes.has(scope));
     const access = canWrite
       ? canRead
-        ? " · lecture et écriture"
-        : " · écriture"
+        ? t("ui.spaces.ConnectorsSpace.lecture_et_ecriture_94e83d")
+        : t("ui.spaces.ConnectorsSpace.ecriture_5fa135")
       : canRead
         ? " · lecture"
         : "";
@@ -285,7 +282,12 @@ function ConnectionStatus({ status, scopes = [] }: { status: string; scopes?: re
       : status === "disconnected" || status === "cancelled" || status === "canceled"
         ? "neutral"
         : "attention";
-  return <CatalogStatus label={states.get(status) ?? "État non renseigné"} tone={tone} />;
+  return (
+    <CatalogStatus
+      label={states.get(status) ?? t("ui.spaces.ConnectorsSpace.etat_non_renseigne_8410b1")}
+      tone={tone}
+    />
+  );
 }
 
 export function ConnectorsSpace({
@@ -297,6 +299,7 @@ export function ConnectorsSpace({
   projectId?: string | null;
   projectName?: string | null;
 }) {
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const remoteOauthAllowed =
@@ -596,7 +599,9 @@ export function ConnectorsSpace({
           optionsMap.set(parentRef, {
             value: parentRef,
             label: parentRef,
-            description: activeRoots.has(parentRef) ? "Déjà autorisé" : "Dossier du compte",
+            description: activeRoots.has(parentRef)
+              ? t("ui.spaces.ConnectorsSpace.deja_autorise_ab28b0")
+              : t("ui.spaces.ConnectorsSpace.dossier_du_compte_b97317"),
           });
         }
       }
@@ -610,18 +615,24 @@ export function ConnectorsSpace({
           optionsMap.set(resource.path, {
             value: resource.path,
             label: resource.path,
-            description: activeRoots.has(resource.path) ? "Déjà autorisé" : "Dossier du compte",
+            description: activeRoots.has(resource.path)
+              ? t("ui.spaces.ConnectorsSpace.deja_autorise_ab28b0")
+              : t("ui.spaces.ConnectorsSpace.dossier_du_compte_b97317"),
           });
         }
       }
     }
     for (const root of activeRoots) {
       if (!optionsMap.has(root)) {
-        optionsMap.set(root, { value: root, label: root, description: "Déjà autorisé" });
+        optionsMap.set(root, {
+          value: root,
+          label: root,
+          description: t("ui.spaces.ConnectorsSpace.deja_autorise_ab28b0"),
+        });
       }
     }
     return [...optionsMap.values()];
-  }, [accountResources, activeAssignments, selectedActiveAccountId]);
+  }, [accountResources, activeAssignments, selectedActiveAccountId, t]);
 
   const validAccountTarget = Boolean(
     selectedAccount &&
@@ -638,7 +649,7 @@ export function ConnectorsSpace({
   );
   const selectedName = selectedAccount
     ? connectorAccountDisplayName(selectedAccount, allKnownAccounts)
-    : "Compte documentaire";
+    : t("ui.spaces.ConnectorSetup.compte_documentaire_3be53b");
 
   const canAssignScope = Boolean(
     !readOnlySession &&
@@ -655,8 +666,8 @@ export function ConnectorsSpace({
     <section className="catalog-page exploration-page connectors-page" aria-labelledby={headingId}>
       <CatalogHeader
         id={headingId}
-        title="Connecteurs"
-        description="Reliez vos documents à Unleash et choisissez les dossiers du projet."
+        title={t("nav.dest.connectors")}
+        description={t("ui.spaces.ConnectorsSpace.reliez_vos_documents_a_unlea_1305fa")}
         actions={
           <Button
             className="control-button"
@@ -665,13 +676,16 @@ export function ConnectorsSpace({
               refreshConnection();
             }}
           >
-            Actualiser les comptes
+            {t("ui.spaces.ConnectorsSpace.actualiser_les_comptes_5776a6")}{" "}
           </Button>
         }
       />
       <div className="catalog-layout">
-        <section className="catalog-pane" aria-label="Comptes documentaires connectés">
-          <h3>Comptes connectés</h3>
+        <section
+          className="catalog-pane"
+          aria-label={t("ui.spaces.ConnectorsSpace.comptes_documentaires_connec_9cdae6")}
+        >
+          <h3>{t("ui.spaces.ConnectorsSpace.comptes_connectes_09ca56")}</h3>
           <ConnectorSetup
             accounts={allKnownAccounts}
             selectedAccount={selectedAccount}
@@ -690,8 +704,12 @@ export function ConnectorsSpace({
             >
               <span>
                 {accountsPage?.nextCursor
-                  ? `Le compte demandé (${explicitAccountId}) n’a pas encore été trouvé sur les pages chargées. Parcourez les pages suivantes ou effacez la sélection avant d’agir.`
-                  : `Le compte demandé (${explicitAccountId}) est introuvable dans les comptes connectés. Les actions restent désactivées jusqu’à une sélection explicite.`}
+                  ? t("ui.spaces.ConnectorsSpace.le_compte_demande_p0_n_a_pas_ef263a", {
+                      p0: explicitAccountId,
+                    })
+                  : t("ui.spaces.ConnectorsSpace.le_compte_demande_p0_est_int_76ac54", {
+                      p0: explicitAccountId,
+                    })}
               </span>
               <Button
                 className="control-button"
@@ -702,16 +720,16 @@ export function ConnectorsSpace({
                   setAllowedRoot("");
                 }}
               >
-                Effacer la sélection
+                {t("ui.spaces.AgentsSpace.effacer_la_selection_d8753c")}{" "}
               </Button>
             </div>
           ) : null}
           <QueryStateView
             reading={accountsRead}
             emptyCheck={(page) => page.items.length === 0}
-            emptyLabel="Aucun compte connecté. Ajoutez Google Drive, OneDrive ou Notion."
-            loadingLabel="Chargement des comptes…"
-            errorLabel="Impossible de charger les comptes."
+            emptyLabel={t("ui.spaces.ConnectorsSpace.aucun_compte_connecte_ajoute_8ea9c6")}
+            loadingLabel={t("ui.spaces.ConnectorsSpace.chargement_des_comptes_a3bdb6")}
+            errorLabel={t("ui.spaces.ConnectorsSpace.impossible_de_charger_les_co_d597d8")}
             onRetry={refreshAccounts}
           >
             {(page) => (
@@ -747,7 +765,9 @@ export function ConnectorsSpace({
                         {account.consentedScopes.length > 0 ? (
                           <ul
                             className="exploration-permissions"
-                            aria-label="Autorisations accordées"
+                            aria-label={t(
+                              "ui.spaces.ConnectorsSpace.autorisations_accordees_349c82",
+                            )}
                           >
                             {[
                               ...new Set(
@@ -763,10 +783,14 @@ export function ConnectorsSpace({
                           </ul>
                         ) : (
                           <p className="catalog-caption">
-                            Autorisations accordées non renseignées.
+                            {t(
+                              "ui.spaces.ConnectorsSpace.autorisations_accordees_non__573fc6",
+                            )}{" "}
                           </p>
                         )}
-                        <CatalogDetails title="Détails techniques du compte">
+                        <CatalogDetails
+                          title={t("ui.spaces.ConnectorsSpace.details_techniques_du_compte_20f9c5")}
+                        >
                           <CatalogMeta
                             rows={[
                               ["Identifiant", account.id],
@@ -789,7 +813,10 @@ export function ConnectorsSpace({
                   })}
                 </ul>
                 {page.nextCursor || accountsPagination.cursor ? (
-                  <div className="space-actions" aria-label="Pagination des comptes">
+                  <div
+                    className="space-actions"
+                    aria-label={t("ui.spaces.ConnectorsSpace.pagination_des_comptes_cbfe71")}
+                  >
                     {accountsPagination.history.length > 0 ? (
                       <Button
                         className="control-button"
@@ -800,7 +827,7 @@ export function ConnectorsSpace({
                           }));
                         }}
                       >
-                        Page précédente
+                        {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                       </Button>
                     ) : null}
                     {accountsPagination.cursor ? (
@@ -810,7 +837,7 @@ export function ConnectorsSpace({
                           setAccountsPagination({ cursor: null, history: [] });
                         }}
                       >
-                        Première page
+                        {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                       </Button>
                     ) : null}
                     {page.nextCursor ? (
@@ -824,7 +851,7 @@ export function ConnectorsSpace({
                           }));
                         }}
                       >
-                        Page suivante
+                        {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                       </Button>
                     ) : null}
                   </div>
@@ -840,23 +867,23 @@ export function ConnectorsSpace({
                   setAccountsPagination({ cursor: null, history: [] });
                 }}
               >
-                Revenir à la première page des comptes
+                {t("ui.spaces.ConnectorsSpace.revenir_a_la_premiere_page_d_43f9b5")}{" "}
               </Button>
             </div>
           ) : null}
           {connectionId ? (
             <section
               className="catalog-stack"
-              aria-label="Connexion en cours"
+              aria-label={t("ui.components.ui.GlobalHealthPill.connexion_en_cours_b21b2f")}
               data-testid="connector-connection-tracker"
             >
-              <h4>Suivi de la connexion</h4>
+              <h4>{t("ui.spaces.ConnectorsSpace.suivi_de_la_connexion_2a4795")}</h4>
               <QueryStateView
                 reading={connection}
                 emptyCheck={() => false}
                 emptyLabel=""
-                loadingLabel="Lecture de l’état de la connexion…"
-                errorLabel="Statut de la connexion indisponible."
+                loadingLabel={t("ui.spaces.ConnectorsSpace.lecture_de_l_etat_de_la_conn_0a8345")}
+                errorLabel={t("ui.spaces.ConnectorsSpace.statut_de_la_connexion_indis_811f15")}
                 onRetry={refreshConnection}
               >
                 {(data) => {
@@ -893,7 +920,9 @@ export function ConnectorsSpace({
                                     }
                                   }}
                                 >
-                                  Ouvrir la page d’autorisation
+                                  {t(
+                                    "ui.spaces.ConnectorsSpace.ouvrir_la_page_d_autorisatio_3db88d",
+                                  )}{" "}
                                 </Button>
                               ) : null}
                               <a
@@ -903,14 +932,18 @@ export function ConnectorsSpace({
                                 className="control-button control-button-primary"
                                 data-testid="connector-consent-link"
                               >
-                                Poursuivre l’autorisation dans le navigateur
+                                {t(
+                                  "ui.spaces.ConnectorsSpace.poursuivre_l_autorisation_da_abfd1e",
+                                )}{" "}
                               </a>
                               <Button className="control-button" onPress={refreshConnection}>
-                                Vérifier l’avancement
+                                {t("ui.spaces.ConnectorsSpace.verifier_l_avancement_2aa30f")}{" "}
                               </Button>
                             </div>
                             <input
-                              aria-label="Adresse d’autorisation OAuth"
+                              aria-label={t(
+                                "ui.spaces.ConnectorsSpace.adresse_d_autorisation_oauth_7a960a",
+                              )}
                               className="control-input mono"
                               readOnly
                               value={data.consentUrl}
@@ -923,17 +956,19 @@ export function ConnectorsSpace({
                             data-testid="connector-consent-instructions"
                           >
                             {!remoteOauthAllowed
-                              ? "L’autorisation OAuth interactive depuis ce navigateur distant est désactivée : finalisez la connexion depuis le poste hôte local ou demandez à l’administrateur de configurer la référence de secret."
-                              : "Aucune adresse de consentement externe n’a été fournie par le service : actualisez l’état ou vérifiez la configuration du fournisseur."}
+                              ? t("ui.spaces.ConnectorsSpace.l_autorisation_oauth_interac_72d83e")
+                              : t("ui.spaces.ConnectorsSpace.aucune_adresse_de_consenteme_a227d7")}
                           </p>
                         )
                       ) : null}
                       {data.state === "user_action_required" && expiresLabel ? (
-                        <p className="catalog-caption">Expire le {expiresLabel}.</p>
+                        <p className="catalog-caption">
+                          {t("ui.spaces.ConnectorsSpace.expire_le_3efe13")} {expiresLabel}.
+                        </p>
                       ) : null}
                       {data.state === "expired" ? (
                         <p className="catalog-caption">
-                          La tentative a expiré : relancez une connexion dans « Ajouter un compte ».
+                          {t("ui.spaces.ConnectorsSpace.la_tentative_a_expire_relanc_071555")}{" "}
                         </p>
                       ) : null}
                       {data.failureReasonCode ? (
@@ -941,7 +976,8 @@ export function ConnectorsSpace({
                           className="catalog-caption mono"
                           data-testid="connector-failure-reason-code"
                         >
-                          Code d’échec : {data.failureReasonCode}
+                          {t("ui.spaces.ConnectorsSpace.code_d_echec_82e5b4")}{" "}
+                          {data.failureReasonCode}
                         </p>
                       ) : null}
                       {isTerminal ? (
@@ -952,7 +988,7 @@ export function ConnectorsSpace({
                               setConnectionId(null);
                             }}
                           >
-                            Fermer ce suivi
+                            {t("ui.spaces.ConnectorsSpace.fermer_ce_suivi_c030a1")}{" "}
                           </Button>
                         </div>
                       ) : null}
@@ -982,7 +1018,7 @@ export function ConnectorsSpace({
                       });
                     }}
                   >
-                    Annuler la tentative
+                    {t("ui.spaces.ConnectorsSpace.annuler_la_tentative_69f53e")}{" "}
                   </Button>
                 </div>
               ) : null}
@@ -993,7 +1029,7 @@ export function ConnectorsSpace({
               {accountResources.length > 0 ? (
                 <>
                   <SmartField
-                    label="Document à synchroniser"
+                    label={t("ui.spaces.ConnectorsSpace.document_a_synchroniser_a36c9d")}
                     options={accountResources.map((resource) => ({
                       value: resource.id,
                       label: resource.title,
@@ -1015,7 +1051,7 @@ export function ConnectorsSpace({
                           setResourcesCursor(nextAccountResourcesCursor);
                         }}
                       >
-                        Charger plus de documents
+                        {t("ui.spaces.ConnectorsSpace.charger_plus_de_documents_555f9a")}{" "}
                       </Button>
                     </div>
                   ) : null}
@@ -1027,10 +1063,10 @@ export function ConnectorsSpace({
                   role="alert"
                   data-testid="connector-resources-error"
                 >
-                  <span>Impossible de charger la liste des documents de ce compte.</span>
+                  <span>{t("ui.spaces.ConnectorsSpace.impossible_de_charger_la_lis_498d91")}</span>
                   <div className="space-actions">
                     <Button className="control-button" onPress={refreshResources}>
-                      Réessayer la lecture des documents
+                      {t("ui.spaces.ConnectorsSpace.reessayer_la_lecture_des_doc_34c378")}{" "}
                     </Button>
                     {resourcesCursor ? (
                       <Button
@@ -1039,7 +1075,7 @@ export function ConnectorsSpace({
                           setResourcesCursor(null);
                         }}
                       >
-                        Revenir à la première page des documents
+                        {t("ui.spaces.ConnectorsSpace.revenir_a_la_premiere_page_d_7cf170")}{" "}
                       </Button>
                     ) : null}
                   </div>
@@ -1059,7 +1095,7 @@ export function ConnectorsSpace({
                     });
                   }}
                 >
-                  Vérifier la connexion
+                  {t("ui.spaces.ConnectorsSpace.verifier_la_connexion_c1364e")}{" "}
                 </Button>
                 <Button
                   className="control-button"
@@ -1079,8 +1115,10 @@ export function ConnectorsSpace({
                   }}
                 >
                   {selectedResource
-                    ? `Synchroniser « ${selectedResource.title} »`
-                    : "Actualiser le premier document admissible"}
+                    ? t("ui.spaces.ConnectorsSpace.synchroniser_p0_d0b8ba", {
+                        p0: selectedResource.title,
+                      })
+                    : t("ui.spaces.ConnectorsSpace.actualiser_le_premier_docume_ff1fa1")}
                 </Button>
               </div>
               {!selectedActiveAccount ? (
@@ -1090,21 +1128,27 @@ export function ConnectorsSpace({
                   data-testid="connector-sync-inactive-notice"
                 >
                   {accountStateGuidance.get(selectedAccount.status) ??
-                    `Le compte ${selectedName} n’est pas actif : reconnectez-le via « Ajouter un compte » avant de lancer une synchronisation.`}
+                    t("ui.spaces.ConnectorsSpace.le_compte_p0_n_est_pas_actif_4f6b14", {
+                      p0: selectedName,
+                    })}
                 </p>
               ) : !activeProject ? (
                 <p className="catalog-caption">
-                  Sélectionnez un projet actif pour synchroniser un document de {selectedName}.
+                  {t("ui.spaces.ConnectorsSpace.selectionnez_un_projet_actif_65860a")}{" "}
+                  {selectedName}.
                 </p>
               ) : !selectedResource ? (
                 <p className="catalog-caption">
-                  Sans document spécifique listé, la synchronisation cible le premier document
-                  accessible pour {selectedName}.
+                  {t("ui.spaces.ConnectorsSpace.sans_document_specifique_lis_3a46c2")}{" "}
+                  {selectedName}.
                 </p>
               ) : null}
-              <CatalogDetails title={`Déconnecter ${selectedName}`}>
+              <CatalogDetails
+                title={t("ui.spaces.ConnectorsSpace.deconnecter_p0_500397", { p0: selectedName })}
+              >
                 <p className="catalog-caption">
-                  Retirer le compte « {selectedName} » de cette installation d’Unleash.
+                  {t("ui.spaces.ConnectorsSpace.retirer_le_compte_256f4e")} {selectedName}{" "}
+                  {t("ui.spaces.ConnectorsSpace.de_cette_installation_d_unle_84dcfd")}{" "}
                 </p>
                 <div className="space-actions">
                   <Button
@@ -1120,7 +1164,7 @@ export function ConnectorsSpace({
                       });
                     }}
                   >
-                    Déconnecter localement
+                    {t("ui.spaces.ConnectorsSpace.deconnecter_localement_0244f7")}{" "}
                   </Button>
                 </div>
               </CatalogDetails>
@@ -1128,11 +1172,14 @@ export function ConnectorsSpace({
           ) : null}
         </section>
 
-        <section className="catalog-pane" aria-label="Dossiers autorisés">
-          <h3>Dossiers du projet</h3>
+        <section
+          className="catalog-pane"
+          aria-label={t("ui.spaces.ConnectorsSpace.dossiers_autorises_51d663")}
+        >
+          <h3>{t("ui.spaces.ConnectorsSpace.dossiers_du_projet_d80a68")}</h3>
           {!projectsDir.isGlobal && projectId === undefined && projectsDir.projects.length > 1 ? (
             <SmartField
-              label="Projet cible des portées"
+              label={t("ui.spaces.ConnectorsSpace.projet_cible_des_portees_d88157")}
               options={projectsDir.projects.map((project) => ({
                 value: project.id,
                 label: project.name,
@@ -1148,7 +1195,7 @@ export function ConnectorsSpace({
           {activeProject ? (
             <>
               <CatalogSteps
-                label="Source et périmètre de synchronisation"
+                label={t("ui.spaces.ConnectorsSpace.source_et_perimetre_de_synch_dbdd76")}
                 labels={[
                   selectedAccount ? selectedName : "Compte",
                   projectName ?? "Projet actif",
@@ -1160,15 +1207,18 @@ export function ConnectorsSpace({
                 emptyCheck={() =>
                   activeAssignments.length === 0 && inactiveAssignments.length === 0
                 }
-                emptyLabel="Aucun dossier autorisé pour ce projet."
-                loadingLabel="Chargement des dossiers…"
-                errorLabel="Impossible de lire les dossiers autorisés."
+                emptyLabel={t("ui.spaces.ConnectorsSpace.aucun_dossier_autorise_pour__50a7d4")}
+                loadingLabel={t("ui.spaces.ConnectorsSpace.chargement_des_dossiers_8d5a11")}
+                errorLabel={t("ui.spaces.ConnectorsSpace.impossible_de_lire_les_dossi_42b218")}
                 onRetry={refreshAssignments}
               >
                 {(page) => (
                   <>
                     {activeAssignments.length > 0 ? (
-                      <ul className="catalog-list" aria-label="Affectations actives">
+                      <ul
+                        className="catalog-list"
+                        aria-label={t("ui.spaces.ConnectorsSpace.affectations_actives_06e2af")}
+                      >
                         {activeAssignments.map((item) => {
                           const linkedAccount = item.connectorAccountId
                             ? allKnownAccounts.find((acc) => acc.id === item.connectorAccountId)
@@ -1183,7 +1233,7 @@ export function ConnectorsSpace({
                                 <span className="catalog-caption">
                                   {item.targetKind === "resource"
                                     ? "Ressource individuelle"
-                                    : "Dossier autorisé"}
+                                    : t("ui.spaces.ConnectorsSpace.dossier_autorise_8ca63f")}
                                   {accountCaption ? ` · ${accountCaption}` : ""}
                                 </span>
                               </div>
@@ -1193,11 +1243,20 @@ export function ConnectorsSpace({
                         })}
                       </ul>
                     ) : (
-                      <p className="space-empty-note">Aucun dossier actif pour ce projet.</p>
+                      <p className="space-empty-note">
+                        {t("ui.spaces.ConnectorsSpace.aucun_dossier_actif_pour_ce__aceae5")}
+                      </p>
                     )}
                     {inactiveAssignments.length > 0 ? (
-                      <CatalogDetails title="Affectations retirées ou révoquées">
-                        <ul className="catalog-list" aria-label="Historique des affectations">
+                      <CatalogDetails
+                        title={t("ui.spaces.ConnectorsSpace.affectations_retirees_ou_rev_7aa73b")}
+                      >
+                        <ul
+                          className="catalog-list"
+                          aria-label={t(
+                            "ui.spaces.ConnectorsSpace.historique_des_affectations_dff476",
+                          )}
+                        >
                           {inactiveAssignments.map((item) => (
                             <li key={item.id} className="catalog-row">
                               <div className="catalog-row-name">
@@ -1205,7 +1264,7 @@ export function ConnectorsSpace({
                                 <span className="catalog-caption">
                                   {item.targetKind === "resource"
                                     ? "Ressource individuelle"
-                                    : "Dossier"}
+                                    : t("nav.enterprise.workspaces")}
                                   {" · "}
                                   {accessModeLabel(item.mode)}
                                 </span>
@@ -1220,7 +1279,12 @@ export function ConnectorsSpace({
                       </CatalogDetails>
                     ) : null}
                     {page.nextCursor || assignmentsPagination.cursor ? (
-                      <div className="space-actions" aria-label="Pagination des affectations">
+                      <div
+                        className="space-actions"
+                        aria-label={t(
+                          "ui.spaces.ConnectorsSpace.pagination_des_affectations_30fedc",
+                        )}
+                      >
                         {assignmentsPagination.history.length > 0 ? (
                           <Button
                             className="control-button"
@@ -1231,7 +1295,7 @@ export function ConnectorsSpace({
                               }));
                             }}
                           >
-                            Page précédente
+                            {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                           </Button>
                         ) : null}
                         {assignmentsPagination.cursor ? (
@@ -1241,7 +1305,7 @@ export function ConnectorsSpace({
                               setAssignmentsPagination({ cursor: null, history: [] });
                             }}
                           >
-                            Première page
+                            {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                           </Button>
                         ) : null}
                         {page.nextCursor ? (
@@ -1255,7 +1319,7 @@ export function ConnectorsSpace({
                               }));
                             }}
                           >
-                            Page suivante
+                            {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                           </Button>
                         ) : null}
                       </div>
@@ -1271,7 +1335,7 @@ export function ConnectorsSpace({
                       setAssignmentsPagination({ cursor: null, history: [] });
                     }}
                   >
-                    Revenir à la première page des dossiers
+                    {t("ui.spaces.ConnectorsSpace.revenir_a_la_premiere_page_d_c94f12")}{" "}
                   </Button>
                 </div>
               ) : null}
@@ -1282,10 +1346,9 @@ export function ConnectorsSpace({
                   data-testid="connectors-k8s-workspace-note"
                 >
                   <span>
-                    Dans cet espace confiné Kubernetes, l’accès par chemin disque local est
-                    désactivé. Déposez vos documents directement dans votre dossier persistant{" "}
-                    <code className="mono">{persistentInfo.workspaceDir}</code> ou utilisez un
-                    connecteur autorisé.
+                    {t("ui.spaces.ConnectorsSpace.dans_cet_espace_confine_kube_979e87")}{" "}
+                    <code className="mono">{persistentInfo.workspaceDir}</code>{" "}
+                    {t("ui.spaces.ConnectorsSpace.ou_utilisez_un_connecteur_au_55b9d5")}{" "}
                   </span>
                 </div>
               ) : (
@@ -1297,7 +1360,7 @@ export function ConnectorsSpace({
                       role="status"
                       data-testid="connectors-folder-accounts-loading"
                     >
-                      Vérification des comptes connectés en cours…
+                      {t("ui.spaces.ConnectorsSpace.verification_des_comptes_con_f6a745")}{" "}
                     </p>
                   ) : accountsRead.state === "error" ? (
                     <p
@@ -1305,8 +1368,7 @@ export function ConnectorsSpace({
                       role="alert"
                       data-testid="connectors-folder-accounts-error"
                     >
-                      Impossible de vérifier les comptes connectés : réessayez la lecture dans «
-                      Comptes connectés » avant d’autoriser un dossier.
+                      {t("ui.spaces.ConnectorsSpace.impossible_de_verifier_les_c_dcc723")}{" "}
                     </p>
                   ) : !hasAnyActiveAccount ? (
                     <p
@@ -1314,8 +1376,7 @@ export function ConnectorsSpace({
                       role="note"
                       data-testid="connectors-folder-requires-account"
                     >
-                      Préalable requis : connectez d’abord un compte actif dans « Comptes connectés
-                      » avant d’autoriser un dossier pour ce projet.
+                      {t("ui.spaces.ConnectorsSpace.prealable_requis_connectez_d_4d9117")}{" "}
                     </p>
                   ) : unresolvedExplicitAccount ? (
                     <p
@@ -1323,20 +1384,27 @@ export function ConnectorsSpace({
                       role="note"
                       data-testid="connectors-folder-unresolved-account"
                     >
-                      Le compte ciblé dans l’adresse est introuvable : sélectionnez un compte actif
-                      ou effacez la sélection avant d’autoriser un dossier.
+                      {t("ui.spaces.ConnectorsSpace.le_compte_cible_dans_l_adres_e5ce4c")}{" "}
                     </p>
                   ) : null}
-                  <CatalogDetails title="Autoriser un dossier en lecture">
+                  <CatalogDetails
+                    title={t("ui.spaces.ConnectorsSpace.autoriser_un_dossier_en_lect_dcd665")}
+                  >
                     <p className="catalog-caption">
-                      Indiquez une racine documentaire du fournisseur (ex.{" "}
-                      <code className="mono">/Specs</code> ou un dossier de votre espace distant,
-                      distinct d’un chemin local sur votre poste).
-                      {selectedActiveAccount ? ` Compte cible : ${selectedName}.` : ""}
+                      {t("ui.spaces.ConnectorsSpace.indiquez_une_racine_document_bde286")}{" "}
+                      <code className="mono">/Specs</code>{" "}
+                      {t("ui.spaces.ConnectorsSpace.ou_un_dossier_de_votre_espac_2f7acf")}{" "}
+                      {selectedActiveAccount
+                        ? t("ui.spaces.ConnectorsSpace.compte_cible_p0_82ffec", {
+                            p0: selectedName,
+                          })
+                        : ""}
                     </p>
                     <SmartField
-                      label="Dossier à autoriser"
-                      placeholder="Ex. /Specs ou racine documentaire du fournisseur"
+                      label={t("ui.spaces.ConnectorsSpace.dossier_a_autoriser_a8fdd3")}
+                      placeholder={t(
+                        "ui.spaces.ConnectorsSpace.ex_specs_ou_racine_documenta_a22001",
+                      )}
                       options={folderSuggestions}
                       value={allowedRoot}
                       onValueChange={setAllowedRoot}
@@ -1352,10 +1420,10 @@ export function ConnectorsSpace({
                         {accountsRead.state === "loading" && accountsPage === undefined
                           ? "Chargement des comptes connecteurs en cours…"
                           : accountsRead.state === "error"
-                            ? "Lecture des comptes en échec : réessayez avant d’autoriser un dossier."
+                            ? t("ui.spaces.ConnectorsSpace.lecture_des_comptes_en_echec_1a8931")
                             : !hasAnyActiveAccount
-                              ? "Aucun compte connecteur actif : ajoutez d’abord un compte dans « Comptes connectés »."
-                              : "Sélectionnez un compte connecteur actif avant d’autoriser un dossier."}
+                              ? t("ui.spaces.ConnectorsSpace.aucun_compte_connecteur_acti_ab4e8a")
+                              : t("ui.spaces.ConnectorsSpace.selectionnez_un_compte_conne_b81d7b")}
                       </p>
                     ) : null}
                     <div className="space-actions">
@@ -1374,7 +1442,7 @@ export function ConnectorsSpace({
                           });
                         }}
                       >
-                        Autoriser ce dossier
+                        {t("ui.spaces.ConnectorsSpace.autoriser_ce_dossier_65395f")}{" "}
                       </Button>
                     </div>
                   </CatalogDetails>
@@ -1383,7 +1451,7 @@ export function ConnectorsSpace({
             </>
           ) : (
             <p className="catalog-empty">
-              Sélectionnez un projet pour consulter ses dossiers autorisés.
+              {t("ui.spaces.ConnectorsSpace.selectionnez_un_projet_pour__d9ea44")}{" "}
             </p>
           )}
         </section>

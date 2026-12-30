@@ -72,6 +72,7 @@ import {
   readUrlSearchParam,
   useUrlSearchParamSync,
 } from "./shared";
+import { t, useI18n } from "../i18n";
 
 const CATALOG_PAGE_SIZE = 60;
 
@@ -81,7 +82,9 @@ const DEFAULT_WORKFLOW_DRAFT_SOURCE = JSON.stringify(
     workflow_id: "wf.sample",
     version: 1,
     name: "workflow sample",
-    description: "workflow sample déterministe sans appel modèle.",
+    get description() {
+      return t("ui.spaces.WorkflowDraftsSection.workflow_sample_deterministe_b7fa29");
+    },
     model_policy: "forbidden",
     bindings: {},
     budget: {
@@ -97,7 +100,9 @@ const DEFAULT_WORKFLOW_DRAFT_SOURCE = JSON.stringify(
       id: "root",
       kind: "fail",
       code: "DONE",
-      message: "terminaison bornée",
+      get message() {
+        return t("ui.spaces.WorkflowDraftsSection.terminaison_bornee_c26ea2");
+      },
     },
     completion: {
       success_when: { op: "exists", path: "/results/root/status" },
@@ -277,7 +282,7 @@ function useProgressiveWorkflowPages<T>(
         const seen = new Set<string>();
         while (cursor) {
           if (seen.has(cursor)) {
-            throw new Error("Page de workflows répétée.");
+            throw new Error(t("ui.spaces.WorkflowDraftsSection.page_de_workflows_repetee_838ac8"));
           }
           seen.add(cursor);
           const page = await transport.executeQuery("ListWorkflows", {
@@ -542,7 +547,9 @@ function buildSimulationFixtures(
       if (!Array.isArray(parsed)) {
         return {
           fixtures,
-          error: `La collection de test ${path} doit être un tableau JSON (ex. [{"id": 1}]).`,
+          error: t("ui.spaces.WorkflowDraftsSection.la_collection_de_test_p0_doi_f5f4ea", {
+            p0: path,
+          }),
         };
       }
       setNestedPointer(fixtures, path, parsed);
@@ -570,11 +577,17 @@ function classifyDraftRunReceipt(
   const rec = asOptionalRecord(outer.receipt) ?? outer;
   const receiptCommandId = readString(rec, "command_id");
   if (receiptCommandId && receiptCommandId !== expectedCommandId) {
-    return { verdict: "inconclusive", rawState: "commande différente" };
+    return {
+      verdict: "inconclusive",
+      rawState: t("ui.spaces.WorkflowDraftsSection.commande_differente_1f71b6"),
+    };
   }
   const receiptAggregateId = readString(rec, "aggregate_id");
   if (receiptAggregateId && expectedRunId && receiptAggregateId !== expectedRunId) {
-    return { verdict: "inconclusive", rawState: "exécution différente" };
+    return {
+      verdict: "inconclusive",
+      rawState: t("ui.spaces.WorkflowDraftsSection.execution_differente_d351c2"),
+    };
   }
   const rawState = readString(rec, "state", "inconnu");
   const normalized = rawState.toLowerCase();
@@ -617,6 +630,7 @@ function WorkflowActionConfirmModal({
   readonly feedback?: ReactNode;
   readonly children: (safeButtonRef: RefObject<HTMLButtonElement | null>) => ReactNode;
 }) {
+  useI18n();
   const openerRef = useRef<HTMLElement | null>(null);
   const safeButtonRef = useRef<HTMLButtonElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -740,6 +754,7 @@ export function WorkflowDraftsSection({
   restoredSnapshot?: { readonly snapshot: LocalDraftSnapshot; readonly nonce: number } | undefined;
   onRestoredSnapshotConsumed?: ((nonce: number) => void) | undefined;
 }) {
+  const { t } = useI18n();
   const navigationTarget = useContext(NavigationTargetContext);
   const { dataWorkspaceScope, remoteSession } = useRuntimeContext();
   const readOnlySession = remoteSession?.read_only === true;
@@ -1220,7 +1235,7 @@ export function WorkflowDraftsSection({
           (revision !== undefined && latestRevision !== revision) ||
           typeof row.text !== "string"
         ) {
-          throw new Error("Le brouillon relu ne correspond pas à la révision demandée.");
+          throw new Error(t("ui.spaces.WorkflowDraftsSection.le_brouillon_relu_ne_corresp_9463b6"));
         }
         const loadedText = row.text;
         const source = parseWorkflowSource(loadedText);
@@ -1267,7 +1282,7 @@ export function WorkflowDraftsSection({
         setDraftReadBusy(false);
       }
     },
-    [activeProject, clearValidation, draftReadBusy, transport],
+    [activeProject, clearValidation, draftReadBusy, transport, t],
   );
 
   // AUI-3110 & AUI-4595 : relire automatiquement le brouillon ciblé par ?draft=<uuid> au montage sans afficher wf.sample.
@@ -1586,10 +1601,10 @@ export function WorkflowDraftsSection({
           initialRevision: targetRun.revision,
           reason:
             op === "CancelRun"
-              ? "Annulation demandée depuis Workflows"
+              ? t("ui.spaces.WorkflowDraftsSection.annulation_demandee_depuis_w_0968db")
               : op === "PauseRun"
-                ? "Pause demandée depuis Workflows"
-                : "Reprise demandée depuis Workflows",
+                ? t("ui.spaces.WorkflowDraftsSection.pause_demandee_depuis_workfl_d39a0e")
+                : t("ui.spaces.WorkflowDraftsSection.reprise_demandee_depuis_work_2506bb"),
           setFeedback: setTargetFeedback,
           onSuccess: () => {
             refresh();
@@ -1601,7 +1616,7 @@ export function WorkflowDraftsSection({
         setRunControlBusy(false);
       }
     },
-    [activeProject, onMutation, refresh, runControlFeedbackByRun, transport],
+    [activeProject, onMutation, refresh, runControlFeedbackByRun, transport, t],
   );
 
   // AUI-1175 & AUI-1196 : commandes d’exécution conditionnées à l’état de la cible et bloquées si outcome_unknown.
@@ -1844,9 +1859,7 @@ export function WorkflowDraftsSection({
     // AUI-4589 : en cas d’import JSON dans un projet actif, attendre la confirmation serveur avant d’écraser le brouillon local.
     if (options?.preserveOnCreateFailure && activeProject) {
       if (blockingCommand || draftReadBusy) {
-        setDraftReadError(
-          "Une autre opération est en cours : patientez avant d’importer une définition JSON.",
-        );
+        setDraftReadError(t("ui.spaces.WorkflowDraftsSection.une_autre_operation_est_en_c_74e238"));
         return;
       }
       pendingCommittedImportRef.current = {
@@ -1870,7 +1883,7 @@ export function WorkflowDraftsSection({
             if (pendingCommittedImportRef.current?.draftId === freshDraftId) {
               pendingCommittedImportRef.current = null;
               setDraftReadError(
-                "La création du workflow importé a été refusée : votre brouillon local précédent est conservé.",
+                t("ui.spaces.WorkflowDraftsSection.la_creation_du_workflow_impo_9b461d"),
               );
             }
             return;
@@ -2004,7 +2017,7 @@ export function WorkflowDraftsSection({
   async function handleSimulateFromWorkbench() {
     if (!activeProject) {
       setDryRunMissingProjectError(
-        "Sélectionnez un projet pour valider et simuler ce brouillon côté service.",
+        t("ui.spaces.WorkflowDraftsSection.selectionnez_un_projet_pour__d77e17"),
       );
       return;
     }
@@ -2055,7 +2068,9 @@ export function WorkflowDraftsSection({
 
   async function handleValidateSyntaxFromWorkbench() {
     if (!activeProject) {
-      setDryRunMissingProjectError("Sélectionnez un projet pour valider la syntaxe côté service.");
+      setDryRunMissingProjectError(
+        t("ui.spaces.WorkflowDraftsSection.selectionnez_un_projet_pour__d9f842"),
+      );
       return;
     }
     if (blockingCommand || draftReadBusy) return;
@@ -2141,17 +2156,14 @@ export function WorkflowDraftsSection({
         role="alert"
         data-testid="workflow-backup-download-error"
       >
-        <span>
-          Impossible de lancer le téléchargement de la copie locale (.json). Vérifiez les
-          autorisations du navigateur ou réessayez avant de remplacer votre brouillon.
-        </span>
+        <span>{t("ui.spaces.WorkflowDraftsSection.impossible_de_lancer_le_tele_d84304")} </span>
         <Button
           className="control-button"
           onPress={() => {
             downloadLocalBackupJson();
           }}
         >
-          Réessayer la sauvegarde (.json)
+          {t("ui.spaces.WorkflowDraftsSection.reessayer_la_sauvegarde_json_d16647")}{" "}
         </Button>
       </div>
     ) : backupDownloadStatus === "started" ? (
@@ -2161,7 +2173,7 @@ export function WorkflowDraftsSection({
         aria-live="polite"
         data-testid="workflow-backup-download-started"
       >
-        Téléchargement de la copie locale (.json) lancé.
+        {t("ui.spaces.WorkflowDraftsSection.telechargement_de_la_copie_l_05c809")}{" "}
       </p>
     ) : null;
 
@@ -2203,8 +2215,8 @@ export function WorkflowDraftsSection({
       ? validationReport.diagnostics.map((d) => d.message).join(" · ")
       : (draftReadError ??
         (definition === null
-          ? "La définition JSON du workflow contient une erreur de syntaxe."
-          : "Vérifiez la cohérence des étapes, de la politique IA et du budget borné."));
+          ? t("ui.spaces.WorkflowDraftsSection.la_definition_json_du_workfl_a8dd2a")
+          : t("ui.spaces.WorkflowDraftsSection.verifiez_la_coherence_des_et_7eef4b")));
 
   function openEditor(nodeId?: string) {
     if (!expert.current) return;
@@ -2241,11 +2253,11 @@ export function WorkflowDraftsSection({
   return (
     <section
       className="panel-card space-panel workflow-draft-panel"
-      aria-label="Brouillons, validation et publication"
+      aria-label={t("ui.spaces.WorkflowDraftsSection.brouillons_validation_et_pub_1bd734")}
     >
       <div className="panel-header">
         <div>
-          <h3 className="panel-title">Créer un workflow</h3>
+          <h3 className="panel-title">{t("ui.spaces.ChatSpace.creer_un_workflow_22f995")}</h3>
           {draftRevision > 0 ? (
             <p className="space-subtitle">
               {readString(definition ?? {}, "name", workflowLabel(workflowId))}
@@ -2275,7 +2287,11 @@ export function WorkflowDraftsSection({
             onPress={exportDraftMarkdown}
           >
             <Download size={14} strokeWidth={1.85} aria-hidden="true" />
-            <span>{isSamplePlaceholder ? "Exporter l’exemple (.md)" : "Exporter .md"}</span>
+            <span>
+              {isSamplePlaceholder
+                ? t("ui.spaces.WorkflowDraftsSection.exporter_l_exemple_md_e09945")
+                : t("ui.spaces.ChatSpace.exporter_md_98fea6")}
+            </span>
           </Button>
           <AiLogicAssistButton
             transport={transport}
@@ -2285,7 +2301,13 @@ export function WorkflowDraftsSection({
             currentValue={draftSource}
             modelPolicy={currentModelPolicy}
             compact
-            {...(readOnlySession ? { buttonLabel: "Consulter le diagnostic hors-ligne" } : {})}
+            {...(readOnlySession
+              ? {
+                  buttonLabel: t(
+                    "ui.spaces.WorkflowDraftsSection.consulter_le_diagnostic_hors_0b56fc",
+                  ),
+                }
+              : {})}
             onApplyProposal={
               readOnlySession
                 ? undefined
@@ -2307,7 +2329,7 @@ export function WorkflowDraftsSection({
                 resetDraft();
               }}
             >
-              Nouveau brouillon
+              {t("ui.spaces.SkillDraftEditor.nouveau_brouillon_e5cde1")}{" "}
             </Button>
           ) : null}
         </div>
@@ -2316,10 +2338,13 @@ export function WorkflowDraftsSection({
       {/* AUI-0779, AUI-4597 & AUI-5215 : dialogue modal accessible avant remplacement par un autre modèle */}
       <WorkflowActionConfirmModal
         open={pendingPresetReplace !== null}
-        title="Modifications locales non enregistrées"
+        title={t("ui.spaces.AutomationsSpace.modifications_locales_non_en_160147")}
         description={
           pendingPresetReplace
-            ? `Charger « ${pendingPresetReplace.title} » remplacera vos modifications locales${activeProject ? " et créera un nouveau brouillon dans le projet actif" : ""}.`
+            ? t("ui.spaces.WorkflowDraftsSection.charger_p0_remplacera_vos_mo_d165d2", {
+                p0: pendingPresetReplace.title,
+                p1: activeProject ? " et créera un nouveau brouillon dans le projet actif" : "",
+              })
             : ""
         }
         ariaLabel="Remplacer les modifications non enregistrées par un modèle"
@@ -2342,11 +2367,11 @@ export function WorkflowDraftsSection({
                   });
                 }}
               >
-                Enregistrer puis charger ce modèle
+                {t("ui.spaces.WorkflowDraftsSection.enregistrer_puis_charger_ce__e3051c")}{" "}
               </Button>
             ) : null}
             <Button className="control-button" onPress={downloadLocalBackupJson}>
-              Conserver une copie (.json)
+              {t("ui.spaces.WorkflowDraftsSection.conserver_une_copie_json_c754da")}{" "}
             </Button>
             {pendingPresetReplace ? (
               <Button
@@ -2357,7 +2382,9 @@ export function WorkflowDraftsSection({
                   activateDraftSource(buildWorkflowTierSource(preset));
                 }}
               >
-                Remplacer sans enregistrer
+                {t(
+                  "ui.components.workflows.WorkflowTierGallery.remplacer_sans_enregistrer_0a0f83",
+                )}{" "}
               </Button>
             ) : null}
             <button
@@ -2368,7 +2395,7 @@ export function WorkflowDraftsSection({
                 setPendingPresetReplace(null);
               }}
             >
-              Annuler
+              {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </button>
           </>
         )}
@@ -2377,8 +2404,8 @@ export function WorkflowDraftsSection({
       {/* AUI-1180, AUI-4597 & AUI-5215 : dialogue modal accessible avant Nouveau brouillon si dirty */}
       <WorkflowActionConfirmModal
         open={confirmResetOpen}
-        title="Modifications non enregistrées dans ce brouillon"
-        description="Créer un nouveau brouillon effacera vos modifications locales non enregistrées."
+        title={t("ui.spaces.WorkflowDraftsSection.modifications_non_enregistre_737002")}
+        description={t("ui.spaces.WorkflowDraftsSection.creer_un_nouveau_brouillon_e_e7be9b")}
         ariaLabel="Confirmer la réinitialisation du brouillon"
         testId="workflow-reset-draft-confirm"
         feedback={backupDownloadFeedback}
@@ -2398,11 +2425,11 @@ export function WorkflowDraftsSection({
                   });
                 }}
               >
-                Enregistrer puis réinitialiser
+                {t("ui.spaces.WorkflowDraftsSection.enregistrer_puis_reinitialis_4f32f0")}{" "}
               </Button>
             ) : null}
             <Button className="control-button" onPress={downloadLocalBackupJson}>
-              Conserver une copie (.json)
+              {t("ui.spaces.WorkflowDraftsSection.conserver_une_copie_json_c754da")}{" "}
             </Button>
             <Button
               className="control-button control-button-danger"
@@ -2411,7 +2438,7 @@ export function WorkflowDraftsSection({
                 resetDraft();
               }}
             >
-              Réinitialiser sans enregistrer
+              {t("ui.spaces.WorkflowDraftsSection.reinitialiser_sans_enregistr_728871")}{" "}
             </Button>
             <button
               ref={safeButtonRef}
@@ -2421,7 +2448,7 @@ export function WorkflowDraftsSection({
                 setConfirmResetOpen(false);
               }}
             >
-              Annuler
+              {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </button>
           </>
         )}
@@ -2430,8 +2457,8 @@ export function WorkflowDraftsSection({
       {/* AUI-4589 & AUI-5215 : confirmation accessible avant import JSON sur un brouillon modifié */}
       <WorkflowActionConfirmModal
         open={pendingImportReplace !== null}
-        title="Modifications non enregistrées avant import JSON"
-        description="Importer cette définition JSON remplacera votre brouillon courant après création. Choisissez comment traiter vos modifications locales."
+        title={t("ui.spaces.WorkflowDraftsSection.modifications_non_enregistre_cbf226")}
+        description={t("ui.spaces.WorkflowDraftsSection.importer_cette_definition_js_982300")}
         ariaLabel="Confirmer l’import JSON sur un brouillon modifié"
         testId="workflow-import-replace-confirm"
         feedback={backupDownloadFeedback}
@@ -2457,11 +2484,11 @@ export function WorkflowDraftsSection({
                   });
                 }}
               >
-                Enregistrer puis importer
+                {t("ui.spaces.WorkflowDraftsSection.enregistrer_puis_importer_2b4b67")}{" "}
               </Button>
             ) : null}
             <Button className="control-button" onPress={downloadLocalBackupJson}>
-              Conserver une copie (.json)
+              {t("ui.spaces.WorkflowDraftsSection.conserver_une_copie_json_c754da")}{" "}
             </Button>
             {pendingImportReplace ? (
               <Button
@@ -2475,7 +2502,7 @@ export function WorkflowDraftsSection({
                   });
                 }}
               >
-                Importer sans enregistrer
+                {t("ui.spaces.WorkflowDraftsSection.importer_sans_enregistrer_540c86")}{" "}
               </Button>
             ) : null}
             <button
@@ -2486,7 +2513,7 @@ export function WorkflowDraftsSection({
                 setPendingImportReplace(null);
               }}
             >
-              Annuler
+              {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </button>
           </>
         )}
@@ -2495,10 +2522,12 @@ export function WorkflowDraftsSection({
       {/* AUI-4590 & AUI-5215 : confirmation accessible avant de basculer vers un autre brouillon (y compris le brouillon en conflit) */}
       <WorkflowActionConfirmModal
         open={pendingSwitchDraft !== null}
-        title="Modifications non enregistrées avant changement de brouillon"
+        title={t("ui.spaces.WorkflowDraftsSection.modifications_non_enregistre_dfe2b6")}
         description={
           pendingSwitchDraft
-            ? `Ouvrir ${pendingSwitchDraft.label} remplacera vos modifications locales non enregistrées sur le brouillon courant.`
+            ? t("ui.spaces.WorkflowDraftsSection.ouvrir_p0_remplacera_vos_mod_325641", {
+                p0: pendingSwitchDraft.label,
+              })
             : ""
         }
         ariaLabel="Confirmer le changement de brouillon"
@@ -2521,11 +2550,11 @@ export function WorkflowDraftsSection({
                   });
                 }}
               >
-                Enregistrer puis ouvrir
+                {t("ui.spaces.WorkflowDraftsSection.enregistrer_puis_ouvrir_abb1e5")}{" "}
               </Button>
             ) : null}
             <Button className="control-button" onPress={downloadLocalBackupJson}>
-              Conserver une copie (.json)
+              {t("ui.spaces.WorkflowDraftsSection.conserver_une_copie_json_c754da")}{" "}
             </Button>
             {pendingSwitchDraft ? (
               <Button
@@ -2536,7 +2565,7 @@ export function WorkflowDraftsSection({
                   void loadDraft(nextTarget);
                 }}
               >
-                Ouvrir sans enregistrer
+                {t("ui.spaces.WorkflowDraftsSection.ouvrir_sans_enregistrer_ddec20")}{" "}
               </Button>
             ) : null}
             <button
@@ -2547,7 +2576,7 @@ export function WorkflowDraftsSection({
                 setPendingSwitchDraft(null);
               }}
             >
-              Annuler
+              {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </button>
           </>
         )}
@@ -2556,8 +2585,8 @@ export function WorkflowDraftsSection({
       {/* AUI-4496 & AUI-5215 : garde défensive si une création externe arrive alors que le brouillon courant est modifié */}
       <WorkflowActionConfirmModal
         open={pendingCreatedDraftReplace !== null}
-        title="Un autre brouillon vient d’être créé"
-        description="Votre brouillon courant contient des modifications non enregistrées. Voulez-vous ouvrir le nouveau brouillon ou conserver vos modifications locales ?"
+        title={t("ui.spaces.WorkflowDraftsSection.un_autre_brouillon_vient_d_e_ce9df8")}
+        description={t("ui.spaces.WorkflowDraftsSection.votre_brouillon_courant_cont_f8aa87")}
         ariaLabel="Confirmer l’ouverture d’un brouillon créé"
         testId="workflow-drafts-created-replace-confirm"
         feedback={backupDownloadFeedback}
@@ -2580,11 +2609,11 @@ export function WorkflowDraftsSection({
                   });
                 }}
               >
-                Enregistrer puis ouvrir le nouveau brouillon
+                {t("ui.spaces.WorkflowDraftsSection.enregistrer_puis_ouvrir_le_n_fbf684")}{" "}
               </Button>
             ) : null}
             <Button className="control-button" onPress={downloadLocalBackupJson}>
-              Conserver une copie (.json)
+              {t("ui.spaces.WorkflowDraftsSection.conserver_une_copie_json_c754da")}{" "}
             </Button>
             {pendingCreatedDraftReplace ? (
               <Button
@@ -2595,7 +2624,7 @@ export function WorkflowDraftsSection({
                   applyCreatedDraftPayload(incoming);
                 }}
               >
-                Ouvrir sans enregistrer
+                {t("ui.spaces.WorkflowDraftsSection.ouvrir_sans_enregistrer_ddec20")}{" "}
               </Button>
             ) : null}
             <button
@@ -2608,7 +2637,7 @@ export function WorkflowDraftsSection({
                 if (cancelled) onCreatedDraftConsumed?.(cancelled.nonce);
               }}
             >
-              Annuler
+              {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </button>
           </>
         )}
@@ -2616,18 +2645,21 @@ export function WorkflowDraftsSection({
 
       {markdownExportFailed ? (
         <p className="space-error-box" role="alert">
-          Le dernier téléchargement Markdown a échoué. Réessayez.
+          {t("ui.spaces.WorkflowDraftsSection.le_dernier_telechargement_ma_7e9177")}{" "}
         </p>
       ) : null}
 
       {/* AUI-1187 : nommer la dernière étape « Publier » et non « Lancer » */}
-      <ol className="workflow-stages" aria-label="Étapes de création">
+      <ol
+        className="workflow-stages"
+        aria-label={t("ui.spaces.WorkflowDraftsSection.etapes_de_creation_8c0acf")}
+      >
         {(
           [
-            ["goal", "Objectif et données"],
-            ["graph", "Étapes sur le graphe"],
-            ["review", "Vérification"],
-            ["publish", "Publier"],
+            ["goal", t("ui.spaces.WorkflowDraftsSection.objectif_et_donnees_2b8b51")],
+            ["graph", t("ui.spaces.WorkflowDraftsSection.etapes_sur_le_graphe_d8f551")],
+            ["review", t("ui.spaces.WorkflowDraftsSection.verification_bb27ab")],
+            ["publish", t("ui.spaces.WorkflowDraftsSection.publier_34e6b1")],
           ] as const
         ).map(([id, label]) => (
           <li key={id} aria-current={stage === id ? "step" : undefined}>
@@ -2642,24 +2674,26 @@ export function WorkflowDraftsSection({
           data-testid="workflow-workspace-scope-badge"
           title={workflowWorkspaceTooltip}
         >
-          <span className="badge">Espace : {workflowWorkspaceLabel}</span>{" "}
+          <span className="badge">
+            {t("ui.spaces.WorkflowDraftsSection.espace_39ec26")} {workflowWorkspaceLabel}
+          </span>{" "}
           <span>{workflowWorkspaceTooltip}</span>
         </div>
       ) : null}
 
       {!activeProject ? (
         <p className="space-empty-note">
-          Choisissez un projet dans la barre du haut pour enregistrer un brouillon.
+          {t("ui.spaces.WorkflowDraftsSection.choisissez_un_projet_dans_la_3279ce")}{" "}
         </p>
       ) : null}
 
       {pendingIntent ? (
         <div className="space-receipt-card" role="status">
           <p>
-            Une réponse est prête à devenir un workflow.{" "}
+            {t("ui.spaces.WorkflowDraftsSection.une_reponse_est_prete_a_deve_b0f9ac")}{" "}
             {dirty
               ? "Enregistrez vos modifications actuelles pour ouvrir le nouveau brouillon."
-              : "Votre brouillon actuel reste enregistré."}
+              : t("ui.spaces.WorkflowDraftsSection.votre_brouillon_actuel_reste_6d8cb9")}
           </p>
           <Button
             className="control-button"
@@ -2672,7 +2706,7 @@ export function WorkflowDraftsSection({
               setPendingIntent(null);
             }}
           >
-            Utiliser la réponse pour un nouveau brouillon
+            {t("ui.spaces.WorkflowDraftsSection.utiliser_la_reponse_pour_un__952bb4")}{" "}
           </Button>
         </div>
       ) : null}
@@ -2680,7 +2714,7 @@ export function WorkflowDraftsSection({
       {/* AUI-3110 : distinguer attente / erreur d’un ?draft=<uuid> de la définition d’exemple */}
       {urlDraftLoadState === "loading" ? (
         <p className="space-muted" role="status" data-testid="workflow-url-draft-loading">
-          Chargement du brouillon demandé…
+          {t("ui.spaces.WorkflowDraftsSection.chargement_du_brouillon_dema_2bf009")}{" "}
         </p>
       ) : urlDraftLoadState === "error" ? (
         <div
@@ -2688,7 +2722,9 @@ export function WorkflowDraftsSection({
           role="alert"
           data-testid="workflow-url-draft-error"
         >
-          <strong>Impossible de relire le brouillon demandé dans l’adresse.</strong>
+          <strong>
+            {t("ui.spaces.WorkflowDraftsSection.impossible_de_relire_le_brou_d7f759")}
+          </strong>
           <p>{draftReadError ?? "Ce brouillon est introuvable ou inaccessible dans ce projet."}</p>
           <div className="space-actions">
             {requestedUrlDraftId && activeProject ? (
@@ -2699,11 +2735,11 @@ export function WorkflowDraftsSection({
                   void loadDraft(requestedUrlDraftId, undefined, { fromUrl: true });
                 }}
               >
-                Réessayer la lecture
+                {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
               </Button>
             ) : null}
             <Button className="control-button control-button-primary" onPress={resetDraft}>
-              Créer un nouveau brouillon
+              {t("ui.spaces.WorkflowDraftsSection.creer_un_nouveau_brouillon_45c443")}{" "}
             </Button>
           </div>
         </div>
@@ -2736,22 +2772,25 @@ export function WorkflowDraftsSection({
               <details className="q20-tech-details">
                 <summary>
                   {intentEditedFromChat
-                    ? "Intention issue d’une réponse assistant (modifiée localement)"
-                    : "Intention issue d’une réponse assistant"}
+                    ? t("ui.spaces.WorkflowDraftsSection.intention_issue_d_une_repons_6b9781")
+                    : t("ui.spaces.WorkflowDraftsSection.intention_issue_d_une_repons_2f341d")}
                 </summary>
                 <p>
-                  Message source · <code>{intentSource}</code>
+                  {t("ui.spaces.WorkflowDraftsSection.message_source_428f7a")}{" "}
+                  <code>{intentSource}</code>
                 </p>
               </details>
             ) : null}
             <label className="space-field">
-              <span>Que voulez-vous automatiser ?</span>
+              <span>{t("ui.spaces.WorkflowDraftsSection.que_voulez_vous_automatiser_a6730d")}</span>
               <textarea
                 className="control-input"
                 rows={3}
                 value={intent}
                 readOnly={readOnlySession}
-                placeholder="Décrivez le résultat attendu et les données de départ…"
+                placeholder={t(
+                  "ui.spaces.WorkflowDraftsSection.decrivez_le_resultat_attendu_1a0f33",
+                )}
                 onChange={(event) => {
                   if (readOnlySession) return;
                   setIntent(event.currentTarget.value);
@@ -2761,14 +2800,13 @@ export function WorkflowDraftsSection({
             </label>
             {readOnlySession ? (
               <p className="space-muted">
-                Session lecture seule : la rédaction et la création depuis un objectif sont
-                désactivées.
+                {t("ui.spaces.WorkflowDraftsSection.session_lecture_seule_la_red_36c1ff")}{" "}
               </p>
             ) : null}
             <div
               className="workflow-intent-suggestions"
               role="group"
-              aria-label="Exemples d’objectifs"
+              aria-label={t("ui.spaces.WorkflowDraftsSection.exemples_d_objectifs_a831c2")}
             >
               {INTENT_SUGGESTIONS.map((suggestion) => (
                 <Button
@@ -2798,10 +2836,13 @@ export function WorkflowDraftsSection({
             </div>
             <WorkflowActionConfirmModal
               open={pendingIntentSuggestion !== null}
-              title="Remplacer l’objectif actuel ?"
+              title={t("ui.spaces.WorkflowDraftsSection.remplacer_l_objectif_actuel_b9a4de")}
               description={
                 pendingIntentSuggestion
-                  ? `Remplacer votre objectif actuel par l’exemple « ${pendingIntentSuggestion} » ?${intentSource ? " La provenance issue du chat sera retirée." : ""}`
+                  ? t("ui.spaces.WorkflowDraftsSection.remplacer_votre_objectif_act_7b2440", {
+                      p0: pendingIntentSuggestion,
+                      p1: intentSource ? " La provenance issue du chat sera retirée." : "",
+                    })
                   : ""
               }
               ariaLabel="Remplacer l’objectif actuel"
@@ -2822,7 +2863,7 @@ export function WorkflowDraftsSection({
                         setPendingIntentSuggestion(null);
                       }}
                     >
-                      Remplacer par cet exemple
+                      {t("ui.spaces.WorkflowDraftsSection.remplacer_par_cet_exemple_39f1a1")}{" "}
                     </Button>
                   ) : null}
                   <button
@@ -2833,7 +2874,7 @@ export function WorkflowDraftsSection({
                       setPendingIntentSuggestion(null);
                     }}
                   >
-                    Conserver mon texte
+                    {t("ui.spaces.WorkflowDraftsSection.conserver_mon_texte_e0d523")}{" "}
                   </button>
                 </>
               )}
@@ -2844,14 +2885,16 @@ export function WorkflowDraftsSection({
               isDisabled={!canCreateIntent}
               isPending={draftReadBusy || cmd.state.kind === "submitting"}
             >
-              Créer le brouillon
+              {t("ui.spaces.SkillDraftEditor.creer_le_brouillon_7e5d27")}{" "}
             </Button>
           </form>
         </div>
       ) : (
         <>
           <details className="q20-tech-details wf-tier-switcher">
-            <summary>Charger un autre modèle prêt à l’emploi (4 paliers)</summary>
+            <summary>
+              {t("ui.spaces.WorkflowDraftsSection.charger_un_autre_modele_pret_bce258")}
+            </summary>
             <WorkflowTierGallery
               onLoadPreset={loadTierPreset}
               disabled={readOnlySession || draftReadBusy || blockingCommand || !catalogReady}
@@ -2954,8 +2997,7 @@ export function WorkflowDraftsSection({
           {createAttemptFailed && draftRevision < 1 ? (
             <div className="space-warning-box space-stack" role="alert">
               <span>
-                La création du brouillon côté service n’a pas abouti. Réessayez l’enregistrement
-                avant de passer à la vérification.
+                {t("ui.spaces.WorkflowDraftsSection.la_creation_du_brouillon_cot_a97d2d")}{" "}
               </span>
               {activeProject && !readOnlySession ? (
                 <Button
@@ -2965,7 +3007,7 @@ export function WorkflowDraftsSection({
                     void persistDraftSource(activeProject);
                   }}
                 >
-                  Réessayer la création du brouillon
+                  {t("ui.spaces.WorkflowDraftsSection.reessayer_la_creation_du_bro_d03104")}{" "}
                 </Button>
               ) : null}
             </div>
@@ -2974,7 +3016,7 @@ export function WorkflowDraftsSection({
             <div className="space-actions workflow-draft-title-row">
               {typeof definition?.name === "string" ? (
                 <label className="space-field">
-                  <span>Titre du workflow</span>
+                  <span>{t("ui.spaces.WorkflowDraftsSection.titre_du_workflow_5cf66f")}</span>
                   {/* AUI-2953 : verrouiller aussi le titre pendant draftReadBusy */}
                   <input
                     className="control-input"
@@ -3008,7 +3050,7 @@ export function WorkflowDraftsSection({
                   }
                 }}
               >
-                Continuer vers la vérification
+                {t("ui.spaces.WorkflowDraftsSection.continuer_vers_la_verificati_d28bf6")}{" "}
               </Button>
             </div>
           ) : null}
@@ -3020,7 +3062,7 @@ export function WorkflowDraftsSection({
                   setStage("graph");
                 }}
               >
-                Revoir les étapes
+                {t("ui.spaces.WorkflowDraftsSection.revoir_les_etapes_368b51")}{" "}
               </Button>
               {stage === "review" ? (
                 <Button
@@ -3030,7 +3072,7 @@ export function WorkflowDraftsSection({
                     setStage("publish");
                   }}
                 >
-                  Continuer vers la publication
+                  {t("ui.spaces.WorkflowDraftsSection.continuer_vers_la_publicatio_28da20")}{" "}
                 </Button>
               ) : null}
               {published ? (
@@ -3039,7 +3081,7 @@ export function WorkflowDraftsSection({
                     className="control-button control-button-primary"
                     onPress={onNavigateRuns}
                   >
-                    Voir les exécutions
+                    {t("ui.spaces.WorkflowDraftsSection.voir_les_executions_0ffaf4")}{" "}
                   </Button>
                   <Button
                     className="control-button"
@@ -3048,7 +3090,7 @@ export function WorkflowDraftsSection({
                       setStage("graph");
                     }}
                   >
-                    Préparer une nouvelle révision
+                    {t("ui.spaces.WorkflowDraftsSection.preparer_une_nouvelle_revisi_6bf00a")}{" "}
                   </Button>
                 </>
               ) : null}
@@ -3057,10 +3099,7 @@ export function WorkflowDraftsSection({
           {/* AUI-2893 : reprise explicite si review/publish atteint sans révision enregistrée */}
           {(stage === "review" || stage === "publish") && draftRevision < 1 ? (
             <div className="space-warning-box space-stack" role="status">
-              <p>
-                Ce brouillon n’a pas encore de révision enregistrée. Créez-le d’abord pour activer
-                la validation et la simulation.
-              </p>
+              <p>{t("ui.spaces.WorkflowDraftsSection.ce_brouillon_n_a_pas_encore__ebb7ad")} </p>
               {activeProject && !readOnlySession ? (
                 <Button
                   className="control-button control-button-primary"
@@ -3069,7 +3108,7 @@ export function WorkflowDraftsSection({
                     void persistDraftSource(activeProject);
                   }}
                 >
-                  Créer et enregistrer le brouillon
+                  {t("ui.spaces.WorkflowDraftsSection.creer_et_enregistrer_le_brou_c68c71")}{" "}
                 </Button>
               ) : null}
             </div>
@@ -3094,7 +3133,7 @@ export function WorkflowDraftsSection({
                 void loadDraft(activeDraftConflict.draftId);
               }}
             >
-              Relire la version enregistrée
+              {t("ui.spaces.WorkflowDraftsSection.relire_la_version_enregistre_3d8dc1")}{" "}
             </Button>
             {!dirty && activeDraftConflict.reloadedServerText !== null ? (
               <Button
@@ -3103,13 +3142,13 @@ export function WorkflowDraftsSection({
                   setDraftConflict(null);
                 }}
               >
-                J’ai conservé mes modifications
+                {t("ui.spaces.WorkflowDraftsSection.j_ai_conserve_mes_modificati_16d824")}{" "}
               </Button>
             ) : null}
           </div>
           {activeDraftConflict.reloadedServerText !== null ? (
             <StructuredDataView
-              title="Mes modifications avant le conflit"
+              title={t("ui.spaces.WorkflowDraftsSection.mes_modifications_avant_le_c_d80f26")}
               diff={{
                 before: activeDraftConflict.reloadedServerText,
                 after: activeDraftConflict.localText,
@@ -3122,7 +3161,7 @@ export function WorkflowDraftsSection({
             />
           ) : (
             <StructuredDataView
-              title="Mes modifications avant le conflit"
+              title={t("ui.spaces.WorkflowDraftsSection.mes_modifications_avant_le_c_d80f26")}
               data={activeDraftConflict.localText}
               rawLabel="Source locale conservée"
               compact
@@ -3132,7 +3171,7 @@ export function WorkflowDraftsSection({
       ) : draftConflict && draftConflict.projectId === activeProject ? (
         <div className="space-warning-box space-actions" role="status">
           <span>
-            Un conflit non acquitté reste conservé pour un autre brouillon (révision{" "}
+            {t("ui.spaces.WorkflowDraftsSection.un_conflit_non_acquitte_rest_52453d")}{" "}
             {String(draftConflict.failedRevision)}).
           </span>
           <Button
@@ -3141,7 +3180,7 @@ export function WorkflowDraftsSection({
               requestLoadDraft(draftConflict.draftId, "le brouillon en conflit");
             }}
           >
-            Revenir au brouillon en conflit
+            {t("ui.spaces.WorkflowDraftsSection.revenir_au_brouillon_en_conf_275144")}{" "}
           </Button>
           <Button
             className="control-button"
@@ -3149,7 +3188,7 @@ export function WorkflowDraftsSection({
               setDraftConflict(null);
             }}
           >
-            Écarter la copie en conflit
+            {t("ui.spaces.WorkflowDraftsSection.ecarter_la_copie_en_conflit_3f7a20")}{" "}
           </Button>
         </div>
       ) : null}
@@ -3159,22 +3198,22 @@ export function WorkflowDraftsSection({
         <div className="space-stack" data-testid="workflow-drafts-catalog-status">
           {draftsRead.state === "loading" && draftRows.length === 0 ? (
             <p className="space-muted" role="status">
-              Chargement des brouillons enregistrés…
+              {t("ui.spaces.WorkflowDraftsSection.chargement_des_brouillons_en_a26547")}{" "}
             </p>
           ) : draftsRead.state === "error" ? (
             <div className="space-error-box space-actions" role="alert">
               <span>
-                Impossible de charger la liste des brouillons enregistrés :{" "}
+                {t("ui.spaces.WorkflowDraftsSection.impossible_de_charger_la_lis_6d050c")}{" "}
                 {draftsRead.message ?? "erreur de lecture"}.
               </span>
               <Button className="control-button" onPress={refreshDraftsOnly}>
-                Réessayer les brouillons
+                {t("ui.spaces.WorkflowDraftsSection.reessayer_les_brouillons_c93c69")}{" "}
               </Button>
             </div>
           ) : null}
           {draftRows.length > 0 ? (
             <SmartField
-              label="Ouvrir un brouillon enregistré"
+              label={t("ui.spaces.WorkflowDraftsSection.ouvrir_un_brouillon_enregist_5eb258")}
               value={draftRevision > 0 ? draftId : ""}
               options={draftRows.map((wf, index) => ({
                 value: wf.versionId,
@@ -3200,7 +3239,8 @@ export function WorkflowDraftsSection({
           {forEachInputPaths.length > 0 ? (
             <div className="space-subcard space-stack" data-testid="workflow-sim-loop-fixtures">
               <strong>
-                Données d’entrée pour les boucles ({String(forEachInputPaths.length)})
+                {t("ui.spaces.WorkflowDraftsSection.donnees_d_entree_pour_les_bo_d6da25")}
+                {String(forEachInputPaths.length)})
               </strong>
               {forEachInputPaths.map((path) => {
                 const entry = activeLoopFixtures.get(path) ?? {
@@ -3209,10 +3249,10 @@ export function WorkflowDraftsSection({
                 };
                 const statusBadge =
                   entry.mode === "absent"
-                    ? "Collection absente (sera signalée items_unknown)"
+                    ? t("ui.spaces.WorkflowDraftsSection.collection_absente_sera_sign_9f8596")
                     : entry.mode === "empty"
-                      ? "Tableau vide ([])"
-                      : "Collection renseignée (JSON)";
+                      ? t("ui.spaces.WorkflowDraftsSection.tableau_vide_32e1cc")
+                      : t("ui.spaces.WorkflowDraftsSection.collection_renseignee_json_a6c8bf");
                 return (
                   <div key={path} className="space-stack">
                     <div className="space-actions">
@@ -3228,7 +3268,7 @@ export function WorkflowDraftsSection({
                           });
                         }}
                       >
-                        Préremplir 1 élément
+                        {t("ui.spaces.WorkflowDraftsSection.preremplir_1_element_2c9683")}{" "}
                       </Button>
                       <Button
                         className="control-button"
@@ -3237,7 +3277,7 @@ export function WorkflowDraftsSection({
                           updateLoopFixture(path, { mode: "empty", jsonText: "[]" });
                         }}
                       >
-                        Tableau vide []
+                        {t("ui.spaces.WorkflowDraftsSection.tableau_vide_ed9367")}{" "}
                       </Button>
                       <Button
                         className="control-button"
@@ -3246,12 +3286,14 @@ export function WorkflowDraftsSection({
                           updateLoopFixture(path, { mode: "absent", jsonText: entry.jsonText });
                         }}
                       >
-                        Laisser absente
+                        {t("ui.spaces.WorkflowDraftsSection.laisser_absente_4c482f")}{" "}
                       </Button>
                     </div>
                     {entry.mode === "custom" ? (
                       <label className="space-field">
-                        <span>Valeurs JSON pour {path}</span>
+                        <span>
+                          {t("ui.spaces.WorkflowDraftsSection.valeurs_json_pour_0a62e8")} {path}
+                        </span>
                         <textarea
                           className="control-input mono"
                           rows={2}
@@ -3306,7 +3348,7 @@ export function WorkflowDraftsSection({
                 });
               }}
             >
-              Valider brouillon
+              {t("ui.spaces.WorkflowDraftsSection.valider_brouillon_47ec94")}{" "}
             </Button>
             <Button
               className="control-button"
@@ -3345,7 +3387,7 @@ export function WorkflowDraftsSection({
                 });
               }}
             >
-              Simuler (fixtures)
+              {t("ui.spaces.WorkflowDraftsSection.simuler_fixtures_3fa3d5")}{" "}
             </Button>
             <Button
               className={
@@ -3369,7 +3411,7 @@ export function WorkflowDraftsSection({
                 });
               }}
             >
-              Publier version
+              {t("ui.spaces.WorkflowDraftsSection.publier_version_417eb7")}{" "}
             </Button>
           </div>
         </div>
@@ -3378,16 +3420,18 @@ export function WorkflowDraftsSection({
       {draftRevision > 0 && stage !== "graph" && (readOnlySession || dirty || !canPublish) ? (
         <p className="space-muted">
           {readOnlySession
-            ? "Validation, simulation et publication sont désactivées en lecture seule."
+            ? t("ui.spaces.WorkflowDraftsSection.validation_simulation_et_pub_7fdfd5")
             : published
-              ? `Cette révision (${String(draftRevision)}) est déjà publiée. Ouvrez Exécutions pour lancer une exécution ou préparez une nouvelle révision.`
+              ? t("ui.spaces.WorkflowDraftsSection.cette_revision_p0_est_deja_p_ba016c", {
+                  p0: String(draftRevision),
+                })
               : unchangedSincePublish
-                ? "Modifiez puis enregistrez une nouvelle révision du brouillon avant de publier une nouvelle version."
+                ? t("ui.spaces.WorkflowDraftsSection.modifiez_puis_enregistrez_un_b33fc1")
                 : dirty
                   ? "Enregistrez vos modifications avant de valider, simuler ou publier."
                   : !validationPassed
                     ? "Validez le brouillon sans erreur pour activer la simulation et la publication."
-                    : "Vérifiez les informations du workflow pour activer la publication."}
+                    : t("ui.spaces.WorkflowDraftsSection.verifiez_les_informations_du_bba444")}
         </p>
       ) : null}
 
@@ -3403,11 +3447,13 @@ export function WorkflowDraftsSection({
         >
           <div>
             <strong>
-              Rapport de validation :{" "}
-              {validationReport.status === "valid" ? "Valide" : "Invalide (publication bloquée)"}
+              {t("ui.spaces.WorkflowDraftsSection.rapport_de_validation_1b2ec7")}{" "}
+              {validationReport.status === "valid"
+                ? "Valide"
+                : t("ui.spaces.WorkflowDraftsSection.invalide_publication_bloquee_6b4a16")}
             </strong>
             <details className="ovpt-disclosure q20-tech-details">
-              <summary>Détails du rapport</summary>
+              <summary>{t("ui.spaces.WorkflowDraftsSection.details_du_rapport_3a8433")}</summary>
               <p className="mono space-muted">{validationReport.validationReportId}</p>
               {validationReport.normalizedDigest ? (
                 <p className="mono space-muted">{validationReport.normalizedDigest}</p>
@@ -3420,7 +3466,9 @@ export function WorkflowDraftsSection({
                     <strong>{diag.message}</strong>
                     {diag.suggestion ? <p>{diag.suggestion}</p> : null}
                     <details className="ovpt-disclosure space-muted">
-                      <summary>Détail technique du diagnostic</summary>
+                      <summary>
+                        {t("ui.spaces.WorkflowDraftsSection.detail_technique_du_diagnost_8e5b25")}
+                      </summary>
                       <code>
                         [{diag.severity}] {diag.code} {diag.pointer}
                       </code>
@@ -3441,7 +3489,8 @@ export function WorkflowDraftsSection({
 
       {simulationReadError ? (
         <p className="badge badge-danger space-mt-2" role="alert">
-          Lecture simulation impossible : {simulationReadError}
+          {t("ui.spaces.WorkflowDraftsSection.lecture_simulation_impossibl_eb4f10")}{" "}
+          {simulationReadError}
         </p>
       ) : null}
 
@@ -3452,8 +3501,7 @@ export function WorkflowDraftsSection({
           role="status"
           data-testid="workflow-simulation-stale-warning"
         >
-          Les données de test des boucles ont changé depuis cette simulation : relancez la
-          simulation pour obtenir un bilan à jour.
+          {t("ui.spaces.WorkflowDraftsSection.les_donnees_de_test_des_bouc_e48b3b")}{" "}
         </p>
       ) : null}
       {simulationView ? (
@@ -3470,37 +3518,47 @@ export function WorkflowDraftsSection({
           data-testid="workflow-simulation-summary"
         >
           <strong>
-            Simulation déterministe{simulationIsStale ? " (périmée)" : ""} :{" "}
+            {t("ui.spaces.WorkflowDraftsSection.simulation_deterministe_1b09e4")}
+            {simulationIsStale ? t("ui.spaces.WorkflowDraftsSection.perimee_ff2032") : ""} :{" "}
             {simulationView.resultStatus === "bounded_partial"
               ? "Partielle"
               : formatEnumLabel(simulationView.resultStatus)}
           </strong>
           <div data-testid="workflow-simulation-completion">
-            Condition de succès ·{" "}
+            {t("ui.components.workflows.WorkflowScaleWorkbench.condition_de_succes_be9cc4")}{" "}
             {simulationView.completionSatisfied === true
               ? "Satisfaite"
               : simulationView.completionSatisfied === false
-                ? "Non satisfaite"
-                : "Non renseignée"}
+                ? t("ui.components.workflows.WorkflowScaleWorkbench.non_satisfaite_bf9377")
+                : t("ui.components.workflows.WorkflowScaleWorkbench.non_renseignee_d6a3c5")}
           </div>
           <div>
-            Scénario exploré · {String(simulationView.exploredPathsCount)}{" "}
+            {t("ui.components.workflows.WorkflowScaleWorkbench.scenario_explore_39dec9")}{" "}
+            {String(simulationView.exploredPathsCount)}{" "}
             {simulationView.exploredPathsCount > 1 ? "chemins" : "chemin"}
             {simulationView.maxPaths !== null
-              ? ` · Plafond d’étapes · ${String(simulationView.maxPaths)}`
+              ? t("ui.components.workflows.WorkflowScaleWorkbench.plafond_d_etapes_p0_d6531b", {
+                  p0: String(simulationView.maxPaths),
+                })
               : ""}
           </div>
           {simulationView.fixtureKeys.length > 0 ? (
-            <div>Données de test · {simulationView.fixtureKeys.join(" · ")}</div>
+            <div>
+              {t("ui.spaces.WorkflowDraftsSection.donnees_de_test_3d5c98")}{" "}
+              {simulationView.fixtureKeys.join(" · ")}
+            </div>
           ) : null}
           {simulationView.visited.length > 0 ? (
             <div>
-              Étapes simulées ({String(simulationView.visited.length)}) ·{" "}
-              {simulationView.visited.join(" · ")}
+              {t("ui.spaces.WorkflowDraftsSection.etapes_simulees_ecf60d")}
+              {String(simulationView.visited.length)}) · {simulationView.visited.join(" · ")}
             </div>
           ) : null}
           {simulationView.unexploredBranches.length > 0 ? (
-            <div>Branches non explorées · {simulationView.unexploredBranches.join(" · ")}</div>
+            <div>
+              {t("ui.components.workflows.WorkflowScaleWorkbench.branches_non_explorees_a52611")}{" "}
+              {simulationView.unexploredBranches.join(" · ")}
+            </div>
           ) : null}
           {simulationView.limitations.length > 0 ? (
             <div className="space-muted">{simulationView.limitations.join(" · ")}</div>
@@ -3509,10 +3567,12 @@ export function WorkflowDraftsSection({
       ) : null}
 
       <details className="ovpt-disclosure q20-tech-details workflow-editor" ref={expert}>
-        <summary>Édition avancée et contrôle des exécutions</summary>
+        <summary>
+          {t("ui.spaces.WorkflowDraftsSection.edition_avancee_et_controle__c0de71")}
+        </summary>
         {runsStatus === "loading" && runs.length === 0 ? (
           <p className="space-muted" role="status" data-testid="workflow-drafts-runs-loading">
-            Lecture des exécutions du projet…
+            {t("ui.spaces.WorkflowDraftsSection.lecture_des_executions_du_pr_402b8c")}{" "}
           </p>
         ) : null}
         {runsError ? (
@@ -3521,26 +3581,28 @@ export function WorkflowDraftsSection({
             role="alert"
             data-testid="workflow-drafts-runs-error"
           >
-            <span>Impossible de lire les exécutions : {runsError}</span>
+            <span>
+              {t("ui.spaces.WorkflowDraftsSection.impossible_de_lire_les_execu_1167ac")} {runsError}
+            </span>
             <Button
               className="control-button"
               onPress={() => {
                 setRunsAttempt((n) => n + 1);
               }}
             >
-              Réessayer la lecture des exécutions
+              {t("ui.spaces.WorkflowDraftsSection.reessayer_la_lecture_des_exe_d0ca18")}{" "}
             </Button>
           </div>
         ) : null}
         {runsStatus === "ready" && runs.length === 0 ? (
           <p className="space-muted" data-testid="workflow-drafts-runs-empty">
-            Aucune exécution enregistrée dans ce projet.
+            {t("ui.spaces.WorkflowDraftsSection.aucune_execution_enregistree_17daf8")}{" "}
           </p>
         ) : null}
         {runs.length > 0 ? (
           <div className="space-stack">
             <SmartField
-              label="Exécution à contrôler"
+              label={t("ui.spaces.WorkflowDraftsSection.execution_a_controler_7c81ac")}
               value={selectedRun?.runId ?? ""}
               options={runs.map((run) => {
                 const wfDisplay = isValidUuid(run.workflowId)
@@ -3559,8 +3621,7 @@ export function WorkflowDraftsSection({
             />
             {selectedRunMissing ? (
               <p className="space-warning-box" role="status">
-                L’exécution précédemment choisie n’est plus dans la liste chargée. Sélectionnez une
-                nouvelle cible avant d’envoyer une commande.
+                {t("ui.spaces.WorkflowDraftsSection.l_execution_precedemment_cho_bd7682")}{" "}
               </p>
             ) : null}
             {runsLoadMoreError ? (
@@ -3569,7 +3630,10 @@ export function WorkflowDraftsSection({
                 role="alert"
                 data-testid="workflow-drafts-runs-loadmore-error"
               >
-                <span>Impossible de charger la page suivante : {runsLoadMoreError}</span>
+                <span>
+                  {t("ui.spaces.WorkflowDraftsSection.impossible_de_charger_la_pag_94cb82")}{" "}
+                  {runsLoadMoreError}
+                </span>
                 <Button
                   className="control-button"
                   isDisabled={runsLoadingMore}
@@ -3577,15 +3641,15 @@ export function WorkflowDraftsSection({
                     void loadMoreRuns();
                   }}
                 >
-                  Réessayer la page suivante
+                  {t("ui.spaces.WorkflowDraftsSection.reessayer_la_page_suivante_17bdba")}{" "}
                 </Button>
               </div>
             ) : null}
             {runsNextCursor ? (
               <div className="space-actions">
                 <span className="space-muted">
-                  Affichage des {String(runs.length)} premières exécutions — d’autres pages sont
-                  disponibles.
+                  {t("ui.spaces.WorkflowDraftsSection.affichage_des_9d96ae")} {String(runs.length)}{" "}
+                  {t("ui.spaces.WorkflowDraftsSection.premieres_executions_d_autre_844b2b")}{" "}
                 </span>
                 <Button
                   className="control-button"
@@ -3595,10 +3659,10 @@ export function WorkflowDraftsSection({
                     void loadMoreRuns();
                   }}
                 >
-                  Charger plus d’exécutions
+                  {t("ui.components.HierarchyInspector.charger_plus_d_executions_636889")}{" "}
                 </Button>
                 <Button className="control-button" onPress={onNavigateRuns}>
-                  Voir toutes les exécutions
+                  {t("ui.spaces.WorkflowDraftsSection.voir_toutes_les_executions_9fb27f")}{" "}
                 </Button>
               </div>
             ) : null}
@@ -3606,7 +3670,10 @@ export function WorkflowDraftsSection({
         ) : null}
 
         <label className="space-field space-mt-3">
-          <span>Définition du workflow (révision {String(draftRevision)})</span>
+          <span>
+            {t("ui.spaces.WorkflowDraftsSection.definition_du_workflow_revis_9bbf61")}{" "}
+            {String(draftRevision)})
+          </span>
           {/* AUI-2891 : utiliser readOnly (focalisable clavier) en lecture seule au lieu de disabled */}
           <textarea
             className="control-input mono"
@@ -3625,7 +3692,7 @@ export function WorkflowDraftsSection({
         {/* AUI-1177 : paramètres de publication en lecture seule pour le lecteur */}
         <div className="space-form-grid">
           <SmartField
-            label="Identifiant workflow à publier"
+            label={t("ui.spaces.WorkflowDraftsSection.identifiant_workflow_a_publi_e025aa")}
             options={Array.from(new Set(workflowRows.map((wf) => wf.id)), (id) => ({
               value: id,
               label: id,
@@ -3638,31 +3705,31 @@ export function WorkflowDraftsSection({
             allowCustomValue
           />
           <label className="space-field">
-            <span>Référence du rapport de validation</span>
+            <span>{t("ui.spaces.WorkflowDraftsSection.reference_du_rapport_de_vali_af2045")}</span>
             <input
               className="control-input mono"
               value={validationReportId}
               readOnly={readOnlySession}
-              placeholder="Rempli automatiquement après validation"
+              placeholder={t("ui.spaces.WorkflowDraftsSection.rempli_automatiquement_apres_db5d82")}
               onChange={(e) => {
                 if (!readOnlySession) setValidationReportId(e.currentTarget.value);
               }}
             />
           </label>
           <label className="space-field">
-            <span>Empreinte de validation</span>
+            <span>{t("ui.spaces.WorkflowDraftsSection.empreinte_de_validation_8a3338")}</span>
             <input
               className="control-input mono"
               value={normalizedDigest}
               readOnly={readOnlySession}
-              placeholder="Remplie automatiquement après validation"
+              placeholder={t("ui.spaces.WorkflowDraftsSection.remplie_automatiquement_apre_d141bc")}
               onChange={(e) => {
                 if (!readOnlySession) setNormalizedDigest(e.currentTarget.value);
               }}
             />
           </label>
           <label className="space-field">
-            <span>Version précédente attendue</span>
+            <span>{t("ui.spaces.WorkflowDraftsSection.version_precedente_attendue_8573d9")}</span>
             <input
               type="number"
               min={0}
@@ -3696,7 +3763,7 @@ export function WorkflowDraftsSection({
               });
             }}
           >
-            Créer un brouillon workflow
+            {t("ui.spaces.WorkflowDraftsSection.creer_un_brouillon_workflow_586789")}{" "}
           </Button>
           <Button
             className="control-button"
@@ -3718,7 +3785,7 @@ export function WorkflowDraftsSection({
               });
             }}
           >
-            Sauvegarder brouillon
+            {t("ui.spaces.WorkflowDraftsSection.sauvegarder_brouillon_3e7c01")}{" "}
           </Button>
           <Button
             className="control-button"
@@ -3733,11 +3800,11 @@ export function WorkflowDraftsSection({
               });
             }}
           >
-            Normaliser le brouillon
+            {t("ui.spaces.WorkflowDraftsSection.normaliser_le_brouillon_c80bfd")}{" "}
           </Button>
           {draftRevision > 0 && dirty ? (
             <span className="space-muted">
-              Sauvegardez vos modifications avant de normaliser le brouillon.
+              {t("ui.spaces.WorkflowDraftsSection.sauvegardez_vos_modification_58818a")}{" "}
             </span>
           ) : null}
           <Button
@@ -3748,7 +3815,7 @@ export function WorkflowDraftsSection({
               void sendRunControlWithRetry("PauseRun", selectedRun);
             }}
           >
-            Mettre en pause
+            {t("ui.components.WorkflowRunPanel.mettre_en_pause_4515da")}{" "}
           </Button>
           <Button
             className="control-button"
@@ -3758,7 +3825,7 @@ export function WorkflowDraftsSection({
               void sendRunControlWithRetry("ResumeRun", selectedRun);
             }}
           >
-            Reprendre l’exécution
+            {t("ui.components.WorkflowRunPanel.reprendre_l_execution_32c618")}{" "}
           </Button>
           <Button
             className="control-button control-button-danger"
@@ -3768,14 +3835,13 @@ export function WorkflowDraftsSection({
               setConfirmCancelRunId(selectedRun.runId);
             }}
           >
-            Annuler l’exécution
+            {t("ui.components.WorkflowRunPanel.annuler_l_execution_6bb017")}{" "}
           </Button>
         </div>
 
         {activeRunHasUnknownOutcome ? (
           <p className="space-warning-box space-mt-1" role="status">
-            Une commande précédente sur cette exécution a une issue incertaine. Vérifiez son reçu
-            avant d’envoyer une nouvelle commande.
+            {t("ui.spaces.WorkflowDraftsSection.une_commande_precedente_sur__ca7d1f")}{" "}
           </p>
         ) : selectedRunStateHint ? (
           <p className="space-muted space-mt-1">{selectedRunStateHint}</p>
@@ -3784,14 +3850,19 @@ export function WorkflowDraftsSection({
         {/* AUI-1174 : confirmation explicite nommant le workflow, l’état et l’identifiant de l’exécution */}
         <InlineConfirmDialog
           open={Boolean(confirmCancelRunId && selectedRun?.runId === confirmCancelRunId)}
-          title="Confirmer l’annulation de l’exécution ?"
+          title={t("ui.spaces.WorkflowDraftsSection.confirmer_l_annulation_de_l__65f95e")}
           description={
             selectedRun
-              ? `Demander l’arrêt de l’exécution #${selectedRun.runId.slice(0, 8)} (${workflowLabel(selectedRun.workflowId)} · état ${workflowStateLabel(selectedRun.state)} · révision ${String(selectedRun.revision)}) ? Les étapes déjà consignées resteront dans le journal.`
+              ? t("ui.spaces.WorkflowDraftsSection.demander_l_arret_de_l_execut_fee0d6", {
+                  p0: selectedRun.runId.slice(0, 8),
+                  p1: workflowLabel(selectedRun.workflowId),
+                  p2: workflowStateLabel(selectedRun.state),
+                  p3: String(selectedRun.revision),
+                })
               : ""
           }
-          confirmLabel="Confirmer l’annulation"
-          cancelLabel="Annuler"
+          confirmLabel={t("ui.spaces.WorkflowDraftsSection.confirmer_l_annulation_6a4ef2")}
+          cancelLabel={t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}
           tone="danger"
           isPending={runControlBusy}
           testId="workflow-draft-cancel-run-confirm"
@@ -3811,22 +3882,22 @@ export function WorkflowDraftsSection({
           ref={library}
           tabIndex={-1}
           className="workflow-catalog"
-          aria-label="Versions publiées"
+          aria-label={t("ui.spaces.WorkflowDraftsSection.versions_publiees_5cf76f")}
         >
           <div className="panel-header">
-            <h4>Versions publiées</h4>
+            <h4>{t("ui.spaces.WorkflowDraftsSection.versions_publiees_5cf76f")}</h4>
             {workflowsRead.loadingMore ? (
               <span className="space-muted" role="status">
-                Chargement des pages suivantes…
+                {t("ui.spaces.WorkflowDraftsSection.chargement_des_pages_suivant_68a745")}{" "}
               </span>
             ) : null}
             {showMissingNavVersionWarning ? (
               <p className="space-muted" role="status">
-                La version demandée ne figure pas dans le catalogue.
+                {t("ui.spaces.WorkflowDraftsSection.la_version_demandee_ne_figur_2468d3")}{" "}
               </p>
             ) : null}
             <Button className="control-button" onPress={refresh}>
-              Actualiser workflows
+              {t("ui.spaces.WorkflowDraftsSection.actualiser_workflows_85537f")}{" "}
             </Button>
           </div>
           {/* AUI-3112 : signaler une version absente reçue via ?workflowVersion=... */}
@@ -3837,7 +3908,9 @@ export function WorkflowDraftsSection({
               data-testid="workflow-missing-url-version"
             >
               <span>
-                La version demandée ({missingUrlVersionId}) ne figure pas dans le catalogue.
+                {t("ui.spaces.WorkflowDraftsSection.la_version_demandee_bb8553")}
+                {missingUrlVersionId}
+                {t("ui.spaces.WorkflowDraftsSection.ne_figure_pas_dans_le_catalo_a87209")}{" "}
               </span>
               <Button
                 className="control-button"
@@ -3845,12 +3918,12 @@ export function WorkflowDraftsSection({
                   setSelectedVersion(null);
                 }}
               >
-                Revenir au catalogue
+                {t("ui.spaces.StudioSpace.revenir_au_catalogue_f91707")}{" "}
               </Button>
             </div>
           ) : null}
           <label className="space-field">
-            Rechercher une version publiée
+            {t("ui.spaces.WorkflowDraftsSection.rechercher_une_version_publi_fd6577")}{" "}
             <input
               className="control-input"
               type="search"
@@ -3859,20 +3932,22 @@ export function WorkflowDraftsSection({
                 setLibraryFilter(event.currentTarget.value);
                 setVisibleCatalogCount(CATALOG_PAGE_SIZE);
               }}
-              placeholder="Nom ou référence du workflow"
+              placeholder={t("ui.spaces.WorkflowDraftsSection.nom_ou_reference_du_workflow_2d2bd2")}
             />
           </label>
           <QueryStateView
             reading={workflowsRead}
             emptyCheck={(items) => items.length === 0}
-            emptyLabel="Aucune version publiée dans ce projet."
+            emptyLabel={t("ui.spaces.WorkflowDraftsSection.aucune_version_publiee_dans__cedf36")}
             onRetry={refresh}
           >
             {() => {
               if (filteredWorkflows.length === 0) {
                 return (
                   <div className="space-actions" role="status">
-                    <p className="space-muted">Aucune version publiée ne correspond à ce filtre.</p>
+                    <p className="space-muted">
+                      {t("ui.spaces.WorkflowDraftsSection.aucune_version_publiee_ne_co_651cd8")}
+                    </p>
                     {libraryFilter.trim().length > 0 ? (
                       <Button
                         className="control-button"
@@ -3880,7 +3955,7 @@ export function WorkflowDraftsSection({
                           setLibraryFilter("");
                         }}
                       >
-                        Effacer le filtre
+                        {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                       </Button>
                     ) : null}
                   </div>
@@ -3892,11 +3967,13 @@ export function WorkflowDraftsSection({
                     {visibleCatalogRows.map((wf) => {
                       const isIntentRef = /^wf\.intent\./u.test(wf.id);
                       const displayTitle = isValidUuid(wf.id)
-                        ? "Workflow publié"
+                        ? t("ui.components.WorkflowRunPreparationFields.workflow_publie_dda47c")
                         : workflowLabel(wf.id);
                       const isShown =
                         selectedVersion?.id === wf.versionId && selectedVersion.visible;
-                      const actionVerb = isShown ? "Masquer le graphe" : "Voir le graphe";
+                      const actionVerb = isShown
+                        ? t("ui.spaces.WorkflowDraftsSection.masquer_le_graphe_f8aef9")
+                        : t("ui.spaces.WorkflowDraftsSection.voir_le_graphe_20d61b");
                       const accessibleWorkflowTitle = workflowAccessibleName(
                         wf.id,
                         wf.version,
@@ -3905,11 +3982,13 @@ export function WorkflowDraftsSection({
                       return (
                         <li key={`${wf.id}-${String(wf.version)}`} className="space-list-row">
                           <strong title={wf.id}>
-                            {displayTitle} · v{String(wf.version)}
+                            {displayTitle} {t("ui.spaces.WorkflowDraftsSection.v_26c12f")}
+                            {String(wf.version)}
                           </strong>
                           {isIntentRef ? (
                             <span className="space-muted" title={wf.id}>
-                              Référence {wf.id.slice(-8)}
+                              {t("ui.components.charts.ModelCostComparisonChart.reference_f8130b")}{" "}
+                              {wf.id.slice(-8)}
                             </span>
                           ) : null}
                           <span className="badge">{workflowStateLabel(wf.status)}</span>
@@ -3941,8 +4020,9 @@ export function WorkflowDraftsSection({
                   {filteredWorkflows.length > visibleCatalogRows.length ? (
                     <div className="space-actions space-mt-2">
                       <span className="space-muted">
-                        Affichage de {String(visibleCatalogRows.length)} sur{" "}
-                        {String(filteredWorkflows.length)} versions
+                        {t("ui.components.workflows.WorkflowScaleWorkbench.affichage_de_a5fede")}{" "}
+                        {String(visibleCatalogRows.length)} sur {String(filteredWorkflows.length)}{" "}
+                        versions
                       </span>
                       <Button
                         className="control-button"
@@ -3950,7 +4030,7 @@ export function WorkflowDraftsSection({
                           setVisibleCatalogCount((n) => n + CATALOG_PAGE_SIZE);
                         }}
                       >
-                        Afficher plus de versions
+                        {t("ui.spaces.WorkflowDraftsSection.afficher_plus_de_versions_9de28b")}{" "}
                       </Button>
                     </div>
                   ) : null}
@@ -3967,9 +4047,11 @@ export function WorkflowDraftsSection({
                   data-testid="workflow-published-graph-bar"
                 >
                   <span>
-                    Graphe affiché :{" "}
+                    {t("ui.spaces.WorkflowDraftsSection.graphe_affiche_8fcc3f")}{" "}
                     <strong>
-                      {workflowLabel(selectedPublished.id)} · v{String(selectedPublished.version)}
+                      {workflowLabel(selectedPublished.id)}{" "}
+                      {t("ui.spaces.WorkflowDraftsSection.v_26c12f")}
+                      {String(selectedPublished.version)}
                     </strong>
                   </span>
                   {!selectedPublishedInVisibleRows && selectedPublishedIndex >= 0 ? (
@@ -3982,7 +4064,9 @@ export function WorkflowDraftsSection({
                         );
                       }}
                     >
-                      Afficher cette version dans la liste
+                      {t(
+                        "ui.spaces.WorkflowDraftsSection.afficher_cette_version_dans__99a3eb",
+                      )}{" "}
                     </Button>
                   ) : null}
                   <Button
@@ -3992,7 +4076,7 @@ export function WorkflowDraftsSection({
                       setSelectedVersion({ id: selectedPublished.versionId, visible: false });
                     }}
                   >
-                    Fermer le graphe
+                    {t("ui.spaces.WorkflowDraftsSection.fermer_le_graphe_c70771")}{" "}
                   </Button>
                 </div>
                 <PublishedWorkflowGraph
@@ -4009,8 +4093,11 @@ export function WorkflowDraftsSection({
                   data-testid="workflow-selected-hidden-by-filter"
                 >
                   <span>
-                    Le graphe ouvert (« {workflowLabel(selectedPublished.id)} · v
-                    {String(selectedPublished.version)} ») est masqué par le filtre actif.
+                    {t("ui.spaces.WorkflowDraftsSection.le_graphe_ouvert_4dd66d")}{" "}
+                    {workflowLabel(selectedPublished.id)}{" "}
+                    {t("ui.spaces.WorkflowDraftsSection.v_26c12f")}{" "}
+                    {String(selectedPublished.version)}{" "}
+                    {t("ui.spaces.WorkflowDraftsSection.est_masque_par_le_filtre_act_a0067a")}{" "}
                   </span>
                   <Button
                     className="control-button"
@@ -4018,7 +4105,7 @@ export function WorkflowDraftsSection({
                       setLibraryFilter("");
                     }}
                   >
-                    Effacer le filtre
+                    {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                   </Button>
                   <Button
                     className="control-button"
@@ -4026,7 +4113,7 @@ export function WorkflowDraftsSection({
                       setSelectedVersion({ id: selectedPublished.versionId, visible: false });
                     }}
                   >
-                    Masquer le graphe
+                    {t("ui.spaces.WorkflowDraftsSection.masquer_le_graphe_f8aef9")}{" "}
                   </Button>
                 </div>
               ) : null}
@@ -4134,8 +4221,7 @@ export function WorkflowDraftsSection({
           role="status"
           data-testid="workflow-drafts-receipt-inconclusive"
         >
-          Le reçu consulté ne tranche pas encore l’issue définitive de la commande : les commandes
-          de pilotage restent verrouillées jusqu’à confirmation.
+          {t("ui.spaces.WorkflowDraftsSection.le_recu_consulte_ne_tranche__4ac7d5")}{" "}
         </p>
       ) : null}
 

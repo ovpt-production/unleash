@@ -58,6 +58,7 @@ import {
   type ProviderWizardPreset,
 } from "../ui/modelCatalog";
 import "../providerProfilesV2.css";
+import { t, useI18n } from "../../i18n";
 
 type AuthChoice = "none" | "secret_ref";
 
@@ -260,12 +261,18 @@ function parseHeadersSafe(raw: string): { headers: Record<string, string>; error
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
   if (lines.length > 16) {
-    return { headers: {}, error: "Au plus 16 en-têtes personnalisés sont autorisés." };
+    return {
+      headers: {},
+      error: t("ui.components.wizards.ProviderSetupWizard.au_plus_16_en_tetes_personna_3d38be"),
+    };
   }
   for (const line of lines) {
     const colon = line.indexOf(":");
     if (colon <= 0) {
-      return { headers: {}, error: "Chaque en-tête doit suivre le format « Nom: Valeur »." };
+      return {
+        headers: {},
+        error: t("ui.components.wizards.ProviderSetupWizard.chaque_en_tete_doit_suivre_l_c3f85f"),
+      };
     }
     const name = line.slice(0, colon).trim();
     const value = line.slice(colon + 1).trim();
@@ -280,11 +287,18 @@ function parseHeadersSafe(raw: string): { headers: Record<string, string>; error
     ) {
       return {
         headers: {},
-        error: `En-tête refusé (« ${name} ») : les secrets doivent rester dans le coffre sécurisé.`,
+        error: t("ui.components.wizards.ProviderSetupWizard.en_tete_refuse_p0_les_secret_624703", {
+          p0: name,
+        }),
       };
     }
     if (value.length === 0 || value.length > 512) {
-      return { headers: {}, error: `Valeur invalide pour l’en-tête « ${name} ».` };
+      return {
+        headers: {},
+        error: t("ui.components.CloudProviderProfileForm.valeur_invalide_pour_l_en_te_e0397d", {
+          p0: name,
+        }),
+      };
     }
     headerMap.set(name, value);
   }
@@ -312,6 +326,7 @@ export function ProviderSetupWizard(props: {
   readonly existingProfiles?: readonly ProviderProfileRow[];
   readonly initialDraft?: ProviderWizardInitialDraft | null;
 }) {
+  useI18n();
   const openCountRef = useRef(0);
   const wasOpenRef = useRef(false);
   if (props.isOpen && !wasOpenRef.current) {
@@ -340,6 +355,7 @@ function ProviderSetupWizardSession({
   readonly existingProfiles?: readonly ProviderProfileRow[];
   readonly initialDraft?: ProviderWizardInitialDraft | null;
 }) {
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const step2ErrorId = useId();
   const isEnterpriseLocked =
@@ -469,8 +485,9 @@ function ProviderSetupWizardSession({
             ? String(defaultPreset.models[0].outputUsdPerMillion)
             : "",
         validUntil: defaultValidUntilDate(),
-        stepResetNotice:
-          "La reprise directe de l’étape demandée n’est pas possible sans les paramètres du fournisseur : sélectionnez votre fournisseur pour recommencer.",
+        stepResetNotice: t(
+          "ui.components.wizards.ProviderSetupWizard.la_reprise_directe_de_l_etap_160e82",
+        ),
       };
     }
 
@@ -720,7 +737,9 @@ function ProviderSetupWizardSession({
         options.push({
           id: existing.model,
           label: existing.model,
-          providerLabel: `${preset.name} · déjà utilisé`,
+          providerLabel: t("ui.components.wizards.ProviderSetupWizard.p0_deja_utilise_8b4be7", {
+            p0: preset.name,
+          }),
           tier: sovereigntyTier,
           ...(declaredCaps.length > 0
             ? { capabilities: declaredCaps, capabilitiesSource: "declared" as const }
@@ -729,7 +748,7 @@ function ProviderSetupWizardSession({
       }
     }
     return options;
-  }, [detectedModels, existingProfiles, openrouterFreeEnforced, preset, sovereigntyTier]);
+  }, [detectedModels, existingProfiles, openrouterFreeEnforced, preset, sovereigntyTier, t]);
 
   if (!isOpen) return null;
 
@@ -746,22 +765,27 @@ function ProviderSetupWizardSession({
         <Modal className="ui-modal-shell">
           <Dialog
             className="ui-modal-dialog"
-            aria-label="Fournisseurs gouvernés par votre entreprise (AI-Guard)"
+            aria-label={t(
+              "ui.components.CloudProviderProfileForm.fournisseurs_gouvernes_par_v_a108ab",
+            )}
             data-testid="provider-wizard-enterprise-locked"
           >
             <div className="ui-modal-header">
               <div className="ui-modal-heading">
                 <Heading slot="title" className="ui-modal-title">
-                  Fournisseurs gouvernés par votre entreprise (AI-Guard)
+                  {t(
+                    "ui.components.CloudProviderProfileForm.fournisseurs_gouvernes_par_v_a108ab",
+                  )}{" "}
                 </Heading>
                 <p className="ui-modal-subtitle">
-                  Votre catalogue de modèles est géré de manière centralisée et découvert
-                  automatiquement sans configuration manuelle de clé API.
+                  {t(
+                    "ui.components.wizards.ProviderSetupWizard.votre_catalogue_de_modeles_e_0cbbe5",
+                  )}{" "}
                 </p>
               </div>
               <Button
                 className="shell-icon-button ui-modal-close"
-                aria-label="Fermer"
+                aria-label={t("shell.close")}
                 onPress={onClose}
               >
                 <X size={16} strokeWidth={1.85} aria-hidden="true" />
@@ -771,15 +795,15 @@ function ProviderSetupWizardSession({
               <div className="ui-wizard-info-box" role="note">
                 <ShieldCheck size={16} strokeWidth={2} aria-hidden="true" />
                 <span>
-                  Tous les modèles actifs autorisés pour votre organisation apparaissent directement
-                  dans le sélecteur de modèles du chat. Pour ajouter ou modifier un fournisseur IA,
-                  utilisez la console AI-Guard.
+                  {t(
+                    "ui.components.wizards.ProviderSetupWizard.tous_les_modeles_actifs_auto_fbef87",
+                  )}{" "}
                 </span>
               </div>
             </div>
             <div className="ui-modal-footer">
               <Button className="control-button" onPress={onClose}>
-                Fermer
+                {t("shell.close")}{" "}
               </Button>
               {aiGuardProvidersUrl ? (
                 <a
@@ -789,7 +813,11 @@ function ProviderSetupWizardSession({
                   className="control-button control-button-primary"
                   data-testid="provider-wizard-aiguard-link"
                 >
-                  <span>Gérer les fournisseurs dans AI-Guard</span>
+                  <span>
+                    {t(
+                      "ui.components.CloudProviderProfileForm.gerer_les_fournisseurs_dans__0d47fc",
+                    )}
+                  </span>
                   <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
                 </a>
               ) : null}
@@ -876,20 +904,20 @@ function ProviderSetupWizardSession({
     const isCloud = placement === "external_cloud";
     if (!isEndpointWithoutCredentials(trimmedEndpoint)) {
       return {
-        error: "Renseignez une adresse HTTP ou HTTPS valide sans identifiants ni paramètres.",
+        error: t("ui.components.wizards.ProviderSetupWizard.renseignez_une_adresse_http__7f4306"),
         focusTarget: "endpoint",
       };
     }
     if (!isLocal && !trimmedEndpoint.startsWith("https://")) {
       return {
-        error: "Les serveurs distants et cloud exigent une adresse chiffrée en HTTPS.",
+        error: t("ui.components.wizards.ProviderSetupWizard.les_serveurs_distants_et_clo_c1f887"),
         focusTarget: "endpoint",
       };
     }
     const maxInflight = Number(maxInflightInput);
     if (!Number.isSafeInteger(maxInflight) || maxInflight < 1 || maxInflight > 50) {
       return {
-        error: "Le nombre d’exécutions simultanées doit être un entier entre 1 et 50.",
+        error: t("ui.components.CloudProviderProfileForm.le_nombre_d_executions_simul_f6ce49"),
         focusTarget: "maxInflight",
       };
     }
@@ -899,8 +927,9 @@ function ProviderSetupWizardSession({
         const key = clientKeyFile.trim();
         if (cert.length > 0 !== key.length > 0) {
           return {
-            error:
-              "L’authentification mutuelle TLS nécessite à la fois le certificat client et sa clé privée.",
+            error: t(
+              "ui.components.wizards.ProviderSetupWizard.l_authentification_mutuelle__42a639",
+            ),
           };
         }
       }
@@ -912,8 +941,7 @@ function ProviderSetupWizardSession({
     const requiresSecret = authChoice === "secret_ref" || isCloud;
     if (requiresSecret && !hasNativeSecretChannel) {
       return {
-        error:
-          "En mode Web sécurisé, les clés API cloud ne sont pas saisies dans le navigateur ; choisissez un fournisseur auto-hébergé sans clé ou provisionnez dans AI-Guard.",
+        error: t("ui.components.wizards.ProviderSetupWizard.en_mode_web_securise_les_cle_0fb31c"),
       };
     }
     return {};
@@ -942,20 +970,20 @@ function ProviderSetupWizardSession({
       return { error: parsedHeaders.error };
     }
     if (!trimmedModel) {
-      return { error: "Choisissez un modèle dans la liste avant d’enregistrer." };
+      return {
+        error: t("ui.components.wizards.ProviderSetupWizard.choisissez_un_modele_dans_la_62969d"),
+      };
     }
     if (openrouterFreeEnforced && !isFreeOpenRouterId(trimmedModel)) {
       return {
-        error:
-          "Politique modèles gratuits active : seuls les modèles OpenRouter se terminant par « :free » ou « openrouter/free » sont autorisés.",
+        error: t("ui.components.wizards.ProviderSetupWizard.politique_modeles_gratuits_a_c9a826"),
       };
     }
 
     const requiresSecret = authChoice === "secret_ref" || isCloud;
     if (requiresSecret && !transport.completeNativeSecretImport) {
       return {
-        error:
-          "En mode Web sécurisé, les clés API cloud ne sont pas saisies dans le navigateur ; elles doivent être provisionnées côté hôte ou dans AI-Guard.",
+        error: t("ui.components.wizards.ProviderSetupWizard.en_mode_web_securise_les_cle_b19b5b"),
       };
     }
 
@@ -968,16 +996,14 @@ function ProviderSetupWizardSession({
       const inputMicros = usdToMicros(inputPrice);
       if (inputMicros === null) {
         return {
-          error:
-            "Tarif d’entrée invalide : saisissez un montant USD positif ou nul (ex. 0 ou 1,50, jusqu’à 6 décimales).",
+          error: t("ui.components.wizards.ProviderSetupWizard.tarif_d_entree_invalide_sais_fb9f74"),
           pricingError: true,
         };
       }
       const outputMicros = usdToMicros(outputPrice);
       if (outputMicros === null) {
         return {
-          error:
-            "Tarif de sortie invalide : saisissez un montant USD positif ou nul (ex. 0 ou 5,00, jusqu’à 6 décimales).",
+          error: t("ui.components.wizards.ProviderSetupWizard.tarif_de_sortie_invalide_sai_f418c1"),
           pricingError: true,
         };
       }
@@ -985,7 +1011,7 @@ function ProviderSetupWizardSession({
       const endOfDay = Date.parse(`${validUntil}T23:59:59.999Z`);
       if (!validUntil.trim() || !Number.isSafeInteger(endOfDay) || endOfDay <= nowMs) {
         return {
-          error: "Date de validité des tarifs invalide : choisissez une date future.",
+          error: t("ui.components.wizards.ProviderSetupWizard.date_de_validite_des_tarifs__ea79ea"),
           pricingError: true,
         };
       }
@@ -1054,7 +1080,7 @@ function ProviderSetupWizardSession({
     const requiresSecret = authChoice === "secret_ref" || placement === "external_cloud";
     if (!requiresSecret) return null;
     if (!transport.completeNativeSecretImport) {
-      return "Les clés API cloud ne sont pas saisies dans le navigateur ; elles doivent être provisionnées côté hôte ou dans AI-Guard.";
+      return t("ui.components.wizards.ProviderSetupWizard.les_cles_api_cloud_ne_sont_p_f066cc");
     }
     const profileId = profileIdRef.current;
     const trimmedEndpoint = endpoint.trim();
@@ -1083,17 +1109,19 @@ function ProviderSetupWizardSession({
       },
     });
     if (beginReceipt.state !== "accepted" && beginReceipt.state !== "completed") {
-      return "Impossible d’ouvrir la fenêtre sécurisée d’import de clé.";
+      return t("ui.components.wizards.ProviderSetupWizard.impossible_d_ouvrir_la_fenet_5fda46");
     }
     const outcome = await transport.completeNativeSecretImport({
       import_session_id: importSessionId,
       secret_ref_id: profileId,
-      prompt_label: `Clé API ${preset.name}`,
+      prompt_label: t("ui.components.CloudProviderProfileForm.cle_api_p0_1cc9de", {
+        p0: preset.name,
+      }),
       purpose: "api_key",
       max_bytes: null,
     });
     if (outcome.state !== "completed") {
-      return "Import de clé annulé ou non confirmé.";
+      return t("ui.components.wizards.ProviderSetupWizard.import_de_cle_annule_ou_non__33b77b");
     }
     const expectedSecretRevision =
       existingSecret && existingSecret.profileId === profileId ? existingSecret.revision : 0;
@@ -1112,7 +1140,7 @@ function ProviderSetupWizardSession({
         },
       });
       if (bindReceipt.state === "blocked" || bindReceipt.state === "rejected") {
-        return "L’association de la clé API dans le coffre a été refusée par la politique active.";
+        return t("ui.components.wizards.ProviderSetupWizard.l_association_de_la_cle_api__04a646");
       }
       if (bindReceipt.state === "completed") {
         capturedSecretRef.current = {
@@ -1138,7 +1166,7 @@ function ProviderSetupWizardSession({
       };
       return null;
     }
-    return "L’association de la clé API au profil reste à confirmer avant d’enregistrer.";
+    return t("ui.components.wizards.ProviderSetupWizard.l_association_de_la_cle_api__789295");
   }
 
   async function persistProfileRevision(
@@ -1147,7 +1175,9 @@ function ProviderSetupWizardSession({
     const built = buildProfilePayload(modelId);
     if (built.error || !built.payload || !built.businessSignature) {
       return {
-        error: built.error ?? "Configuration incomplète.",
+        error:
+          built.error ??
+          t("ui.components.wizards.ProviderSetupWizard.configuration_incomplete_39c55b"),
         ...(built.pricingError ? { pricingError: true } : {}),
       };
     }
@@ -1181,8 +1211,7 @@ function ProviderSetupWizardSession({
     }
     if (receipt.state === "blocked" || receipt.state === "rejected") {
       return {
-        error:
-          "Le service local a refusé cette configuration. Vérifiez l’adresse et la politique active.",
+        error: t("ui.components.wizards.ProviderSetupWizard.le_service_local_a_refuse_ce_c54d89"),
       };
     }
     const nextVersion =
@@ -1222,7 +1251,7 @@ function ProviderSetupWizardSession({
     setSelectedModel(nextModel);
     if (openrouterFreeEnforced && nextModel.trim().length > 0 && !isFreeOpenRouterId(nextModel)) {
       setSaveError(
-        "Politique modèles gratuits active : seuls les modèles OpenRouter se terminant par « :free » ou « openrouter/free » sont autorisés.",
+        t("ui.components.wizards.ProviderSetupWizard.politique_modeles_gratuits_a_c9a826"),
       );
     } else {
       setSaveError(null);
@@ -1258,7 +1287,10 @@ function ProviderSetupWizardSession({
     const isCurrentProbe = () => mountedRef.current && activeProbeTokenRef.current === probeToken;
     setStep2Error(null);
     setSaveError(null);
-    setProbeFeedback({ kind: "probing", stage: "Préparation de la sonde fournisseur…" });
+    setProbeFeedback({
+      kind: "probing",
+      stage: t("ui.components.wizards.ProviderSetupWizard.preparation_de_la_sonde_four_2f7e3e"),
+    });
     try {
       const seedModel = selectedModel.trim() || preset.models[0]?.id || "default";
       const persisted = await persistProfileRevision(seedModel);
@@ -1268,7 +1300,10 @@ function ProviderSetupWizardSession({
         return;
       }
 
-      setProbeFeedback({ kind: "probing", stage: "Autorisation de la détection des modèles…" });
+      setProbeFeedback({
+        kind: "probing",
+        stage: t("ui.components.wizards.ProviderSetupWizard.autorisation_de_la_detection_53aa73"),
+      });
       const [statusRes, policyRes, profileRes] = await Promise.all([
         transport.executeQuery("GetDaemonStatus", { project_id: null, payload: {} }),
         transport.executeQuery("ReadPolicySummary", { project_id: scope, payload: {} }),
@@ -1309,7 +1344,9 @@ function ProviderSetupWizardSession({
         if (operatorPrincipal === null || !authorityGeneration) {
           setProbeFeedback({
             kind: "error",
-            message: "Impossible d’identifier la session opérateur pour autoriser la détection.",
+            message: t(
+              "ui.components.wizards.ProviderSetupWizard.impossible_d_identifier_la_s_ace806",
+            ),
           });
           return;
         }
@@ -1349,7 +1386,9 @@ function ProviderSetupWizardSession({
         if (grantReceipt.state === "blocked" || grantReceipt.state === "rejected") {
           setProbeFeedback({
             kind: "error",
-            message: "L’autorisation de sonde a été refusée par la politique de sécurité active.",
+            message: t(
+              "ui.components.wizards.ProviderSetupWizard.l_autorisation_de_sonde_a_et_9d4ac9",
+            ),
           });
           return;
         }
@@ -1382,7 +1421,9 @@ function ProviderSetupWizardSession({
       if (probeReceipt.state === "blocked" || probeReceipt.state === "rejected") {
         setProbeFeedback({
           kind: "error",
-          message: "La détection a été bloquée par la politique active.",
+          message: t(
+            "ui.components.wizards.ProviderSetupWizard.la_detection_a_ete_bloquee_p_4dfdae",
+          ),
         });
         return;
       }
@@ -1419,8 +1460,12 @@ function ProviderSetupWizardSession({
               allowedLive.length > 0
                 ? `Connexion réussie · ${String(allowedLive.length)} ${allowedLive.length > 1 ? "modèles détectés en direct" : "modèle détecté en direct"}${filteredOutCount > 0 ? ` (${String(filteredOutCount)} exclus par la politique gratuite)` : ""}.`
                 : filteredOutCount > 0
-                  ? "Connexion établie, mais aucun modèle détecté n’est autorisé par la politique gratuite active."
-                  : "Connexion établie, mais aucun modèle n’est actuellement exposé par ce serveur.",
+                  ? t(
+                      "ui.components.wizards.ProviderSetupWizard.connexion_etablie_mais_aucun_b8af12",
+                    )
+                  : t(
+                      "ui.components.wizards.ProviderSetupWizard.connexion_etablie_mais_aucun_57872b",
+                    ),
           });
           if (allowedLive.length > 0) {
             setStep(3);
@@ -1430,7 +1475,7 @@ function ProviderSetupWizardSession({
         if (latest.outcome !== "pending") {
           const reason =
             probeReasonLabel(latest.reason) ??
-            "Le serveur n’a pas renvoyé la liste des modèles. Vérifiez l’adresse et que le serveur est démarré.";
+            t("ui.components.wizards.ProviderSetupWizard.le_serveur_n_a_pas_renvoye_l_9ec48d");
           setProbeFeedback({ kind: "error", message: reason });
           return;
         }
@@ -1439,8 +1484,9 @@ function ProviderSetupWizardSession({
       if (isCurrentProbe()) {
         setProbeFeedback({
           kind: "error",
-          message:
-            "Le serveur met trop de temps à répondre. Vous pouvez tout de même choisir un modèle suggéré.",
+          message: t(
+            "ui.components.wizards.ProviderSetupWizard.le_serveur_met_trop_de_temps_6f8c9e",
+          ),
         });
       }
     } catch (error) {
@@ -1537,8 +1583,9 @@ function ProviderSetupWizardSession({
         if (!mountedRef.current) return;
         if (receipt.state === "blocked" || receipt.state === "rejected") {
           setCleanupError({
-            message:
-              "Le nettoyage automatique du profil temporaire a été refusé. Réessayez ou retirez-le depuis la liste des profils.",
+            message: t(
+              "ui.components.wizards.ProviderSetupWizard.le_nettoyage_automatique_du__ae72ca",
+            ),
             tempProfileId: tempId,
           });
           return;
@@ -1548,8 +1595,9 @@ function ProviderSetupWizardSession({
       } catch {
         if (!mountedRef.current) return;
         setCleanupError({
-          message:
-            "Le nettoyage du profil temporaire n’a pas pu être confirmé. Réessayez ou vérifiez la liste des profils.",
+          message: t(
+            "ui.components.wizards.ProviderSetupWizard.le_nettoyage_du_profil_tempo_568dd1",
+          ),
           tempProfileId: tempId,
         });
       } finally {
@@ -1574,22 +1622,29 @@ function ProviderSetupWizardSession({
       <Modal className="ui-modal-shell ui-modal-lg">
         <Dialog
           className="ui-modal-dialog"
-          aria-label="Assistant d’ajout de fournisseur IA"
+          aria-label={t(
+            "ui.components.wizards.ProviderSetupWizard.assistant_d_ajout_de_fournis_925ff2",
+          )}
           data-testid="provider-wizard-modal"
         >
           <div className="ui-modal-header">
             <div className="ui-modal-heading">
               <Heading slot="title" className="ui-modal-title">
-                {initialDraft ? "Dupliquer un profil IA" : "Ajouter un fournisseur IA"}
+                {initialDraft
+                  ? "Dupliquer un profil IA"
+                  : t("ui.components.CommandPalette.ajouter_un_fournisseur_ia_6f5b74")}
               </Heading>
               <p className="ui-modal-subtitle">
-                Configurez votre serveur en 3 étapes et détectez automatiquement les modèles
-                disponibles.
+                {t(
+                  "ui.components.wizards.ProviderSetupWizard.configurez_votre_serveur_en__acab68",
+                )}{" "}
               </p>
             </div>
             <Button
               className="shell-icon-button ui-modal-close"
-              aria-label="Fermer l’assistant fournisseur"
+              aria-label={t(
+                "ui.components.wizards.ProviderSetupWizard.fermer_l_assistant_fournisse_246265",
+              )}
               isDisabled={cleaningUp}
               onPress={() => {
                 void handleDismiss();
@@ -1601,23 +1656,27 @@ function ProviderSetupWizardSession({
 
           <nav
             className="ui-wizard-steps ui-wizard-steps-dialog"
-            aria-label="Étapes de configuration"
+            aria-label={t(
+              "ui.components.wizards.ProviderSetupWizard.etapes_de_configuration_1a628a",
+            )}
           >
             <span className="ui-wizard-step-pill" aria-current={step === 1 ? "step" : undefined}>
-              1. Fournisseur
+              {t("ui.components.wizards.ProviderSetupWizard.1_fournisseur_709577")}{" "}
             </span>
             <span className="ui-wizard-step-pill" aria-current={step === 2 ? "step" : undefined}>
-              2. Connexion &amp; Détection
+              {t("ui.components.wizards.ProviderSetupWizard.2_connexion_detection_d8aea8")}{" "}
             </span>
             <span className="ui-wizard-step-pill" aria-current={step === 3 ? "step" : undefined}>
-              3. Choix du modèle
+              {t("ui.components.wizards.ProviderSetupWizard.3_choix_du_modele_1ae593")}{" "}
             </span>
           </nav>
 
           <div className="ui-modal-body space-stack">
             {cleaningUp ? (
               <p role="status" className="space-muted">
-                Nettoyage du profil temporaire en cours…
+                {t(
+                  "ui.components.wizards.ProviderSetupWizard.nettoyage_du_profil_temporai_e9aa34",
+                )}{" "}
               </p>
             ) : null}
             {cleanupError ? (
@@ -1627,7 +1686,10 @@ function ProviderSetupWizardSession({
                 data-testid="provider-wizard-cleanup-error"
               >
                 <span>{cleanupError.message}</span>
-                <small className="mono">Profil temporaire : {cleanupError.tempProfileId}</small>
+                <small className="mono">
+                  {t("ui.components.wizards.ProviderSetupWizard.profil_temporaire_4c3907")}{" "}
+                  {cleanupError.tempProfileId}
+                </small>
                 <div className="space-actions">
                   <Button
                     className="control-button"
@@ -1635,7 +1697,9 @@ function ProviderSetupWizardSession({
                       void handleDismiss();
                     }}
                   >
-                    Réessayer le nettoyage
+                    {t(
+                      "ui.components.wizards.ProviderSetupWizard.reessayer_le_nettoyage_c3f01a",
+                    )}{" "}
                   </Button>
                   <Button
                     className="control-button"
@@ -1644,7 +1708,9 @@ function ProviderSetupWizardSession({
                       onClose();
                     }}
                   >
-                    Fermer sans confirmer le nettoyage
+                    {t(
+                      "ui.components.wizards.ProviderSetupWizard.fermer_sans_confirmer_le_net_d76e8e",
+                    )}{" "}
                   </Button>
                 </div>
               </div>
@@ -1664,8 +1730,9 @@ function ProviderSetupWizardSession({
                   <div className="ui-wizard-info-box" role="note">
                     <Lock size={15} strokeWidth={2} aria-hidden="true" />
                     <span>
-                      Mode Web sans canal de clé natif : les fournisseurs cloud nécessitant une clé
-                      API sont masqués ici et doivent être provisionnés côté hôte ou dans AI-Guard.
+                      {t(
+                        "ui.components.wizards.ProviderSetupWizard.mode_web_sans_canal_de_cle_n_dbcd2c",
+                      )}{" "}
                     </span>
                     {aiGuardProvidersUrl ? (
                       <a
@@ -1674,7 +1741,7 @@ function ProviderSetupWizardSession({
                         rel="noopener noreferrer"
                         className="control-button"
                       >
-                        Ouvrir AI-Guard
+                        {t("ui.components.CloudProviderProfileForm.ouvrir_ai_guard_69a169")}{" "}
                       </a>
                     ) : null}
                   </div>
@@ -1682,21 +1749,39 @@ function ProviderSetupWizardSession({
                 <div
                   className="ui-wizard-family-tabs"
                   role="group"
-                  aria-label="Filtrer par hébergement"
+                  aria-label={t(
+                    "ui.components.wizards.ProviderSetupWizard.filtrer_par_hebergement_f75337",
+                  )}
                 >
                   {(
                     [
-                      ["all", "Tous"],
+                      ["all", t("ui.components.wizards.ProviderSetupWizard.tous_b97ae3")],
                       ...(hideLocalHostPresets
                         ? []
                         : ([
                             [
                               "local",
-                              isWebLocalHost ? "Local (hôte du service)" : "Local (sur ce poste)",
+                              isWebLocalHost
+                                ? t(
+                                    "ui.components.wizards.ProviderSetupWizard.local_hote_du_service_949da3",
+                                  )
+                                : t(
+                                    "ui.components.wizards.ProviderSetupWizard.local_sur_ce_poste_7ddb7e",
+                                  ),
                             ],
                           ] as const)),
-                      ["self_hosted", "Auto-hébergé privé"],
-                      ...(hideCloudPresets ? [] : ([["cloud", "Cloud chiffré"]] as const)),
+                      [
+                        "self_hosted",
+                        t("ui.components.wizards.ProviderSetupWizard.auto_heberge_prive_ac230c"),
+                      ],
+                      ...(hideCloudPresets
+                        ? []
+                        : ([
+                            [
+                              "cloud",
+                              t("ui.components.wizards.ProviderSetupWizard.cloud_chiffre_b4c31a"),
+                            ],
+                          ] as const)),
                     ] as const
                   ).map(([id, label]) => (
                     <button
@@ -1732,13 +1817,16 @@ function ProviderSetupWizardSession({
                   ))}
                 </div>
                 <p className="space-muted" data-testid="provider-wizard-selected-summary">
-                  Fournisseur sélectionné : <strong>{preset.name}</strong>
+                  {t("ui.components.wizards.ProviderSetupWizard.fournisseur_selectionne_541924")}{" "}
+                  <strong>{preset.name}</strong>
                 </p>
 
                 <div
                   className="ui-wizard-preset-grid"
                   role="radiogroup"
-                  aria-label="Choisir un fournisseur"
+                  aria-label={t(
+                    "ui.components.wizards.ProviderSetupWizard.choisir_un_fournisseur_9321f5",
+                  )}
                 >
                   {visiblePresets.length === 0 ? (
                     <p
@@ -1746,8 +1834,9 @@ function ProviderSetupWizardSession({
                       role="status"
                       data-testid="provider-wizard-empty-presets"
                     >
-                      Aucun fournisseur disponible pour ce mode d’hébergement dans cet
-                      environnement.
+                      {t(
+                        "ui.components.wizards.ProviderSetupWizard.aucun_fournisseur_disponible_4d4e41",
+                      )}{" "}
                     </p>
                   ) : (
                     (() => {
@@ -1816,16 +1905,18 @@ function ProviderSetupWizardSession({
                               </span>
                               <span className="ui-placement-badge" data-tier={item.family}>
                                 {item.family === "local"
-                                  ? "Local"
+                                  ? t("ui.components.ui.modelCatalog.local_dc99d5")
                                   : item.family === "self_hosted"
-                                    ? "Auto-hébergé"
+                                    ? t("ui.components.ui.modelCatalog.auto_heberge_868c44")
                                     : "Cloud"}
                               </span>
                             </div>
                             <strong>{item.name}</strong>
                             <p>
                               {blockedByLocalOnly
-                                ? "Désactivé par votre politique locale."
+                                ? t(
+                                    "ui.components.wizards.ProviderSetupWizard.desactive_par_votre_politiqu_a40ed4",
+                                  )
                                 : item.subtitle}
                             </p>
                           </button>
@@ -1841,7 +1932,9 @@ function ProviderSetupWizardSession({
               <div className="space-stack" data-testid="provider-wizard-step-2">
                 <div className="space-form-grid">
                   <label className="space-field">
-                    <span>Nom du profil</span>
+                    <span>
+                      {t("ui.components.wizards.ProviderSetupWizard.nom_du_profil_f5ebf6")}
+                    </span>
                     <input
                       className="control-input"
                       data-testid="provider-wizard-name"
@@ -1854,10 +1947,12 @@ function ProviderSetupWizardSession({
                   </label>
                   <label className="space-field">
                     <span>
-                      Adresse du serveur{" "}
+                      {t("ui.components.LocalProviderProfileForm.adresse_du_serveur_de7906")}{" "}
                       {placement === "local_loopback"
                         ? isWebLocalHost
-                          ? "(hôte local du service)"
+                          ? t(
+                              "ui.components.wizards.ProviderSetupWizard.hote_local_du_service_e3e5f8",
+                            )
                           : "(poste local)"
                         : "(HTTPS)"}
                     </span>
@@ -1886,7 +1981,7 @@ function ProviderSetupWizardSession({
 
                 <div className="space-form-grid">
                   <FilterableSelect
-                    label="Mode de placement"
+                    label={t("ui.components.wizards.ProviderSetupWizard.mode_de_placement_b94e76")}
                     value={placement}
                     onChange={(next) => {
                       if (
@@ -1989,9 +2084,9 @@ function ProviderSetupWizardSession({
                   <div className="ui-wizard-info-box" role="note">
                     <Lock size={15} strokeWidth={2} aria-hidden="true" />
                     <span>
-                      Mode Web sécurisé actif : les clés API cloud ne sont jamais saisies dans le
-                      navigateur. Choisissez un serveur auto-hébergé sans clé navigateur ou gérez
-                      vos fournisseurs cloud dans AI-Guard.
+                      {t(
+                        "ui.components.wizards.ProviderSetupWizard.mode_web_securise_actif_les__9e69d8",
+                      )}{" "}
                     </span>
                     {aiGuardProvidersUrl ? (
                       <a
@@ -2000,7 +2095,7 @@ function ProviderSetupWizardSession({
                         rel="noopener noreferrer"
                         className="control-button"
                       >
-                        Ouvrir AI-Guard
+                        {t("ui.components.CloudProviderProfileForm.ouvrir_ai_guard_69a169")}{" "}
                       </a>
                     ) : null}
                   </div>
@@ -2009,11 +2104,19 @@ function ProviderSetupWizardSession({
                 <div className="ui-wizard-probe-box">
                   <div className="ui-wizard-probe-head">
                     <div>
-                      <strong>Tester et détecter les modèles avant d’enregistrer</strong>
+                      <strong>
+                        {t(
+                          "ui.components.wizards.ProviderSetupWizard.tester_et_detecter_les_model_d1dc73",
+                        )}
+                      </strong>
                       <p className="space-subtitle">
                         {preset.supportsInventoryProbe
-                          ? "Crée un brouillon de sonde temporaire (nettoyé avec confirmation si vous annulez) pour interroger la liste des modèles exposés par ce serveur."
-                          : "Ce fournisseur ne publie pas d’inventaire automatique de modèles : poursuivez vers l’étape 3 pour sélectionner un modèle recommandé ou personnalisé."}
+                          ? t(
+                              "ui.components.wizards.ProviderSetupWizard.cree_un_brouillon_de_sonde_t_173359",
+                            )
+                          : t(
+                              "ui.components.wizards.ProviderSetupWizard.ce_fournisseur_ne_publie_pas_4eabff",
+                            )}
                       </p>
                     </div>
                     {preset.supportsInventoryProbe ? (
@@ -2034,8 +2137,12 @@ function ProviderSetupWizardSession({
                         <Radar size={15} strokeWidth={1.85} aria-hidden="true" />
                         <span>
                           {probeFeedback.kind === "probing"
-                            ? "Détection en cours…"
-                            : "Tester la connexion & détecter les modèles"}
+                            ? t(
+                                "ui.components.wizards.ProviderSetupWizard.detection_en_cours_eaa51d",
+                              )
+                            : t(
+                                "ui.components.wizards.ProviderSetupWizard.tester_la_connexion_detecter_ea77fd",
+                              )}
                         </span>
                       </Button>
                     ) : null}
@@ -2083,14 +2190,24 @@ function ProviderSetupWizardSession({
                 >
                   <summary>
                     {placement !== "local_loopback" && !hideLocalHostPresets
-                      ? "Options avancées (certificats privés, en-têtes, concurrence)"
+                      ? t(
+                          "ui.components.wizards.ProviderSetupWizard.options_avancees_certificats_32c602",
+                        )
                       : placement !== "local_loopback"
-                        ? "Options avancées (en-têtes HTTP, concurrence)"
-                        : "Options avancées (concurrence)"}
+                        ? t(
+                            "ui.components.wizards.ProviderSetupWizard.options_avancees_en_tetes_ht_01f741",
+                          )
+                        : t(
+                            "ui.components.wizards.ProviderSetupWizard.options_avancees_concurrence_79069e",
+                          )}
                   </summary>
                   <div className="space-form-grid space-mt-2">
                     <label className="space-field">
-                      <span>Exécutions simultanées (1 à 50)</span>
+                      <span>
+                        {t(
+                          "ui.components.wizards.ProviderSetupWizard.executions_simultanees_1_a_5_e3b83e",
+                        )}
+                      </span>
                       <input
                         ref={maxInflightInputRef}
                         type="number"
@@ -2114,7 +2231,11 @@ function ProviderSetupWizardSession({
                         {!hideLocalHostPresets ? (
                           <>
                             <label className="space-field">
-                              <span>Certificat d’autorité privée (PEM)</span>
+                              <span>
+                                {t(
+                                  "ui.components.CloudProviderProfileForm.certificat_d_autorite_privee_cacb88",
+                                )}
+                              </span>
                               <input
                                 type="text"
                                 className="control-input mono"
@@ -2126,7 +2247,11 @@ function ProviderSetupWizardSession({
                               />
                             </label>
                             <label className="space-field">
-                              <span>Certificat client (TLS mutuel)</span>
+                              <span>
+                                {t(
+                                  "ui.components.CloudProviderProfileForm.certificat_client_tls_mutuel_0c29c2",
+                                )}
+                              </span>
                               <input
                                 type="text"
                                 className="control-input mono"
@@ -2138,7 +2263,11 @@ function ProviderSetupWizardSession({
                               />
                             </label>
                             <label className="space-field">
-                              <span>Clé privée client (TLS mutuel)</span>
+                              <span>
+                                {t(
+                                  "ui.components.CloudProviderProfileForm.cle_privee_client_tls_mutuel_79c9b5",
+                                )}
+                              </span>
                               <input
                                 type="text"
                                 className="control-input mono"
@@ -2152,12 +2281,17 @@ function ProviderSetupWizardSession({
                           </>
                         ) : (
                           <p className="space-muted" data-testid="provider-wizard-remote-tls-note">
-                            En session distante, les certificats privés (CA PEM et TLS mutuel) sont
-                            gérés côté serveur hôte ou via la plateforme.
+                            {t(
+                              "ui.components.wizards.ProviderSetupWizard.en_session_distante_les_cert_a20515",
+                            )}{" "}
                           </p>
                         )}
                         <label className="space-field">
-                          <span>En-têtes HTTP personnalisés (non secrets)</span>
+                          <span>
+                            {t(
+                              "ui.components.CloudProviderProfileForm.en_tetes_http_personnalises__5cf5ac",
+                            )}
+                          </span>
                           <textarea
                             className="control-input mono"
                             rows={2}
@@ -2183,8 +2317,9 @@ function ProviderSetupWizardSession({
                     role="status"
                     data-testid="provider-wizard-openrouter-free-notice"
                   >
-                    Politique modèles gratuits active : seuls les modèles OpenRouter se terminant
-                    par « :free » ou « openrouter/free » sont autorisés.
+                    {t(
+                      "ui.components.wizards.ProviderSetupWizard.politique_modeles_gratuits_a_c9a826",
+                    )}{" "}
                   </p>
                 ) : null}
                 {saving ? (
@@ -2193,7 +2328,9 @@ function ProviderSetupWizardSession({
                     role="status"
                     data-testid="provider-wizard-saving-status"
                   >
-                    Enregistrement du profil en cours…
+                    {t(
+                      "ui.components.wizards.ProviderSetupWizard.enregistrement_du_profil_en__ec41b3",
+                    )}{" "}
                   </p>
                 ) : null}
                 {probeFeedback.kind === "success" ? (
@@ -2203,14 +2340,20 @@ function ProviderSetupWizardSession({
                   </div>
                 ) : null}
                 <ModelCombobox
-                  label={`Modèle ${preset.name}`}
+                  label={t("ui.components.wizards.ProviderSetupWizard.modele_p0_5b260a", {
+                    p0: preset.name,
+                  })}
                   value={selectedModel}
                   onChange={applyModelSelection}
                   options={comboboxOptions}
                   description={
                     detectedModels.length > 0
-                      ? "Modèles détectés en direct depuis votre serveur, complétés par les choix recommandés."
-                      : "Choisissez un modèle recommandé ou ouvrez la saisie personnalisée si besoin."
+                      ? t(
+                          "ui.components.wizards.ProviderSetupWizard.modeles_detectes_en_direct_d_d18e69",
+                        )
+                      : t(
+                          "ui.components.wizards.ProviderSetupWizard.choisissez_un_modele_recomma_b86f03",
+                        )
                   }
                   required
                 />
@@ -2218,15 +2361,30 @@ function ProviderSetupWizardSession({
                 {placement === "external_cloud" ? (
                   <>
                     <p className="space-muted" data-testid="provider-wizard-pricing-summary">
-                      Tarifs déclarés : entrée{" "}
-                      <strong>{inputPrice.trim() || "non renseigné"}</strong> USD / 1M · sortie{" "}
-                      <strong>{outputPrice.trim() || "non renseigné"}</strong> USD / 1M · valables
-                      jusqu’au <strong>{validUntil || "non renseigné"}</strong>.
+                      {t("ui.components.wizards.ProviderSetupWizard.tarifs_declares_entree_3ba745")}{" "}
+                      <strong>
+                        {inputPrice.trim() ||
+                          t("ui.components.wizards.ProviderSetupWizard.non_renseigne_bc09cb")}
+                      </strong>{" "}
+                      {t("ui.components.wizards.ProviderSetupWizard.usd_1m_sortie_a9b107")}{" "}
+                      <strong>
+                        {outputPrice.trim() ||
+                          t("ui.components.wizards.ProviderSetupWizard.non_renseigne_bc09cb")}
+                      </strong>{" "}
+                      {t(
+                        "ui.components.wizards.ProviderSetupWizard.usd_1m_valables_jusqu_au_3ab3af",
+                      )}{" "}
+                      <strong>
+                        {validUntil ||
+                          t("ui.components.wizards.ProviderSetupWizard.non_renseigne_bc09cb")}
+                      </strong>
+                      .
                     </p>
                     {unknownModelPricingNotice ? (
                       <p className="space-muted" role="status">
-                        Tarifs inconnus pour ce modèle personnalisé : saisissez-les ci-dessous (0
-                        autorisé pour un modèle gratuit) avant d’enregistrer.
+                        {t(
+                          "ui.components.wizards.ProviderSetupWizard.tarifs_inconnus_pour_ce_mode_82787b",
+                        )}{" "}
                       </p>
                     ) : null}
                     <details
@@ -2236,14 +2394,24 @@ function ProviderSetupWizardSession({
                         setPricingDisclosureOpen(event.currentTarget.open);
                       }}
                     >
-                      <summary>Tarifs déclarés (obligatoires pour un profil cloud)</summary>
+                      <summary>
+                        {t(
+                          "ui.components.wizards.ProviderSetupWizard.tarifs_declares_obligatoires_fa6314",
+                        )}
+                      </summary>
                       <div className="space-form-grid space-mt-2">
                         <label className="space-field">
-                          <span>Tarif d’entrée (USD / 1M jetons)</span>
+                          <span>
+                            {t(
+                              "ui.components.wizards.ProviderSetupWizard.tarif_d_entree_usd_1m_jetons_633550",
+                            )}
+                          </span>
                           <input
                             className="control-input"
                             inputMode="decimal"
-                            placeholder="Ex. 0 ou 1,50"
+                            placeholder={t(
+                              "ui.components.wizards.ProviderSetupWizard.ex_0_ou_1_50_b221aa",
+                            )}
                             value={inputPrice}
                             onChange={(event) => {
                               setInputPrice(event.currentTarget.value);
@@ -2251,11 +2419,17 @@ function ProviderSetupWizardSession({
                           />
                         </label>
                         <label className="space-field">
-                          <span>Tarif de sortie (USD / 1M jetons)</span>
+                          <span>
+                            {t(
+                              "ui.components.wizards.ProviderSetupWizard.tarif_de_sortie_usd_1m_jeton_3c8d31",
+                            )}
+                          </span>
                           <input
                             className="control-input"
                             inputMode="decimal"
-                            placeholder="Ex. 0 ou 5,00"
+                            placeholder={t(
+                              "ui.components.wizards.ProviderSetupWizard.ex_0_ou_5_00_78bb9e",
+                            )}
                             value={outputPrice}
                             onChange={(event) => {
                               setOutputPrice(event.currentTarget.value);
@@ -2263,7 +2437,9 @@ function ProviderSetupWizardSession({
                           />
                         </label>
                         <label className="space-field">
-                          <span>Valables jusqu’au</span>
+                          <span>
+                            {t("ui.components.CloudProviderProfileForm.valables_jusqu_au_260bef")}
+                          </span>
                           <input
                             type="date"
                             className="control-input"
@@ -2309,7 +2485,7 @@ function ProviderSetupWizardSession({
                 }}
               >
                 <ArrowLeft size={14} strokeWidth={1.85} aria-hidden="true" />
-                <span>Retour</span>
+                <span>{t("ui.components.wizards.ProviderSetupWizard.retour_e5befb")}</span>
               </Button>
             ) : (
               <Button
@@ -2319,7 +2495,7 @@ function ProviderSetupWizardSession({
                   void handleDismiss();
                 }}
               >
-                Annuler
+                {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
               </Button>
             )}
 
@@ -2374,7 +2550,9 @@ function ProviderSetupWizardSession({
                   void handleSaveFinal();
                 }}
               >
-                {saving ? "Enregistrement…" : "Enregistrer le profil"}
+                {saving
+                  ? "Enregistrement…"
+                  : t("ui.components.CloudProviderProfileForm.enregistrer_le_profil_f563d0")}
               </Button>
             )}
           </div>

@@ -5,12 +5,19 @@ import type { Reading } from "../../ipc/useIpcRead";
 import { formatEnumLabel, QueryStateView } from "../../spaces/shared";
 import { modeBadge } from "./automationLabels";
 import type { TemplateRow } from "./guidedSetupViews";
+import { t, useI18n, createLocalizedMap } from "../../i18n";
 
-const prerequisiteLabels = new Map([
-  ["registered_repository", "Dépôt Git enregistré"],
-  ["active_provider_profile", "Profil de modèle actif"],
-  ["browser_runtime", "Navigateur configuré"],
-  ["published_workflow", "Workflow publié"],
+const prerequisiteLabels = createLocalizedMap([
+  [
+    "registered_repository",
+    "ui.components.workflows.GuidedTemplatePicker.depot_git_enregistre_a8d04b",
+  ],
+  [
+    "active_provider_profile",
+    "ui.components.workflows.GuidedTemplatePicker.profil_de_modele_actif_f5fdc0",
+  ],
+  ["browser_runtime", "ui.components.workflows.GuidedTemplatePicker.navigateur_configure_2cd24f"],
+  ["published_workflow", "ui.components.WorkflowRunPreparationFields.workflow_publie_dda47c"],
 ]);
 
 function prerequisiteLabel(reference: string) {
@@ -42,6 +49,7 @@ export function GuidedTemplatePicker({
   onRetry: () => void;
   readOnly?: boolean;
 }) {
+  useI18n();
   const availableTemplates = reading.state === "ready" ? reading.data : reading.previousData;
   // AUI-1135 : conserver le champ de recherche tant qu’un filtre est actif même si le catalogue rétrécit.
   const showSearchField =
@@ -50,11 +58,17 @@ export function GuidedTemplatePicker({
 
   return (
     <>
-      <h3>Choisir un gabarit de workflow</h3>
+      <h3>
+        {t("ui.components.workflows.GuidedTemplatePicker.choisir_un_gabarit_de_workfl_e52220")}
+      </h3>
       {showSearchField ? (
         <div className="space-actions workflow-template-search">
           <label className="space-field">
-            <span>Rechercher un gabarit de workflow</span>
+            <span>
+              {t(
+                "ui.components.workflows.GuidedTemplatePicker.rechercher_un_gabarit_de_wor_e7e389",
+              )}
+            </span>
             <input
               type="search"
               className="control-input"
@@ -71,7 +85,7 @@ export function GuidedTemplatePicker({
                 onSearch("");
               }}
             >
-              Effacer la recherche
+              {t("ui.components.workflows.GuidedTemplatePicker.effacer_la_recherche_189351")}{" "}
             </Button>
           ) : null}
         </div>
@@ -79,7 +93,9 @@ export function GuidedTemplatePicker({
       <QueryStateView
         reading={reading}
         emptyCheck={(items) => items.length === 0}
-        emptyLabel="Aucun gabarit disponible."
+        emptyLabel={t(
+          "ui.components.workflows.GuidedTemplatePicker.aucun_gabarit_disponible_58b932",
+        )}
         onRetry={onRetry}
       >
         {(templates) => {
@@ -103,9 +119,13 @@ export function GuidedTemplatePicker({
                 data-testid="guided-template-hidden-selection"
               >
                 <p>
-                  Le gabarit actuellement choisi (« {activeTemplate.label} ») est masqué par le
-                  filtre actif. Choisissez un résultat visible ou effacez le filtre avant de
-                  continuer.
+                  {t(
+                    "ui.components.workflows.GuidedTemplatePicker.le_gabarit_actuellement_choi_c32275",
+                  )}{" "}
+                  {activeTemplate.label}{" "}
+                  {t(
+                    "ui.components.workflows.GuidedTemplatePicker.est_masque_par_le_filtre_act_bee096",
+                  )}{" "}
                 </p>
                 <div className="space-actions">
                   <Button
@@ -114,7 +134,7 @@ export function GuidedTemplatePicker({
                       onSearch("");
                     }}
                   >
-                    Effacer le filtre
+                    {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                   </Button>
                   {firstMatch ? (
                     <Button
@@ -124,7 +144,8 @@ export function GuidedTemplatePicker({
                         if (!readOnly) onSelect(firstMatch.id);
                       }}
                     >
-                      Choisir « {firstMatch.label} »
+                      {t("ui.components.workflows.GuidedTemplatePicker.choisir_98b9ad")}{" "}
+                      {firstMatch.label} »
                     </Button>
                   ) : null}
                   <Button
@@ -134,12 +155,16 @@ export function GuidedTemplatePicker({
                       if (!readOnly) onSelect("");
                     }}
                   >
-                    Retirer la sélection hors filtre
+                    {t(
+                      "ui.components.workflows.GuidedTemplatePicker.retirer_la_selection_hors_fi_ff1ecc",
+                    )}{" "}
                   </Button>
                 </div>
                 {readOnly ? (
                   <p className="space-muted" role="status">
-                    Session lecture seule : seul l’effacement du filtre est disponible.
+                    {t(
+                      "ui.components.workflows.GuidedTemplatePicker.session_lecture_seule_seul_l_b23058",
+                    )}{" "}
                   </p>
                 ) : null}
               </div>
@@ -149,7 +174,11 @@ export function GuidedTemplatePicker({
             return (
               <div className="space-stack">
                 {hiddenSelectionNotice}
-                <p className="space-empty-note">Aucun gabarit correspondant.</p>
+                <p className="space-empty-note">
+                  {t(
+                    "ui.components.workflows.GuidedTemplatePicker.aucun_gabarit_correspondant_bebc5e",
+                  )}
+                </p>
                 {query ? (
                   <Button
                     className="control-button"
@@ -157,7 +186,7 @@ export function GuidedTemplatePicker({
                       onSearch("");
                     }}
                   >
-                    Effacer le filtre
+                    {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                   </Button>
                 ) : null}
               </div>
@@ -171,7 +200,9 @@ export function GuidedTemplatePicker({
           const renderTemplateRow = (tpl: TemplateRow) => {
             const badge = modeBadge(tpl.mode);
             const isSelected = selectedId === tpl.id;
-            const visibleAction = isSelected ? "Choisi" : "Choisir";
+            const visibleAction = isSelected
+              ? "Choisi"
+              : t("ui.components.workflows.GuidedTemplatePicker.choisir_b030d5");
             return (
               <li
                 key={tpl.id}
@@ -183,7 +214,8 @@ export function GuidedTemplatePicker({
                   <span className="space-muted">{tpl.summary}</span>
                   {tpl.prerequisites.length > 0 ? (
                     <span className="space-muted">
-                      Prérequis · {tpl.prerequisites.map(prerequisiteLabel).join(", ")}
+                      {t("ui.components.workflows.GuidedTemplatePicker.prerequis_c3b689")}{" "}
+                      {tpl.prerequisites.map(prerequisiteLabel).join(", ")}
                     </span>
                   ) : null}
                 </div>
@@ -212,8 +244,9 @@ export function GuidedTemplatePicker({
                   role="status"
                   data-testid="guided-template-readonly-note"
                 >
-                  Consultation seule : vous pouvez rechercher et consulter les gabarits, mais le
-                  changement de sélection est désactivé.
+                  {t(
+                    "ui.components.workflows.GuidedTemplatePicker.consultation_seule_vous_pouv_e01b55",
+                  )}{" "}
                 </p>
               ) : null}
               {hiddenSelectionNotice}
@@ -221,7 +254,10 @@ export function GuidedTemplatePicker({
               {otherTemplates.length > 0 ? (
                 <section className="space-mt-2" data-testid="q20-other-templates">
                   <h4 className="space-muted">
-                    Autres gabarits disponibles ({String(otherTemplates.length)})
+                    {t(
+                      "ui.components.workflows.GuidedTemplatePicker.autres_gabarits_disponibles_9785c8",
+                    )}
+                    {String(otherTemplates.length)})
                   </h4>
                   <ul className="space-list space-mt-2">{otherTemplates.map(renderTemplateRow)}</ul>
                 </section>

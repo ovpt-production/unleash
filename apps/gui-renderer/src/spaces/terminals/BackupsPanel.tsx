@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
+import { formatLocalizedTimeString, getDateTimeFormatter } from "../../i18n/formatters";
 import { SmartField } from "../../components/SmartField";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
@@ -23,6 +24,7 @@ import {
   useUrlSearchParamSync,
 } from "../shared";
 import { readCurrentCommandReceipt } from "../useOrchestrationCommand";
+import { t, useI18n } from "../../i18n";
 
 type KnownBackupRow = {
   readonly backupId: string;
@@ -155,12 +157,23 @@ function isManifestInvalid(manifest: BackupManifestView): boolean {
   );
 }
 
-const BACKUP_DATE = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" });
-const BACKUP_TIME_PRECISE = new Intl.DateTimeFormat("fr-FR", {
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-});
+const BACKUP_DATE = {
+  format(value: Date | number): string {
+    return getDateTimeFormatter("backup-date", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(value);
+  },
+};
+const BACKUP_TIME_PRECISE = {
+  format(value: Date | number): string {
+    return getDateTimeFormatter("backup-time-precise", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).format(value);
+  },
+};
 
 type SessionBackupEntry = {
   readonly id: string;
@@ -187,11 +200,18 @@ function backupLabel(
     const timePart = Number.isNaN(createdDate.valueOf())
       ? ""
       : ` · ${BACKUP_TIME_PRECISE.format(createdDate)}`;
-    return `Créée pendant cette session (#${String(sessionEntry.order)}${timePart} · ${shortRef})`;
+    return t("ui.spaces.terminals.BackupsPanel.creee_pendant_cette_session__6cdd7c", {
+      p0: String(sessionEntry.order),
+      p1: timePart,
+      p2: shortRef,
+    });
   }
   return item.occurredAt === "session"
-    ? `Créée pendant cette session (${shortRef})`
-    : `Sauvegarde ${String(index + 1)} (${shortRef})`;
+    ? t("ui.spaces.terminals.BackupsPanel.creee_pendant_cette_session__60d27d", { p0: shortRef })
+    : t("ui.spaces.terminals.BackupsPanel.sauvegarde_p0_p1_5cfbf8", {
+        p0: String(index + 1),
+        p1: shortRef,
+      });
 }
 
 export function BackupsPanel({
@@ -207,6 +227,7 @@ export function BackupsPanel({
   showHeading?: boolean;
   onMutation?: (() => void) | undefined;
 }) {
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const [attempt, setAttempt] = useState(0);
@@ -377,14 +398,14 @@ export function BackupsPanel({
     if (invalidBackupsById.has(pinnedId) || (pinnedManifest && isManifestInvalid(pinnedManifest))) {
       setRestoreConfirmTarget(null);
       setRestoreCancelNotice(
-        "Confirmation de restauration annulée : la sauvegarde sélectionnée a été marquée invalide.",
+        t("ui.spaces.terminals.BackupsPanel.confirmation_de_restauration_62ec3c"),
       );
       return;
     }
     if (backupManifestRead.state === "error" && effectiveBackupId === pinnedId) {
       setRestoreConfirmTarget(null);
       setRestoreCancelNotice(
-        "Confirmation de restauration annulée : le manifeste de la sauvegarde cible est devenu indisponible.",
+        t("ui.spaces.terminals.BackupsPanel.confirmation_de_restauration_e36624"),
       );
     }
   }, [
@@ -393,6 +414,7 @@ export function BackupsPanel({
     invalidBackupsById,
     manifestById,
     restoreConfirmTarget,
+    t,
   ]);
 
   const refresh = useCallback(() => {
@@ -487,7 +509,7 @@ export function BackupsPanel({
             setValidatedBackupsById((prev) => {
               const next = new Map(prev);
               next.set(targetBackup, {
-                checkedAt: new Date().toLocaleTimeString("fr-FR"),
+                checkedAt: formatLocalizedTimeString(new Date()),
                 ref: receipt.result_ref ?? null,
               });
               return next;
@@ -497,7 +519,7 @@ export function BackupsPanel({
             setPendingValidationById((prev) => {
               const next = new Map(prev);
               next.set(targetBackup, {
-                requestedAt: new Date().toLocaleTimeString("fr-FR"),
+                requestedAt: formatLocalizedTimeString(new Date()),
               });
               return next;
             });
@@ -516,7 +538,7 @@ export function BackupsPanel({
         if (targetBackup) {
           setRestoreConfirmTarget(null);
           const failureKind = classifyBackupFailure(details);
-          const checkedAt = new Date().toLocaleTimeString("fr-FR");
+          const checkedAt = formatLocalizedTimeString(new Date());
           const safeMessage = sanitizeBackupCheckError(details.message);
           if (failureKind === "invalid") {
             setInvalidBackupsById((prev) => {
@@ -566,7 +588,7 @@ export function BackupsPanel({
             const next = new Map(prev);
             next.set(targetBackup, {
               kind: "refused",
-              checkedAt: new Date().toLocaleTimeString("fr-FR"),
+              checkedAt: formatLocalizedTimeString(new Date()),
               reason: `Contrôle refusé (${formatEnumLabel(receipt.state)})`,
               code: null,
             });
@@ -582,7 +604,10 @@ export function BackupsPanel({
     (id: string): { readonly label: string; readonly invalid: boolean } => {
       const manifest = manifestById.get(id);
       if (invalidBackupsById.has(id) || (manifest && isManifestInvalid(manifest))) {
-        return { label: "Invalide", invalid: true };
+        return {
+          label: t("ui.components.workflows.WorkflowScaleWorkbench.invalide_1a7c6c"),
+          invalid: true,
+        };
       }
       const warning = checkWarningsById.get(id);
       if (warning) {
@@ -591,29 +616,38 @@ export function BackupsPanel({
             warning.kind === "outcome_unknown"
               ? "Issue inconnue"
               : warning.kind === "transient"
-                ? "Vérification interrompue"
-                : "Contrôle refusé",
+                ? t("ui.spaces.terminals.BackupsPanel.verification_interrompue_afaddb")
+                : t("ui.spaces.terminals.BackupsPanel.controle_refuse_f6b4b6"),
           invalid: false,
         };
       }
       if (validatedBackupsById.has(id) || manifest?.state === "validated") {
-        return { label: "Manifeste validé", invalid: false };
+        return {
+          label: t("ui.spaces.terminals.BackupsPanel.manifeste_valide_0b36b0"),
+          invalid: false,
+        };
       }
       if (pendingValidationById.has(id)) {
-        return { label: "Validation en attente", invalid: false };
+        return {
+          label: t("ui.spaces.terminals.BackupsPanel.validation_en_attente_ed10c9"),
+          invalid: false,
+        };
       }
       if (manifest) {
         return {
           label:
             manifest.state === "executing"
-              ? "En cours d’exécution"
+              ? t("ui.spaces.terminals.BackupsPanel.en_cours_d_execution_09619a")
               : manifest.state === "authorizing"
                 ? "Autorisation en cours"
                 : formatEnumLabel(manifest.state),
           invalid: false,
         };
       }
-      return { label: "Statut non vérifié", invalid: false };
+      return {
+        label: t("ui.spaces.terminals.BackupsPanel.statut_non_verifie_f8bb30"),
+        invalid: false,
+      };
     },
     [
       checkWarningsById,
@@ -621,6 +655,7 @@ export function BackupsPanel({
       manifestById,
       pendingValidationById,
       validatedBackupsById,
+      t,
     ],
   );
 
@@ -674,19 +709,27 @@ export function BackupsPanel({
     : null;
   const pinnedStateLabel = pinnedManifest
     ? formatEnumLabel(pinnedManifest.state)
-    : (restoreConfirmTarget?.stateLabel ?? "validation recommandée avant restauration");
+    : (restoreConfirmTarget?.stateLabel ??
+      t("ui.spaces.terminals.BackupsPanel.validation_recommandee_avant_ea1e4e"));
   const pinnedDigest =
     pinnedManifest?.manifestDigest ?? restoreConfirmTarget?.manifestDigest ?? null;
 
   return (
-    <section className="panel-card space-panel" aria-label="Sauvegardes et restauration">
-      {showHeading ? <h3 className="panel-title">Sauvegardes et restauration</h3> : null}
+    <section
+      className="panel-card space-panel"
+      aria-label={t("ui.spaces.TerminalsSpace.sauvegardes_et_restauration_3a551b")}
+    >
+      {showHeading ? (
+        <h3 className="panel-title">
+          {t("ui.spaces.TerminalsSpace.sauvegardes_et_restauration_3a551b")}
+        </h3>
+      ) : null}
       <p className="space-muted">
-        Conservez une copie des données du service. Vérifiez la sauvegarde avant de la restaurer.
+        {t("ui.spaces.terminals.BackupsPanel.conservez_une_copie_des_donn_54cc69")}{" "}
       </p>
       <div className="space-form-grid">
         <SmartField
-          label="Sauvegarde"
+          label={t("ui.spaces.terminals.BackupsPanel.sauvegarde_2306f5")}
           loading={knownBackupsRead.state === "loading"}
           value={
             knownBackups.some((item) => item.backupId === effectiveBackupId)
@@ -707,10 +750,10 @@ export function BackupsPanel({
           })}
           emptyMessage={
             knownBackupsRead.state === "error"
-              ? "Catalogue des sauvegardes indisponible."
-              : "Aucune sauvegarde disponible."
+              ? t("ui.spaces.terminals.BackupsPanel.catalogue_des_sauvegardes_in_c2488f")
+              : t("ui.spaces.terminals.BackupsPanel.aucune_sauvegarde_disponible_18365d")
           }
-          placeholder="Rechercher par date"
+          placeholder={t("ui.spaces.terminals.BackupsPanel.rechercher_par_date_eee811")}
           onValueChange={(nextId) => {
             setManualBackupInput("");
             setBackupId(nextId || null);
@@ -726,8 +769,10 @@ export function BackupsPanel({
           data-testid="backups-catalog-error"
         >
           <span>
-            Impossible de lire la liste des sauvegardes.
-            {knownBackups.length > 0 ? " Dernière liste connue affichée (non actualisée)." : ""}
+            {t("ui.spaces.terminals.BackupsPanel.impossible_de_lire_la_liste__933e21")}{" "}
+            {knownBackups.length > 0
+              ? t("ui.spaces.terminals.BackupsPanel.derniere_liste_connue_affich_0cbfaf")
+              : ""}
           </span>
           <Button
             className="control-button"
@@ -735,7 +780,7 @@ export function BackupsPanel({
               setCatalogAttempt((n) => n + 1);
             }}
           >
-            Réessayer la lecture
+            {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
           </Button>
         </div>
       ) : null}
@@ -751,14 +796,16 @@ export function BackupsPanel({
               });
             }}
           >
-            Charger les sauvegardes suivantes
+            {t("ui.spaces.terminals.BackupsPanel.charger_les_sauvegardes_suiv_3eee04")}{" "}
           </Button>
         </div>
       ) : null}
       <details className="ovpt-disclosure local-disclosure">
-        <summary>Choisir une sauvegarde par identifiant</summary>
+        <summary>
+          {t("ui.spaces.terminals.BackupsPanel.choisir_une_sauvegarde_par_i_3d7304")}
+        </summary>
         <label className="space-field space-mt-2">
-          <span>Identifiant de sauvegarde</span>
+          <span>{t("ui.components.HomeConnectionNotice.identifiant_de_sauvegarde_8e9383")}</span>
           <input
             className="control-input mono"
             value={manualBackupInput}
@@ -771,7 +818,7 @@ export function BackupsPanel({
         </label>
         {manualBackupInput.trim() && !isValidUuid(manualBackupInput.trim()) ? (
           <p role="status" className="space-subtitle">
-            Vérifiez l’identifiant de sauvegarde.
+            {t("ui.spaces.terminals.BackupsPanel.verifiez_l_identifiant_de_sa_cd1a95")}{" "}
           </p>
         ) : null}
       </details>
@@ -790,27 +837,33 @@ export function BackupsPanel({
         {effectiveBackupId ? (
           <>
             <div className="header-meta">
-              <strong>Sauvegarde sélectionnée</strong>
+              <strong>
+                {t("ui.spaces.terminals.BackupsPanel.sauvegarde_selectionnee_629f5a")}
+              </strong>
               {isSelectedBackupInvalid ? (
-                <span className="badge badge-danger">Invalide</span>
+                <span className="badge badge-danger">
+                  {t("ui.components.workflows.WorkflowScaleWorkbench.invalide_1a7c6c")}
+                </span>
               ) : selectedBackupWarning ? (
                 <span className="badge badge-attention">
                   {selectedBackupWarning.kind === "outcome_unknown"
                     ? "Issue inconnue"
                     : selectedBackupWarning.kind === "transient"
-                      ? "Vérification interrompue"
-                      : "Contrôle refusé"}
+                      ? t("ui.spaces.terminals.BackupsPanel.verification_interrompue_afaddb")
+                      : t("ui.spaces.terminals.BackupsPanel.controle_refuse_f6b4b6")}
                 </span>
               ) : selectedBackupValidated && backupManifestRead.state !== "error" ? (
                 <span className="badge badge-success">
-                  Manifeste validé ({selectedBackupValidated.checkedAt})
+                  {t("ui.spaces.terminals.BackupsPanel.manifeste_valide_d55da9")}
+                  {selectedBackupValidated.checkedAt})
                 </span>
               ) : selectedBackupValidationPending ? (
                 <span
                   className="badge badge-attention"
                   data-testid="backup-validation-pending-badge"
                 >
-                  Validation en attente ({selectedBackupValidationPending.requestedAt})
+                  {t("ui.spaces.terminals.BackupsPanel.validation_en_attente_f238db")}
+                  {selectedBackupValidationPending.requestedAt})
                 </span>
               ) : null}
               {backupManifestRead.state === "ready" &&
@@ -827,34 +880,39 @@ export function BackupsPanel({
                     }`}
                   >
                     {backupManifestRead.data.state === "executing"
-                      ? "En cours d’exécution"
+                      ? t("ui.spaces.terminals.BackupsPanel.en_cours_d_execution_09619a")
                       : backupManifestRead.data.state === "authorizing"
                         ? "Autorisation en cours"
                         : formatEnumLabel(backupManifestRead.data.state)}
                   </span>
                   {backupManifestRead.data.actionState === "approval_required" ? (
-                    <span className="badge badge-attention">Approbation requise</span>
+                    <span className="badge badge-attention">
+                      {t("ui.components.workflows.workflowGraphModel.approbation_requise_0ce085")}
+                    </span>
                   ) : null}
                 </>
               ) : backupManifestRead.state === "error" ? (
-                <span className="badge badge-danger">Manifeste indisponible</span>
+                <span className="badge badge-danger">
+                  {t("ui.spaces.terminals.BackupsPanel.manifeste_indisponible_e2ace0")}
+                </span>
               ) : (
-                <span className="badge">Lecture manifeste…</span>
+                <span className="badge">
+                  {t("ui.spaces.terminals.BackupsPanel.lecture_manifeste_42514d")}
+                </span>
               )}
             </div>
             {backupManifestRead.state === "ready" &&
             backupManifestRead.data.actionState === "approval_required" ? (
               <div className="space-muted space-mt-1" role="status">
-                Approbation humaine sécurisée requise — examinez la demande dans Paramètres →
-                Sécurité &amp; Garde.
+                {t("ui.spaces.terminals.BackupsPanel.approbation_humaine_securise_4e6bf9")}{" "}
               </div>
             ) : null}
             {selectedBackupInvalidReason ? (
               <div className="space-error-box space-mt-1" role="alert">
                 <span>
-                  Dernier contrôle ({selectedBackupInvalidReason.checkedAt}) :{" "}
-                  {selectedBackupInvalidReason.reason} — restauration bloquée tant qu&apos;une
-                  nouvelle validation ne confirme pas l&apos;intégrité.
+                  {t("ui.spaces.terminals.BackupsPanel.dernier_controle_37c0cf")}
+                  {selectedBackupInvalidReason.checkedAt}) : {selectedBackupInvalidReason.reason}{" "}
+                  {t("ui.spaces.terminals.BackupsPanel.restauration_bloquee_tant_qu_3a37c3")}{" "}
                 </span>
               </div>
             ) : selectedBackupWarning ? (
@@ -865,50 +923,67 @@ export function BackupsPanel({
               >
                 <span>
                   {selectedBackupWarning.kind === "outcome_unknown"
-                    ? `Issue inconnue (${selectedBackupWarning.checkedAt}) : ${selectedBackupWarning.reason}. Vérifiez le reçu avant toute nouvelle tentative ; l’intégrité de la sauvegarde n’est pas remise en cause.`
+                    ? t("ui.spaces.terminals.BackupsPanel.issue_inconnue_p0_p1_verifie_544d2e", {
+                        p0: selectedBackupWarning.checkedAt,
+                        p1: selectedBackupWarning.reason,
+                      })
                     : selectedBackupWarning.kind === "transient"
-                      ? `Erreur transitoire de communication (${selectedBackupWarning.checkedAt}) : ${selectedBackupWarning.reason}. La sauvegarde n’est pas marquée invalide ; relancez la validation lorsque le service répond.`
-                      : `Contrôle refusé (${selectedBackupWarning.checkedAt}) : ${selectedBackupWarning.reason}. La sauvegarde n’est pas marquée corrompue.`}
+                      ? t("ui.spaces.terminals.BackupsPanel.erreur_transitoire_de_commun_48d547", {
+                          p0: selectedBackupWarning.checkedAt,
+                          p1: selectedBackupWarning.reason,
+                        })
+                      : t("ui.spaces.terminals.BackupsPanel.controle_refuse_p0_p1_la_sau_ff98b5", {
+                          p0: selectedBackupWarning.checkedAt,
+                          p1: selectedBackupWarning.reason,
+                        })}
                 </span>
               </div>
             ) : null}
             <details className="ovpt-disclosure local-disclosure">
-              <summary>Détails techniques de la sauvegarde</summary>
-              <div className="mono">Identifiant {effectiveBackupId}</div>
+              <summary>
+                {t("ui.spaces.terminals.BackupsPanel.details_techniques_de_la_sau_bffa79")}
+              </summary>
+              <div className="mono">
+                {t("auth.username")} {effectiveBackupId}
+              </div>
               {currentManifest ? (
                 <dl className="space-kv-list space-mt-2">
                   <div>
-                    <dt>État de reprise</dt>
+                    <dt>{t("ui.spaces.terminals.BackupsPanel.etat_de_reprise_cc85db")}</dt>
                     <dd>{formatEnumLabel(currentManifest.lineageStatus)}</dd>
                   </div>
                   <div>
-                    <dt>Approbation sécurisée</dt>
+                    <dt>{t("ui.spaces.terminals.BackupsPanel.approbation_securisee_b57ad3")}</dt>
                     <dd>{formatEnumLabel(currentManifest.actionState)}</dd>
                   </div>
                   <div>
                     <dt>Empreinte</dt>
-                    <dd className="mono">{currentManifest.manifestDigest ?? "Indisponible"}</dd>
+                    <dd className="mono">
+                      {currentManifest.manifestDigest ??
+                        t("ui.components.DiffAndReportPanel.indisponible_c04980")}
+                    </dd>
                   </div>
                 </dl>
               ) : null}
             </details>
             {currentManifest?.blockedReason ? (
               <div className="badge badge-danger space-mt-1">
-                blocage : {sanitizeBackupCheckError(currentManifest.blockedReason)}
+                {t("ui.spaces.terminals.BackupsPanel.blocage_261a7a")}{" "}
+                {sanitizeBackupCheckError(currentManifest.blockedReason)}
               </div>
             ) : null}
           </>
         ) : knownBackupsRead.state === "loading" ? (
           <span className="space-muted" role="status">
-            Chargement de la liste des sauvegardes…
+            {t("ui.spaces.terminals.BackupsPanel.chargement_de_la_liste_des_s_f410d8")}{" "}
           </span>
         ) : knownBackupsRead.state === "error" ? (
           <span className="space-muted" role="alert">
-            Liste des sauvegardes indisponible — réessayez la lecture ou saisissez un identifiant.
+            {t("ui.spaces.terminals.BackupsPanel.liste_des_sauvegardes_indisp_ab6fe1")}{" "}
           </span>
         ) : (
           <span className="space-muted">
-            Aucune sauvegarde sélectionnée — créez ou choisissez une sauvegarde existante.
+            {t("ui.spaces.terminals.BackupsPanel.aucune_sauvegarde_selectionn_5e7f48")}{" "}
           </span>
         )}
       </div>
@@ -928,7 +1003,7 @@ export function BackupsPanel({
             });
           }}
         >
-          Créer une sauvegarde
+          {t("ui.spaces.terminals.BackupsPanel.creer_une_sauvegarde_541102")}{" "}
         </Button>
         <Button
           className="control-button"
@@ -947,7 +1022,7 @@ export function BackupsPanel({
             });
           }}
         >
-          Valider la sauvegarde
+          {t("ui.spaces.terminals.BackupsPanel.valider_la_sauvegarde_a54d0b")}{" "}
         </Button>
         <Button
           className="control-button"
@@ -980,13 +1055,12 @@ export function BackupsPanel({
             });
           }}
         >
-          Restaurer la sauvegarde
+          {t("ui.spaces.terminals.BackupsPanel.restaurer_la_sauvegarde_2aeab3")}{" "}
         </Button>
       </div>
       {!daemonReady ? (
         <p className="space-muted space-mt-1" role="status" data-testid="backups-disconnected-hint">
-          Les opérations de sauvegarde sont indisponibles tant que le service est déconnecté. Elles
-          seront réactivées dès le retour de la connexion.
+          {t("ui.spaces.terminals.BackupsPanel.les_operations_de_sauvegarde_482a1f")}{" "}
         </p>
       ) : null}
       {unresolvedUnknownCmd ? (
@@ -996,8 +1070,9 @@ export function BackupsPanel({
           data-testid="backup-command-lock-banner"
         >
           <span>
-            Opération {unresolvedUnknownCmd.operation} à issue incertaine : vérifiez le reçu avant
-            de lancer une autre opération de sauvegarde afin de ne pas perdre son suivi.
+            {t("ui.components.workflows.WorkflowScaleWorkbench.operation_a1fa7e")}{" "}
+            {unresolvedUnknownCmd.operation}{" "}
+            {t("ui.spaces.terminals.BackupsPanel.a_issue_incertaine_verifiez__aeee51")}{" "}
           </span>
           <Button
             className="control-button"
@@ -1005,7 +1080,7 @@ export function BackupsPanel({
               setAbandonedCommandId(unresolvedUnknownCmd.command.command_id);
             }}
           >
-            Abandonner le suivi et déverrouiller
+            {t("ui.spaces.TerminalsSpace.abandonner_le_suivi_et_dever_0f010f")}{" "}
           </Button>
         </div>
       ) : null}
@@ -1014,23 +1089,32 @@ export function BackupsPanel({
         <div
           className="space-warning-box space-mt-2"
           role="region"
-          aria-label="Confirmation de restauration de sauvegarde"
+          aria-label={t("ui.spaces.terminals.BackupsPanel.confirmation_de_restauration_ed17e4")}
           data-testid="restore-backup-confirmation"
         >
           <div>
-            <strong>Confirmation requise — restauration de la sauvegarde sélectionnée</strong>
+            <strong>
+              {t("ui.spaces.terminals.BackupsPanel.confirmation_requise_restaur_98e0a7")}
+            </strong>
             <p className="space-muted backup-confirm-note">
-              État : {pinnedStateLabel} · Impact : le service passe en mode reprise en lecture seule
-              pour vérifier l’état restauré ; une bascule manuelle vers cet état restauré sera
-              ensuite requise avant de reprendre le travail normal dans vos projets.
+              {t("ui.spaces.terminals.BackupsPanel.etat_724ddf")} {pinnedStateLabel}{" "}
+              {t("ui.spaces.terminals.BackupsPanel.impact_le_service_passe_en_m_a31b91")}{" "}
             </p>
             <details className="ovpt-disclosure local-disclosure space-mt-1">
-              <summary>Détails techniques</summary>
-              <p className="mono">Sauvegarde : {restoreConfirmTarget.backupId}</p>
-              <p className="space-muted">
-                Cible de bascule : lignée restaurée ({restoreConfirmTarget.backupId}).
+              <summary>{t("topbar.technicalDetails")}</summary>
+              <p className="mono">
+                {t("ui.spaces.terminals.BackupsPanel.sauvegarde_68de92")}{" "}
+                {restoreConfirmTarget.backupId}
               </p>
-              {pinnedDigest ? <p className="mono">Empreinte : {pinnedDigest}</p> : null}
+              <p className="space-muted">
+                {t("ui.spaces.terminals.BackupsPanel.cible_de_bascule_lignee_rest_8529f8")}
+                {restoreConfirmTarget.backupId}).
+              </p>
+              {pinnedDigest ? (
+                <p className="mono">
+                  {t("ui.spaces.terminals.BackupsPanel.empreinte_82d723")} {pinnedDigest}
+                </p>
+              ) : null}
             </details>
           </div>
           <div className="header-meta">
@@ -1040,7 +1124,7 @@ export function BackupsPanel({
                 setRestoreConfirmTarget(null);
               }}
             >
-              Annuler
+              {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </Button>
             <Button
               className="control-button control-button-primary"
@@ -1068,7 +1152,7 @@ export function BackupsPanel({
                 });
               }}
             >
-              Confirmer la restauration
+              {t("ui.spaces.terminals.BackupsPanel.confirmer_la_restauration_10e56f")}{" "}
             </Button>
           </div>
         </div>

@@ -18,6 +18,7 @@ import {
   type ThemePreference,
   type UiScalePercent,
 } from "../../ipc/uiPreferences";
+import { t, useI18n } from "../../i18n";
 
 const UI_SCALE_STORAGE_KEY = "unleash.gui.uiScale";
 const SHORTCUT_MODE_STORAGE_KEY = "unleash.gui.shortcutMode";
@@ -78,13 +79,14 @@ function hasAnyUnpersisted(state: UnpersistedPreferences): boolean {
 
 function describeUnpersisted(state: UnpersistedPreferences): string {
   const labels: string[] = [];
-  if (state.theme) labels.push("thème");
+  if (state.theme) labels.push(t("ui.spaces.settings.DisplaySettings.theme_11b3eb"));
   if (state.uiScale) labels.push("taille du texte");
   if (state.shortcutMode) labels.push("raccourcis clavier");
   return labels.join(", ");
 }
 
 export function DisplaySettings() {
+  useI18n();
   const [themePref, setThemePref] = useState<ThemePreference>(
     () => readThemePreference() ?? DEFAULT_THEME_PREFERENCE,
   );
@@ -230,13 +232,15 @@ export function DisplaySettings() {
   return (
     <section
       className="panel-card space-panel"
-      aria-label="Accessibilité, taille du texte et raccourcis"
+      aria-label={t("ui.spaces.settings.DisplaySettings.accessibilite_taille_du_text_f6b822")}
     >
       <div className="panel-header">
         <div>
-          <h3 className="panel-title">Affichage et raccourcis</h3>
+          <h3 className="panel-title">
+            {t("ui.spaces.settings.DisplaySettings.affichage_et_raccourcis_9030e5")}
+          </h3>
           <p className="space-subtitle">
-            Ces préférences s’appliquent immédiatement à cet appareil.
+            {t("ui.spaces.settings.DisplaySettings.ces_preferences_s_appliquent_d162c6")}{" "}
           </p>
         </div>
       </div>
@@ -248,18 +252,18 @@ export function DisplaySettings() {
           data-testid="display-storage-warning"
         >
           <span>
-            Stockage local indisponible ({describeUnpersisted(unpersisted)}) : ces réglages
-            d’affichage sont appliqués immédiatement en mémoire pour cette session, mais ne seront
-            pas conservés après rechargement.
+            {t("ui.spaces.settings.DisplaySettings.stockage_local_indisponible_e28d02")}
+            {describeUnpersisted(unpersisted)}
+            {t("ui.spaces.settings.DisplaySettings.ces_reglages_d_affichage_son_f4b520")}{" "}
           </span>
         </div>
       ) : null}
 
       <div className="space-form-grid">
         <label className="space-field">
-          <span>Thème de l&apos;interface</span>
+          <span>{t("ui.spaces.settings.DisplaySettings.theme_de_l_interface_4c88fb")}</span>
           <select
-            aria-label="Thème de l'interface"
+            aria-label={t("ui.spaces.settings.DisplaySettings.theme_de_l_interface_4c88fb")}
             className="control-input"
             value={themePref}
             onChange={(e) => {
@@ -277,16 +281,20 @@ export function DisplaySettings() {
               }
             }}
           >
-            <option value="light">Clair (par défaut)</option>
-            <option value="dark">Sombre</option>
-            <option value="system">Système (automatique)</option>
+            <option value="light">
+              {t("ui.spaces.settings.DisplaySettings.clair_par_defaut_cd28e2")}
+            </option>
+            <option value="dark">{t("ui.spaces.settings.DisplaySettings.sombre_b1fa84")}</option>
+            <option value="system">
+              {t("ui.spaces.settings.DisplaySettings.systeme_automatique_748d0b")}
+            </option>
           </select>
         </label>
 
         <label className="space-field">
-          <span>Taille du texte de l&apos;interface</span>
+          <span>{t("ui.spaces.settings.DisplaySettings.taille_du_texte_de_l_interfa_4dd073")}</span>
           <select
-            aria-label="Taille du texte de l'interface"
+            aria-label={t("ui.spaces.settings.DisplaySettings.taille_du_texte_de_l_interfa_4dd073")}
             className="control-input"
             value={String(uiScale)}
             onChange={(e) => {
@@ -304,7 +312,9 @@ export function DisplaySettings() {
               }
             }}
           >
-            <option value="100">100 % (taille par défaut)</option>
+            <option value="100">
+              {t("ui.spaces.settings.DisplaySettings.100_taille_par_defaut_5289d3")}
+            </option>
             <option value="125">125 %</option>
             <option value="150">150 %</option>
             <option value="200">200 %</option>
@@ -312,9 +322,9 @@ export function DisplaySettings() {
         </label>
 
         <label className="space-field">
-          <span>Raccourcis clavier des espaces</span>
+          <span>{t("ui.spaces.settings.DisplaySettings.raccourcis_clavier_des_espac_819aab")}</span>
           <select
-            aria-label="Raccourcis clavier des espaces"
+            aria-label={t("ui.spaces.settings.DisplaySettings.raccourcis_clavier_des_espac_819aab")}
             className="control-input"
             value={shortcutMode}
             onChange={(e) => {
@@ -332,9 +342,15 @@ export function DisplaySettings() {
               }
             }}
           >
-            <option value="single_key">Touches 1 à 0</option>
-            <option value="alt_modifier">Alt + touches 1 à 0</option>
-            <option value="disabled">Désactivés</option>
+            <option value="single_key">
+              {t("ui.spaces.settings.DisplaySettings.touches_1_a_0_2a2cf3")}
+            </option>
+            <option value="alt_modifier">
+              {t("ui.spaces.settings.DisplaySettings.alt_touches_1_a_0_b379ba")}
+            </option>
+            <option value="disabled">
+              {t("ui.spaces.settings.DisplaySettings.desactives_998278")}
+            </option>
           </select>
         </label>
       </div>

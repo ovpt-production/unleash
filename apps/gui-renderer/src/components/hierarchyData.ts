@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "../i18n";
+import { getDateTimeFormatter, getRelativeTimeFormatter } from "../i18n/formatters";
 import { decodeAgentTreeNodes } from "../ipc/connectedProjections";
 import type { AgentNode, TimelineEventItem } from "../ipc/types";
 import {
@@ -57,15 +59,23 @@ export function decodeAgentGovernance(value: unknown): AgentGovernance | null {
 export const HIERARCHY_LEVELS = ["N+2", "N+1", "N"] as const;
 
 export const LEVEL_ROLE = {
-  "N+2": "Stratégie",
+  get "N+2"() {
+    return t("ui.components.hierarchyData.strategie_2594c4");
+  },
   "N+1": "Pilotage",
-  N: "Exécution",
+  get N() {
+    return t("ui.components.WorkflowRunPanel.execution_9b1e0b");
+  },
 } as const;
 
 const ROLE_NAMES = {
-  "N+2": "Stratège",
+  get "N+2"() {
+    return t("ui.components.hierarchyData.stratege_7c97dc");
+  },
   "N+1": "Responsable",
-  N: "Exécutant",
+  get N() {
+    return t("ui.components.hierarchyData.executant_201f04");
+  },
 } as const;
 
 export function toHierarchyAgents(
@@ -178,96 +188,262 @@ export function decodeInvocations(value: unknown): InvocationRow[] {
 }
 
 const EVENT_LABELS: Readonly<Record<string, string>> = {
-  AgentCreated: "Agent créé",
-  ProjectLeaderBootstrapped: "Responsable du projet créé",
-  AgentReassignmentRequested: "Réaffectation demandée",
-  ApprovalRequested: "Approbation demandée",
-  DecisionRecorded: "Décision enregistrée",
-  ActionDispatchCommitted: "Envoi de l’action enregistré",
-  ActionDispatchStarted: "Envoi de l’action démarré",
-  ActionObservedSuccess: "Réussite de l’action observée",
-  ActionIntentRecorded: "Intention d’action enregistrée",
-  ActionAuthorized: "Action autorisée",
-  ActionAuthorizationRequested: "Autorisation de l’action demandée",
-  ActionObserved: "Résultat de l’action observé",
-  ActionOutcomeObserved: "Résultat de l’action observé",
-  ActionOutcomeUnknown: "Résultat de l’action inconnu",
-  ActionReconciled: "Action réconciliée",
-  GoalCreated: "Objectif créé",
-  HumanMessageSent: "Message envoyé",
-  InvocationAdmitted: "Exécution admise",
-  InvocationQueued: "Exécution mise en file",
-  InvocationStarted: "Exécution démarrée",
-  InvocationCompleted: "Exécution terminée",
-  InvocationFailed: "Échec d’exécution",
-  MissionAssigned: "Mission affectée",
-  MissionCancelled: "Mission annulée",
+  get AgentCreated() {
+    return t("ui.components.hierarchyData.agent_cree_135653");
+  },
+  get ProjectLeaderBootstrapped() {
+    return t("ui.components.hierarchyData.responsable_du_projet_cree_4a8f3e");
+  },
+  get AgentReassignmentRequested() {
+    return t("ui.components.hierarchyData.reaffectation_demandee_eb28b8");
+  },
+  get ApprovalRequested() {
+    return t("ui.components.TimelinePanel.approbation_demandee_17830f");
+  },
+  get DecisionRecorded() {
+    return t("ui.components.hierarchyData.decision_enregistree_6f3100");
+  },
+  get ActionDispatchCommitted() {
+    return t("ui.components.hierarchyData.envoi_de_l_action_enregistre_4861db");
+  },
+  get ActionDispatchStarted() {
+    return t("ui.components.hierarchyData.envoi_de_l_action_demarre_6d5754");
+  },
+  get ActionObservedSuccess() {
+    return t("ui.components.hierarchyData.reussite_de_l_action_observe_391356");
+  },
+  get ActionIntentRecorded() {
+    return t("ui.components.hierarchyData.intention_d_action_enregistr_529a97");
+  },
+  get ActionAuthorized() {
+    return t("ui.components.TimelinePanel.action_autorisee_619891");
+  },
+  get ActionAuthorizationRequested() {
+    return t("ui.components.hierarchyData.autorisation_de_l_action_dem_085637");
+  },
+  get ActionObserved() {
+    return t("ui.components.hierarchyData.resultat_de_l_action_observe_9ecc26");
+  },
+  get ActionOutcomeObserved() {
+    return t("ui.components.hierarchyData.resultat_de_l_action_observe_9ecc26");
+  },
+  get ActionOutcomeUnknown() {
+    return t("ui.components.hierarchyData.resultat_de_l_action_inconnu_aced58");
+  },
+  get ActionReconciled() {
+    return t("ui.components.hierarchyData.action_reconciliee_e61079");
+  },
+  get GoalCreated() {
+    return t("ui.components.hierarchyData.objectif_cree_3171e4");
+  },
+  get HumanMessageSent() {
+    return t("ui.components.hierarchyData.message_envoye_341487");
+  },
+  get InvocationAdmitted() {
+    return t("ui.components.hierarchyData.execution_admise_5407a4");
+  },
+  get InvocationQueued() {
+    return t("ui.components.hierarchyData.execution_mise_en_file_a595f3");
+  },
+  get InvocationStarted() {
+    return t("ui.components.TimelinePanel.execution_demarree_73ce03");
+  },
+  get InvocationCompleted() {
+    return t("ui.components.TimelinePanel.execution_terminee_87930a");
+  },
+  get InvocationFailed() {
+    return t("ui.components.hierarchyData.echec_d_execution_987778");
+  },
+  get MissionAssigned() {
+    return t("ui.components.hierarchyData.mission_affectee_81a51f");
+  },
+  get MissionCancelled() {
+    return t("ui.components.hierarchyData.mission_annulee_642a8f");
+  },
   MissionPaused: "Mission mise en pause",
   MissionResumed: "Mission reprise",
-  ProjectCreated: "Projet créé",
-  ProjectRevised: "Projet mis à jour",
-  ProviderProfileConfigured: "Profil modèle configuré",
+  get ProjectCreated() {
+    return t("ui.components.TimelinePanel.projet_cree_5867c8");
+  },
+  get ProjectRevised() {
+    return t("ui.components.TimelinePanel.projet_mis_a_jour_cc40b0");
+  },
+  get ProviderProfileConfigured() {
+    return t("ui.components.hierarchyData.profil_modele_configure_34045a");
+  },
   ProviderProbeAdmitted: "Test du fournisseur admis",
-  ProviderProbeCompleted: "Test du fournisseur terminé",
-  ProviderProbeFailed: "Échec du test du fournisseur",
-  ProcessStarted: "Processus démarré",
-  ProcessLaunchPrepared: "Lancement du processus préparé",
-  ProcessStopRequested: "Arrêt du processus demandé",
-  ProcessStopObserved: "Arrêt du processus observé",
-  ProcessExited: "Processus terminé",
-  TerminalAcquired: "Contrôle du terminal obtenu",
-  TerminalReleased: "Contrôle du terminal libéré",
-  TerminalCapacityReleased: "Capacité du terminal libérée",
-  TerminalInputPrepared: "Saisie du terminal préparée",
-  TerminalInputWritePrepared: "Écriture dans le terminal préparée",
-  WorkflowVersionPublished: "Version du workflow publiée",
-  RunCreated: "Exécution du workflow créée",
-  GuidedSetupDraftCreated: "Préparation créée",
-  GuidedSetupDraftApplied: "Préparation appliquée",
-  RunStarted: "Workflow lancé",
-  RunCompleted: "Workflow terminé",
-  RunFailed: "Échec du workflow",
-  RunBlocked: "Workflow bloqué",
+  get ProviderProbeCompleted() {
+    return t("ui.components.hierarchyData.test_du_fournisseur_termine_594887");
+  },
+  get ProviderProbeFailed() {
+    return t("ui.components.hierarchyData.echec_du_test_du_fournisseur_5dc994");
+  },
+  get ProcessStarted() {
+    return t("ui.components.hierarchyData.processus_demarre_6e6e22");
+  },
+  get ProcessLaunchPrepared() {
+    return t("ui.components.hierarchyData.lancement_du_processus_prepa_95e3be");
+  },
+  get ProcessStopRequested() {
+    return t("ui.components.hierarchyData.arret_du_processus_demande_9824dc");
+  },
+  get ProcessStopObserved() {
+    return t("ui.components.hierarchyData.arret_du_processus_observe_3a5a6c");
+  },
+  get ProcessExited() {
+    return t("ui.components.hierarchyData.processus_termine_dbabc8");
+  },
+  get TerminalAcquired() {
+    return t("ui.components.hierarchyData.controle_du_terminal_obtenu_d59f22");
+  },
+  get TerminalReleased() {
+    return t("ui.components.hierarchyData.controle_du_terminal_libere_e14504");
+  },
+  get TerminalCapacityReleased() {
+    return t("ui.components.hierarchyData.capacite_du_terminal_liberee_053c1d");
+  },
+  get TerminalInputPrepared() {
+    return t("ui.components.hierarchyData.saisie_du_terminal_preparee_80d136");
+  },
+  get TerminalInputWritePrepared() {
+    return t("ui.components.hierarchyData.ecriture_dans_le_terminal_pr_0f704d");
+  },
+  get WorkflowVersionPublished() {
+    return t("ui.components.TimelinePanel.version_du_workflow_publiee_713a35");
+  },
+  get RunCreated() {
+    return t("ui.components.hierarchyData.execution_du_workflow_creee_5fde6f");
+  },
+  get GuidedSetupDraftCreated() {
+    return t("ui.components.hierarchyData.preparation_creee_af6774");
+  },
+  get GuidedSetupDraftApplied() {
+    return t("ui.components.hierarchyData.preparation_appliquee_0fa7b5");
+  },
+  get RunStarted() {
+    return t("ui.components.hierarchyData.workflow_lance_af9aac");
+  },
+  get RunCompleted() {
+    return t("ui.components.hierarchyData.workflow_termine_71a228");
+  },
+  get RunFailed() {
+    return t("ui.components.hierarchyData.echec_du_workflow_3f2c8a");
+  },
+  get RunBlocked() {
+    return t("ui.components.hierarchyData.workflow_bloque_540545");
+  },
   RunPaused: "Workflow mis en pause",
   RunResumed: "Workflow repris",
-  NodeActivated: "Étape activée",
+  get NodeActivated() {
+    return t("ui.components.hierarchyData.etape_activee_3faf4b");
+  },
   ReplayWorkerAdmitted: "Relecture admise",
   ReplayWorkerQueued: "Relecture mise en file",
-  ReplayWorkerStarted: "Relecture démarrée",
-  ReplayWorkerEnded: "Relecture terminée",
-  ReplayWorkerCheckpointed: "Point de reprise de relecture enregistré",
-  RunCancelRequested: "Annulation du workflow demandée",
-  RunTerminated: "Workflow arrêté",
-  BundleExported: "Paquet exporté",
-  SourceSnapshotCaptured: "Instantané de source créé",
-  IndexGenerationPublished: "Index de recherche publié",
-  RoleEvaluationCompleted: "Évaluation du rôle terminée",
-  RoleValidationCompleted: "Validation du rôle terminée",
-  AutomationDraftCreated: "Brouillon d’automatisation créé",
-  AutomationDataImported: "Données d’automatisation importées",
-  AutomationDataValidated: "Données d’automatisation validées",
-  AutomationEvaluationCompleted: "Évaluation de l’automatisation terminée",
-  AutomationValidationCompleted: "Validation de l’automatisation terminée",
-  AutomationVersionPublished: "Automatisation publiée",
-  GuidedSetupApplied: "Configuration guidée appliquée",
-  GuidedSetupDraftSaved: "Configuration guidée enregistrée",
-  GuidedSetupValidated: "Configuration guidée validée",
-  WorkflowDraftCreatedFromIntent: "Brouillon de workflow préparé",
-  TaskAssigned: "Tâche affectée",
-  ReportSnapshotCreated: "Instantané de rapport créé",
-  RoleVersionPublished: "Rôle publié",
-  RoleValidated: "Rôle validé",
-  RoleDraftCreated: "Brouillon de rôle créé",
-  SkillVersionPublished: "Compétence publiée",
-  SkillValidated: "Compétence validée",
-  SkillDraftCreated: "Brouillon de compétence créé",
-  DiscoveryReceiptRecorded: "Recherche prise en compte",
-  DiscoveryQueryExecuted: "Recherche effectuée",
-  DiscoveryQueryRecorded: "Recherche enregistrée",
-  WorkIntentDeclared: "Intention de travail enregistrée",
-  SubjectSuspended: "Accès suspendu",
-  SubjectResumed: "Accès rétabli",
-  SubjectRevoked: "Accès révoqué",
+  get ReplayWorkerStarted() {
+    return t("ui.components.hierarchyData.relecture_demarree_7aa676");
+  },
+  get ReplayWorkerEnded() {
+    return t("ui.components.hierarchyData.relecture_terminee_827cd8");
+  },
+  get ReplayWorkerCheckpointed() {
+    return t("ui.components.hierarchyData.point_de_reprise_de_relectur_4d50ed");
+  },
+  get RunCancelRequested() {
+    return t("ui.components.hierarchyData.annulation_du_workflow_deman_ea52b5");
+  },
+  get RunTerminated() {
+    return t("ui.components.hierarchyData.workflow_arrete_721a39");
+  },
+  get BundleExported() {
+    return t("ui.components.hierarchyData.paquet_exporte_fd0d98");
+  },
+  get SourceSnapshotCaptured() {
+    return t("ui.components.hierarchyData.instantane_de_source_cree_e207f2");
+  },
+  get IndexGenerationPublished() {
+    return t("ui.components.hierarchyData.index_de_recherche_publie_6617ae");
+  },
+  get RoleEvaluationCompleted() {
+    return t("ui.components.hierarchyData.evaluation_du_role_terminee_610db9");
+  },
+  get RoleValidationCompleted() {
+    return t("ui.components.hierarchyData.validation_du_role_terminee_ab0e3f");
+  },
+  get AutomationDraftCreated() {
+    return t("ui.components.hierarchyData.brouillon_d_automatisation_c_9fbdcf");
+  },
+  get AutomationDataImported() {
+    return t("ui.components.hierarchyData.donnees_d_automatisation_imp_cab4cb");
+  },
+  get AutomationDataValidated() {
+    return t("ui.components.hierarchyData.donnees_d_automatisation_val_8a201f");
+  },
+  get AutomationEvaluationCompleted() {
+    return t("ui.components.hierarchyData.evaluation_de_l_automatisati_8c8541");
+  },
+  get AutomationValidationCompleted() {
+    return t("ui.components.hierarchyData.validation_de_l_automatisati_3a6e34");
+  },
+  get AutomationVersionPublished() {
+    return t("ui.components.hierarchyData.automatisation_publiee_751608");
+  },
+  get GuidedSetupApplied() {
+    return t("ui.components.hierarchyData.configuration_guidee_appliqu_d6d358");
+  },
+  get GuidedSetupDraftSaved() {
+    return t("ui.components.hierarchyData.configuration_guidee_enregis_346bc4");
+  },
+  get GuidedSetupValidated() {
+    return t("ui.components.hierarchyData.configuration_guidee_validee_72fb1b");
+  },
+  get WorkflowDraftCreatedFromIntent() {
+    return t("ui.components.hierarchyData.brouillon_de_workflow_prepar_f6a18f");
+  },
+  get TaskAssigned() {
+    return t("ui.components.hierarchyData.tache_affectee_63091c");
+  },
+  get ReportSnapshotCreated() {
+    return t("ui.components.hierarchyData.instantane_de_rapport_cree_6e36cd");
+  },
+  get RoleVersionPublished() {
+    return t("ui.components.HierarchyDiagram.role_publie_8bb2bc");
+  },
+  get RoleValidated() {
+    return t("ui.components.hierarchyData.role_valide_638435");
+  },
+  get RoleDraftCreated() {
+    return t("ui.components.hierarchyData.brouillon_de_role_cree_134f11");
+  },
+  get SkillVersionPublished() {
+    return t("ui.components.hierarchyData.competence_publiee_b31182");
+  },
+  get SkillValidated() {
+    return t("ui.components.hierarchyData.competence_validee_c4b5ac");
+  },
+  get SkillDraftCreated() {
+    return t("ui.components.hierarchyData.brouillon_de_competence_cree_287217");
+  },
+  get DiscoveryReceiptRecorded() {
+    return t("ui.components.hierarchyData.recherche_prise_en_compte_71fd89");
+  },
+  get DiscoveryQueryExecuted() {
+    return t("ui.components.hierarchyData.recherche_effectuee_353bfc");
+  },
+  get DiscoveryQueryRecorded() {
+    return t("ui.components.hierarchyData.recherche_enregistree_0af305");
+  },
+  get WorkIntentDeclared() {
+    return t("ui.components.hierarchyData.intention_de_travail_enregis_0805e0");
+  },
+  get SubjectSuspended() {
+    return t("ui.components.hierarchyData.acces_suspendu_d5df1a");
+  },
+  get SubjectResumed() {
+    return t("ui.components.hierarchyData.acces_retabli_6898d4");
+  },
+  get SubjectRevoked() {
+    return t("ui.components.hierarchyData.acces_revoque_b94d44");
+  },
 };
 
 export function eventLabel({ envelope }: TimelineEventItem): string {
@@ -275,7 +451,14 @@ export function eventLabel({ envelope }: TimelineEventItem): string {
     ? EVENT_LABELS[envelope.event_type]
     : undefined;
   if (known) return known;
-  return "Événement du projet";
+  const excerpt =
+    readOptionalString(envelope.payload, "title") ??
+    readOptionalString(envelope.payload, "summary") ??
+    readOptionalString(envelope.payload, "reason");
+  if (excerpt) {
+    return `${t("events.projectEvent")} · ${excerpt}`;
+  }
+  return t("events.projectEvent");
 }
 
 export function eventDescription({ envelope }: TimelineEventItem): string | null {
@@ -303,26 +486,28 @@ export function eventRelatesToAgent({ envelope }: TimelineEventItem, agentId: st
   ].includes(agentId);
 }
 
-const RELATIVE_TIME = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
-const ABSOLUTE_TIME = new Intl.DateTimeFormat("fr", { dateStyle: "medium", timeStyle: "short" });
-
 export function eventDate(occurredAt: string): { relative: string; exact: string } | null {
   const timestamp = Date.parse(occurredAt);
   if (!Number.isFinite(timestamp)) {
     return null;
   }
+  const relativeTimeFmt = getRelativeTimeFormatter("hierarchy-rel", { numeric: "auto" });
+  const absoluteTimeFmt = getDateTimeFormatter("hierarchy-abs", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
   const nowMs = Date.now();
   const elapsedMinutes = Math.round((timestamp - nowMs) / 60_000);
   const magnitude = Math.abs(elapsedMinutes);
   const relative =
     magnitude < 1
-      ? "À l’instant"
+      ? t("time.justNowCap")
       : magnitude < 60
-        ? RELATIVE_TIME.format(elapsedMinutes, "minute")
+        ? relativeTimeFmt.format(elapsedMinutes, "minute")
         : magnitude < 1_440
-          ? RELATIVE_TIME.format(Math.round(elapsedMinutes / 60), "hour")
-          : RELATIVE_TIME.format(civilDayIndex(timestamp) - civilDayIndex(nowMs), "day");
-  return { relative, exact: ABSOLUTE_TIME.format(timestamp) };
+          ? relativeTimeFmt.format(Math.round(elapsedMinutes / 60), "hour")
+          : relativeTimeFmt.format(civilDayIndex(timestamp) - civilDayIndex(nowMs), "day");
+  return { relative, exact: absoluteTimeFmt.format(timestamp) };
 }
 export type MissionRow = {
   id: string;

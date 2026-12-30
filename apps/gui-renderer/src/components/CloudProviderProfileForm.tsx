@@ -20,6 +20,7 @@ import {
   isEndpointWithoutCredentials,
   useProfileCreation,
 } from "./profileCreation";
+import { t, useI18n } from "../i18n";
 
 type RemotePlacement = "external_cloud" | "self_hosted_private";
 type AuthMode = "secret_ref" | "none";
@@ -213,14 +214,17 @@ function parseExtraHeadersInput(raw: string): { headers: Record<string, string>;
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
   if (lines.length > 16) {
-    return { headers, error: "Au plus 16 en-têtes HTTP non-secrets sont autorisés." };
+    return {
+      headers,
+      error: t("ui.components.CloudProviderProfileForm.au_plus_16_en_tetes_http_non_5f059e"),
+    };
   }
   for (const line of lines) {
     const colon = line.indexOf(":");
     if (colon <= 0) {
       return {
         headers,
-        error: "Chaque en-tête doit suivre le format « Nom: Valeur » (un par ligne).",
+        error: t("ui.components.CloudProviderProfileForm.chaque_en_tete_doit_suivre_l_1d346a"),
       };
     }
     const name = line.slice(0, colon).trim();
@@ -237,13 +241,17 @@ function parseExtraHeadersInput(raw: string): { headers: Record<string, string>;
     ) {
       return {
         headers,
-        error: `En-tête refusé (« ${name} ») : les secrets et jetons d’authentification doivent passer par le coffre sécurisé.`,
+        error: t("ui.components.CloudProviderProfileForm.en_tete_refuse_p0_les_secret_a382ff", {
+          p0: name,
+        }),
       };
     }
     if (value.length === 0 || value.length > 512) {
       return {
         headers,
-        error: `Valeur invalide pour l’en-tête « ${name} ».`,
+        error: t("ui.components.CloudProviderProfileForm.valeur_invalide_pour_l_en_te_e0397d", {
+          p0: name,
+        }),
       };
     }
     headers[name] = value;
@@ -252,11 +260,18 @@ function parseExtraHeadersInput(raw: string): { headers: Record<string, string>;
 }
 
 const IMPORT_ERRORS: Record<Exclude<NativeSecretImportState, "completed">, string> = {
-  cancelled: "Import de la clé annulé.",
-  no_interactive_channel:
-    "Les clés API cloud ne sont pas saisies dans le navigateur. Utilisez un fournisseur auto-hébergé sans clé ou gérez vos fournisseurs dans AI-Guard.",
-  empty_rejected: "La clé saisie est vide.",
-  too_long: "La clé saisie dépasse la taille acceptée.",
+  get cancelled() {
+    return t("ui.components.CloudProviderProfileForm.import_de_la_cle_annule_346abd");
+  },
+  get no_interactive_channel() {
+    return t("ui.components.CloudProviderProfileForm.les_cles_api_cloud_ne_sont_p_4e59ef");
+  },
+  get empty_rejected() {
+    return t("ui.components.CloudProviderProfileForm.la_cle_saisie_est_vide_142967");
+  },
+  get too_long() {
+    return t("ui.components.CloudProviderProfileForm.la_cle_saisie_depasse_la_tai_9406a3");
+  },
 };
 
 async function linkedKey(transport: TransportAdapter, scope: string | null, id: string) {
@@ -292,6 +307,7 @@ export function CloudProviderProfileForm({
   onSaved: () => void;
   suggestedModels: ReadonlyArray<{ provider: string; model: string }>;
 }) {
+  useI18n();
   const titleId = useId();
   const runtime = useRuntimeContext();
   const enterpriseLocked =
@@ -420,7 +436,7 @@ export function CloudProviderProfileForm({
     if (capture.current !== "not_started") {
       return (await linkedKey(transport, scope, profileId))
         ? null
-        : "L’association de la clé reste à vérifier. Relisez le coffre avant de reprendre.";
+        : t("ui.components.CloudProviderProfileForm.l_association_de_la_cle_rest_80ffef");
     }
     if (!transport.completeNativeSecretImport) return IMPORT_ERRORS.no_interactive_channel;
 
@@ -444,25 +460,28 @@ export function CloudProviderProfileForm({
       begun.aggregate_id !== begin.aggregate_id ||
       (begun.state !== "accepted" && begun.state !== "completed")
     )
-      return "Le service local n’a pas confirmé l’ouverture de l’import.";
+      return t("ui.components.CloudProviderProfileForm.le_service_local_n_a_pas_con_f1b816");
     pendingImport.current = null;
 
     capture.current = "unconfirmed";
     const outcome = await transport.completeNativeSecretImport({
       import_session_id: begin.aggregate_id,
       secret_ref_id: profileId,
-      prompt_label: `Clé API ${provider.name}`,
+      prompt_label: t("ui.components.CloudProviderProfileForm.cle_api_p0_1cc9de", {
+        p0: provider.name,
+      }),
       purpose: "api_key",
       max_bytes: null,
     });
     if (outcome.import_session_id !== begin.aggregate_id || outcome.secret_ref_id !== profileId) {
-      return "La référence retournée ne correspond pas à cet import.";
+      return t("ui.components.CloudProviderProfileForm.la_reference_retournee_ne_co_4c79f6");
     }
     if (outcome.state !== "completed") {
       capture.current = "not_started";
       return IMPORT_ERRORS[outcome.state];
     }
-    if (outcome.byte_length_accepted <= 0) return "L’enregistrement de la clé reste à vérifier.";
+    if (outcome.byte_length_accepted <= 0)
+      return t("ui.components.CloudProviderProfileForm.l_enregistrement_de_la_cle_r_35b4ec");
     capture.current = "captured";
 
     const bind: GuiCommandInput = {
@@ -475,7 +494,7 @@ export function CloudProviderProfileForm({
         opaque_secret_ref: outcome.secret_ref_id,
         target_kind: "provider_profile",
         target_id: profileId,
-        reason: "Clé fournisseur importée dans le coffre",
+        reason: t("ui.components.CloudProviderProfileForm.cle_fournisseur_importee_dan_9f32e7"),
       },
     };
     try {
@@ -492,7 +511,7 @@ export function CloudProviderProfileForm({
     }
     return (await linkedKey(transport, scope, profileId))
       ? null
-      : "L’association de la clé reste à vérifier.";
+      : t("ui.components.CloudProviderProfileForm.l_association_de_la_cle_rest_3bfbca");
   }
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -504,8 +523,7 @@ export function CloudProviderProfileForm({
     setFieldErrors({});
     const trimmedEndpoint = endpoint.trim();
     if (!trimmedEndpoint.startsWith("https://") || !isEndpointWithoutCredentials(trimmedEndpoint)) {
-      const msg =
-        "Renseignez une adresse HTTPS valide sans identifiants ni paramètres (TLS obligatoire hors loopback).";
+      const msg = t("ui.components.CloudProviderProfileForm.renseignez_une_adresse_https_5ddca0");
       setFieldErrors({ endpoint: msg });
       setSubmission({ state: "editing", error: msg });
       endpointInputRef.current?.focus();
@@ -516,8 +534,7 @@ export function CloudProviderProfileForm({
       activeProvider.kind === "google_vertex" &&
       /(?:^|\/)projects\/PROJECT(?:\/|$)/iu.test(trimmedEndpoint)
     ) {
-      const msg =
-        "Remplacez le projet GCP d’exemple (PROJECT) par votre identifiant de projet Vertex AI.";
+      const msg = t("ui.components.CloudProviderProfileForm.remplacez_le_projet_gcp_d_ex_7bd073");
       setFieldErrors({ vertexProject: msg, endpoint: msg });
       setSubmission({ state: "editing", error: msg });
       (vertexProjectInputRef.current ?? endpointInputRef.current)?.focus();
@@ -526,7 +543,7 @@ export function CloudProviderProfileForm({
 
     const maxInflight = Number(maxInflightInput);
     if (!Number.isSafeInteger(maxInflight) || maxInflight < 1 || maxInflight > 50) {
-      const msg = "Le nombre d’exécutions simultanées doit être un entier entre 1 et 50.";
+      const msg = t("ui.components.CloudProviderProfileForm.le_nombre_d_executions_simul_f6ce49");
       setFieldErrors({ maxInflight: msg });
       setSubmission({ state: "editing", error: msg });
       maxInflightRef.current?.focus();
@@ -539,7 +556,7 @@ export function CloudProviderProfileForm({
     if (cert.length > 0 !== key.length > 0) {
       setSubmission({
         state: "editing",
-        error: "mTLS requiert à la fois le certificat client PEM et sa clé privée PEM.",
+        error: t("ui.components.CloudProviderProfileForm.mtls_requiert_a_la_fois_le_c_cfd03b"),
       });
       return;
     }
@@ -554,16 +571,14 @@ export function CloudProviderProfileForm({
     if (runtime.localOnlyEnforced && placementClass === "external_cloud") {
       setSubmission({
         state: "editing",
-        error:
-          "Mode Airgap / local_only actif : l’enregistrement d’un fournisseur Cloud externe est interdit.",
+        error: t("ui.components.CloudProviderProfileForm.mode_airgap_local_only_actif_424512"),
       });
       return;
     }
 
     // AUD-P5-UNLEASH-003 : refus fail-closed OpenRouter payant sous politique modèles gratuits.
     if (openrouterFreeEnforced && model.trim().length > 0 && !isFreeOpenRouterModel(model)) {
-      const msg =
-        "Politique modèles gratuits active : seuls les modèles OpenRouter « :free » ou « openrouter/free » sont autorisés.";
+      const msg = t("ui.components.CloudProviderProfileForm.politique_modeles_gratuits_a_449fc4");
       setFieldErrors({ model: msg });
       setSubmission({ state: "editing", error: msg });
       return;
@@ -579,20 +594,25 @@ export function CloudProviderProfileForm({
       Record<"model" | "inputPrice" | "outputPrice" | "validUntil", string>
     > = {};
     if (!model.trim()) {
-      nextFieldErrors.model = "Renseignez un identifiant de modèle.";
+      nextFieldErrors.model = t(
+        "ui.components.CloudProviderProfileForm.renseignez_un_identifiant_de_be0b57",
+      );
     }
     if (!useNoneLocalPricing) {
       if (inputMicros === null) {
-        nextFieldErrors.inputPrice =
-          "Tarif d’entrée invalide : indiquez un montant USD positif ou nul (jusqu’à 6 décimales, ex. 1,50).";
+        nextFieldErrors.inputPrice = t(
+          "ui.components.CloudProviderProfileForm.tarif_d_entree_invalide_indi_50247b",
+        );
       }
       if (outputMicros === null) {
-        nextFieldErrors.outputPrice =
-          "Tarif de sortie invalide : indiquez un montant USD positif ou nul (jusqu’à 6 décimales, ex. 5,00).";
+        nextFieldErrors.outputPrice = t(
+          "ui.components.CloudProviderProfileForm.tarif_de_sortie_invalide_ind_6fa9d0",
+        );
       }
       if (!validUntil.trim() || !Number.isSafeInteger(endOfDay) || endOfDay < noticedAt) {
-        nextFieldErrors.validUntil =
-          "Date de validité invalide : indiquez une date d’aujourd’hui ou ultérieure.";
+        nextFieldErrors.validUntil = t(
+          "ui.components.CloudProviderProfileForm.date_de_validite_invalide_in_557cfc",
+        );
       }
     }
     const firstPricingOrModelError =
@@ -641,7 +661,7 @@ export function CloudProviderProfileForm({
         try {
           error = await prepareKey();
         } catch {
-          error = "Le résultat de l’import est indisponible.";
+          error = t("ui.components.CloudProviderProfileForm.le_resultat_de_l_import_est__2d53b7");
         }
         if (error !== null) {
           setSubmission({ state: "editing", error });
@@ -713,14 +733,15 @@ export function CloudProviderProfileForm({
           <div className="ui-remote-card-head">
             <ShieldCheck size={18} strokeWidth={1.85} aria-hidden="true" />
             <h3 id={titleId} className="panel-title">
-              Fournisseurs gouvernés par votre entreprise (AI-Guard)
+              {t("ui.components.CloudProviderProfileForm.fournisseurs_gouvernes_par_v_a108ab")}{" "}
             </h3>
           </div>
-          <span className="badge badge-success">Politique entreprise active</span>
+          <span className="badge badge-success">
+            {t("ui.components.CloudProviderProfileForm.politique_entreprise_active_418128")}
+          </span>
         </div>
         <p className="space-subtitle">
-          Les modèles et clés API de votre organisation sont configurés et découverts dynamiquement
-          depuis AI-Guard. Aucune saisie manuelle de clé n’est nécessaire dans Unleash.
+          {t("ui.components.CloudProviderProfileForm.les_modeles_et_cles_api_de_v_a52703")}{" "}
         </p>
         {aiGuardProvidersUrl ? (
           <div className="space-actions">
@@ -731,7 +752,9 @@ export function CloudProviderProfileForm({
               className="control-button control-button-primary"
               data-testid="cloud-provider-aiguard-link"
             >
-              <span>Gérer les fournisseurs dans AI-Guard</span>
+              <span>
+                {t("ui.components.CloudProviderProfileForm.gerer_les_fournisseurs_dans__0d47fc")}
+              </span>
               <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
             </a>
           </div>
@@ -743,29 +766,27 @@ export function CloudProviderProfileForm({
   const requiresSecret = authMode === "secret_ref" || placementClass === "external_cloud";
   const submitLabel = requiresSecret
     ? capture.current === "not_started"
-      ? "Importer la clé et enregistrer"
-      : "Vérifier la clé et terminer"
-    : "Enregistrer le profil";
+      ? t("ui.components.CloudProviderProfileForm.importer_la_cle_et_enregistr_2f6eaf")
+      : t("ui.components.CloudProviderProfileForm.verifier_la_cle_et_terminer_3797be")
+    : t("ui.components.CloudProviderProfileForm.enregistrer_le_profil_f563d0");
 
   return (
     <form className="provider-create" aria-labelledby={titleId} onSubmit={submit} noValidate>
       <h3 id={titleId}>
         {hideCloudWithoutNativeChannel
-          ? "Nouveau profil auto-hébergé privé"
-          : "Nouveau profil cloud ou auto-hébergé"}
+          ? t("ui.components.CloudProviderProfileForm.nouveau_profil_auto_heberge__21a2ec")
+          : t("ui.components.CloudProviderProfileForm.nouveau_profil_cloud_ou_auto_be9b32")}
       </h3>
       <p className="provider-create-note">
         {openrouterFreeEnforced
-          ? "Politique de sélection active : pour OpenRouter, seuls les modèles gratuits (:free ou openrouter/free) sont autorisés."
-          : "Saisissez librement l’identifiant du modèle (catalogue, aperçu, LoRA ou serveur interne). Les tarifs cloud sont exprimés en USD par million de jetons (jusqu’à 6 décimales)."}
+          ? t("ui.components.CloudProviderProfileForm.politique_de_selection_activ_b899a4")
+          : t("ui.components.CloudProviderProfileForm.saisissez_librement_l_identi_4d20b8")}
       </p>
       {hideCloudWithoutNativeChannel ? (
         <div className="ui-wizard-info-box space-mb-2" role="note">
           <ShieldCheck size={16} strokeWidth={1.85} aria-hidden="true" />
           <span>
-            Mode Web sans canal de clé natif : les fournisseurs cloud nécessitant une clé API
-            doivent être provisionnés côté hôte ou dans AI-Guard. Seuls les serveurs auto-hébergés
-            privés sans clé navigateur sont proposés ici.
+            {t("ui.components.CloudProviderProfileForm.mode_web_sans_canal_de_cle_n_a13e27")}{" "}
           </span>
           {aiGuardProvidersUrl ? (
             <a
@@ -774,14 +795,14 @@ export function CloudProviderProfileForm({
               rel="noopener noreferrer"
               className="control-button"
             >
-              Ouvrir AI-Guard
+              {t("ui.components.CloudProviderProfileForm.ouvrir_ai_guard_69a169")}{" "}
             </a>
           ) : null}
         </div>
       ) : null}
       <fieldset className="provider-create-fields" disabled={submission.state !== "editing"}>
         <label>
-          Fournisseur
+          {t("ui.components.CloudProviderProfileForm.fournisseur_97d91d")}{" "}
           <select
             className="control-input"
             disabled={capture.current !== "not_started"}
@@ -801,14 +822,18 @@ export function CloudProviderProfileForm({
         {activeProvider.kind === "google_vertex" ? (
           <>
             <div className="space-field">
-              <label htmlFor={`${titleId}-vertex-project`}>Identifiant de projet GCP</label>
+              <label htmlFor={`${titleId}-vertex-project`}>
+                {t("ui.components.CloudProviderProfileForm.identifiant_de_projet_gcp_7b59a9")}
+              </label>
               <input
                 id={`${titleId}-vertex-project`}
                 ref={vertexProjectInputRef}
                 className="control-input mono"
                 type="text"
                 autoComplete="off"
-                placeholder="ex. mon-projet-gcp-123"
+                placeholder={t(
+                  "ui.components.CloudProviderProfileForm.ex_mon_projet_gcp_123_f1e0ad",
+                )}
                 value={vertexProjectId}
                 aria-invalid={fieldErrors.vertexProject ? true : undefined}
                 aria-describedby={fieldErrors.vertexProject ? `${titleId}-vertex-err` : undefined}
@@ -825,7 +850,7 @@ export function CloudProviderProfileForm({
               ) : null}
             </div>
             <label>
-              Région Vertex AI
+              {t("ui.components.CloudProviderProfileForm.region_vertex_ai_b27f4b")}{" "}
               <input
                 className="control-input mono"
                 type="text"
@@ -842,7 +867,9 @@ export function CloudProviderProfileForm({
           </>
         ) : null}
         <div className="space-field">
-          <label htmlFor={`${titleId}-endpoint`}>Adresse du serveur (HTTPS)</label>
+          <label htmlFor={`${titleId}-endpoint`}>
+            {t("ui.components.CloudProviderProfileForm.adresse_du_serveur_https_70bb24")}
+          </label>
           <input
             id={`${titleId}-endpoint`}
             ref={endpointInputRef}
@@ -864,7 +891,7 @@ export function CloudProviderProfileForm({
           ) : null}
         </div>
         <SmartField
-          label="Modèle"
+          label={t("ui.components.CloudProviderProfileForm.modele_985317")}
           value={model}
           options={mergedModelOptions}
           allowCustomValue
@@ -873,7 +900,11 @@ export function CloudProviderProfileForm({
           onValueChange={setModel}
         />
         {baseSuggestedModels.length > 0 ? (
-          <div className="provider-model-chips" role="group" aria-label="Modèles suggérés">
+          <div
+            className="provider-model-chips"
+            role="group"
+            aria-label={t("ui.components.CloudProviderProfileForm.modeles_suggeres_2e69f7")}
+          >
             {baseSuggestedModels.map((suggested) => (
               <Button
                 key={suggested}
@@ -891,13 +922,15 @@ export function CloudProviderProfileForm({
         {pricingMode === "user_declared" ? (
           <>
             <div className="space-field">
-              <label htmlFor={`${titleId}-input-price`}>Tarif d’entrée</label>
+              <label htmlFor={`${titleId}-input-price`}>
+                {t("ui.components.CloudProviderProfileForm.tarif_d_entree_a889a1")}
+              </label>
               <input
                 id={`${titleId}-input-price`}
                 ref={inputPriceRef}
                 className="control-input"
                 inputMode="decimal"
-                placeholder="Ex. 1,50"
+                placeholder={t("ui.components.CloudProviderProfileForm.ex_1_50_17d5d2")}
                 value={inputPrice}
                 aria-invalid={fieldErrors.inputPrice ? true : undefined}
                 aria-describedby={`${titleId}-input-price-hint${fieldErrors.inputPrice ? ` ${titleId}-input-price-err` : ""}`}
@@ -907,7 +940,9 @@ export function CloudProviderProfileForm({
                 required
               />
               <small id={`${titleId}-input-price-hint`} className="space-muted">
-                USD / 1M jetons (jusqu’à 6 décimales).
+                {t(
+                  "ui.components.CloudProviderProfileForm.usd_1m_jetons_jusqu_a_6_deci_c02764",
+                )}{" "}
               </small>
               {fieldErrors.inputPrice ? (
                 <small id={`${titleId}-input-price-err`} role="alert">
@@ -916,13 +951,15 @@ export function CloudProviderProfileForm({
               ) : null}
             </div>
             <div className="space-field">
-              <label htmlFor={`${titleId}-output-price`}>Tarif de sortie</label>
+              <label htmlFor={`${titleId}-output-price`}>
+                {t("ui.components.CloudProviderProfileForm.tarif_de_sortie_b287af")}
+              </label>
               <input
                 id={`${titleId}-output-price`}
                 ref={outputPriceRef}
                 className="control-input"
                 inputMode="decimal"
-                placeholder="Ex. 5,00"
+                placeholder={t("ui.components.CloudProviderProfileForm.ex_5_00_8191b6")}
                 value={outputPrice}
                 aria-invalid={fieldErrors.outputPrice ? true : undefined}
                 aria-describedby={`${titleId}-output-price-hint${fieldErrors.outputPrice ? ` ${titleId}-output-price-err` : ""}`}
@@ -932,7 +969,9 @@ export function CloudProviderProfileForm({
                 required
               />
               <small id={`${titleId}-output-price-hint`} className="space-muted">
-                USD / 1M jetons (jusqu’à 6 décimales).
+                {t(
+                  "ui.components.CloudProviderProfileForm.usd_1m_jetons_jusqu_a_6_deci_c02764",
+                )}{" "}
               </small>
               {fieldErrors.outputPrice ? (
                 <small id={`${titleId}-output-price-err`} role="alert">
@@ -941,7 +980,9 @@ export function CloudProviderProfileForm({
               ) : null}
             </div>
             <div className="space-field">
-              <label htmlFor={`${titleId}-valid-until`}>Valables jusqu’au</label>
+              <label htmlFor={`${titleId}-valid-until`}>
+                {t("ui.components.CloudProviderProfileForm.valables_jusqu_au_260bef")}
+              </label>
               <input
                 id={`${titleId}-valid-until`}
                 ref={validUntilRef}
@@ -965,10 +1006,12 @@ export function CloudProviderProfileForm({
         ) : null}
       </fieldset>
       <details className="local-disclosure provider-tls-section">
-        <summary>Sécurité réseau &amp; TLS privé (CA PEM / mTLS)</summary>
+        <summary>
+          {t("ui.components.CloudProviderProfileForm.securite_reseau_tls_prive_ca_92c03c")}
+        </summary>
         <fieldset className="provider-create-fields" disabled={submission.state !== "editing"}>
           <label>
-            Classe de placement
+            {t("ui.components.CloudProviderProfileForm.classe_de_placement_4e4f85")}{" "}
             <select
               className="control-input"
               value={placementClass}
@@ -980,10 +1023,12 @@ export function CloudProviderProfileForm({
               }}
             >
               <option value="external_cloud" disabled={!hasNativeSecretChannel}>
-                Cloud externe public (HTTPS)
+                {t("ui.components.CloudProviderProfileForm.cloud_externe_public_https_57d65b")}{" "}
               </option>
               <option value="self_hosted_private" disabled={!activeProvider.supportsSelfHosted}>
-                Auto-hébergé privé (LAN / VPC / K8s)
+                {t(
+                  "ui.components.CloudProviderProfileForm.auto_heberge_prive_lan_vpc_k_2bd310",
+                )}{" "}
               </option>
             </select>
           </label>
@@ -1000,10 +1045,12 @@ export function CloudProviderProfileForm({
               }}
             >
               <option value="secret_ref" disabled={!hasNativeSecretChannel}>
-                Clé API (coffre sécurisé)
+                {t("ui.components.CloudProviderProfileForm.cle_api_coffre_securise_a64f22")}{" "}
               </option>
               <option value="none" disabled={placementClass !== "self_hosted_private"}>
-                Aucune (réseau privé / mTLS uniquement)
+                {t(
+                  "ui.components.CloudProviderProfileForm.aucune_reseau_prive_mtls_uni_7476cb",
+                )}{" "}
               </option>
             </select>
           </label>
@@ -1019,14 +1066,18 @@ export function CloudProviderProfileForm({
                 }
               }}
             >
-              <option value="user_declared">Tarifs déclarés (USD / 1M jetons)</option>
+              <option value="user_declared">
+                {t("ui.components.CloudProviderProfileForm.tarifs_declares_usd_1m_jeton_9c45fb")}
+              </option>
               <option value="none_local" disabled={placementClass !== "self_hosted_private"}>
-                Sans tarif fournisseur (auto-hébergé)
+                {t(
+                  "ui.components.CloudProviderProfileForm.sans_tarif_fournisseur_auto__b5925a",
+                )}{" "}
               </option>
             </select>
           </label>
           <label>
-            Exécutions simultanées
+            {t("overview.concurrentRunsTitle")}{" "}
             <input
               ref={maxInflightRef}
               className="control-input"
@@ -1044,7 +1095,7 @@ export function CloudProviderProfileForm({
           {!isRemoteWebSession ? (
             <>
               <label>
-                Certificat d’autorité privée (PEM)
+                {t("ui.components.CloudProviderProfileForm.certificat_d_autorite_privee_cacb88")}{" "}
                 <input
                   className="control-input mono"
                   type="text"
@@ -1057,7 +1108,7 @@ export function CloudProviderProfileForm({
                 />
               </label>
               <label>
-                Certificat client (TLS mutuel)
+                {t("ui.components.CloudProviderProfileForm.certificat_client_tls_mutuel_0c29c2")}{" "}
                 <input
                   className="control-input mono"
                   type="text"
@@ -1070,7 +1121,7 @@ export function CloudProviderProfileForm({
                 />
               </label>
               <label>
-                Clé privée client (TLS mutuel)
+                {t("ui.components.CloudProviderProfileForm.cle_privee_client_tls_mutuel_79c9b5")}{" "}
                 <input
                   className="control-input mono"
                   type="text"
@@ -1085,7 +1136,7 @@ export function CloudProviderProfileForm({
             </>
           ) : null}
           <label>
-            En-têtes HTTP personnalisés (non secrets)
+            {t("ui.components.CloudProviderProfileForm.en_tetes_http_personnalises__5cf5ac")}{" "}
             <textarea
               className="control-input mono"
               rows={2}
@@ -1101,9 +1152,9 @@ export function CloudProviderProfileForm({
       <p className="provider-create-note">
         {requiresSecret
           ? transport.completeNativeSecretImport
-            ? "Votre clé API sera demandée dans la fenêtre sécurisée du système (jamais dans l’URL ni dans le navigateur)."
-            : "En mode Web sécurisé, les clés API cloud sont gérées côté serveur ou dans AI-Guard (jamais saisies dans le navigateur). Choisissez un fournisseur auto-hébergé sans clé navigateur."
-          : "Profil auto-hébergé privé sans clé API : connexion HTTPS chiffrée obligatoire, certificats vérifiés côté serveur."}
+            ? t("ui.components.CloudProviderProfileForm.votre_cle_api_sera_demandee__22b5a9")
+            : t("ui.components.CloudProviderProfileForm.en_mode_web_securise_les_cle_5dd781")
+          : t("ui.components.CloudProviderProfileForm.profil_auto_heberge_prive_sa_b429df")}
       </p>
       <ProfileCreationFeedback
         creation={creation}

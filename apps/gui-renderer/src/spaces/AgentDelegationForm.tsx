@@ -24,6 +24,7 @@ import {
   type useSpaceCommand,
 } from "./shared";
 import { isOrchestrationCommandLocked } from "./useOrchestrationCommand";
+import { t, useI18n } from "../i18n";
 
 type RoleOption = {
   value: string;
@@ -68,7 +69,16 @@ function decodeRolesPage(value: unknown): RolePage {
     const id = readOptionalString(row, "version_id");
     const name = readOptionalString(row, "id");
     return row.status === "published" && id && name
-      ? [{ value: id, label: name, description: `Version ${String(row.version)}`, keywords: [id] }]
+      ? [
+          {
+            value: id,
+            label: name,
+            description: t("ui.spaces.AgentDelegationForm.version_p0_26dd26", {
+              p0: String(row.version),
+            }),
+            keywords: [id],
+          },
+        ]
       : [];
   });
   return {
@@ -93,7 +103,9 @@ function decodeReferencesPage(value: unknown): ReferencesPage {
         readOptionalString(payload, "objective") ??
         readOptionalString(payload, "scope_kind");
       const shortRef = scope.length > 24 ? `${scope.slice(0, 12)}…${scope.slice(-6)}` : scope;
-      const label = scopeHint ? `${scopeHint} (${shortRef})` : `Périmètre · ${shortRef}`;
+      const label = scopeHint
+        ? `${scopeHint} (${shortRef})`
+        : t("ui.spaces.AgentDelegationForm.perimetre_p0_cdbce8", { p0: shortRef });
       const description = [
         revision !== null ? `Révision ${String(revision)}` : null,
         `Réf. ${scope}`,
@@ -135,6 +147,7 @@ export function AgentDelegationForm({
   draft?: AgentDelegationDraft | undefined;
   onDraftChange?: ((next: AgentDelegationDraft) => void) | undefined;
 }) {
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const confinedEnterprise = isConfinedEnterpriseSession(runtime);
   // AUI-5209 : une demande explicite de niveau (`initialLevel`) prévaut toujours sur un brouillon d’un autre niveau.
@@ -307,12 +320,12 @@ export function AgentDelegationForm({
               items: prev.key === requestScopeKey ? prev.items : [],
               nextCursor: cursorToFetch,
               loading: false,
-              error: "Impossible de charger les agents suivants.",
+              error: t("ui.spaces.AgentDelegationForm.impossible_de_charger_les_ag_4dde89"),
             };
           });
         },
       );
-  }, [activeExtraAgents?.loading, agentsNextCursor, pageScopeKey, transport]);
+  }, [activeExtraAgents?.loading, agentsNextCursor, pageScopeKey, transport, t]);
 
   const loadMoreRoles = useCallback(() => {
     if (!rolesNextCursor || activeExtraRoles?.loading) return;
@@ -354,12 +367,12 @@ export function AgentDelegationForm({
               items: prev.key === requestScopeKey ? prev.items : [],
               nextCursor: cursorToFetch,
               loading: false,
-              error: "Impossible de charger les rôles suivants.",
+              error: t("ui.spaces.AgentDelegationForm.impossible_de_charger_les_ro_a4717c"),
             };
           });
         },
       );
-  }, [activeExtraRoles?.loading, pageScopeKey, projectId, rolesNextCursor, transport]);
+  }, [activeExtraRoles?.loading, pageScopeKey, projectId, rolesNextCursor, transport, t]);
 
   const loadMoreScopes = useCallback(() => {
     if (!missionId || !refsNextCursor || activeExtraRefs?.loading) return;
@@ -405,12 +418,12 @@ export function AgentDelegationForm({
               observedOwner: prev.key === requestScopeKey ? prev.observedOwner : null,
               nextCursor: cursorToFetch,
               loading: false,
-              error: "Impossible de charger les périmètres suivants.",
+              error: t("ui.spaces.AgentDelegationForm.impossible_de_charger_les_pe_0df173"),
             };
           });
         },
       );
-  }, [activeExtraRefs?.loading, missionId, pageScopeKey, projectId, refsNextCursor, transport]);
+  }, [activeExtraRefs?.loading, missionId, pageScopeKey, projectId, refsNextCursor, transport, t]);
 
   const agents = useMemo(() => {
     const first = agentsRead.state === "ready" ? agentsRead.data.items : [];
@@ -431,7 +444,7 @@ export function AgentDelegationForm({
         ? "Ce projet"
         : itemProjectId
           ? `Autre projet (${itemProjectId.slice(0, 8)})`
-          : "Portée globale";
+          : t("ui.spaces.AgentDelegationForm.portee_globale_5a40c5");
     return {
       value: node.id,
       label: name,
@@ -497,16 +510,22 @@ export function AgentDelegationForm({
     (bootstrap || (delegableMission && parent && effectiveOwner && effectiveScope)),
   );
   const missingFields = [
-    !role ? "un rôle publié" : null,
-    !objective.trim() ? "le résultat attendu" : null,
+    !role ? t("ui.spaces.AgentDelegationForm.un_role_publie_f15032") : null,
+    !objective.trim() ? t("ui.spaces.AgentDelegationForm.le_resultat_attendu_334fab") : null,
     !bootstrap && !mission
-      ? "une mission non terminée"
+      ? t("ui.spaces.AgentDelegationForm.une_mission_non_terminee_6dd3bd")
       : !bootstrap && isMissionTerminal && mission
-        ? `une mission non terminée (la mission sélectionnée est ${formatEnumLabel(mission.state)})`
+        ? t("ui.spaces.AgentDelegationForm.une_mission_non_terminee_la__1cc32a", {
+            p0: formatEnumLabel(mission.state),
+          })
         : null,
-    !bootstrap && !parent ? "l’agent de rattachement" : null,
+    !bootstrap && !parent
+      ? t("ui.spaces.AgentDelegationForm.l_agent_de_rattachement_ddc002")
+      : null,
     !bootstrap && !effectiveOwner ? "le responsable de mission" : null,
-    !bootstrap && !effectiveScope ? "le périmètre autorisé" : null,
+    !bootstrap && !effectiveScope
+      ? t("ui.spaces.AgentDelegationForm.le_perimetre_autorise_4e0002")
+      : null,
   ].filter((item): item is string => item !== null);
   const locked = isOrchestrationCommandLocked(command.state);
   const retrySources = () => {
@@ -516,7 +535,7 @@ export function AgentDelegationForm({
   return (
     <form
       className="space-subcard space-form-stack"
-      aria-label="Déléguer une mission à un agent"
+      aria-label={t("ui.spaces.AgentDelegationForm.deleguer_une_mission_a_un_ag_6a58db")}
       onSubmit={(event) => {
         event.preventDefault();
         if (!complete || locked) return;
@@ -548,25 +567,29 @@ export function AgentDelegationForm({
         });
       }}
     >
-      <h3>{bootstrap ? "Organiser ce projet" : "Déléguer une mission"}</h3>
+      <h3>
+        {bootstrap
+          ? "Organiser ce projet"
+          : t("ui.spaces.AgentDelegationForm.deleguer_une_mission_b26ee5")}
+      </h3>
       {rolesRead.state === "error" ||
       (!bootstrap && (agentsRead.state === "error" || referencesRead.state === "error")) ? (
         <div className="space-error-box" role="alert">
           <span>
             {rolesRead.state === "error"
-              ? "Impossible de charger le catalogue des rôles publiés."
+              ? t("ui.spaces.AgentDelegationForm.impossible_de_charger_le_cat_a0840c")
               : agentsRead.state === "error"
-                ? "Impossible de charger les agents disponibles."
-                : "Impossible de charger les périmètres de la mission."}
+                ? t("ui.spaces.AgentDelegationForm.impossible_de_charger_les_ag_de3675")
+                : t("ui.spaces.AgentDelegationForm.impossible_de_charger_les_pe_1edb05")}
           </span>
           <Button className="control-button" onPress={retrySources}>
-            Réessayer le chargement
+            {t("ui.spaces.AgentCreationForm.reessayer_le_chargement_c7cdd2")}{" "}
           </Button>
         </div>
       ) : null}
       <div className="space-form-grid">
         <label className="space-field">
-          <span>Niveau de responsabilité</span>
+          <span>{t("ui.spaces.AgentDelegationForm.niveau_de_responsabilite_2df061")}</span>
           <select
             className="control-select"
             value={level}
@@ -584,7 +607,7 @@ export function AgentDelegationForm({
         </label>
         {!bootstrap ? (
           <SmartField
-            label="Agent de rattachement"
+            label={t("ui.spaces.AgentDelegationForm.agent_de_rattachement_1bd67f")}
             value={parent}
             required
             loading={agentsRead.state === "loading" || activeExtraAgents?.loading === true}
@@ -594,17 +617,17 @@ export function AgentDelegationForm({
             }}
             emptyMessage={
               agentsRead.state === "error"
-                ? "Liste des agents indisponible."
-                : "Aucun agent disponible dans les périmètres autorisés."
+                ? t("ui.spaces.AgentDelegationForm.liste_des_agents_indisponibl_6a3fc4")
+                : t("ui.spaces.AgentDelegationForm.aucun_agent_disponible_dans__327972")
             }
             {...(agentsRead.state === "error"
-              ? { emptyAction: { label: "Réessayer", onPress: retrySources } }
+              ? { emptyAction: { label: t("errorBoundary.retry"), onPress: retrySources } }
               : {})}
           />
         ) : null}
         {!bootstrap ? (
           <SmartField
-            label="Responsable de mission"
+            label={t("ui.spaces.AgentDelegationForm.responsable_de_mission_5b70b5")}
             value={effectiveOwner}
             required
             loading={agentsRead.state === "loading" || activeExtraAgents?.loading === true}
@@ -614,16 +637,16 @@ export function AgentDelegationForm({
             }}
             emptyMessage={
               agentsRead.state === "error"
-                ? "Liste des responsables indisponible."
-                : "Aucun responsable disponible."
+                ? t("ui.spaces.AgentDelegationForm.liste_des_responsables_indis_2e0945")
+                : t("ui.spaces.AgentDelegationForm.aucun_responsable_disponible_c82d89")
             }
             {...(agentsRead.state === "error"
-              ? { emptyAction: { label: "Réessayer", onPress: retrySources } }
+              ? { emptyAction: { label: t("errorBoundary.retry"), onPress: retrySources } }
               : {})}
           />
         ) : null}
         <SmartField
-          label="Rôle publié"
+          label={t("ui.components.HierarchyDiagram.role_publie_8bb2bc")}
           value={role}
           required
           loading={rolesRead.state === "loading" || activeExtraRoles?.loading === true}
@@ -633,13 +656,13 @@ export function AgentDelegationForm({
           }}
           emptyMessage={
             rolesRead.state === "error"
-              ? "Catalogue des rôles indisponible."
+              ? t("ui.spaces.AgentDelegationForm.catalogue_des_roles_indispon_99906c")
               : confinedEnterprise
-                ? "Sélectionnez un rôle synchronisé depuis le catalogue Compétences AIFM."
-                : "Publiez un rôle dans l’Atelier Compétences."
+                ? t("ui.spaces.AgentDelegationForm.selectionnez_un_role_synchro_681a62")
+                : t("ui.spaces.AgentDelegationForm.publiez_un_role_dans_l_ateli_905d5e")
           }
           {...(rolesRead.state === "error"
-            ? { emptyAction: { label: "Réessayer", onPress: retrySources } }
+            ? { emptyAction: { label: t("errorBoundary.retry"), onPress: retrySources } }
             : {})}
         />
       </div>
@@ -653,7 +676,7 @@ export function AgentDelegationForm({
             >
               {activeExtraAgents?.loading === true
                 ? "Chargement des agents…"
-                : "Charger plus d’agents"}
+                : t("ui.spaces.AgentDelegationForm.charger_plus_d_agents_40ddae")}
             </Button>
           ) : null}
           {rolesNextCursor ? (
@@ -663,11 +686,13 @@ export function AgentDelegationForm({
               onPress={loadMoreRoles}
             >
               {activeExtraRoles?.loading === true
-                ? "Chargement des rôles…"
-                : "Charger plus de rôles"}
+                ? t("ui.spaces.AgentDelegationForm.chargement_des_roles_a26c21")
+                : t("ui.spaces.AgentDelegationForm.charger_plus_de_roles_c2f473")}
             </Button>
           ) : null}
-          <span className="space-muted">Résultats partiels : d’autres pages sont disponibles.</span>
+          <span className="space-muted">
+            {t("ui.spaces.AgentDelegationForm.resultats_partiels_d_autres__6b1f5a")}
+          </span>
         </div>
       ) : null}
       {activeExtraAgents?.error ? (
@@ -690,12 +715,12 @@ export function AgentDelegationForm({
                 updateDraft({ bootstrap: event.currentTarget.checked });
               }}
             />{" "}
-            Créer le responsable du projet
+            {t("ui.spaces.AgentDelegationForm.creer_le_responsable_du_proj_667f27")}{" "}
           </span>
         </label>
       ) : null}
       <label className="space-field">
-        <span>Résultat attendu</span>
+        <span>{t("ui.components.workflows.VisualWorkflowEditor.resultat_attendu_2bee37")}</span>
         <textarea
           className="control-input"
           required
@@ -709,7 +734,7 @@ export function AgentDelegationForm({
       {!bootstrap ? (
         <>
           <SmartField
-            label="Périmètre autorisé"
+            label={t("ui.spaces.AgentDelegationForm.perimetre_autorise_4d08f8")}
             value={effectiveScope}
             required
             loading={referencesRead.state === "loading" || activeExtraRefs?.loading === true}
@@ -718,14 +743,14 @@ export function AgentDelegationForm({
               updateDraft({ scope: value });
             }}
             allowCustomValue
-            placeholder="Référence du périmètre de mission"
+            placeholder={t("ui.spaces.AgentDelegationForm.reference_du_perimetre_de_mi_f867f3")}
             emptyMessage={
               referencesRead.state === "error"
-                ? "Impossible de charger les périmètres de la mission."
-                : "Aucun périmètre enregistré pour cette mission."
+                ? t("ui.spaces.AgentDelegationForm.impossible_de_charger_les_pe_1edb05")
+                : t("ui.spaces.AgentDelegationForm.aucun_perimetre_enregistre_p_2d521b")
             }
             {...(referencesRead.state === "error"
-              ? { emptyAction: { label: "Réessayer", onPress: retrySources } }
+              ? { emptyAction: { label: t("errorBoundary.retry"), onPress: retrySources } }
               : {})}
           />
           {refsNextCursor ? (
@@ -736,10 +761,12 @@ export function AgentDelegationForm({
                 onPress={loadMoreScopes}
               >
                 {activeExtraRefs?.loading === true
-                  ? "Chargement des périmètres…"
-                  : "Charger plus de périmètres"}
+                  ? t("ui.spaces.AgentDelegationForm.chargement_des_perimetres_036c5d")
+                  : t("ui.spaces.AgentDelegationForm.charger_plus_de_perimetres_b97c77")}
               </Button>
-              <span className="space-muted">D’autres périmètres sont disponibles.</span>
+              <span className="space-muted">
+                {t("ui.spaces.AgentDelegationForm.d_autres_perimetres_sont_dis_101da7")}
+              </span>
             </div>
           ) : null}
           {activeExtraRefs?.error ? (
@@ -751,18 +778,21 @@ export function AgentDelegationForm({
       ) : null}
       <p className="space-muted">
         {bootstrap
-          ? "Le service vérifiera votre autorisation et le rôle publié avant de créer le responsable du projet."
-          : "Votre décision de délégation sera enregistrée lors de la validation. Le service vérifiera le rattachement, le rôle publié et le périmètre avant de créer l’agent."}
+          ? t("ui.spaces.AgentDelegationForm.le_service_verifiera_votre_a_b51ba6")
+          : t("ui.spaces.AgentDelegationForm.votre_decision_de_delegation_a37d32")}
       </p>
       {missingFields.length > 0 ? (
-        <p className="space-muted">Champs requis manquants : {missingFields.join(", ")}.</p>
+        <p className="space-muted">
+          {t("ui.spaces.AgentDelegationForm.champs_requis_manquants_e5e35d")}{" "}
+          {missingFields.join(", ")}.
+        </p>
       ) : null}
       <Button
         type="submit"
         className="control-button control-button-primary"
         isDisabled={!complete || locked}
       >
-        Créer l’agent de niveau {level}
+        {t("ui.spaces.AgentDelegationForm.creer_l_agent_de_niveau_1b846d")} {level}
       </Button>
     </form>
   );

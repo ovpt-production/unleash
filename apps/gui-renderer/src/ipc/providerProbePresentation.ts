@@ -1,45 +1,107 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { LatestProbeOutcome } from "./providerProfileViews";
+import { t } from "../i18n";
 
 const PHASES: Readonly<Record<string, string>> = {
-  validate_config: "Configuration",
+  get validate_config() {
+    return t("ui.components.ProviderProfilesPanel.configuration_754164");
+  },
   connect: "Connexion",
   inventory: "Inventaire",
-  generation_probe: "Génération",
+  get generation_probe() {
+    return t("ui.components.ProviderProfilesPanel.generation_27d4d5");
+  },
 };
 const OUTCOMES: Readonly<Record<string, string>> = {
-  succeeded: "Sonde réussie",
-  refused: "Sonde refusée",
-  pending: "Sonde en cours",
-  unknown: "Résultat inconnu",
-  failed: "Sonde en échec",
+  get succeeded() {
+    return t("ui.ipc.providerProbePresentation.sonde_reussie_519bf1");
+  },
+  get refused() {
+    return t("ui.ipc.providerProbePresentation.sonde_refusee_07a95e");
+  },
+  get pending() {
+    return t("ui.ipc.providerProbePresentation.sonde_en_cours_6ea0cd");
+  },
+  get unknown() {
+    return t("ui.ipc.providerProbePresentation.resultat_inconnu_e6f2ac");
+  },
+  get failed() {
+    return t("ui.ipc.providerProbePresentation.sonde_en_echec_b4087e");
+  },
 };
 const REASONS: Readonly<Record<string, string>> = {
-  authorization_denied: "L’autorisation de lancer la sonde a été refusée.",
-  daemon_draining: "La sonde a été interrompue pendant l’arrêt du service local.",
-  deadline_expired: "Le délai autorisé pour la sonde est dépassé.",
-  policy_changed: "La politique a changé avant l’envoi de la sonde.",
-  pre_dispatch_aborted: "La sonde a été interrompue avant de contacter le serveur.",
-  provider_probe_preparing: "La sonde est en préparation.",
-  provider_probe_transport_unqualified:
-    "La connexion au serveur doit être qualifiée avant la sonde.",
-  inference_locality_unknown: "Le serveur n’a pas pu être attesté comme local.",
-  provider_probe_queue_deadline_expired: "Le délai d’attente avant exécution est dépassé.",
-  provider_probe_deadline_expired: "Le serveur n’a pas répondu dans le délai autorisé.",
-  provider_probe_cancelled: "La sonde a été arrêtée.",
-  model_calls_forbidden: "La politique interdit les appels de modèle.",
-  provider_probe_mandate_expired: "L’autorisation de cette sonde a expiré.",
-  provider_authentication_refused: "Authentification refusée par le fournisseur (401).",
-  provider_access_refused: "Accès refusé par le fournisseur (403).",
-  provider_model_unavailable: "Modèle introuvable ou indisponible sur le serveur (404).",
-  provider_request_rejected: "Requête rejetée par le fournisseur (400/422).",
-  provider_rate_limited: "Quota ou limite de débit fournisseur dépassé (429).",
-  provider_rate_limited_unmapped: "Limite de débit fournisseur (429) — réconciliation requise.",
-  remote_probe_outcome_unknown: "Issue distante inconnue : réconciliation requise.",
-  tls_ca_untrusted: "Échec TLS : vérifiez le certificat CA privé ou mTLS du serveur.",
-  tls_handshake_failed: "Échec de négociation TLS/mTLS avec le serveur.",
-  provider_oom: "Mémoire GPU/RAM saturée (OOM) : réduisez la concurrence ou le modèle.",
-  out_of_memory: "Mémoire GPU/RAM saturée (OOM) : réduisez la concurrence ou le modèle.",
+  get authorization_denied() {
+    return t("ui.ipc.providerProbePresentation.l_autorisation_de_lancer_la__7c78de");
+  },
+  get daemon_draining() {
+    return t("ui.ipc.providerProbePresentation.la_sonde_a_ete_interrompue_p_8313d7");
+  },
+  get deadline_expired() {
+    return t("ui.ipc.providerProbePresentation.le_delai_autorise_pour_la_so_6f47fa");
+  },
+  get policy_changed() {
+    return t("ui.ipc.providerProbePresentation.la_politique_a_change_avant__fa82ac");
+  },
+  get pre_dispatch_aborted() {
+    return t("ui.ipc.providerProbePresentation.la_sonde_a_ete_interrompue_a_0856dd");
+  },
+  get provider_probe_preparing() {
+    return t("ui.ipc.providerProbePresentation.la_sonde_est_en_preparation_4439ca");
+  },
+  get provider_probe_transport_unqualified() {
+    return t("ui.ipc.providerProbePresentation.la_connexion_au_serveur_doit_9d8780");
+  },
+  get inference_locality_unknown() {
+    return t("ui.ipc.providerProbePresentation.le_serveur_n_a_pas_pu_etre_a_8ad438");
+  },
+  get provider_probe_queue_deadline_expired() {
+    return t("ui.ipc.providerProbePresentation.le_delai_d_attente_avant_exe_1919e9");
+  },
+  get provider_probe_deadline_expired() {
+    return t("ui.ipc.providerProbePresentation.le_serveur_n_a_pas_repondu_d_70677f");
+  },
+  get provider_probe_cancelled() {
+    return t("ui.ipc.providerProbePresentation.la_sonde_a_ete_arretee_cbe210");
+  },
+  get model_calls_forbidden() {
+    return t("ui.ipc.providerProbePresentation.la_politique_interdit_les_ap_a34d78");
+  },
+  get provider_probe_mandate_expired() {
+    return t("ui.ipc.providerProbePresentation.l_autorisation_de_cette_sond_7e9dae");
+  },
+  get provider_authentication_refused() {
+    return t("ui.ipc.providerProbePresentation.authentification_refusee_par_75eb98");
+  },
+  get provider_access_refused() {
+    return t("ui.ipc.providerProbePresentation.acces_refuse_par_le_fourniss_e812df");
+  },
+  get provider_model_unavailable() {
+    return t("ui.ipc.providerProbePresentation.modele_introuvable_ou_indisp_49f018");
+  },
+  get provider_request_rejected() {
+    return t("ui.ipc.providerProbePresentation.requete_rejetee_par_le_fourn_e3a2bb");
+  },
+  get provider_rate_limited() {
+    return t("ui.ipc.providerProbePresentation.quota_ou_limite_de_debit_fou_6cdbc0");
+  },
+  get provider_rate_limited_unmapped() {
+    return t("ui.ipc.providerProbePresentation.limite_de_debit_fournisseur__faf041");
+  },
+  get remote_probe_outcome_unknown() {
+    return t("ui.ipc.providerProbePresentation.issue_distante_inconnue_reco_8505bb");
+  },
+  get tls_ca_untrusted() {
+    return t("ui.ipc.providerProbePresentation.echec_tls_verifiez_le_certif_227bfe");
+  },
+  get tls_handshake_failed() {
+    return t("ui.ipc.providerProbePresentation.echec_de_negociation_tls_mtl_5e419c");
+  },
+  get provider_oom() {
+    return t("ui.ipc.providerProbePresentation.memoire_gpu_ram_saturee_oom__4ae067");
+  },
+  get out_of_memory() {
+    return t("ui.ipc.providerProbePresentation.memoire_gpu_ram_saturee_oom__4ae067");
+  },
 };
 export function probePhaseLabel(phase: string): string {
   return PHASES[phase] ?? "Sonde";
@@ -49,5 +111,5 @@ export function probeReasonLabel(reason: string | null): string | null {
 }
 export function probeOutcomeLabel(outcome: LatestProbeOutcome | string): string {
   const value = typeof outcome === "string" ? outcome : outcome.outcome;
-  return OUTCOMES[value] ?? "Résultat non renseigné";
+  return OUTCOMES[value] ?? t("ui.ipc.providerProbePresentation.resultat_non_renseigne_99c233");
 }

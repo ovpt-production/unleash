@@ -28,6 +28,7 @@ import {
   readWorkflowVersionExport,
   VERSION_DIGEST,
 } from "./workflowVersionExport";
+import { t, useI18n } from "../../i18n";
 
 type RuntimeProps = {
   runSnapshot?: Record<string, unknown>;
@@ -50,7 +51,7 @@ function observationLimits(
   const coverage = asOptionalRecord(snapshot.steps_coverage);
   const warning =
     coverage?.status === "truncated"
-      ? " Les observations d’étapes sont partielles, la limite de lecture est atteinte."
+      ? t("ui.components.workflows.PublishedWorkflowGraph.les_observations_d_etapes_so_e9b737")
       : "";
   const total = Array.isArray(snapshot.steps) ? snapshot.steps.length : 0;
   const attached =
@@ -60,8 +61,10 @@ function observationLimits(
   return (
     warning +
     (missing === 1
-      ? " 1 observation d’étape non rattachée au graphe."
-      : " " + String(missing) + " observations d’étapes non rattachées au graphe.")
+      ? t("ui.components.workflows.PublishedWorkflowGraph.1_observation_d_etape_non_ra_39a99e")
+      : " " +
+        String(missing) +
+        t("ui.components.workflows.PublishedWorkflowGraph.observations_d_etapes_non_ra_35c26f"))
   );
 }
 
@@ -77,6 +80,7 @@ function DefinitionGraph({
   title: string;
   description: string;
 }) {
+  useI18n();
   const plannedSteps = countPlannedSteps(graph);
   useEffect(() => {
     if (plannedSteps > 0) {
@@ -95,11 +99,12 @@ function DefinitionGraph({
 }
 
 function ObservedGraph({ runSnapshot, title, actionsForNode }: RuntimeProps & { title: string }) {
+  useI18n();
   return runSnapshot ? (
     <WorkflowGraph
       title={title}
       description={
-        "Activité observée. Affichez la version engagée pour la replacer sur ses étapes." +
+        t("ui.components.workflows.PublishedWorkflowGraph.activite_observee_affichez_l_592f62") +
         observationLimits(runSnapshot)
       }
       graph={buildRunObservationGraph(runSnapshot)}
@@ -132,6 +137,7 @@ function WorkflowExportGraph({
   title: string;
   visibility: string;
 }) {
+  useI18n();
   const { remoteSession } = useRuntimeContext();
   const readOnlySession = remoteSession?.read_only === true;
   const command = useSpaceCommand(transport);
@@ -187,14 +193,18 @@ function WorkflowExportGraph({
       setReceiptCheck({
         commandId: cmdId,
         status: "still_incomplete",
-        message:
-          "Le reçu vérifié ne contient toujours aucune référence d’export exploitable. Vous pouvez demander un nouvel export.",
+        message: t(
+          "ui.components.workflows.PublishedWorkflowGraph.le_recu_verifie_ne_contient__b37f20",
+        ),
       });
     } catch (error) {
       setReceiptCheck({
         commandId: cmdId,
         status: "error",
-        message: `Vérification du reçu impossible (${extractErrorDetails(error).message}).`,
+        message: t(
+          "ui.components.wizards.WorkflowCreationWizard.verification_du_recu_impossi_51602e",
+          { p0: extractErrorDetails(error).message },
+        ),
       });
     }
   }
@@ -213,7 +223,10 @@ function WorkflowExportGraph({
           cancel.signal,
         );
         const graph = buildWorkflowGraph(document, visibility);
-        if (!graph) throw new Error("L’export ne contient pas d’étapes affichables.");
+        if (!graph)
+          throw new Error(
+            t("ui.components.workflows.PublishedWorkflowGraph.l_export_ne_contient_pas_d_e_b56a58"),
+          );
         if (!cancel.signal.aborted) setRead({ reference: ref, attempt, result: { graph } });
       } catch (error) {
         if (!cancel.signal.aborted) {
@@ -235,7 +248,9 @@ function WorkflowExportGraph({
     return (
       <DefinitionGraph
         title={title}
-        description="Graphe issu de l’export expurgé de la version publiée."
+        description={t(
+          "ui.components.workflows.PublishedWorkflowGraph.graphe_issu_de_l_export_expu_00ef86",
+        )}
         graph={current.result.graph}
         {...(runSnapshot ? { runSnapshot } : {})}
         actionsForNode={actionsForNode}
@@ -248,7 +263,11 @@ function WorkflowExportGraph({
     command.state.kind === "submitting" ||
     command.state.kind === "refused";
   return (
-    <div className="space-stack" role="group" aria-label="Export du workflow">
+    <div
+      className="space-stack"
+      role="group"
+      aria-label={t("ui.components.workflows.PublishedWorkflowGraph.export_du_workflow_d4995e")}
+    >
       <ObservedGraph
         title={title}
         {...(runSnapshot ? { runSnapshot } : {})}
@@ -258,8 +277,12 @@ function WorkflowExportGraph({
         <>
           <p>
             {readOnlySession
-              ? "La source de la révision validée est indisponible. L’export est désactivé en session lecture seule."
-              : "La source de la révision validée est indisponible. Le service peut enregistrer un export expurgé de cette version pour en afficher les étapes."}
+              ? t(
+                  "ui.components.workflows.PublishedWorkflowGraph.la_source_de_la_revision_val_8fc57f",
+                )
+              : t(
+                  "ui.components.workflows.PublishedWorkflowGraph.la_source_de_la_revision_val_a48cc3",
+                )}
           </p>
           <div className="space-actions">
             <Button
@@ -277,7 +300,9 @@ function WorkflowExportGraph({
                 });
               }}
             >
-              Créer un export local et afficher les étapes
+              {t(
+                "ui.components.workflows.PublishedWorkflowGraph.creer_un_export_local_et_aff_f3ca87",
+              )}{" "}
             </Button>
           </div>
         </>
@@ -292,11 +317,13 @@ function WorkflowExportGraph({
                 setAttempt((value) => value + 1);
               }}
             >
-              Relire l’export
+              {t("ui.components.workflows.PublishedWorkflowGraph.relire_l_export_ffa4cd")}{" "}
             </Button>
           </div>
         ) : (
-          <p role="status">Lecture de l’export…</p>
+          <p role="status">
+            {t("ui.components.workflows.PublishedWorkflowGraph.lecture_de_l_export_328686")}
+          </p>
         )
       ) : (
         <CommandFeedbackBox
@@ -314,7 +341,9 @@ function WorkflowExportGraph({
         <div className="space-stack">
           <p role="alert">
             {currentReceiptCheck?.message ??
-              "Le reçu de l’export est incomplet. Vérifiez le reçu existant avant de demander un nouvel export."}
+              t(
+                "ui.components.workflows.PublishedWorkflowGraph.le_recu_de_l_export_est_inco_3fe30e",
+              )}
           </p>
           <div className="space-actions">
             <Button
@@ -324,7 +353,9 @@ function WorkflowExportGraph({
                 void verifyIncompleteReceipt();
               }}
             >
-              Vérifier le reçu existant
+              {t(
+                "ui.components.workflows.PublishedWorkflowGraph.verifier_le_recu_existant_fa33e3",
+              )}{" "}
             </Button>
             {currentReceiptCheck?.status === "still_incomplete" ? (
               <Button
@@ -343,7 +374,9 @@ function WorkflowExportGraph({
                   });
                 }}
               >
-                Demander un nouvel export
+                {t(
+                  "ui.components.workflows.PublishedWorkflowGraph.demander_un_nouvel_export_b1451e",
+                )}{" "}
               </Button>
             ) : null}
           </div>
@@ -358,7 +391,7 @@ export function PublishedWorkflowGraph({
   projectId,
   versionId,
   digest,
-  title = "Étapes de la version",
+  title = t("ui.components.workflows.PublishedWorkflowGraph.etapes_de_la_version_395e28"),
   runSnapshot,
   actionsForNode,
   onPlannedStepCount,
@@ -370,6 +403,7 @@ export function PublishedWorkflowGraph({
   digest?: string;
   title?: string;
 }) {
+  useI18n();
   const [retryAttempt, setRetryAttempt] = useState(0);
   const stepsCoverageTruncated =
     asOptionalRecord(runSnapshot?.steps_coverage)?.status === "truncated";
@@ -460,8 +494,12 @@ export function PublishedWorkflowGraph({
         title={title}
         description={
           runSnapshot
-            ? "États observés sur la version engagée. Les étapes sans observation gardent leur type."
-            : "Le graphe représente la source conservée à la révision validée."
+            ? t(
+                "ui.components.workflows.PublishedWorkflowGraph.etats_observes_sur_la_versio_8a3518",
+              )
+            : t(
+                "ui.components.workflows.PublishedWorkflowGraph.le_graphe_represente_la_sour_727ffc",
+              )
         }
         graph={graph}
         {...(runSnapshot ? { runSnapshot } : {})}
@@ -483,7 +521,7 @@ export function PublishedWorkflowGraph({
           actionsForNode={actionsForNode}
         />
         <p className="space-muted" role="status">
-          Lecture de la définition…
+          {t("ui.components.workflows.PublishedWorkflowGraph.lecture_de_la_definition_1c432f")}{" "}
         </p>
       </>
     );
@@ -510,8 +548,13 @@ export function PublishedWorkflowGraph({
         />
         <div className="space-error-box space-actions" role={runSnapshot ? "status" : "alert"}>
           <span>
-            Incident temporaire lors de la lecture de la définition ({readError.message}). Relancez
-            la lecture avant de demander un export.
+            {t(
+              "ui.components.workflows.PublishedWorkflowGraph.incident_temporaire_lors_de__2c8ed1",
+            )}
+            {readError.message}
+            {t(
+              "ui.components.workflows.PublishedWorkflowGraph.relancez_la_lecture_avant_de_13daf8",
+            )}{" "}
           </span>
           <Button
             className="control-button"
@@ -519,7 +562,7 @@ export function PublishedWorkflowGraph({
               setRetryAttempt((n) => n + 1);
             }}
           >
-            Réessayer
+            {t("errorBoundary.retry")}{" "}
           </Button>
         </div>
       </>
@@ -549,7 +592,9 @@ export function PublishedWorkflowGraph({
         actionsForNode={actionsForNode}
       />
       <p className="space-empty-note" role="status">
-        La source de la révision validée est indisponible pour cette version.
+        {t(
+          "ui.components.workflows.PublishedWorkflowGraph.la_source_de_la_revision_val_7cd3d5",
+        )}{" "}
       </p>
     </>
   );

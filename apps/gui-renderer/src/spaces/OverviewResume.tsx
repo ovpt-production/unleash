@@ -2,6 +2,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { Button } from "react-aria-components";
 import { ShellIcon } from "../components/ShellIcon";
+import { getDateTimeFormatter } from "../i18n/formatters";
 import { Icon } from "../components/Icons";
 import { decodeMissionRows, missionTitle } from "../components/hierarchyData";
 import type { NavigationTarget } from "../ipc/navigationTarget";
@@ -13,15 +14,20 @@ import {
   readOptionalNumber,
   readOptionalString,
 } from "./shared";
+import { t, useI18n } from "../i18n";
 
 const OPEN_RUN_STATES = new Set(["prepared", "running", "paused", "blocked", "cancelling"]);
 const RUN_PAGE_SIZE = 20;
 const MAX_RUN_SCAN_PAGES = 10;
 
-const RUN_TIME_FORMAT = new Intl.DateTimeFormat("fr-FR", {
-  dateStyle: "short",
-  timeStyle: "short",
-});
+const RUN_TIME_FORMAT = {
+  format(value: Date | number): string {
+    return getDateTimeFormatter("overview-run-time", {
+      dateStyle: "short",
+      timeStyle: "short",
+    }).format(value);
+  },
+};
 
 type OpenRunItem = {
   readonly id: string;
@@ -83,7 +89,7 @@ function formatRunMetaTail(
 ): string | null {
   const revision = readOptionalNumber(record, "revision");
   if (revision !== null) {
-    return `rév. ${String(revision)}`;
+    return t("ui.spaces.OverviewResume.rev_p0_6ec085", { p0: String(revision) });
   }
   if (!hasTimestamp) {
     return id.slice(0, 8);
@@ -210,6 +216,7 @@ export function OverviewResume({
   attempt: number;
   onOpenTarget: (target: NavigationTarget) => void;
 }) {
+  useI18n();
   const [localRetry, setLocalRetry] = useState(0);
   const effectiveAttempt = attempt + localRetry;
   const request = useMemo<GuiQueryInput | null>(
@@ -263,14 +270,17 @@ export function OverviewResume({
 
   const errorMessage =
     missionsError && runsError
-      ? "Impossible de vérifier les travaux à reprendre pour ce projet."
+      ? t("ui.spaces.OverviewResume.impossible_de_verifier_les_t_92a7ed")
       : runsError
-        ? "Les exécutions ouvertes n’ont pas pu être relues."
-        : "Les missions actives n’ont pas pu être relues.";
+        ? t("ui.spaces.OverviewResume.les_executions_ouvertes_n_on_84b442")
+        : t("ui.spaces.OverviewResume.les_missions_actives_n_ont_p_87e145");
 
   return (
-    <section className="overview-resume" aria-label="Reprendre le travail du projet">
-      <h3>Reprendre</h3>
+    <section
+      className="overview-resume"
+      aria-label={t("ui.spaces.OverviewResume.reprendre_le_travail_du_proj_632789")}
+    >
+      <h3>{t("ui.spaces.OverviewResume.reprendre_1c5671")}</h3>
       {mission || run ? (
         <div className="overview-resume-list">
           {run ? (
@@ -282,14 +292,16 @@ export function OverviewResume({
             >
               <ShellIcon name="workflows" />
               <span>
-                <strong>Exécution du workflow · {run.workflowLabel}</strong>
+                <strong>
+                  {t("ui.spaces.OverviewResume.execution_du_workflow_753106")} {run.workflowLabel}
+                </strong>
                 <span>
                   {
                     {
-                      prepared: "Prête",
-                      running: "En cours",
+                      prepared: t("ui.spaces.OverviewResume.prete_f09e98"),
+                      running: t("ui.components.WorkflowRunPanel.en_cours_bc9b53"),
                       paused: "En pause",
-                      blocked: "Bloquée",
+                      blocked: t("ui.spaces.OverviewResume.bloquee_523833"),
                       cancelling: "Annulation en cours",
                     }[run.state]
                   }
@@ -317,7 +329,7 @@ export function OverviewResume({
               <ShellIcon name="conversations" />
               <span>
                 <strong>{missionTitle(mission, 0, projectName ?? undefined)}</strong>
-                <span>Mission active</span>
+                <span>{t("ui.spaces.MissionsSpace.mission_active_2bd694")}</span>
               </span>
               <Icon name="arrow-up-right" className="overview-resume-arrow" />
             </Button>
@@ -327,8 +339,9 @@ export function OverviewResume({
       {runsTruncated ? (
         <div className="space-actions space-mt-1">
           <p className="space-muted" role="status">
-            Aucune exécution ouverte trouvée parmi les {String(runs.data.scannedCount)} plus
-            récentes.
+            {t("ui.spaces.OverviewResume.aucune_execution_ouverte_tro_c05cb3")}{" "}
+            {String(runs.data.scannedCount)}{" "}
+            {t("ui.spaces.OverviewResume.plus_recentes_abff3a")}{" "}
           </p>
           <Button
             className="control-button"
@@ -336,7 +349,7 @@ export function OverviewResume({
               onOpenTarget({ kind: "run", projectId, filter: "active", nonce: Date.now() });
             }}
           >
-            Parcourir les exécutions
+            {t("ui.spaces.OverviewResume.parcourir_les_executions_3204be")}{" "}
           </Button>
         </div>
       ) : null}
@@ -344,7 +357,7 @@ export function OverviewResume({
         <div className="space-error-box space-mt-1" role="alert">
           <span>{errorMessage}</span>
           <Button className="control-button" onPress={handleRetry}>
-            Réessayer
+            {t("errorBoundary.retry")}{" "}
           </Button>
         </div>
       ) : null}

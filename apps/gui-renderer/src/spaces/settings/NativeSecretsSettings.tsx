@@ -25,6 +25,7 @@ import {
   useProjectDirectory,
   useSpaceCommand,
 } from "../shared";
+import { t, useI18n } from "../../i18n";
 
 type SecretRefItem = ReturnType<typeof decodeSecretRefs>[number];
 
@@ -64,6 +65,7 @@ function decodeConnectorTargets(value: unknown) {
 }
 
 export function NativeSecretsSettings({ transport }: { transport: TransportAdapter }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const managedModelsOnly =
@@ -154,17 +156,19 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
       : isValidUuid(revocationProjectId ?? "");
   const describeScope = (item: SecretRefItem): string =>
     item.scopeKind === "user"
-      ? "Utilisateur"
+      ? t("ui.spaces.settings.NativeSecretsSettings.utilisateur_0b20cd")
       : item.scopeKind === "project" && item.scopeId
-        ? `Projet · ${projectNames.get(item.scopeId) ?? "Nom indisponible"}`
-        : "Portée indisponible";
+        ? t("ui.spaces.settings.GuardSettings.projet_p0_5f6752", {
+            p0: projectNames.get(item.scopeId) ?? "Nom indisponible",
+          })
+        : t("ui.spaces.settings.NativeSecretsSettings.portee_indisponible_f4e659");
   const describeDestination = (item: SecretRefItem): string => {
     if (item.targetKind && item.targetId) {
       return `${formatEnumLabel(item.targetKind)} (${item.targetId})`;
     }
     if (item.targetKind) return formatEnumLabel(item.targetKind);
     if (item.targetId) return item.targetId;
-    return "Non précisée";
+    return t("ui.spaces.settings.NativeSecretsSettings.non_precisee_d47b06");
   };
 
   const submitting = cmd.state.kind === "submitting";
@@ -174,20 +178,25 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
   const importControlsLocked = readOnlySession || nativeImportInFlight;
 
   return (
-    <section className="panel-card space-panel" aria-label="Import natif de secrets OS">
+    <section
+      className="panel-card space-panel"
+      aria-label={t("ui.spaces.settings.NativeSecretsSettings.import_natif_de_secrets_os_6b7df6")}
+    >
       <div className="panel-header">
         <div>
-          <h3 className="panel-title">Coffre de secrets</h3>
+          <h3 className="panel-title">
+            {t("ui.spaces.settings.NativeSecretsSettings.coffre_de_secrets_2dda68")}
+          </h3>
           <p className="space-subtitle">
             {managedModelsOnly
-              ? "Modèles gérés par votre organisation via AIFM : aucune clé API locale n’est stockée ni requise dans cet espace de travail confiné."
+              ? t("ui.spaces.settings.NativeSecretsSettings.modeles_geres_par_votre_orga_2baf77")
               : isRemoteWebWithoutNativeVault
-                ? "Mode Web sécurisé : vos clés API et jetons restent isolés côté serveur et ne transitent jamais par le navigateur."
-                : "Les imports utilisateur passent par la fenêtre sécurisée du système."}
+                ? t("ui.spaces.settings.NativeSecretsSettings.mode_web_securise_vos_cles_a_2e4c4b")
+                : t("ui.spaces.settings.NativeSecretsSettings.les_imports_utilisateur_pass_acfa26")}
           </p>
         </div>
         <Button className="control-button" onPress={refresh}>
-          Actualiser les références
+          {t("ui.spaces.settings.NativeSecretsSettings.actualiser_les_references_12f0c5")}{" "}
         </Button>
       </div>
 
@@ -196,8 +205,8 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
         emptyCheck={(page) => page.items.length === 0}
         emptyLabel={
           cursor !== null
-            ? "Aucune référence de secret sur cette page."
-            : "Aucune référence de secret enregistrée."
+            ? t("ui.spaces.settings.NativeSecretsSettings.aucune_reference_de_secret_s_d0f8c6")
+            : t("ui.spaces.settings.NativeSecretsSettings.aucune_reference_de_secret_e_acaf25")
         }
         onRetry={refresh}
       >
@@ -209,8 +218,11 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                 role="status"
                 data-testid="secrets-partial-note"
               >
-                Page {String(cursorHistory.length + 1)} : d’autres références sont disponibles sur
-                la page suivante.
+                {t("ui.components.ProviderProfilesPanel.page_fb0627")}{" "}
+                {String(cursorHistory.length + 1)}{" "}
+                {t(
+                  "ui.spaces.settings.NativeSecretsSettings.d_autres_references_sont_dis_b014b2",
+                )}{" "}
               </p>
             ) : cursorHistory.length > 0 ? (
               <p
@@ -218,7 +230,9 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                 role="status"
                 data-testid="secrets-partial-note"
               >
-                Page {String(cursorHistory.length + 1)} (dernière page).
+                {t("ui.components.ProviderProfilesPanel.page_fb0627")}{" "}
+                {String(cursorHistory.length + 1)}{" "}
+                {t("ui.spaces.settings.NativeSecretsSettings.derniere_page_b0d2c3")}{" "}
               </p>
             ) : null}
             <ul className="space-list">
@@ -235,13 +249,18 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                     ) : null}
                     <p className="space-subtitle">{describeScope(item)}</p>
                     {item.targetKind || item.targetId ? (
-                      <p className="space-subtitle">Destination : {describeDestination(item)}</p>
+                      <p className="space-subtitle">
+                        {t("ui.spaces.settings.NativeSecretsSettings.destination_60e66b")}{" "}
+                        {describeDestination(item)}
+                      </p>
                     ) : null}
                     <details className="local-disclosure">
-                      <summary>Détails techniques</summary>
+                      <summary>{t("topbar.technicalDetails")}</summary>
                       <p className="mono">{item.refId}</p>
                       {item.scopeKind === "project" && item.scopeId ? (
-                        <p className="mono">Projet {item.scopeId}</p>
+                        <p className="mono">
+                          {t("ui.components.WorkflowRunPanel.projet_a9de3a")} {item.scopeId}
+                        </p>
                       ) : null}
                       {item.targetKind ? <p>{formatEnumLabel(item.targetKind)}</p> : null}
                       {item.targetId ? <p className="mono">{item.targetId}</p> : null}
@@ -259,7 +278,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                         setConfirmRevokeTarget(null);
                       }}
                     >
-                      Sélectionner
+                      {t("ui.spaces.TerminalsSpace.selectionner_ab31a3")}{" "}
                     </Button>
                   </div>
                 </li>
@@ -278,7 +297,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                     setConfirmRevokeTarget(null);
                   }}
                 >
-                  Page précédente
+                  {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                 </Button>
                 <Button
                   className="control-button"
@@ -291,7 +310,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                     setConfirmRevokeTarget(null);
                   }}
                 >
-                  Page suivante
+                  {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                 </Button>
               </div>
             ) : null}
@@ -313,7 +332,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               setCursor(prev);
             }}
           >
-            Page précédente
+            {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
           </Button>
           <Button
             className="control-button"
@@ -322,7 +341,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               setCursor(null);
             }}
           >
-            Première page
+            {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
           </Button>
         </div>
       ) : null}
@@ -338,10 +357,10 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
           <Lock size={15} strokeWidth={2} aria-hidden="true" />
           <span>
             {managedModelsOnly
-              ? "Modèles gérés par votre organisation via AIFM — l’ajout et la révocation de clés API locales sont désactivés dans cet espace de travail persistant confiné."
+              ? t("ui.spaces.settings.NativeSecretsSettings.modeles_geres_par_votre_orga_490490")
               : readOnlySession
-                ? "Mode consultation (lecture seule) : l’import et la révocation de secrets sont désactivés pour cette session. Vous pouvez uniquement consulter l’état des références ci-dessus."
-                : "L’import interactif de nouveaux secrets est désactivé dans le navigateur pour protéger vos clés. Vous pouvez consulter l’état des références ci-dessus ou en révoquer une après sélection et confirmation."}
+                ? t("ui.spaces.settings.NativeSecretsSettings.mode_consultation_lecture_se_839a80")
+                : t("ui.spaces.settings.NativeSecretsSettings.l_import_interactif_de_nouve_006c9f")}
           </span>
           {managedModelsOnly && aiGuardProvidersUrl ? (
             <a
@@ -351,7 +370,9 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               className="control-button control-button-primary"
               data-testid="secrets-aiguard-providers-link"
             >
-              <span>Gérer les clés dans AI-Guard</span>
+              <span>
+                {t("ui.spaces.settings.NativeSecretsSettings.gerer_les_cles_dans_ai_guard_2bb17a")}
+              </span>
               <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
             </a>
           ) : null}
@@ -360,7 +381,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
         <>
           <div className="space-inline-form">
             <FilterableSelect
-              label="Type de secret"
+              label={t("ui.spaces.settings.NativeSecretsSettings.type_de_secret_b1a8d2")}
               value={targetPreset}
               disabled={importControlsLocked}
               options={[
@@ -382,7 +403,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
             />
             {targetPreset === "connector" ? (
               <SmartField
-                label="Compte Notion"
+                label={t("ui.spaces.settings.NativeSecretsSettings.compte_notion_5f12f8")}
                 value={connectors.state === "ready" ? connectorTargetId : ""}
                 loading={connectors.state === "loading"}
                 options={
@@ -400,8 +421,12 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                 }
                 emptyMessage={
                   connectors.state === "error"
-                    ? "Catalogue des comptes Notion indisponible."
-                    : "Aucun compte Notion trouvé."
+                    ? t(
+                        "ui.spaces.settings.NativeSecretsSettings.catalogue_des_comptes_notion_4b6b6f",
+                      )
+                    : t(
+                        "ui.spaces.settings.NativeSecretsSettings.aucun_compte_notion_trouve_7c1ff5",
+                      )
                 }
                 disabled={importControlsLocked || connectors.state !== "ready"}
                 onValueChange={(id) => {
@@ -417,7 +442,9 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               className="space-muted space-mt-1"
               data-testid="notion-connectors-loading"
             >
-              Chargement des comptes Notion existants…
+              {t(
+                "ui.spaces.settings.NativeSecretsSettings.chargement_des_comptes_notio_3533cf",
+              )}{" "}
             </p>
           ) : targetPreset === "connector" && connectors.state === "error" ? (
             <div
@@ -426,8 +453,9 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               data-testid="notion-connectors-error"
             >
               <span>
-                Impossible de charger la liste des comptes Notion existants. Réessayez avant de
-                préparer un nouveau compte.
+                {t(
+                  "ui.spaces.settings.NativeSecretsSettings.impossible_de_charger_la_lis_4810eb",
+                )}{" "}
               </span>
               <Button
                 className="control-button"
@@ -436,17 +464,21 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                   setConnectorsAttempt((n) => n + 1);
                 }}
               >
-                Réessayer le catalogue Notion
+                {t(
+                  "ui.spaces.settings.NativeSecretsSettings.reessayer_le_catalogue_notio_ed1a6c",
+                )}{" "}
               </Button>
             </div>
           ) : null}
           <details className="local-disclosure">
-            <summary>Paramètres avancés de l’import</summary>
+            <summary>
+              {t("ui.spaces.settings.NativeSecretsSettings.parametres_avances_de_l_impo_aa8b0b")}
+            </summary>
             <div className="space-form-grid">
               <label className="space-field">
-                <span>Espace de noms</span>
+                <span>{t("ui.spaces.settings.NativeSecretsSettings.espace_de_noms_4d5087")}</span>
                 <input
-                  aria-label="Espace de noms"
+                  aria-label={t("ui.spaces.settings.NativeSecretsSettings.espace_de_noms_4d5087")}
                   className="control-input mono"
                   value={namespace}
                   disabled={importControlsLocked}
@@ -469,9 +501,9 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               </label>
               {targetPreset === "connector" ? (
                 <label className="space-field">
-                  <span>Identifiant du compte</span>
+                  <span>{t("topbar.accountId")}</span>
                   <input
-                    aria-label="Identifiant du compte"
+                    aria-label={t("topbar.accountId")}
                     className="control-input mono"
                     value={connectorTargetId}
                     disabled={importControlsLocked}
@@ -492,7 +524,9 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                   setConnectorTargetId(null);
                 }}
               >
-                Préparer un nouveau compte
+                {t(
+                  "ui.spaces.settings.NativeSecretsSettings.preparer_un_nouveau_compte_99557a",
+                )}{" "}
               </Button>
             ) : null}
           </details>
@@ -646,7 +680,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               })();
             }}
           >
-            Importer un secret
+            {t("ui.spaces.settings.NativeSecretsSettings.importer_un_secret_a19b59")}{" "}
           </Button>
         ) : null}
         {!managedModelsOnly ? (
@@ -675,7 +709,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               setConfirmRevokeTarget(selectedRef);
             }}
           >
-            Révoquer la référence
+            {t("ui.spaces.settings.NativeSecretsSettings.revoquer_la_reference_44fda8")}{" "}
           </Button>
         ) : null}
       </div>
@@ -683,23 +717,25 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
       {!managedModelsOnly && !readOnlySession ? (
         !selectedRef && refs.length > 0 ? (
           <p className="space-muted space-mt-1">
-            Sélectionnez explicitement une référence dans la liste ci-dessus pour la révoquer.
+            {t("ui.spaces.settings.NativeSecretsSettings.selectionnez_explicitement_u_05cf35")}{" "}
           </p>
         ) : selectedRef && selectedAlreadyRevoked ? (
           <p className="space-muted space-mt-1" data-testid="secret-already-revoked-note">
-            La référence « {selectedRef.namespace} » est déjà révoquée (
+            {t("ui.spaces.settings.NativeSecretsSettings.la_reference_a71f61")}{" "}
+            {selectedRef.namespace}{" "}
+            {t("ui.spaces.settings.NativeSecretsSettings.est_deja_revoquee_3a9b59")}{" "}
             {formatEnumLabel(selectedRef.status)}).
           </p>
         ) : selectedRef && !knownRevocationScope ? (
           <p className="space-muted space-mt-1">
-            La portée de cette référence est indisponible : la révocation est bloquée.
+            {t("ui.spaces.settings.NativeSecretsSettings.la_portee_de_cette_reference_b15cee")}{" "}
           </p>
         ) : null
       ) : null}
 
       <InlineConfirmDialog
         open={pinnedRevokeRef !== null && !managedModelsOnly}
-        title="Révoquer cette référence de secret ?"
+        title={t("ui.spaces.settings.NativeSecretsSettings.revoquer_cette_reference_de__4609fa")}
         description={
           pinnedRevokeRef
             ? `Cible : « ${pinnedRevokeRef.namespace} »${
@@ -711,7 +747,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               }. Effet local uniquement : la référence ne pourra plus être utilisée par les profils ou connecteurs locaux, sans révoquer la clé chez le fournisseur distant.`
             : ""
         }
-        confirmLabel="Confirmer la révocation"
+        confirmLabel={t("ui.spaces.StudioSpace.confirmer_la_revocation_c21887")}
         isPending={pendingOperation === "RevokeSecretReference"}
         testId="secret-revoke-confirm-dialog"
         onConfirm={() => {

@@ -15,6 +15,7 @@ import type {
   StreamSubscription,
   TransportAdapter,
 } from "./types";
+import { t } from "../i18n";
 
 export type WebAuthMode =
   "none" | "one_time_code" | "password" | "oidc" | "trusted_proxy" | "persistent_confined_ui";
@@ -291,12 +292,12 @@ export function formatWorkspaceScopeTooltip(
 ): string {
   if (scope.confined) {
     return scope.allow_public_workspace_read
-      ? "Confiné à ce workspace (+ Commun en lecture)"
-      : "Confiné à ce workspace uniquement";
+      ? t("ui.ipc.webBridge.confine_a_ce_workspace_commu_a4f5ca")
+      : t("ui.ipc.webBridge.confine_a_ce_workspace_uniqu_15ca0c");
   }
   return scope.allow_public_workspace_read
-    ? "Périmètre actif (+ Commun en lecture)"
-    : "Périmètre actif pour vos workflows";
+    ? t("ui.ipc.webBridge.perimetre_actif_commun_en_le_d168f6")
+    : t("ui.ipc.webBridge.perimetre_actif_pour_vos_wor_dd513b");
 }
 
 export function parseWebAuthStatus(value: unknown): WebAuthStatus | null {
@@ -615,14 +616,14 @@ function parseGuiErrorPayload(value: unknown): GuiErrorPayload | null {
 }
 
 function createServiceUnavailableError(): WebTransportError {
-  return Object.assign(new Error("Service indisponible"), {
+  return Object.assign(new Error(t("ui.ipc.webBridge.service_indisponible_fbe5bc")), {
     code: "InternalFailure",
     retry_class: "after_backoff",
   });
 }
 
 function createCancelledError(): WebTransportError {
-  return Object.assign(new Error("Requête annulée"), {
+  return Object.assign(new Error(t("ui.App.requete_annulee_637d13")), {
     code: "ClientCancelled",
     retry_class: "never",
   });
@@ -650,15 +651,15 @@ function defaultHttpErrorMessage(status: number): string {
     return "Authentification requise.";
   }
   if (status === 403) {
-    return "Accès refusé par l'hôte Web.";
+    return t("ui.ipc.webBridge.acces_refuse_par_l_hote_web_bb18e6");
   }
   if (status === 429) {
-    return "Trop de tentatives. Patientez quelques instants avant de réessayer.";
+    return t("ui.ipc.webBridge.trop_de_tentatives_patientez_48ddd2");
   }
   if (status >= 500) {
-    return "Service indisponible";
+    return t("ui.ipc.webBridge.service_indisponible_fbe5bc");
   }
-  return `Requête rejetée (HTTP ${String(status)}).`;
+  return t("ui.ipc.webBridge.requete_rejetee_http_p0_1fd901", { p0: String(status) });
 }
 
 export function parseSseEventId(rawId: string): EventCursor | null {
@@ -734,7 +735,7 @@ function parseGuiStreamNotification(value: unknown): GuiStreamNotification | nul
       reason:
         typeof rec.reason === "string" && rec.reason.trim().length > 0
           ? rec.reason
-          : "Flux d'événements interrompu par l'hôte.",
+          : t("ui.ipc.webBridge.flux_d_evenements_interrompu_adb5f7"),
     };
   }
   return null;
@@ -1155,13 +1156,10 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
     ): Promise<CommandReceipt> {
       assertExposedGuiOperation(operation);
       if (readOnlySession) {
-        throw Object.assign(
-          new Error("Session en lecture seule. La commande n’a pas été envoyée."),
-          {
-            code: "CapabilityDenied",
-            retry_class: "never",
-          },
-        );
+        throw Object.assign(new Error(t("ui.ipc.webBridge.session_en_lecture_seule_la__90b6ab")), {
+          code: "CapabilityDenied",
+          retry_class: "never",
+        });
       }
       return requestJson<CommandReceipt>(`/api/v1/command/${encodeURIComponent(operation)}`, {
         method: "POST",
@@ -1348,7 +1346,7 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
           onNotification(notification);
         });
 
-        let disconnectReason = "Flux d'événements SSE interrompu.";
+        let disconnectReason = t("ui.ipc.webBridge.flux_d_evenements_sse_interr_1e5235");
         try {
           if (response.body && typeof response.body.getReader === "function") {
             const reader = response.body.getReader();
@@ -1380,7 +1378,9 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
             return;
           }
           if (err instanceof Error && err.message.trim().length > 0) {
-            disconnectReason = `Flux SSE interrompu (${err.message}).`;
+            disconnectReason = t("ui.ipc.webBridge.flux_sse_interrompu_p0_3b44c8", {
+              p0: err.message,
+            });
           }
         }
 
@@ -1433,8 +1433,8 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
                 kind: "disconnected",
                 reason:
                   status === 401
-                    ? "Session expirée — authentification requise."
-                    : "Session révoquée ou accès fermé par le contrôleur de sécurité.",
+                    ? t("ui.ipc.webBridge.session_expiree_authentifica_a38014")
+                    : t("ui.ipc.webBridge.session_revoquee_ou_acces_fe_1fcbdb"),
               });
             }
             return;
@@ -1443,7 +1443,9 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
             disconnectedNotified = true;
             onNotification({
               kind: "disconnected",
-              reason: pendingDisconnectReason ?? "Flux d'événements SSE interrompu.",
+              reason:
+                pendingDisconnectReason ??
+                t("ui.ipc.webBridge.flux_d_evenements_sse_interr_1e5235"),
             });
           }
           scheduleNextReconnect();

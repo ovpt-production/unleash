@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
-import { Activity, ArrowRight, Cpu, RefreshCw, ShieldCheck, Wifi } from "lucide-react";
+import { Activity, ArrowRight, Cpu, RefreshCw, ShieldCheck, Wifi, WifiOff } from "lucide-react";
 import type { ConnectionNoticeState } from "../HomeConnectionNotice";
 import { profilePage, type ProviderProfileRow } from "../../ipc/providerProfileViews";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
@@ -17,6 +17,7 @@ import {
   readString,
 } from "../../spaces/shared";
 import { HumanTime } from "./HumanTime";
+import { t, useI18n } from "../../i18n";
 
 const MAX_PROFILE_PAGES = 10;
 const STALE_DIAGNOSTIC_MS = 15_000;
@@ -108,7 +109,7 @@ async function loadAllProviderProfiles(
   }
 
   if (!lastResponse) {
-    throw new Error("Lecture des profils modèles incomplète");
+    throw new Error(t("ui.components.ui.GlobalHealthPill.lecture_des_profils_modeles__b88ddf"));
   }
   return {
     ...lastResponse,
@@ -136,11 +137,11 @@ function toneSeverity(tone: HealthTone): number {
 function formatLocalToneLabel(tone: HealthTone): string {
   switch (tone) {
     case "ok":
-      return "OK";
+      return t("health.toneOk");
     case "warn":
-      return "Attention";
+      return t("health.toneWarn");
     case "error":
-      return "Action";
+      return t("health.toneError");
   }
 }
 
@@ -152,6 +153,7 @@ export function GlobalHealthPill({
   healthChangeSignal = 0,
   sharedGuardHealth,
   connectionStatusSummary = null,
+  connectionDetails,
   onReconnect,
 }: {
   readonly transport: TransportAdapter;
@@ -161,8 +163,10 @@ export function GlobalHealthPill({
   readonly healthChangeSignal?: number;
   readonly sharedGuardHealth?: "healthy" | "degraded" | "unavailable" | "unknown" | null;
   readonly connectionStatusSummary?: string | null;
+  readonly connectionDetails?: ReactNode;
   readonly onReconnect?: () => void;
 }) {
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const unleashTitleId = useId();
   const guardTitleId = useId();
@@ -256,38 +260,44 @@ export function GlobalHealthPill({
     let unleashLabel: string;
     if (connectionState === "disconnected") {
       unleashTone = "error";
-      unleashLabel = "Service hors ligne";
+      unleashLabel = t("ui.components.ui.GlobalHealthPill.service_hors_ligne_7a625a");
     } else if (connectionState === "connecting") {
       unleashTone = "warn";
-      unleashLabel = "Connexion en cours";
+      unleashLabel = t("ui.components.ui.GlobalHealthPill.connexion_en_cours_b21b2f");
     } else if (connectionState === "daemon non prêt") {
       unleashTone = "warn";
-      unleashLabel = "Service en transition";
+      unleashLabel = t("ui.components.HomeConnectionNotice.service_en_transition_d555b2");
     } else if (enabled && healthRead.state === "error") {
       unleashTone = "error";
-      unleashLabel = "État du service indisponible";
+      unleashLabel = t("ui.components.ui.GlobalHealthPill.etat_du_service_indisponible_94945e");
     } else if (enabled && healthRead.state === "loading" && !healthData) {
       unleashTone = "warn";
-      unleashLabel = "Vérification en cours…";
+      unleashLabel = t("auth.verifying");
     } else if (!healthData) {
       unleashTone = "warn";
-      unleashLabel = "État non vérifié";
+      unleashLabel = t("ui.components.ui.GlobalHealthPill.etat_non_verifie_9364d8");
     } else if (healthData.status === "degraded" || healthData.deadLetterCount > 0) {
       unleashTone = "warn";
       unleashLabel =
         healthData.deadLetterCount > 0
-          ? `Service dégradé (${String(healthData.deadLetterCount)} ${healthData.deadLetterCount > 1 ? "incidents à examiner" : "incident à examiner"})`
-          : "Service dégradé";
+          ? t("ui.components.ui.GlobalHealthPill.service_degrade_p0_p1_319bda", {
+              p0: String(healthData.deadLetterCount),
+              p1:
+                healthData.deadLetterCount > 1
+                  ? t("health.incidentPlural")
+                  : t("health.incidentSingular"),
+            })
+          : t("ui.components.ui.GlobalHealthPill.service_degrade_a826ac");
     } else if (
       healthData.status === "healthy" ||
       healthData.status === "ok" ||
       healthData.status === "ready"
     ) {
       unleashTone = "ok";
-      unleashLabel = "Opérationnel";
+      unleashLabel = t("ui.components.WorkflowRunPanel.operationnel_f4036a");
     } else {
       unleashTone = "warn";
-      unleashLabel = "État du service inconnu";
+      unleashLabel = t("ui.components.ui.GlobalHealthPill.etat_du_service_inconnu_013f96");
     }
 
     const approvalsErrored = enabled && approvalsRead.state === "error";
@@ -321,24 +331,24 @@ export function GlobalHealthPill({
     let guardHealthLabel: string;
     if (guardProbeFailed) {
       guardHealthTone = "error";
-      guardHealthLabel = "Santé de la garde indisponible";
+      guardHealthLabel = t("ui.components.ui.GlobalHealthPill.sante_de_la_garde_indisponib_376be1");
     } else if (guardLoading) {
       guardHealthTone = "warn";
-      guardHealthLabel = "Vérification de la garde…";
+      guardHealthLabel = t("ui.components.ui.GlobalHealthPill.verification_de_la_garde_f594c5");
     } else if (guardStatusUnknown) {
       guardHealthTone = "warn";
-      guardHealthLabel = "État de la garde inconnu";
+      guardHealthLabel = t("ui.components.ui.GlobalHealthPill.etat_de_la_garde_inconnu_786c36");
     } else if (guardData && guardData.guardMode !== "broker_only") {
       if (guardData.healthStatus === "healthy") {
         guardHealthTone = "ok";
-        guardHealthLabel = "Garde externe active";
+        guardHealthLabel = t("ui.components.ui.GlobalHealthPill.garde_externe_active_f24125");
       } else {
         guardHealthTone = "error";
-        guardHealthLabel = "Garde externe à vérifier";
+        guardHealthLabel = t("ui.components.ui.GlobalHealthPill.garde_externe_a_verifier_2ea63c");
       }
     } else {
       guardHealthTone = "ok";
-      guardHealthLabel = "Protection locale active";
+      guardHealthLabel = t("ui.components.ui.GlobalHealthPill.protection_locale_active_d4fe85");
     }
 
     // R2-V1-AUI-0876 : ne jamais masquer une erreur courante d'approvalsRead derrière un ancien compteur positif.
@@ -348,14 +358,19 @@ export function GlobalHealthPill({
       approvalsTone = "warn";
       approvalsLabel =
         approvalsRead.previousData !== undefined && approvalsRead.previousData > 0
-          ? `Approbations indisponibles (dernier relevé périmé : ${String(approvalsRead.previousData)})`
-          : "Approbations indisponibles";
+          ? t("ui.components.ui.GlobalHealthPill.approbations_indisponibles_d_175087", {
+              p0: String(approvalsRead.previousData),
+            })
+          : t("health.approvalsUnavailable");
     } else if (pendingApprovals !== null && pendingApprovals > 0) {
       approvalsTone = "warn";
-      approvalsLabel = `${String(pendingApprovals)} ${pendingApprovals > 1 ? "validations en attente" : "validation en attente"}`;
+      approvalsLabel =
+        pendingApprovals > 1
+          ? t("health.pendingApprovalsPlural", { count: String(pendingApprovals) })
+          : t("health.pendingApprovalsSingular", { count: String(pendingApprovals) });
     } else if (approvalsLoading) {
       approvalsTone = "warn";
-      approvalsLabel = "Vérification des approbations…";
+      approvalsLabel = t("ui.components.ui.GlobalHealthPill.verification_des_approbation_126b86");
     }
 
     const guardTone: HealthTone =
@@ -388,50 +403,77 @@ export function GlobalHealthPill({
         modelsTone = "warn";
         modelsLabel =
           distinctReadyModels > 0
-            ? "Catalogue des modèles entreprise indisponible (données périmées)"
-            : "Catalogue des modèles entreprise indisponible";
+            ? t("ui.components.ui.GlobalHealthPill.catalogue_des_modeles_entrep_35aec3")
+            : t("ui.components.ui.GlobalHealthPill.catalogue_des_modeles_entrep_18b901");
       } else if (runtime.hasAifmConfigured || distinctReadyModels > 0) {
         modelsTone = "ok";
         modelsLabel =
           distinctReadyModels > 0
             ? hasMoreProfiles
-              ? `Au moins ${String(distinctReadyModels)} ${distinctReadyModels > 1 ? "modèles entreprise prêts" : "modèle entreprise prêt"}`
-              : `${String(distinctReadyModels)} ${distinctReadyModels > 1 ? "modèles entreprise prêts" : "modèle entreprise prêt"}`
-            : "Modèles entreprise actifs";
+              ? distinctReadyModels > 1
+                ? t("health.enterpriseModelsAtLeastPlural", { count: String(distinctReadyModels) })
+                : t("health.enterpriseModelsAtLeastSingular", {
+                    count: String(distinctReadyModels),
+                  })
+              : distinctReadyModels > 1
+                ? t("health.enterpriseModelsPlural", { count: String(distinctReadyModels) })
+                : t("health.enterpriseModelsSingular", { count: String(distinctReadyModels) })
+            : t("banner.modelsActive");
       } else if (enabled && profilesRead.state === "loading" && !profilesRead.previousData) {
         modelsTone = "warn";
-        modelsLabel = "Vérification des modèles entreprise…";
+        modelsLabel = t("ui.components.ui.GlobalHealthPill.verification_des_modeles_ent_55e847");
       } else {
         modelsTone = "warn";
-        modelsLabel = "Modèles gérés par votre entreprise";
+        modelsLabel = t("ui.components.ui.GlobalHealthPill.modeles_geres_par_votre_entr_f9b55e");
       }
     } else if (enabled && profilesRead.state === "error") {
       modelsTone = "error";
-      modelsLabel = "Catalogue des modèles indisponible";
+      modelsLabel = t("ui.components.ui.GlobalHealthPill.catalogue_des_modeles_indisp_bf3b7b");
     } else if (enabled && profilesRead.state === "loading" && !profilesRead.previousData) {
       modelsTone = "warn";
-      modelsLabel = "Vérification des modèles…";
+      modelsLabel = t("banner.modelsChecking");
     } else if (distinctReadyModels > 0) {
       modelsTone = "ok";
       if (hasMoreProfiles) {
-        modelsLabel = `Au moins ${String(distinctReadyModels)} ${distinctReadyModels > 1 ? "modèles prêts" : "modèle prêt"} (liste partielle)`;
+        modelsLabel =
+          distinctReadyModels > 1
+            ? t("health.modelsAtLeastPlural", { count: String(distinctReadyModels) })
+            : t("health.modelsAtLeastSingular", { count: String(distinctReadyModels) });
       } else if (readyProfiles.length > distinctReadyModels) {
-        modelsLabel = `${String(distinctReadyModels)} ${distinctReadyModels > 1 ? "modèles prêts" : "modèle prêt"} (${String(readyProfiles.length)} profils)`;
+        modelsLabel =
+          distinctReadyModels > 1
+            ? t("health.modelsWithProfilesPlural", {
+                count: String(distinctReadyModels),
+                profiles: String(readyProfiles.length),
+              })
+            : t("health.modelsWithProfilesSingular", {
+                count: String(distinctReadyModels),
+                profiles: String(readyProfiles.length),
+              });
       } else {
-        modelsLabel = `${String(distinctReadyModels)} ${distinctReadyModels > 1 ? "modèles prêts" : "modèle prêt"}`;
+        modelsLabel =
+          distinctReadyModels > 1
+            ? t("health.modelsPlural", { count: String(distinctReadyModels) })
+            : t("health.modelsSingular", { count: String(distinctReadyModels) });
       }
     } else if (hasMoreProfiles) {
       modelsTone = "warn";
-      modelsLabel = "Aucun modèle prêt sur les premières pages (liste partielle)";
+      modelsLabel = t("ui.components.ui.GlobalHealthPill.aucun_modele_pret_sur_les_pr_49462e");
     } else if (activeProfiles.length > 0) {
       modelsTone = "warn";
-      modelsLabel = `${String(activeProfiles.length)} ${activeProfiles.length > 1 ? "profils à vérifier" : "profil à vérifier"}`;
+      modelsLabel =
+        activeProfiles.length > 1
+          ? t("health.profilesToVerifyPlural", { count: String(activeProfiles.length) })
+          : t("health.profilesToVerifySingular", { count: String(activeProfiles.length) });
     } else if (suspendedProfilesCount > 0) {
       modelsTone = "warn";
-      modelsLabel = `${String(suspendedProfilesCount)} ${suspendedProfilesCount > 1 ? "profils suspendus" : "profil suspendu"}`;
+      modelsLabel =
+        suspendedProfilesCount > 1
+          ? t("health.profilesSuspendedPlural", { count: String(suspendedProfilesCount) })
+          : t("health.profilesSuspendedSingular", { count: String(suspendedProfilesCount) });
     } else {
       modelsTone = "warn";
-      modelsLabel = "Aucun modèle configuré";
+      modelsLabel = t("ui.components.ui.GlobalHealthPill.aucun_modele_configure_10bdd7");
     }
 
     // AUI-4729 : refléter la reconnexion du flux SSE Web dans le bilan global.
@@ -473,21 +515,22 @@ export function GlobalHealthPill({
     runtime.runtimeMode,
     runtime.sseConnected,
     sharedGuardHealth,
+    t,
   ]);
 
   const aiGuardProvidersUrl = runtime.remoteSession?.ai_guard_providers_url ?? null;
   const unauthenticatedRemote = runtime.remoteSession?.unauthenticated_remote_warning === true;
   const webAccessLabel = unauthenticatedRemote
-    ? "Accès Web distant sans authentification applicative"
+    ? t("ui.components.ui.GlobalHealthPill.acces_web_distant_sans_authe_0c869b")
     : runtime.remoteSession
       ? runtime.remoteSession.remote_mode
         ? runtime.remoteSession.authenticated
-          ? "Accès Web distant authentifié"
-          : "Accès Web distant non authentifié"
+          ? t("ui.components.ui.GlobalHealthPill.acces_web_distant_authentifi_fd264b")
+          : t("ui.components.ui.GlobalHealthPill.acces_web_distant_non_authen_c4f9bc")
         : runtime.remoteSession.auth_mode === "none"
-          ? "Accès Web local (sans authentification)"
-          : "Accès Web local authentifié"
-      : "Accès Web";
+          ? t("ui.components.ui.GlobalHealthPill.acces_web_local_sans_authent_1224e7")
+          : t("ui.components.ui.GlobalHealthPill.acces_web_local_authentifie_4ea873")
+      : t("ui.components.ui.GlobalHealthPill.acces_web_0231f7");
 
   const handleOpenChange = (nextOpen: boolean): void => {
     setOpen(nextOpen);
@@ -501,8 +544,10 @@ export function GlobalHealthPill({
 
   const pillButtonRef = useRef<HTMLButtonElement | null>(null);
   const pillTitle = connectionStatusSummary
-    ? `Santé globale · ${connectionStatusSummary}`
-    : `Santé globale : ${summary.unleashLabel}`;
+    ? t("ui.components.ui.GlobalHealthPill.sante_globale_p0_066d5b", {
+        p0: connectionStatusSummary,
+      })
+    : t("ui.components.ui.GlobalHealthPill.sante_globale_p0_5176e6", { p0: summary.unleashLabel });
 
   useEffect(() => {
     if (pillButtonRef.current) {
@@ -517,26 +562,59 @@ export function GlobalHealthPill({
         className="ui-health-pill"
         data-testid="global-health-pill"
         data-tone={summary.overallTone}
-        aria-label={`Santé globale${connectionStatusSummary ? ` (${connectionStatusSummary})` : ""} : Unleash ${summary.unleashLabel}, Garde ${summary.guardLabel}, Modèles ${summary.modelsLabel}${summary.webStreamReconnecting ? ", Flux temps réel en reconnexion" : ""}`}
+        data-connection-state={connectionState}
+        aria-label={t("health.ariaLabel", {
+          conn: connectionStatusSummary ? ` (${connectionStatusSummary})` : "",
+          unleash: summary.unleashLabel,
+          guard: summary.guardLabel,
+          models: summary.modelsLabel,
+          stream: summary.webStreamReconnecting ? t("health.streamReconnectingSuffix") : "",
+        })}
       >
-        <Activity size={14} strokeWidth={2} className="ui-health-icon" aria-hidden="true" />
+        {connectionState === "disconnected" ? (
+          <WifiOff size={14} strokeWidth={2} className="ui-health-icon" aria-hidden="true" />
+        ) : connectionState === "connecting" || connectionState === "daemon non prêt" ? (
+          <RefreshCw size={14} strokeWidth={2} className="ui-health-icon" aria-hidden="true" />
+        ) : (
+          <Wifi size={14} strokeWidth={2} className="ui-health-icon" aria-hidden="true" />
+        )}
         <span className="ui-health-dot" data-tone={summary.overallTone} aria-hidden="true" />
-        <span className="ui-health-pill-text">Santé</span>
+        <span className="ui-health-pill-text">
+          {t("ui.components.ui.GlobalHealthPill.sante_363690")}
+        </span>
+        {connectionStatusSummary ? (
+          <span
+            className={`sr-only badge ${
+              connectionState === "connected"
+                ? "badge-success"
+                : connectionState === "disconnected"
+                  ? "badge-danger"
+                  : "badge-attention"
+            }`}
+            aria-live="polite"
+            data-testid="connection-status-badge"
+            data-status-label={connectionStatusSummary}
+          >
+            {connectionStatusSummary}
+          </span>
+        ) : null}
       </Button>
       <Popover className="ui-health-popover-shell" placement="bottom end" offset={8}>
         <Dialog
           className="ui-health-popover"
-          aria-label="Diagnostic de santé global"
+          aria-label={t("ui.components.ui.GlobalHealthPill.diagnostic_de_sante_global_835db7")}
           data-testid="global-health-popover"
         >
           <div className="ui-health-popover-head">
-            <strong>Santé de votre environnement</strong>
+            <strong>
+              {t("ui.components.ui.GlobalHealthPill.sante_de_votre_environnement_9a4b45")}
+            </strong>
             <span className="ui-health-overall-badge" data-tone={summary.overallTone}>
               {summary.overallTone === "ok"
-                ? "Tout fonctionne"
+                ? t("health.overallOk")
                 : summary.overallTone === "warn"
-                  ? "Attention requise"
-                  : "Action requise"}
+                  ? t("health.overallWarn")
+                  : t("health.overallError")}
             </span>
           </div>
           <div
@@ -548,33 +626,36 @@ export function GlobalHealthPill({
               {summary.hasProbeError ? (
                 lastCheckedAtMs !== null ? (
                   <>
-                    Lecture en erreur · fraîcheur périmée (dernier relevé valide :{" "}
+                    {t("ui.components.ui.GlobalHealthPill.lecture_en_erreur_fraicheur__bf4bdf")}{" "}
                     <HumanTime value={lastCheckedAtMs} />)
                   </>
                 ) : (
-                  "Lecture en erreur · fraîcheur périmée"
+                  t("ui.components.ui.GlobalHealthPill.lecture_en_erreur_fraicheur__515690")
                 )
               ) : lastCheckedAtMs !== null ? (
                 <>
-                  Dernière vérification : <HumanTime value={lastCheckedAtMs} />
+                  {t("ui.components.ui.GlobalHealthPill.derniere_verification_1f1732")}{" "}
+                  <HumanTime value={lastCheckedAtMs} />
                 </>
               ) : enabled ? (
-                "Vérification en cours…"
+                t("auth.verifying")
               ) : (
-                "Diagnostic en veille"
+                t("ui.components.ui.GlobalHealthPill.diagnostic_en_veille_a50502")
               )}
             </span>
             {enabled ? (
               <Button
                 className="control-button ui-health-jump"
                 data-testid="global-health-refresh"
-                aria-label="Actualiser le diagnostic global"
+                aria-label={t(
+                  "ui.components.ui.GlobalHealthPill.actualiser_le_diagnostic_glo_1060d9",
+                )}
                 onPress={() => {
                   setLocalRefresh((n) => n + 1);
                 }}
               >
                 <RefreshCw size={12} strokeWidth={2} aria-hidden="true" />
-                <span>Actualiser</span>
+                <span>{t("ui.components.HierarchyPanel.actualiser_9d3b2a")}</span>
               </Button>
             ) : null}
           </div>
@@ -588,7 +669,7 @@ export function GlobalHealthPill({
               <Activity size={15} strokeWidth={1.85} aria-hidden="true" />
               <div className="ui-health-row-body">
                 <div className="ui-health-row-head">
-                  <strong id={unleashTitleId}>Service Unleash</strong>
+                  <strong id={unleashTitleId}>{t("shell.serviceUnleash")}</strong>
                   <span
                     className="ui-health-row-tone"
                     data-tone={summary.unleashTone}
@@ -608,7 +689,9 @@ export function GlobalHealthPill({
                 <Button
                   className="control-button ui-health-jump"
                   data-testid="global-health-reconnect"
-                  aria-label="Réessayer la connexion — Service Unleash"
+                  aria-label={t(
+                    "ui.components.ui.GlobalHealthPill.reessayer_la_connexion_servi_09c07e",
+                  )}
                   aria-describedby={unleashTitleId}
                   onPress={() => {
                     setOpen(false);
@@ -620,7 +703,7 @@ export function GlobalHealthPill({
                   }}
                 >
                   <RefreshCw size={12} strokeWidth={2} aria-hidden="true" />
-                  <span>Réessayer</span>
+                  <span>{t("errorBoundary.retry")}</span>
                 </Button>
               ) : null}
             </li>
@@ -633,7 +716,9 @@ export function GlobalHealthPill({
               <ShieldCheck size={15} strokeWidth={1.85} aria-hidden="true" />
               <div className="ui-health-row-body">
                 <div className="ui-health-row-head">
-                  <strong id={guardTitleId}>Garde de sécurité</strong>
+                  <strong id={guardTitleId}>
+                    {t("ui.components.ui.GlobalHealthPill.garde_de_securite_794648")}
+                  </strong>
                   <span
                     className="ui-health-row-tone"
                     data-tone={summary.guardTone}
@@ -651,14 +736,14 @@ export function GlobalHealthPill({
               </div>
               <Button
                 className="control-button ui-health-jump"
-                aria-label="Ouvrir — Garde de sécurité"
+                aria-label={t("ui.components.ui.GlobalHealthPill.ouvrir_garde_de_securite_e8dbac")}
                 aria-describedby={guardTitleId}
                 onPress={() => {
                   setOpen(false);
                   runtime.openSecurityGuard();
                 }}
               >
-                <span>Ouvrir</span>
+                <span>{t("ui.components.HierarchyPanel.ouvrir_42c077")}</span>
                 <ArrowRight size={12} strokeWidth={2} aria-hidden="true" />
               </Button>
             </li>
@@ -671,7 +756,9 @@ export function GlobalHealthPill({
               <Cpu size={15} strokeWidth={1.85} aria-hidden="true" />
               <div className="ui-health-row-body">
                 <div className="ui-health-row-head">
-                  <strong id={modelsTitleId}>Modèles IA</strong>
+                  <strong id={modelsTitleId}>
+                    {t("ui.components.ui.GlobalHealthPill.modeles_ia_efc4e1")}
+                  </strong>
                   <span
                     className="ui-health-row-tone"
                     data-tone={summary.modelsTone}
@@ -695,7 +782,7 @@ export function GlobalHealthPill({
                     rel="noopener noreferrer"
                     className="control-button ui-health-jump"
                     data-testid="global-health-enterprise-providers-link"
-                    aria-label="AI-Guard — Modèles IA"
+                    aria-label={t("ui.components.ui.GlobalHealthPill.ai_guard_modeles_ia_8e33a0")}
                     aria-describedby={modelsTitleId}
                     onClick={() => {
                       setOpen(false);
@@ -713,7 +800,7 @@ export function GlobalHealthPill({
                       runtime.openProviderSettings?.();
                     }}
                   >
-                    <span>Consulter</span>
+                    <span>{t("ui.components.ui.GlobalHealthPill.consulter_48eb49")}</span>
                     <ArrowRight size={12} strokeWidth={2} aria-hidden="true" />
                   </Button>
                 )
@@ -721,7 +808,13 @@ export function GlobalHealthPill({
                 <Button
                   className="control-button ui-health-jump"
                   aria-describedby={modelsTitleId}
-                  {...(summary.totalProfiles > 0 ? {} : { "aria-label": "Ajouter — Modèles IA" })}
+                  {...(summary.totalProfiles > 0
+                    ? {}
+                    : {
+                        "aria-label": t(
+                          "ui.components.ui.GlobalHealthPill.ajouter_modeles_ia_5fb9a9",
+                        ),
+                      })}
                   isDisabled={
                     runtime.remoteSession?.read_only === true && summary.totalProfiles === 0
                   }
@@ -734,7 +827,11 @@ export function GlobalHealthPill({
                     }
                   }}
                 >
-                  <span>{summary.totalProfiles > 0 ? "Gérer" : "Ajouter"}</span>
+                  <span>
+                    {summary.totalProfiles > 0
+                      ? t("ui.components.ui.GlobalHealthPill.gerer_c6fe5d")
+                      : t("ui.components.ui.GlobalHealthPill.ajouter_87c57e")}
+                  </span>
                   <ArrowRight size={12} strokeWidth={2} aria-hidden="true" />
                 </Button>
               )}
@@ -750,9 +847,23 @@ export function GlobalHealthPill({
             >
               <Wifi size={13} strokeWidth={2} aria-hidden="true" />
               <span>
-                {webAccessLabel} · Flux temps réel{" "}
-                {runtime.sseConnected ? "synchronisé" : "en reconnexion"}
+                {webAccessLabel} {t("ui.components.ui.GlobalHealthPill.flux_temps_reel_a70d09")}{" "}
+                {runtime.sseConnected
+                  ? t("ui.components.ui.GlobalHealthPill.synchronise_7b168d")
+                  : t("health.reconnecting")}
               </span>
+            </div>
+          ) : null}
+
+          {connectionDetails ? (
+            <div
+              className="ui-health-connection-section"
+              data-testid="global-health-connection-details"
+            >
+              <strong className="ui-health-connection-heading">
+                {t("health.connectionSectionTitle")}
+              </strong>
+              {connectionDetails}
             </div>
           ) : null}
         </Dialog>

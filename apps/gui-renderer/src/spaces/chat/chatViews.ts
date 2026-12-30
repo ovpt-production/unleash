@@ -4,6 +4,7 @@ import { list, number, record, text } from "../../ipc/projections";
 import type { GuiCommandInput } from "../../ipc/types";
 import type { ConversationAssistantRequest } from "../../generated";
 import { asOptionalRecord, isValidUuid } from "../shared";
+import { getDateTimeFormatter, getRelativeTimeFormatter } from "../../i18n/formatters";
 import { civilDayIndex } from "../../utils/civilDay";
 
 export function operatorUidFromDaemonStatus(value: unknown): number | null {
@@ -60,23 +61,28 @@ function readConversation(value: unknown) {
   };
 }
 
-export const CHAT_DATE = new Intl.DateTimeFormat("fr-FR", {
+const CHAT_DATE_OPTIONS: Intl.DateTimeFormatOptions = {
   year: "numeric",
   day: "numeric",
   month: "short",
   hour: "2-digit",
   minute: "2-digit",
-});
+};
 
-const RELATIVE_DATE = new Intl.RelativeTimeFormat("fr-FR", { numeric: "auto" });
+export const CHAT_DATE = {
+  format(value: number | Date): string {
+    return getDateTimeFormatter("chat-date", CHAT_DATE_OPTIONS).format(value);
+  },
+};
 
 export function relativeChatDate(timestamp: number, now = Date.now()) {
+  const relativeDate = getRelativeTimeFormatter("chat-relative", { numeric: "auto" });
   const minutes = Math.round((timestamp - now) / 60_000);
-  if (Math.abs(minutes) < 60) return RELATIVE_DATE.format(minutes, "minute");
+  if (Math.abs(minutes) < 60) return relativeDate.format(minutes, "minute");
   const hours = Math.round(minutes / 60);
-  if (Math.abs(hours) < 24) return RELATIVE_DATE.format(hours, "hour");
+  if (Math.abs(hours) < 24) return relativeDate.format(hours, "hour");
   const days = civilDayIndex(timestamp) - civilDayIndex(now);
-  return Math.abs(days) < 7 ? RELATIVE_DATE.format(days, "day") : CHAT_DATE.format(timestamp);
+  return Math.abs(days) < 7 ? relativeDate.format(days, "day") : CHAT_DATE.format(timestamp);
 }
 
 export type AssistantRequest = ConversationAssistantRequest;

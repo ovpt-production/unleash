@@ -18,6 +18,7 @@ import { NavigationTargetContext, type NavigationTarget } from "./ipc/navigation
 import { BrandLogo } from "./components/BrandLogo";
 import { CommandPalette } from "./components/CommandPalette";
 import { Icon } from "./components/Icons";
+import { LanguageSelector } from "./components/LanguageSelector";
 import {
   PersistentWorkspaceBanner,
   type PersistentModelsCatalogStatus,
@@ -27,11 +28,16 @@ import {
   SSO_SILENT_TRIED_STORAGE_KEY,
   type AuthRetryOutcome,
 } from "./components/RemoteAuthGate";
+import { ShellIcon } from "./components/ShellIcon";
 import { Skeleton } from "./components/Skeleton";
 import { SpaceErrorBoundary } from "./components/SpaceErrorBoundary";
 import { SmartField } from "./components/SmartField";
 import { TopBar } from "./components/TopBar";
+import { OvptGuidedTour } from "./components/tour/OvptGuidedTour";
+import { shouldAutoStartTour } from "./components/tour/tour-types";
+import { buildUnleashTourSteps, resolveUnleashTourRole } from "./components/tour/unleashTourSteps";
 import { GlobalHealthPill } from "./components/ui/GlobalHealthPill";
+import { t, translate, useI18n } from "./i18n";
 import { RuntimeContext, type RuntimeContextValue } from "./ipc/runtimeContext";
 import {
   ENTERPRISE_ADVANCED_DESTINATIONS,
@@ -478,6 +484,7 @@ const ShellInspectorDrawer = memo(function ShellInspectorDrawer({
   readonly selectedAgent: AgentNode | null;
   readonly selectedEvent: TimelineEventItem | null;
 }) {
+  useI18n();
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const titleId = useId();
@@ -583,7 +590,7 @@ const ShellInspectorDrawer = memo(function ShellInspectorDrawer({
   return (
     <aside
       className="shell-inspection inspector-disclosure"
-      aria-label="Inspecter la sélection"
+      aria-label={t("ui.App.inspecter_la_selection_c12adf")}
       data-open={open ? "true" : "false"}
     >
       <button
@@ -597,7 +604,7 @@ const ShellInspectorDrawer = memo(function ShellInspectorDrawer({
           setOpen((current) => !current);
         }}
       >
-        Inspecter la sélection
+        {t("ui.App.inspecter_la_selection_c12adf")}{" "}
       </button>
       <div
         id={open ? panelId : undefined}
@@ -615,16 +622,16 @@ const ShellInspectorDrawer = memo(function ShellInspectorDrawer({
         >
           <div className="ui-drawer-header">
             <h2 id={titleId} className="ui-drawer-title">
-              Inspecter la sélection
+              {t("ui.App.inspecter_la_selection_c12adf")}{" "}
             </h2>
             <button
               ref={closeBtnRef}
               type="button"
               className="control-button"
-              aria-label="Fermer l’inspecteur"
+              aria-label={t("ui.App.fermer_l_inspecteur_8405e9")}
               onClick={closeAndRestoreFocus}
             >
-              Fermer
+              {t("shell.close")}{" "}
             </button>
           </div>
           <div className="ui-drawer-body">
@@ -679,6 +686,7 @@ const RecoveryAwareHomeConnectionNotice = memo(function RecoveryAwareHomeConnect
   readonly onRefresh: () => void;
   readonly onOpenActivity: () => void;
 }) {
+  useI18n();
   const [recoveryTick, setRecoveryTick] = useState(0);
   useEffect(() => {
     return bus.subscribe(() => {
@@ -890,12 +898,16 @@ export function App({
   const recoveryPollBusRef = useRef<RecoveryPollBus | null>(null);
   recoveryPollBusRef.current ??= createRecoveryPollBus();
   const [transportDisconnectDetected, setTransportDisconnectDetected] = useState(false);
+  const transportDisconnectDetectedRef = useRef(false);
   const [transportDisconnectMessage, setTransportDisconnectMessage] = useState<string | null>(null);
+  const transportDisconnectMessageRef = useRef<string | null>(null);
   const transportFailureSeqRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectBackoffIndexRef = useRef(0);
   const pollNowRef = useRef<() => void>(() => {});
+  const { t } = useI18n();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState<boolean>(() => shouldAutoStartTour("unleash"));
   const paletteCloseReasonRef = useRef<"cancel" | "navigate">("cancel");
   const pendingSpaceFocusRef = useRef<Destination | null>(null);
   const mainColumnRef = useRef<HTMLElement>(null);
@@ -974,8 +986,12 @@ export function App({
   const transport = useMemo<TransportAdapter>(() => {
     const flagTransportDrop = (probeDelayMs: number, message?: string): void => {
       transportFailureSeqRef.current += 1;
-      setTransportDisconnectDetected(true);
-      if (message) {
+      if (!transportDisconnectDetectedRef.current) {
+        transportDisconnectDetectedRef.current = true;
+        setTransportDisconnectDetected(true);
+      }
+      if (message && transportDisconnectMessageRef.current !== message) {
+        transportDisconnectMessageRef.current = message;
         setTransportDisconnectMessage(message);
       }
       if (!effectiveDemoMode) {
@@ -991,7 +1007,7 @@ export function App({
     const rejectIfAuthBlocked = (): Promise<never> | null => {
       if (isWebAuthBlockedRef.current || loggingOutRef.current) {
         return Promise.reject(
-          Object.assign(new Error("Requête annulée"), {
+          Object.assign(new Error(translate("ui.App.requete_annulee_637d13")), {
             code: "ClientCancelled",
             retry_class: "never",
           }),
@@ -1010,15 +1026,28 @@ export function App({
           try {
             const res = await baseTransport.executeQuery(operation, request);
             if (transportFailureSeqRef.current === seqBefore) {
-              setTransportDisconnectDetected(false);
-              setTransportDisconnectMessage(null);
+              if (transportDisconnectDetectedRef.current) {
+                transportDisconnectDetectedRef.current = false;
+                setTransportDisconnectDetected(false);
+              }
+              if (transportDisconnectMessageRef.current !== null) {
+                transportDisconnectMessageRef.current = null;
+                setTransportDisconnectMessage(null);
+              }
             }
             return res;
           } catch (error) {
             if (extractErrorDetails(error).code !== "ClientCancelled") {
               maybeRecoverUnreachableAuth(error);
-              setTransportDisconnectDetected(true);
-              setTransportDisconnectMessage(extractErrorDetails(error).message);
+              if (!transportDisconnectDetectedRef.current) {
+                transportDisconnectDetectedRef.current = true;
+                setTransportDisconnectDetected(true);
+              }
+              const errMsg = extractErrorDetails(error).message;
+              if (transportDisconnectMessageRef.current !== errMsg) {
+                transportDisconnectMessageRef.current = errMsg;
+                setTransportDisconnectMessage(errMsg);
+              }
             }
             throw error;
           }
@@ -1084,7 +1113,7 @@ export function App({
         ? {
             completeNativeSecretImport(spec) {
               if (!baseTransport.completeNativeSecretImport) {
-                return Promise.reject(new Error("Canal d'import natif indisponible."));
+                return Promise.reject(new Error(translate("shell.nativeImportUnavailable")));
               }
               return baseTransport.completeNativeSecretImport(spec);
             },
@@ -1516,7 +1545,7 @@ export function App({
   const [demoReportAstOverride, setDemoReportAstOverride] = useState<MarkdownDocumentAst | null>(
     null,
   );
-  const [liveStatus, setLiveStatus] = useState("OVPT · Unleash prêt");
+  const [liveStatus, setLiveStatus] = useState(t("ui.App.ovpt_unleash_pret_cb2162"));
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [sseConnectedLive, setSseConnectedLive] = useState(true);
 
@@ -1583,8 +1612,8 @@ export function App({
       setConnectedSelectedProjectId(null);
       const fallbackName = connectedProjects[0]?.name ?? null;
       const notice = fallbackName
-        ? `Le projet précédemment sélectionné n’est plus disponible — retour sur « ${fallbackName} ».`
-        : "Le projet précédemment sélectionné n’est plus disponible — aucun projet actif.";
+        ? translate("ui.App.le_projet_precedemment_selec_aafb50", { p0: fallbackName })
+        : translate("ui.App.le_projet_precedemment_selec_45092d");
       setRestoredContextNotice(notice);
       setLiveStatus(notice);
     }
@@ -1619,8 +1648,7 @@ export function App({
     if (catalog.items.length > 0) {
       writeStoredWorkspaceRef(null);
       setPendingWorkspaceRef(null);
-      const notice =
-        "L’espace de travail précédemment sélectionné n’est plus disponible — retour à la racine du projet.";
+      const notice = translate("ui.App.l_espace_de_travail_precedem_f623a9");
       setRestoredContextNotice(notice);
       setLiveStatus(notice);
       return;
@@ -1644,8 +1672,7 @@ export function App({
         if (!present) {
           writeStoredWorkspaceRef(null);
           setPendingWorkspaceRef(null);
-          const notice =
-            "L’espace de travail précédemment sélectionné n’est plus disponible — retour à la racine du projet.";
+          const notice = translate("ui.App.l_espace_de_travail_precedem_f623a9");
           setRestoredContextNotice(notice);
           setLiveStatus(notice);
         }
@@ -1910,7 +1937,7 @@ export function App({
       setNavigationTarget(null);
       setRouteTargetState(null);
       setActiveSpace(spaceId);
-      setLiveStatus(`Espace actif : ${destinationLabel(spaceId)}`);
+      setLiveStatus(t("ui.App.espace_actif_p0_f1e732", { p0: destinationLabel(spaceId) }));
       if (typeof window !== "undefined") {
         const demoQuery = readDemoPreserveQuery();
         pushUnleashRoute(
@@ -1925,7 +1952,7 @@ export function App({
         );
       }
     },
-    [clearTransientCreationIntents],
+    [clearTransientCreationIntents, t],
   );
   const openTarget = useCallback(
     (target: NavigationTarget, event?: TimelineEventItem) => {
@@ -2171,19 +2198,19 @@ export function App({
         });
         setLiveStatus(
           result.revocation_propagation === "confirmed"
-            ? "Session distante fermée et propagée au registre partagé"
+            ? t("ui.App.session_distante_fermee_et_p_2216d7")
             : result.revocation_propagation === "local_only"
-              ? "Session locale fermée"
+              ? t("ui.App.session_locale_fermee_3f06e1")
               : result.revocation_propagation === "pending_propagation"
-                ? "Session locale fermée — propagation partagée en attente de confirmation"
-                : "Session locale fermée — propagation partagée non confirmée",
+                ? t("ui.App.session_locale_fermee_propag_aed967")
+                : t("ui.App.session_locale_fermee_propag_6f414b"),
         );
         setLogoutError(null);
         setAuthProbeNonce((n) => n + 1);
       })
       .catch((error: unknown) => {
         const details = extractErrorDetails(error);
-        const msg = `Échec de déconnexion : ${details.message}`;
+        const msg = t("ui.App.echec_de_deconnexion_p0_62da0d", { p0: details.message });
         setLogoutError(msg);
         setLiveStatus(msg);
       })
@@ -2191,16 +2218,18 @@ export function App({
         loggingOutRef.current = false;
         setLoggingOut(false);
       });
-  }, [isAutoWebMode, loggingOut, selectProject, webTransport]);
+  }, [isAutoWebMode, loggingOut, selectProject, webTransport, t]);
 
   const handleRefreshAstFromHost = async (): Promise<void> => {
     try {
       const parsed = await transport.renderMarkdownAst(M0_SAMPLE_MARKDOWN_REPORT);
       setDemoReportAstOverride(parsed);
-      setLiveStatus(`Rendu Markdown actualisé côté hôte (${String(parsed.total_nodes)} blocs)`);
+      setLiveStatus(
+        t("ui.App.rendu_markdown_actualise_cot_b3bf71", { p0: String(parsed.total_nodes) }),
+      );
     } catch (error: unknown) {
       setLiveStatus(
-        `Impossible d’actualiser le rendu Markdown : ${extractErrorDetails(error).message}`,
+        t("ui.App.impossible_d_actualiser_le_r_567af7", { p0: extractErrorDetails(error).message }),
       );
     }
   };
@@ -2331,13 +2360,15 @@ export function App({
         setSettingsSubView(mapped);
         setSettingsSubViewRequest((n) => n + 1);
       }
-      setLiveStatus(`Espace actif : ${destinationLabel(parsed.destination)}`);
+      setLiveStatus(
+        t("ui.App.espace_actif_p0_f1e732", { p0: destinationLabel(parsed.destination) }),
+      );
     };
     window.addEventListener("popstate", handlePopState);
     return () => {
       window.removeEventListener("popstate", handlePopState);
     };
-  }, [clearTransientCreationIntents, selectProject]);
+  }, [clearTransientCreationIntents, selectProject, t]);
 
   const handleToggleTheme = useCallback(() => {
     const next: ThemeMode = theme === "light" ? "dark" : "light";
@@ -2420,7 +2451,10 @@ export function App({
       const removedSlug = selectedDataWorkspace;
       writeStoredSessionValue("data-workspace", null);
       setSelectedDataWorkspace(null);
-      const notice = `L’espace de données « ${removedSlug} » n’est plus autorisé — retour sur « ${scope.label || scope.slug} ».`;
+      const notice = translate("ui.App.l_espace_de_donnees_p0_n_est_3dc1de", {
+        p0: removedSlug,
+        p1: scope.label || scope.slug,
+      });
       setRestoredContextNotice(notice);
       setLiveStatus(notice);
     }
@@ -2556,9 +2590,9 @@ export function App({
       writeStoredSessionValue("data-workspace", slug);
       webTransport?.setActiveWorkspace?.(slug);
       setConnectedAttempt((n) => n + 1);
-      setLiveStatus(`Espace actif basculé sur ${slug}`);
+      setLiveStatus(t("shell.activeScopeSwitched", { slug }));
     },
-    [webTransport],
+    [t, webTransport],
   );
 
   const handleOpenRecoveryBackups = useCallback(() => {
@@ -2572,15 +2606,17 @@ export function App({
       pushUnleashRoute({ destination: "activity", query: nextQuery }, readWebBasePath());
       setRecoveryBackupsNonce((n) => n + 1);
       setActiveSpace("activity");
-      setLiveStatus(`Espace actif : ${destinationLabel("activity")}`);
+      setLiveStatus(t("shell.activeSpaceChanged", { space: destinationLabel("activity") }));
       return;
     }
     selectSpace("activity");
-  }, [clearTransientCreationIntents, isReadOnlyRecovery, selectSpace]);
+  }, [clearTransientCreationIntents, isReadOnlyRecovery, selectSpace, t]);
 
   // AUI-0848 : ne pas monter la navigation ni les espaces pendant la vérification initiale
   // de session ou lorsque la vérification d'authentification Web est injoignable.
   if (isAutoWebMode && webTransport !== null && (isWebAuthPending || isWebAuthUnreachable)) {
+    const probeThemeLabel =
+      theme === "light" ? t("topbar.themeDarkAria") : t("topbar.themeLightAria");
     return (
       <div
         className="ovpt-auth-gate"
@@ -2593,34 +2629,44 @@ export function App({
             <div className="ovpt-auth-gate__brand">
               <BrandLogo theme={theme} size="md" />
             </div>
+            <div className="remote-auth-topbar-actions">
+              <LanguageSelector compact testId="web-auth-probe-language-selector" />
+              <button
+                type="button"
+                className="shell-icon-button"
+                data-testid="web-auth-probe-theme-toggle"
+                aria-label={probeThemeLabel}
+                title={probeThemeLabel}
+                onClick={handleToggleTheme}
+              >
+                <ShellIcon name={theme === "light" ? "moon" : "sun"} />
+              </button>
+            </div>
           </div>
           <main className="ovpt-auth-gate__card" aria-labelledby="web-auth-probe-heading">
             <div className="ovpt-auth-gate__body">
               <div className="remote-auth-header">
                 <h1 id="web-auth-probe-heading" className="ovpt-auth-gate__title">
                   {isWebAuthPending
-                    ? "Vérification de votre session"
-                    : "Service d’authentification injoignable"}
+                    ? t("auth.probe.pendingTitle")
+                    : t("auth.probe.unreachableTitle")}
                 </h1>
                 <p className="ovpt-auth-gate__message">
                   {isWebAuthPending
-                    ? "Connexion au serveur Web Unleash et contrôle de votre session en cours…"
-                    : "Impossible de vérifier votre session pour le moment. Les espaces et actions restent masqués jusqu’à rétablissement du service."}
+                    ? t("auth.probe.pendingMessage")
+                    : t("auth.probe.unreachableMessage")}
                 </p>
               </div>
               {isWebAuthPending ? (
                 <div className="ovpt-auth-gate__loading" role="status" aria-live="polite">
                   <span className="ovpt-auth-gate__spinner" aria-hidden="true" />
-                  <span>Vérification de la session en cours…</span>
+                  <span>{t("auth.probe.checking")}</span>
                 </div>
               ) : (
                 <>
                   <div className="ovpt-auth-gate__alert ovpt-auth-gate__alert--danger" role="alert">
                     <Icon name="alert" />
-                    <span>
-                      Le point de contrôle de session n’a pas répondu. Vérifiez la disponibilité du
-                      service puis relancez la connexion.
-                    </span>
+                    <span>{t("auth.probe.unreachableAlert")}</span>
                   </div>
                   <div className="ovpt-auth-gate__actions">
                     <button
@@ -2628,7 +2674,7 @@ export function App({
                       className="ovpt-auth-gate__cta"
                       onClick={refreshConnectedHome}
                     >
-                      Réessayer la connexion
+                      {t("auth.probe.retry")}
                     </button>
                   </div>
                 </>
@@ -2677,7 +2723,7 @@ export function App({
           setTransportDisconnectMessage(null);
           setConnectedAttempt((n) => n + 1);
           pollNowRef.current();
-          setLiveStatus("Session distante authentifiée");
+          setLiveStatus(t("shell.remoteAuthenticated"));
         }}
         onRetryStatus={handleRetryAuthStatus}
         postLogoutEndSessionUrl={postLogoutEndSessionUrl}
@@ -2687,28 +2733,37 @@ export function App({
   }
 
   const isReadOnlySession = webAuthStatus?.read_only === true;
+  const isK8sManaged = isK8sManagedWorkspace(webAuthStatus);
+  const tourRole = resolveUnleashTourRole({
+    readOnly: isReadOnlySession,
+    isK8sManaged,
+  });
+  const tourSteps = buildUnleashTourSteps({
+    isK8sManaged,
+    projectCount: connectedProjectsDir.projects.length,
+  });
   const isUnifiedNav = isEnterpriseMode || webAuthStatus?.remote_mode === true;
   const isProviderCreationBlocked =
     isEnterprisePolicyLocked(webAuthStatus) ||
-    isK8sManagedWorkspace(webAuthStatus) ||
+    isK8sManaged ||
     persistentWorkspace !== null ||
     !allowLocalApiKeys;
   const headerConnectionPrefix = isReadOnlySession
-    ? "Lecture seule"
+    ? t("topbar.connectionReadOnly")
     : webAuthStatus
       ? webAuthStatus.remote_mode
-        ? "Connexion distante"
-        : "Connexion locale"
+        ? t("topbar.connectionRemote")
+        : t("topbar.connectionLocal")
       : isAutoWebMode
-        ? "Connexion Web"
-        : "Connexion locale";
+        ? t("topbar.connectionWeb")
+        : t("topbar.connectionLocal");
   const headerConnectionSummary = `${headerConnectionPrefix} · ${formatHeaderConnectionLabel(connectionState)}`;
   const mobileDrawerContext =
-    isNarrowNav && !isK8sManagedWorkspace(webAuthStatus) ? (
+    isNarrowNav && !isK8sManaged ? (
       <>
         <SmartField
-          label="Projet actif"
-          placeholder="Choisir un projet"
+          label={t("topbar.activeProject")}
+          placeholder={t("topbar.chooseProject")}
           options={connectedProjectsDir.projects.map((p) => ({
             value: p.id,
             label: p.name,
@@ -2724,9 +2779,9 @@ export function App({
         {webAuthStatus?.data_workspace_scope &&
         webAuthStatus.data_workspace_scope.authorized_workspaces.length > 1 ? (
           <label className="space-field">
-            <span>Espace actif</span>
+            <span>{t("shell.mobileScopeLabel")}</span>
             <select
-              aria-label="Espace actif (menu mobile)"
+              aria-label={t("shell.mobileScopeAria")}
               className="control-input ovpt-select"
               value={activeDataWorkspace ?? webAuthStatus.data_workspace_scope.slug}
               onChange={(event) => {
@@ -2760,6 +2815,27 @@ export function App({
               data-compact-nav={isNarrowNav}
               data-readonly-session={isReadOnlySession ? "true" : undefined}
             >
+              <a
+                href={`${
+                  typeof window !== "undefined" &&
+                  window.location.pathname.startsWith("/") &&
+                  !window.location.pathname.startsWith("//")
+                    ? window.location.pathname
+                    : "/"
+                }#main-content`}
+                className="skip-to-main"
+                data-testid="skip-to-main"
+                onClick={(event) => {
+                  event.preventDefault();
+                  const target = document.getElementById("main-content");
+                  target?.focus();
+                  if (target && typeof target.scrollIntoView === "function") {
+                    target.scrollIntoView({ block: "start" });
+                  }
+                }}
+              >
+                {t("shell.skipToMain")}
+              </a>
               <TopBar
                 projects={connectedProjectsDir.projects}
                 workspaces={workspaceChoices}
@@ -2773,6 +2849,9 @@ export function App({
                 onMenu={handleTopBarMenu}
                 navExpanded={isNarrowNav ? mobileExpanded : desktopExpanded}
                 onPalette={openPalette}
+                onStartTour={() => {
+                  setTourOpen(true);
+                }}
                 theme={theme}
                 onTheme={handleToggleTheme}
                 status={formatHeaderConnectionLabel(connectionState)}
@@ -2783,27 +2862,32 @@ export function App({
                 remoteSession={webAuthStatus}
                 activeDataWorkspace={activeDataWorkspace}
                 onSelectDataWorkspace={handleSelectDataWorkspace}
-                healthPill={
-                  isEnterpriseMode ? null : (
-                    <GlobalHealthPill
-                      transport={transport}
-                      connectionState={connectionState}
-                      enabled={!effectiveDemoMode && !blockAutoDaemonReads && daemonReady}
-                      refreshSignal={connectedAttempt}
-                      healthChangeSignal={daemonHealthChangeSignal}
-                      connectionStatusSummary={headerConnectionSummary}
-                      onReconnect={refreshConnectedHome}
-                      {...(persistentWorkspace ? { sharedGuardHealth: persistentGuardHealth } : {})}
-                    />
-                  )
-                }
+                {...(!isEnterpriseMode
+                  ? {
+                      renderHealthPill: (connectionDetails) => (
+                        <GlobalHealthPill
+                          transport={transport}
+                          connectionState={connectionState}
+                          enabled={!effectiveDemoMode && !blockAutoDaemonReads && daemonReady}
+                          refreshSignal={connectedAttempt}
+                          healthChangeSignal={daemonHealthChangeSignal}
+                          connectionStatusSummary={headerConnectionSummary}
+                          connectionDetails={connectionDetails}
+                          onReconnect={refreshConnectedHome}
+                          {...(persistentWorkspace
+                            ? { sharedGuardHealth: persistentGuardHealth }
+                            : {})}
+                        />
+                      ),
+                    }
+                  : {})}
                 {...(webTransport ? { onLogout: handleWebLogout, loggingOut } : {})}
                 diagnostics={
                   <>
                     {effectiveDemoMode ? (
                       <>
                         <span data-testid="daemon-mode-badge">
-                          Mode : {formatEnumLabel(M0_MISSION_SUMMARY.mode)}
+                          {t("shell.modeLabel", { mode: formatEnumLabel(M0_MISSION_SUMMARY.mode) })}
                         </span>
                         <Button
                           className="control-button"
@@ -2811,13 +2895,13 @@ export function App({
                             void handleRefreshAstFromHost();
                           }}
                         >
-                          Actualiser le rendu
+                          {t("shell.refreshRender")}
                         </Button>
                       </>
                     ) : (
                       effectiveDaemonStatusData && (
                         <span data-testid="daemon-mode-badge">
-                          {isAutoWebMode ? "Service Unleash" : "Service local"} :{" "}
+                          {isAutoWebMode ? t("shell.serviceUnleash") : t("shell.serviceLocal")} :{" "}
                           {formatEnumLabel(effectiveDaemonStatusData.mode)}
                         </span>
                       )
@@ -2848,13 +2932,13 @@ export function App({
                       setLogoutError(null);
                     }}
                   >
-                    Fermer
+                    {t("shell.close")}
                   </Button>
                 </div>
               ) : null}
               {effectiveDemoMode && (
                 <div className="demo-mode-banner" role="note" data-testid="demo-mode-banner">
-                  Mode démo — données synthétiques
+                  {t("shell.demoBanner")}
                 </div>
               )}
               {webAuthStatus?.unauthenticated_remote_warning && (
@@ -2865,9 +2949,8 @@ export function App({
                 >
                   <Icon name="alert" />
                   <span>
-                    Accès Web distant sans authentification applicative (mode <code>none</code>) —
-                    assurez-vous que cette instance est strictement isolée derrière un tunnel privé
-                    ou un proxy authentifiant.
+                    {t("shell.unauthenticatedRemoteWarningPrefix")} <code>none</code>
+                    {t("shell.unauthenticatedRemoteWarningSuffix")}
                   </span>
                 </div>
               )}
@@ -2878,7 +2961,7 @@ export function App({
                   role="status"
                   data-testid="remote-readonly-banner"
                 >
-                  Session en lecture seule — les actions de modification sont désactivées.
+                  {t("shell.readOnlyBanner")}
                 </div>
               )}
 
@@ -2922,6 +3005,9 @@ export function App({
                   theme={theme}
                   remoteSession={webAuthStatus}
                   mobileContext={mobileDrawerContext}
+                  onStartTour={() => {
+                    setTourOpen(true);
+                  }}
                   {...(webTransport ? { onLogout: handleWebLogout, loggingOut } : {})}
                   versionInfo={productVersion}
                   onSelect={selectSpace}
@@ -2929,10 +3015,11 @@ export function App({
                   onAdvancedOpenChange={setNavAdvancedOpen}
                 />
                 <main
+                  id="main-content"
                   ref={mainColumnRef}
                   tabIndex={-1}
                   className="main-column"
-                  aria-label={`Espace ${destinationLabel(activeSpace)}`}
+                  aria-label={t("shell.spaceAria", { space: destinationLabel(activeSpace) })}
                 >
                   {restoredContextNotice !== null ? (
                     <div
@@ -2947,7 +3034,7 @@ export function App({
                           setRestoredContextNotice(null);
                         }}
                       >
-                        Fermer
+                        {t("shell.close")}
                       </Button>
                     </div>
                   ) : null}
@@ -2958,8 +3045,9 @@ export function App({
                       data-testid="unknown-route-banner"
                     >
                       <span>
-                        Adresse introuvable (<code className="mono">{unknownRoutePath}</code>). Vous
-                        avez été redirigé vers {destinationLabel(activeSpace)}.
+                        {t("shell.unknownRoutePrefix")}
+                        <code className="mono">{unknownRoutePath}</code>
+                        {t("shell.unknownRouteSuffix", { space: destinationLabel(activeSpace) })}
                       </span>
                       <div className="space-actions">
                         <Button
@@ -2968,7 +3056,7 @@ export function App({
                             selectSpace(isEnterpriseMode ? "chat" : "overview");
                           }}
                         >
-                          {isEnterpriseMode ? "Ouvrir le chat" : "Retour à la vue d’ensemble"}
+                          {isEnterpriseMode ? t("shell.openChat") : t("shell.backToOverview")}
                         </Button>
                         <Button
                           className="control-button"
@@ -2976,7 +3064,7 @@ export function App({
                             setUnknownRoutePath(null);
                           }}
                         >
-                          Fermer
+                          {t("shell.close")}
                         </Button>
                       </div>
                     </div>
@@ -3034,7 +3122,7 @@ export function App({
                             fallback={
                               <Skeleton
                                 variant="space"
-                                label="Ouverture de l’espace…"
+                                label={t("shell.openingSpace")}
                                 className="space-loading"
                               />
                             }
@@ -3042,6 +3130,8 @@ export function App({
                             {id === "chat" ? (
                               <ChatSpace
                                 active={isActive}
+                                unifiedMode={isUnifiedNav}
+                                onCreateProject={handleTopBarCreate}
                                 {...(composeRequest > 0 ? { composeRequest } : {})}
                                 {...(chatModelSwitchRequest > 0
                                   ? { modelSwitchRequest: chatModelSwitchRequest }
@@ -3259,7 +3349,9 @@ export function App({
                               <>
                                 <div className="local-page-header">
                                   <div>
-                                    <h1 className="local-page-heading">Activité et terminaux</h1>
+                                    <h1 className="local-page-heading">
+                                      {t("shell.activityHeading")}
+                                    </h1>
                                   </div>
                                 </div>
                                 <RuntimeContext.Provider value={recoveryRuntimeContextValue}>
@@ -3364,6 +3456,19 @@ export function App({
                   />
                 ) : null}
               </div>
+
+              <OvptGuidedTour
+                productKey="unleash"
+                steps={tourSteps}
+                activeRole={tourRole}
+                isOpen={tourOpen}
+                paused={paletteOpen || (isNarrowNav && mobileExpanded)}
+                onClose={() => {
+                  setTourOpen(false);
+                }}
+                t={t}
+                currentRoute={`/${activeSpace}`}
+              />
             </div>
           </NavigationTargetContext.Provider>
         </ProjectContext.Provider>

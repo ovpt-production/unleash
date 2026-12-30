@@ -2,6 +2,7 @@
 
 import { operationToTauriCommand } from "../ipc/tauriBridge";
 import type { OperationKind, OperationName, SpaceId } from "../ipc/types";
+import { t } from "../i18n";
 
 export type ParityGroupId =
   | "PAR-OVERVIEW-01"
@@ -118,7 +119,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-OVERVIEW-01",
     spaceId: "overview",
     component: "OverviewSpace",
-    title: "Projets, goals, missions, capacité globale et état snapshot",
+    get title() {
+      return t("ui.spaces.registry.projets_goals_missions_capac_390282");
+    },
     operations: mapOps([
       ["CreateProject", "command"],
       ["GetGoal", "query"],
@@ -136,7 +139,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-OVERVIEW-02",
     spaceId: "overview",
     component: "OverviewSpace",
-    title: "Goals, mandat et décision de clôture de goal",
+    get title() {
+      return t("ui.spaces.registry.goals_mandat_et_decision_de__966d8e");
+    },
     operations: mapOps([
       ["CreateGoal", "command"],
       ["GetGoal", "query"],
@@ -148,7 +153,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-OVERVIEW-03",
     spaceId: "overview",
     component: "OverviewSpace",
-    title: "Affectation, révision et clôture de mission",
+    get title() {
+      return t("ui.spaces.registry.affectation_revision_et_clot_998727");
+    },
     operations: mapOps([
       ["AssignMission", "command"],
       ["GetMission", "query"],
@@ -161,7 +168,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-OVERVIEW-04",
     spaceId: "overview",
     component: "OverviewSpace",
-    title: "Pause, reprise et annulation de mission",
+    get title() {
+      return t("ui.spaces.registry.pause_reprise_et_annulation__7bca2a");
+    },
     operations: mapOps([
       ["CancelMission", "command"],
       ["GetCommandReceipt", "query"],
@@ -174,7 +183,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-OVERVIEW-05",
     spaceId: "overview",
     component: "OverviewSpace",
-    title: "Alertes, décisions en attente et opérations en vol",
+    get title() {
+      return t("ui.spaces.registry.alertes_decisions_en_attente_939d48");
+    },
     operations: mapOps([
       ["GetCommandReceipt", "query"],
       ["GetDecision", "query"],
@@ -187,7 +198,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-ONBOARDING-01",
     spaceId: "overview",
     component: "AutomationsSpace",
-    title: "Démarrage guidé Q-20 et préparation sans StartRun implicite",
+    get title() {
+      return t("ui.spaces.registry.demarrage_guide_q_20_et_prep_33add5");
+    },
     operations: mapOps([
       ["ApplyGuidedSetup", "command"],
       ["CreateGuidedSetupDraft", "command"],
@@ -204,7 +217,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-AGENTS-01",
     spaceId: "agents",
     component: "AgentsSpace",
-    title: "Hiérarchie N+2/N+1/N, rôles, skills et création d'agent",
+    get title() {
+      return t("ui.spaces.registry.hierarchie_n_2_n_1_n_roles_s_ac6cb4");
+    },
     operations: mapOps([
       ["CreateAgent", "command"],
       ["GetAgent", "query"],
@@ -229,7 +244,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-AGENTS-03",
     spaceId: "agents",
     component: "AgentsSpace",
-    title: "Lignée, contexte transmis, compactions et export",
+    get title() {
+      return t("ui.spaces.registry.lignee_contexte_transmis_com_d4d9de");
+    },
     operations: mapOps([
       ["CompareContexts", "query"],
       ["ExportBundle", "command"],
@@ -242,7 +259,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-AGENTS-04",
     spaceId: "agents",
     component: "AgentsSpace",
-    title: "Fil de conversation et visibilité N+2 distincte",
+    get title() {
+      return t("ui.spaces.registry.fil_de_conversation_et_visib_07cbda");
+    },
     operations: mapOps([
       ["GetConversation", "query"],
       ["GetMessage", "query"],
@@ -253,7 +272,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-AGENTS-05",
     spaceId: "agents",
     component: "AgentsSpace",
-    title: "Pause, reprise, réaffectation, interruption et processus",
+    get title() {
+      return t("ui.spaces.registry.pause_reprise_reaffectation__8ff406");
+    },
     operations: mapOps([
       ["GetProcess", "query"],
       ["PauseMission", "command"],
@@ -266,7 +287,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-CONVERSATIONS-01",
     spaceId: "conversations",
     component: "MissionsSpace",
-    title: "Liste, lecture et recherche des conversations structurées",
+    get title() {
+      return t("ui.spaces.registry.liste_lecture_et_recherche_d_d4ee55");
+    },
     operations: mapOps([
       ["GetConversation", "query"],
       ["ListConversations", "query"],
@@ -277,7 +300,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-CONVERSATIONS-02",
     spaceId: "conversations",
     component: "MissionsSpace",
-    title: "Composition multiligne N+1/N+2 et visibilité",
+    get title() {
+      return t("ui.spaces.registry.composition_multiligne_n_1_n_0822d5");
+    },
     operations: mapOps([
       ["GetMessage", "query"],
       ["SendHumanMessage", "command"],
@@ -287,7 +312,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-CONVERSATIONS-03",
     spaceId: "conversations",
     component: "MissionsSpace",
-    title: "Citations document, snapshot, preuve, rapport ou décision",
+    get title() {
+      return t("ui.spaces.registry.citations_document_snapshot__0eb73d");
+    },
     operations: mapOps([
       ["GetDecision", "query"],
       ["GetReportSnapshot", "query"],
@@ -301,7 +328,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-CONVERSATIONS-04",
     spaceId: "conversations",
     component: "MissionsSpace",
-    title: "Révisions de mission et décisions approuvées explicitement",
+    get title() {
+      return t("ui.spaces.registry.revisions_de_mission_et_deci_afa549");
+    },
     operations: mapOps([
       ["GetDecision", "query"],
       ["ListDecisions", "query"],
@@ -314,7 +343,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-CONVERSATIONS-05",
     spaceId: "conversations",
     component: "MissionsSpace",
-    title: "Brouillon local, reçu après coupure et reprise idempotente",
+    get title() {
+      return t("ui.spaces.registry.brouillon_local_recu_apres_c_0399d7");
+    },
     operations: mapOps([
       ["GetCommandReceipt", "query"],
       ["GetMessage", "query"],
@@ -325,7 +356,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-WORKSPACES-01",
     spaceId: "workspaces",
     component: "WorkspacesSpace",
-    title: "Lots, espaces de travail, dépendances et responsables",
+    get title() {
+      return t("ui.spaces.registry.lots_espaces_de_travail_depe_b43d0e");
+    },
     operations: mapOps([
       ["GetDependency", "query"],
       ["GetWorkspace", "query"],
@@ -337,7 +370,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-WORKSPACES-02",
     spaceId: "workspaces",
     component: "WorkspacesSpace",
-    title: "Branches, worktrees, snapshots et retrait autorisé",
+    get title() {
+      return t("ui.spaces.registry.branches_worktrees_snapshots_da00d9");
+    },
     operations: mapOps([
       ["GetSnapshot", "query"],
       ["GetWorkspace", "query"],
@@ -350,7 +385,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-WORKSPACES-03",
     spaceId: "workspaces",
     component: "WorkspacesSpace",
-    title: "Diff intégral et comparaison de snapshots",
+    get title() {
+      return t("ui.spaces.registry.diff_integral_et_comparaison_2fd43b");
+    },
     operations: mapOps([
       ["GetSnapshot", "query"],
       ["GetWorkspaceDiff", "query"],
@@ -360,7 +397,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-WORKSPACES-04",
     spaceId: "workspaces",
     component: "WorkspacesSpace",
-    title: "Préparation et publication d'intégration (blocked_target_checkout)",
+    get title() {
+      return t("ui.spaces.registry.preparation_et_publication_d_e086ab");
+    },
     operations: mapOps([
       ["GetIntegration", "query"],
       ["PrepareIntegration", "command"],
@@ -371,7 +410,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-WORKSPACES-05",
     spaceId: "workspaces",
     component: "WorkspacesSpace",
-    title: "Coordination des dépendances et décisions discovery",
+    get title() {
+      return t("ui.spaces.registry.coordination_des_dependances_04c26e");
+    },
     operations: mapOps([
       ["DiscoverResources", "command"],
       ["GetDependency", "query"],
@@ -383,7 +424,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-WORKFLOWS-01",
     spaceId: "workflows",
     component: "WorkflowsSpace",
-    title: "Catalogue workflow, versions, usages et diffs",
+    get title() {
+      return t("ui.spaces.registry.catalogue_workflow_versions__ae76da");
+    },
     operations: mapOps([
       ["GetVersionDiff", "query"],
       ["GetWorkflowVersion", "query"],
@@ -395,7 +438,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-WORKFLOWS-02",
     spaceId: "workflows",
     component: "WorkflowsSpace",
-    title: "Création et édition de brouillons workflow",
+    get title() {
+      return t("ui.spaces.registry.creation_et_edition_de_broui_465908");
+    },
     operations: mapOps([
       ["CreateWorkflowDraft", "command"],
       ["DraftWorkflowFromIntent", "command"],
@@ -419,7 +464,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-WORKFLOWS-04",
     spaceId: "workflows",
     component: "WorkflowsSpace",
-    title: "Simulation déterministe et lecture de trajectoire",
+    get title() {
+      return t("ui.spaces.registry.simulation_deterministe_et_l_5390d0");
+    },
     operations: mapOps([
       ["GetWorkflowSimulation", "query"],
       ["SimulateWorkflow", "command"],
@@ -449,7 +496,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-AUTOMATION-01",
     spaceId: "workflows",
     component: "AutomationsSpace",
-    title: "Catalogue des procédures réutilisables et usages",
+    get title() {
+      return t("ui.spaces.registry.catalogue_des_procedures_reu_476848");
+    },
     operations: mapOps([
       ["GetAutomationVersion", "query"],
       ["GetVersionDiff", "query"],
@@ -461,7 +510,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-AUTOMATION-02",
     spaceId: "workflows",
     component: "AutomationsSpace",
-    title: "Brouillons et apprentissage borné d'automatisation",
+    get title() {
+      return t("ui.spaces.registry.brouillons_et_apprentissage__ade9cc");
+    },
     operations: mapOps([
       ["CreateAutomationDraft", "command"],
       ["GetAutomationDraft", "query"],
@@ -473,7 +524,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-AUTOMATION-03",
     spaceId: "workflows",
     component: "AutomationsSpace",
-    title: "Import CSV, mapping et validation des révisions de données",
+    get title() {
+      return t("ui.spaces.registry.import_csv_mapping_et_valida_ef3ba2");
+    },
     operations: mapOps([
       ["GetAutomationDataRevision", "query"],
       ["ImportAutomationData", "command"],
@@ -484,7 +537,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-AUTOMATION-04",
     spaceId: "workflows",
     component: "AutomationsSpace",
-    title: "Validation, évaluation dry-run/live, publication et révocation",
+    get title() {
+      return t("ui.spaces.registry.validation_evaluation_dry_ru_c324e9");
+    },
     operations: mapOps([
       ["DeprecateAutomationVersion", "command"],
       ["EvaluateAutomationDraft", "command"],
@@ -498,7 +553,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-SKILLS-01",
     spaceId: "skills",
     component: "StudioSpace",
-    title: "Recherche et inspection des skills, rôles et usages",
+    get title() {
+      return t("ui.spaces.registry.recherche_et_inspection_des__ed2bfb");
+    },
     operations: mapOps([
       ["GetRoleVersion", "query"],
       ["GetSkillVersion", "query"],
@@ -511,7 +568,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-SKILLS-02",
     spaceId: "skills",
     component: "StudioSpace",
-    title: "Découverte préalable et édition de brouillons Skill",
+    get title() {
+      return t("ui.spaces.registry.decouverte_prealable_et_edit_49a3a1");
+    },
     operations: mapOps([
       ["AttachDiscoveryReceipt", "command"],
       ["CreateSkillDraft", "command"],
@@ -525,7 +584,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-SKILLS-03",
     spaceId: "skills",
     component: "StudioSpace",
-    title: "Création et composition de brouillons Rôle",
+    get title() {
+      return t("ui.spaces.registry.creation_et_composition_de_b_e38f7e");
+    },
     operations: mapOps([
       ["CreateRoleDraft", "command"],
       ["GetRoleDraft", "query"],
@@ -536,7 +597,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-SKILLS-04",
     spaceId: "skills",
     component: "StudioSpace",
-    title: "Validation de contrats, évaluation et comparaison de versions",
+    get title() {
+      return t("ui.spaces.registry.validation_de_contrats_evalu_cfe8bd");
+    },
     operations: mapOps([
       ["GetEvaluationReport", "query"],
       ["GetVersionDiff", "query"],
@@ -549,7 +612,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-SKILLS-05",
     spaceId: "skills",
     component: "StudioSpace",
-    title: "Publication, dépréciation, révocation et export",
+    get title() {
+      return t("ui.spaces.registry.publication_depreciation_rev_ebf294");
+    },
     operations: mapOps([
       ["DeprecateRoleVersion", "command"],
       ["DeprecateSkillVersion", "command"],
@@ -565,7 +630,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-KNOWLEDGE-01",
     spaceId: "knowledge",
     component: "KnowledgeSpace",
-    title: "Recherche connaissance, fraîcheur et découverte",
+    get title() {
+      return t("ui.spaces.registry.recherche_connaissance_fraic_c927a7");
+    },
     operations: mapOps([
       ["DiscoverResources", "command"],
       ["SearchKnowledge", "query"],
@@ -575,7 +642,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-KNOWLEDGE-02",
     spaceId: "knowledge",
     component: "KnowledgeSpace",
-    title: "Symboles, dépendances, snapshots et déclaration d'intention",
+    get title() {
+      return t("ui.spaces.registry.symboles_dependances_snapsho_585666");
+    },
     operations: mapOps([
       ["DeclareWorkIntent", "command"],
       ["GetDependency", "query"],
@@ -588,7 +657,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-KNOWLEDGE-03",
     spaceId: "knowledge",
     component: "KnowledgeSpace",
-    title: "Exploration, prévisualisation et lecture des documents connectés",
+    get title() {
+      return t("ui.spaces.registry.exploration_previsualisation_ed0026");
+    },
     operations: mapOps([
       ["BrowseResources", "query"],
       ["GetResource", "query"],
@@ -601,7 +672,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-KNOWLEDGE-04",
     spaceId: "knowledge",
     component: "KnowledgeSpace",
-    title: "Pin, portée documentaire, veille (watch) et rafraîchissement delta",
+    get title() {
+      return t("ui.spaces.registry.pin_portee_documentaire_veil_d816c6");
+    },
     operations: mapOps([
       ["AssignDocumentScope", "command"],
       ["AssignResource", "command"],
@@ -615,7 +688,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-KNOWLEDGE-05",
     spaceId: "knowledge",
     component: "KnowledgeSpace",
-    title: "Reçus DiscoveryReceipt, provenance et comparaison de contextes",
+    get title() {
+      return t("ui.spaces.registry.recus_discoveryreceipt_prove_f063b6");
+    },
     operations: mapOps([
       ["AttachDiscoveryReceipt", "command"],
       ["CompareContexts", "query"],
@@ -630,7 +705,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-ACTIVITY-01",
     spaceId: "activity",
     component: "TerminalsSpace",
-    title: "Timeline filtrée et instantané d'activité",
+    get title() {
+      return t("ui.spaces.registry.timeline_filtree_et_instanta_f8f981");
+    },
     operations: mapOps([
       ["GetActivitySnapshot", "query"],
       ["SearchEvents", "query"],
@@ -640,7 +717,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-ACTIVITY-02",
     spaceId: "activity",
     component: "TerminalsSpace",
-    title: "Abonnement flux curseur, rattrapage et inspection de reçus",
+    get title() {
+      return t("ui.spaces.registry.abonnement_flux_curseur_ratt_72568b");
+    },
     operations: mapOps([
       ["GetCommandReceipt", "query"],
       ["GetOperation", "query"],
@@ -652,7 +731,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-ACTIVITY-03",
     spaceId: "activity",
     component: "TerminalsSpace",
-    title: "Inventaire des processus gérés, logs paginés et export",
+    get title() {
+      return t("ui.spaces.registry.inventaire_des_processus_ger_751dca");
+    },
     operations: mapOps([
       ["DiscoverTerminals", "query"],
       ["ExportBundle", "command"],
@@ -665,7 +746,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-ACTIVITY-04",
     spaceId: "activity",
     component: "TerminalsSpace",
-    title: "Contrôle des terminaux et réconciliation de processus",
+    get title() {
+      return t("ui.spaces.registry.controle_des_terminaux_et_re_b29bff");
+    },
     operations: mapOps([
       ["AcquireTerminal", "command"],
       ["ReadTerminalLog", "query"],
@@ -680,7 +763,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-ACTIVITY-05",
     spaceId: "activity",
     component: "TerminalsSpace",
-    title: "Inspection croisée Git, audit, preuves et ressources",
+    get title() {
+      return t("ui.spaces.registry.inspection_croisee_git_audit_a2fe22");
+    },
     operations: mapOps([
       ["GetIntegration", "query"],
       ["GetProcess", "query"],
@@ -694,7 +779,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-AUTOMATION-05",
     spaceId: "activity",
     component: "TerminalsSpace",
-    title: "Exécution Run automation, supervision par blocs et réconciliation",
+    get title() {
+      return t("ui.spaces.registry.execution_run_automation_sup_d339af");
+    },
     operations: mapOps([
       ["CancelRun", "command"],
       ["CreateRun", "command"],
@@ -711,7 +798,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-REPORTS-01",
     spaceId: "reports",
     component: "ReportsSpace",
-    title: "Catalogue des rapports N, N+1, N+2 liés aux goals et missions",
+    get title() {
+      return t("ui.spaces.registry.catalogue_des_rapports_n_n_1_d4737c");
+    },
     operations: mapOps([
       ["GetGoal", "query"],
       ["GetMission", "query"],
@@ -723,7 +812,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-REPORTS-02",
     spaceId: "reports",
     component: "ReportsSpace",
-    title: "Lecture intégrale, périmètre, incidents et décisions",
+    get title() {
+      return t("ui.spaces.registry.lecture_integrale_perimetre__e3381d");
+    },
     operations: mapOps([
       ["GetDecision", "query"],
       ["GetReportSnapshot", "query"],
@@ -733,7 +824,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-REPORTS-03",
     spaceId: "reports",
     component: "ReportsSpace",
-    title: "Comparaison historique des rapports, versions et snapshots",
+    get title() {
+      return t("ui.spaces.registry.comparaison_historique_des_r_431ea1");
+    },
     operations: mapOps([
       ["CompareReports", "query"],
       ["GetDecision", "query"],
@@ -745,7 +838,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-REPORTS-04",
     spaceId: "reports",
     component: "ReportsSpace",
-    title: "Ouverture des preuves sources, artefacts et applicabilité",
+    get title() {
+      return t("ui.spaces.registry.ouverture_des_preuves_source_b31748");
+    },
     operations: mapOps([
       ["GetResource", "query"],
       ["GetSnapshot", "query"],
@@ -757,7 +852,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-REPORTS-05",
     spaceId: "reports",
     component: "ReportsSpace",
-    title: "Création de snapshot et export Markdown/JSON/bundle",
+    get title() {
+      return t("ui.spaces.registry.creation_de_snapshot_et_expo_3b327f");
+    },
     operations: mapOps([
       ["CreateReportSnapshot", "command"],
       ["ExportBundle", "command"],
@@ -769,7 +866,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-AUTOMATION-06",
     spaceId: "reports",
     component: "ReportsSpace",
-    title: "Résultats par ligne, dérive et réparation séparée mandatée",
+    get title() {
+      return t("ui.spaces.registry.resultats_par_ligne_derive_e_83e4a7");
+    },
     operations: mapOps([
       ["CreateReportSnapshot", "command"],
       ["CreateRun", "command"],
@@ -789,7 +888,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-SETTINGS-01",
     spaceId: "settings",
     component: "SettingsSpace",
-    title: "Profils fournisseurs, références coffre et import natif BeginSecretImport",
+    get title() {
+      return t("ui.spaces.registry.profils_fournisseurs_referen_a7c0ea");
+    },
     operations: mapOps([
       ["BeginSecretImport", "command"],
       ["GetProviderProfile", "query"],
@@ -805,7 +906,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-SETTINGS-02",
     spaceId: "settings",
     component: "ConnectorsSpace",
-    title: "Connecteurs documentaires Google Drive / OneDrive / Notion et OAuth PKCE",
+    get title() {
+      return t("ui.spaces.registry.connecteurs_documentaires_go_07f9c7");
+    },
     operations: mapOps([
       ["CancelAccountConnection", "command"],
       ["ConnectAccount", "command"],
@@ -820,7 +923,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-SETTINGS-03",
     spaceId: "settings",
     component: "SettingsSpace",
-    title: "Politiques, AI-Guard, isolation standard/strict, approbations et déclassification",
+    get title() {
+      return t("ui.spaces.registry.politiques_ai_guard_isolatio_9e46b6");
+    },
     operations: mapOps([
       ["ConfigureGuard", "command"],
       ["ReadGuardHealth", "query"],
@@ -837,7 +942,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-SETTINGS-04",
     spaceId: "settings",
     component: "SettingsSpace",
-    title: "Pool global 5/50, réserve de contrôle, réglages et capacités client",
+    get title() {
+      return t("ui.spaces.registry.pool_global_5_50_reserve_de__6f6018");
+    },
     operations: mapOps([
       ["GetClientCapabilities", "query"],
       ["ReadSettings", "query"],
@@ -849,7 +956,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-SETTINGS-05",
     spaceId: "settings",
     component: "SettingsSpace",
-    title: "Rétention, sauvegardes, restauration, réconciliation, santé et arrêt du service",
+    get title() {
+      return t("ui.spaces.registry.retention_sauvegardes_restau_0def7e");
+    },
     operations: mapOps([
       ["AcquireTerminal", "command"],
       ["GetBackupManifest", "query"],
@@ -873,7 +982,9 @@ export const PARITY_GROUPS: readonly ParityGroupDefinition[] = [
     id: "PAR-LOCAL-01",
     spaceId: "settings",
     component: "SettingsSpace",
-    title: "Modèles locaux (Ollama / LM Studio / llama.cpp), localité et probes phasés",
+    get title() {
+      return t("ui.spaces.registry.modeles_locaux_ollama_lm_stu_cdf52a");
+    },
     operations: mapOps([
       ["GetProviderProfile", "query"],
       ["ListProviderProfiles", "query"],
@@ -894,10 +1005,13 @@ export const SPACE_DEFINITIONS: readonly SpaceDefinition[] = [
   {
     id: "overview",
     contractId: "UI-OVERVIEW",
-    label: "Vue d'ensemble",
+    get label() {
+      return t("ui.ipc.router.vue_d_ensemble_23bca7");
+    },
     groupCountLabel: "6 PAR",
-    description:
-      "État du service, capacité 5/50, approbations, alertes, démarrage guidé et accès rapide",
+    get description() {
+      return t("ui.spaces.registry.etat_du_service_capacite_5_5_4a20f2");
+    },
     shortcut: "1",
     primaryComponent: "OverviewSpace",
     parityGroupIds: [
@@ -912,9 +1026,13 @@ export const SPACE_DEFINITIONS: readonly SpaceDefinition[] = [
   {
     id: "workspaces",
     contractId: "UI-WORKSPACES",
-    label: "Espaces de travail",
+    get label() {
+      return t("ui.ipc.router.espaces_de_travail_4ec862");
+    },
     groupCountLabel: "5 PAR",
-    description: "Dépôts Git, worktrees, diffs, dépendances et intégrations",
+    get description() {
+      return t("ui.spaces.registry.depots_git_worktrees_diffs_d_e3d5c6");
+    },
     shortcut: "2",
     primaryComponent: "WorkspacesSpace",
     parityGroupIds: [
@@ -930,7 +1048,9 @@ export const SPACE_DEFINITIONS: readonly SpaceDefinition[] = [
     contractId: "UI-AGENTS",
     label: "Agents",
     groupCountLabel: "5 PAR",
-    description: "Arbre hiérarchique N+2/N+1/N, file d'invocations, contexte transmis et contrôles",
+    get description() {
+      return t("ui.spaces.registry.arbre_hierarchique_n_2_n_1_n_dce7c4");
+    },
     shortcut: "3",
     primaryComponent: "AgentsSpace",
     parityGroupIds: [
@@ -944,10 +1064,13 @@ export const SPACE_DEFINITIONS: readonly SpaceDefinition[] = [
   {
     id: "conversations",
     contractId: "UI-CONVERSATIONS",
-    label: "Missions & Échanges",
+    get label() {
+      return t("ui.ipc.router.missions_echanges_436dcd");
+    },
     groupCountLabel: "5 PAR",
-    description:
-      "Projets, missions, fils structurés N+2/N+1, citations de preuves et décisions approuvées",
+    get description() {
+      return t("ui.spaces.registry.projets_missions_fils_struct_241dd1");
+    },
     shortcut: "4",
     primaryComponent: "MissionsSpace",
     parityGroupIds: [
@@ -963,8 +1086,9 @@ export const SPACE_DEFINITIONS: readonly SpaceDefinition[] = [
     contractId: "UI-WORKFLOWS",
     label: "Workflows",
     groupCountLabel: "9 PAR",
-    description:
-      "Exécutions de workflow, brouillons, validation, simulation et procédures réutilisables",
+    get description() {
+      return t("ui.spaces.registry.executions_de_workflow_broui_da9cac");
+    },
     shortcut: "5",
     primaryComponent: "WorkflowsSpace",
     parityGroupIds: [
@@ -982,10 +1106,13 @@ export const SPACE_DEFINITIONS: readonly SpaceDefinition[] = [
   {
     id: "skills",
     contractId: "UI-SKILLS",
-    label: "Atelier Compétences",
+    get label() {
+      return t("ui.spaces.StudioSpace.atelier_competences_e72167");
+    },
     groupCountLabel: "5 PAR",
-    description:
-      "Registre versionné Compétences, Rôles et Contrats : découverte, brouillon, validation, publication",
+    get description() {
+      return t("ui.spaces.registry.registre_versionne_competenc_196fec");
+    },
     shortcut: "6",
     primaryComponent: "StudioSpace",
     parityGroupIds: [
@@ -999,10 +1126,13 @@ export const SPACE_DEFINITIONS: readonly SpaceDefinition[] = [
   {
     id: "knowledge",
     contractId: "UI-KNOWLEDGE",
-    label: "Connaissances",
+    get label() {
+      return t("ui.ipc.router.connaissances_ca209b");
+    },
     groupCountLabel: "5 PAR",
-    description:
-      "Index de connaissance, recherche, réceptions de découverte, provenance et dépôts/documents",
+    get description() {
+      return t("ui.spaces.registry.index_de_connaissance_recher_7b2032");
+    },
     shortcut: "7",
     primaryComponent: "KnowledgeSpace",
     parityGroupIds: [
@@ -1016,10 +1146,13 @@ export const SPACE_DEFINITIONS: readonly SpaceDefinition[] = [
   {
     id: "activity",
     contractId: "UI-ACTIVITY",
-    label: "Activité",
+    get label() {
+      return t("nav.enterprise.activity");
+    },
     groupCountLabel: "6 PAR",
-    description:
-      "Chronologie, terminaux et processus, journal paginé, sauvegardes et réconciliation d'issue inconnue",
+    get description() {
+      return t("ui.spaces.registry.chronologie_terminaux_et_pro_dd87ec");
+    },
     shortcut: "8",
     primaryComponent: "TerminalsSpace",
     parityGroupIds: [
@@ -1034,10 +1167,13 @@ export const SPACE_DEFINITIONS: readonly SpaceDefinition[] = [
   {
     id: "reports",
     contractId: "UI-REPORTS",
-    label: "Rapports",
+    get label() {
+      return t("ui.ipc.router.rapports_db7d9f");
+    },
     groupCountLabel: "6 PAR",
-    description:
-      "Rapports N/N+1/N+2, comparaisons, preuves, exports et réparation d'automatisation",
+    get description() {
+      return t("ui.spaces.registry.rapports_n_n_1_n_2_comparais_8acdab");
+    },
     shortcut: "9",
     primaryComponent: "ReportsSpace",
     parityGroupIds: [
@@ -1052,10 +1188,13 @@ export const SPACE_DEFINITIONS: readonly SpaceDefinition[] = [
   {
     id: "settings",
     contractId: "UI-SETTINGS",
-    label: "Paramètres",
+    get label() {
+      return t("ui.ipc.router.parametres_ef8f01");
+    },
     groupCountLabel: "6 PAR",
-    description:
-      "Profils locaux/distants, politiques, AI-Guard, isolation, secrets natifs et connecteurs",
+    get description() {
+      return t("ui.spaces.registry.profils_locaux_distants_poli_92aeb2");
+    },
     shortcut: "0",
     primaryComponent: "SettingsSpace",
     parityGroupIds: [

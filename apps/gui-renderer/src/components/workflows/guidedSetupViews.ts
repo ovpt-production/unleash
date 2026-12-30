@@ -12,6 +12,7 @@ import {
   readOptionalString,
   readString,
 } from "../../spaces/shared";
+import { t } from "../../i18n";
 
 export type GuidedResumeTarget = {
   readonly draftId: string;
@@ -54,28 +55,46 @@ const Q20_TEMPLATE_META: Readonly<
 > = {
   "template.reconcile-csv": {
     label: "Rapprocher deux fichiers CSV",
-    summary: "Sans dépôt ni agent · complétion mécanique",
+    get summary() {
+      return t("ui.components.workflows.guidedSetupViews.sans_depot_ni_agent_completi_60d820");
+    },
     recommended: true,
   },
   "template.replay-rows": {
-    label: "Rejouer une procédure publiée ligne par ligne",
-    summary: "Traitement ligne par ligne · navigateur requis si l’action l’exige",
+    get label() {
+      return t("ui.components.workflows.guidedSetupViews.rejouer_une_procedure_publie_2098cc");
+    },
+    get summary() {
+      return t("ui.components.workflows.guidedSetupViews.traitement_ligne_par_ligne_n_fd2578");
+    },
   },
   "template.supervised-report": {
-    label: "Rapport avec supervision par blocs",
+    get label() {
+      return t("ui.components.workflows.guidedSetupViews.rapport_avec_supervision_par_60ea43");
+    },
     summary: "Max 1 appel / 1 USD · fournisseur actif requis",
   },
   "template.learn-browser": {
-    label: "Apprendre une procédure navigateur",
+    get label() {
+      return t("ui.components.workflows.guidedSetupViews.apprendre_une_procedure_navi_2c470c");
+    },
     summary: "Mandat de conception 2 USD · runtime navigateur requis",
   },
   "template.dev-merge-only": {
-    label: "Développer puis intégrer (merge-only)",
-    summary: "Workflow de développement sans test ni audit imposé · dépôt enregistré requis",
+    get label() {
+      return t("ui.components.workflows.guidedSetupViews.developper_puis_integrer_mer_89b26d");
+    },
+    get summary() {
+      return t("ui.components.workflows.guidedSetupViews.workflow_de_developpement_sa_72e929");
+    },
   },
   "template.dev-feature": {
-    label: "Feature parallèle et intégration décidée",
-    summary: "Workflow de développement parallèle · dépôt enregistré requis",
+    get label() {
+      return t("ui.components.workflows.guidedSetupViews.feature_parallele_et_integra_f2f1ec");
+    },
+    get summary() {
+      return t("ui.components.workflows.guidedSetupViews.workflow_de_developpement_pa_d6b761");
+    },
   },
 };
 
@@ -97,7 +116,10 @@ export function decodeTemplates(value: unknown): TemplateRow[] {
       mode,
       status: readString(row, "status", "ready"),
       label: readOptionalString(row, "label") ?? meta?.label ?? id,
-      summary: meta?.summary ?? readOptionalString(row, "description") ?? "Préparation guidée",
+      summary:
+        meta?.summary ??
+        readOptionalString(row, "description") ??
+        t("ui.components.workflows.guidedSetupViews.preparation_guidee_0abd51"),
       prerequisites,
       requiredSources: readStringArray(row, "required_sources"),
       recommended: row.recommended === true || meta?.recommended === true,
@@ -122,11 +144,17 @@ export function parseParametersObject(
   try {
     const parsed: unknown = JSON.parse(trimmed);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return { ok: false, error: "Les paramètres doivent être un objet JSON (ex: {})." };
+      return {
+        ok: false,
+        error: t("ui.components.workflows.guidedSetupViews.les_parametres_doivent_etre__0a1e3f"),
+      };
     }
     return { ok: true, value: parsed as Record<string, unknown> };
   } catch {
-    return { ok: false, error: "JSON des paramètres invalide." };
+    return {
+      ok: false,
+      error: t("ui.components.workflows.guidedSetupViews.json_des_parametres_invalide_12212e"),
+    };
   }
 }
 
@@ -139,7 +167,10 @@ export function parseOptionalMicros(
   }
   const num = /^\d+$/u.test(trimmed) ? Number(trimmed) : Number.NaN;
   if (!Number.isSafeInteger(num)) {
-    return { ok: false, error: "Le budget maximal doit être un entier >= 0 (micro-USD)." };
+    return {
+      ok: false,
+      error: t("ui.components.workflows.guidedSetupViews.le_budget_maximal_doit_etre__a3d085"),
+    };
   }
   return { ok: true, value: num };
 }
@@ -239,8 +270,10 @@ export function defaultFieldsForTemplate(templateId: string): {
 } {
   if (templateId === "template.reconcile-csv") {
     return {
-      goalText: "Rapprocher deux fichiers CSV sans appel modèle",
-      completionCriteriaText: "Écarts rapprochés sans anomalie bloquante",
+      goalText: t("ui.components.workflows.guidedSetupViews.rapprocher_deux_fichiers_csv_68ab33"),
+      completionCriteriaText: t(
+        "ui.components.workflows.guidedSetupViews.ecarts_rapproches_sans_anoma_2a3302",
+      ),
       sourcesText: "",
       parametersJson: "{}",
       policyMode: "",
@@ -295,7 +328,10 @@ export function decodeGuidedValidationResult(
             code: "VALIDATION_STATUS_UNKNOWN",
             path: "status",
             severity: "error",
-            message: `Statut de validation absent ou inconnu (${rawStatus ?? "absent"}) — application bloquée.`,
+            message: t(
+              "ui.components.workflows.guidedSetupViews.statut_de_validation_absent__827f67",
+              { p0: rawStatus ?? "absent" },
+            ),
           },
         ]
       : parsedDiagnostics;

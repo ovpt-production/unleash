@@ -1,9 +1,9 @@
-// SPDX-License-Identifier: Apache-2.0
+import { t } from "../../i18n"; // SPDX-License-Identifier: Apache-2.0
 
 export function modeBadge(mode: string | null): { label: string; className: string } {
   if (mode === "forbidden" || mode === "replay_forbidden" || mode === "replay") {
     return {
-      label: "Sans modèle · replay déterministe",
+      label: t("ui.components.workflows.automationLabels.sans_modele_replay_determini_dcd1d9"),
       className: "badge badge-success",
     };
   }
@@ -15,12 +15,14 @@ export function modeBadge(mode: string | null): { label: string; className: stri
   }
   if (mode === "dev_workflow" || mode === "development") {
     return {
-      label: "Workflow de développement · dépôt enregistré requis",
+      label: t("ui.components.workflows.automationLabels.workflow_de_developpement_de_718374"),
       className: "badge",
     };
   }
   return {
-    label: mode ? `Mode non qualifié : ${mode}` : "Politique modèle non renseignée",
+    label: mode
+      ? t("ui.components.workflows.automationLabels.mode_non_qualifie_p0_b3cbab", { p0: mode })
+      : t("ui.components.workflows.automationLabels.politique_modele_non_renseig_9efa99"),
     className: "badge badge-unknown",
   };
 }

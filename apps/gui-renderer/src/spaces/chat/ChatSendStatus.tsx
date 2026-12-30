@@ -2,49 +2,35 @@
 
 import { Button } from "react-aria-components";
 import type { ChatSender } from "./useChatSend";
+import { t, useI18n, createLocalizedMap } from "../../i18n";
 
 const CHECK_MESSAGES: ReadonlyMap<
   "unconfirmed" | "historical" | "expired" | "unavailable",
   string
-> = new Map([
-  [
-    "unconfirmed",
-    "Le service de conversation ne confirme pas encore cet envoi. Le brouillon est conservé.",
-  ],
-  ["historical", "Le reçu appartient à une lignée précédente. Le brouillon est conservé."],
-  ["expired", "Le reçu complet a expiré. Le brouillon est conservé."],
-  ["unavailable", "Le reçu est indisponible pour le moment. Le brouillon est conservé."],
+> = createLocalizedMap([
+  ["unconfirmed", "ui.spaces.chat.ChatSendStatus.le_service_de_conversation_n_c4f796"],
+  ["historical", "ui.spaces.chat.ChatSendStatus.le_recu_appartient_a_une_lig_e989df"],
+  ["expired", "ui.spaces.chat.ChatSendStatus.le_recu_complet_a_expire_le__256b8a"],
+  ["unavailable", "ui.spaces.chat.ChatSendStatus.le_recu_est_indisponible_pou_6dabf2"],
 ]);
 
-const CONFIRMED_BLOCK_REASONS: ReadonlyMap<string, string> = new Map([
-  [
-    "budget_exhausted",
-    "Cet envoi a été bloqué car le budget configuré est atteint ou manquant. Vérifiez les plafonds avant de réessayer.",
-  ],
-  [
-    "model_calls_forbidden",
-    "Cet envoi a été bloqué par la politique active qui interdit les appels au modèle.",
-  ],
-  [
-    "security_policy",
-    "Cet envoi a été bloqué par la politique de sécurité active. Vérifiez les paramètres avant de réessayer.",
-  ],
-  [
-    "policy_denied",
-    "Cet envoi a été bloqué par une règle de politique active. Consultez le suivi pour le détail.",
-  ],
+const CONFIRMED_BLOCK_REASONS: ReadonlyMap<string, string> = createLocalizedMap([
+  ["budget_exhausted", "ui.spaces.chat.ChatSendStatus.cet_envoi_a_ete_bloque_car_l_0ac95f"],
+  ["model_calls_forbidden", "ui.spaces.chat.ChatSendStatus.cet_envoi_a_ete_bloque_par_l_ec00dc"],
+  ["security_policy", "ui.spaces.chat.ChatSendStatus.cet_envoi_a_ete_bloque_par_l_240e8c"],
+  ["policy_denied", "ui.spaces.chat.ChatSendStatus.cet_envoi_a_ete_bloque_par_u_083977"],
 ]);
 
 function blockedHumanReason(reason: string | null | undefined): string {
   const normalized = typeof reason === "string" ? reason.trim() : "";
   if (normalized.length === 0) {
-    return "Cet envoi a été bloqué pour une raison non précisée par le service. Consultez le suivi ou les détails techniques avant de réessayer.";
+    return t("ui.spaces.chat.ChatSendStatus.cet_envoi_a_ete_bloque_pour__8a12f4");
   }
   const known = CONFIRMED_BLOCK_REASONS.get(normalized.toLowerCase());
   if (known !== undefined) {
     return known;
   }
-  return `Cet envoi a été bloqué par le service (motif : ${normalized}). Consultez le suivi avant de réessayer.`;
+  return t("ui.spaces.chat.ChatSendStatus.cet_envoi_a_ete_bloque_par_l_08b2c2", { p0: normalized });
 }
 
 export function ChatSendStatus({
@@ -58,19 +44,20 @@ export function ChatSendStatus({
   showCommitted?: boolean;
   onIsolateUnknown?: () => void;
 }) {
+  useI18n();
   const { state, checking } = sender;
   if (state.kind === "idle") return null;
   if (state.kind === "pending")
     return (
       <p role="status" className="chat-muted">
-        Envoi en cours…
+        {t("ui.spaces.chat.ChatSendStatus.envoi_en_cours_2de800")}{" "}
       </p>
     );
   if (state.kind === "committed") {
     if (!showCommitted) return null;
     return (
       <p role="status" className="chat-send-success">
-        Message enregistré.
+        {t("ui.spaces.chat.ChatSendStatus.message_enregistre_afab7c")}{" "}
       </p>
     );
   }
@@ -79,14 +66,14 @@ export function ChatSendStatus({
     const humanReason = isReceiptStateRefusal
       ? state.code === "blocked"
         ? blockedHumanReason(state.reason)
-        : "Cet envoi a été rejeté par le service. Vérifiez l’état de la conversation et votre saisie avant de réessayer."
+        : t("ui.spaces.chat.ChatSendStatus.cet_envoi_a_ete_rejete_par_l_5b0626")
       : state.details;
     return (
       <div className="chat-feedback" role="alert">
-        <strong>Le message a été refusé.</strong>
+        <strong>{t("ui.spaces.chat.ChatSendStatus.le_message_a_ete_refuse_ead16b")}</strong>
         <p>{humanReason}</p>
         <details className="chat-technical">
-          <summary>Détails techniques</summary>
+          <summary>{t("topbar.technicalDetails")}</summary>
           <p>{state.code}</p>
           {state.reason ? <p>{state.reason}</p> : null}
           {isReceiptStateRefusal ? <code>{state.details}</code> : null}
@@ -97,7 +84,7 @@ export function ChatSendStatus({
   if (state.kind === "retryable") {
     return (
       <div className="chat-feedback" role="alert">
-        <strong>Service temporairement indisponible.</strong>
+        <strong>{t("ui.spaces.chat.ChatSendStatus.service_temporairement_indis_7146d3")}</strong>
         <Button
           className="control-button"
           isDisabled={!active}
@@ -105,10 +92,10 @@ export function ChatSendStatus({
             sender.retry();
           }}
         >
-          Réessayer cet envoi
+          {t("ui.spaces.chat.ChatSendStatus.reessayer_cet_envoi_a7bf7f")}{" "}
         </Button>
         <details className="chat-technical">
-          <summary>Détails techniques</summary>
+          <summary>{t("topbar.technicalDetails")}</summary>
           <p>{state.details}</p>
         </details>
       </div>
@@ -118,36 +105,36 @@ export function ChatSendStatus({
   const checkMessage = state.check ? CHECK_MESSAGES.get(state.check) : undefined;
   return (
     <div className="chat-feedback" role="alert">
-      <strong>Envoi à vérifier.</strong>
+      <strong>{t("ui.spaces.chat.ChatSendStatus.envoi_a_verifier_4dd494")}</strong>
       <div className="chat-inline">
         <Button
           className="control-button"
           isDisabled={checking || !active}
           onPress={() => void sender.verify()}
         >
-          {checking ? "Vérification en cours…" : "Vérifier l’envoi"}
+          {checking
+            ? t("auth.verifying")
+            : t("ui.spaces.chat.ChatSendStatus.verifier_l_envoi_e0987a")}
         </Button>
         {isTerminalCheck && onIsolateUnknown ? (
           <Button className="control-button" onPress={onIsolateUnknown}>
-            Conserver le suivi et ouvrir un autre fil
+            {t("ui.spaces.chat.ChatSendStatus.conserver_le_suivi_et_ouvrir_94a14f")}{" "}
           </Button>
         ) : null}
       </div>
       {checkMessage ? <p>{checkMessage}</p> : null}
       {state.check === "historical" ? (
         <p className="chat-muted">
-          Cet ancien reçu provient d’une session ou d’un redémarrage antérieur du service de
-          conversation : il ne confirme pas l’envoi actuel et votre brouillon reste conservé.
+          {t("ui.spaces.chat.ChatSendStatus.cet_ancien_recu_provient_d_u_49eb49")}{" "}
         </p>
       ) : null}
       {isTerminalCheck ? (
         <p className="chat-muted">
-          La confirmation automatique n’est plus possible pour ce reçu. Aucun renvoi automatique ne
-          sera effectué : consultez le fil ou ouvrez une autre conversation.
+          {t("ui.spaces.chat.ChatSendStatus.la_confirmation_automatique__c13b9d")}{" "}
         </p>
       ) : null}
       <details className="chat-technical">
-        <summary>Détails techniques</summary>
+        <summary>{t("topbar.technicalDetails")}</summary>
         <p>{state.details}</p>
         <code>{state.command.command_id}</code>
       </details>

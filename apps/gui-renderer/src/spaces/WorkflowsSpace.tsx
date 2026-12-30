@@ -25,6 +25,7 @@ import {
   useProjectDirectory,
   useUrlSearchParamSync,
 } from "./shared";
+import { useI18n } from "../i18n";
 
 type WorkflowView = "runs" | "drafts" | "automations" | "timeline";
 
@@ -141,6 +142,7 @@ export function WorkflowsSpace({
   sourceRef?: string;
   wizardRequest?: number;
 }) {
+  const { t } = useI18n();
   const headingId = useId();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
@@ -388,7 +390,7 @@ export function WorkflowsSpace({
       if (existingSnapshot?.dirty === true && existingSnapshot.draftId !== id) {
         setPendingOpenCreatedDraft({
           id,
-          name: draftName ?? "Nouveau brouillon",
+          name: draftName ?? t("ui.spaces.SkillDraftEditor.nouveau_brouillon_e5cde1"),
           source,
           projectId: targetProjectId,
         });
@@ -396,7 +398,7 @@ export function WorkflowsSpace({
       }
       applyOpenCreatedDraft(id, source, targetProjectId);
     },
-    [applyOpenCreatedDraft, draftSnapshotsByProject],
+    [applyOpenCreatedDraft, draftSnapshotsByProject, t],
   );
 
   const handleWizardSubmissionEvent = useCallback(
@@ -500,10 +502,10 @@ export function WorkflowsSpace({
         <div className="workflow-space-intro">
           <div className="panel-header">
             <div>
-              <h2 id={headingId} className="panel-title">
+              <h1 id={headingId} className="panel-title">
                 Workflows
-              </h2>
-              <p>Créez une procédure réutilisable ou suivez son exécution.</p>
+              </h1>
+              <p>{t("ui.spaces.WorkflowsSpace.creez_une_procedure_reutilis_f38040")}</p>
             </div>
             <Button
               className="control-button control-button-primary"
@@ -514,7 +516,11 @@ export function WorkflowsSpace({
               }}
             >
               <Sparkles size={15} strokeWidth={1.85} aria-hidden="true" />
-              <span>Créer un workflow à partir d’un modèle</span>
+              <span>
+                {t(
+                  "ui.components.wizards.WorkflowCreationWizard.creer_un_workflow_a_partir_d_618a48",
+                )}
+              </span>
             </Button>
           </div>
           {!readOnlySession ? (
@@ -526,7 +532,7 @@ export function WorkflowsSpace({
                 setStartChoicesOpen(event.currentTarget.open);
               }}
             >
-              <summary>Démarrer un nouveau workflow ou une automatisation</summary>
+              <summary>{t("ui.spaces.WorkflowsSpace.demarrer_un_nouveau_workflow_e59a0a")}</summary>
               <WorkflowStartChoices
                 activeMode="neutral"
                 onIntent={describe}
@@ -538,13 +544,13 @@ export function WorkflowsSpace({
       ) : (
         <div className="panel-header">
           <div>
-            <h2 id={headingId} className="panel-title">
+            <h1 id={headingId} className="panel-title">
               {subView === "drafts"
-                ? "Workflows · Brouillons & Validation"
+                ? t("ui.spaces.WorkflowsSpace.workflows_brouillons_validat_740fd2")
                 : subView === "automations"
-                  ? "Workflows · Automatisations"
-                  : "Workflows · Journal"}
-            </h2>
+                  ? t("ui.spaces.WorkflowsSpace.workflows_automatisations_03cd5c")
+                  : t("ui.spaces.WorkflowsSpace.workflows_journal_5e373a")}
+            </h1>
           </div>
           <Button
             className="control-button control-button-primary"
@@ -555,7 +561,11 @@ export function WorkflowsSpace({
             }}
           >
             <Sparkles size={15} strokeWidth={1.85} aria-hidden="true" />
-            <span>Créer un workflow à partir d’un modèle</span>
+            <span>
+              {t(
+                "ui.components.wizards.WorkflowCreationWizard.creer_un_workflow_a_partir_d_618a48",
+              )}
+            </span>
           </Button>
         </div>
       )}
@@ -566,7 +576,7 @@ export function WorkflowsSpace({
           role="status"
           data-testid="workflow-wizard-readonly-notice"
         >
-          La création guidée de workflow est indisponible en session lecture seule.
+          {t("ui.spaces.WorkflowsSpace.la_creation_guidee_de_workfl_00b317")}{" "}
         </p>
       ) : null}
 
@@ -582,13 +592,18 @@ export function WorkflowsSpace({
               {entry.kind === "pending" ? (
                 <span>
                   {entry.phase === "validate"
-                    ? `Vérification du brouillon « ${entry.name} » en cours en arrière-plan…`
-                    : `Enregistrement du brouillon « ${entry.name} » en cours en arrière-plan…`}
+                    ? t("ui.spaces.WorkflowsSpace.verification_du_brouillon_p0_1c54fd", {
+                        p0: entry.name,
+                      })
+                    : t("ui.spaces.WorkflowsSpace.enregistrement_du_brouillon__464cc2", {
+                        p0: entry.name,
+                      })}
                 </span>
               ) : entry.kind === "created" ? (
                 <>
                   <span>
-                    Brouillon « {entry.name} » enregistré.
+                    {t("ui.spaces.WorkflowsSpace.brouillon_d16e6c")} {entry.name}{" "}
+                    {t("ui.spaces.WorkflowsSpace.enregistre_2926e8")}{" "}
                     {entry.validationWarning ? ` ${entry.validationWarning}` : ""}
                   </span>
                   <Button
@@ -611,7 +626,7 @@ export function WorkflowsSpace({
                       );
                     }}
                   >
-                    Ouvrir le brouillon
+                    {t("ui.spaces.WorkflowsSpace.ouvrir_le_brouillon_12c0a3")}{" "}
                   </Button>
                   <Button
                     className="control-button"
@@ -621,15 +636,21 @@ export function WorkflowsSpace({
                       );
                     }}
                   >
-                    Fermer
+                    {t("shell.close")}{" "}
                   </Button>
                 </>
               ) : (
                 <>
                   <span>
                     {entry.uncertain
-                      ? `Issue incertaine pour « ${entry.name} » (${entry.message}). Vérifiez vos brouillons avant de recréer.`
-                      : `Échec de l’enregistrement de « ${entry.name} » : ${entry.message}`}
+                      ? t("ui.spaces.WorkflowsSpace.issue_incertaine_pour_p0_p1__8dc342", {
+                          p0: entry.name,
+                          p1: entry.message,
+                        })
+                      : t("ui.spaces.WorkflowsSpace.echec_de_l_enregistrement_de_acedfc", {
+                          p0: entry.name,
+                          p1: entry.message,
+                        })}
                   </span>
                   <Button
                     className="control-button"
@@ -643,7 +664,7 @@ export function WorkflowsSpace({
                       navigateSubView("drafts");
                     }}
                   >
-                    Actualiser les brouillons
+                    {t("ui.spaces.WorkflowsSpace.actualiser_les_brouillons_c7091c")}{" "}
                   </Button>
                   <Button
                     className="control-button"
@@ -653,7 +674,7 @@ export function WorkflowsSpace({
                       );
                     }}
                   >
-                    Fermer
+                    {t("shell.close")}{" "}
                   </Button>
                 </>
               )}
@@ -664,10 +685,7 @@ export function WorkflowsSpace({
 
       {createdDraft && createdDraft.projectId !== selectedProjectId ? (
         <div className="space-warning-box space-actions" role="status">
-          <span>
-            Le brouillon créé appartient au projet cible sélectionné. Bascule vers ce projet en
-            cours…
-          </span>
+          <span>{t("ui.spaces.WorkflowsSpace.le_brouillon_cree_appartient_a2410b")} </span>
           <Button
             className="control-button"
             onPress={() => {
@@ -675,7 +693,7 @@ export function WorkflowsSpace({
               setSelectedProjectId(createdDraft.projectId);
             }}
           >
-            Basculer vers le projet cible
+            {t("ui.spaces.WorkflowsSpace.basculer_vers_le_projet_cibl_908251")}{" "}
           </Button>
         </div>
       ) : null}
@@ -695,7 +713,7 @@ export function WorkflowsSpace({
 
       <div className="workflow-space-nav">
         <SpaceSubNav
-          label="Sous-vues de Workflows"
+          label={t("ui.spaces.WorkflowsSpace.sous_vues_de_workflows_525c5b")}
           activeId={subView}
           onChange={(id) => {
             if (id === "runs" || id === "drafts" || id === "automations" || id === "timeline") {
@@ -714,10 +732,10 @@ export function WorkflowsSpace({
       {/* AUI-0941 : avertissement et conservation en mémoire au changement d’onglet si brouillon modifié */}
       <InlineConfirmDialog
         open={pendingSubViewChange !== null}
-        title="Modifications locales non enregistrées"
-        description="Votre brouillon contient des modifications non enregistrées. En changeant d’onglet, vos modifications seront conservées en mémoire pour votre retour sur Brouillons."
-        confirmLabel="Changer d’onglet (conserver en mémoire)"
-        cancelLabel="Rester sur le brouillon"
+        title={t("ui.spaces.AutomationsSpace.modifications_locales_non_en_160147")}
+        description={t("ui.spaces.WorkflowsSpace.votre_brouillon_contient_des_9a3bf5")}
+        confirmLabel={t("ui.spaces.WorkflowsSpace.changer_d_onglet_conserver_e_746e2b")}
+        cancelLabel={t("ui.spaces.WorkflowsSpace.rester_sur_le_brouillon_c00671")}
         tone="warning"
         testId="workflow-subview-leave-confirm"
         onConfirm={() => {
@@ -740,8 +758,9 @@ export function WorkflowsSpace({
           data-testid="workflow-preserved-local-draft-banner"
         >
           <span>
-            Votre brouillon local précédent (« {currentPreservedDraft.workflowId} ») reste conservé
-            en mémoire.
+            {t("ui.spaces.WorkflowsSpace.votre_brouillon_local_preced_0a5d93")}{" "}
+            {currentPreservedDraft.workflowId}{" "}
+            {t("ui.spaces.WorkflowsSpace.reste_conserve_en_memoire_7aa702")}{" "}
           </span>
           <Button
             className="control-button"
@@ -764,7 +783,7 @@ export function WorkflowsSpace({
               });
             }}
           >
-            Revenir au brouillon local précédent
+            {t("ui.spaces.WorkflowsSpace.revenir_au_brouillon_local_p_91c053")}{" "}
           </Button>
           <Button
             className="control-button"
@@ -776,7 +795,7 @@ export function WorkflowsSpace({
               });
             }}
           >
-            Fermer
+            {t("shell.close")}{" "}
           </Button>
         </div>
       ) : null}
@@ -784,14 +803,16 @@ export function WorkflowsSpace({
       {/* AUI-4496 : confirmer avant d’ouvrir un brouillon créé par l’assistant si un brouillon local est modifié */}
       <InlineConfirmDialog
         open={pendingOpenCreatedDraft !== null}
-        title="Un brouillon local contient des modifications non enregistrées"
+        title={t("ui.spaces.WorkflowsSpace.un_brouillon_local_contient__dd207e")}
         description={
           pendingOpenCreatedDraft
-            ? `Ouvrir « ${pendingOpenCreatedDraft.name} » remplacera l’éditeur courant. Vos modifications locales actuelles seront conservées en mémoire pour vous permettre d’y revenir.`
+            ? t("ui.spaces.WorkflowsSpace.ouvrir_p0_remplacera_l_edite_6b8231", {
+                p0: pendingOpenCreatedDraft.name,
+              })
             : ""
         }
-        confirmLabel="Ouvrir le nouveau brouillon (conserver l’ancien en mémoire)"
-        cancelLabel="Rester sur mon brouillon modifié"
+        confirmLabel={t("ui.spaces.WorkflowsSpace.ouvrir_le_nouveau_brouillon__00038c")}
+        cancelLabel={t("ui.spaces.WorkflowsSpace.rester_sur_mon_brouillon_mod_d93123")}
         tone="warning"
         testId="workflow-created-draft-replace-confirm"
         onConfirm={() => {
@@ -870,8 +891,18 @@ export function WorkflowsSpace({
         />
       ) : null}
       {subView === "automations" ? (
-        <SpaceErrorBoundary spaceLabel="les automatisations" resetKey={selectedProjectId ?? "none"}>
-          <Suspense fallback={<Skeleton variant="space" label="Chargement des automatisations…" />}>
+        <SpaceErrorBoundary
+          spaceLabel={t("ui.spaces.WorkflowsSpace.les_automatisations_12a195")}
+          resetKey={selectedProjectId ?? "none"}
+        >
+          <Suspense
+            fallback={
+              <Skeleton
+                variant="space"
+                label={t("ui.spaces.WorkflowsSpace.chargement_des_automatisatio_3c8827")}
+              />
+            }
+          >
             <AutomationsSpace
               key={selectedProjectId ?? "none"}
               transport={transport}

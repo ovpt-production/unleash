@@ -7,6 +7,7 @@ import { eventLabel as sharedEventLabel } from "./hierarchyData";
 import { EmptyState } from "./ui/EmptyState";
 import { HumanTime } from "./ui/HumanTime";
 import { TechnicalDetails } from "./ui/TechnicalDetails";
+import { t, useI18n } from "../i18n";
 
 type InspectorPanelProps = {
   selectedAgent: AgentNode | null;
@@ -16,7 +17,9 @@ type InspectorPanelProps = {
 function renderAgentStatus(agent: AgentNode) {
   if (agent.blockedReason) {
     return (
-      <span className="badge badge-danger">Blocage : {formatEnumLabel(agent.blockedReason)}</span>
+      <span className="badge badge-danger">
+        {t("ui.components.InspectorPanel.blocage_afde6a")} {formatEnumLabel(agent.blockedReason)}
+      </span>
     );
   }
   switch (agent.logicalState) {
@@ -24,12 +27,18 @@ function renderAgentStatus(agent: AgentNode) {
       return "Opérationnel";
     case "error":
       return (
-        <span className="badge badge-danger">En erreur (aucun motif de blocage renseigné)</span>
+        <span className="badge badge-danger">
+          {t("ui.components.InspectorPanel.en_erreur_aucun_motif_de_blo_9c1bc7")}
+        </span>
       );
     case "blocked":
-      return <span className="badge badge-danger">Bloqué (aucun motif de blocage renseigné)</span>;
+      return (
+        <span className="badge badge-danger">
+          {t("ui.components.InspectorPanel.bloque_aucun_motif_de_blocag_e711c4")}
+        </span>
+      );
     case "retired":
-      return <span className="badge">Retiré</span>;
+      return <span className="badge">{t("ui.components.InspectorPanel.retire_37523b")}</span>;
     default:
       return formatEnumLabel(agent.logicalState);
   }
@@ -45,33 +54,52 @@ function resolveEventTypeLabel(item: TimelineEventItem): string {
   if (fromEnum !== raw) {
     return fromEnum;
   }
-  return "Événement du projet";
+  return t("events.projectEvent");
 }
 
 export function InspectorPanel({ selectedAgent, selectedEvent }: InspectorPanelProps) {
+  useI18n();
   return (
     <aside className="inspector-card" aria-labelledby="inspector-title">
       <h2 id="inspector-title" className="panel-title">
-        Inspecteur de détail
+        {t("ui.components.InspectorPanel.inspecteur_de_detail_2a9183")}{" "}
       </h2>
       <p className="inspector-lead">
-        Consultez la provenance et l’état exact sans quitter votre espace.
+        {t("ui.components.InspectorPanel.consultez_la_provenance_et_l_713ea2")}{" "}
       </p>
 
       {selectedAgent ? (
         <div className="inspector-block" data-testid="inspector-agent">
-          <h3 className="inspector-heading">Agent sélectionné</h3>
+          <h3 className="inspector-heading">
+            {t("ui.components.InspectorPanel.agent_selectionne_f6d20b")}
+          </h3>
           <ul className="inspector-list">
-            <li>Nom : {selectedAgent.name}</li>
-            <li>Niveau : {selectedAgent.level}</li>
-            <li>Rôle : {selectedAgent.role}</li>
-            <li>Modèle effectif : {selectedAgent.model}</li>
-            <li>État logique : {formatEnumLabel(selectedAgent.logicalState)}</li>
-            <li>Invocation : {formatEnumLabel(selectedAgent.invocationState)}</li>
-            <li>Statut : {renderAgentStatus(selectedAgent)}</li>
+            <li>
+              {t("ui.components.InspectorPanel.nom_9c0bd8")} {selectedAgent.name}
+            </li>
+            <li>
+              {t("ui.components.InspectorPanel.niveau_4c9b4d")} {selectedAgent.level}
+            </li>
+            <li>
+              {t("ui.components.InspectorPanel.role_28da94")} {selectedAgent.role}
+            </li>
+            <li>
+              {t("ui.components.InspectorPanel.modele_effectif_164704")} {selectedAgent.model}
+            </li>
+            <li>
+              {t("ui.components.InspectorPanel.etat_logique_9bf0b8")}{" "}
+              {formatEnumLabel(selectedAgent.logicalState)}
+            </li>
+            <li>
+              {t("ui.components.InspectorPanel.invocation_738881")}{" "}
+              {formatEnumLabel(selectedAgent.invocationState)}
+            </li>
+            <li>
+              {t("ui.components.InspectorPanel.statut_b20e7f")} {renderAgentStatus(selectedAgent)}
+            </li>
           </ul>
           <TechnicalDetails
-            title="Détails techniques"
+            title={t("topbar.technicalDetails")}
             entries={[
               { label: "Identifiant agent", value: selectedAgent.id, copyable: true },
               {
@@ -86,18 +114,30 @@ export function InspectorPanel({ selectedAgent, selectedEvent }: InspectorPanelP
 
       {selectedEvent ? (
         <div className="inspector-block" data-testid="inspector-event">
-          <h3 className="inspector-heading">Événement sélectionné</h3>
+          <h3 className="inspector-heading">
+            {t("ui.components.InspectorPanel.evenement_selectionne_d26a3a")}
+          </h3>
           <ul className="inspector-list">
-            <li>Type : {resolveEventTypeLabel(selectedEvent)}</li>
-            <li>Séquence : {selectedEvent.envelope.sequence}</li>
             <li>
-              Horodatage : <HumanTime value={selectedEvent.envelope.occurred_at} />
+              {t("ui.components.InspectorPanel.type_50c8cd")} {resolveEventTypeLabel(selectedEvent)}
             </li>
-            <li>Sensibilité : {formatEnumLabel(selectedEvent.envelope.sensitivity)}</li>
-            <li>Détail : {selectedEvent.summary}</li>
+            <li>
+              {t("ui.components.InspectorPanel.sequence_32a843")} {selectedEvent.envelope.sequence}
+            </li>
+            <li>
+              {t("ui.components.InspectorPanel.horodatage_2515c4")}{" "}
+              <HumanTime value={selectedEvent.envelope.occurred_at} />
+            </li>
+            <li>
+              {t("ui.components.InspectorPanel.sensibilite_24bd21")}{" "}
+              {formatEnumLabel(selectedEvent.envelope.sensitivity)}
+            </li>
+            <li>
+              {t("ui.components.InspectorPanel.detail_fd53c2")} {selectedEvent.summary}
+            </li>
           </ul>
           <TechnicalDetails
-            title="Détails techniques"
+            title={t("topbar.technicalDetails")}
             entries={[
               { label: "Événement", value: selectedEvent.envelope.event_id, copyable: true },
               { label: "Type technique", value: selectedEvent.envelope.event_type },
@@ -124,11 +164,15 @@ export function InspectorPanel({ selectedAgent, selectedEvent }: InspectorPanelP
         <EmptyState
           compact
           icon={<Compass size={18} strokeWidth={1.75} />}
-          title={selectedAgent ? "Aucun événement sélectionné" : "Aucune sélection active"}
+          title={
+            selectedAgent
+              ? t("ui.components.InspectorPanel.aucun_evenement_selectionne_b09210")
+              : t("ui.components.InspectorPanel.aucune_selection_active_89b7bc")
+          }
           description={
             selectedAgent
-              ? "Sélectionnez un événement dans le journal pour inspecter sa provenance."
-              : "Sélectionnez un agent ou un événement pour inspecter ses détails ici."
+              ? t("ui.components.InspectorPanel.selectionnez_un_evenement_da_5bfdd5")
+              : t("ui.components.InspectorPanel.selectionnez_un_agent_ou_un__c8e55d")
           }
         />
       )}

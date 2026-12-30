@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
+import { getActiveIntlLocale } from "../i18n/formatters";
 import "./catalogPresentation.css";
+import { t, useI18n } from "../i18n";
 
 export function CatalogHeader({
   id,
@@ -14,10 +16,11 @@ export function CatalogHeader({
   description: string;
   actions?: ReactNode;
 }) {
+  useI18n();
   return (
     <header className="catalog-header">
       <div>
-        <h2 id={id}>{title}</h2>
+        <h1 id={id}>{title}</h1>
         <p>{description}</p>
       </div>
       {actions ? <div className="space-actions">{actions}</div> : null}
@@ -34,6 +37,7 @@ export function CatalogDetails({
   children: ReactNode;
   action?: boolean;
 }) {
+  useI18n();
   return (
     <details className={action ? "catalog-details catalog-action" : "catalog-details"}>
       <summary>{title}</summary>
@@ -52,6 +56,7 @@ function isCompactMetaValue(value: ReactNode): boolean {
 }
 
 export function CatalogMeta({ rows }: { rows: ReadonlyArray<readonly [string, ReactNode]> }) {
+  useI18n();
   return (
     <dl className="catalog-meta">
       {rows.map(([label, value]) => {
@@ -59,7 +64,7 @@ export function CatalogMeta({ rows }: { rows: ReadonlyArray<readonly [string, Re
         return (
           <div key={label} data-compact={compact ? "true" : undefined}>
             <dt>{label}</dt>
-            <dd>{value ?? "Non renseigné"}</dd>
+            <dd>{value ?? t("ui.components.ui.StructuredDetailModal.non_renseigne_9ccfe1")}</dd>
           </div>
         );
       })}
@@ -74,6 +79,7 @@ export function CatalogStatus({
   label: string;
   tone?: "neutral" | "success" | "attention" | "danger";
 }) {
+  useI18n();
   return (
     <span className="catalog-status" data-tone={tone}>
       {label}
@@ -90,6 +96,7 @@ export function CatalogSteps({
   activeStep?: number;
   label: string;
 }) {
+  useI18n();
   return (
     <ol className="catalog-steps" aria-label={label}>
       {labels.map((step, index) => (
@@ -124,15 +131,16 @@ export function clearDateFormatterCache(): void {
 }
 
 export function getSharedDateFormatter(
-  locale = "fr-FR",
+  locale?: string,
   dateStyle: "full" | "long" | "medium" | "short" = "medium",
   timeStyle: "full" | "long" | "medium" | "short" = "short",
   timeZone?: string,
 ): Intl.DateTimeFormat {
-  const key = `${locale}|${dateStyle}|${timeStyle}|${timeZone ?? "default"}`;
+  const effectiveLocale = locale ?? getActiveIntlLocale();
+  const key = `${effectiveLocale}|${dateStyle}|${timeStyle}|${timeZone ?? "default"}`;
   const existing = sharedDateFormatters.get(key);
   if (existing) return existing;
-  const created = new Intl.DateTimeFormat(locale, {
+  const created = new Intl.DateTimeFormat(effectiveLocale, {
     dateStyle,
     timeStyle,
     ...(timeZone ? { timeZone } : {}),

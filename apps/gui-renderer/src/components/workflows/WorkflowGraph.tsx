@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { t, useI18n, createLocalizedMap } from "../../i18n";
+import { getNumberFormatter } from "../../i18n/formatters";
 import {
   type CSSProperties,
   type PointerEvent,
@@ -52,6 +54,7 @@ const icons: Record<WorkflowNodeKind, string> = {
 };
 
 export function WorkflowIcon({ kind }: { kind: WorkflowNodeKind }) {
+  useI18n();
   return (
     <svg
       viewBox="0 0 18 18"
@@ -124,18 +127,28 @@ function stepZoom(current: number, delta: number): number {
 
 function formatListItem(item: unknown): string {
   if (typeof item === "string") {
-    return item === "" ? "« » (texte vide)" : `« ${item} »`;
+    return item === ""
+      ? t("ui.components.workflows.WorkflowGraph.texte_vide_1ad8fa")
+      : t("ui.components.workflows.AutomationDataTools.p0_e45d26", { p0: item });
   }
   return JSON.stringify(item);
 }
 
 function valueLabel(value: unknown): string {
-  if (typeof value === "string") return value === "" ? "« » (texte vide)" : value;
+  if (typeof value === "string")
+    return value === "" ? t("ui.components.workflows.WorkflowGraph.texte_vide_1ad8fa") : value;
   if (value === undefined || value === null) return "—";
   if (Array.isArray(value)) {
-    if (value.length === 0) return "Liste vide (0 élément)";
-    const countLabel = `${String(value.length)} élément${value.length > 1 ? "s" : ""}`;
-    return `Liste (${countLabel}) : ${value.map(formatListItem).join(" · ")}`;
+    if (value.length === 0)
+      return t("ui.components.workflows.WorkflowGraph.liste_vide_0_element_fa209b");
+    const countLabel = t("ui.components.workflows.WorkflowGraph.p0_element_p1_2077a8", {
+      p0: String(value.length),
+      p1: value.length > 1 ? "s" : "",
+    });
+    return t("ui.components.workflows.WorkflowGraph.liste_p0_p1_405227", {
+      p0: countLabel,
+      p1: value.map(formatListItem).join(" · "),
+    });
   }
   return JSON.stringify(value);
 }
@@ -172,12 +185,15 @@ function NodeValues({
   values: Record<string, unknown>;
   formatValue?: (value: unknown) => string;
 }) {
+  useI18n();
   const entries = Object.entries(values);
   return (
     <div>
       {title ? <h5>{title}</h5> : null}
       {entries.length === 0 ? (
-        <p className="space-muted">Aucune information disponible.</p>
+        <p className="space-muted">
+          {t("ui.components.workflows.WorkflowGraph.aucune_information_disponibl_33553c")}
+        </p>
       ) : (
         <dl className="workflow-graph-values">
           {entries.map(([key, value]) => (
@@ -234,6 +250,7 @@ function ObservedActionOutputs({
   action: Record<string, unknown>;
   node: WorkflowGraphNode;
 }) {
+  useI18n();
   const definitionId = node.technical?.id;
   if (
     node.kind !== "action" ||
@@ -245,60 +262,74 @@ function ObservedActionOutputs({
   }
   const outputs = asOptionalRecord(action.outputs);
   if (!outputs || Object.keys(outputs).length === 0) {
-    return <p className="space-muted">Aucune sortie disponible dans cette observation.</p>;
+    return (
+      <p className="space-muted">
+        {t("ui.components.workflows.WorkflowGraph.aucune_sortie_disponible_dan_42b806")}
+      </p>
+    );
   }
   return (
     <details className="q20-tech-details">
-      <summary>Sorties observées</summary>
+      <summary>{t("ui.components.workflows.WorkflowGraph.sorties_observees_b8f73a")}</summary>
       <NodeValues values={outputs} formatValue={observedValueLabel} />
     </details>
   );
 }
 
-const FAILURE_CODE_LABELS = new Map<string, string>([
-  ["SOURCE_INCOMPLETE", "Source incomplète"],
-  ["DONE_NOT_MET", "Condition de succès non satisfaite"],
-  ["BUDGET_EXCEEDED", "Budget épuisé"],
-  ["APPROVAL_DENIED", "Approbation refusée"],
-  ["APPROVAL_TIMEOUT", "Délai d’approbation dépassé"],
-  ["STEP_TIMEOUT", "Délai d’exécution dépassé"],
-  ["TIMEOUT", "Délai d’exécution dépassé"],
-  ["ACTION_FAILED", "Échec de l’action"],
-  ["POLICY_DENIED", "Bloqué par la politique de sécurité"],
-  ["CONTRACT_VIOLATION", "Violation du contrat de sortie"],
-  ["OUTCOME_UNKNOWN", "Issue inconnue (réconciliation requise)"],
-  ["CANCELLED", "Exécution annulée"],
-  ["VALIDATION_FAILED", "Validation échouée"],
+const FAILURE_CODE_LABELS = createLocalizedMap<string>([
+  ["SOURCE_INCOMPLETE", "ui.components.workflows.WorkflowGraph.source_incomplete_d0aaa1"],
+  ["DONE_NOT_MET", "ui.components.workflows.WorkflowGraph.condition_de_succes_non_sati_4b209a"],
+  ["BUDGET_EXCEEDED", "ui.components.workflows.WorkflowGraph.budget_epuise_4b5947"],
+  ["APPROVAL_DENIED", "ui.components.workflows.WorkflowGraph.approbation_refusee_6ae239"],
+  ["APPROVAL_TIMEOUT", "ui.components.workflows.WorkflowGraph.delai_d_approbation_depasse_1747f9"],
+  ["STEP_TIMEOUT", "ui.components.workflows.WorkflowGraph.delai_d_execution_depasse_6b2301"],
+  ["TIMEOUT", "ui.components.workflows.WorkflowGraph.delai_d_execution_depasse_6b2301"],
+  ["ACTION_FAILED", "ui.components.workflows.WorkflowGraph.echec_de_l_action_33ae19"],
+  ["POLICY_DENIED", "ui.components.workflows.WorkflowGraph.bloque_par_la_politique_de_s_bd5fa9"],
+  [
+    "CONTRACT_VIOLATION",
+    "ui.components.workflows.WorkflowGraph.violation_du_contrat_de_sort_39dfc0",
+  ],
+  ["OUTCOME_UNKNOWN", "ui.components.workflows.WorkflowGraph.issue_inconnue_reconciliatio_6a123a"],
+  ["CANCELLED", "ui.components.TimelinePanel.execution_annulee_4e9d0d"],
+  ["VALIDATION_FAILED", "ui.components.workflows.WorkflowGraph.validation_echouee_250442"],
 ]);
 
-const ACTION_TYPE_LABELS = new Map<string, string>([
-  ["write_report", "Écriture du rapport"],
-  ["read_file", "Lecture de fichier"],
-  ["write_file", "Écriture de fichier"],
-  ["csv_reconcile", "Rapprochement CSV"],
-  ["reconcile_csv", "Rapprochement CSV"],
-  ["csv_import", "Import de données CSV"],
-  ["import_csv", "Import de données CSV"],
-  ["csv_validate", "Validation des données CSV"],
-  ["validate_csv", "Validation des données CSV"],
-  ["http_request", "Requête HTTP"],
-  ["shell_command", "Commande locale"],
-  ["browser_action", "Action navigateur"],
-  ["model_call", "Appel modèle borné"],
-  ["llm_call", "Appel modèle borné"],
+const ACTION_TYPE_LABELS = createLocalizedMap<string>([
+  ["write_report", "ui.components.workflows.WorkflowGraph.ecriture_du_rapport_9d8b8f"],
+  ["read_file", "ui.components.workflows.WorkflowGraph.lecture_de_fichier_76f5c0"],
+  ["write_file", "ui.components.workflows.WorkflowGraph.ecriture_de_fichier_ed9562"],
+  ["csv_reconcile", "ui.components.workflows.WorkflowGraph.rapprochement_csv_3f50d1"],
+  ["reconcile_csv", "ui.components.workflows.WorkflowGraph.rapprochement_csv_3f50d1"],
+  ["csv_import", "ui.components.workflows.WorkflowGraph.import_de_donnees_csv_6866df"],
+  ["import_csv", "ui.components.workflows.WorkflowGraph.import_de_donnees_csv_6866df"],
+  ["csv_validate", "ui.components.workflows.WorkflowGraph.validation_des_donnees_csv_bbff2c"],
+  ["validate_csv", "ui.components.workflows.WorkflowGraph.validation_des_donnees_csv_bbff2c"],
+  ["http_request", "ui.components.workflows.WorkflowGraph.requete_http_277fc0"],
+  ["shell_command", "ui.components.workflows.WorkflowGraph.commande_locale_ddda9b"],
+  ["browser_action", "ui.components.workflows.WorkflowGraph.action_navigateur_0c6b01"],
+  ["model_call", "ui.components.workflows.WorkflowGraph.appel_modele_borne_4cd452"],
+  ["llm_call", "ui.components.workflows.WorkflowGraph.appel_modele_borne_4cd452"],
 ]);
 
 function formatFailureCodeLabel(code: string): string {
   const normalized = code.trim().toUpperCase();
-  return FAILURE_CODE_LABELS.get(normalized) ?? "Motif technique non répertorié";
+  return (
+    FAILURE_CODE_LABELS.get(normalized) ??
+    t("ui.components.workflows.WorkflowGraph.motif_technique_non_repertor_e59d2a")
+  );
 }
 
 function formatActionTypeLabel(actionType: string): string {
   const normalized = actionType.trim().toLowerCase();
-  return ACTION_TYPE_LABELS.get(normalized) ?? "Action technique non répertoriée";
+  return (
+    ACTION_TYPE_LABELS.get(normalized) ??
+    t("ui.components.workflows.WorkflowGraph.action_technique_non_reperto_9cb570")
+  );
 }
 
 function ObservedActivity({ node }: { node: WorkflowGraphNode }) {
+  useI18n();
   const terminal = asOptionalRecord(node.technical?.terminal_observation);
   const terminalState = terminal ? readOptionalString(terminal, "state") : null;
   const terminalMessage = terminal ? readOptionalString(terminal, "message") : null;
@@ -307,7 +338,7 @@ function ObservedActivity({ node }: { node: WorkflowGraphNode }) {
     <>
       {node.observation ? (
         <NodeValues
-          title="Activité observée"
+          title={t("ui.components.workflows.WorkflowGraph.activite_observee_0c5ffc")}
           values={{
             Instances: node.observation.instances,
             Traitements: node.observation.workers,
@@ -315,11 +346,16 @@ function ObservedActivity({ node }: { node: WorkflowGraphNode }) {
           }}
         />
       ) : null}
-      {node.progress ? <NodeValues title="Avancement observé" values={node.progress} /> : null}
+      {node.progress ? (
+        <NodeValues
+          title={t("ui.components.workflows.WorkflowGraph.avancement_observe_1d17a7")}
+          values={node.progress}
+        />
+      ) : null}
       {attempts.length ? (
         <div className="workflow-graph-activity">
-          <h5>Tentatives observées</h5>
-          <ul aria-label="Tentatives observées">
+          <h5>{t("ui.components.workflows.WorkflowGraph.tentatives_observees_44a373")}</h5>
+          <ul aria-label={t("ui.components.workflows.WorkflowGraph.tentatives_observees_44a373")}>
             {attempts.map((attempt) => {
               const iteration = Array.isArray(attempt.iteration_vector)
                 ? attempt.iteration_vector.join(".")
@@ -330,7 +366,11 @@ function ObservedActivity({ node }: { node: WorkflowGraphNode }) {
                 <li key={readString(attempt, "step_id")} className="workflow-graph-attempt">
                   <strong>
                     {attemptLabel(attempt)}
-                    {iteration ? ` · Itération ${iteration}` : null}
+                    {iteration
+                      ? t("ui.components.workflows.WorkflowGraph.iteration_p0_1611e4", {
+                          p0: iteration,
+                        })
+                      : null}
                   </strong>
                   <span>
                     {state ? (
@@ -341,7 +381,8 @@ function ObservedActivity({ node }: { node: WorkflowGraphNode }) {
                         {" · "}
                       </>
                     ) : null}
-                    {durationLabel(attempt) ?? "Durée non observée"}
+                    {durationLabel(attempt) ??
+                      t("ui.components.workflows.WorkflowGraph.duree_non_observee_b4bd3f")}
                   </span>
                   {attempt.approval_required === true ? (
                     <span className="workflow-graph-approval">
@@ -351,7 +392,12 @@ function ObservedActivity({ node }: { node: WorkflowGraphNode }) {
                   {failure ? (
                     <span className="workflow-graph-failure-reason">
                       {formatFailureCodeLabel(failure)} (
-                      <code title="Code technique">{failure}</code>)
+                      <code
+                        title={t("ui.components.workflows.WorkflowGraph.code_technique_770d25")}
+                      >
+                        {failure}
+                      </code>
+                      )
                     </span>
                   ) : null}
                 </li>
@@ -362,16 +408,23 @@ function ObservedActivity({ node }: { node: WorkflowGraphNode }) {
       ) : null}
       {actions.length ? (
         <div className="workflow-graph-activity">
-          <h5>Actions enregistrées</h5>
+          <h5>{t("ui.components.workflows.WorkflowGraph.actions_enregistrees_70279a")}</h5>
           <ul>
             {actions.map((action) => {
               const actionType = readString(action, "action_type");
               return (
                 <li key={readString(action, "action_id")}>
                   {formatActionTypeLabel(actionType)}{" "}
-                  <code title="Type d’action technique">{actionType}</code> ·{" "}
-                  {workflowStateLabel(readString(action, "state"))} ·{" "}
-                  {durationLabel(action) ?? "Durée non observée"}
+                  <code
+                    title={t(
+                      "ui.components.workflows.WorkflowGraph.type_d_action_technique_86e4b4",
+                    )}
+                  >
+                    {actionType}
+                  </code>{" "}
+                  · {workflowStateLabel(readString(action, "state"))} ·{" "}
+                  {durationLabel(action) ??
+                    t("ui.components.workflows.WorkflowGraph.duree_non_observee_b4bd3f")}
                   <ObservedActionOutputs action={action} node={node} />
                 </li>
               );
@@ -381,7 +434,7 @@ function ObservedActivity({ node }: { node: WorkflowGraphNode }) {
       ) : null}
       {terminal && terminalState ? (
         <div role={terminalState === "failed" ? "note" : undefined}>
-          <h5>Issue observée</h5>
+          <h5>{t("ui.components.workflows.WorkflowGraph.issue_observee_2a42bb")}</h5>
           <p className="workflow-graph-node-state" data-state={terminalState}>
             {workflowStateLabel(terminalState)}
           </p>
@@ -389,7 +442,10 @@ function ObservedActivity({ node }: { node: WorkflowGraphNode }) {
           {typeof terminal.code === "string" && terminal.code.trim().length > 0 ? (
             <p className="workflow-graph-terminal-code">
               {formatFailureCodeLabel(terminal.code)} (
-              <code title="Code technique">{terminal.code}</code>)
+              <code title={t("ui.components.workflows.WorkflowGraph.code_technique_770d25")}>
+                {terminal.code}
+              </code>
+              )
             </p>
           ) : null}
         </div>
@@ -411,6 +467,7 @@ function GraphLinkLabel({
   readable: boolean;
   renderedFontSize: number;
 }) {
+  useI18n();
   const text = useRef<SVGTextElement>(null);
   const [bounds, setBounds] = useState<{
     x: number;
@@ -533,6 +590,7 @@ export function WorkflowGraph({
   selectedNodeId?: string | null;
   onSelectionChange?: (id: string | null) => void;
 }) {
+  useI18n();
   const id = useId();
   const marker = `${id}-arrow`;
   const section = useRef<HTMLElement>(null);
@@ -553,7 +611,9 @@ export function WorkflowGraph({
   const [selection, setSelection] = useState<Selection | null>(null);
   const byId = new Map(graph.nodes.map((node) => [node.id, node]));
   const liveActiveNode = graph.nodes.find(isActiveWorkflowNode);
-  const zoomPercentText = `${new Intl.NumberFormat("fr", { maximumFractionDigits: 2 }).format(zoom * 100)} %`;
+  const zoomPercentText = t("units.percent", {
+    value: getNumberFormatter("wf-zoom", { maximumFractionDigits: 2 }).format(zoom * 100),
+  });
   const lowZoomHitExpand = NODE_HEIGHT * textScale * zoom < 24;
   const linkTargetStrokeWidth = Math.max(14, Math.ceil(24 / zoom));
   const hasRuntimeStates = graph.nodes.some(
@@ -740,12 +800,11 @@ export function WorkflowGraph({
         ) : null}
       </div>
       <p className="workflow-graph-legend">
-        Flèches pour parcourir · Entrée pour inspecter · Échap pour fermer
+        {t("ui.components.workflows.WorkflowGraph.fleches_pour_parcourir_entre_6aa2c9")}{" "}
       </p>
       {!labelsReadable ? (
         <p id={`${id}-edge-label-help`} className="workflow-graph-label-help">
-          Les libellés des liaisons restent disponibles au survol, au focus et dans le détail
-          (Entrée).
+          {t("ui.components.workflows.WorkflowGraph.les_libelles_des_liaisons_re_7eee94")}{" "}
         </p>
       ) : null}
       <div className="workflow-graph-edge-hint-slot">
@@ -753,20 +812,21 @@ export function WorkflowGraph({
           <p id={`${id}-edge-hint`} className="workflow-graph-edge-hint" role="tooltip">
             {hintEdge.label} ·{" "}
             {hintEdge.bindings
-              ? "Liaison de données — Entrée pour inspecter"
-              : "Liaison de parcours — Entrée pour inspecter"}
+              ? t("ui.components.workflows.WorkflowGraph.liaison_de_donnees_entree_po_c6eac3")
+              : t("ui.components.workflows.WorkflowGraph.liaison_de_parcours_entree_p_f8d593")}
           </p>
         ) : null}
       </div>
       {fitLimit ? (
         <p className="space-muted" role="status">
-          Vue partielle à 20 %, centrée sur {fitLimit}. Le graphe est trop étendu pour tenir à
-          l’écran ; faites défiler la surface ou utilisez les flèches pour parcourir les étapes.
+          {t("ui.components.workflows.WorkflowGraph.vue_partielle_a_20_centree_s_70f9c7")}{" "}
+          {fitLimit}
+          {t("ui.components.workflows.WorkflowGraph.le_graphe_est_trop_etendu_po_b50dcf")}{" "}
         </p>
       ) : null}
       {graph.truncated ? (
         <p className="space-muted">
-          Une partie du graphe est masquée car la définition dépasse la capacité de cette vue.
+          {t("ui.components.workflows.WorkflowGraph.une_partie_du_graphe_est_mas_7a06ea")}{" "}
         </p>
       ) : null}
       <div className="workflow-graph-layout" data-inspecting={inspectorOpen}>
@@ -779,7 +839,9 @@ export function WorkflowGraph({
             // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- La surface défilable se parcourt avec les flèches.
             tabIndex={0}
             role="group"
-            aria-label="Surface du graphe, défilement horizontal et vertical"
+            aria-label={t(
+              "ui.components.workflows.WorkflowGraph.surface_du_graphe_defilement_be72d7",
+            )}
             onKeyDown={(event) => {
               if (event.target !== event.currentTarget) return;
               const offset = {
@@ -828,7 +890,9 @@ export function WorkflowGraph({
                   className="workflow-graph-edges"
                   width={width}
                   height={height}
-                  aria-label="Liaisons du workflow"
+                  aria-label={t(
+                    "ui.components.workflows.WorkflowGraph.liaisons_du_workflow_e712d7",
+                  )}
                 >
                   <defs>
                     <marker
@@ -994,7 +1058,7 @@ export function WorkflowGraph({
             <Button
               className="control-button"
               isDisabled={zoom <= MIN_ZOOM + 1e-6}
-              aria-label="Réduire le graphe"
+              aria-label={t("ui.components.workflows.WorkflowGraph.reduire_le_graphe_b75be6")}
               onPress={() => {
                 setFitLimit(null);
                 setZoom((level) => stepZoom(level, -ZOOM_STEP));
@@ -1004,7 +1068,10 @@ export function WorkflowGraph({
             </Button>
             <Button
               className="control-button"
-              aria-label={`${zoomPercentText} — Réinitialiser la vue du graphe`}
+              aria-label={t(
+                "ui.components.workflows.WorkflowGraph.p0_reinitialiser_la_vue_du_g_c94920",
+                { p0: zoomPercentText },
+              )}
               onPress={() => {
                 setFitLimit(null);
                 setZoom(1);
@@ -1019,7 +1086,7 @@ export function WorkflowGraph({
             <Button
               className="control-button"
               isDisabled={zoom >= MAX_ZOOM - 1e-6}
-              aria-label="Agrandir le graphe"
+              aria-label={t("ui.components.workflows.WorkflowGraph.agrandir_le_graphe_347be5")}
               onPress={() => {
                 setFitLimit(null);
                 setZoom((level) => stepZoom(level, ZOOM_STEP));
@@ -1065,7 +1132,7 @@ export function WorkflowGraph({
                 });
               }}
             >
-              Ajuster à la vue
+              {t("ui.components.workflows.WorkflowGraph.ajuster_a_la_vue_7612be")}{" "}
             </Button>
             {hasRuntimeStates ? (
               <Button
@@ -1075,7 +1142,9 @@ export function WorkflowGraph({
                   setFollowActive((prev) => !prev);
                 }}
               >
-                {followActive ? "Figer la vue" : "Suivre l’étape active"}
+                {followActive
+                  ? "Figer la vue"
+                  : t("ui.components.workflows.WorkflowGraph.suivre_l_etape_active_7f15dd")}
               </Button>
             ) : null}
           </div>
@@ -1083,7 +1152,7 @@ export function WorkflowGraph({
         {inspectorOpen ? (
           <aside
             className="workflow-graph-inspector"
-            aria-label="Détail du graphe"
+            aria-label={t("ui.components.workflows.WorkflowGraph.detail_du_graphe_82169e")}
             tabIndex={-1}
             ref={inspector}
             data-testid="workflow-graph-inspector"
@@ -1097,10 +1166,12 @@ export function WorkflowGraph({
               </div>
               <Button
                 className="control-button"
-                aria-label="Fermer le détail du graphe"
+                aria-label={t(
+                  "ui.components.workflows.WorkflowGraph.fermer_le_detail_du_graphe_1151a2",
+                )}
                 onPress={closeInspector}
               >
-                Fermer
+                {t("shell.close")}{" "}
               </Button>
             </div>
             {selectedNode ? (
@@ -1112,7 +1183,11 @@ export function WorkflowGraph({
                 ) : null}
                 <ObservedActivity node={selectedNode} />
                 <NodeValues
-                  title={graph.fromDefinition ? "Entrées déclarées" : "Entrées"}
+                  title={
+                    graph.fromDefinition
+                      ? t("ui.components.workflows.WorkflowGraph.entrees_declarees_696b53")
+                      : t("ui.components.workflows.WorkflowGraph.entrees_f41ca4")
+                  }
                   values={selectedNode.inputs ?? {}}
                   formatValue={
                     selectedNode.kind === "action" || selectedNode.kind === "loop"
@@ -1121,13 +1196,17 @@ export function WorkflowGraph({
                   }
                 />
                 <NodeValues
-                  title={graph.fromDefinition ? "Sorties déclarées" : "Sorties"}
+                  title={
+                    graph.fromDefinition
+                      ? t("ui.components.workflows.WorkflowGraph.sorties_declarees_43aebd")
+                      : "Sorties"
+                  }
                   values={selectedNode.outputs ?? {}}
                 />
                 {actionsForNode?.(selectedNode)}
                 {selectedNode.technical ? (
                   <details className="q20-tech-details">
-                    <summary>Détails techniques</summary>
+                    <summary>{t("topbar.technicalDetails")}</summary>
                     <StructuredDataView
                       compact
                       fields={[
@@ -1144,7 +1223,11 @@ export function WorkflowGraph({
             ) : selectedEdge ? (
               <>
                 <NodeValues
-                  title={selectedEdge.bindings ? "Liaison déclarée" : "Parcours déclaré"}
+                  title={
+                    selectedEdge.bindings
+                      ? t("ui.components.workflows.WorkflowGraph.liaison_declaree_701565")
+                      : t("ui.components.workflows.WorkflowGraph.parcours_declare_d01ff1")
+                  }
                   values={{
                     Départ: byId.get(selectedEdge.from)?.label,
                     Destination: byId.get(selectedEdge.to)?.label,
@@ -1152,7 +1235,7 @@ export function WorkflowGraph({
                 />
                 {selectedEdge.bindings ? (
                   <NodeValues
-                    title="Entrées de l’action"
+                    title={t("ui.components.workflows.WorkflowGraph.entrees_de_l_action_fe1b76")}
                     values={Object.fromEntries(
                       selectedEdge.bindings.map(({ input, path }) => [input, path]),
                     )}
@@ -1165,7 +1248,10 @@ export function WorkflowGraph({
       </div>
       {graph.nodes.length > 0 ? (
         <details className="ovpt-disclosure workflow-graph-accessible-list">
-          <summary>Liste accessible des étapes ({String(graph.nodes.length)})</summary>
+          <summary>
+            {t("ui.components.workflows.WorkflowGraph.liste_accessible_des_etapes_f8851a")}
+            {String(graph.nodes.length)})
+          </summary>
           <ul>
             {graph.nodes.map((node) => (
               <li key={node.id}>

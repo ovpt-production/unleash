@@ -9,7 +9,17 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Lock, LogOut, RefreshCw, Wifi, WifiOff } from "lucide-react";
+import {
+  ChevronDown,
+  Compass,
+  FolderGit2,
+  Layers,
+  Lock,
+  RefreshCw,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
+import { useI18n } from "../i18n";
 import { isEnterprisePolicyLocked, isK8sManagedWorkspace } from "../ipc/enterpriseCatalog";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { ThemeMode } from "../ipc/types";
@@ -22,47 +32,15 @@ import {
 import type { WorkspaceChoice } from "../ipc/projectContext";
 import type { ProjectSummaryItem } from "../spaces/shared";
 import { BrandLogo } from "./BrandLogo";
+import { LanguageSelector } from "./LanguageSelector";
 import { SmartField } from "./SmartField";
 import { ShellIcon } from "./ShellIcon";
 import { Icon } from "./Icons";
+import { OvptAppSwitcher } from "./suite/OvptAppSwitcher";
 import { HumanUserChip } from "./ui/HumanUserChip";
 import { resolveHumanActor } from "./ui/humanIdentity";
 import { TechnicalDetails, type TechnicalDetailEntry } from "./ui/TechnicalDetails";
 import "./dashboard.css";
-
-function formatWebAuthModeLabel(mode: WebAuthMode): string {
-  switch (mode) {
-    case "none":
-      return "Sans authentification";
-    case "one_time_code":
-      return "Code unique";
-    case "password":
-      return "Mot de passe";
-    case "oidc":
-      return "Connexion unique (SSO)";
-    case "trusted_proxy":
-      return "Proxy de confiance";
-    case "persistent_confined_ui":
-      return "Passerelle AI-Guard";
-  }
-}
-
-function listRemoteModeLimits(session: WebAuthStatus): string[] {
-  const limits: string[] = [];
-  if (!session.capabilities.secret_write_only) {
-    limits.push("Clés API isolées côté hôte (jamais stockées dans le navigateur).");
-  }
-  if (!session.capabilities.remote_oauth) {
-    limits.push(
-      "Connexion OAuth des connecteurs Google Drive / OneDrive réservée à un poste local.",
-    );
-  }
-  const insecureContext = typeof window !== "undefined" && !window.isSecureContext;
-  if (session.secure_context_required_for_clipboard && insecureContext) {
-    limits.push("La copie dans le presse-papiers requiert une connexion chiffrée HTTPS.");
-  }
-  return limits;
-}
 
 function isApplePlatform(): boolean {
   if (typeof navigator === "undefined") {
@@ -72,6 +50,15 @@ function isApplePlatform(): boolean {
   const applePattern = /mac|iphone|ipad|ipod/i;
   return (
     applePattern.test(nav.userAgentData?.platform ?? "") || applePattern.test(navigator.userAgent)
+  );
+}
+
+function isInsideSmartFieldPortal(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  return Boolean(
+    target.closest(".smart-field-popover, [data-rac][role='listbox'], [role='option']"),
   );
 }
 
@@ -88,6 +75,7 @@ type Props = {
   onMenu: () => void;
   navExpanded: boolean;
   onPalette: () => void;
+  onStartTour?: () => void;
   theme: ThemeMode;
   onTheme: () => void;
   status: string;
@@ -97,6 +85,7 @@ type Props = {
   workspacesError: boolean;
   liveStatus: string;
   healthPill?: ReactNode;
+  renderHealthPill?: (connectionDetails: ReactNode) => ReactNode;
   remoteSession?: WebAuthStatus | null;
   activeDataWorkspace?: string | null;
   onSelectDataWorkspace?: (slug: string) => void;
@@ -106,12 +95,66 @@ type Props = {
 
 export const TopBar = memo(function TopBar(props: Props) {
   const { projects, workspaces, projectId, workspace } = props;
+  const { t } = useI18n();
   const runtime = useRuntimeContext();
   const bar = useRef<HTMLElement>(null);
+  const contextContainerRef = useRef<HTMLDivElement>(null);
+  const contextTriggerRef = useRef<HTMLButtonElement>(null);
+  const [contextOpen, setContextOpen] = useState(false);
+  const contextPanelId = useId();
   const connectionContainerRef = useRef<HTMLDivElement>(null);
   const connectionTriggerRef = useRef<HTMLButtonElement>(null);
   const [connectionOpen, setConnectionOpen] = useState(false);
   const connectionPanelId = useId();
+
+  useEffect(() => {
+    if (!contextOpen) {
+      return;
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") {
+        return;
+      }
+      if (document.querySelector(".smart-field-popover")) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setContextOpen(false);
+      contextTriggerRef.current?.focus();
+    }
+    function closeOnOutsidePointerDown(event: PointerEvent) {
+      const container = contextContainerRef.current;
+      if (
+        container &&
+        event.target instanceof Node &&
+        !container.contains(event.target) &&
+        !isInsideSmartFieldPortal(event.target)
+      ) {
+        setContextOpen(false);
+      }
+    }
+    function closeOnOutsideFocusIn(event: FocusEvent) {
+      const container = contextContainerRef.current;
+      if (
+        container &&
+        event.target instanceof Node &&
+        !container.contains(event.target) &&
+        !isInsideSmartFieldPortal(event.target)
+      ) {
+        setContextOpen(false);
+      }
+    }
+    document.addEventListener("keydown", closeOnEscape, true);
+    document.addEventListener("pointerdown", closeOnOutsidePointerDown);
+    document.addEventListener("focusin", closeOnOutsideFocusIn);
+    return () => {
+      document.removeEventListener("keydown", closeOnEscape, true);
+      document.removeEventListener("pointerdown", closeOnOutsidePointerDown);
+      document.removeEventListener("focusin", closeOnOutsideFocusIn);
+    };
+  }, [contextOpen]);
 
   useEffect(() => {
     if (!connectionOpen) {
@@ -177,7 +220,11 @@ export const TopBar = memo(function TopBar(props: Props) {
 
   const workspaceOptions = useMemo(
     () => [
-      { value: "project-root", label: "Racine du projet", description: "Sans espace sélectionné" },
+      {
+        value: "project-root",
+        label: t("topbar.projectRoot"),
+        description: t("topbar.noFolderSelected"),
+      },
       ...workspaces
         .filter((item) => item.projectId === projectId)
         .map((item) => ({
@@ -186,45 +233,61 @@ export const TopBar = memo(function TopBar(props: Props) {
           description:
             item.rootPath +
             (item.status === "retired"
-              ? " · Retiré"
+              ? t("topbar.folderRetired")
               : item.status === "stale"
-                ? " · À actualiser"
+                ? t("topbar.folderStale")
                 : ""),
           keywords: [item.id, item.rootPath],
         })),
     ],
-    [projectId, workspaces],
+    [projectId, t, workspaces],
   );
+
+  const formatWebAuthModeLabel = (mode: WebAuthMode): string => t(`topbar.authMode.${mode}`);
+
+  const listRemoteModeLimits = (session: WebAuthStatus): string[] => {
+    const limits: string[] = [];
+    if (!session.capabilities.secret_write_only) {
+      limits.push(t("topbar.limitApiKeys"));
+    }
+    if (!session.capabilities.remote_oauth) {
+      limits.push(t("topbar.limitRemoteOauth"));
+    }
+    const insecureContext = typeof window !== "undefined" && !window.isSecureContext;
+    if (session.secure_context_required_for_clipboard && insecureContext) {
+      limits.push(t("topbar.limitClipboardHttps"));
+    }
+    return limits;
+  };
 
   const remoteSession = props.remoteSession ?? null;
   const readOnly = remoteSession?.read_only === true;
   const isConfinedK8s = isK8sManagedWorkspace(remoteSession);
   const isEnterpriseMode = isConfinedK8s || isEnterprisePolicyLocked(remoteSession);
   const isWebSessionUnknown = remoteSession === null && runtime.runtimeMode === "web";
-  const mergedWithHealth = Boolean(props.healthPill);
 
   const connectionPrefix = readOnly
-    ? "Lecture seule"
+    ? t("topbar.connectionReadOnly")
     : remoteSession
       ? remoteSession.remote_mode
-        ? "Connexion distante"
-        : "Connexion locale"
+        ? t("topbar.connectionRemote")
+        : t("topbar.connectionLocal")
       : isWebSessionUnknown
-        ? "Connexion Web"
-        : "Connexion locale";
+        ? t("topbar.connectionWeb")
+        : t("topbar.connectionLocal");
   const connectionTitle = remoteSession
     ? remoteSession.remote_mode
-      ? "Instance Web distante"
-      : "Instance Web locale"
+      ? t("topbar.instanceRemoteWeb")
+      : t("topbar.instanceLocalWeb")
     : isWebSessionUnknown
-      ? "Instance Web"
-      : "Service local";
+      ? t("topbar.instanceWeb")
+      : t("topbar.instanceLocal");
   const activeProjectLabel = projects.find((item) => item.id === projectId)?.name ?? null;
   const activeWorkspaceLabel = !projectId
-    ? "Sélectionnez d’abord un projet"
+    ? t("topbar.selectProjectFirst")
     : workspace
       ? (workspace.rootPath.split(/[\\/]/).filter(Boolean).at(-1) ?? workspace.rootPath)
-      : "Racine du projet";
+      : t("topbar.projectRoot");
   const remoteLimits = remoteSession ? listRemoteModeLimits(remoteSession) : [];
   const showRemoteActorControls =
     remoteSession !== null && remoteSession.authenticated && remoteSession.auth_mode !== "none";
@@ -232,51 +295,129 @@ export const TopBar = memo(function TopBar(props: Props) {
   const gitState = props.gitState ?? "unknown";
   const hasKnownGitState = gitState === "clean" || gitState === "dirty";
   const gitStateLabel =
-    gitState === "clean" ? "Git propre" : gitState === "dirty" ? "Git modifié" : "État Git inconnu";
+    gitState === "clean"
+      ? t("topbar.gitClean")
+      : gitState === "dirty"
+        ? t("topbar.gitDirty")
+        : t("topbar.gitUnknown");
+
+  const dataWorkspaceScope =
+    remoteSession?.data_workspace_scope && remoteSession.auth_mode !== "persistent_confined_ui"
+      ? remoteSession.data_workspace_scope
+      : null;
+  const activeScopeSlug = props.activeDataWorkspace ?? dataWorkspaceScope?.slug ?? null;
+  const activeScopeLabel = dataWorkspaceScope
+    ? formatReadableWorkspaceLabel(
+        activeScopeSlug === dataWorkspaceScope.slug ? dataWorkspaceScope.label : null,
+        activeScopeSlug ?? dataWorkspaceScope.slug,
+      )
+    : null;
 
   const technicalDetailEntries: TechnicalDetailEntry[] = [];
   if (resolvedActor?.technicalId) {
     technicalDetailEntries.push({
-      label: "Identifiant du compte",
+      label: t("topbar.accountId"),
       value: resolvedActor.technicalId,
       copyable: true,
     });
   }
   if (workspace || projectId) {
     technicalDetailEntries.push({
-      label: "État Git",
+      label: t("topbar.gitState"),
       value: gitStateLabel,
       mono: false,
     });
     if (props.gitBranch) {
       technicalDetailEntries.push({
-        label: "Branche Git",
+        label: t("topbar.gitBranch"),
         value: props.gitBranch,
       });
     }
   }
   technicalDetailEntries.push({
-    label: "Protocole",
+    label: t("topbar.protocol"),
     value: "IPC Unleash v2",
   });
 
-  const createProjectTitle = readOnly
-    ? "Nouveau projet (indisponible en session lecture seule)"
-    : "Nouveau projet";
+  const createProjectTitle = readOnly ? t("topbar.newProjectReadOnly") : t("topbar.newProject");
   const addWorkspaceDisabledReason = readOnly
-    ? "indisponible en session lecture seule"
+    ? t("topbar.reasonReadOnly")
     : !projectId
-      ? "sélectionnez d’abord un projet actif"
+      ? t("topbar.reasonNoProject")
       : null;
   const addWorkspaceTitle = addWorkspaceDisabledReason
-    ? `Ajouter un espace de travail (${addWorkspaceDisabledReason})`
-    : "Ajouter un espace de travail";
+    ? t("topbar.addGitFolderDisabled", { reason: addWorkspaceDisabledReason })
+    : t("topbar.addGitFolder");
+
+  const paletteAriaLabel = t("topbar.paletteLabel", { shortcut: paletteShortcut });
+  const themeToggleLabel =
+    props.theme === "light" ? t("topbar.themeDarkAria") : t("topbar.themeLightAria");
+
+  const connectionDetailsContent = (
+    <div className="connection-detail-body" data-testid="connection-detail-body">
+      <strong>{connectionTitle}</strong>
+      <span>{t("topbar.stateLine", { status: props.status })}</span>
+      {remoteSession ? (
+        <span>
+          {t("topbar.authLine", { mode: formatWebAuthModeLabel(remoteSession.auth_mode) })}
+        </span>
+      ) : null}
+      {resolvedActor ? (
+        <span>
+          {t("topbar.actorLine", {
+            role: readOnly ? t("topbar.roleReadOnly") : t("topbar.roleOperator"),
+            name: resolvedActor.displayName,
+          })}
+        </span>
+      ) : null}
+      {remoteSession?.auth_mode === "trusted_proxy" ? (
+        <span>{t("topbar.proxySessionNote")}</span>
+      ) : remoteSession?.auth_mode === "persistent_confined_ui" ? (
+        <span>{t("topbar.confinedSessionNote")}</span>
+      ) : null}
+      {props.diagnostics}
+      {props.workspacesError ? <span>{t("topbar.foldersCatalogWarning")}</span> : null}
+      {remoteSession && remoteLimits.length > 0 ? (
+        <div className="connection-remote-limits" data-testid="remote-mode-limits">
+          <strong>
+            {remoteSession.remote_mode ? t("topbar.remoteLimitsTitle") : t("topbar.webLimitsTitle")}
+          </strong>
+          <ul className="connection-limits-list">
+            {remoteLimits.map((limit) => (
+              <li key={limit}>{limit}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {technicalDetailEntries.length > 0 ? (
+        <TechnicalDetails title={t("topbar.technicalDetails")} entries={technicalDetailEntries} />
+      ) : null}
+    </div>
+  );
+
+  const renderedHealthPill = props.renderHealthPill
+    ? props.renderHealthPill(connectionDetailsContent)
+    : (props.healthPill ?? null);
+  const hasMergedHealthPill = Boolean(renderedHealthPill);
+
+  const contextSummaryParts: string[] = [];
+  if (activeScopeLabel) {
+    contextSummaryParts.push(`${t("topbar.scopePrefix")} ${activeScopeLabel}`);
+  }
+  contextSummaryParts.push(activeProjectLabel ?? t("topbar.chooseProject"));
+  if (!isConfinedK8s && projectId) {
+    contextSummaryParts.push(activeWorkspaceLabel);
+  }
+  const contextSummaryText = contextSummaryParts.join(" · ");
+
+  const showUnifiedContextTrigger =
+    !isConfinedK8s || projects.length > 1 || Boolean(dataWorkspaceScope);
 
   return (
     <header
       ref={bar}
       className="top-header project-topbar"
-      aria-label="Barre d’outils OVPT · Unleash"
+      aria-label={t("topbar.ariaLabel")}
       data-enterprise-mode={isEnterpriseMode ? "true" : undefined}
       data-single-row-mobile="true"
     >
@@ -284,7 +425,7 @@ export const TopBar = memo(function TopBar(props: Props) {
         <button
           type="button"
           className="shell-icon-button"
-          aria-label="Menu de navigation"
+          aria-label={t("topbar.navMenu")}
           aria-expanded={props.navExpanded}
           aria-controls={props.navExpanded ? "shell-navigation" : undefined}
           onClick={props.onMenu}
@@ -296,164 +437,310 @@ export const TopBar = memo(function TopBar(props: Props) {
         </span>
       </div>
 
-      {isConfinedK8s ? (
-        <div className="shell-context" data-testid="confined-shell-context">
-          {projects.length > 1 ? (
-            <SmartField
-              label="Projet actif"
-              placeholder="Choisir un projet"
-              options={projectOptions}
-              value={projectId ?? ""}
-              onValueChange={(value) => {
-                if (projects.some((item) => item.id === value)) props.onSelect(value, null);
-              }}
-              emptyMessage={
-                props.projectsError
-                  ? "Liste des projets indisponible"
-                  : "Aucun projet correspondant"
-              }
-            />
-          ) : null}
-        </div>
-      ) : (
-        <div className="shell-context shell-context-v2">
-          <div
-            className="shell-context-choice"
-            title={
-              activeProjectLabel ? `Projet actif : ${activeProjectLabel}` : "Choisir un projet"
-            }
-          >
-            <SmartField
-              label="Projet actif"
-              placeholder="Choisir un projet"
-              options={projectOptions}
-              value={projectId ?? ""}
-              onValueChange={(value) => {
-                if (projects.some((item) => item.id === value)) props.onSelect(value, null);
-              }}
-              emptyMessage={
-                props.projectsError
-                  ? "Liste des projets indisponible"
-                  : "Aucun projet correspondant"
-              }
-            />
+      <div
+        ref={contextContainerRef}
+        className={
+          isConfinedK8s
+            ? "shell-context shell-context-unified"
+            : "shell-context shell-context-unified shell-context-v2"
+        }
+        data-testid={isConfinedK8s ? "confined-shell-context" : "shell-context-unified"}
+        data-tour="unleash-context-bar"
+      >
+        {showUnifiedContextTrigger ? (
+          <>
             <button
+              ref={contextTriggerRef}
               type="button"
-              className="shell-icon-button"
-              aria-label="Nouveau projet"
-              title={createProjectTitle}
-              disabled={readOnly}
-              onClick={props.onCreate}
-            >
-              <ShellIcon name="plus" />
-            </button>
-          </div>
-          <div
-            className="shell-context-choice"
-            title={`Espace de travail : ${activeWorkspaceLabel}`}
-          >
-            <SmartField
-              label="Espace de travail"
-              placeholder={projectId ? "Choisir un espace" : "Sélectionnez d’abord un projet"}
-              options={workspaceOptions}
-              value={projectId ? (workspace?.id ?? "project-root") : ""}
-              disabled={!projectId}
-              onValueChange={(value) => {
-                if (!projectId) return;
-                if (value === "project-root") props.onSelect(projectId, null);
-                else {
-                  const next = workspaces.find(
-                    (item) => item.id === value && item.projectId === projectId,
-                  );
-                  if (next) props.onSelect(projectId, next);
-                }
+              className="shell-context-trigger"
+              data-testid="shell-context-trigger"
+              aria-expanded={contextOpen}
+              aria-controls={contextOpen ? contextPanelId : undefined}
+              aria-haspopup="dialog"
+              aria-label={t("topbar.contextTriggerAria", { summary: contextSummaryText })}
+              title={contextSummaryText}
+              onClick={() => {
+                setContextOpen((open) => !open);
               }}
-              emptyMessage={
-                props.workspacesError
-                  ? "Catalogue des espaces indisponible"
-                  : "Aucun espace correspondant"
-              }
-            />
-            {props.onCreateWorkspace ? (
-              <button
-                type="button"
-                className="shell-icon-button"
-                aria-label="Ajouter un espace de travail"
-                title={addWorkspaceTitle}
-                disabled={!projectId || readOnly}
-                onClick={props.onCreateWorkspace}
-              >
-                <ShellIcon name="plus" />
-              </button>
-            ) : null}
-          </div>
-          {(workspace || projectId) && hasKnownGitState ? (
-            <span
-              className="shell-git-status"
-              data-state={gitState}
-              title={props.gitBranch ?? undefined}
             >
-              <Icon name="dot" />
-              {gitStateLabel}
-            </span>
-          ) : null}
-        </div>
-      )}
+              {activeScopeLabel ? (
+                <>
+                  <span
+                    className="shell-context-crumb shell-context-crumb-scope"
+                    data-testid="shell-context-scope-summary"
+                  >
+                    <Lock size={12} strokeWidth={2} aria-hidden="true" />
+                    <span>{activeScopeLabel}</span>
+                  </span>
+                  <span className="shell-context-sep" aria-hidden="true">
+                    /
+                  </span>
+                </>
+              ) : null}
+              <span className="shell-context-crumb shell-context-crumb-project">
+                <Layers size={13} strokeWidth={1.9} aria-hidden="true" />
+                <span>{activeProjectLabel ?? t("topbar.chooseProject")}</span>
+              </span>
+              {!isConfinedK8s && projectId ? (
+                <>
+                  <span className="shell-context-sep" aria-hidden="true">
+                    /
+                  </span>
+                  <span className="shell-context-crumb shell-context-crumb-folder">
+                    <FolderGit2 size={13} strokeWidth={1.9} aria-hidden="true" />
+                    <span>{activeWorkspaceLabel}</span>
+                  </span>
+                </>
+              ) : null}
+              {(workspace || projectId) && hasKnownGitState ? (
+                <span
+                  className="shell-git-dot"
+                  data-state={gitState}
+                  title={props.gitBranch ? `${gitStateLabel} · ${props.gitBranch}` : gitStateLabel}
+                  aria-hidden="true"
+                />
+              ) : null}
+              <ChevronDown
+                size={14}
+                strokeWidth={2}
+                className="shell-context-chevron"
+                aria-hidden="true"
+              />
+            </button>
+
+            {contextOpen ? (
+              <section
+                id={contextPanelId}
+                role="dialog"
+                className="shell-context-popover"
+                aria-label={t("topbar.contextPopoverAria")}
+                data-testid="shell-context-popover"
+              >
+                {dataWorkspaceScope ? (
+                  <div className="shell-context-block" data-testid="shell-context-block-scope">
+                    <span className="shell-context-block-title">
+                      <Lock size={12} strokeWidth={2} aria-hidden="true" />
+                      {t("topbar.contextBlockScope")}
+                    </span>
+                    {dataWorkspaceScope.authorized_workspaces.length > 1 &&
+                    props.onSelectDataWorkspace ? (
+                      <label
+                        className="badge shell-context-scope-field"
+                        data-testid="data-workspace-scope-badge"
+                        title={formatWorkspaceScopeTooltip(dataWorkspaceScope)}
+                      >
+                        <span>{t("topbar.scopePrefix")}</span>
+                        <select
+                          aria-label={t("topbar.activeScopeAria")}
+                          data-testid="data-workspace-scope-select"
+                          className="control-input ovpt-select"
+                          value={activeScopeSlug ?? dataWorkspaceScope.slug}
+                          onChange={(event) => {
+                            props.onSelectDataWorkspace?.(event.currentTarget.value);
+                          }}
+                        >
+                          {dataWorkspaceScope.authorized_workspaces.map((slug) => (
+                            <option key={slug} value={slug}>
+                              {formatReadableWorkspaceLabel(
+                                slug === dataWorkspaceScope.slug ? dataWorkspaceScope.label : null,
+                                slug,
+                              )}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : (
+                      <span
+                        className="badge shell-context-scope-readonly"
+                        data-testid="data-workspace-scope-badge"
+                        title={formatWorkspaceScopeTooltip(dataWorkspaceScope)}
+                      >
+                        <Lock size={12} strokeWidth={2} aria-hidden="true" />{" "}
+                        {t("topbar.scopePrefix")}{" "}
+                        {formatReadableWorkspaceLabel(
+                          dataWorkspaceScope.label,
+                          dataWorkspaceScope.slug,
+                        )}
+                      </span>
+                    )}
+                  </div>
+                ) : null}
+
+                <div className="shell-context-block" data-testid="shell-context-block-project">
+                  <div
+                    className="shell-context-choice"
+                    title={
+                      activeProjectLabel
+                        ? t("topbar.activeProjectTitle", { name: activeProjectLabel })
+                        : t("topbar.chooseProject")
+                    }
+                  >
+                    <SmartField
+                      label={t("topbar.activeProject")}
+                      placeholder={t("topbar.chooseProject")}
+                      options={projectOptions}
+                      value={projectId ?? ""}
+                      onValueChange={(value) => {
+                        if (projects.some((item) => item.id === value)) {
+                          props.onSelect(value, null);
+                        }
+                      }}
+                      emptyMessage={
+                        props.projectsError
+                          ? t("topbar.projectsUnavailable")
+                          : t("topbar.noMatchingProject")
+                      }
+                    />
+                    {!isConfinedK8s ? (
+                      <button
+                        type="button"
+                        className="shell-icon-button"
+                        aria-label={t("topbar.newProject")}
+                        title={createProjectTitle}
+                        disabled={readOnly}
+                        onClick={() => {
+                          setContextOpen(false);
+                          props.onCreate();
+                        }}
+                      >
+                        <ShellIcon name="plus" />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+
+                {!isConfinedK8s ? (
+                  <div className="shell-context-block" data-testid="shell-context-block-git">
+                    <div
+                      className="shell-context-choice"
+                      title={t("topbar.gitFolderTitle", { name: activeWorkspaceLabel })}
+                    >
+                      <SmartField
+                        label={t("topbar.gitFolder")}
+                        placeholder={
+                          projectId ? t("topbar.chooseGitFolder") : t("topbar.selectProjectFirst")
+                        }
+                        options={workspaceOptions}
+                        value={projectId ? (workspace?.id ?? "project-root") : ""}
+                        disabled={!projectId}
+                        onValueChange={(value) => {
+                          if (!projectId) return;
+                          if (value === "project-root") props.onSelect(projectId, null);
+                          else {
+                            const next = workspaces.find(
+                              (item) => item.id === value && item.projectId === projectId,
+                            );
+                            if (next) props.onSelect(projectId, next);
+                          }
+                        }}
+                        emptyMessage={
+                          props.workspacesError
+                            ? t("topbar.foldersUnavailable")
+                            : t("topbar.noMatchingFolder")
+                        }
+                      />
+                      {props.onCreateWorkspace ? (
+                        <button
+                          type="button"
+                          className="shell-icon-button"
+                          aria-label={t("topbar.addGitFolder")}
+                          title={addWorkspaceTitle}
+                          disabled={!projectId || readOnly}
+                          onClick={() => {
+                            setContextOpen(false);
+                            props.onCreateWorkspace?.();
+                          }}
+                        >
+                          <ShellIcon name="plus" />
+                        </button>
+                      ) : null}
+                    </div>
+                    {(workspace || projectId) && hasKnownGitState ? (
+                      <span
+                        className="shell-git-status"
+                        data-state={gitState}
+                        title={props.gitBranch ?? undefined}
+                      >
+                        <Icon name="dot" />
+                        {gitStateLabel}
+                        {props.gitBranch ? ` · ${props.gitBranch}` : ""}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+          </>
+        ) : null}
+      </div>
 
       <div className="shell-tools">
-        {remoteSession?.data_workspace_scope &&
-        remoteSession.auth_mode !== "persistent_confined_ui" ? (
-          remoteSession.data_workspace_scope.authorized_workspaces.length > 1 &&
-          props.onSelectDataWorkspace ? (
-            <label
-              className="badge"
-              data-testid="data-workspace-scope-badge"
-              title={formatWorkspaceScopeTooltip(remoteSession.data_workspace_scope)}
-            >
-              <Lock size={12} strokeWidth={2} aria-hidden="true" />
-              <span>Espace :</span>
-              <select
-                aria-label="Espace actif"
-                data-testid="data-workspace-scope-select"
-                className="control-input ovpt-select"
-                value={props.activeDataWorkspace ?? remoteSession.data_workspace_scope.slug}
-                onChange={(event) => {
-                  props.onSelectDataWorkspace?.(event.currentTarget.value);
-                }}
-              >
-                {remoteSession.data_workspace_scope.authorized_workspaces.map((slug) => (
-                  <option key={slug} value={slug}>
-                    {formatReadableWorkspaceLabel(
-                      slug === remoteSession.data_workspace_scope?.slug
-                        ? remoteSession.data_workspace_scope.label
-                        : null,
-                      slug,
-                    )}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <span
-              className="badge"
-              data-testid="data-workspace-scope-badge"
-              title={formatWorkspaceScopeTooltip(remoteSession.data_workspace_scope)}
-            >
-              <Lock size={12} strokeWidth={2} aria-hidden="true" /> Espace :{" "}
-              {formatReadableWorkspaceLabel(
-                remoteSession.data_workspace_scope.label,
-                remoteSession.data_workspace_scope.slug,
-              )}
-            </span>
-          )
-        ) : null}
+        {renderedHealthPill}
 
-        {props.healthPill ?? null}
+        {!hasMergedHealthPill ? (
+          <div ref={connectionContainerRef} className="connection-popover">
+            <button
+              ref={connectionTriggerRef}
+              type="button"
+              className="connection-popover-trigger"
+              aria-expanded={connectionOpen}
+              aria-controls={connectionOpen ? connectionPanelId : undefined}
+              aria-label={`${connectionPrefix} · ${props.status}`}
+              title={`${connectionPrefix} · ${props.status}`}
+              data-testid="connection-popover-trigger"
+              onClick={() => {
+                setConnectionOpen((open) => !open);
+              }}
+            >
+              <span
+                className={props.statusClass}
+                aria-live="polite"
+                data-testid="connection-status-badge"
+                data-status-label={props.status}
+              >
+                {props.statusClass.includes("badge-success") ? (
+                  <Wifi
+                    size={13}
+                    strokeWidth={2}
+                    className="connection-status-icon"
+                    aria-hidden="true"
+                  />
+                ) : props.statusClass.includes("badge-danger") ? (
+                  <WifiOff
+                    size={13}
+                    strokeWidth={2}
+                    className="connection-status-icon"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <RefreshCw
+                    size={13}
+                    strokeWidth={2}
+                    className="connection-status-icon"
+                    aria-hidden="true"
+                  />
+                )}
+                {`${connectionPrefix} · ${props.status}`}
+              </span>
+            </button>
+            {connectionOpen ? (
+              <section
+                id={connectionPanelId}
+                role="dialog"
+                className="connection-detail"
+                aria-label={t("topbar.connectionDetailsAria")}
+                data-testid="connection-popover-panel"
+              >
+                {connectionDetailsContent}
+              </section>
+            ) : null}
+          </div>
+        ) : null}
 
         <button
           type="button"
-          aria-label={`Palette de commandes (${paletteShortcut})`}
-          title={`Palette de commandes (${paletteShortcut})`}
+          aria-label={paletteAriaLabel}
+          title={paletteAriaLabel}
           className="shell-icon-button shell-palette-trigger"
           onClick={props.onPalette}
         >
@@ -463,152 +750,46 @@ export const TopBar = memo(function TopBar(props: Props) {
           </kbd>
         </button>
 
-        <div ref={connectionContainerRef} className="connection-popover">
-          <button
-            ref={connectionTriggerRef}
-            type="button"
-            className="connection-popover-trigger"
-            aria-expanded={connectionOpen}
-            aria-controls={connectionOpen ? connectionPanelId : undefined}
-            aria-label={`${connectionPrefix} · ${props.status}`}
-            title={`${connectionPrefix} · ${props.status}`}
-            data-testid="connection-popover-trigger"
-            data-merged-with-health={mergedWithHealth ? "true" : undefined}
-            onClick={() => {
-              setConnectionOpen((open) => !open);
-            }}
-          >
-            <span
-              className={props.statusClass}
-              aria-live="polite"
-              data-testid="connection-status-badge"
-              data-status-label={props.status}
-            >
-              {props.statusClass.includes("badge-success") ? (
-                <Wifi
-                  size={13}
-                  strokeWidth={2}
-                  className="connection-status-icon"
-                  aria-hidden="true"
-                />
-              ) : props.statusClass.includes("badge-danger") ? (
-                <WifiOff
-                  size={13}
-                  strokeWidth={2}
-                  className="connection-status-icon"
-                  aria-hidden="true"
-                />
-              ) : (
-                <RefreshCw
-                  size={13}
-                  strokeWidth={2}
-                  className="connection-status-icon"
-                  aria-hidden="true"
-                />
-              )}
-              {mergedWithHealth ? (
-                <span className="sr-only">{`${connectionPrefix} · ${props.status}`}</span>
-              ) : (
-                `${connectionPrefix} · ${props.status}`
-              )}
-            </span>
-          </button>
-          {connectionOpen ? (
-            <section
-              id={connectionPanelId}
-              role="dialog"
-              className="connection-detail"
-              aria-label="Détails de connexion"
-              data-testid="connection-popover-panel"
-            >
-              <strong>{connectionTitle}</strong>
-              <span>État · {props.status}</span>
-              {remoteSession ? (
-                <span>Authentification · {formatWebAuthModeLabel(remoteSession.auth_mode)}</span>
-              ) : null}
-              {resolvedActor ? (
-                <span>
-                  {readOnly ? "Lecture seule" : "Opérateur"} · {resolvedActor.displayName}
-                </span>
-              ) : null}
-              {remoteSession?.auth_mode === "trusted_proxy" ? (
-                <span>Session gérée par le proxy frontal</span>
-              ) : remoteSession?.auth_mode === "persistent_confined_ui" ? (
-                <span>Session confinée par la passerelle AI-Guard</span>
-              ) : null}
-              {props.diagnostics}
-              {props.workspacesError ? (
-                <span>
-                  Catalogue des espaces indisponible ou incomplet. Le dernier choix est conservé.
-                </span>
-              ) : null}
-              {remoteSession && remoteLimits.length > 0 ? (
-                <div className="connection-remote-limits" data-testid="remote-mode-limits">
-                  <strong>
-                    {remoteSession.remote_mode
-                      ? "Limites du mode distant"
-                      : "Limites de l'interface Web"}
-                  </strong>
-                  <ul className="connection-limits-list">
-                    {remoteLimits.map((limit) => (
-                      <li key={limit}>{limit}</li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-              {technicalDetailEntries.length > 0 ? (
-                <TechnicalDetails title="Détails techniques" entries={technicalDetailEntries} />
-              ) : null}
-            </section>
-          ) : null}
-        </div>
+        {/* Canonical OVPT utility zone: [App Switcher 3×3] · [Guide] · [FR/EN] · [Theme] · [Profile ▾] */}
+        <OvptAppSwitcher currentApp="unleash" t={t} />
 
-        {showRemoteActorControls ? (
-          <div className="remote-session-controls" data-testid="remote-session-controls">
-            <HumanUserChip session={remoteSession} />
-            {remoteSession.auth_mode === "trusted_proxy" ? (
-              <span className="remote-proxy-session-note" data-testid="remote-proxy-session-note">
-                Session gérée par le proxy frontal
-              </span>
-            ) : remoteSession.auth_mode === "persistent_confined_ui" ? (
-              // R2-V1-AUI-0861 / R2-VIS-B-017 : ne pas dupliquer « Confiné par AI-Guard » lorsque
-              // PersistentWorkspaceBanner affiche déjà l'état de confinement juste sous la barre.
-              !remoteSession.persistent_workspace ? (
-                <span className="remote-proxy-session-note" data-testid="remote-proxy-session-note">
-                  Confiné par AI-Guard
-                </span>
-              ) : null
-            ) : props.onLogout ? (
-              <button
-                type="button"
-                className="control-button remote-logout-button"
-                data-testid="remote-logout-button"
-                aria-label={props.loggingOut === true ? "Déconnexion en cours" : "Se déconnecter"}
-                title={props.loggingOut === true ? "Déconnexion en cours…" : "Se déconnecter"}
-                disabled={props.loggingOut === true}
-                onClick={props.onLogout}
-              >
-                <LogOut size={15} strokeWidth={1.85} aria-hidden="true" />
-                <span className="remote-logout-label">
-                  {props.loggingOut === true ? "Déconnexion…" : "Se déconnecter"}
-                </span>
-              </button>
-            ) : null}
-          </div>
+        {props.onStartTour ? (
+          <button
+            type="button"
+            className="shell-icon-button shell-tour-trigger"
+            data-tour-trigger="true"
+            data-testid="topbar-tour-trigger"
+            aria-label={t("tour.triggerAria")}
+            title={t("tour.triggerAria")}
+            onClick={props.onStartTour}
+          >
+            <Compass size={16} strokeWidth={1.9} aria-hidden="true" />
+            <span className="shell-tour-label">{t("tour.triggerLabel")}</span>
+          </button>
         ) : null}
+
+        <LanguageSelector compact testId="topbar-language-selector" />
 
         <button
           type="button"
           className="shell-icon-button"
           data-testid="theme-toggle"
-          aria-label={
-            props.theme === "light" ? "Activer le thème sombre" : "Activer le thème clair"
-          }
-          title={props.theme === "light" ? "Activer le thème sombre" : "Activer le thème clair"}
+          aria-label={themeToggleLabel}
+          title={themeToggleLabel}
           onClick={props.onTheme}
         >
           <ShellIcon name={props.theme === "light" ? "moon" : "sun"} />
         </button>
+
+        {showRemoteActorControls ? (
+          <div className="remote-session-controls" data-testid="remote-session-controls">
+            <HumanUserChip
+              session={remoteSession}
+              {...(props.onLogout ? { onLogout: props.onLogout } : {})}
+              {...(props.loggingOut !== undefined ? { loggingOut: props.loggingOut } : {})}
+            />
+          </div>
+        ) : null}
       </div>
 
       <span className="sr-only" role="status" aria-live="polite" data-testid="app-live-status">

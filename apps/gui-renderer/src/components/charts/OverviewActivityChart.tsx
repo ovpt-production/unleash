@@ -8,6 +8,7 @@ import {
   CHART_TOOLTIP_STYLE,
   prefersReducedMotion,
 } from "./chartHelpers";
+import { t, useI18n } from "../../i18n";
 
 export type OverviewChartDatum = {
   readonly label: string;
@@ -29,7 +30,7 @@ export function OverviewActivityChart({
   qualifiedModels,
   totalModels,
   modelsStatus,
-  scopeTitle = "Activité · tous les projets",
+  scopeTitle = t("ui.components.charts.OverviewActivityChart.activite_tous_les_projets_cc6beb"),
   modelsScopeLabel = null,
 }: {
   readonly data: readonly OverviewChartDatum[];
@@ -39,6 +40,7 @@ export function OverviewActivityChart({
   readonly scopeTitle?: string | undefined;
   readonly modelsScopeLabel?: string | null | undefined;
 }) {
+  useI18n();
   const animate = !prefersReducedMotion();
   const totalEntities = data.reduce((sum, item) => sum + item.count, 0);
   const maxCount = data.reduce((max, item) => Math.max(max, item.count), 0);
@@ -53,16 +55,20 @@ export function OverviewActivityChart({
   const effectiveModelsStatus: OverviewModelsStatus =
     modelsStatus ?? (qualifiedModels === null || totalModels === null ? "unknown" : "ready");
   // AUI-4829 : accorder au singulier lorsqu’un seul modèle est répertorié.
-  const modelsUnit = totalModels === 1 ? "modèle prêt" : "modèles prêts";
+  const modelsUnit =
+    totalModels === 1
+      ? t("ui.components.charts.OverviewActivityChart.modele_pret_06f85b")
+      : t("ui.components.charts.OverviewActivityChart.modeles_prets_714f2f");
   const modelsPillLabel =
     effectiveModelsStatus === "loading"
-      ? "Inventaire des modèles en cours…"
+      ? t("ui.components.charts.OverviewActivityChart.inventaire_des_modeles_en_co_c0dc14")
       : effectiveModelsStatus === "error"
-        ? "Inventaire des modèles indisponible"
+        ? t("ui.components.charts.OverviewActivityChart.inventaire_des_modeles_indis_0c5d36")
         : effectiveModelsStatus === "unknown" || qualifiedModels === null || totalModels === null
-          ? "Inventaire des modèles inconnu"
+          ? t("ui.components.charts.OverviewActivityChart.inventaire_des_modeles_incon_1f205d")
           : `${String(qualifiedModels)}/${String(totalModels)} ${modelsUnit}`;
-  const effectiveModelsScope = modelsScopeLabel ?? "portée courante";
+  const effectiveModelsScope =
+    modelsScopeLabel ?? t("ui.components.charts.OverviewActivityChart.portee_courante_772706");
 
   return (
     <figure
@@ -75,7 +81,9 @@ export function OverviewActivityChart({
           <span className="ui-chart-kicker">{scopeTitle}</span>
           <div className="ui-chart-metric-row">
             <strong className="ui-chart-metric-value">{totalEntities}</strong>
-            <span className="ui-chart-metric-unit">éléments suivis</span>
+            <span className="ui-chart-metric-unit">
+              {t("ui.components.charts.OverviewActivityChart.elements_suivis_bf6bd1")}
+            </span>
           </div>
         </div>
         <span className="ui-chart-pill" data-models-status={effectiveModelsStatus}>

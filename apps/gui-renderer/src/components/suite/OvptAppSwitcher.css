@@ -1,0 +1,146 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* OVPT App Switcher 3x3 — Direction 1 Volt #E2FA66 */
+
+.ovpt-suite-switcher {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.ovpt-suite-switcher-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--ovpt-radius-md, 8px);
+  border: 1px solid var(--ovpt-border);
+  background: transparent;
+  color: var(--ovpt-text-primary);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 140ms ease;
+}
+
+.ovpt-suite-switcher-trigger:hover {
+  background: var(--ovpt-surface-elevated);
+}
+
+.ovpt-suite-switcher-trigger:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
+}
+
+.ovpt-suite-switcher-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  inset-inline-end: 0;
+  width: min(320px, calc(100vw - 24px));
+  border-radius: var(--ovpt-radius-xl, 12px);
+  padding: 12px;
+  background: var(--ovpt-popover);
+  color: var(--ovpt-text-primary);
+  border: 1px solid var(--ovpt-border-strong);
+  box-shadow: var(--ovpt-shadow-lg);
+  z-index: var(--ovpt-z-popover, 50);
+}
+
+.ovpt-suite-switcher-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ovpt-suite-switcher-title {
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.ovpt-suite-switcher-lane {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--ovpt-radius-full, 9999px);
+  background: var(--ovpt-brand-volt);
+  color: var(--ovpt-brand-volt-ink);
+  border: 1px solid var(--ovpt-brand-volt-border);
+}
+
+.ovpt-suite-switcher-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ovpt-suite-switcher-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 9px;
+  border-radius: var(--ovpt-radius-md, 8px);
+  border: 1px solid transparent;
+  text-decoration: none;
+  color: inherit;
+}
+
+.ovpt-suite-switcher-item:hover {
+  background: var(--ovpt-surface-elevated);
+}
+
+.ovpt-suite-switcher-item:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: -2px;
+}
+
+.ovpt-suite-switcher-item.is-current {
+  border-color: var(--ovpt-brand-volt-border);
+  background: var(--ovpt-accent-subtle);
+  color: var(--ovpt-accent-subtle-ink);
+}
+
+.ovpt-suite-switcher-app-name {
+  font-size: 0.78125rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.ovpt-suite-switcher-app-desc {
+  font-size: 0.6875rem;
+  color: var(--ovpt-text-secondary);
+  line-height: 1.25;
+}
+
+.ovpt-suite-switcher-foot {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ovpt-border);
+}
+
+.ovpt-suite-switcher-portal {
+  display: block;
+  text-align: center;
+  padding: 7px 10px;
+  border-radius: var(--ovpt-radius-md, 8px);
+  font-size: 0.78125rem;
+  font-weight: 600;
+  text-decoration: none;
+  color: var(--ovpt-text-primary);
+  border: 1px solid var(--ovpt-border-strong);
+}
+
+.ovpt-suite-switcher-portal:hover {
+  background: var(--ovpt-surface-elevated);
+}
+
+.ovpt-suite-switcher-portal:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
+}
+
+.app-shell[data-compact-nav="true"] .ovpt-suite-switcher-trigger {
+  width: 44px;
+  height: 44px;
+}

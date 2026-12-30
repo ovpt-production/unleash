@@ -17,6 +17,7 @@ import {
   readString,
   type ProjectSummaryItem,
 } from "./shared";
+import { t, useI18n } from "../i18n";
 
 export type DaemonStatusSummary = {
   readonly mode: string;
@@ -45,7 +46,7 @@ export type OverviewAlertsPage = {
 export function decodeDaemonStatusSummary(value: unknown): DaemonStatusSummary {
   const record = asRecord(value);
   const mode = readString(record, "mode");
-  if (!mode) throw new Error("Mode du service absent de la réponse");
+  if (!mode) throw new Error(t("ui.spaces.OverviewSignals.mode_du_service_absent_de_la_57b695"));
   const pool = asOptionalRecord(record.pool) ?? record;
   return {
     mode,
@@ -54,7 +55,9 @@ export function decodeDaemonStatusSummary(value: unknown): DaemonStatusSummary {
     configuredLimit: readOptionalNumber(pool, "configured_limit"),
     hardMaxLimit: readOptionalNumber(pool, "hard_max_limit"),
     controlReserve: readOptionalNumber(pool, "control_reserve"),
-    resyncState: readOptionalString(record, "resync_state") ?? "non renseigné",
+    resyncState:
+      readOptionalString(record, "resync_state") ??
+      t("ui.components.wizards.ProviderSetupWizard.non_renseigne_bc09cb"),
   };
 }
 
@@ -85,13 +88,16 @@ export function alertSeverityMeta(
     return { className: "badge badge-danger", label: "Bloquant" };
   }
   if (normalized === "error" || normalized === "danger") {
-    return { className: "badge badge-danger", label: "Erreur" };
+    return {
+      className: "badge badge-danger",
+      label: t("ui.components.DiffAndReportPanel.erreur_ab546c"),
+    };
   }
   if (normalized === "warning" || normalized === "attention") {
     return { className: "badge badge-attention", label: "Avertissement" };
   }
   if (normalized === "info") {
-    return { className: "badge", label: "Information" };
+    return { className: "badge", label: t("ui.components.TimelinePanel.information_0eb5ed") };
   }
   return { className: "badge", label: formatEnumLabel(severity) };
 }
@@ -182,6 +188,7 @@ export function OverviewActivity({
   onPreviousAlertsPage?: () => void;
   onNextAlertsPage?: (nextCursor: string) => void;
 }) {
+  useI18n();
   const observed = recovery.state === "ready" ? recovery.data : null;
   const approvals = (observed?.actions ?? []).filter(
     (item) =>
@@ -201,14 +208,17 @@ export function OverviewActivity({
   return (
     <>
       <div className="overview-zones">
-        <section className="overview-zone" aria-label="Tâches et approbations en attente">
-          <h3>À examiner</h3>
+        <section
+          className="overview-zone"
+          aria-label={t("ui.spaces.OverviewSignals.taches_et_approbations_en_at_faf38e")}
+        >
+          <h3>{t("ui.spaces.OverviewSignals.a_examiner_1a73fb")}</h3>
           <QueryStateView
             reading={recovery}
             emptyCheck={() => approvals.length === 0}
-            emptyLabel="Aucune approbation en attente."
-            loadingLabel="Chargement des approbations…"
-            errorLabel="Approbations indisponibles."
+            emptyLabel={t("ui.spaces.OverviewSignals.aucune_approbation_en_attent_d27c3a")}
+            loadingLabel={t("ui.spaces.OverviewSignals.chargement_des_approbations_00c60d")}
+            errorLabel={t("ui.spaces.OverviewSignals.approbations_indisponibles_8d611e")}
             onRetry={refresh}
           >
             {() => (
@@ -223,10 +233,12 @@ export function OverviewActivity({
                         <strong>{item.reason ?? "Approbation requise"}</strong>
                         {projectName ? <div className="space-muted">{projectName}</div> : null}
                         <details className="ovpt-disclosure space-muted">
-                          <summary>Détails techniques</summary>
+                          <summary>{t("topbar.technicalDetails")}</summary>
                           <div className="mono">
-                            {item.classification} · {item.scope ?? "Portée non renseignée"} ·{" "}
-                            {item.id}
+                            {item.classification} ·{" "}
+                            {item.scope ??
+                              t("ui.spaces.OverviewSignals.portee_non_renseignee_b0d369")}{" "}
+                            · {item.id}
                           </div>
                         </details>
                       </div>
@@ -236,7 +248,7 @@ export function OverviewActivity({
                           onReviewApprovals(item.id);
                         }}
                       >
-                        Examiner
+                        {t("ui.spaces.OverviewSignals.examiner_541a2e")}{" "}
                       </Button>
                     </li>
                   );
@@ -246,7 +258,10 @@ export function OverviewActivity({
           </QueryStateView>
 
           {overview && overview.pendingTasks.length > 0 ? (
-            <ul className="space-list space-mt-2" aria-label="Tâches">
+            <ul
+              className="space-list space-mt-2"
+              aria-label={t("ui.spaces.OverviewSignals.taches_1b018f")}
+            >
               {overview.pendingTasks.map((task) => (
                 <li key={task.id} className="space-list-row">
                   <span>{task.title}</span>
@@ -256,16 +271,23 @@ export function OverviewActivity({
             </ul>
           ) : null}
           {openDrafts.length > 0 ? (
-            <ul className="space-list space-mt-2" aria-label="Brouillons">
+            <ul
+              className="space-list space-mt-2"
+              aria-label={t("ui.spaces.OverviewSignals.brouillons_a55f3c")}
+            >
               {openDrafts.map((draft) => (
                 <li key={draft.draftId} className="space-list-row">
                   <div>
-                    <strong>{draft.name || "Brouillon d’automatisation"}</strong>
+                    <strong>
+                      {draft.name ||
+                        t("ui.spaces.OverviewSignals.brouillon_d_automatisation_fdbcd6")}
+                    </strong>
                     <div className="space-muted">{formatEnumLabel(draft.state)}</div>
                     <details className="space-muted">
-                      <summary>Détails techniques</summary>
+                      <summary>{t("topbar.technicalDetails")}</summary>
                       <span className="mono">
-                        Révision {draft.revision} · {draft.templateVersionId || draft.draftId}
+                        {t("ui.components.VersionBadge.revision_d6cbfa")} {draft.revision} ·{" "}
+                        {draft.templateVersionId || draft.draftId}
                       </span>
                     </details>
                   </div>
@@ -275,14 +297,17 @@ export function OverviewActivity({
                       onResumeDraft(draft);
                     }}
                   >
-                    Reprendre
+                    {t("ui.spaces.OverviewResume.reprendre_1c5671")}{" "}
                   </Button>
                 </li>
               ))}
             </ul>
           ) : null}
         </section>
-        <section className="overview-zone" aria-label="Alertes système et métier">
+        <section
+          className="overview-zone"
+          aria-label={t("ui.spaces.OverviewSignals.alertes_systeme_et_metier_031585")}
+        >
           <div className="panel-header">
             <h3>Alertes</h3>
             {onToggleResolvedAlerts ? (
@@ -294,17 +319,17 @@ export function OverviewActivity({
                     onToggleResolvedAlerts(event.currentTarget.checked);
                   }}
                 />
-                <span>Inclure l’historique résolu</span>
+                <span>{t("ui.spaces.OverviewSignals.inclure_l_historique_resolu_6e2529")}</span>
               </label>
             ) : null}
           </div>
           {showRecovery ? (
             <div className="space-error-box" role="alert" data-testid="overview-blocked-runs-alert">
               <div>
-                <strong>Reprise humaine requise</strong>
+                <strong>{t("ui.spaces.OverviewSignals.reprise_humaine_requise_fbdd40")}</strong>
                 <div>{formatRecoverySummary(blockedRuns.length, unknownActions.length)}</div>
                 <details className="ovpt-disclosure space-muted space-mt-1">
-                  <summary>Détails techniques</summary>
+                  <summary>{t("topbar.technicalDetails")}</summary>
                   {blockedRuns.length > 0 ? <p className="mono">{blockedRuns.join(", ")}</p> : null}
                   <ul>
                     {unknownActions.map((item) => (
@@ -316,7 +341,7 @@ export function OverviewActivity({
                 </details>
               </div>
               <Button className="control-button" onPress={onOpenActivity}>
-                Résoudre dans Activité
+                {t("ui.spaces.OverviewSignals.resoudre_dans_activite_34637a")}{" "}
               </Button>
             </div>
           ) : null}
@@ -325,13 +350,13 @@ export function OverviewActivity({
             emptyCheck={(page) => page.items.length === 0}
             emptyLabel={
               showRecovery
-                ? "Aucune autre alerte."
+                ? t("ui.spaces.OverviewSignals.aucune_autre_alerte_d36a74")
                 : showResolvedAlerts
-                  ? "Aucune alerte enregistrée."
-                  : "Aucune alerte active."
+                  ? t("ui.spaces.MissionsSpace.aucune_alerte_enregistree_e8f8dc")
+                  : t("ui.spaces.MissionsSpace.aucune_alerte_active_51f506")
             }
-            loadingLabel="Chargement des alertes…"
-            errorLabel="Alertes indisponibles."
+            loadingLabel={t("ui.spaces.OverviewSignals.chargement_des_alertes_e2fea5")}
+            errorLabel={t("ui.spaces.OverviewSignals.alertes_indisponibles_e5ffdc")}
             onRetry={refresh}
           >
             {(page) => (
@@ -356,7 +381,7 @@ export function OverviewActivity({
                 </ul>
                 {page.nextCursor ? (
                   <p className="space-muted space-mt-1" role="status">
-                    D’autres alertes sont disponibles sur la page suivante.
+                    {t("ui.spaces.MissionsSpace.d_autres_alertes_sont_dispon_1ffb69")}{" "}
                   </p>
                 ) : null}
               </>
@@ -370,7 +395,7 @@ export function OverviewActivity({
                   isDisabled={!hasPreviousAlertsPage}
                   onPress={onPreviousAlertsPage}
                 >
-                  Alertes précédentes
+                  {t("ui.spaces.MissionsSpace.alertes_precedentes_9d5ea8")}{" "}
                 </Button>
               ) : null}
               {onNextAlertsPage ? (
@@ -383,7 +408,7 @@ export function OverviewActivity({
                     }
                   }}
                 >
-                  Alertes suivantes
+                  {t("ui.spaces.MissionsSpace.alertes_suivantes_59f08d")}{" "}
                 </Button>
               ) : null}
             </div>
@@ -392,16 +417,24 @@ export function OverviewActivity({
       </div>
       {appliedConfigurations.length > 0 ? (
         <details className="ovpt-disclosure orchestration-disclosure">
-          <summary>Configurations appliquées</summary>
+          <summary>{t("ui.spaces.OverviewSignals.configurations_appliquees_b9c8be")}</summary>
           <p className="space-muted">
-            Ces configurations sont déjà appliquées. Consultez-les pour retrouver leur résultat.
+            {t("ui.spaces.OverviewSignals.ces_configurations_sont_deja_cb4bda")}{" "}
           </p>
-          <ul className="space-list" aria-label="Configurations appliquées">
+          <ul
+            className="space-list"
+            aria-label={t("ui.spaces.OverviewSignals.configurations_appliquees_b9c8be")}
+          >
             {appliedConfigurations.map((draft) => (
               <li key={draft.draftId} className="space-list-row">
                 <div>
-                  <strong>{draft.name || "Configuration d’automatisation"}</strong>
-                  <div className="space-muted">Appliquée</div>
+                  <strong>
+                    {draft.name ||
+                      t("ui.spaces.OverviewSignals.configuration_d_automatisati_f13349")}
+                  </strong>
+                  <div className="space-muted">
+                    {t("ui.spaces.OverviewSignals.appliquee_fc130d")}
+                  </div>
                 </div>
                 <Button
                   className="control-button"
@@ -409,7 +442,7 @@ export function OverviewActivity({
                     onResumeDraft(draft);
                   }}
                 >
-                  Consulter
+                  {t("ui.components.ui.GlobalHealthPill.consulter_48eb49")}{" "}
                 </Button>
               </li>
             ))}
@@ -423,24 +456,24 @@ export function OverviewActivity({
 // AUI-4625 : distinguer réponse incomplète/illisible, liaison interrompue et indisponibilité avérée.
 export function daemonStatusErrorLabel(reading: Reading<DaemonStatusSummary>): string {
   if (reading.state !== "error") {
-    return "Lecture de l’état du service impossible.";
+    return t("ui.spaces.OverviewSignals.lecture_de_l_etat_du_service_74053b");
   }
   const msg = reading.message ?? "";
   const code = reading.code ?? "";
   if (/mode du service absent|projection ipc illisible|illisible/i.test(msg)) {
-    return "Réponse d’état du service incomplète ou illisible (disponibilité réelle non établie).";
+    return t("ui.spaces.OverviewSignals.reponse_d_etat_du_service_in_62ff9e");
   }
   if (
     /déconnecté|disconnected|network|fetch|offline|timeout|econnrefused|unreachable|connexion/i.test(
       `${code} ${msg}`,
     )
   ) {
-    return "Liaison interrompue avec le service : reconnectez-vous puis réessayez.";
+    return t("ui.spaces.OverviewSignals.liaison_interrompue_avec_le__82f570");
   }
   if (/unavailable|indisponible|503|down/i.test(`${code} ${msg}`)) {
-    return "Service indisponible : réessayez la lecture.";
+    return t("ui.spaces.OverviewSignals.service_indisponible_reessay_2b17bd");
   }
-  return "Lecture de l’état du service impossible.";
+  return t("ui.spaces.OverviewSignals.lecture_de_l_etat_du_service_74053b");
 }
 
 export function OverviewSystemDetails({
@@ -452,9 +485,10 @@ export function OverviewSystemDetails({
   overview: DaemonOverviewProjection | null;
   refresh: () => void;
 }) {
+  useI18n();
   const statusErrorLabel = daemonStatusErrorLabel(daemon);
   return (
-    <section aria-label="État du service et capacité globale">
+    <section aria-label={t("ui.spaces.OverviewSignals.etat_du_service_et_capacite__84c06e")}>
       {daemon.state === "error" ? (
         <QueryStateView
           reading={daemon}
@@ -467,11 +501,11 @@ export function OverviewSystemDetails({
         </QueryStateView>
       ) : (
         <details className="ovpt-disclosure orchestration-disclosure">
-          <summary>Détails techniques du service</summary>
+          <summary>{t("ui.spaces.OverviewSignals.details_techniques_du_servic_2591ab")}</summary>
           <QueryStateView
             reading={daemon}
             emptyCheck={() => false}
-            emptyLabel="Aucune donnée de service."
+            emptyLabel={t("ui.spaces.OverviewSignals.aucune_donnee_de_service_9c76d6")}
             errorLabel={statusErrorLabel}
             onRetry={refresh}
           >
@@ -482,14 +516,15 @@ export function OverviewSystemDetails({
               return (
                 <dl className="space-kv-list space-mt-2">
                   <div>
-                    <dt>Service</dt>
+                    <dt>{t("ui.spaces.OverviewSignals.service_329cb8")}</dt>
                     <dd>{formatEnumLabel(status.mode)}</dd>
                   </div>
                   <div>
-                    <dt>Capacité globale</dt>
+                    <dt>{t("ui.spaces.OverviewSignals.capacite_globale_007f9e")}</dt>
                     <dd className="mono">
-                      {activeSlots ?? "—"} / {configuredLimit ?? "—"} (max {hardMaxLimit ?? "—"},
-                      réserve {status.controlReserve ?? "—"})
+                      {activeSlots ?? "—"} / {configuredLimit ?? "—"} (max {hardMaxLimit ?? "—"}
+                      {t("ui.components.AgentTreePanel.reserve_f56bb8")}{" "}
+                      {status.controlReserve ?? "—"})
                     </dd>
                   </div>
                   <div>
@@ -497,8 +532,11 @@ export function OverviewSystemDetails({
                     <dd className="mono">{status.resyncState}</dd>
                   </div>
                   <div>
-                    <dt>Génération du service</dt>
-                    <dd className="mono">{status.authorityGeneration ?? "non renseigné"}</dd>
+                    <dt>{t("ui.spaces.OverviewSignals.generation_du_service_7b8642")}</dt>
+                    <dd className="mono">
+                      {status.authorityGeneration ??
+                        t("ui.components.wizards.ProviderSetupWizard.non_renseigne_bc09cb")}
+                    </dd>
                   </div>
                 </dl>
               );

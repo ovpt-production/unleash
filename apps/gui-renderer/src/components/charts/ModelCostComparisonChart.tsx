@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
+import { formatLocalizedNumber } from "../../i18n/formatters";
 import { isEnterprisePolicyLocked, type DynamicModelEntry } from "../../ipc/enterpriseCatalog";
 import { placementBadgeLabel, type ProviderProfileRow } from "../../ipc/providerProfileViews";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
@@ -13,6 +14,7 @@ import {
   CHART_TOOLTIP_STYLE,
   prefersReducedMotion,
 } from "./chartHelpers";
+import { t, useI18n } from "../../i18n";
 
 type CostRow = {
   readonly model: string;
@@ -51,6 +53,7 @@ export function ModelCostComparisonChart({
   readonly profiles?: readonly ProviderProfileRow[];
   readonly dynamicModels?: readonly DynamicModelEntry[];
 }) {
+  useI18n();
   const animate = !prefersReducedMotion();
   const runtime = useRuntimeContext();
   const enterpriseLocked =
@@ -81,7 +84,8 @@ export function ModelCostComparisonChart({
             model: shortName,
             fullName: profile.model,
             placement:
-              placementBadgeLabel(profile.placementClass, profile.dataLocality) ?? "Non précisé",
+              placementBadgeLabel(profile.placementClass, profile.dataLocality) ??
+              t("ui.components.charts.ModelCostComparisonChart.non_precise_43f01d"),
             inputUsd: est.input,
             outputUsd: est.output,
             tier,
@@ -96,7 +100,9 @@ export function ModelCostComparisonChart({
       ? hideCloudReferences
         ? [
             {
-              model: enterpriseLocked ? "Modèles entreprise" : "Modèle local",
+              model: enterpriseLocked
+                ? t("ui.components.charts.ModelCostComparisonChart.modeles_entreprise_a26d8e")
+                : t("ui.components.charts.ModelCostComparisonChart.modele_local_fade8f"),
               inputUsd: 0,
               outputUsd: 0,
               tier: enterpriseLocked ? "self_hosted" : "local",
@@ -119,11 +125,15 @@ export function ModelCostComparisonChart({
     <figure
       className="ui-chart-card ui-chart-card-compact"
       data-testid="model-cost-chart"
-      aria-label="Comparatif des coûts indicatifs par million de jetons selon les modèles"
+      aria-label={t(
+        "ui.components.charts.ModelCostComparisonChart.comparatif_des_couts_indicat_e25626",
+      )}
     >
       <div className="ui-chart-header">
         <div>
-          <span className="ui-chart-kicker">Comparatif coût / consommation (USD / 1M jetons)</span>
+          <span className="ui-chart-kicker">
+            {t("ui.components.charts.ModelCostComparisonChart.comparatif_cout_consommation_9f9112")}
+          </span>
           <div className="ui-chart-metric-row">
             <strong className="ui-chart-metric-value">
               {profileRows.length === 0 || allLocalZero
@@ -133,26 +143,42 @@ export function ModelCostComparisonChart({
             <span className="ui-chart-metric-unit">
               {allLocalZero
                 ? enterpriseLocked
-                  ? "gouvernés par votre entreprise (AI-Guard)"
+                  ? t(
+                      "ui.components.charts.ModelCostComparisonChart.gouvernes_par_votre_entrepri_b4e7bb",
+                    )
                   : localOnly
                     ? "sans frais API cloud (mode souverain)"
-                    : "en local vs modèles cloud de référence"
+                    : t(
+                        "ui.components.charts.ModelCostComparisonChart.en_local_vs_modeles_cloud_de_c707e7",
+                      )
                 : profileRows.length > 0
-                  ? "modèles locaux ou internes sans frais API"
+                  ? t(
+                      "ui.components.charts.ModelCostComparisonChart.modeles_locaux_ou_internes_s_edfe9a",
+                    )
                   : enterpriseLocked
-                    ? "gouvernés par votre entreprise"
+                    ? t(
+                        "ui.components.charts.ModelCostComparisonChart.gouvernes_par_votre_entrepri_c0a93c",
+                      )
                     : localOnly
                       ? "en local (mode souverain)"
-                      : "en local (références cloud affichées)"}
+                      : t(
+                          "ui.components.charts.ModelCostComparisonChart.en_local_references_cloud_af_ee2390",
+                        )}
             </span>
           </div>
         </div>
-        <span className="ui-chart-pill">Entrée vs Sortie</span>
+        <span className="ui-chart-pill">
+          {t("ui.components.charts.ModelCostComparisonChart.entree_vs_sortie_540102")}
+        </span>
         {profileRows.length > rows.length - (withReferences ? CLOUD_REFERENCE_BARS.length : 0) ? (
           <span className="ui-chart-caption">
             {withReferences
-              ? "Graphique limité aux trois premiers profils."
-              : "Graphique limité aux six premiers profils."}
+              ? t(
+                  "ui.components.charts.ModelCostComparisonChart.graphique_limite_aux_trois_p_e16111",
+                )
+              : t(
+                  "ui.components.charts.ModelCostComparisonChart.graphique_limite_aux_six_pre_9025f8",
+                )}
           </span>
         ) : null}
       </div>
@@ -216,14 +242,22 @@ export function ModelCostComparisonChart({
 
       <div style={{ overflowX: "auto" }}>
         <table>
-          <caption>Tarifs indicatifs en USD / 1M jetons</caption>
+          <caption>
+            {t("ui.components.charts.ModelCostComparisonChart.tarifs_indicatifs_en_usd_1m__d13ca8")}
+          </caption>
           <thead>
             <tr>
-              <th scope="col">Repère</th>
-              <th scope="col">Modèle</th>
+              <th scope="col">
+                {t("ui.components.charts.ModelCostComparisonChart.repere_22eea0")}
+              </th>
+              <th scope="col">{t("ui.components.CloudProviderProfileForm.modele_985317")}</th>
               <th scope="col">Placement</th>
-              <th scope="col">Entrée</th>
-              <th scope="col">Sortie</th>
+              <th scope="col">
+                {t("ui.components.charts.ModelCostComparisonChart.entree_0ab59c")}
+              </th>
+              <th scope="col">
+                {t("ui.components.charts.ModelCostComparisonChart.sortie_fbd00e")}
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -231,9 +265,12 @@ export function ModelCostComparisonChart({
               <tr key={row.rowKey}>
                 <th scope="row">{row.tick}</th>
                 <td style={{ overflowWrap: "anywhere" }}>{row.fullName ?? row.model}</td>
-                <td>{row.placement ?? "Référence"}</td>
-                <td>{row.inputUsd.toLocaleString("fr-FR", { maximumFractionDigits: 8 })}</td>
-                <td>{row.outputUsd.toLocaleString("fr-FR", { maximumFractionDigits: 8 })}</td>
+                <td>
+                  {row.placement ??
+                    t("ui.components.charts.ModelCostComparisonChart.reference_f8130b")}
+                </td>
+                <td>{formatLocalizedNumber(row.inputUsd, { maximumFractionDigits: 8 })}</td>
+                <td>{formatLocalizedNumber(row.outputUsd, { maximumFractionDigits: 8 })}</td>
               </tr>
             ))}
           </tbody>
@@ -242,11 +279,11 @@ export function ModelCostComparisonChart({
       <figcaption className="ui-chart-legend">
         <span className="ui-chart-legend-item">
           <span className="ui-chart-dot ui-chart-dot-indigo" aria-hidden="true" />
-          Jetons d’entrée
+          {t("ui.components.charts.ModelCostComparisonChart.jetons_d_entree_91e73f")}{" "}
         </span>
         <span className="ui-chart-legend-item">
           <span className="ui-chart-dot ui-chart-dot-primary" aria-hidden="true" />
-          Jetons de sortie
+          {t("ui.components.charts.ModelCostComparisonChart.jetons_de_sortie_88204b")}{" "}
         </span>
       </figcaption>
     </figure>

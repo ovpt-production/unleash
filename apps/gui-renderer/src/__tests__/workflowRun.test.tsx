@@ -83,6 +83,9 @@ function runListPage(project: string, rows: (typeof run)[], nextCursor: string |
 }
 
 async function chooseProject(user: ReturnType<typeof userEvent.setup>, name: string) {
+  if (!screen.queryByTestId("shell-context-popover")) {
+    await user.click(screen.getByTestId("shell-context-trigger"));
+  }
   const selector = screen.getByRole("combobox", {
     name: "Projet actif",
   });
@@ -95,6 +98,9 @@ async function chooseProject(user: ReturnType<typeof userEvent.setup>, name: str
     await user.click(await screen.findByRole("option", { name: new RegExp(name, "u") }));
   }
   expect(selector).toHaveValue(name);
+  if (screen.queryByTestId("shell-context-popover")) {
+    await user.click(screen.getByTestId("shell-context-trigger"));
+  }
 }
 
 async function browseRuns(user: ReturnType<typeof userEvent.setup>) {

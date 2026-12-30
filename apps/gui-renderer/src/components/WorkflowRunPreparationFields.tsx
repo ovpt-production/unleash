@@ -10,6 +10,7 @@ import { UUID_PATTERN } from "../ipc/uuid";
 import { SmartField, type SmartFieldOption } from "./SmartField";
 import { PublishedWorkflowGraph } from "./workflows/PublishedWorkflowGraph";
 import { workflowLabel, workflowStateLabel } from "./workflows/workflowGraphModel";
+import { t, useI18n } from "../i18n";
 
 const DIGEST_PATTERN = "sha256:[0-9a-f]{64}";
 const DIGEST = new RegExp(`^${DIGEST_PATTERN}$`, "u");
@@ -59,15 +60,19 @@ function parseRunInputs(
     });
     if (check.unsafeNumber) {
       return {
-        error: "Nombre JSON non représentable. Écrivez les grands identifiants entre guillemets.",
+        error: t("ui.components.WorkflowRunPreparationFields.nombre_json_non_representabl_890f8b"),
       };
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return { error: 'Les données d’entrée doivent être un objet JSON (ex. {"items": []}).' };
+      return {
+        error: t("ui.components.WorkflowRunPreparationFields.les_donnees_d_entree_doivent_9d8be2"),
+      };
     }
     return { value: parsed as Record<string, unknown> };
   } catch {
-    return { error: "JSON des données d’entrée invalide." };
+    return {
+      error: t("ui.components.WorkflowRunPreparationFields.json_des_donnees_d_entree_in_2927b5"),
+    };
   }
 }
 
@@ -77,14 +82,44 @@ type Mission = Choice & { revision: number };
 type CatalogRow<T> = (value: Record<string, unknown>, index: number) => T | null;
 
 const referenceFields = [
-  { name: "workflow", label: "Identifiant du workflow" },
-  { name: "version", label: "Numéro de version" },
-  { name: "definition", label: "Empreinte de la définition", pattern: DIGEST_PATTERN },
-  { name: "mission", label: "Identifiant de la mission", pattern: UUID_PATTERN },
-  { name: "scope", label: "Empreinte du manifeste de portée", pattern: DIGEST_PATTERN },
+  {
+    name: "workflow",
+    get label() {
+      return t("ui.components.WorkflowRunPreparationFields.identifiant_du_workflow_89ad30");
+    },
+  },
+  {
+    name: "version",
+    get label() {
+      return t("ui.components.WorkflowRunPreparationFields.numero_de_version_43a293");
+    },
+  },
+  {
+    name: "definition",
+    get label() {
+      return t("ui.components.WorkflowRunPanel.empreinte_de_la_definition_261276");
+    },
+    pattern: DIGEST_PATTERN,
+  },
+  {
+    name: "mission",
+    get label() {
+      return t("ui.components.WorkflowRunPreparationFields.identifiant_de_la_mission_26de9d");
+    },
+    pattern: UUID_PATTERN,
+  },
+  {
+    name: "scope",
+    get label() {
+      return t("ui.components.WorkflowRunPreparationFields.empreinte_du_manifeste_de_po_52b65f");
+    },
+    pattern: DIGEST_PATTERN,
+  },
   {
     name: "predecessor",
-    label: "Exécution précédente (facultatif)",
+    get label() {
+      return t("ui.components.WorkflowRunPreparationFields.execution_precedente_faculta_da52fd");
+    },
     pattern: UUID_PATTERN,
     optional: true,
   },
@@ -95,7 +130,9 @@ function workflowRow(item: Record<string, unknown>): Workflow | null {
   const workflowId = text(item.workflow_id);
   const version = number(item.version);
   const digest = text(item.digest);
-  const name = UUID.test(workflowId) ? "Workflow publié" : workflowLabel(workflowId);
+  const name = UUID.test(workflowId)
+    ? t("ui.components.WorkflowRunPreparationFields.workflow_publie_dda47c")
+    : workflowLabel(workflowId);
   if (!DIGEST.test(digest) || version < 1 || version > MAX_VERSION) return null;
   return {
     value: text(item.workflow_version_id),
@@ -173,7 +210,10 @@ function useCatalog<T extends Choice>({
   const decode = useCallback(
     (value: unknown) => {
       const page = record(value);
-      if (verifyProject && page.project_id !== projectId) throw new Error("Catalogue hors projet.");
+      if (verifyProject && page.project_id !== projectId)
+        throw new Error(
+          t("ui.components.WorkflowRunPreparationFields.catalogue_hors_projet_fec57d"),
+        );
       const options = list(page.items).flatMap((raw, index) => {
         const row = readRow(record(raw), index);
         return row === null ? [] : [row];
@@ -219,33 +259,34 @@ function CatalogControls({
   retry: () => void;
   label: string;
 }) {
+  useI18n();
   return (
     <>
       {state === "loading" ? (
         <p className="space-muted" role="status">
-          Recherche · {label}…
+          {t("ui.components.WorkflowRunPreparationFields.recherche_91f340")} {label}…
         </p>
       ) : null}
       {state === "error" ? (
         <p className="space-empty-note" role="alert">
-          Lecture impossible · {label}.
+          {t("ui.components.WorkflowRunPreparationFields.lecture_impossible_a48765")} {label}.
         </p>
       ) : null}
       {state === "error" || previousPage || nextPage ? (
         <div className="space-actions">
           {state === "error" ? (
             <Button className="control-button" onPress={retry}>
-              Relire · {label}
+              {t("ui.components.WorkflowRunPreparationFields.relire_40676d")} {label}
             </Button>
           ) : null}
           {previousPage ? (
             <Button className="control-button" onPress={previousPage}>
-              Page précédente · {label}
+              {t("ui.components.WorkflowRunPreparationFields.page_precedente_1a8273")} {label}
             </Button>
           ) : null}
           {nextPage ? (
             <Button className="control-button" onPress={nextPage}>
-              Page suivante · {label}
+              {t("ui.components.WorkflowRunPreparationFields.page_suivante_a0a564")} {label}
             </Button>
           ) : null}
         </div>
@@ -321,6 +362,7 @@ function ExpertFields({
   readOnly: boolean;
   submit: (preparation: Preparation) => void;
 }) {
+  useI18n();
   function prepare(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (readOnly) return;
@@ -343,7 +385,9 @@ function ExpertFields({
   return (
     <form onSubmit={prepare}>
       <fieldset className="workflow-run-form workflow-run-create-fields" disabled={readOnly}>
-        <legend>Références de l’exécution</legend>
+        <legend>
+          {t("ui.components.WorkflowRunPreparationFields.references_de_l_execution_a6a651")}
+        </legend>
         {referenceFields.map(({ name, label, pattern, optional }) => (
           <label className="workflow-run-field" key={name}>
             {label}
@@ -362,7 +406,7 @@ function ExpertFields({
           </label>
         ))}
         <label className="workflow-run-field">
-          Motif de sélection
+          {t("ui.components.WorkflowRunPreparationFields.motif_de_selection_cbdddb")}{" "}
           <textarea
             className="control-input"
             name="reason"
@@ -375,7 +419,7 @@ function ExpertFields({
           />
         </label>
         <label className="workflow-run-field">
-          Données d’entrée (JSON)
+          {t("ui.components.WorkflowRunPreparationFields.donnees_d_entree_json_39f6c4")}{" "}
           <textarea
             className="control-input"
             value={inputsDraft}
@@ -390,7 +434,7 @@ function ExpertFields({
           type="submit"
           isDisabled={readOnly || "error" in parsed}
         >
-          Préparer l’exécution
+          {t("ui.components.WorkflowRunPreparationFields.preparer_l_execution_cbf565")}{" "}
         </Button>
       </fieldset>
     </form>
@@ -414,6 +458,7 @@ export function WorkflowRunPreparationFields({
   onPublishWorkflow?: (() => void) | undefined;
   onOpenMissions?: (() => void) | undefined;
 }) {
+  const { t } = useI18n();
   const { remoteSession } = useRuntimeContext();
   const readOnlySession = remoteSession?.read_only === true;
   const [expert, setExpert] = useState(false);
@@ -485,16 +530,20 @@ export function WorkflowRunPreparationFields({
       const shortRef = runId.slice(-8);
       const wfName = versionId
         ? (workflowLabelsByVersion.get(versionId) ??
-          (UUID.test(versionId) ? "Exécution" : workflowLabel(versionId)))
-        : "Exécution";
+          (UUID.test(versionId)
+            ? t("ui.components.WorkflowRunPanel.execution_9b1e0b")
+            : workflowLabel(versionId)))
+        : t("ui.components.WorkflowRunPanel.execution_9b1e0b");
       return {
         value: runId,
         label: `${wfName} · ${stateLabel} · #${shortRef}`,
-        description: `Référence ${runId}`,
+        description: t("ui.components.WorkflowRunPreparationFields.reference_p0_428264", {
+          p0: runId,
+        }),
         keywords: [runId, shortRef, ...(versionId ? [versionId] : []), wfName, stateLabel],
       };
     },
-    [mission?.value, workflowLabelsByVersion],
+    [mission?.value, workflowLabelsByVersion, t],
   );
   const runs = useCatalog({
     operation: "ListRuns",
@@ -507,7 +556,12 @@ export function WorkflowRunPreparationFields({
   const linkedRun = predecessor?.mission === mission?.value ? (predecessor?.run ?? null) : null;
   const reason =
     reasonDraft ??
-    (workflow && mission ? `Exécuter ${workflow.label} pour « ${mission.label} »` : "");
+    (workflow && mission
+      ? t("ui.components.WorkflowRunPreparationFields.executer_p0_pour_p1_3c7a71", {
+          p0: workflow.label,
+          p1: mission.label,
+        })
+      : "");
   const ready = workflow !== null && mission !== null && scope !== null;
   const catalogsReady =
     (Boolean(automationSource) || workflows.state === "ready") && missions.state === "ready";
@@ -566,8 +620,9 @@ export function WorkflowRunPreparationFields({
         <form className="space-form-stack" onSubmit={prepare}>
           {hasPreservedExpertDraft ? (
             <p className="space-muted" role="status">
-              Des références saisies en mode avancé restent conservées pour ce projet et ne sont pas
-              appliquées au formulaire guidé.
+              {t(
+                "ui.components.WorkflowRunPreparationFields.des_references_saisies_en_mo_a21e75",
+              )}{" "}
             </p>
           ) : null}
           <div className="space-form-grid">
@@ -576,13 +631,17 @@ export function WorkflowRunPreparationFields({
                 <p>
                   <strong>{automationSource.label}</strong>
                   <br />
-                  Données corrigées épinglées à cette exécution.
+                  {t(
+                    "ui.components.WorkflowRunPreparationFields.donnees_corrigees_epinglees__da3d8e",
+                  )}{" "}
                 </p>
               ) : (
                 <>
                   <SmartField
-                    label="Version publiée"
-                    placeholder="Rechercher un workflow"
+                    label={t("ui.components.WorkflowRunPreparationFields.version_publiee_c8fa1e")}
+                    placeholder={t(
+                      "ui.components.WorkflowRunPreparationFields.rechercher_un_workflow_40a73c",
+                    )}
                     options={withSelection(workflows.options, workflow)}
                     value={workflow?.value ?? ""}
                     onValueChange={(value) => {
@@ -595,15 +654,22 @@ export function WorkflowRunPreparationFields({
                     loading={workflows.state === "loading"}
                     required
                   />
-                  <CatalogControls {...workflows} label="versions publiées" />
+                  <CatalogControls
+                    {...workflows}
+                    label={t("ui.components.WorkflowRunPreparationFields.versions_publiees_5d065d")}
+                  />
                   {workflows.complete && workflows.options.length === 0 ? (
                     <div>
                       <p className="space-empty-note">
-                        Publiez une version du workflow dans ce projet.
+                        {t(
+                          "ui.components.WorkflowRunPreparationFields.publiez_une_version_du_workf_8e54ab",
+                        )}{" "}
                       </p>
                       {onPublishWorkflow ? (
                         <Button className="control-button" onPress={onPublishWorkflow}>
-                          Ouvrir les brouillons
+                          {t(
+                            "ui.components.WorkflowRunPreparationFields.ouvrir_les_brouillons_24b3d4",
+                          )}{" "}
                         </Button>
                       ) : null}
                     </div>
@@ -614,7 +680,9 @@ export function WorkflowRunPreparationFields({
             <div className="space-form-stack">
               <SmartField
                 label="Mission"
-                placeholder="Rechercher une mission du projet"
+                placeholder={t(
+                  "ui.components.WorkflowRunPreparationFields.rechercher_une_mission_du_pr_87a570",
+                )}
                 options={withSelection(missions.options, mission)}
                 value={mission?.value ?? ""}
                 onValueChange={(value) => {
@@ -633,31 +701,53 @@ export function WorkflowRunPreparationFields({
           </div>
           {missions.complete && missions.options.length === 0 ? (
             <p className="space-empty-note">
-              Affectez une mission avec un périmètre d’exécution dans ce projet.
+              {t(
+                "ui.components.WorkflowRunPreparationFields.affectez_une_mission_avec_un_506a08",
+              )}{" "}
             </p>
           ) : null}
           {mission ? (
             <div className="workflow-run-preparation-scope">
               {scopeRead.state === "loading" ? (
-                <p role="status">Lecture du périmètre de la mission…</p>
+                <p role="status">
+                  {t(
+                    "ui.components.WorkflowRunPreparationFields.lecture_du_perimetre_de_la_m_48c47b",
+                  )}
+                </p>
               ) : null}
               {scopeRead.state === "error" ? (
                 <div>
-                  <p role="alert">Le périmètre de la mission est indisponible.</p>
+                  <p role="alert">
+                    {t(
+                      "ui.components.WorkflowRunPreparationFields.le_perimetre_de_la_mission_e_64f211",
+                    )}
+                  </p>
                   <Button className="control-button" onPress={retryScope}>
-                    Relire le périmètre
+                    {t(
+                      "ui.components.WorkflowRunPreparationFields.relire_le_perimetre_607ebb",
+                    )}{" "}
                   </Button>
                 </div>
               ) : null}
               {scopeRead.state === "ready" && scope === null ? (
                 <p className="space-empty-note">
-                  Affectez une mission avec un périmètre pour préparer cette exécution.
+                  {t(
+                    "ui.components.WorkflowRunPreparationFields.affectez_une_mission_avec_un_87ee7e",
+                  )}{" "}
                 </p>
               ) : null}
               {scope !== null ? (
                 <p role="status">
-                  <strong>Périmètre de la mission repris</strong>
-                  <span className="space-muted"> · Révision {mission.revision}</span>
+                  <strong>
+                    {t(
+                      "ui.components.WorkflowRunPreparationFields.perimetre_de_la_mission_repr_1df0b6",
+                    )}
+                  </strong>
+                  <span className="space-muted">
+                    {" "}
+                    {t("ui.components.WorkflowRunPreparationFields.revision_959a23")}{" "}
+                    {mission.revision}
+                  </span>
                 </p>
               ) : null}
             </div>
@@ -667,12 +757,12 @@ export function WorkflowRunPreparationFields({
             (mission !== null && scopeRead.state === "ready" && scope === null)) ? (
             <div>
               <Button className="control-button" onPress={onOpenMissions}>
-                Ouvrir les missions
+                {t("ui.components.WorkflowRunPreparationFields.ouvrir_les_missions_56212b")}{" "}
               </Button>
             </div>
           ) : null}
           <label className="workflow-run-field">
-            Motif de sélection
+            {t("ui.components.WorkflowRunPreparationFields.motif_de_selection_cbdddb")}{" "}
             <textarea
               className="control-input"
               rows={2}
@@ -690,7 +780,11 @@ export function WorkflowRunPreparationFields({
                 setShowGraph(event.currentTarget.open);
               }}
             >
-              <summary>Voir les étapes et leurs entrées</summary>
+              <summary>
+                {t(
+                  "ui.components.WorkflowRunPreparationFields.voir_les_etapes_et_leurs_ent_abfba3",
+                )}
+              </summary>
               {showGraph ? (
                 <PublishedWorkflowGraph
                   transport={transport}
@@ -711,13 +805,19 @@ export function WorkflowRunPreparationFields({
             >
               <summary>
                 {linkedRun
-                  ? `Exécution précédente : ${linkedRun.label}`
-                  : "Exécution précédente (facultatif)"}
+                  ? t("ui.components.WorkflowRunPreparationFields.execution_precedente_p0_2a9113", {
+                      p0: linkedRun.label,
+                    })
+                  : t(
+                      "ui.components.WorkflowRunPreparationFields.execution_precedente_faculta_da52fd",
+                    )}
               </summary>
               {choosePredecessor ? (
                 <>
                   <SmartField
-                    label="Exécution précédente"
+                    label={t(
+                      "ui.components.WorkflowRunPreparationFields.execution_precedente_f751b5",
+                    )}
                     options={withSelection(runs.options, linkedRun)}
                     value={linkedRun?.value ?? ""}
                     onValueChange={(value) => {
@@ -727,10 +827,17 @@ export function WorkflowRunPreparationFields({
                       setPredecessor(option ? { run: option, mission: mission.value } : null);
                     }}
                     loading={runs.state === "loading"}
-                    emptyMessage="Aucune exécution terminée sur cette page."
+                    emptyMessage={t(
+                      "ui.components.WorkflowRunPreparationFields.aucune_execution_terminee_su_ead1ea",
+                    )}
                     clearable
                   />
-                  <CatalogControls {...runs} label="exécutions précédentes" />
+                  <CatalogControls
+                    {...runs}
+                    label={t(
+                      "ui.components.WorkflowRunPreparationFields.executions_precedentes_edfacf",
+                    )}
+                  />
                 </>
               ) : null}
             </details>
@@ -744,9 +851,11 @@ export function WorkflowRunPreparationFields({
                 setShowInputs(event.currentTarget.open);
               }}
             >
-              <summary>Données d’entrée (facultatif)</summary>
+              <summary>
+                {t("ui.components.WorkflowRunPreparationFields.donnees_d_entree_facultatif_354a34")}
+              </summary>
               <label className="workflow-run-field">
-                Données d’entrée (JSON)
+                {t("ui.components.WorkflowRunPreparationFields.donnees_d_entree_json_39f6c4")}{" "}
                 <textarea
                   className="control-input"
                   data-testid="workflow-run-inputs-json"
@@ -770,10 +879,16 @@ export function WorkflowRunPreparationFields({
           {!ready || !catalogsReady || !reason.trim() ? (
             <p className="space-muted">
               {!catalogsReady
-                ? "Chargement des workflows et missions requis avant préparation."
+                ? t(
+                    "ui.components.WorkflowRunPreparationFields.chargement_des_workflows_et__997abf",
+                  )
                 : !ready
-                  ? "Sélectionnez une version publiée et une mission dotée d’un périmètre."
-                  : "Renseignez le motif de sélection pour activer la préparation."}
+                  ? t(
+                      "ui.components.WorkflowRunPreparationFields.selectionnez_une_version_pub_d764dd",
+                    )
+                  : t(
+                      "ui.components.WorkflowRunPreparationFields.renseignez_le_motif_de_selec_b53db2",
+                    )}
             </p>
           ) : null}
           <div className="space-actions">
@@ -788,7 +903,7 @@ export function WorkflowRunPreparationFields({
                 inputsError !== null
               }
             >
-              Préparer l’exécution
+              {t("ui.components.WorkflowRunPreparationFields.preparer_l_execution_cbf565")}{" "}
             </Button>
           </div>
         </form>
@@ -820,7 +935,9 @@ export function WorkflowRunPreparationFields({
             setExpert((value) => !value);
           }}
         >
-          {expert ? "Retour à la préparation guidée" : "Mode avancé"}
+          {expert
+            ? t("ui.components.WorkflowRunPreparationFields.retour_a_la_preparation_guid_914715")
+            : t("ui.components.WorkflowRunPreparationFields.mode_avance_f0a7a0")}
         </Button>
       ) : null}
     </div>

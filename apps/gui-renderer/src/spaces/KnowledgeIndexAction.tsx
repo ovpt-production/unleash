@@ -4,6 +4,7 @@ import { Button } from "react-aria-components";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { TransportAdapter } from "../ipc/types";
 import { CommandFeedbackBox, useSpaceCommand } from "./shared";
+import { t, useI18n } from "../i18n";
 
 export function KnowledgeIndexAction({
   transport,
@@ -18,6 +19,7 @@ export function KnowledgeIndexAction({
   disabled: boolean;
   onChange: () => void;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const command = useSpaceCommand(transport, onChange);
@@ -45,8 +47,8 @@ export function KnowledgeIndexAction({
         {busy
           ? "Reconstruction en cours…"
           : unavailable
-            ? "Construire l’index"
-            : "Reconstruire l’index"}
+            ? t("ui.spaces.KnowledgeIndexAction.construire_l_index_dc381b")
+            : t("ui.spaces.KnowledgeIndexAction.reconstruire_l_index_7fa85a")}
       </Button>
       <CommandFeedbackBox
         state={command.state}

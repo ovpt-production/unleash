@@ -18,6 +18,7 @@ import {
   readString,
   useSpaceCommand,
 } from "./shared";
+import { t, useI18n } from "../i18n";
 
 export type GitObjectId = { readonly format: "sha1" | "sha256"; readonly hex: string };
 export type WorktreeRow = {
@@ -35,7 +36,13 @@ const strategies = [
     label: "Avance simple",
     description: "Avance de la branche sans nouveau commit de fusion",
   },
-  { value: "merge_commit_or_ff", label: "Fusion", description: "Fusion avec commit si nécessaire" },
+  {
+    value: "merge_commit_or_ff",
+    label: "Fusion",
+    get description() {
+      return t("ui.spaces.WorkspaceIntegration.fusion_avec_commit_si_necess_f55797");
+    },
+  },
   { value: "rebase_then_ff", label: "Rebasage puis avance simple" },
 ];
 
@@ -114,6 +121,7 @@ export function WorkspaceIntegration({
   onChange: () => void;
   onPrepared: (id: string) => void;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const [localReadAttempt, setLocalReadAttempt] = useState(0);
@@ -186,7 +194,9 @@ export function WorkspaceIntegration({
   });
 
   const observedDefault = defaultBranch ? branchLabel(defaultBranch) : null;
-  const sourceName = source.branchRef ? branchLabel(source.branchRef) : "Commit détaché";
+  const sourceName = source.branchRef
+    ? branchLabel(source.branchRef)
+    : t("ui.spaces.WorkspaceIntegration.commit_detache_bacd9e");
   const baseTarget = observedDefault && observedDefault !== sourceName ? observedDefault : "";
   const target = targetEntry ?? baseTarget;
   const targetName = branchLabel(target.trim());
@@ -275,9 +285,13 @@ export function WorkspaceIntegration({
   const missingRequirements: string[] = [];
   if (readOnlySession) missingRequirements.push("session en lecture seule");
   if (command.state.kind === "outcome_unknown")
-    missingRequirements.push("réconciliation du reçu précédent requise");
+    missingRequirements.push(
+      t("ui.spaces.WorkspaceIntegration.reconciliation_du_recu_prece_2bdf3a"),
+    );
   if (command.state.kind === "retryable")
-    missingRequirements.push("reprise sécurisée de la demande précédente requise");
+    missingRequirements.push(
+      t("ui.spaces.WorkspaceIntegration.reprise_securisee_de_la_dema_b4325e"),
+    );
   if (command.state.kind === "stale_lineage")
     missingRequirements.push("actualisation de la session du service requise");
   if (!targetRef) missingRequirements.push("branche cible");
@@ -285,11 +299,16 @@ export function WorkspaceIntegration({
     missingRequirements.push("empreinte du commit cible");
   } else if (!hexValid) {
     missingRequirements.push(
-      `empreinte ${expectedOidFormat.toUpperCase()} valide (${String(expectedOidLength)} caractères hexadécimaux)`,
+      t("ui.spaces.WorkspaceIntegration.empreinte_p0_valide_p1_carac_13be06", {
+        p0: expectedOidFormat.toUpperCase(),
+        p1: String(expectedOidLength),
+      }),
     );
   }
-  if (!isValidUuid(runId)) missingRequirements.push("exécution active (UUID)");
-  if (!missionId) missingRequirements.push("mission associée");
+  if (!isValidUuid(runId))
+    missingRequirements.push(t("ui.spaces.WorkspaceIntegration.execution_active_uuid_7cd529"));
+  if (!missionId)
+    missingRequirements.push(t("ui.spaces.WorkspaceIntegration.mission_associee_e232b6"));
   if (!policyVersion) missingRequirements.push("version de politique");
 
   // AUI-0827 : compter les exécutions par mission pour distinguer deux exécutions concurrentes d'une même mission.
@@ -304,7 +323,7 @@ export function WorkspaceIntegration({
   const runOptions = runs.map((run, index) => {
     const missionTitle =
       missions.find((mission) => mission.id === run.missionId)?.title ??
-      `Exécution ${String(index + 1)}`;
+      t("ui.components.WorkflowRunPanel.execution_p0_cc1a0b", { p0: String(index + 1) });
     const hasDuplicateMission = (missionRunCounts.get(run.missionId) ?? 0) > 1;
     const shortId = `#${run.id.slice(0, 8)}`;
     const started = run.startedAtMs !== null ? dateLabel(run.startedAtMs) : null;
@@ -322,10 +341,10 @@ export function WorkspaceIntegration({
   const missionsError = missionsRead.state === "error";
 
   return (
-    <CatalogDetails title="Préparer une intégration">
+    <CatalogDetails title={t("ui.spaces.WorkspaceIntegration.preparer_une_integration_527eb1")}>
       <CatalogSteps
         labels={[sourceName, targetName || "Branche cible", "Publication"]}
-        label="Source, destination et publication"
+        label={t("ui.spaces.WorkspaceIntegration.source_destination_et_public_90c7b6")}
         activeStep={matchPrepared ? 2 : 1}
       />
       {/* AUI-0825 : distinguer explicitement une erreur de lecture ListRuns / ListMissions d'une liste vide */}
@@ -334,15 +353,17 @@ export function WorkspaceIntegration({
           <div>
             {runsError ? (
               <p>
-                Impossible de lire les exécutions actives
-                {runsRead.previousData !== undefined ? " (données antérieures conservées)." : "."}
+                {t("ui.spaces.WorkspaceIntegration.impossible_de_lire_les_execu_a4395c")}{" "}
+                {runsRead.previousData !== undefined
+                  ? t("ui.spaces.WorkspaceIntegration.donnees_anterieures_conserve_998413")
+                  : "."}
               </p>
             ) : null}
             {missionsError ? (
               <p>
-                Impossible de lire les missions du projet
+                {t("ui.spaces.WorkspaceIntegration.impossible_de_lire_les_missi_ecc77f")}{" "}
                 {missionsRead.previousData !== undefined
-                  ? " (données antérieures conservées)."
+                  ? t("ui.spaces.WorkspaceIntegration.donnees_anterieures_conserve_998413")
                   : "."}
               </p>
             ) : null}
@@ -353,14 +374,14 @@ export function WorkspaceIntegration({
               setLocalReadAttempt((value) => value + 1);
             }}
           >
-            Réessayer la lecture
+            {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
           </Button>
         </div>
       ) : null}
       <div className="catalog-fields">
         {!manualRunMode ? (
           <SmartField
-            label="Exécution du workflow"
+            label={t("ui.spaces.WorkspaceIntegration.execution_du_workflow_1d92d2")}
             options={runOptions}
             value={selectedRun?.id ?? ""}
             onValueChange={(id) => {
@@ -371,8 +392,8 @@ export function WorkspaceIntegration({
             loading={runsRead.state === "loading"}
             emptyMessage={
               runsError
-                ? "Lecture des exécutions en échec : réessayez ci-dessus."
-                : "Aucune exécution opérationnelle en cours observée pour ce projet."
+                ? t("ui.spaces.WorkspaceIntegration.lecture_des_executions_en_ec_08e1fb")
+                : t("ui.spaces.WorkspaceIntegration.aucune_execution_operationne_b50976")
             }
           />
         ) : null}
@@ -394,31 +415,34 @@ export function WorkspaceIntegration({
               }}
             >
               {manualRunMode
-                ? "Choisir dans la liste des exécutions"
-                : "Saisir une exécution hors liste"}
+                ? t("ui.spaces.WorkspaceIntegration.choisir_dans_la_liste_des_ex_106232")
+                : t("ui.spaces.WorkspaceIntegration.saisir_une_execution_hors_li_f972a4")}
             </Button>
           </div>
         ) : null}
         <SmartField
-          label="Branche cible"
-          placeholder="Choisir ou saisir une branche"
+          label={t("ui.spaces.WorkspaceIntegration.branche_cible_b36b9f")}
+          placeholder={t("ui.spaces.WorkspaceIntegration.choisir_ou_saisir_une_branch_ad7ee3")}
           options={branchNames.map((name) => ({ value: name, label: name }))}
           value={target}
           onValueChange={setTargetEntry}
           allowCustomValue
         />
         <SmartField
-          label="Stratégie d’intégration"
+          label={t("ui.spaces.WorkspaceIntegration.strategie_d_integration_c51b1f")}
           options={strategies}
           value={strategy}
           onValueChange={setStrategy}
         />
         {targetRef && !targetOid ? (
           <label className="space-field">
-            <span>OID cible attendu</span>
+            <span>{t("ui.spaces.WorkspaceIntegration.oid_cible_attendu_9f6199")}</span>
             <input
               className="control-input mono"
-              placeholder={`Empreinte ${expectedOidFormat.toUpperCase()} (${String(expectedOidLength)} caractères hexadécimaux)`}
+              placeholder={t("ui.spaces.WorkspaceIntegration.empreinte_p0_p1_caracteres_h_079392", {
+                p0: expectedOidFormat.toUpperCase(),
+                p1: String(expectedOidLength),
+              })}
               aria-invalid={hexInvalid || undefined}
               value={hex}
               onChange={(event) => {
@@ -427,15 +451,16 @@ export function WorkspaceIntegration({
             />
             {hexInvalid ? (
               <span className="space-error-box" role="alert" data-testid="integration-oid-error">
-                Empreinte {expectedOidFormat.toUpperCase()} invalide : {String(expectedOidLength)}{" "}
-                caractères hexadécimaux (0-9, a-f) attendus.
+                Empreinte {expectedOidFormat.toUpperCase()}{" "}
+                {t("ui.spaces.WorkspaceIntegration.invalide_53a4b4")} {String(expectedOidLength)}{" "}
+                {t("ui.spaces.WorkspaceIntegration.caracteres_hexadecimaux_0_9__3cbc1a")}{" "}
               </span>
             ) : null}
           </label>
         ) : null}
         {manualRunMode || (!selectedRun && runs.length === 0) ? (
           <label className="space-field">
-            <span>Identifiant de l’exécution (UUID)</span>
+            <span>{t("ui.spaces.WorkspaceIntegration.identifiant_de_l_execution_u_3e64c5")}</span>
             <input
               className="control-input mono"
               placeholder="00000000-0000-4000-8000-000000000000"
@@ -448,18 +473,18 @@ export function WorkspaceIntegration({
         ) : null}
         {!selectedRun && manualRunRequest && manualRunRead.state === "loading" ? (
           <p className="catalog-caption" role="status">
-            Recherche de la mission associée à cette exécution…
+            {t("ui.spaces.WorkspaceIntegration.recherche_de_la_mission_asso_b120c3")}{" "}
           </p>
         ) : null}
         {!selectedRun && resolvedRunMissionId ? (
           <p className="catalog-caption" data-testid="integration-resolved-mission">
-            Mission résolue depuis l’exécution :{" "}
+            {t("ui.spaces.WorkspaceIntegration.mission_resolue_depuis_l_exe_a58378")}{" "}
             <code className="mono">{resolvedRunMissionId}</code>
           </p>
         ) : null}
         {!selectedRun && !resolvedRunMissionId && missions.length > 1 ? (
           <SmartField
-            label="Mission de l’exécution"
+            label={t("ui.spaces.WorkspaceIntegration.mission_de_l_execution_4790c9")}
             options={missions.map((mission) => ({ value: mission.id, label: mission.title }))}
             value={missionId ?? ""}
             onValueChange={(value) => {
@@ -471,7 +496,7 @@ export function WorkspaceIntegration({
         {!selectedRun && !resolvedRunMissionId && missions.length === 0 ? (
           <div className="space-stack">
             <label className="space-field">
-              <span>Identifiant de la mission associée (UUID)</span>
+              <span>{t("ui.spaces.WorkspaceIntegration.identifiant_de_la_mission_as_f5dd16")}</span>
               <input
                 className="control-input mono"
                 placeholder="00000000-0000-4000-8000-000000000000"
@@ -484,22 +509,21 @@ export function WorkspaceIntegration({
             </label>
             {manualMissionInvalid ? (
               <p className="space-error-box" role="alert">
-                Identifiant de mission invalide : renseignez un UUID valide.
+                {t("ui.spaces.WorkspaceIntegration.identifiant_de_mission_inval_8b1dfc")}{" "}
               </p>
             ) : (
               <p className="catalog-caption">
-                Aucune mission disponible dans ce projet : saisissez l’UUID de la mission ou
-                actualisez la liste après en avoir créé une.
+                {t("ui.spaces.WorkspaceIntegration.aucune_mission_disponible_da_95cd02")}{" "}
               </p>
             )}
           </div>
         ) : null}
         {!observedPolicy && policyRead.state !== "loading" ? (
           <label className="space-field">
-            <span>Version de politique attendue</span>
+            <span>{t("ui.spaces.WorkspaceIntegration.version_de_politique_attendu_4110ab")}</span>
             <input
               className="control-input"
-              placeholder="Ex. v1"
+              placeholder={t("ui.spaces.WorkspaceIntegration.ex_v1_6f123d")}
               value={manualPolicy}
               onChange={(event) => {
                 setManualPolicy(event.currentTarget.value);
@@ -510,15 +534,17 @@ export function WorkspaceIntegration({
       </div>
       {targetWorktree && targetWorktree.path !== source.path ? (
         <p className="catalog-caption">
-          La branche cible est ouverte dans une autre copie de travail.
+          {t("ui.spaces.WorkspaceIntegration.la_branche_cible_est_ouverte_1880dc")}{" "}
         </p>
       ) : null}
       {/* AUI-3418 : ne rendre le volet technique que lorsqu’au moins un champ y est effectivement affiché. */}
       {targetOid ? (
-        <CatalogDetails title="Détails techniques de l’intégration">
+        <CatalogDetails
+          title={t("ui.spaces.WorkspaceIntegration.details_techniques_de_l_inte_cc8ea4")}
+        >
           <div className="catalog-fields">
             <label className="space-field">
-              <span>OID cible attendu</span>
+              <span>{t("ui.spaces.WorkspaceIntegration.oid_cible_attendu_9f6199")}</span>
               <input
                 className="control-input mono"
                 aria-invalid={hexInvalid || undefined}
@@ -529,8 +555,9 @@ export function WorkspaceIntegration({
               />
               {hexInvalid ? (
                 <span className="space-error-box" role="alert" data-testid="integration-oid-error">
-                  Empreinte {expectedOidFormat.toUpperCase()} invalide : {String(expectedOidLength)}{" "}
-                  caractères hexadécimaux (0-9, a-f) attendus.
+                  Empreinte {expectedOidFormat.toUpperCase()}{" "}
+                  {t("ui.spaces.WorkspaceIntegration.invalide_53a4b4")} {String(expectedOidLength)}{" "}
+                  {t("ui.spaces.WorkspaceIntegration.caracteres_hexadecimaux_0_9__3cbc1a")}{" "}
                 </span>
               ) : null}
             </label>
@@ -563,7 +590,7 @@ export function WorkspaceIntegration({
             });
           }}
         >
-          Préparer l’intégration
+          {t("ui.spaces.WorkspaceIntegration.preparer_l_integration_4b8d48")}{" "}
         </Button>
         {prepared && matchPrepared ? (
           <Button
@@ -579,12 +606,15 @@ export function WorkspaceIntegration({
               });
             }}
           >
-            Publier l’intégration
+            {t("ui.spaces.WorkspaceIntegration.publier_l_integration_580ee9")}{" "}
           </Button>
         ) : null}
       </div>
       {!canPrepare && !busy && missingRequirements.length > 0 ? (
-        <p className="catalog-caption">Prérequis manquants : {missingRequirements.join(", ")}.</p>
+        <p className="catalog-caption">
+          {t("ui.spaces.WorkspaceIntegration.prerequis_manquants_14dfcd")}{" "}
+          {missingRequirements.join(", ")}.
+        </p>
       ) : null}
       <CommandFeedbackBox
         state={command.state}
