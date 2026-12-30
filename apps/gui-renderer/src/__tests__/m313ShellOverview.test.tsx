@@ -119,6 +119,7 @@ afterEach(() => {
 describe("M313 Phase 1 — Shell / TopBar / PersistentWorkspaceBanner / Overview / Palette / Health", () => {
   it("R2-VIS-B-016: TopBar Airgap évite la troncature/débordement, fusionne Connexion distante dans Santé, padde le select périmètre et contraint le header mobile <= 64px", async () => {
     const shellCss = readFileSync(resolve(process.cwd(), "src/styles/shell.css"), "utf8");
+    const appCss = readFileSync(resolve(process.cwd(), "src/styles/app.css"), "utf8");
     const airgapSession = makeAuthStatus({
       auth_mode: "oidc",
       remote_mode: true,
@@ -208,11 +209,25 @@ describe("M313 Phase 1 — Shell / TopBar / PersistentWorkspaceBanner / Overview
     expect(connTrigger).toHaveAttribute("data-merged-with-health", "true");
 
     // 3. Règle CSS mobile <= 64px sur une rangée + non-enroulement des labels contextuels desktop
+    //    + exclusion stricte de [data-single-row-mobile="true"] dans app.css (@media max-width: 560px)
+    //    pour empêcher :has(.shell-context-v2):has(.remote-session-controls) de renvoyer .shell-tools en rangée 2.
     expect(shellCss).toMatch(
       /header\.top-header\.project-topbar\[data-single-row-mobile="true"\][\s\S]*max-height:\s*64px;/,
     );
     expect(shellCss).toMatch(
+      /header\.top-header\.project-topbar\[data-single-row-mobile="true"\][\s\S]*>\s*\.shell-tools\s*\{[\s\S]*grid-column:\s*2;[\s\S]*grid-row:\s*1;[\s\S]*justify-self:\s*end;/,
+    );
+    expect(shellCss).toMatch(
+      /header\.top-header\.project-topbar\[data-single-row-mobile="true"\][\s\S]*>\s*\.shell-tools\s*>\s*\[data-testid="theme-toggle"\]\s*\{[\s\S]*margin-inline-start:\s*0;/,
+    );
+    expect(shellCss).toMatch(
       /\.project-topbar \.shell-context-choice \.smart-field-label[\s\S]*white-space:\s*nowrap;/,
+    );
+    expect(appCss).toMatch(
+      /@media \(max-width:\s*560px\)[\s\S]*header\.top-header\.project-topbar:not\(\[data-single-row-mobile="true"\]\):has\(\s*\.shell-context-v2\s*\):has\(\s*\.remote-session-controls\s*\)/,
+    );
+    expect(appCss).toMatch(
+      /@media \(min-width:\s*641px\)[\s\S]*\.app-shell\[data-compact-nav="true"\][\s\S]*header\.top-header\.project-topbar:has\(\s*\.shell-context-v2\s*\):has\(\s*\.remote-session-controls\s*\)/,
     );
     await waitFor(() => {
       expect(transport.queries("GetHealth").length).toBeGreaterThanOrEqual(1);
