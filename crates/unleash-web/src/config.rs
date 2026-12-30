@@ -74,6 +74,12 @@ pub const ENV_OIDC_CLIENT_SECRET_FILE: &str = "OIDC_CLIENT_SECRET_FILE";
 /// Alias compatible Unleash de [`ENV_OIDC_CLIENT_SECRET_FILE`].
 pub const ENV_UNLEASH_OIDC_CLIENT_SECRET_FILE: &str = "UNLEASH_OIDC_CLIENT_SECRET_FILE";
 
+/// Variable d'environnement prioritaire surchargeant l'identifiant client OIDC (`client_id`, M315).
+pub const ENV_OIDC_CLIENT_ID: &str = "OIDC_CLIENT_ID";
+
+/// Alias compatible Unleash de [`ENV_OIDC_CLIENT_ID`].
+pub const ENV_UNLEASH_OIDC_CLIENT_ID: &str = "UNLEASH_OIDC_CLIENT_ID";
+
 /// Variables d'environnement secrètes LLM Cloud strictement interdites en mode Airgap (`ARB-2`, M189).
 const AIRGAP_FORBIDDEN_CLOUD_LLM_ENV_NAMES: &[&str] = &[
     "OPENAI_API_KEY",
@@ -132,6 +138,35 @@ where
         }
     }
     Ok(configured.map(Path::to_path_buf))
+}
+
+/// Résout l'identifiant effectif du client OIDC (`OIDC_CLIENT_ID` ->
+/// `UNLEASH_OIDC_CLIENT_ID` -> valeur TOML `client_id`, M315).
+///
+/// Échoue en mode fail-closed si une variable d'environnement est définie mais vide/blanche,
+/// dépasse 256 octets ou contient un caractère de contrôle.
+///
+/// # Errors
+/// Retourne [`WebError::Config`] si une variable d'environnement configurée est vide ou invalide.
+pub fn resolve_oidc_client_id_from_lookup<F>(
+    configured: &str,
+    lookup: F,
+) -> Result<String, WebError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    for env_name in [ENV_OIDC_CLIENT_ID, ENV_UNLEASH_OIDC_CLIENT_ID] {
+        if let Some(raw) = lookup(env_name) {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.len() > 256 || trimmed.chars().any(char::is_control) {
+                return Err(WebError::Config(format!(
+                    "{env_name} invalide ou vide (refus fail-closed)"
+                )));
+            }
+            return Ok(trimmed.to_owned());
+        }
+    }
+    Ok(configured.to_owned())
 }
 
 fn origin_host_is_airgap(origin: &NormalizedOrigin) -> bool {
@@ -542,8 +577,57 @@ impl Default for TrustedProxyConfig {
     }
 }
 
-/// Durée maximale par défaut de dérive d'horloge acceptée pour `x-aiguard-auth-ts` (5 minutes).
-pub const DEFAULT_AIGUARD_PROXY_MAX_CLOCK_SKEW_SECS: u64 = 300;
+/// Variable d'environnement épinglant la génération attendue du workspace AI-Guard (`u64 >= 1`, M315).
+pub const ENV_AIGUARD_WORKSPACE_GENERATION: &str = "AIGUARD_WORKSPACE_GENERATION";
+
+/// Résout la génération attendue du workspace AI-Guard (`AIGUARD_WORKSPACE_GENERATION`, M315).
+///
+/// Échoue en mode fail-closed si la variable est définie mais vide, nulle (`0`), non entière,
+/// ou divergente d'une `expected_generation` déjà épinglée en configuration.
+///
+/// # Errors
+/// Retourne [`WebError::Config`] si la génération configurée ou fournie par l'environnement est invalide.
+pub fn resolve_aiguard_workspace_generation_from_lookup<F>(
+    configured: Option<u64>,
+    lookup: F,
+) -> Result<Option<u64>, WebError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    if let Some(0) = configured {
+        return Err(WebError::Config(String::from(
+            "auth.persistent_confined_ui.expected_generation doit être >= 1",
+        )));
+    }
+    if let Some(raw) = lookup(ENV_AIGUARD_WORKSPACE_GENERATION) {
+        let trimmed = raw.trim();
+        let parsed = trimmed.parse::<u64>().map_err(|_| {
+            WebError::Config(format!(
+                "{ENV_AIGUARD_WORKSPACE_GENERATION} invalide (entier u64 >= 1 requis)"
+            ))
+        })?;
+        if parsed == 0 {
+            return Err(WebError::Config(format!(
+                "{ENV_AIGUARD_WORKSPACE_GENERATION} doit être >= 1 (reçu 0)"
+            )));
+        }
+        if let Some(existing) = configured
+            && existing != parsed
+        {
+            return Err(WebError::Config(format!(
+                "incohérence de génération AI-Guard : config={existing} != {ENV_AIGUARD_WORKSPACE_GENERATION}={parsed}"
+            )));
+        }
+        return Ok(Some(parsed));
+    }
+    Ok(configured)
+}
+
+/// Durée maximale par défaut de dérive d'horloge acceptée pour `x-aiguard-auth-ts` (60 secondes, M315).
+pub const DEFAULT_AIGUARD_PROXY_MAX_CLOCK_SKEW_SECS: u64 = 60;
+
+/// Borne supérieure stricte de dérive d'horloge acceptée pour `x-aiguard-auth-ts` (300 secondes, M315).
+pub const MAX_AIGUARD_PROXY_CLOCK_SKEW_SECS: u64 = 300;
 
 /// Configuration du profil `persistent_confined_ui` (`Mandat 42` / `aifm.persistent-workspace.v1`).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -572,9 +656,14 @@ pub struct PersistentConfinedUiConfig {
     /// Indique si la saisie de clés API locales est autorisée (toujours `false` par défaut en mode confiné).
     #[serde(default)]
     pub allow_local_api_keys: bool,
-    /// Fenêtre maximale d'écart d'horloge acceptée sur `x-aiguard-auth-ts` (`5..=3600`, défaut `300`).
+    /// Fenêtre maximale d'écart d'horloge acceptée sur `x-aiguard-auth-ts` (`5..=300`, défaut `60`).
     #[serde(default = "default_aiguard_proxy_max_clock_skew_secs")]
     pub max_clock_skew_secs: u64,
+    /// Génération attendue du workspace persistant épinglée au démarrage (`AIGUARD_WORKSPACE_GENERATION`, M315).
+    /// Lorsque définie (`Some(g)` avec `g >= 1`), toute requête portant `x-aiguard-generation != g`
+    /// est rejetée fail-closed (`401 Unauthorized`).
+    #[serde(default)]
+    pub expected_generation: Option<u64>,
     /// Identifiant UUID optionnel du workspace métier/données épinglé au démarrage
     /// (`AIGUARD_DATA_WORKSPACE_ID` / `AIFM_DATA_WORKSPACE_ID`, `ovpt.workspaces.v1`, Mandat 55).
     /// Distinct de `workspace_id` (`AIGUARD_WORKSPACE_ID`, identifiant de l'Atelier persistant).
@@ -604,6 +693,7 @@ impl fmt::Debug for PersistentConfinedUiConfig {
             .field("c14_relay_configured", &self.c14_relay_configured)
             .field("allow_local_api_keys", &self.allow_local_api_keys)
             .field("max_clock_skew_secs", &self.max_clock_skew_secs)
+            .field("expected_generation", &self.expected_generation)
             .field("data_workspace_id", &self.data_workspace_id)
             .field("data_workspace_slug", &self.data_workspace_slug)
             .field("data_workspace_label", &self.data_workspace_label)
@@ -826,17 +916,31 @@ impl WebConfig {
         if self.auth_mode == AuthMode::Oidc
             && let Some(ref mut oidc) = self.auth.oidc
         {
+            let env_lookup = |key: &str| {
+                env_vars
+                    .iter()
+                    .rev()
+                    .find(|(k, _)| k == key)
+                    .map(|(_, v)| v.clone())
+            };
+            oidc.client_id = resolve_oidc_client_id_from_lookup(&oidc.client_id, env_lookup)?;
             let resolved = resolve_oidc_client_secret_file_from_lookup(
                 oidc.client_secret_file.as_deref(),
-                |key| {
+                env_lookup,
+            )?;
+            oidc.client_secret_file = resolved;
+        }
+        if self.auth_mode == AuthMode::PersistentConfinedUi
+            && let Some(ref mut pc) = self.auth.persistent_confined_ui
+        {
+            pc.expected_generation =
+                resolve_aiguard_workspace_generation_from_lookup(pc.expected_generation, |key| {
                     env_vars
                         .iter()
                         .rev()
                         .find(|(k, _)| k == key)
                         .map(|(_, v)| v.clone())
-                },
-            )?;
-            oidc.client_secret_file = resolved;
+                })?;
         }
         self.validate_no_claude_paths()?;
         self.validate_numeric_bounds()?;
@@ -1212,10 +1316,15 @@ impl WebConfig {
                 "auth.persistent_confined_ui.owner_principal_id invalide",
             )));
         }
-        if !(5..=3_600).contains(&pc.max_clock_skew_secs) {
+        if !(5..=MAX_AIGUARD_PROXY_CLOCK_SKEW_SECS).contains(&pc.max_clock_skew_secs) {
             return Err(WebError::Config(format!(
-                "auth.persistent_confined_ui.max_clock_skew_secs={} hors bornes (5..=3600)",
+                "auth.persistent_confined_ui.max_clock_skew_secs={} hors bornes (5..={MAX_AIGUARD_PROXY_CLOCK_SKEW_SECS})",
                 pc.max_clock_skew_secs
+            )));
+        }
+        if let Some(0) = pc.expected_generation {
+            return Err(WebError::Config(String::from(
+                "auth.persistent_confined_ui.expected_generation doit être >= 1",
             )));
         }
         if let Some(ref ret) = pc.return_url {

@@ -138,6 +138,7 @@ struct PersistentUiRuntimeConfig {
     data_workspace_slug: Option<String>,
     data_workspace_label: Option<String>,
     allow_public_workspace_read: bool,
+    expected_generation: Option<u64>,
     proxy_auth_key_file: PathBuf,
     mtls_dir: Option<PathBuf>,
     c14_relay_token_file: Option<PathBuf>,
@@ -269,6 +270,7 @@ pub async fn run_persistent_ui(
                 c14_relay_configured,
                 allow_local_api_keys: false,
                 max_clock_skew_secs: unleash_web::DEFAULT_AIGUARD_PROXY_MAX_CLOCK_SKEW_SECS,
+                expected_generation: cfg.expected_generation,
                 data_workspace_id: cfg.data_workspace_id,
                 data_workspace_slug: cfg.data_workspace_slug.clone(),
                 data_workspace_label: cfg.data_workspace_label.clone(),
@@ -395,6 +397,32 @@ fn resolve_runtime_config(
             "AIGUARD_OWNER_PRINCIPAL_ID invalide",
         )));
     }
+
+    let expected_generation = match std::env::var(unleash_web::ENV_AIGUARD_WORKSPACE_GENERATION) {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            let parsed = trimmed.parse::<u64>().map_err(|_| {
+                CliError::InvalidArgument(format!(
+                    "{} invalide (entier u64 >= 1 requis)",
+                    unleash_web::ENV_AIGUARD_WORKSPACE_GENERATION
+                ))
+            })?;
+            if parsed == 0 {
+                return Err(CliError::InvalidArgument(format!(
+                    "{} doit être >= 1 (reçu 0)",
+                    unleash_web::ENV_AIGUARD_WORKSPACE_GENERATION
+                )));
+            }
+            Some(parsed)
+        }
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(CliError::InvalidArgument(format!(
+                "{} non UTF-8",
+                unleash_web::ENV_AIGUARD_WORKSPACE_GENERATION
+            )));
+        }
+    };
 
     let proxy_auth_key_file = read_env_trimmed("AIGUARD_PROXY_AUTH_KEY_FILE")
         .map_or_else(|| PathBuf::from(DEFAULT_PROXY_AUTH_KEY_FILE), PathBuf::from);
@@ -537,6 +565,7 @@ fn resolve_runtime_config(
         data_workspace_slug,
         data_workspace_label,
         allow_public_workspace_read,
+        expected_generation,
         proxy_auth_key_file,
         mtls_dir,
         c14_relay_token_file,
@@ -1439,6 +1468,7 @@ mod tests {
             data_workspace_slug: data_ws.map(|_| String::from("ws-rh")),
             data_workspace_label: data_ws.map(|_| String::from("RH")),
             allow_public_workspace_read: false,
+            expected_generation: None,
             proxy_auth_key_file: PathBuf::from("/run/secrets/hmac.key"),
             mtls_dir: None,
             c14_relay_token_file: None,
