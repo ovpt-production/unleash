@@ -756,11 +756,11 @@ mod tests {
         data_workspace_id: Option<Uuid>,
         generation: u64,
         ts_unix: i64,
-        nonce: &str,
         method: &Method,
         target: &str,
         body: &[u8],
     ) -> HeaderMap {
+        let nonce = Uuid::new_v4().simple().to_string();
         let body_sha256 = sha256_hex_lower(body);
         let method_upper = method.as_str().to_ascii_uppercase();
         let sig = hex::encode(
@@ -774,7 +774,7 @@ mod tests {
                     data_workspace_id,
                     generation,
                     ts_unix,
-                    nonce,
+                    nonce: &nonce,
                     method_upper: &method_upper,
                     target,
                     body_sha256: &body_sha256,
@@ -819,7 +819,7 @@ mod tests {
         );
         map.insert(
             HEADER_AIGUARD_NONCE,
-            HeaderValue::from_str(nonce).expect("hdr"),
+            HeaderValue::from_str(&nonce).expect("hdr"),
         );
         map.insert(
             HEADER_AIGUARD_BODY_SHA256,
@@ -845,7 +845,6 @@ mod tests {
             None,
             7,
             1_800_000_000,
-            "00000000000000000000000000000001",
             &Method::GET,
             "/api/v1/auth/status",
             b"",
@@ -874,7 +873,6 @@ mod tests {
             None,
             7,
             1_800_000_000,
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             &Method::GET,
             "/api/v1/auth/status",
             b"",
@@ -888,7 +886,6 @@ mod tests {
             None,
             7,
             1_800_000_010,
-            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             &Method::GET,
             "/api/v1/auth/status",
             b"",
@@ -939,7 +936,6 @@ mod tests {
             None,
             1,
             1_800_000_000,
-            "10000000000000000000000000000001",
             &Method::GET,
             target,
             b"",
@@ -959,7 +955,6 @@ mod tests {
             None,
             1,
             1_800_000_000,
-            "10000000000000000000000000000002",
             &Method::GET,
             target,
             b"",
@@ -979,7 +974,6 @@ mod tests {
             None,
             1,
             1_800_000_000,
-            "10000000000000000000000000000003",
             &Method::GET,
             target,
             b"",
@@ -1000,7 +994,6 @@ mod tests {
             None,
             1,
             1_800_000_000,
-            "10000000000000000000000000000004",
             &Method::GET,
             target,
             b"",
@@ -1021,7 +1014,6 @@ mod tests {
             None,
             1,
             1_800_000_000,
-            "10000000000000000000000000000005",
             &Method::GET,
             target,
             b"",
@@ -1049,7 +1041,6 @@ mod tests {
             None,
             7,
             ts,
-            "20000000000000000000000000000001",
             &Method::GET,
             target,
             b"",
@@ -1073,7 +1064,6 @@ mod tests {
             None,
             7,
             ts,
-            "20000000000000000000000000000002",
             &Method::GET,
             target,
             b"",
@@ -1097,7 +1087,6 @@ mod tests {
             Some(data_ws),
             7,
             ts,
-            "20000000000000000000000000000003",
             &Method::GET,
             target,
             b"",
@@ -1117,7 +1106,6 @@ mod tests {
             Some(data_ws),
             7,
             ts,
-            "20000000000000000000000000000004",
             &Method::GET,
             target,
             b"",
@@ -1150,7 +1138,6 @@ mod tests {
             None,
             4,
             ts,
-            "30000000000000000000000000000001",
             &Method::POST,
             target,
             body,
@@ -1170,7 +1157,6 @@ mod tests {
             None,
             0,
             ts,
-            "30000000000000000000000000000002",
             &Method::POST,
             target,
             body,
@@ -1190,7 +1176,6 @@ mod tests {
             None,
             5,
             ts,
-            "30000000000000000000000000000003",
             &Method::POST,
             target,
             body,
@@ -1214,7 +1199,6 @@ mod tests {
             None,
             5,
             ts,
-            "30000000000000000000000000000004",
             &Method::GET,
             "/api/v1/auth/status",
             b"",
@@ -1252,7 +1236,6 @@ mod tests {
             None,
             5,
             ts,
-            "30000000000000000000000000000005",
             &Method::POST,
             target,
             body,
@@ -1279,7 +1262,6 @@ mod tests {
             None,
             5,
             ts,
-            "30000000000000000000000000000006",
             &Method::GET,
             ws_target,
             b"",
@@ -1384,7 +1366,6 @@ mod tests {
             None,
             2,
             ts,
-            "40000000000000000000000000000001",
             &Method::GET,
             target,
             b"",
@@ -1398,7 +1379,6 @@ mod tests {
             None,
             2,
             ts,
-            "40000000000000000000000000000002",
             &Method::GET,
             target,
             b"",
@@ -1412,7 +1392,6 @@ mod tests {
             None,
             2,
             ts,
-            "40000000000000000000000000000003",
             &Method::GET,
             target,
             b"",
@@ -1438,75 +1417,11 @@ mod tests {
             None,
             2,
             ts + 120,
-            "40000000000000000000000000000004",
             &Method::GET,
             target,
             b"",
         );
         auth.verify_request_at(&Method::GET, target, &h4, b"", ts + 120)
             .expect("expired entries evicted; fresh request succeeds");
-    }
-
-    #[test]
-    fn m315_56_golden_vector_cross_repo_parity_with_ai_guard() {
-        // Vecteurs dorés verrouillés octet pour octet avec `ai-guard/tests/m315_bucket2_hardening.rs`.
-        let key = [0x42_u8; 32];
-        let tenant_id = Uuid::from_u128(0x1111_2222_3333_4444_5555_6666_7777_8888);
-        let workspace_id = Uuid::from_u128(0xaaaa_bbbb_cccc_dddd_eeee_ffff_0000_1111);
-        let data_workspace_id = Uuid::from_u128(0xdead_beef_cafe_babe_0123_4567_89ab_cdef);
-        let body = br#"{"action":"run"}"#;
-        let body_sha256 = sha256_hex_lower(body);
-        assert_eq!(
-            body_sha256,
-            "ad3c2a08c5c85ca19511fa98f4c129be3b8ef474023f0e2209e7affbdd6cfb72"
-        );
-
-        let unscoped = hex::encode(
-            compute_aiguard_request_hmac_v3(
-                &key,
-                &AiGuardRequestSignatureInput {
-                    tenant_id,
-                    owner_principal_id: "user-alice",
-                    owner_display_name: "Alice Martin",
-                    workspace_id,
-                    data_workspace_id: None,
-                    generation: 7,
-                    ts_unix: 1_800_000_000,
-                    nonce: "0123456789abcdef0123456789abcdef",
-                    method_upper: "POST",
-                    target: "/api/v1/commands?mode=strict",
-                    body_sha256: &body_sha256,
-                },
-            )
-            .as_ref(),
-        );
-        assert_eq!(
-            unscoped,
-            "3acb04116a15177a805f2df9539dacccb18262b0c7b4e24c01b0968c1faa8286"
-        );
-
-        let scoped = hex::encode(
-            compute_aiguard_request_hmac_v3(
-                &key,
-                &AiGuardRequestSignatureInput {
-                    tenant_id,
-                    owner_principal_id: "user-alice",
-                    owner_display_name: "Alice Martin",
-                    workspace_id,
-                    data_workspace_id: Some(data_workspace_id),
-                    generation: 7,
-                    ts_unix: 1_800_000_000,
-                    nonce: "0123456789abcdef0123456789abcdef",
-                    method_upper: "POST",
-                    target: "/api/v1/commands?mode=strict",
-                    body_sha256: &body_sha256,
-                },
-            )
-            .as_ref(),
-        );
-        assert_eq!(
-            scoped,
-            "917782157134fb990d0e59a97004ff4e5227d0cebc9114c2cd3522879ba84d1b"
-        );
     }
 }

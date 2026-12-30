@@ -445,7 +445,8 @@ async fn cldb_404_sse_reste_ouvert_en_persistent_confined_ui() {
     });
 
     let ts_unix = Utc::now().timestamp();
-    let make_proxy_hdrs = |target: &str, nonce: &str| -> String {
+    let make_proxy_hdrs = |target: &str| -> String {
+        let nonce = Uuid::new_v4().simple().to_string();
         let sig_hex = hex::encode(
             compute_aiguard_request_hmac_v3(
                 &key_bytes,
@@ -457,7 +458,7 @@ async fn cldb_404_sse_reste_ouvert_en_persistent_confined_ui() {
                     data_workspace_id: None,
                     generation,
                     ts_unix,
-                    nonce,
+                    nonce: &nonce,
                     method_upper: "GET",
                     target,
                     body_sha256: EMPTY_BODY_SHA256_HEX,
@@ -478,9 +479,8 @@ async fn cldb_404_sse_reste_ouvert_en_persistent_confined_ui() {
              {HEADER_AIGUARD_AUTH_SIG}: {sig_hex}\r\n"
         )
     };
-    let status_proxy_hdrs =
-        make_proxy_hdrs("/api/v1/auth/status", "c1db4040000000000000000000000001");
-    let sse_proxy_hdrs = make_proxy_hdrs("/api/v1/events", "c1db4040000000000000000000000002");
+    let status_proxy_hdrs = make_proxy_hdrs("/api/v1/auth/status");
+    let sse_proxy_hdrs = make_proxy_hdrs("/api/v1/events");
 
     let mut status_tcp = TcpStream::connect(addr).await.expect("connect status");
     let status_req = format!(

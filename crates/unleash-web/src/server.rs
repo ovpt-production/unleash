@@ -5446,7 +5446,7 @@ mod tests {
 
         let now_ts = chrono::Utc::now().timestamp();
         let target = format!("{base_path}/api/v1/auth/status");
-        let nonce = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+        let nonce = uuid::Uuid::new_v4().simple().to_string();
         let sig = hex::encode(
             ap::compute_aiguard_request_hmac_v3(
                 hmac_key,
@@ -5458,7 +5458,7 @@ mod tests {
                     data_workspace_id: None,
                     generation: 1,
                     ts_unix: now_ts,
-                    nonce,
+                    nonce: &nonce,
                     method_upper: "GET",
                     target: &target,
                     body_sha256: ap::EMPTY_BODY_SHA256_HEX,
@@ -5475,7 +5475,7 @@ mod tests {
             .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
             .header(ap::HEADER_AIGUARD_GENERATION, "1")
             .header(ap::HEADER_AIGUARD_AUTH_TS, now_ts.to_string())
-            .header(ap::HEADER_AIGUARD_NONCE, nonce)
+            .header(ap::HEADER_AIGUARD_NONCE, &nonce)
             .header(ap::HEADER_AIGUARD_BODY_SHA256, ap::EMPTY_BODY_SHA256_HEX)
             .header(ap::HEADER_AIGUARD_AUTH_SIG, sig)
             .send()
