@@ -3474,13 +3474,10 @@ export function WorkflowDraftsSection({
                         }
                         reportId = valReceipt.result_ref || valReceipt.aggregate_id || valId;
                         try {
-                          const rep = await transport.executeQuery(
-                            "GetWorkflowValidation",
-                            {
-                              project_id: activeProject,
-                              payload: { validation_report_id: reportId },
-                            },
-                          );
+                          const rep = await transport.executeQuery("GetWorkflowValidation", {
+                            project_id: activeProject,
+                            payload: { validation_report_id: reportId },
+                          });
                           const repRec = asOptionalRecord(rep.result);
                           const repStatus = repRec ? readString(repRec, "status") : "";
                           if (repStatus && repStatus !== "valid") {

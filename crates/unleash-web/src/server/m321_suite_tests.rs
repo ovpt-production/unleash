@@ -83,7 +83,9 @@ async fn m321_suite_pending_summary_and_commands_enforce_hmac_v3_and_return_cano
                 owner_principal_id: String::from("m321-owner"),
                 proxy_auth_key_file: key_file,
                 workspace_label: Some(String::from("Atelier M321")),
-                return_url: Some(String::from("https://ai-guard.dev.k8s.home.arpa/workspaces")),
+                return_url: Some(String::from(
+                    "https://ai-guard.dev.k8s.home.arpa/workspaces",
+                )),
                 model_profile_id: None,
                 c14_relay_configured: true,
                 allow_local_api_keys: false,
@@ -199,14 +201,8 @@ async fn m321_suite_pending_summary_and_commands_enforce_hmac_v3_and_return_cano
     }))
     .expect("serialize pub");
     // Missing CSRF header MUST be rejected (403)
-    let (ts2_no_csrf, nonce2_no_csrf, body_sha2_no_csrf, sig2_no_csrf) = sign_aiguard_v3(
-        &hmac_key,
-        tenant_id,
-        ws_id,
-        "POST",
-        pub_target,
-        &pub_body,
-    );
+    let (ts2_no_csrf, nonce2_no_csrf, body_sha2_no_csrf, sig2_no_csrf) =
+        sign_aiguard_v3(&hmac_key, tenant_id, ws_id, "POST", pub_target, &pub_body);
     let no_csrf_resp = http
         .post(format!("http://{addr}{pub_target}"))
         .header(http::header::ORIGIN, format!("http://{addr}"))
@@ -227,14 +223,8 @@ async fn m321_suite_pending_summary_and_commands_enforce_hmac_v3_and_return_cano
         .expect("POST without csrf");
     assert_eq!(no_csrf_resp.status().as_u16(), 403);
 
-    let (ts2, nonce2, body_sha2, sig2) = sign_aiguard_v3(
-        &hmac_key,
-        tenant_id,
-        ws_id,
-        "POST",
-        pub_target,
-        &pub_body,
-    );
+    let (ts2, nonce2, body_sha2, sig2) =
+        sign_aiguard_v3(&hmac_key, tenant_id, ws_id, "POST", pub_target, &pub_body);
     let pub_resp = http
         .post(format!("http://{addr}{pub_target}"))
         .header(http::header::ORIGIN, format!("http://{addr}"))
@@ -343,6 +333,138 @@ async fn m321_suite_pending_summary_and_commands_enforce_hmac_v3_and_return_cano
         .await
         .expect("POST inject");
     assert_eq!(inject_resp.status().as_u16(), 400);
+
+    // 6. W-04: Signed HMAC v3 POST /api/v1/command/SendArtifactToHector returns structured fallback
+    let hector_target = "/api/v1/command/SendArtifactToHector";
+    let hector_body = serde_json::to_vec(&json!({
+        "mission_id": "mission-q4-42",
+        "title": "Rapport FinOps Q4",
+        "content_markdown": "# Synthèse Q4\nOK.",
+        "artifact_kind": "report",
+        "workspace": "finance-2026"
+    }))
+    .expect("serialize hector");
+    let (ts5, nonce5, body_sha5, sig5) = sign_aiguard_v3(
+        &hmac_key,
+        tenant_id,
+        ws_id,
+        "POST",
+        hector_target,
+        &hector_body,
+    );
+    let hector_resp = http
+        .post(format!("http://{addr}{hector_target}"))
+        .header(http::header::ORIGIN, format!("http://{addr}"))
+        .header(crate::CSRF_HEADER_NAME, &csrf_token)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(ap::HEADER_AIGUARD_AUTH_VERSION, ap::AIGUARD_AUTH_VERSION_V3)
+        .header(ap::HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+        .header(ap::HEADER_AIGUARD_OWNER_PRINCIPAL, "m321-owner")
+        .header(ap::HEADER_AIGUARD_OWNER_DISPLAY_NAME, "M321 Owner")
+        .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
+        .header(ap::HEADER_AIGUARD_GENERATION, "1")
+        .header(ap::HEADER_AIGUARD_AUTH_TS, ts5.to_string())
+        .header(ap::HEADER_AIGUARD_NONCE, &nonce5)
+        .header(ap::HEADER_AIGUARD_BODY_SHA256, &body_sha5)
+        .header(ap::HEADER_AIGUARD_AUTH_SIG, &sig5)
+        .body(hector_body)
+        .send()
+        .await
+        .expect("POST SendArtifactToHector");
+    assert_eq!(hector_resp.status().as_u16(), 200);
+    let hector_json: crate::suite::SendArtifactToHectorResponse =
+        serde_json::from_str(&hector_resp.text().await.expect("hector body")).expect("hector json");
+    assert_eq!(hector_json.status, "deep_link_fallback");
+    assert_eq!(hector_json.hector_params.from, "unleash");
+    assert_eq!(hector_json.hector_params.action, "attach");
+    assert_eq!(hector_json.hector_params.inspect, "mission-q4-42");
+
+    // 7. B-07: POST /api/v1/suite/emergency-revoke fails closed without auth (401), requires MFA Step-Up (428) on browser session, and succeeds (200) with X-AIGuard-Step-Up
+    let rev_target = "/api/v1/suite/emergency-revoke";
+    let rev_body = serde_json::to_vec(&json!({
+        "subject": "m321-owner",
+        "confirm_subject": "m321-owner",
+        "reason": "Incident de sécurité critique",
+        "revocation_receipt_id": "rev-m321-001"
+    }))
+    .expect("serialize revoke");
+
+    // 7a. Unauthenticated -> 401
+    let unauth_rev = http
+        .post(format!("http://{addr}{rev_target}"))
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(rev_body.clone())
+        .send()
+        .await
+        .expect("unauth revoke");
+    assert_eq!(unauth_rev.status().as_u16(), 401);
+
+    // 7b. Invalid bridge token -> 401 (fail-closed)
+    let bad_bridge_rev = http
+        .post(format!("http://{addr}{rev_target}"))
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(crate::suite::SUITE_BRIDGE_TOKEN_HEADER, "invalid-token")
+        .header(crate::suite::SUITE_ACTOR_SUB_HEADER, "admin-sec")
+        .body(rev_body.clone())
+        .send()
+        .await
+        .expect("bad bridge revoke");
+    assert_eq!(bad_bridge_rev.status().as_u16(), 401);
+
+    // 7c. Authenticated session without X-AIGuard-Step-Up -> 428 Precondition Required
+    let (ts6, nonce6, body_sha6, sig6) =
+        sign_aiguard_v3(&hmac_key, tenant_id, ws_id, "POST", rev_target, &rev_body);
+    let no_mfa_rev = http
+        .post(format!("http://{addr}{rev_target}"))
+        .header(http::header::ORIGIN, format!("http://{addr}"))
+        .header(crate::CSRF_HEADER_NAME, &csrf_token)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(ap::HEADER_AIGUARD_AUTH_VERSION, ap::AIGUARD_AUTH_VERSION_V3)
+        .header(ap::HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+        .header(ap::HEADER_AIGUARD_OWNER_PRINCIPAL, "m321-owner")
+        .header(ap::HEADER_AIGUARD_OWNER_DISPLAY_NAME, "M321 Owner")
+        .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
+        .header(ap::HEADER_AIGUARD_GENERATION, "1")
+        .header(ap::HEADER_AIGUARD_AUTH_TS, ts6.to_string())
+        .header(ap::HEADER_AIGUARD_NONCE, &nonce6)
+        .header(ap::HEADER_AIGUARD_BODY_SHA256, &body_sha6)
+        .header(ap::HEADER_AIGUARD_AUTH_SIG, &sig6)
+        .body(rev_body.clone())
+        .send()
+        .await
+        .expect("no mfa revoke");
+    assert_eq!(no_mfa_rev.status().as_u16(), 428);
+
+    // 7d. Authenticated session WITH X-AIGuard-Step-Up -> 200 revoked + audit receipt
+    let (ts7, nonce7, body_sha7, sig7) =
+        sign_aiguard_v3(&hmac_key, tenant_id, ws_id, "POST", rev_target, &rev_body);
+    let ok_rev = http
+        .post(format!("http://{addr}{rev_target}"))
+        .header(http::header::ORIGIN, format!("http://{addr}"))
+        .header(crate::CSRF_HEADER_NAME, &csrf_token)
+        .header(crate::suite::MFA_STEP_UP_HEADER, "loa2-verified-token")
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(ap::HEADER_AIGUARD_AUTH_VERSION, ap::AIGUARD_AUTH_VERSION_V3)
+        .header(ap::HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+        .header(ap::HEADER_AIGUARD_OWNER_PRINCIPAL, "m321-owner")
+        .header(ap::HEADER_AIGUARD_OWNER_DISPLAY_NAME, "M321 Owner")
+        .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
+        .header(ap::HEADER_AIGUARD_GENERATION, "1")
+        .header(ap::HEADER_AIGUARD_AUTH_TS, ts7.to_string())
+        .header(ap::HEADER_AIGUARD_NONCE, &nonce7)
+        .header(ap::HEADER_AIGUARD_BODY_SHA256, &body_sha7)
+        .header(ap::HEADER_AIGUARD_AUTH_SIG, &sig7)
+        .body(rev_body)
+        .send()
+        .await
+        .expect("ok revoke");
+    assert_eq!(ok_rev.status().as_u16(), 200);
+    let rev_json: crate::suite::SuiteEmergencyRevokeResponse =
+        serde_json::from_str(&ok_rev.text().await.expect("rev body")).expect("rev json");
+    assert_eq!(rev_json.app, "unleash");
+    assert_eq!(rev_json.status, "revoked");
+    assert_eq!(rev_json.subject, "m321-owner");
+    assert_eq!(rev_json.revocation_receipt_id, "rev-m321-001");
 
     let _ = stop_tx.send(());
     let _ = handle.await;

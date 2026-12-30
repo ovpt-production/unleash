@@ -34,9 +34,13 @@ export type OvptSuiteAction =
   | "logs"
   | "health"
   | "compare"
-  | "handoff";
+  | "handoff"
+  | "import"
+  | "provision"
+  | "revoke";
 
-export type OvptSuiteBlockReason = "egress" | "approval" | "model" | "quota" | "secret" | "kill";
+export type OvptSuiteBlockReason =
+  "egress" | "approval" | "model" | "quota" | "secret" | "kill" | "policy";
 
 export interface OvptSuiteAppLink {
   readonly id: OvptAppId;
@@ -87,7 +91,7 @@ const KNOWN_APP_IDS = new Set<string>([
   "ops-console",
 ]);
 
-const ALLOWED_ACTIONS = new Set<string>([
+export const OVPT_ALLOWED_ACTIONS: ReadonlySet<string> = new Set<string>([
   "index",
   "attach",
   "review",
@@ -105,9 +109,23 @@ const ALLOWED_ACTIONS = new Set<string>([
   "health",
   "compare",
   "handoff",
+  "import",
+  "provision",
+  "revoke",
 ]);
 
-const ALLOWED_REASONS = new Set<string>(["egress", "approval", "model", "quota", "secret", "kill"]);
+export const OVPT_ALLOWED_REASONS: ReadonlySet<string> = new Set<string>([
+  "egress",
+  "approval",
+  "model",
+  "quota",
+  "secret",
+  "kill",
+  "policy",
+]);
+
+const ALLOWED_ACTIONS = OVPT_ALLOWED_ACTIONS;
+const ALLOWED_REASONS = OVPT_ALLOWED_REASONS;
 
 const MAX_RETURN_URL_LENGTH = 2048;
 
@@ -320,7 +338,7 @@ export function resolveOvptSuiteContext(options: {
         ...ALL_SIX_APPS,
         { id: "ops-console" as const, category: "operations" as const },
       ]) {
-        if (item.id === "ops-console" && publicDemo) continue;
+        if (item.id === "ops-console" && (publicDemo || lane === "standalone")) continue;
         const ov = sanitizeOverrideUrl(overrides[item.id]);
         if (ov) {
           byId[item.id] = ov;
@@ -520,14 +538,7 @@ export function parseSuiteInboundContext(
 }
 
 export type AiGuardBlockKind =
-  | "egress"
-  | "approval"
-  | "model"
-  | "quota"
-  | "secret"
-  | "simulate"
-  | "kill"
-  | "confined";
+  "egress" | "approval" | "model" | "quota" | "secret" | "simulate" | "kill" | "confined";
 
 /**
  * LEV-09 (CROSS-L03): Canonical Unleash -> AI-Guard contextual block deep-link builder.
@@ -545,7 +556,8 @@ export function buildAiGuardBlockDeepLink(
     readonly lang?: string | null;
   },
 ): string | null {
-  const base = sanitizeOverrideUrl(options.aiGuardBaseOverride ?? undefined) ?? suiteCtx.byId["ai-guard"];
+  const base =
+    sanitizeOverrideUrl(options.aiGuardBaseOverride ?? undefined) ?? suiteCtx.byId["ai-guard"];
   if (!base) return null;
 
   const currentHref =
@@ -703,7 +715,7 @@ export function buildUnleashToAifmPromoteSkillLink(
   const currentHref =
     options.returnUrl ?? (typeof window !== "undefined" ? window.location.href : undefined);
   return buildSuiteDeepLink(base, {
-    path: "/console/skills",
+    path: "/skills",
     from: "unleash",
     action: "publish",
     query: `${options.skillSlug}@${options.version}`,

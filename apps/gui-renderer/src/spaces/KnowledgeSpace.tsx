@@ -1123,7 +1123,11 @@ export function KnowledgeSpace({
               </div>
             ) : null}
             {reauthNotice ? (
-              <p className="space-receipt-card space-mb-2" role="status" data-testid="knowledge-reauth-done">
+              <p
+                className="space-receipt-card space-mb-2"
+                role="status"
+                data-testid="knowledge-reauth-done"
+              >
                 {reauthNotice}
               </p>
             ) : null}

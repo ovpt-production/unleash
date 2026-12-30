@@ -666,12 +666,7 @@ export function BudgetSettings({
                   className="control-button control-button-primary"
                   data-testid="budget-save-all"
                   isDisabled={
-                    readOnlySession ||
-                    submitting ||
-                    !authorityReady ||
-                    !settings ||
-                    !canSaveLimit ||
-                    budgetMicros === null
+                    readOnlySession || submitting || !authorityReady || !settings || !canSaveLimit
                   }
                   onPress={() => {
                     if (
@@ -679,8 +674,7 @@ export function BudgetSettings({
                       submitting ||
                       !authorityReady ||
                       !settings ||
-                      !canSaveLimit ||
-                      budgetMicros === null
+                      !canSaveLimit
                     ) {
                       return;
                     }

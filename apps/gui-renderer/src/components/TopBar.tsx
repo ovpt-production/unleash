@@ -640,7 +640,9 @@ export const TopBar = memo(function TopBar(props: Props) {
                           })
                           .catch((err: unknown) => {
                             const msg = err instanceof Error ? err.message : String(err);
-                            setInlineProjectError(t("m321.topbar.inlineProjectError", { error: msg }));
+                            setInlineProjectError(
+                              t("m321.topbar.inlineProjectError", { error: msg }),
+                            );
                           })
                           .finally(() => {
                             setInlineProjectBusy(false);

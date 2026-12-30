@@ -2,10 +2,7 @@
 
 import { AlertTriangle, ArrowLeft, Cpu, Lock, ShieldCheck } from "lucide-react";
 import { useI18n } from "../i18n";
-import {
-  buildAiGuardBlockDeepLink,
-  resolveOvptSuiteContext,
-} from "./suite/ovptSuiteContext";
+import { buildAiGuardBlockDeepLink, resolveOvptSuiteContext } from "./suite/ovptSuiteContext";
 import {
   formatReadableWorkspaceLabel,
   formatWorkspaceScopeTooltip,

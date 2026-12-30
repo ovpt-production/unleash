@@ -862,11 +862,7 @@ function RunDetail({
       (detail.rawState === "blocked" ||
         detail.liveSteps.some((step) => step.state === "awaiting_approval") ||
         feedback?.kind === "refused") ? (
-        <AiGuardBlockCta
-          kind="approval"
-          inspect={detail.runId}
-          compact
-        />
+        <AiGuardBlockCta kind="approval" inspect={detail.runId} compact />
       ) : null}
       {detail && detail.liveSteps.length > 0 ? (
         <div

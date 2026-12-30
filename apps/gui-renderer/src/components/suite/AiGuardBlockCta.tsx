@@ -31,7 +31,9 @@ export function inferAiGuardBlockKind(message: string | null | undefined): AiGua
   if (/(egress|network|réseau|reseau|domain|domaine|firewall|proxy|blocked_host)/i.test(lower)) {
     return "egress";
   }
-  if (/(approval|approbation|validation humaine|awaiting_approval|approval_required)/i.test(lower)) {
+  if (
+    /(approval|approbation|validation humaine|awaiting_approval|approval_required)/i.test(lower)
+  ) {
     return "approval";
   }
   if (/(quota|budget|plafond|rate_limit|credit|credits|exceeded)/i.test(lower)) {

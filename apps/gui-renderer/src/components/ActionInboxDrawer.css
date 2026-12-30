@@ -49,12 +49,24 @@
   position: fixed;
   inset: 0;
   background: rgba(8, 12, 20, 0.45);
-  z-index: 90;
+  z-index: 1200;
   display: flex;
   justify-content: flex-end;
 }
 
+.action-inbox-scrim {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  cursor: default;
+}
+
 .action-inbox-drawer {
+  position: relative;
+  z-index: 1;
   width: min(480px, 100vw);
   height: 100%;
   background: var(--ovpt-surface, var(--surface));
@@ -168,4 +180,23 @@
 .aiguard-block-cta-compact {
   font-size: 0.75rem;
   padding: 4px 8px;
+}
+
+@media (max-width: 640px) {
+  .action-inbox-trigger {
+    min-width: 34px;
+    height: 34px;
+    padding: 0 7px;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .action-inbox-trigger-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }

@@ -1270,10 +1270,7 @@ export function WorkflowCreationWizard({
                     ))}
                   </ol>
                 </div>
-                <div
-                  className="space-subcard space-stack"
-                  data-testid="workflow-inline-csv-import"
-                >
+                <div className="space-subcard space-stack" data-testid="workflow-inline-csv-import">
                   <label className="space-field">
                     <span>{t("m321.workflows.inlineCsvLabel")}</span>
                     <input

@@ -1122,7 +1122,7 @@ export function AgentsSpace({
 
         {!creationOpened ? commandFeedback : null}
         <ParityOperationDrawer
-        requireDiagnosticMode
+          requireDiagnosticMode
           spaceId="agents"
           transport={transport}
           projectId={projectId}

@@ -10,6 +10,8 @@ import { TopBar } from "../components/TopBar";
 import { AiGuardBlockCta, inferAiGuardBlockKind } from "../components/suite/AiGuardBlockCta";
 import { OvptAppSwitcher } from "../components/suite/OvptAppSwitcher";
 import {
+  OVPT_ALLOWED_ACTIONS,
+  OVPT_ALLOWED_REASONS,
   buildAiGuardBlockDeepLink,
   buildUnleashToAifmPromoteSkillLink,
   buildUnleashToHectorArtifactLink,
@@ -130,19 +132,21 @@ describe("M321 LEV-16 & LEV-09 — ovptSuiteContext anti-open-redirect, Airgap &
     expect(demoSuite.byId["ops-console"]).toBeUndefined();
 
     // Autorisés dans la même suite
-    expect(
-      validateSuiteReturnUrl("https://hector.demo.ovpt.test/missions/m-1", demoSuite),
-    ).toBe("https://hector.demo.ovpt.test/missions/m-1");
-    expect(
-      validateSuiteReturnUrl("https://ai-guard.demo.ovpt.test/egress", demoSuite),
-    ).toBe("https://ai-guard.demo.ovpt.test/egress");
+    expect(validateSuiteReturnUrl("https://hector.demo.ovpt.test/missions/m-1", demoSuite)).toBe(
+      "https://hector.demo.ovpt.test/missions/m-1",
+    );
+    expect(validateSuiteReturnUrl("https://ai-guard.demo.ovpt.test/egress", demoSuite)).toBe(
+      "https://ai-guard.demo.ovpt.test/egress",
+    );
 
     // Rejetés fail-closed
     expect(validateSuiteReturnUrl("javascript:alert(1)", demoSuite)).toBeNull();
     expect(validateSuiteReturnUrl("data:text/html,<script>", demoSuite)).toBeNull();
     expect(validateSuiteReturnUrl("//evil.example.com/steal", demoSuite)).toBeNull();
     expect(validateSuiteReturnUrl("https://evil.example.com/phish", demoSuite)).toBeNull();
-    expect(validateSuiteReturnUrl("https://user:pass@hector.demo.ovpt.test/", demoSuite)).toBeNull();
+    expect(
+      validateSuiteReturnUrl("https://user:pass@hector.demo.ovpt.test/", demoSuite),
+    ).toBeNull();
     expect(
       validateSuiteReturnUrl(`https://hector.demo.ovpt.test/${"a".repeat(2100)}`, demoSuite),
     ).toBeNull();
@@ -160,9 +164,9 @@ describe("M321 LEV-16 & LEV-09 — ovptSuiteContext anti-open-redirect, Airgap &
     expect(
       validateSuiteReturnUrl("https://hector.demo.ovpt.test/missions", airgapSuite),
     ).toBeNull();
-    expect(
-      validateSuiteReturnUrl("https://scribe-airgap.k8s.home.arpa/doc/d1", airgapSuite),
-    ).toBe("https://scribe-airgap.k8s.home.arpa/doc/d1");
+    expect(validateSuiteReturnUrl("https://scribe-airgap.k8s.home.arpa/doc/d1", airgapSuite)).toBe(
+      "https://scribe-airgap.k8s.home.arpa/doc/d1",
+    );
   });
 
   it("parseSuiteInboundContext extrait handoff Hector & retour aiguard_resolved tout en filtrant ?return= malveillant", () => {
@@ -212,7 +216,7 @@ describe("M321 LEV-16 & LEV-09 — ovptSuiteContext anti-open-redirect, Airgap &
       lang: "fr",
     });
     expect(egressUrl).toBeTruthy();
-    const parsedEgress = new URL(egressUrl!);
+    const parsedEgress = new URL(egressUrl ?? "");
     expect(parsedEgress.pathname).toBe("/egress");
     expect(parsedEgress.searchParams.get("from")).toBe("unleash");
     expect(parsedEgress.searchParams.get("domain")).toBe("api.stripe.com");
@@ -222,7 +226,7 @@ describe("M321 LEV-16 & LEV-09 — ovptSuiteContext anti-open-redirect, Airgap &
       kind: "quota",
       returnUrl: "https://unleash.demo.ovpt.test/settings/capacity",
     });
-    expect(new URL(quotaUrl!).pathname).toBe("/usage");
+    expect(new URL(quotaUrl ?? "").pathname).toBe("/usage");
 
     const scribeUrl = buildUnleashToScribeDeepLink("https://scribe.demo.ovpt.test", {
       docId: "doc-99",
@@ -230,7 +234,7 @@ describe("M321 LEV-16 & LEV-09 — ovptSuiteContext anti-open-redirect, Airgap &
       returnUrl: "https://unleash.demo.ovpt.test/knowledge",
       lang: "en",
     });
-    const parsedScribe = new URL(scribeUrl!);
+    const parsedScribe = new URL(scribeUrl ?? "");
     expect(parsedScribe.pathname).toBe("/doc/doc-99");
     expect(parsedScribe.searchParams.get("from")).toBe("unleash");
     expect(parsedScribe.searchParams.get("doc")).toBe("doc-99");
@@ -243,7 +247,7 @@ describe("M321 LEV-16 & LEV-09 — ovptSuiteContext anti-open-redirect, Airgap &
       workspace: "finops",
       returnUrl: "https://unleash.demo.ovpt.test/reports",
     });
-    const parsedHector = new URL(hectorUrl!);
+    const parsedHector = new URL(hectorUrl ?? "");
     expect(parsedHector.pathname).toBe("/missions");
     expect(parsedHector.searchParams.get("action")).toBe("attach");
     expect(parsedHector.searchParams.get("inspect")).toBe("m-7");
@@ -253,10 +257,29 @@ describe("M321 LEV-16 & LEV-09 — ovptSuiteContext anti-open-redirect, Airgap &
       version: "0.2.0",
       returnUrl: "https://unleash.demo.ovpt.test/skills",
     });
-    const parsedAifm = new URL(aifmUrl!);
-    expect(parsedAifm.pathname).toBe("/console/skills");
+    const parsedAifm = new URL(aifmUrl ?? "");
+    expect(parsedAifm.pathname).toBe("/skills");
     expect(parsedAifm.searchParams.get("action")).toBe("publish");
     expect(parsedAifm.searchParams.get("q")).toBe("skill.audit@0.2.0");
+
+    // B-06 contract alignment: actions/reasons sets, standalone ops-console exclusion & credential-free overrides
+    expect(OVPT_ALLOWED_ACTIONS.has("import")).toBe(true);
+    expect(OVPT_ALLOWED_ACTIONS.has("provision")).toBe(true);
+    expect(OVPT_ALLOWED_ACTIONS.has("revoke")).toBe(true);
+    expect(OVPT_ALLOWED_REASONS.has("policy")).toBe(true);
+    const standaloneSuite = resolveOvptSuiteContext({
+      currentApp: "unleash",
+      location: { protocol: "https:", hostname: "custom-standalone.company.internal", port: "" },
+      overrides: {
+        "ops-console": "https://ops.company.internal",
+        scribe: "https://user:pass@scribe.company.internal",
+        dam: "https://dam.company.internal",
+      },
+    });
+    expect(standaloneSuite.lane).toBe("standalone");
+    expect(standaloneSuite.byId["ops-console"]).toBeUndefined();
+    expect(standaloneSuite.byId.scribe).toBeUndefined();
+    expect(standaloneSuite.byId.dam).toBe("https://dam.company.internal");
 
     expect(inferAiGuardBlockKind("Egress blocked for domain api.github.com")).toBe("egress");
     expect(inferAiGuardBlockKind("BUDGET_EXHAUSTED quota exceeded")).toBe("quota");
@@ -369,7 +392,11 @@ describe("M321 LEV-11 — Rail, TopBar inline creation, Mobile 390px, Empty CTAs
           ],
           next_cursor: null,
         }),
-        ListWorktrees: okQuery({ items: [], object_format: "sha1", coverage: { status: "complete" } }),
+        ListWorktrees: okQuery({
+          items: [],
+          object_format: "sha1",
+          coverage: { status: "complete" },
+        }),
         GetWorkspaceDiff: okQuery({ files: [] }),
       },
       commands: {
@@ -501,7 +528,11 @@ describe("M321 LEV-11 — Rail, TopBar inline creation, Mobile 390px, Empty CTAs
           },
         }),
         ReadPolicySummary: okQuery({}),
-        ReadGuardHealth: okQuery({ guard_mode: "broker_only", health_status: "healthy", capabilities: [] }),
+        ReadGuardHealth: okQuery({
+          guard_mode: "broker_only",
+          health_status: "healthy",
+          capabilities: [],
+        }),
       },
       commands: {
         SetSettings: ({ command_id, aggregate_id }) => okReceipt(command_id, aggregate_id, 2),
@@ -532,12 +563,23 @@ describe("M321 LEV-20 — ChatReferencePicker multi-select, ChatHistory cross-pr
       queries: {
         SearchSkills: okQuery({
           items: [
-            { id: "skill.audit", version_id: "sv-1", version: 1, status: "published", summary: "Audit" },
+            {
+              id: "skill.audit",
+              version_id: "sv-1",
+              version: 1,
+              status: "published",
+              summary: "Audit",
+            },
           ],
         }),
         ListWorkflows: okQuery({
           items: [
-            { workflow_id: "wf.finops", workflow_version_id: "wv-1", version: 1, status: "published" },
+            {
+              workflow_id: "wf.finops",
+              workflow_version_id: "wv-1",
+              version: 1,
+              status: "published",
+            },
           ],
         }),
         SearchKnowledge: okQuery({ items: [] }),
@@ -558,8 +600,13 @@ describe("M321 LEV-20 — ChatReferencePicker multi-select, ChatHistory cross-pr
     expect(await screen.findByTestId("chat-ref-category-filters")).toBeInTheDocument();
     const checkboxes = await screen.findAllByRole("checkbox");
     expect(checkboxes.length).toBeGreaterThanOrEqual(2);
-    await user.click(checkboxes[0]!);
-    await user.click(checkboxes[1]!);
+    const firstCheckbox = checkboxes[0];
+    const secondCheckbox = checkboxes[1];
+    if (!firstCheckbox || !secondCheckbox) {
+      throw new Error("Expected at least two reference checkboxes");
+    }
+    await user.click(firstCheckbox);
+    await user.click(secondCheckbox);
 
     const confirmBtn = screen.getByTestId("chat-ref-confirm-multi");
     expect(confirmBtn).toBeEnabled();
@@ -781,8 +828,7 @@ describe("M321 LEV-04 — ActionInboxDrawer unifié (4 files) & badge OvptAppSwi
       commands: {
         ResolveActionApproval: ({ command_id, aggregate_id }) =>
           okReceipt(command_id, aggregate_id, 3),
-        ReconcileAction: ({ command_id, aggregate_id }) =>
-          okReceipt(command_id, aggregate_id, 4),
+        ReconcileAction: ({ command_id, aggregate_id }) => okReceipt(command_id, aggregate_id, 4),
         ResolveActionOutcome: ({ command_id, aggregate_id }) =>
           okReceipt(command_id, aggregate_id, 4),
         RecordMissionDecision: ({ command_id, aggregate_id }) =>
@@ -808,13 +854,18 @@ describe("M321 LEV-04 — ActionInboxDrawer unifié (4 files) & badge OvptAppSwi
     expect(trigger).toHaveTextContent("4");
 
     await user.click(trigger);
-    expect(await screen.findByTestId("action-inbox-drawer")).toBeInTheDocument();
+    const drawer = await screen.findByTestId("action-inbox-drawer");
+    expect(drawer).toBeInTheDocument();
+    // #29 visual polish: overlay is portaled directly under document.body to escape .project-topbar backdrop-filter stacking
+    expect(screen.getByTestId("action-inbox-overlay").parentElement).toBe(document.body);
 
     // 1. Approbation via puce motif rapide
     const approvalCard = screen.getByTestId(`action-inbox-approval-${ACTION_1}`);
     const quickChip = approvalCard.querySelector<HTMLButtonElement>(".action-inbox-chip");
-    expect(quickChip).not.toBeNull();
-    await user.click(quickChip!);
+    if (!quickChip) {
+      throw new Error("Expected quick approval reason chip");
+    }
+    await user.click(quickChip);
     await user.click(screen.getByTestId(`inbox-approve-${ACTION_1}`));
     await waitFor(() => {
       expect(transport.commands("ResolveActionApproval")).toHaveLength(1);
@@ -862,7 +913,12 @@ describe("M321 LEV-13, LEV-18, LEV-09, LEV-07, LEV-01 — Workflows unifiés, St
     const transport = new FixtureTransport({
       queries: {
         ListProjects: okQuery([{ project_id: PROJ_A, name: "Atelier" }]),
-        ListRuns: okQuery({ project_id: PROJ_A, coverage: { status: "complete" }, items: [], next_cursor: null }),
+        ListRuns: okQuery({
+          project_id: PROJ_A,
+          coverage: { status: "complete" },
+          items: [],
+          next_cursor: null,
+        }),
         ListWorkflows: okQuery({ items: [], next_cursor: null }),
         ListGuidedTemplates: okQuery({ items: [] }),
         ListProviderProfiles: okQuery({ profiles: [], next_after_profile_id: null }),
@@ -870,7 +926,9 @@ describe("M321 LEV-13, LEV-18, LEV-09, LEV-07, LEV-01 — Workflows unifiés, St
     });
 
     render(
-      <ProjectContext.Provider value={{ projectId: PROJ_A, setProjectId: vi.fn(), workspace: null }}>
+      <ProjectContext.Provider
+        value={{ projectId: PROJ_A, setProjectId: vi.fn(), workspace: null }}
+      >
         <WorkflowsSpace transport={transport} />
       </ProjectContext.Provider>,
     );
@@ -901,7 +959,9 @@ describe("M321 LEV-13, LEV-18, LEV-09, LEV-07, LEV-01 — Workflows unifiés, St
       type: "text/csv",
     });
     await user.upload(csvInput, csvFile);
-    expect(await screen.findByTestId("workflow-inline-csv-valid")).toHaveTextContent("factures.csv");
+    expect(await screen.findByTestId("workflow-inline-csv-valid")).toHaveTextContent(
+      "factures.csv",
+    );
   });
 
   it("WorkflowDraftsSection enchaîne Enregistrer → Valider → Publier → Lancer en 1 clic et affiche le fil d'Ariane retour Chat", async () => {
@@ -910,16 +970,24 @@ describe("M321 LEV-13, LEV-18, LEV-09, LEV-07, LEV-01 — Workflows unifiés, St
     const transport = new FixtureTransport({
       queries: {
         ListWorkflows: okQuery({ items: [], next_cursor: null }),
-        ListRuns: okQuery({ project_id: PROJ_A, coverage: { status: "complete" }, items: [], next_cursor: null }),
+        ListRuns: okQuery({
+          project_id: PROJ_A,
+          coverage: { status: "complete" },
+          items: [],
+          next_cursor: null,
+        }),
         GetWorkflowValidation: okQuery({
           status: "valid",
           normalized_digest: `sha256:${"a".repeat(64)}`,
         }),
       },
       commands: {
-        CreateWorkflowDraft: ({ command_id, aggregate_id }) => okReceipt(command_id, aggregate_id, 1),
-        ValidateWorkflowDraft: ({ command_id, aggregate_id }) => okReceipt(command_id, aggregate_id, 1),
-        PublishWorkflowVersion: ({ command_id, aggregate_id }) => okReceipt(command_id, aggregate_id, 1),
+        CreateWorkflowDraft: ({ command_id, aggregate_id }) =>
+          okReceipt(command_id, aggregate_id, 1),
+        ValidateWorkflowDraft: ({ command_id, aggregate_id }) =>
+          okReceipt(command_id, aggregate_id, 1),
+        PublishWorkflowVersion: ({ command_id, aggregate_id }) =>
+          okReceipt(command_id, aggregate_id, 1),
       },
     });
 
@@ -1002,9 +1070,11 @@ describe("M321 LEV-13, LEV-18, LEV-09, LEV-07, LEV-01 — Workflows unifiés, St
       commands: {
         CreateSkillDraft: ({ command_id, aggregate_id }) => okReceipt(command_id, aggregate_id, 1),
         DiscoverResources: ({ command_id, aggregate_id }) => okReceipt(command_id, aggregate_id, 1),
-        RecordDiscoveryDecision: ({ command_id, aggregate_id }) => okReceipt(command_id, aggregate_id, 1),
+        RecordDiscoveryDecision: ({ command_id, aggregate_id }) =>
+          okReceipt(command_id, aggregate_id, 1),
         ValidateSkill: ({ command_id, aggregate_id }) => okReceipt(command_id, aggregate_id, 1),
-        PublishSkillVersion: ({ command_id, aggregate_id }) => okReceipt(command_id, aggregate_id, 1),
+        PublishSkillVersion: ({ command_id, aggregate_id }) =>
+          okReceipt(command_id, aggregate_id, 1),
       },
     });
 
@@ -1036,7 +1106,11 @@ describe("M321 LEV-13, LEV-18, LEV-09, LEV-07, LEV-01 — Workflows unifiés, St
       expect.stringContaining("/api/v1/command/PromoteSkillToAifm"),
       expect.objectContaining({ method: "POST" }),
     );
-    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? "{}"));
+    const rawBody = fetchMock.mock.calls[0]?.[1]?.body;
+    const body = JSON.parse(typeof rawBody === "string" ? rawBody : "{}") as Record<
+      string,
+      unknown
+    >;
     expect(body).toMatchObject({
       skill_slug: "skill.relecture",
       source_app: "unleash",
@@ -1135,22 +1209,47 @@ describe("M321 LEV-13, LEV-18, LEV-09, LEV-07, LEV-01 — Workflows unifiés, St
 
   it("ReportsSpace expose Comparer N-1, Déposer dans DAM/Scribe (LEV-01), Remonter dans Hector (LEV-07), Chat et Journal", async () => {
     const user = userEvent.setup();
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          status: "published",
-          mode: "server_bridge",
-          asset_id: "dam-asset-77",
-          dam_workspace_id: PROJ_A,
-          title: "Rapport Q4",
-          format: "md",
-          scribe_params: { from: "unleash", action: "publish", q: "Rapport Q4", ws: PROJ_A },
-          correlation_id: "c-1",
-          audited_at: "2026-12-30T18:00:00Z",
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation((input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/api/v1/command/SendArtifactToHector")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              status: "ingested",
+              mode: "server_bridge",
+              artifact_id: "hec-art-42",
+              mission_id: REPORT_1,
+              title: "Rapport Q4",
+              hector_params: {
+                from: "unleash",
+                action: "attach",
+                inspect: REPORT_1,
+                q: "Rapport Q4",
+              },
+              correlation_id: "c-2",
+              audited_at: "2026-12-30T18:01:00Z",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            status: "published",
+            mode: "server_bridge",
+            asset_id: "dam-asset-77",
+            dam_workspace_id: PROJ_A,
+            title: "Rapport Q4",
+            format: "md",
+            scribe_params: { from: "unleash", action: "publish", q: "Rapport Q4", ws: PROJ_A },
+            correlation_id: "c-1",
+            audited_at: "2026-12-30T18:00:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     const transport = new FixtureTransport({
@@ -1158,8 +1257,20 @@ describe("M321 LEV-13, LEV-18, LEV-09, LEV-07, LEV-01 — Workflows unifiés, St
         ListProjects: okQuery([{ project_id: PROJ_A, name: "Atelier" }]),
         ListReports: okQuery({
           items: [
-            { report_id: REPORT_1, title: "Rapport Q4", scope: "project", status: "ready", revision: 1 },
-            { report_id: REPORT_2, title: "Rapport Q3", scope: "project", status: "ready", revision: 1 },
+            {
+              report_id: REPORT_1,
+              title: "Rapport Q4",
+              scope: "project",
+              status: "ready",
+              revision: 1,
+            },
+            {
+              report_id: REPORT_2,
+              title: "Rapport Q3",
+              scope: "project",
+              status: "ready",
+              revision: 1,
+            },
           ],
           next_cursor: null,
         }),
@@ -1186,9 +1297,21 @@ describe("M321 LEV-13, LEV-18, LEV-09, LEV-07, LEV-01 — Workflows unifiés, St
     expect(screen.getByTestId("report-inspect-timeline")).toBeInTheDocument();
 
     await user.click(screen.getByTestId("publish-artifact-dam-btn"));
-    expect(await screen.findByTestId("report-dam-publish-status")).toHaveTextContent("dam-asset-77");
+    expect(await screen.findByTestId("report-dam-publish-status")).toHaveTextContent(
+      "dam-asset-77",
+    );
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining("/api/v1/command/PublishArtifactToDam"),
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    // W-04: Remonter dans la mission Hector via SendArtifactToHector
+    await user.click(screen.getByTestId("report-send-to-hector"));
+    expect(await screen.findByTestId("report-hector-ingest-status")).toHaveTextContent(
+      "hec-art-42",
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/command/SendArtifactToHector"),
       expect.objectContaining({ method: "POST" }),
     );
   });

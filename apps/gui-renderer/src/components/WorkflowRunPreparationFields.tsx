@@ -626,11 +626,7 @@ export function WorkflowRunPreparationFields({
             </p>
           ) : null}
           {!selectedWorkflow && !selectedMission && workflow && mission ? (
-            <p
-              className="space-receipt-card"
-              role="status"
-              data-testid="workflow-auto-bound-badge"
-            >
+            <p className="space-receipt-card" role="status" data-testid="workflow-auto-bound-badge">
               {t("m321.workflows.autoBoundSummary", {
                 workflow: workflow.label,
                 mission: mission.label,

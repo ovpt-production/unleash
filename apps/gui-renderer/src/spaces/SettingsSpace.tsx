@@ -499,9 +499,7 @@ export function SettingsSpace({
         {flatSections.map((section) => (
           <Button
             key={section.id}
-            className={
-              section.active ? "control-button control-button-primary" : "control-button"
-            }
+            className={section.active ? "control-button control-button-primary" : "control-button"}
             data-testid={`settings-flat-item-${section.id}`}
             {...(section.active ? { "aria-current": "page" as const } : {})}
             onPress={section.onSelect}

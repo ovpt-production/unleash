@@ -1118,7 +1118,11 @@ export function WorkspacesSpace({
                   </Button>
                 </div>
                 {stagedImportFiles.length > 0 ? (
-                  <p role="status" className="catalog-caption" data-testid="workspace-inline-import-status">
+                  <p
+                    role="status"
+                    className="catalog-caption"
+                    data-testid="workspace-inline-import-status"
+                  >
                     {t("m321.workspaces.inlineImportDone", {
                       count: String(stagedImportFiles.length),
                     })}{" "}
@@ -1162,7 +1166,13 @@ export function WorkspacesSpace({
                       expectedRevision: 0,
                       payload: {
                         kind: "git_clone",
-                        root_path: `${effectiveWorkspaceDir}/${trimmedUrl.split("/").filter(Boolean).at(-1)?.replace(/\.git$/i, "") ?? "repo"}`,
+                        root_path: `${effectiveWorkspaceDir}/${
+                          trimmedUrl
+                            .split("/")
+                            .filter(Boolean)
+                            .at(-1)
+                            ?.replace(/\.git$/i, "") ?? "repo"
+                        }`,
                         remote_url: trimmedUrl,
                         ...(inlineCloneBranch.trim() ? { branch: inlineCloneBranch.trim() } : {}),
                       },
@@ -1207,7 +1217,9 @@ export function WorkspacesSpace({
                 {inlineCloneStatus ? (
                   <p
                     role={inlineCloneStatus.kind === "error" ? "alert" : "status"}
-                    className={inlineCloneStatus.kind === "error" ? "space-error-box" : "catalog-caption"}
+                    className={
+                      inlineCloneStatus.kind === "error" ? "space-error-box" : "catalog-caption"
+                    }
                     data-testid="workspace-inline-clone-status"
                   >
                     {inlineCloneStatus.text}
@@ -1243,7 +1255,11 @@ export function WorkspacesSpace({
         >
           <h3>{t("ui.spaces.WorkspacesSpace.espaces_du_projet_7554b0")}</h3>
           {retireSwitchedNotice ? (
-            <p className="space-receipt-card" role="status" data-testid="workspace-retire-switched-primary">
+            <p
+              className="space-receipt-card"
+              role="status"
+              data-testid="workspace-retire-switched-primary"
+            >
               {t("m321.workspaces.retiredSwitchedPrimary")}
             </p>
           ) : null}

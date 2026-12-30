@@ -17,7 +17,7 @@ import { buildInitialReportAst, buildTenThousandLineDiff } from "../data/m0Fixtu
 import { reportSnapshotToMarkdownAst } from "../ipc/connectedProjections";
 import { pushUnleashRoute } from "../ipc/router";
 import { useRuntimeContext } from "../ipc/runtimeContext";
-import { publishArtifactToDam } from "../ipc/suiteApi";
+import { publishArtifactToDam, sendArtifactToHector } from "../ipc/suiteApi";
 import type {
   DiffDocument,
   GuiQueryInput,
@@ -730,6 +730,11 @@ export function ReportsSpace({
     readonly text: string;
     readonly scribeUrl: string | null;
   } | null>(null);
+  const [hectorSendBusy, setHectorSendBusy] = useState(false);
+  const [hectorSendStatus, setHectorSendStatus] = useState<{
+    readonly text: string;
+    readonly hectorUrl: string | null;
+  } | null>(null);
   const suiteContext = useMemo(() => resolveOvptSuiteContext({ currentApp: "unleash" }), []);
   const hectorBaseUrl = suiteContext.byId.hector ?? null;
   const scribeBaseUrl = suiteContext.byId.scribe ?? null;
@@ -1438,29 +1443,63 @@ export function ReportsSpace({
                   >
                     {damPublishBusy ? t("m321.dam.publishing") : t("m321.dam.publishAndScribe")}
                   </Button>
-                  {hectorBaseUrl ? (
-                    <a
-                      href={
-                        buildUnleashToHectorArtifactLink(suiteContext, {
-                          missionId: selectedReport.reportId,
-                          title: reportTitle(
-                            selectedReport.title,
-                            selectedReport.scope,
-                            selectedReport.reportId,
-                            projectName,
-                          ),
-                          workspace: activeProject,
-                          lang: activeLocale,
-                        }) ?? hectorBaseUrl
-                      }
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="control-button"
-                      data-testid="report-send-to-hector"
-                    >
-                      {t("m321.hector.sendReportToMission")}
-                    </a>
-                  ) : null}
+                  <Button
+                    className="control-button"
+                    data-testid="report-send-to-hector"
+                    isPending={hectorSendBusy}
+                    isDisabled={hectorSendBusy}
+                    onPress={() => {
+                      const title = reportTitle(
+                        selectedReport.title,
+                        selectedReport.scope,
+                        selectedReport.reportId,
+                        projectName,
+                      );
+                      const mdContent =
+                        snapshot && snapshot.id === selectedReport.reportId
+                          ? buildCompleteReportMarkdown(selectedReport, snapshot, projectName)
+                          : `# ${title}\n\nID: ${selectedReport.reportId}`;
+                      setHectorSendBusy(true);
+                      setHectorSendStatus(null);
+                      const missionLink = buildUnleashToHectorArtifactLink(suiteContext, {
+                        missionId: selectedReport.reportId,
+                        title,
+                        workspace: activeProject,
+                        lang: activeLocale,
+                      });
+                      void sendArtifactToHector({
+                        mission_id: selectedReport.reportId,
+                        title,
+                        content_markdown: mdContent,
+                        artifact_kind: "report",
+                        workspace: activeProject ?? "default",
+                      })
+                        .then((res) => {
+                          setHectorSendStatus({
+                            text:
+                              res.status === "ingested"
+                                ? t("m321.hector.ingestedOk", {
+                                    id: res.artifact_id ?? res.mission_id,
+                                  })
+                                : t("m321.hector.ingestedFallback"),
+                            hectorUrl: missionLink ?? hectorBaseUrl,
+                          });
+                        })
+                        .catch(() => {
+                          setHectorSendStatus({
+                            text: t("m321.hector.ingestedFallback"),
+                            hectorUrl: missionLink ?? hectorBaseUrl,
+                          });
+                        })
+                        .finally(() => {
+                          setHectorSendBusy(false);
+                        });
+                    }}
+                  >
+                    {hectorSendBusy
+                      ? t("m321.hector.sending")
+                      : t("m321.hector.sendReportToMission")}
+                  </Button>
                   <Button
                     className="control-button"
                     data-testid="report-discuss-chat"
@@ -1526,6 +1565,26 @@ export function ReportsSpace({
                   <p className="space-muted" data-testid="report-export-disabled-hint">
                     {exportDisabledMessage}
                   </p>
+                ) : null}
+                {hectorSendStatus ? (
+                  <div
+                    className="space-receipt-card space-actions space-mt-2"
+                    role="status"
+                    data-testid="report-hector-ingest-status"
+                  >
+                    <span>{hectorSendStatus.text}</span>
+                    {hectorSendStatus.hectorUrl ? (
+                      <a
+                        href={hectorSendStatus.hectorUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="control-button control-button-primary"
+                        data-testid="report-hector-open-mission"
+                      >
+                        {t("m321.hector.returnMission")}
+                      </a>
+                    ) : null}
+                  </div>
                 ) : null}
                 {activeExportArtifact ? (
                   <div

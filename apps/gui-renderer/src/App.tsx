@@ -3426,9 +3426,7 @@ export function App({
                                       },
                                     }
                                   : {})}
-                                {...(aiguardResumeSignal > 0
-                                  ? { aiguardResumeSignal }
-                                  : {})}
+                                {...(aiguardResumeSignal > 0 ? { aiguardResumeSignal } : {})}
                                 {...(composeRequest > 0 ? { composeRequest } : {})}
                                 {...(chatModelSwitchRequest > 0
                                   ? { modelSwitchRequest: chatModelSwitchRequest }

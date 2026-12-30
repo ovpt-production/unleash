@@ -401,15 +401,27 @@ export function ChatReferencePicker({
     }
   }
 
-  const allItems: ChatReference[] = [
-    ...(projectId !== null && projects.state === "ready" ? projects.data : []),
-    ...(projectId !== null && workflows.state === "ready" ? workflows.data.items : []),
-    ...extraWorkflows.items,
-    ...(skills.state === "ready" ? skills.data.items : []),
-    ...extraSkills.items,
-    ...(projectId !== null && knowledge.state === "ready" ? knowledge.data.items : []),
-    ...extraKnowledge.items,
-  ];
+  const allItems = useMemo<ChatReference[]>(
+    () => [
+      ...(projectId !== null && projects.state === "ready" ? projects.data : []),
+      ...(projectId !== null && workflows.state === "ready" ? workflows.data.items : []),
+      ...extraWorkflows.items,
+      ...(skills.state === "ready" ? skills.data.items : []),
+      ...extraSkills.items,
+      ...(projectId !== null && knowledge.state === "ready" ? knowledge.data.items : []),
+      ...extraKnowledge.items,
+    ],
+    [
+      extraKnowledge.items,
+      extraSkills.items,
+      extraWorkflows.items,
+      knowledge,
+      projectId,
+      projects,
+      skills,
+      workflows,
+    ],
+  );
   const options = new Map(
     allItems.map((reference) => [referenceKey(reference.attachment), reference]),
   );
@@ -557,7 +569,9 @@ export function ChatReferencePicker({
                 key={cat}
                 type="button"
                 className={
-                  categoryFilter === cat ? "control-button control-button-primary" : "control-button"
+                  categoryFilter === cat
+                    ? "control-button control-button-primary"
+                    : "control-button"
                 }
                 data-testid={`chat-ref-filter-${cat}`}
                 aria-pressed={categoryFilter === cat}
@@ -630,11 +644,14 @@ export function ChatReferencePicker({
               {filteredItems.map((reference) => {
                 const key = referenceKey(reference.attachment);
                 const checked = selectedKeys.has(key);
+                const checkboxId = `chat-ref-item-${reference.attachment.kind}-${reference.attachment.id}`;
                 return (
                   <li key={key} className="space-list-row">
-                    <label className="space-checkbox">
+                    <label className="space-checkbox" htmlFor={checkboxId}>
                       <input
+                        id={checkboxId}
                         type="checkbox"
+                        aria-label={reference.label}
                         data-testid={`chat-ref-checkbox-${reference.attachment.id}`}
                         checked={checked}
                         onChange={() => {

@@ -1524,7 +1524,12 @@ export function TerminalsSpace({
                   let leaseIdToUse = selectedProcess.leaseId;
                   let fenceToUse = selectedProcess.fence;
                   let controlRevToUse = selectedProcess.controlRevision;
-                  if (!canUseLease && canAutoAcquire && activeProject && selectedProcess.terminalId) {
+                  if (
+                    !canUseLease &&
+                    canAutoAcquire &&
+                    activeProject &&
+                    selectedProcess.terminalId
+                  ) {
                     const acqReceipt = await cmd.submitReceipt("AcquireTerminal", {
                       projectId: activeProject,
                       aggregateId: selectedProcess.terminalId,

@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { Inbox, RefreshCw, X } from "lucide-react";
 import { useI18n } from "../i18n";
 import { useRuntimeContext } from "../ipc/runtimeContext";
@@ -16,7 +17,12 @@ import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { newUuid } from "../ipc/uuid";
 import { decodeOverviewAlerts, decodeOverviewRecovery } from "../spaces/OverviewSignals";
-import { asOptionalRecord, decodeRecordList, readOptionalString, readString } from "../spaces/shared";
+import {
+  asOptionalRecord,
+  decodeRecordList,
+  readOptionalString,
+  readString,
+} from "../spaces/shared";
 import { AiGuardBlockCta } from "./suite/AiGuardBlockCta";
 import "./ActionInboxDrawer.css";
 
@@ -41,9 +47,13 @@ function decodePendingMissions(value: unknown): readonly PendingMissionItem[] {
     const state = readString(rec, "state", "");
     if (
       !id ||
-      !["awaiting_decision", "pending_decision", "needs_review", "ready_for_review", "blocked"].includes(
-        state,
-      )
+      ![
+        "awaiting_decision",
+        "pending_decision",
+        "needs_review",
+        "ready_for_review",
+        "blocked",
+      ].includes(state)
     ) {
       return [];
     }
@@ -65,7 +75,10 @@ function decodeLatestObservationProof(value: unknown): ObservationProofHint | nu
   for (const row of rows) {
     const evType = readString(row, "event_type", "");
     const eventId = readOptionalString(row, "event_id");
-    if (eventId && (evType === "ObservationRecorded" || evType.toLowerCase().includes("observation"))) {
+    if (
+      eventId &&
+      (evType === "ObservationRecorded" || evType.toLowerCase().includes("observation"))
+    ) {
       const payload = asOptionalRecord(row.payload);
       const summary =
         (payload ? readOptionalString(payload, "summary") : null) ??
@@ -96,7 +109,9 @@ export function ActionInboxDrawer({
   readonly projectId: string | null;
   readonly enabled: boolean;
   readonly refreshSignal?: number;
-  readonly onNavigateSpace?: (space: "settings" | "activity" | "overview" | "conversations") => void;
+  readonly onNavigateSpace?: (
+    space: "settings" | "activity" | "overview" | "conversations",
+  ) => void;
   readonly onCountChange?: (total: number) => void;
   readonly onMutation?: () => void;
 }) {
@@ -108,9 +123,10 @@ export function ActionInboxDrawer({
   const [localRefresh, setLocalRefresh] = useState(0);
   const [reasonsById, setReasonsById] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(
-    null,
-  );
+  const [feedback, setFeedback] = useState<{
+    readonly kind: "ok" | "error";
+    readonly text: string;
+  } | null>(null);
 
   const effectiveRefresh = refreshSignal + localRefresh;
   const req = enabled ? EMPTY_QUERY : null;
@@ -123,7 +139,13 @@ export function ActionInboxDrawer({
     decodeOverviewRecovery,
     effectiveRefresh,
   );
-  const alertsRead = useIpcRead(transport, "ListAlerts", req, decodeOverviewAlerts, effectiveRefresh);
+  const alertsRead = useIpcRead(
+    transport,
+    "ListAlerts",
+    req,
+    decodeOverviewAlerts,
+    effectiveRefresh,
+  );
   const missionsRead = useIpcRead(
     transport,
     "ListMissions",
@@ -151,7 +173,9 @@ export function ActionInboxDrawer({
   );
   const alerts = useMemo(() => {
     const page = alertsRead.state === "ready" ? alertsRead.data : (alertsRead.previousData ?? null);
-    return (page?.items ?? []).filter((item) => item.state !== "resolved" && item.state !== "superseded");
+    return (page?.items ?? []).filter(
+      (item) => item.state !== "resolved" && item.state !== "superseded",
+    );
   }, [alertsRead]);
   const pendingMissions = useMemo(
     () => (missionsRead.state === "ready" ? missionsRead.data : (missionsRead.previousData ?? [])),
@@ -244,12 +268,13 @@ export function ActionInboxDrawer({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={t("m321.inbox.triggerAria", { count: String(totalCount) })}
+        title={t("m321.inbox.trigger")}
         onClick={() => {
           setOpen((curr) => !curr);
         }}
       >
         <Inbox size={15} strokeWidth={1.9} aria-hidden="true" />
-        <span>{t("m321.inbox.trigger")}</span>
+        <span className="action-inbox-trigger-label">{t("m321.inbox.trigger")}</span>
         {totalCount > 0 ? (
           <span className="action-inbox-badge" data-testid="topbar-action-inbox-badge">
             {totalCount > 99 ? "99+" : String(totalCount)}
@@ -257,382 +282,422 @@ export function ActionInboxDrawer({
         ) : null}
       </button>
 
-      {open ? (
-        <div
-          className="action-inbox-overlay"
-          data-testid="action-inbox-overlay"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) {
-              setOpen(false);
-            }
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-label={t("m321.inbox.title")}
-            className="action-inbox-drawer"
-            data-testid="action-inbox-drawer"
-          >
-            <header className="action-inbox-header">
-              <div>
-                <h2>{t("m321.inbox.title")}</h2>
-                <p className="action-inbox-subtitle">{t("m321.inbox.subtitle")}</p>
-              </div>
-              <div className="space-actions">
+      {open
+        ? (() => {
+            const overlay = (
+              <div className="action-inbox-overlay" data-testid="action-inbox-overlay">
                 <button
                   type="button"
-                  className="control-button"
-                  aria-label={t("m321.inbox.refresh")}
-                  onClick={() => {
-                    setLocalRefresh((n) => n + 1);
-                  }}
-                >
-                  <RefreshCw size={14} strokeWidth={1.9} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="control-button"
-                  data-testid="action-inbox-close"
-                  aria-label={t("m321.inbox.close")}
+                  className="action-inbox-scrim"
+                  aria-label={t("shell.close")}
+                  tabIndex={-1}
                   onClick={() => {
                     setOpen(false);
                   }}
+                />
+                <section
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={t("m321.inbox.title")}
+                  className="action-inbox-drawer"
+                  data-testid="action-inbox-drawer"
                 >
-                  <X size={14} strokeWidth={1.9} aria-hidden="true" />
-                </button>
+                  <header className="action-inbox-header">
+                    <div>
+                      <h2>{t("m321.inbox.title")}</h2>
+                      <p className="action-inbox-subtitle">{t("m321.inbox.subtitle")}</p>
+                    </div>
+                    <div className="space-actions">
+                      <button
+                        type="button"
+                        className="control-button"
+                        aria-label={t("m321.inbox.refresh")}
+                        onClick={() => {
+                          setLocalRefresh((n) => n + 1);
+                        }}
+                      >
+                        <RefreshCw size={14} strokeWidth={1.9} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className="control-button"
+                        data-testid="action-inbox-close"
+                        aria-label={t("m321.inbox.close")}
+                        onClick={() => {
+                          setOpen(false);
+                        }}
+                      >
+                        <X size={14} strokeWidth={1.9} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </header>
+
+                  <div
+                    className="action-inbox-tabs"
+                    role="group"
+                    aria-label={t("m321.inbox.title")}
+                  >
+                    {(
+                      [
+                        ["all", t("m321.inbox.tabAll", { count: String(totalCount) })],
+                        [
+                          "approvals",
+                          t("m321.inbox.tabApprovals", { count: String(approvals.length) }),
+                        ],
+                        [
+                          "reconciliations",
+                          t("m321.inbox.tabReconciliations", {
+                            count: String(reconciliations.length),
+                          }),
+                        ],
+                        ["alerts", t("m321.inbox.tabAlerts", { count: String(alerts.length) })],
+                        [
+                          "missions",
+                          t("m321.inbox.tabMissions", { count: String(pendingMissions.length) }),
+                        ],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className="action-inbox-tab"
+                        data-testid={`action-inbox-tab-${id}`}
+                        aria-pressed={activeTab === id}
+                        onClick={() => {
+                          setActiveTab(id);
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="action-inbox-body">
+                    {readOnly ? (
+                      <p className="space-muted" role="note">
+                        {t("m321.inbox.readOnlyHint")}
+                      </p>
+                    ) : null}
+
+                    {feedback ? (
+                      <div
+                        className={
+                          feedback.kind === "ok" ? "space-receipt-card" : "space-error-box"
+                        }
+                        role={feedback.kind === "ok" ? "status" : "alert"}
+                        data-testid="action-inbox-feedback"
+                      >
+                        {feedback.text}
+                      </div>
+                    ) : null}
+
+                    {totalCount === 0 ? (
+                      <p className="space-muted" data-testid="action-inbox-empty">
+                        {t("m321.inbox.empty")}
+                      </p>
+                    ) : null}
+
+                    {showApprovals
+                      ? approvals.map((item) => {
+                          const reason = reasonsById[item.id] ?? "";
+                          const isBusy = busyId === item.id;
+                          return (
+                            <article
+                              key={`appr-${item.id}`}
+                              className="action-inbox-card"
+                              data-testid={`action-inbox-approval-${item.id}`}
+                            >
+                              <div className="action-inbox-card-head">
+                                <strong>{item.reason ?? item.classification}</strong>
+                                <span className="badge badge-danger">
+                                  {t("m321.inbox.tabApprovals", { count: "1" })}
+                                </span>
+                              </div>
+                              <div className="action-inbox-chips">
+                                {quickReasonChips.map((chip) => (
+                                  <button
+                                    key={chip}
+                                    type="button"
+                                    className="action-inbox-chip"
+                                    disabled={readOnly || isBusy}
+                                    onClick={() => {
+                                      setItemReason(item.id, chip);
+                                    }}
+                                  >
+                                    {chip}
+                                  </button>
+                                ))}
+                              </div>
+                              <input
+                                type="text"
+                                className="control-input"
+                                value={reason}
+                                disabled={readOnly || isBusy}
+                                placeholder={t("m321.inbox.reasonPlaceholder")}
+                                aria-label={t("m321.inbox.reasonPlaceholder")}
+                                onChange={(e) => {
+                                  setItemReason(item.id, e.currentTarget.value);
+                                }}
+                              />
+                              <div className="space-actions">
+                                <button
+                                  type="button"
+                                  className="control-button control-button-primary"
+                                  data-testid={`inbox-approve-${item.id}`}
+                                  disabled={readOnly || isBusy || reason.trim().length < 2}
+                                  onClick={() => {
+                                    void submitCommand(
+                                      item.id,
+                                      "ResolveActionApproval",
+                                      item.projectId,
+                                      {
+                                        action_id: item.id,
+                                        decision: "approve",
+                                        reason: reason.trim(),
+                                      },
+                                    );
+                                  }}
+                                >
+                                  {t("m321.inbox.approve")}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="control-button"
+                                  data-testid={`inbox-reject-${item.id}`}
+                                  disabled={readOnly || isBusy || reason.trim().length < 2}
+                                  onClick={() => {
+                                    void submitCommand(
+                                      item.id,
+                                      "ResolveActionApproval",
+                                      item.projectId,
+                                      {
+                                        action_id: item.id,
+                                        decision: "reject",
+                                        reason: reason.trim(),
+                                      },
+                                    );
+                                  }}
+                                >
+                                  {t("m321.inbox.reject")}
+                                </button>
+                                <AiGuardBlockCta
+                                  kind="approval"
+                                  inspect={item.id}
+                                  workspaceId={item.projectId}
+                                  compact
+                                />
+                              </div>
+                            </article>
+                          );
+                        })
+                      : null}
+
+                    {showReconciliations
+                      ? reconciliations.map((item) => {
+                          const reason = reasonsById[item.id] ?? suggestedProof?.summary ?? "";
+                          const isBusy = busyId === item.id;
+                          return (
+                            <article
+                              key={`rec-${item.id}`}
+                              className="action-inbox-card"
+                              data-testid={`action-inbox-reconcile-${item.id}`}
+                            >
+                              <div className="action-inbox-card-head">
+                                <strong>{item.reason ?? item.classification}</strong>
+                                <span className="badge badge-attention">
+                                  {t("m321.inbox.reconcileTitle")}
+                                </span>
+                              </div>
+                              {suggestedProof ? (
+                                <p
+                                  className="space-muted"
+                                  data-testid={`inbox-suggested-proof-${item.id}`}
+                                >
+                                  {t("m321.inbox.suggestedProof", {
+                                    proof: suggestedProof.summary,
+                                  })}
+                                </p>
+                              ) : null}
+                              <input
+                                type="text"
+                                className="control-input"
+                                value={reason}
+                                disabled={readOnly || isBusy}
+                                placeholder={t("m321.inbox.reasonPlaceholder")}
+                                aria-label={t("m321.inbox.reasonPlaceholder")}
+                                onChange={(e) => {
+                                  setItemReason(item.id, e.currentTarget.value);
+                                }}
+                              />
+                              <div className="space-actions">
+                                <button
+                                  type="button"
+                                  className="control-button control-button-primary"
+                                  data-testid={`inbox-reconcile-confirm-${item.id}`}
+                                  disabled={readOnly || isBusy || reason.trim().length < 2}
+                                  onClick={() => {
+                                    void submitCommand(item.id, "ReconcileAction", item.projectId, {
+                                      action_id: item.id,
+                                      outcome: "observed_success",
+                                      evidence_event_id: suggestedProof?.eventId ?? null,
+                                      reason: reason.trim(),
+                                    });
+                                  }}
+                                >
+                                  {t("m321.inbox.reconcileConfirmProof")}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="control-button"
+                                  data-testid={`inbox-reconcile-retry-${item.id}`}
+                                  disabled={readOnly || isBusy || reason.trim().length < 2}
+                                  onClick={() => {
+                                    void submitCommand(
+                                      item.id,
+                                      "ResolveActionOutcome",
+                                      item.projectId,
+                                      {
+                                        action_id: item.id,
+                                        resolution: "retry",
+                                        reason: reason.trim(),
+                                      },
+                                    );
+                                  }}
+                                >
+                                  {t("m321.inbox.reconcileRetry")}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="control-button"
+                                  data-testid={`inbox-reconcile-abandon-${item.id}`}
+                                  disabled={readOnly || isBusy || reason.trim().length < 2}
+                                  onClick={() => {
+                                    void submitCommand(
+                                      item.id,
+                                      "ResolveActionOutcome",
+                                      item.projectId,
+                                      {
+                                        action_id: item.id,
+                                        resolution: "abandon",
+                                        reason: reason.trim(),
+                                      },
+                                    );
+                                  }}
+                                >
+                                  {t("m321.inbox.reconcileAbandon")}
+                                </button>
+                              </div>
+                            </article>
+                          );
+                        })
+                      : null}
+
+                    {showAlerts
+                      ? alerts.map((alert) => (
+                          <article
+                            key={`alert-${alert.id}`}
+                            className="action-inbox-card"
+                            data-testid={`action-inbox-alert-${alert.id}`}
+                          >
+                            <div className="action-inbox-card-head">
+                              <strong>{alert.message}</strong>
+                              <span
+                                className={
+                                  alert.blocking ? "badge badge-danger" : "badge badge-attention"
+                                }
+                              >
+                                {alert.severity}
+                              </span>
+                            </div>
+                            <div className="space-actions">
+                              {onNavigateSpace ? (
+                                <button
+                                  type="button"
+                                  className="control-button"
+                                  onClick={() => {
+                                    setOpen(false);
+                                    onNavigateSpace("overview");
+                                  }}
+                                >
+                                  {t("m321.inbox.openSpace")}
+                                </button>
+                              ) : null}
+                            </div>
+                          </article>
+                        ))
+                      : null}
+
+                    {showMissions
+                      ? pendingMissions.map((mission) => {
+                          const verdict = reasonsById[mission.id] ?? "";
+                          const isBusy = busyId === mission.id;
+                          return (
+                            <article
+                              key={`mission-${mission.id}`}
+                              className="action-inbox-card"
+                              data-testid={`action-inbox-mission-${mission.id}`}
+                            >
+                              <div className="action-inbox-card-head">
+                                <strong>{mission.title}</strong>
+                                <span className="badge badge-attention">{mission.state}</span>
+                              </div>
+                              <input
+                                type="text"
+                                className="control-input"
+                                value={verdict}
+                                disabled={readOnly || isBusy}
+                                placeholder={t("m321.inbox.missionVerdictPlaceholder")}
+                                aria-label={t("m321.inbox.missionVerdictPlaceholder")}
+                                onChange={(e) => {
+                                  setItemReason(mission.id, e.currentTarget.value);
+                                }}
+                              />
+                              <div className="space-actions">
+                                <button
+                                  type="button"
+                                  className="control-button control-button-primary"
+                                  data-testid={`inbox-mission-decide-${mission.id}`}
+                                  disabled={readOnly || isBusy || verdict.trim().length < 2}
+                                  onClick={() => {
+                                    void submitCommand(
+                                      mission.id,
+                                      "RecordMissionDecision",
+                                      mission.projectId,
+                                      {
+                                        mission_id: mission.id,
+                                        decision: "close",
+                                        rationale: verdict.trim(),
+                                      },
+                                      mission.revision,
+                                    );
+                                  }}
+                                >
+                                  {t("m321.inbox.missionClose")}
+                                </button>
+                                {onNavigateSpace ? (
+                                  <button
+                                    type="button"
+                                    className="control-button"
+                                    onClick={() => {
+                                      setOpen(false);
+                                      onNavigateSpace("conversations");
+                                    }}
+                                  >
+                                    {t("m321.inbox.openSpace")}
+                                  </button>
+                                ) : null}
+                              </div>
+                            </article>
+                          );
+                        })
+                      : null}
+                  </div>
+                </section>
               </div>
-            </header>
-
-            <div className="action-inbox-tabs" role="group" aria-label={t("m321.inbox.title")}>
-              {(
-                [
-                  ["all", t("m321.inbox.tabAll", { count: String(totalCount) })],
-                  ["approvals", t("m321.inbox.tabApprovals", { count: String(approvals.length) })],
-                  [
-                    "reconciliations",
-                    t("m321.inbox.tabReconciliations", { count: String(reconciliations.length) }),
-                  ],
-                  ["alerts", t("m321.inbox.tabAlerts", { count: String(alerts.length) })],
-                  [
-                    "missions",
-                    t("m321.inbox.tabMissions", { count: String(pendingMissions.length) }),
-                  ],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className="action-inbox-tab"
-                  data-testid={`action-inbox-tab-${id}`}
-                  aria-pressed={activeTab === id}
-                  onClick={() => {
-                    setActiveTab(id);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            <div className="action-inbox-body">
-              {readOnly ? (
-                <p className="space-muted" role="note">
-                  {t("m321.inbox.readOnlyHint")}
-                </p>
-              ) : null}
-
-              {feedback ? (
-                <div
-                  className={feedback.kind === "ok" ? "space-receipt-card" : "space-error-box"}
-                  role={feedback.kind === "ok" ? "status" : "alert"}
-                  data-testid="action-inbox-feedback"
-                >
-                  {feedback.text}
-                </div>
-              ) : null}
-
-              {totalCount === 0 ? (
-                <p className="space-muted" data-testid="action-inbox-empty">
-                  {t("m321.inbox.empty")}
-                </p>
-              ) : null}
-
-              {showApprovals
-                ? approvals.map((item) => {
-                    const reason = reasonsById[item.id] ?? "";
-                    const isBusy = busyId === item.id;
-                    return (
-                      <article
-                        key={`appr-${item.id}`}
-                        className="action-inbox-card"
-                        data-testid={`action-inbox-approval-${item.id}`}
-                      >
-                        <div className="action-inbox-card-head">
-                          <strong>{item.reason ?? item.classification}</strong>
-                          <span className="badge badge-danger">{t("m321.inbox.tabApprovals", { count: "1" })}</span>
-                        </div>
-                        <div className="action-inbox-chips">
-                          {quickReasonChips.map((chip) => (
-                            <button
-                              key={chip}
-                              type="button"
-                              className="action-inbox-chip"
-                              disabled={readOnly || isBusy}
-                              onClick={() => {
-                                setItemReason(item.id, chip);
-                              }}
-                            >
-                              {chip}
-                            </button>
-                          ))}
-                        </div>
-                        <input
-                          type="text"
-                          className="control-input"
-                          value={reason}
-                          disabled={readOnly || isBusy}
-                          placeholder={t("m321.inbox.reasonPlaceholder")}
-                          aria-label={t("m321.inbox.reasonPlaceholder")}
-                          onChange={(e) => {
-                            setItemReason(item.id, e.currentTarget.value);
-                          }}
-                        />
-                        <div className="space-actions">
-                          <button
-                            type="button"
-                            className="control-button control-button-primary"
-                            data-testid={`inbox-approve-${item.id}`}
-                            disabled={readOnly || isBusy || reason.trim().length < 2}
-                            onClick={() => {
-                              void submitCommand(
-                                item.id,
-                                "ResolveActionApproval",
-                                item.projectId,
-                                {
-                                  action_id: item.id,
-                                  decision: "approve",
-                                  reason: reason.trim(),
-                                },
-                              );
-                            }}
-                          >
-                            {t("m321.inbox.approve")}
-                          </button>
-                          <button
-                            type="button"
-                            className="control-button"
-                            data-testid={`inbox-reject-${item.id}`}
-                            disabled={readOnly || isBusy || reason.trim().length < 2}
-                            onClick={() => {
-                              void submitCommand(
-                                item.id,
-                                "ResolveActionApproval",
-                                item.projectId,
-                                {
-                                  action_id: item.id,
-                                  decision: "reject",
-                                  reason: reason.trim(),
-                                },
-                              );
-                            }}
-                          >
-                            {t("m321.inbox.reject")}
-                          </button>
-                          <AiGuardBlockCta
-                            kind="approval"
-                            inspect={item.id}
-                            workspaceId={item.projectId}
-                            compact
-                          />
-                        </div>
-                      </article>
-                    );
-                  })
-                : null}
-
-              {showReconciliations
-                ? reconciliations.map((item) => {
-                    const reason = reasonsById[item.id] ?? (suggestedProof?.summary ?? "");
-                    const isBusy = busyId === item.id;
-                    return (
-                      <article
-                        key={`rec-${item.id}`}
-                        className="action-inbox-card"
-                        data-testid={`action-inbox-reconcile-${item.id}`}
-                      >
-                        <div className="action-inbox-card-head">
-                          <strong>{item.reason ?? item.classification}</strong>
-                          <span className="badge badge-attention">{t("m321.inbox.reconcileTitle")}</span>
-                        </div>
-                        {suggestedProof ? (
-                          <p className="space-muted" data-testid={`inbox-suggested-proof-${item.id}`}>
-                            {t("m321.inbox.suggestedProof", { proof: suggestedProof.summary })}
-                          </p>
-                        ) : null}
-                        <input
-                          type="text"
-                          className="control-input"
-                          value={reason}
-                          disabled={readOnly || isBusy}
-                          placeholder={t("m321.inbox.reasonPlaceholder")}
-                          aria-label={t("m321.inbox.reasonPlaceholder")}
-                          onChange={(e) => {
-                            setItemReason(item.id, e.currentTarget.value);
-                          }}
-                        />
-                        <div className="space-actions">
-                          <button
-                            type="button"
-                            className="control-button control-button-primary"
-                            data-testid={`inbox-reconcile-confirm-${item.id}`}
-                            disabled={readOnly || isBusy || reason.trim().length < 2}
-                            onClick={() => {
-                              void submitCommand(item.id, "ReconcileAction", item.projectId, {
-                                action_id: item.id,
-                                outcome: "observed_success",
-                                evidence_event_id: suggestedProof?.eventId ?? null,
-                                reason: reason.trim(),
-                              });
-                            }}
-                          >
-                            {t("m321.inbox.reconcileConfirmProof")}
-                          </button>
-                          <button
-                            type="button"
-                            className="control-button"
-                            data-testid={`inbox-reconcile-retry-${item.id}`}
-                            disabled={readOnly || isBusy || reason.trim().length < 2}
-                            onClick={() => {
-                              void submitCommand(item.id, "ResolveActionOutcome", item.projectId, {
-                                action_id: item.id,
-                                resolution: "retry",
-                                reason: reason.trim(),
-                              });
-                            }}
-                          >
-                            {t("m321.inbox.reconcileRetry")}
-                          </button>
-                          <button
-                            type="button"
-                            className="control-button"
-                            data-testid={`inbox-reconcile-abandon-${item.id}`}
-                            disabled={readOnly || isBusy || reason.trim().length < 2}
-                            onClick={() => {
-                              void submitCommand(item.id, "ResolveActionOutcome", item.projectId, {
-                                action_id: item.id,
-                                resolution: "abandon",
-                                reason: reason.trim(),
-                              });
-                            }}
-                          >
-                            {t("m321.inbox.reconcileAbandon")}
-                          </button>
-                        </div>
-                      </article>
-                    );
-                  })
-                : null}
-
-              {showAlerts
-                ? alerts.map((alert) => (
-                    <article
-                      key={`alert-${alert.id}`}
-                      className="action-inbox-card"
-                      data-testid={`action-inbox-alert-${alert.id}`}
-                    >
-                      <div className="action-inbox-card-head">
-                        <strong>{alert.message}</strong>
-                        <span className={alert.blocking ? "badge badge-danger" : "badge badge-attention"}>
-                          {alert.severity}
-                        </span>
-                      </div>
-                      <div className="space-actions">
-                        {onNavigateSpace ? (
-                          <button
-                            type="button"
-                            className="control-button"
-                            onClick={() => {
-                              setOpen(false);
-                              onNavigateSpace("overview");
-                            }}
-                          >
-                            {t("m321.inbox.openSpace")}
-                          </button>
-                        ) : null}
-                      </div>
-                    </article>
-                  ))
-                : null}
-
-              {showMissions
-                ? pendingMissions.map((mission) => {
-                    const verdict = reasonsById[mission.id] ?? "";
-                    const isBusy = busyId === mission.id;
-                    return (
-                      <article
-                        key={`mission-${mission.id}`}
-                        className="action-inbox-card"
-                        data-testid={`action-inbox-mission-${mission.id}`}
-                      >
-                        <div className="action-inbox-card-head">
-                          <strong>{mission.title}</strong>
-                          <span className="badge badge-attention">{mission.state}</span>
-                        </div>
-                        <input
-                          type="text"
-                          className="control-input"
-                          value={verdict}
-                          disabled={readOnly || isBusy}
-                          placeholder={t("m321.inbox.missionVerdictPlaceholder")}
-                          aria-label={t("m321.inbox.missionVerdictPlaceholder")}
-                          onChange={(e) => {
-                            setItemReason(mission.id, e.currentTarget.value);
-                          }}
-                        />
-                        <div className="space-actions">
-                          <button
-                            type="button"
-                            className="control-button control-button-primary"
-                            data-testid={`inbox-mission-decide-${mission.id}`}
-                            disabled={readOnly || isBusy || verdict.trim().length < 2}
-                            onClick={() => {
-                              void submitCommand(
-                                mission.id,
-                                "RecordMissionDecision",
-                                mission.projectId,
-                                {
-                                  mission_id: mission.id,
-                                  decision: "close",
-                                  rationale: verdict.trim(),
-                                },
-                                mission.revision,
-                              );
-                            }}
-                          >
-                            {t("m321.inbox.missionClose")}
-                          </button>
-                          {onNavigateSpace ? (
-                            <button
-                              type="button"
-                              className="control-button"
-                              onClick={() => {
-                                setOpen(false);
-                                onNavigateSpace("conversations");
-                              }}
-                            >
-                              {t("m321.inbox.openSpace")}
-                            </button>
-                          ) : null}
-                        </div>
-                      </article>
-                    );
-                  })
-                : null}
-            </div>
-          </section>
-        </div>
-      ) : null}
+            );
+            return typeof document !== "undefined" ? createPortal(overlay, document.body) : overlay;
+          })()
+        : null}
     </>
   );
 }

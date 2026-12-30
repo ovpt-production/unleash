@@ -249,294 +249,301 @@ export function ReportComparison({
         </div>
       ) : null}
       <details
-      className="catalog-details"
-      open={detailsOpen}
-      onToggle={(event) => {
-        setDetailsOpen(event.currentTarget.open);
-      }}
-    >
-      <summary>{t("ui.spaces.ReportComparison.comparer_avec_un_autre_rappo_cca251")}</summary>
-      <div className="catalog-details-body">
-        <SmartField
-          label={t("ui.spaces.ReportComparison.rapport_de_comparaison_59d49c")}
-          options={[
-            ...candidates.map((report) => ({
-              value: report.reportId,
-              label: reportChoiceLabel(report, projectName),
-              description: reportDate(report.capturedAt),
-              keywords: [report.reportId],
-            })),
-            ...(rightSelected && !candidates.some((report) => report.reportId === rightId)
-              ? [
-                  {
-                    value: rightId,
-                    label: rightSnapshot
-                      ? reportTitle(rightSnapshot.title, rightSnapshot.scope, rightId, projectName)
-                      : reportReference(rightId),
-                    description: rightSnapshot
-                      ? reportDate(rightSnapshot.capturedAt)
-                      : "Sélectionné depuis l’URL (hors page courante)",
-                    keywords: [rightId],
-                  },
-                ]
-              : []),
-          ]}
-          value={rightSelected ? rightId : ""}
-          onValueChange={(id) => {
-            setSelection({ rightId: id, cursor: null, cursorHistory: [] });
-          }}
-        />
-        {request ? (
-          <QueryStateView
-            reading={comparison}
-            emptyCheck={() => false}
-            emptyLabel=""
-            loadingLabel={t("ui.spaces.ReportComparison.comparaison_en_cours_d92b87")}
-            errorLabel={t("ui.spaces.ReportComparison.impossible_de_comparer_ces_d_f449a6")}
-            onRetry={() => {
-              setRetry((number) => number + 1);
+        className="catalog-details"
+        open={detailsOpen}
+        onToggle={(event) => {
+          setDetailsOpen(event.currentTarget.open);
+        }}
+      >
+        <summary>{t("ui.spaces.ReportComparison.comparer_avec_un_autre_rappo_cca251")}</summary>
+        <div className="catalog-details-body">
+          <SmartField
+            label={t("ui.spaces.ReportComparison.rapport_de_comparaison_59d49c")}
+            options={[
+              ...candidates.map((report) => ({
+                value: report.reportId,
+                label: reportChoiceLabel(report, projectName),
+                description: reportDate(report.capturedAt),
+                keywords: [report.reportId],
+              })),
+              ...(rightSelected && !candidates.some((report) => report.reportId === rightId)
+                ? [
+                    {
+                      value: rightId,
+                      label: rightSnapshot
+                        ? reportTitle(
+                            rightSnapshot.title,
+                            rightSnapshot.scope,
+                            rightId,
+                            projectName,
+                          )
+                        : reportReference(rightId),
+                      description: rightSnapshot
+                        ? reportDate(rightSnapshot.capturedAt)
+                        : "Sélectionné depuis l’URL (hors page courante)",
+                      keywords: [rightId],
+                    },
+                  ]
+                : []),
+            ]}
+            value={rightSelected ? rightId : ""}
+            onValueChange={(id) => {
+              setSelection({ rightId: id, cursor: null, cursorHistory: [] });
             }}
-          >
-            {(page) => (
-              <section
-                className="catalog-stack"
-                aria-label={t("ui.spaces.ReportComparison.resultats_de_la_comparaison_a409f9")}
-              >
-                <p
-                  className="report-comparison-summary"
-                  aria-label={t("ui.spaces.ReportComparison.bilan_de_cette_page_de_compa_ccbe6e")}
+          />
+          {request ? (
+            <QueryStateView
+              reading={comparison}
+              emptyCheck={() => false}
+              emptyLabel=""
+              loadingLabel={t("ui.spaces.ReportComparison.comparaison_en_cours_d92b87")}
+              errorLabel={t("ui.spaces.ReportComparison.impossible_de_comparer_ces_d_f449a6")}
+              onRetry={() => {
+                setRetry((number) => number + 1);
+              }}
+            >
+              {(page) => (
+                <section
+                  className="catalog-stack"
+                  aria-label={t("ui.spaces.ReportComparison.resultats_de_la_comparaison_a409f9")}
                 >
-                  {comparisonSummary(page.entries)}
-                </p>
-                <p className="space-subtitle">
-                  {t("ui.spaces.ReportComparison.evolution_du_rapport_ouvert__db1b3a")}{" "}
-                </p>
-                <p
-                  className="space-subtitle"
-                  aria-label={t("ui.spaces.ReportComparison.instantanes_compares_81a416")}
-                >
-                  {reportReference(reportId)} (
-                  {reportDate(left?.capturedAt ?? null) ??
-                    t("ui.spaces.ReportComparison.date_non_renseignee_e50281")}
-                  ){" → "}
-                  {reportReference(rightId)} (
-                  {reportDate(rightSnapshot?.capturedAt ?? null) ??
-                    t("ui.spaces.ReportComparison.date_non_renseignee_e50281")}
-                  )
-                </p>
-                {page.missing.length > 0 ? (
-                  <p role="status">
-                    {page.missing.length === 1
-                      ? "Une source indisponible pour la comparaison."
-                      : `${String(page.missing.length)} sources indisponibles pour la comparaison.`}
-                  </p>
-                ) : null}
-                {page.truncated ? (
-                  <p role="status">
-                    {t("ui.spaces.ReportComparison.comparaison_partielle_1c29b6")}
-                  </p>
-                ) : null}
-                {!rightSnapshot ? (
-                  comparisonSnapshot.state === "error" ? (
-                    <div
-                      role="alert"
-                      className="space-error-box"
-                      data-testid="comparison-snapshot-error"
-                    >
-                      <span>
-                        {t("ui.spaces.ReportComparison.mesures_du_second_rapport_in_c6e4ad")}
-                      </span>
-                      <Button
-                        className="control-button"
-                        onPress={() => {
-                          setSnapshotRetry((number) => number + 1);
-                        }}
-                      >
-                        {t("ui.spaces.ReportComparison.reessayer_les_mesures_du_sec_f1f4c7")}{" "}
-                      </Button>
-                    </div>
-                  ) : (
-                    <p role="status">
-                      {t("ui.spaces.ReportComparison.lecture_des_mesures_du_secon_e7650d")}
-                    </p>
-                  )
-                ) : null}
-                {page.entries.length > 0 ? (
-                  <ul className="catalog-list">
-                    {page.entries.map((entry, index) => {
-                      const measures =
-                        left &&
-                        rightSnapshot &&
-                        ["modified", "added", "removed"].includes(entry.status)
-                          ? changedMeasures(entry.key, left, rightSnapshot)
-                          : [];
-                      return (
-                        <li key={`${entry.key}-${String(index)}`}>
-                          <div className="catalog-row">
-                            <div className="catalog-row-name">
-                              <strong>{entry.label}</strong>
-                              {entry.statusLabel ? null : (
-                                <span className="catalog-caption">{entry.summary}</span>
-                              )}
-                            </div>
-                            {entry.statusLabel ? (
-                              <CatalogStatus
-                                label={entry.statusLabel}
-                                tone={entry.status === "unchanged" ? "neutral" : "attention"}
-                              />
-                            ) : null}
-                          </div>
-                          {measures.length > 0 ? (
-                            <dl className="report-deltas">
-                              {measures.map((measure) => (
-                                <div key={measure.label}>
-                                  <dt>{measure.label}</dt>
-                                  <dd>
-                                    <span>
-                                      {measure.before ??
-                                        t(
-                                          "ui.components.ui.StructuredDetailModal.non_renseigne_9ccfe1",
-                                        )}{" "}
-                                      →{" "}
-                                      {measure.after ??
-                                        t(
-                                          "ui.components.ui.StructuredDetailModal.non_renseigne_9ccfe1",
-                                        )}
-                                    </span>
-                                    {measure.delta !== null ? (
-                                      <span
-                                        className="report-delta"
-                                        data-direction={measure.delta > 0 ? "increase" : "decrease"}
-                                        data-tone={deltaTone(measure.key, measure.delta)}
-                                        aria-label={t(
-                                          "ui.spaces.ReportComparison.evolution_de_p0_a68424",
-                                          { p0: measure.label },
-                                        )}
-                                      >
-                                        {measure.delta > 0 ? "+" : "−"}
-                                        {Math.abs(measure.delta)}
-                                      </span>
-                                    ) : null}
-                                  </dd>
-                                </div>
-                              ))}
-                            </dl>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : (
-                  <p>{t("ui.spaces.ReportComparison.aucun_ecart_observe_dans_cet_c897ba")}</p>
-                )}
-                {page.nextCursor || cursor || cursorHistory.length > 0 ? (
-                  <div className="space-actions">
-                    {cursor ? (
-                      <Button
-                        className="control-button"
-                        onPress={() => {
-                          setSelection({ rightId, cursor: null, cursorHistory: [] });
-                        }}
-                      >
-                        {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
-                      </Button>
-                    ) : null}
-                    {cursorHistory.length > 0 ? (
-                      <Button
-                        className="control-button"
-                        onPress={() => {
-                          const previousCursor = cursorHistory.at(-1) ?? null;
-                          setSelection({
-                            rightId,
-                            cursor: previousCursor,
-                            cursorHistory: cursorHistory.slice(0, -1),
-                          });
-                        }}
-                      >
-                        {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
-                      </Button>
-                    ) : null}
-                    {page.nextCursor ? (
-                      <Button
-                        className="control-button"
-                        onPress={() => {
-                          setSelection({
-                            rightId,
-                            cursor: page.nextCursor,
-                            cursorHistory: [...cursorHistory, cursor],
-                          });
-                        }}
-                      >
-                        {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
-                      </Button>
-                    ) : null}
-                  </div>
-                ) : null}
-                {page.missing.length > 0 ||
-                page.entries.some((entry) => entry.before || entry.after) ? (
-                  <CatalogDetails
-                    title={t("ui.spaces.ReportComparison.details_techniques_de_la_com_5f083c")}
+                  <p
+                    className="report-comparison-summary"
+                    aria-label={t("ui.spaces.ReportComparison.bilan_de_cette_page_de_compa_ccbe6e")}
                   >
-                    {page.entries.map((entry, index) => (
-                      <div className="catalog-stack" key={`${entry.key}-${String(index)}`}>
-                        <strong>{entry.label}</strong>
-                        <CatalogMeta
-                          rows={[
-                            ["Rapport ouvert", entry.before],
-                            ["Second rapport", entry.after],
-                          ]}
-                        />
+                    {comparisonSummary(page.entries)}
+                  </p>
+                  <p className="space-subtitle">
+                    {t("ui.spaces.ReportComparison.evolution_du_rapport_ouvert__db1b3a")}{" "}
+                  </p>
+                  <p
+                    className="space-subtitle"
+                    aria-label={t("ui.spaces.ReportComparison.instantanes_compares_81a416")}
+                  >
+                    {reportReference(reportId)} (
+                    {reportDate(left?.capturedAt ?? null) ??
+                      t("ui.spaces.ReportComparison.date_non_renseignee_e50281")}
+                    ){" → "}
+                    {reportReference(rightId)} (
+                    {reportDate(rightSnapshot?.capturedAt ?? null) ??
+                      t("ui.spaces.ReportComparison.date_non_renseignee_e50281")}
+                    )
+                  </p>
+                  {page.missing.length > 0 ? (
+                    <p role="status">
+                      {page.missing.length === 1
+                        ? "Une source indisponible pour la comparaison."
+                        : `${String(page.missing.length)} sources indisponibles pour la comparaison.`}
+                    </p>
+                  ) : null}
+                  {page.truncated ? (
+                    <p role="status">
+                      {t("ui.spaces.ReportComparison.comparaison_partielle_1c29b6")}
+                    </p>
+                  ) : null}
+                  {!rightSnapshot ? (
+                    comparisonSnapshot.state === "error" ? (
+                      <div
+                        role="alert"
+                        className="space-error-box"
+                        data-testid="comparison-snapshot-error"
+                      >
+                        <span>
+                          {t("ui.spaces.ReportComparison.mesures_du_second_rapport_in_c6e4ad")}
+                        </span>
+                        <Button
+                          className="control-button"
+                          onPress={() => {
+                            setSnapshotRetry((number) => number + 1);
+                          }}
+                        >
+                          {t("ui.spaces.ReportComparison.reessayer_les_mesures_du_sec_f1f4c7")}{" "}
+                        </Button>
                       </div>
-                    ))}
-                    {page.missing.length > 0 ? (
-                      <ul>
-                        {page.missing.map((source, index) => (
-                          <li key={index}>{source}</li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </CatalogDetails>
-                ) : null}
-              </section>
-            )}
-          </QueryStateView>
-        ) : null}
-        {request && comparison.state !== "ready" && (cursor || cursorHistory.length > 0) ? (
-          <div
-            className="space-actions space-mt-2"
-            data-testid="comparison-error-pagination"
-            role="navigation"
-            aria-label={t("ui.spaces.ReportComparison.retour_aux_pages_precedentes_92ee40")}
-          >
-            {cursor ? (
-              <Button
-                className="control-button"
-                onPress={() => {
-                  setSelection({ rightId, cursor: null, cursorHistory: [] });
-                }}
-              >
-                {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
-              </Button>
-            ) : null}
-            {cursorHistory.length > 0 ? (
-              <Button
-                className="control-button"
-                onPress={() => {
-                  const previousCursor = cursorHistory.at(-1) ?? null;
-                  setSelection({
-                    rightId,
-                    cursor: previousCursor,
-                    cursorHistory: cursorHistory.slice(0, -1),
-                  });
-                }}
-              >
-                {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    </details>
+                    ) : (
+                      <p role="status">
+                        {t("ui.spaces.ReportComparison.lecture_des_mesures_du_secon_e7650d")}
+                      </p>
+                    )
+                  ) : null}
+                  {page.entries.length > 0 ? (
+                    <ul className="catalog-list">
+                      {page.entries.map((entry, index) => {
+                        const measures =
+                          left &&
+                          rightSnapshot &&
+                          ["modified", "added", "removed"].includes(entry.status)
+                            ? changedMeasures(entry.key, left, rightSnapshot)
+                            : [];
+                        return (
+                          <li key={`${entry.key}-${String(index)}`}>
+                            <div className="catalog-row">
+                              <div className="catalog-row-name">
+                                <strong>{entry.label}</strong>
+                                {entry.statusLabel ? null : (
+                                  <span className="catalog-caption">{entry.summary}</span>
+                                )}
+                              </div>
+                              {entry.statusLabel ? (
+                                <CatalogStatus
+                                  label={entry.statusLabel}
+                                  tone={entry.status === "unchanged" ? "neutral" : "attention"}
+                                />
+                              ) : null}
+                            </div>
+                            {measures.length > 0 ? (
+                              <dl className="report-deltas">
+                                {measures.map((measure) => (
+                                  <div key={measure.label}>
+                                    <dt>{measure.label}</dt>
+                                    <dd>
+                                      <span>
+                                        {measure.before ??
+                                          t(
+                                            "ui.components.ui.StructuredDetailModal.non_renseigne_9ccfe1",
+                                          )}{" "}
+                                        →{" "}
+                                        {measure.after ??
+                                          t(
+                                            "ui.components.ui.StructuredDetailModal.non_renseigne_9ccfe1",
+                                          )}
+                                      </span>
+                                      {measure.delta !== null ? (
+                                        <span
+                                          className="report-delta"
+                                          data-direction={
+                                            measure.delta > 0 ? "increase" : "decrease"
+                                          }
+                                          data-tone={deltaTone(measure.key, measure.delta)}
+                                          aria-label={t(
+                                            "ui.spaces.ReportComparison.evolution_de_p0_a68424",
+                                            { p0: measure.label },
+                                          )}
+                                        >
+                                          {measure.delta > 0 ? "+" : "−"}
+                                          {Math.abs(measure.delta)}
+                                        </span>
+                                      ) : null}
+                                    </dd>
+                                  </div>
+                                ))}
+                              </dl>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p>{t("ui.spaces.ReportComparison.aucun_ecart_observe_dans_cet_c897ba")}</p>
+                  )}
+                  {page.nextCursor || cursor || cursorHistory.length > 0 ? (
+                    <div className="space-actions">
+                      {cursor ? (
+                        <Button
+                          className="control-button"
+                          onPress={() => {
+                            setSelection({ rightId, cursor: null, cursorHistory: [] });
+                          }}
+                        >
+                          {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
+                        </Button>
+                      ) : null}
+                      {cursorHistory.length > 0 ? (
+                        <Button
+                          className="control-button"
+                          onPress={() => {
+                            const previousCursor = cursorHistory.at(-1) ?? null;
+                            setSelection({
+                              rightId,
+                              cursor: previousCursor,
+                              cursorHistory: cursorHistory.slice(0, -1),
+                            });
+                          }}
+                        >
+                          {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
+                        </Button>
+                      ) : null}
+                      {page.nextCursor ? (
+                        <Button
+                          className="control-button"
+                          onPress={() => {
+                            setSelection({
+                              rightId,
+                              cursor: page.nextCursor,
+                              cursorHistory: [...cursorHistory, cursor],
+                            });
+                          }}
+                        >
+                          {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {page.missing.length > 0 ||
+                  page.entries.some((entry) => entry.before || entry.after) ? (
+                    <CatalogDetails
+                      title={t("ui.spaces.ReportComparison.details_techniques_de_la_com_5f083c")}
+                    >
+                      {page.entries.map((entry, index) => (
+                        <div className="catalog-stack" key={`${entry.key}-${String(index)}`}>
+                          <strong>{entry.label}</strong>
+                          <CatalogMeta
+                            rows={[
+                              ["Rapport ouvert", entry.before],
+                              ["Second rapport", entry.after],
+                            ]}
+                          />
+                        </div>
+                      ))}
+                      {page.missing.length > 0 ? (
+                        <ul>
+                          {page.missing.map((source, index) => (
+                            <li key={index}>{source}</li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </CatalogDetails>
+                  ) : null}
+                </section>
+              )}
+            </QueryStateView>
+          ) : null}
+          {request && comparison.state !== "ready" && (cursor || cursorHistory.length > 0) ? (
+            <div
+              className="space-actions space-mt-2"
+              data-testid="comparison-error-pagination"
+              role="navigation"
+              aria-label={t("ui.spaces.ReportComparison.retour_aux_pages_precedentes_92ee40")}
+            >
+              {cursor ? (
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    setSelection({ rightId, cursor: null, cursorHistory: [] });
+                  }}
+                >
+                  {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
+                </Button>
+              ) : null}
+              {cursorHistory.length > 0 ? (
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    const previousCursor = cursorHistory.at(-1) ?? null;
+                    setSelection({
+                      rightId,
+                      cursor: previousCursor,
+                      cursorHistory: cursorHistory.slice(0, -1),
+                    });
+                  }}
+                >
+                  {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </details>
     </div>
   );
 }

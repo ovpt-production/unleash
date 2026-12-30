@@ -840,10 +840,7 @@ export function GlobalHealthPill({
           </ul>
 
           {enterpriseManaged ? (
-            <div
-              className="ui-health-connection-section"
-              data-testid="enterprise-quota-summary"
-            >
+            <div className="ui-health-connection-section" data-testid="enterprise-quota-summary">
               <strong className="ui-health-connection-heading">
                 {t("m321.budgets.enterpriseQuotaTitle")}
               </strong>

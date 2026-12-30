@@ -3377,7 +3377,7 @@ export function AutomationsSpace({
 
       {showParityDrawer ? (
         <ParityOperationDrawer
-        requireDiagnosticMode
+          requireDiagnosticMode
           spaceId="workflows"
           transport={transport}
           projectId={projectId}

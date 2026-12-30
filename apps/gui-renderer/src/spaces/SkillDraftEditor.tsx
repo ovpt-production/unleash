@@ -1347,7 +1347,11 @@ export function SkillDraftEditor({
               ) : null}
             </div>
             {inlineDiscoveryNotice ? (
-              <p className="catalog-caption" role="status" data-testid="skill-inline-discovery-status">
+              <p
+                className="catalog-caption"
+                role="status"
+                data-testid="skill-inline-discovery-status"
+              >
                 {inlineDiscoveryNotice}
               </p>
             ) : null}
@@ -1477,11 +1481,12 @@ export function SkillDraftEditor({
                 isPending={promoteAifmBusy}
                 isDisabled={promoteAifmBusy || !name.trim() || !content.trim()}
                 onPress={() => {
-                  const slug = (registryEntryId ?? name)
-                    .trim()
-                    .toLowerCase()
-                    .replace(/[^a-z0-9._-]+/g, "-")
-                    .replace(/^-+|-+$/g, "") || "skill-draft";
+                  const slug =
+                    (registryEntryId ?? name)
+                      .trim()
+                      .toLowerCase()
+                      .replace(/[^a-z0-9._-]+/g, "-")
+                      .replace(/^-+|-+$/g, "") || "skill-draft";
                   const version = `0.${String(Math.max(1, revision))}.0`;
                   setPromoteAifmBusy(true);
                   setPromoteAifmStatus(null);

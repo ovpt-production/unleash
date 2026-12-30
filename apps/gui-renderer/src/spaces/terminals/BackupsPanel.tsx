@@ -967,7 +967,10 @@ export function BackupsPanel({
               </div>
             ) : null}
             {effectiveBackupId && validatedBackupsById.has(effectiveBackupId) ? (
-              <span className="badge badge-success space-mb-1" data-testid="backup-integrity-verified">
+              <span
+                className="badge badge-success space-mb-1"
+                data-testid="backup-integrity-verified"
+              >
                 {t("m321.backups.integrityVerified")}
               </span>
             ) : null}

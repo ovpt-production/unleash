@@ -780,6 +780,16 @@ function ScopedChatInner({
       ? "offline"
       : null;
   const currentDraftKey = draftStorageKey(projectId, threadId);
+  const setDraft = useCallback(
+    (change: (previous: Draft) => Draft) => {
+      setAllDrafts((previous) => {
+        const updated = new Map(previous);
+        updated.set(currentDraftKey, change(previous.get(currentDraftKey) ?? EMPTY_DRAFT));
+        return updated;
+      });
+    },
+    [currentDraftKey, setAllDrafts],
+  );
   const draft = allDrafts.get(currentDraftKey) ?? EMPTY_DRAFT;
   const pendingRetryMessage = pendingRetryByKey.get(currentDraftKey) ?? null;
   const pendingSuggestionBody = pendingSuggestionByKey.get(currentDraftKey) ?? null;
@@ -1173,14 +1183,6 @@ function ScopedChatInner({
       window.removeEventListener("popstate", applySkillFromLocation);
     };
   }, [active, projectId, setAllDrafts, skillRetryNonce, threadId]);
-
-  function setDraft(change: (previous: Draft) => Draft) {
-    setAllDrafts((previous) => {
-      const updated = new Map(previous);
-      updated.set(currentDraftKey, change(previous.get(currentDraftKey) ?? EMPTY_DRAFT));
-      return updated;
-    });
-  }
 
   function attach(reference: ChatReference) {
     const key = referenceKey(reference.attachment);
@@ -2026,7 +2028,7 @@ function ScopedChatInner({
                     isPending={damPublishBusy}
                     isDisabled={damPublishBusy}
                     onPress={() => {
-                      if (!detail || damPublishBusy) return;
+                      if (damPublishBusy) return;
                       setDamPublishBusy(true);
                       const title = conversation ? conversationLabel(conversation) : "Conversation";
                       const markdown = formatTranscriptExportMarkdown({
@@ -2201,7 +2203,7 @@ function ScopedChatInner({
                               ) {
                                 sender.submit({
                                   projectId,
-                                  conversationId: threadId ?? newUuid(),
+                                  conversationId: threadId,
                                   revision: conversation?.revision ?? 0,
                                   body: original.body.trim(),
                                   attachments: original.attachments,

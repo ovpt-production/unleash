@@ -188,3 +188,79 @@ export async function promoteSkillToAifm(
     return fallback;
   }
 }
+
+export type SendArtifactToHectorInput = {
+  readonly mission_id: string;
+  readonly title: string;
+  readonly content_markdown: string;
+  readonly artifact_kind?: "report" | "diff" | "summary";
+  readonly workspace?: string | null;
+  readonly correlation_id?: string;
+};
+
+export type SendArtifactToHectorResult = {
+  readonly status: "ingested" | "deep_link_fallback";
+  readonly mode: "server_bridge" | "deep_link_fallback";
+  readonly mission_id: string;
+  readonly artifact_id: string | null;
+  readonly title: string;
+  readonly hector_params: {
+    readonly from: string;
+    readonly action: string;
+    readonly inspect: string;
+    readonly q: string;
+    readonly ws: string;
+  };
+  readonly correlation_id: string;
+  readonly audited_at: string;
+};
+
+export async function sendArtifactToHector(
+  payload: SendArtifactToHectorInput,
+  options?: { readonly csrfToken?: string | null; readonly fetchImpl?: typeof fetch },
+): Promise<SendArtifactToHectorResult> {
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const ws = payload.workspace?.trim() || "default";
+  const fallback: SendArtifactToHectorResult = {
+    status: "deep_link_fallback",
+    mode: "deep_link_fallback",
+    mission_id: payload.mission_id,
+    artifact_id: null,
+    title: payload.title,
+    hector_params: {
+      from: "unleash",
+      action: "attach",
+      inspect: payload.mission_id,
+      q: payload.title,
+      ws,
+    },
+    correlation_id: payload.correlation_id ?? `local-${String(Date.now())}`,
+    audited_at: new Date().toISOString(),
+  };
+
+  if (typeof fetchImpl !== "function") {
+    return fallback;
+  }
+  try {
+    const basePath = readWebBasePath();
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    };
+    if (options?.csrfToken) {
+      headers["X-Unleash-CSRF"] = options.csrfToken;
+    }
+    const res = await fetchImpl(`${basePath}/api/v1/command/SendArtifactToHector`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      return fallback;
+    }
+    return (await res.json()) as SendArtifactToHectorResult;
+  } catch {
+    return fallback;
+  }
+}

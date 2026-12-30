@@ -1188,10 +1188,13 @@ function LocalChatModelPicker({
           ? null
           : (suggested ?? null)))
       : (profiles.find((profile) => profile.reference === chosen.reference) ?? chosen);
-  const choices =
-    selected !== null && !profiles.some((profile) => profile.reference === selected.reference)
-      ? [selected, ...profiles]
-      : profiles;
+  const choices = useMemo(
+    () =>
+      selected !== null && !profiles.some((profile) => profile.reference === selected.reference)
+        ? [selected, ...profiles]
+        : profiles,
+    [profiles, selected],
+  );
   const selectedId = selected?.id;
   const selectedVersion = selected?.version;
   const profileScope = selected?.projectId ?? null;
@@ -1404,10 +1407,10 @@ function LocalChatModelPicker({
   );
   const isSelectedBlockedOrUnqualified = Boolean(
     selected &&
-      (exactSuspended ||
-        (!isProfileDetailQualified(exact) &&
-          selected.qualification !== "qualified" &&
-          selected.qualification !== "ready")),
+    (exactSuspended ||
+      (!isProfileDetailQualified(exact) &&
+        selected.qualification !== "qualified" &&
+        selected.qualification !== "ready")),
   );
 
   return (

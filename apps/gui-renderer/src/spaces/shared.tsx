@@ -2681,7 +2681,9 @@ export function openShellContextSelector(): boolean {
   if (typeof document === "undefined") {
     return false;
   }
-  const trigger = document.querySelector<HTMLButtonElement>('[data-testid="shell-context-trigger"]');
+  const trigger = document.querySelector<HTMLButtonElement>(
+    '[data-testid="shell-context-trigger"]',
+  );
   if (trigger) {
     trigger.focus();
     trigger.click();
