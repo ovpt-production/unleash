@@ -737,6 +737,7 @@ fn ci_hermetic_web_config_url_airgap_and_origin_guards() {
         c14_relay_configured: false,
         allow_local_api_keys: false,
         max_clock_skew_secs: 60,
+        expected_generation: None,
         data_workspace_id: None,
         data_workspace_slug: None,
         data_workspace_label: None,

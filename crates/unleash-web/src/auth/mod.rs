@@ -305,7 +305,7 @@ pub enum AuthRuntime {
     /// Mode `trusted_proxy`.
     TrustedProxy(TrustedProxyAuthenticator),
     /// Mode opt-in `persistent_confined_ui` (passerelle signée HMAC `ai-guard`).
-    PersistentConfinedUi(AiGuardProxyAuthenticator),
+    PersistentConfinedUi(Box<AiGuardProxyAuthenticator>),
 }
 
 impl AuthRuntime {
@@ -402,7 +402,9 @@ impl AuthRuntime {
                     .clone()
                     .ok_or_else(|| WebError::Auth(String::from("clé HMAC ai-guard non chargée")))?;
                 Ok((
-                    Self::PersistentConfinedUi(AiGuardProxyAuthenticator::new(pc_cfg, key)?),
+                    Self::PersistentConfinedUi(Box::new(AiGuardProxyAuthenticator::new(
+                        pc_cfg, key,
+                    )?)),
                     None,
                 ))
             }

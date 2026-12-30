@@ -27,9 +27,11 @@ use unleash_domain::StreamId;
 use unleash_protocol::ClientKind;
 use unleash_testkit::local_test_dir;
 use unleash_web::auth::aiguard_proxy::{
-    HEADER_AIGUARD_AUTH_SIG, HEADER_AIGUARD_AUTH_TS, HEADER_AIGUARD_GENERATION,
+    AIGUARD_AUTH_VERSION_V3, AiGuardRequestSignatureInput, HEADER_AIGUARD_AUTH_SIG,
+    HEADER_AIGUARD_AUTH_TS, HEADER_AIGUARD_AUTH_VERSION, HEADER_AIGUARD_BODY_SHA256,
+    HEADER_AIGUARD_DATA_WORKSPACE_ID, HEADER_AIGUARD_GENERATION, HEADER_AIGUARD_NONCE,
     HEADER_AIGUARD_OWNER_DISPLAY_NAME, HEADER_AIGUARD_OWNER_PRINCIPAL, HEADER_AIGUARD_TENANT_ID,
-    HEADER_AIGUARD_WORKSPACE_ID, compute_aiguard_identity_hmac,
+    HEADER_AIGUARD_WORKSPACE_ID, compute_aiguard_request_hmac_v3, sha256_hex_lower,
 };
 use unleash_web::{
     AuthMode, PersistentConfinedUiConfig, WebAuthConfig, WebConfig, WebServerOptions,
@@ -56,6 +58,65 @@ fn make_dist_dir() -> tempfile::TempDir {
     dir
 }
 
+#[allow(clippy::too_many_arguments)]
+fn apply_aiguard_headers_with_data_ws(
+    req: reqwest::RequestBuilder,
+    key: &[u8],
+    tenant_id: Uuid,
+    owner: &str,
+    display_name: &str,
+    workspace_id: Uuid,
+    data_workspace_id: Option<Uuid>,
+    generation: u64,
+    ts_unix: i64,
+) -> reqwest::RequestBuilder {
+    let (client, req_res) = req.build_split();
+    let request = req_res.expect("build request");
+    let method_upper = request.method().as_str().to_ascii_uppercase();
+    let target = match request.url().query() {
+        Some(q) => format!("{}?{q}", request.url().path()),
+        None => request.url().path().to_owned(),
+    };
+    let body_bytes = request.body().and_then(|b| b.as_bytes()).unwrap_or(b"");
+    let body_sha256 = sha256_hex_lower(body_bytes);
+    let nonce = Uuid::new_v4().simple().to_string();
+    let sig = hex::encode(
+        compute_aiguard_request_hmac_v3(
+            key,
+            &AiGuardRequestSignatureInput {
+                tenant_id,
+                owner_principal_id: owner,
+                owner_display_name: display_name,
+                workspace_id,
+                data_workspace_id,
+                generation,
+                ts_unix,
+                nonce: &nonce,
+                method_upper: &method_upper,
+                target: &target,
+                body_sha256: &body_sha256,
+            },
+        )
+        .as_ref(),
+    );
+    let mut builder = reqwest::RequestBuilder::from_parts(client, request)
+        .header(HEADER_AIGUARD_AUTH_VERSION, AIGUARD_AUTH_VERSION_V3)
+        .header(HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+        .header(HEADER_AIGUARD_OWNER_PRINCIPAL, owner)
+        .header(HEADER_AIGUARD_OWNER_DISPLAY_NAME, display_name)
+        .header(HEADER_AIGUARD_WORKSPACE_ID, workspace_id.to_string())
+        .header(HEADER_AIGUARD_GENERATION, generation.to_string())
+        .header(HEADER_AIGUARD_AUTH_TS, ts_unix.to_string())
+        .header(HEADER_AIGUARD_NONCE, nonce)
+        .header(HEADER_AIGUARD_BODY_SHA256, body_sha256)
+        .header(HEADER_AIGUARD_AUTH_SIG, sig);
+    if let Some(dws) = data_workspace_id {
+        builder = builder.header(HEADER_AIGUARD_DATA_WORKSPACE_ID, dws.to_string());
+    }
+    builder
+}
+
+#[allow(clippy::too_many_arguments)]
 fn apply_aiguard_headers(
     req: reqwest::RequestBuilder,
     key: &[u8],
@@ -66,25 +127,17 @@ fn apply_aiguard_headers(
     generation: u64,
     ts_unix: i64,
 ) -> reqwest::RequestBuilder {
-    let sig = hex::encode(
-        compute_aiguard_identity_hmac(
-            key,
-            tenant_id,
-            owner,
-            display_name,
-            workspace_id,
-            generation,
-            ts_unix,
-        )
-        .as_ref(),
-    );
-    req.header(HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
-        .header(HEADER_AIGUARD_OWNER_PRINCIPAL, owner)
-        .header(HEADER_AIGUARD_OWNER_DISPLAY_NAME, display_name)
-        .header(HEADER_AIGUARD_WORKSPACE_ID, workspace_id.to_string())
-        .header(HEADER_AIGUARD_GENERATION, generation.to_string())
-        .header(HEADER_AIGUARD_AUTH_TS, ts_unix.to_string())
-        .header(HEADER_AIGUARD_AUTH_SIG, sig)
+    apply_aiguard_headers_with_data_ws(
+        req,
+        key,
+        tenant_id,
+        owner,
+        display_name,
+        workspace_id,
+        None,
+        generation,
+        ts_unix,
+    )
 }
 
 #[tokio::test]
@@ -116,7 +169,8 @@ async fn t_m42_persistent_confined_ui_base_path_assets_api_sse_and_fail_closed_a
                 model_profile_id: Some(String::from("c14-sovereign-default")),
                 c14_relay_configured: true,
                 allow_local_api_keys: false,
-                max_clock_skew_secs: 300,
+                max_clock_skew_secs: 60,
+                expected_generation: None,
                 data_workspace_id: None,
                 data_workspace_slug: None,
                 data_workspace_label: None,
@@ -499,7 +553,8 @@ async fn m55_persistent_confined_ui_rejects_mismatched_or_missing_data_workspace
                 model_profile_id: Some(String::from("c14-sovereign-default")),
                 c14_relay_configured: true,
                 allow_local_api_keys: false,
-                max_clock_skew_secs: 300,
+                max_clock_skew_secs: 60,
+                expected_generation: Some(4),
                 data_workspace_id: Some(data_ws_b),
                 data_workspace_slug: Some(String::from("ws-rh")),
                 data_workspace_label: Some(String::from("Ressources Humaines")),
@@ -514,32 +569,22 @@ async fn m55_persistent_confined_ui_rejects_mismatched_or_missing_data_workspace
     let http = plain_http_client();
     let now_ts = chrono::Utc::now().timestamp();
 
-    let apply_v2 = |req: reqwest::RequestBuilder, data_ws: Uuid| -> reqwest::RequestBuilder {
-        let sig = hex::encode(
-            unleash_web::auth::aiguard_proxy::compute_aiguard_identity_hmac_v2(
-                &hmac_key,
-                tenant_id,
-                "user-w",
-                "Utilisateur W",
-                atelier_workspace_id,
-                4,
-                now_ts,
-                data_ws,
-            )
-            .as_ref(),
-        );
-        req.header("x-aiguard-tenant-id", tenant_id.to_string())
-            .header("x-aiguard-owner-principal", "user-w")
-            .header("x-aiguard-owner-display-name", "Utilisateur W")
-            .header("x-aiguard-workspace-id", atelier_workspace_id.to_string())
-            .header("x-aiguard-data-workspace-id", data_ws.to_string())
-            .header("x-aiguard-generation", "4")
-            .header("x-aiguard-auth-ts", now_ts.to_string())
-            .header("x-aiguard-auth-sig", sig)
+    let apply_v3 = |req: reqwest::RequestBuilder, data_ws: Uuid| -> reqwest::RequestBuilder {
+        apply_aiguard_headers_with_data_ws(
+            req,
+            &hmac_key,
+            tenant_id,
+            "user-w",
+            "Utilisateur W",
+            atelier_workspace_id,
+            Some(data_ws),
+            4,
+            now_ts,
+        )
     };
 
     // 1. Valid signed X-AIGuard-Data-Workspace-Id == AIGUARD_DATA_WORKSPACE_ID (B) -> 200 OK
-    let ok_status = apply_v2(
+    let ok_status = apply_v3(
         http.get(format!("http://{}{base_path}/api/v1/auth/status", srv.addr)),
         data_ws_b,
     )
@@ -565,7 +610,7 @@ async fn m55_persistent_confined_ui_rejects_mismatched_or_missing_data_workspace
     assert_eq!(scope.get("confined").and_then(Value::as_bool), Some(true));
 
     // 2. X-AIGuard-Data-Workspace-Id == D != AIGUARD_DATA_WORKSPACE_ID (B) -> HTTP 403 Forbidden!
-    let mismatch_status = apply_v2(
+    let mismatch_status = apply_v3(
         http.get(format!("http://{}{base_path}/api/v1/auth/status", srv.addr)),
         data_ws_d,
     )
@@ -596,6 +641,119 @@ async fn m55_persistent_confined_ui_rejects_mismatched_or_missing_data_workspace
         missing_hdr.status().as_u16(),
         403,
         "missing X-AIGuard-Data-Workspace-Id MUST fail closed with HTTP 403 Forbidden"
+    );
+
+    // 4. M315 [56] HTTP E2E: stale generation N (3) when expected=N+1 (4) -> 401 Unauthorized.
+    let stale_gen = apply_aiguard_headers_with_data_ws(
+        http.get(format!("http://{}{base_path}/api/v1/auth/status", srv.addr)),
+        &hmac_key,
+        tenant_id,
+        "user-w",
+        "Utilisateur W",
+        atelier_workspace_id,
+        Some(data_ws_b),
+        3,
+        now_ts,
+    )
+    .send()
+    .await
+    .expect("stale gen");
+    assert_eq!(
+        stale_gen.status().as_u16(),
+        401,
+        "stale generation N when expected=N+1 MUST return 401 Unauthorized"
+    );
+
+    // 5. M315 [56] HTTP E2E: replay of exact same nonce -> 401 Unauthorized;
+    //    method/path/body substitution -> 401 Unauthorized.
+    let fixed_nonce = "55555555555555555555555555555555";
+    let status_target = format!("{base_path}/api/v1/auth/status");
+    let fixed_sig = hex::encode(
+        compute_aiguard_request_hmac_v3(
+            &hmac_key,
+            &AiGuardRequestSignatureInput {
+                tenant_id,
+                owner_principal_id: "user-w",
+                owner_display_name: "Utilisateur W",
+                workspace_id: atelier_workspace_id,
+                data_workspace_id: Some(data_ws_b),
+                generation: 4,
+                ts_unix: now_ts,
+                nonce: fixed_nonce,
+                method_upper: "GET",
+                target: &status_target,
+                body_sha256: unleash_web::auth::aiguard_proxy::EMPTY_BODY_SHA256_HEX,
+            },
+        )
+        .as_ref(),
+    );
+    let send_fixed = |req: reqwest::RequestBuilder| {
+        req.header(HEADER_AIGUARD_AUTH_VERSION, AIGUARD_AUTH_VERSION_V3)
+            .header(HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+            .header(HEADER_AIGUARD_OWNER_PRINCIPAL, "user-w")
+            .header(HEADER_AIGUARD_OWNER_DISPLAY_NAME, "Utilisateur W")
+            .header(
+                HEADER_AIGUARD_WORKSPACE_ID,
+                atelier_workspace_id.to_string(),
+            )
+            .header(HEADER_AIGUARD_DATA_WORKSPACE_ID, data_ws_b.to_string())
+            .header(HEADER_AIGUARD_GENERATION, "4")
+            .header(HEADER_AIGUARD_AUTH_TS, now_ts.to_string())
+            .header(HEADER_AIGUARD_NONCE, fixed_nonce)
+            .header(
+                HEADER_AIGUARD_BODY_SHA256,
+                unleash_web::auth::aiguard_proxy::EMPTY_BODY_SHA256_HEX,
+            )
+            .header(HEADER_AIGUARD_AUTH_SIG, &fixed_sig)
+    };
+    let first_use = send_fixed(http.get(format!("http://{}{status_target}", srv.addr)))
+        .send()
+        .await
+        .expect("first use");
+    assert_eq!(first_use.status().as_u16(), 200);
+
+    let replayed = send_fixed(http.get(format!("http://{}{status_target}", srv.addr)))
+        .send()
+        .await
+        .expect("replayed nonce");
+    assert_eq!(
+        replayed.status().as_u16(),
+        401,
+        "replaying same nonce MUST return 401 Unauthorized"
+    );
+
+    let method_swapped = send_fixed(http.post(format!("http://{}{status_target}", srv.addr)))
+        .send()
+        .await
+        .expect("method swapped");
+    assert_eq!(
+        method_swapped.status().as_u16(),
+        401,
+        "method substitution MUST return 401 Unauthorized"
+    );
+
+    let path_swapped =
+        send_fixed(http.get(format!("http://{}{base_path}/api/v1/operations", srv.addr)))
+            .send()
+            .await
+            .expect("path swapped");
+    assert_eq!(
+        path_swapped.status().as_u16(),
+        401,
+        "path substitution MUST return 401 Unauthorized"
+    );
+
+    let body_swapped = send_fixed(
+        http.get(format!("http://{}{status_target}", srv.addr))
+            .body("{\"tampered\":true}"),
+    )
+    .send()
+    .await
+    .expect("body swapped");
+    assert_eq!(
+        body_swapped.status().as_u16(),
+        401,
+        "body substitution MUST return 401 Unauthorized"
     );
 
     srv.shutdown().await;

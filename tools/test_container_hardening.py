@@ -1008,7 +1008,8 @@ class ContainerHardeningTests(unittest.TestCase):
             oidc = web["auth"]["oidc"]
             self.assertEqual(set(oidc.keys()), expected_oidc_keys)
             self.assertEqual(oidc["issuer_url"], f"https://sso.demo.ovpt.ai/realms/{expected_realm}")
-            self.assertEqual(oidc["client_id"], "unleash-web")
+            expected_client_id = "unleash-airgap" if expected_realm == "ovpt-airgap" else "unleash-web"
+            self.assertEqual(oidc["client_id"], expected_client_id)
             self.assertEqual(
                 oidc["client_secret_file"], "/run/unleash/secrets/unleash_oidc_client_secret"
             )
@@ -1301,6 +1302,41 @@ class ContainerHardeningTests(unittest.TestCase):
                 mw_names,
                 ["unleash-web-demo-headers", "unleash-web-demo-redirect-to-aiguard"],
             )
+
+    def test_m315_airgap_and_cloud_overlays_oidc_client_id_parity(self) -> None:
+        """M315 Lot 2D [15]: Every unleash-web.toml targeting /realms/ovpt-airgap MUST use
+        client_id == 'unleash-airgap', and every overlay targeting /realms/ovpt-cloud MUST use
+        client_id == 'unleash-web' (aligned with ovtp-ops Keycloak provisioning)."""
+        import tomllib
+
+        overlays_dir = REPO_ROOT / "deploy" / "k8s" / "overlays"
+        toml_files = sorted(overlays_dir.glob("*/unleash-web.toml"))
+        self.assertGreaterEqual(len(toml_files), 6, "Expected K8s overlay unleash-web.toml files")
+
+        airgap_checked = 0
+        cloud_checked = 0
+        for toml_path in toml_files:
+            cfg = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+            oidc = cfg.get("web", {}).get("auth", {}).get("oidc", {})
+            issuer_url = str(oidc.get("issuer_url", "")).rstrip("/")
+            client_id = oidc.get("client_id")
+            if issuer_url.endswith("/realms/ovpt-airgap"):
+                airgap_checked += 1
+                self.assertEqual(
+                    client_id,
+                    "unleash-airgap",
+                    f"{toml_path} targets /realms/ovpt-airgap and must use client_id='unleash-airgap'",
+                )
+            elif issuer_url.endswith("/realms/ovpt-cloud"):
+                cloud_checked += 1
+                self.assertEqual(
+                    client_id,
+                    "unleash-web",
+                    f"{toml_path} targets /realms/ovpt-cloud and must use client_id='unleash-web'",
+                )
+
+        self.assertEqual(airgap_checked, 3, "Expected 3 Airgap overlays targeting /realms/ovpt-airgap")
+        self.assertEqual(cloud_checked, 3, "Expected 3 Cloud overlays targeting /realms/ovpt-cloud")
 
 
 if __name__ == "__main__":

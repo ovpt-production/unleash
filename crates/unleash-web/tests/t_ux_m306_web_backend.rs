@@ -47,9 +47,11 @@ use unleash_domain::StreamId;
 use unleash_protocol::ClientKind;
 use unleash_testkit::local_test_dir;
 use unleash_web::auth::aiguard_proxy::{
-    HEADER_AIGUARD_AUTH_SIG, HEADER_AIGUARD_AUTH_TS, HEADER_AIGUARD_GENERATION,
-    HEADER_AIGUARD_OWNER_DISPLAY_NAME, HEADER_AIGUARD_OWNER_PRINCIPAL, HEADER_AIGUARD_TENANT_ID,
-    HEADER_AIGUARD_WORKSPACE_ID, compute_aiguard_identity_hmac,
+    AIGUARD_AUTH_VERSION_V3, AiGuardRequestSignatureInput, HEADER_AIGUARD_AUTH_SIG,
+    HEADER_AIGUARD_AUTH_TS, HEADER_AIGUARD_AUTH_VERSION, HEADER_AIGUARD_BODY_SHA256,
+    HEADER_AIGUARD_GENERATION, HEADER_AIGUARD_NONCE, HEADER_AIGUARD_OWNER_DISPLAY_NAME,
+    HEADER_AIGUARD_OWNER_PRINCIPAL, HEADER_AIGUARD_TENANT_ID, HEADER_AIGUARD_WORKSPACE_ID,
+    compute_aiguard_request_hmac_v3, sha256_hex_lower,
 };
 use unleash_web::{
     AuthMode, CSRF_HEADER_NAME, DynamicModelCatalogResponse, PersistentConfinedUiConfig,
@@ -186,6 +188,7 @@ fn write_confined_hmac_key(dir: &std::path::Path, key: &[u8]) -> std::path::Path
     key_path
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_aiguard_headers(
     req: reqwest::RequestBuilder,
     key: &[u8],
@@ -196,24 +199,45 @@ fn apply_aiguard_headers(
     generation: u64,
     ts_unix: i64,
 ) -> reqwest::RequestBuilder {
+    let (client, req_res) = req.build_split();
+    let request = req_res.expect("build request");
+    let method_upper = request.method().as_str().to_ascii_uppercase();
+    let target = match request.url().query() {
+        Some(q) => format!("{}?{q}", request.url().path()),
+        None => request.url().path().to_owned(),
+    };
+    let body_bytes = request.body().and_then(|b| b.as_bytes()).unwrap_or(b"");
+    let body_sha256 = sha256_hex_lower(body_bytes);
+    let nonce = Uuid::new_v4().simple().to_string();
     let sig = hex::encode(
-        compute_aiguard_identity_hmac(
+        compute_aiguard_request_hmac_v3(
             key,
-            tenant_id,
-            owner,
-            display_name,
-            workspace_id,
-            generation,
-            ts_unix,
+            &AiGuardRequestSignatureInput {
+                tenant_id,
+                owner_principal_id: owner,
+                owner_display_name: display_name,
+                workspace_id,
+                data_workspace_id: None,
+                generation,
+                ts_unix,
+                nonce: &nonce,
+                method_upper: &method_upper,
+                target: &target,
+                body_sha256: &body_sha256,
+            },
         )
         .as_ref(),
     );
-    req.header(HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+    reqwest::RequestBuilder::from_parts(client, request)
+        .header(HEADER_AIGUARD_AUTH_VERSION, AIGUARD_AUTH_VERSION_V3)
+        .header(HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
         .header(HEADER_AIGUARD_OWNER_PRINCIPAL, owner)
         .header(HEADER_AIGUARD_OWNER_DISPLAY_NAME, display_name)
         .header(HEADER_AIGUARD_WORKSPACE_ID, workspace_id.to_string())
         .header(HEADER_AIGUARD_GENERATION, generation.to_string())
         .header(HEADER_AIGUARD_AUTH_TS, ts_unix.to_string())
+        .header(HEADER_AIGUARD_NONCE, nonce)
+        .header(HEADER_AIGUARD_BODY_SHA256, body_sha256)
         .header(HEADER_AIGUARD_AUTH_SIG, sig)
 }
 
@@ -339,7 +363,8 @@ async fn t_ux26_ux27_ux29_ux30_web_models_skills_auth_status_and_assets_end_to_e
                 model_profile_id: Some(String::from("astra-6.3")),
                 c14_relay_configured: true,
                 allow_local_api_keys: false,
-                max_clock_skew_secs: 300,
+                max_clock_skew_secs: 60,
+                expected_generation: Some(1),
                 data_workspace_id: None,
                 data_workspace_slug: None,
                 data_workspace_label: None,
