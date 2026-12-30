@@ -1008,37 +1008,12 @@ impl HttpGuardAdapter {
         })
     }
 
-    async fn negotiate_capabilities_inner(
+    async fn fetch_capabilities_reply(
         &self,
-        request: NegotiateCapabilitiesRequest,
-    ) -> Result<GuardCapabilities, GuardPortError> {
-        if !request
-            .supported_protocol_versions
-            .iter()
-            .any(|v| v == GUARD_PORT_PROTOCOL_VERSION)
-        {
-            return Err(GuardPortError::IncompatibleProtocol {
-                expected: String::from(GUARD_PORT_PROTOCOL_VERSION),
-                observed: sanitize_observed_version(&request.supported_protocol_versions.join(",")),
-            });
-        }
-
-        let configured_profile = self.config.mapping_profile();
-        if &request.requested_mapping_profile != configured_profile {
-            return Err(GuardPortError::UnsupportedCapability {
-                capability: format!(
-                    "mapping_profile:{}",
-                    request.requested_mapping_profile.profile_id()
-                ),
-                protocol_version: Some(String::from(GUARD_PORT_PROTOCOL_VERSION)),
-            });
-        }
-
+        url: Url,
+    ) -> Result<(BoundedHttpReply, &str, bool), GuardPortError> {
         let request_id = self
             .next_request_id()
-            .map_err(GuardAdapterError::into_guard_port_error)?;
-        let url = self
-            .endpoint_segments(&["capabilities"])
             .map_err(GuardAdapterError::into_guard_port_error)?;
         let mut negotiated_contract = self.config.contract_version();
         let mut retried_v1_1 = false;
@@ -1074,6 +1049,41 @@ impl HttpGuardAdapter {
                 .await
                 .map_err(GuardAdapterError::into_guard_port_error)?;
         }
+
+        Ok((reply, negotiated_contract, retried_v1_1))
+    }
+
+    async fn negotiate_capabilities_inner(
+        &self,
+        request: NegotiateCapabilitiesRequest,
+    ) -> Result<GuardCapabilities, GuardPortError> {
+        if !request
+            .supported_protocol_versions
+            .iter()
+            .any(|v| v == GUARD_PORT_PROTOCOL_VERSION)
+        {
+            return Err(GuardPortError::IncompatibleProtocol {
+                expected: String::from(GUARD_PORT_PROTOCOL_VERSION),
+                observed: sanitize_observed_version(&request.supported_protocol_versions.join(",")),
+            });
+        }
+
+        let configured_profile = self.config.mapping_profile();
+        if &request.requested_mapping_profile != configured_profile {
+            return Err(GuardPortError::UnsupportedCapability {
+                capability: format!(
+                    "mapping_profile:{}",
+                    request.requested_mapping_profile.profile_id()
+                ),
+                protocol_version: Some(String::from(GUARD_PORT_PROTOCOL_VERSION)),
+            });
+        }
+
+        let url = self
+            .endpoint_segments(&["capabilities"])
+            .map_err(GuardAdapterError::into_guard_port_error)?;
+        let (reply, negotiated_contract, retried_v1_1) =
+            self.fetch_capabilities_reply(url).await?;
 
         if reply.status == StatusCode::NOT_FOUND {
             if matches!(
@@ -2537,6 +2547,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)]
     async fn m322_fb01_v1_1_strict_server_negotiates_and_probes_health_healthy() {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         use tokio::net::TcpListener;

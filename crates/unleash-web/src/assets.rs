@@ -8,6 +8,7 @@
 //! - Types MIME explicites et `Cache-Control: public, max-age=31536000, immutable` pour
 //!   `/assets/*`, `no-cache` pour `index.html`.
 
+use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
 use crate::error::HttpApiError;
@@ -191,18 +192,21 @@ fn apply_html_runtime_rewrites(
             .replace("src=\"/logos/", &format!("src=\"{prefix}/logos/"))
             .replace("href=\"/logos/", &format!("href=\"{prefix}/logos/"));
         let escaped_prefix = escape_html_attr(prefix);
-        head_metas.push_str(&format!(
-            "    <meta name=\"unleash-base-path\" content=\"{escaped_prefix}\" />\n"
-        ));
+        let _ = writeln!(
+            head_metas,
+            "    <meta name=\"unleash-base-path\" content=\"{escaped_prefix}\" />"
+        );
     }
     let escaped_release = escape_html_attr(&version.release);
     let escaped_revision = escape_html_attr(&version.revision);
-    head_metas.push_str(&format!(
-        "    <meta name=\"ovpt-release-tag\" content=\"{escaped_release}\" />\n"
-    ));
-    head_metas.push_str(&format!(
-        "    <meta name=\"ovpt-git-sha\" content=\"{escaped_revision}\" />\n"
-    ));
+    let _ = writeln!(
+        head_metas,
+        "    <meta name=\"ovpt-release-tag\" content=\"{escaped_release}\" />"
+    );
+    let _ = writeln!(
+        head_metas,
+        "    <meta name=\"ovpt-git-sha\" content=\"{escaped_revision}\" />"
+    );
     if rewritten.contains("</head>") {
         rewritten = rewritten.replacen("</head>", &format!("{head_metas}</head>"), 1);
     }
