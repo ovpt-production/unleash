@@ -31,6 +31,7 @@ pub use apply::{
 };
 pub use download::{
     DownloadConfig, StagedArtifact, download_verified_artifact, validate_asset_url,
+    validate_asset_url_for_policy,
 };
 pub use error::UpdateError;
 pub use manifest::{

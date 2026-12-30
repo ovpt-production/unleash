@@ -386,17 +386,31 @@ pub(crate) fn validate_origin_and_fetch_site_for_mode(
     let matches_expected = if let Some(expected) = public_origin {
         parsed_origin == *expected
     } else if allow_confined_proxy_origin {
-        // AUD-P5-UNLEASH-008 : jamais de wildcard `https://*` en mode persistent_confined_ui ;
-        // en l'absence de `public_origin`, l'origine doit correspondre strictement à l'hôte
-        // (`X-Forwarded-Host` ou `Host`) et être HTTPS (ou loopback en dev local).
+        // AUD-P5-UNLEASH-008 / M314-H06 : jamais de wildcard `https://*` en mode persistent_confined_ui ;
+        // en l'absence de `public_origin`, l'origine doit correspondre strictement à un unique en-tête
+        // non ambigu (`X-Forwarded-Host` sans virgule/doublon ou `Host` unique) et être HTTPS (ou loopback).
         let scheme_ok = parsed_origin.is_https() || is_loopback_host(&parsed_origin.host);
-        let expected_host_header = headers
-            .get("x-forwarded-host")
-            .or_else(|| headers.get(HOST))
-            .and_then(|v| v.to_str().ok())
-            .and_then(|raw| raw.split(',').next())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let extract_single_host_header = |name: &str| -> Option<Option<&str>> {
+            let mut vals = headers.get_all(name).iter();
+            let first = vals.next()?;
+            if vals.next().is_some() {
+                return Some(None);
+            }
+            let raw = first.to_str().ok()?.trim();
+            if raw.is_empty()
+                || raw.contains(',')
+                || raw
+                    .chars()
+                    .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '@' | '/' | '\\'))
+            {
+                return Some(None);
+            }
+            Some(Some(raw))
+        };
+        let expected_host_header = match extract_single_host_header("x-forwarded-host") {
+            Some(valid_or_rejected) => valid_or_rejected,
+            None => extract_single_host_header(HOST.as_str()).flatten(),
+        };
         let host_ok = expected_host_header
             .and_then(split_host_and_port)
             .is_some_and(|(h, p)| {
