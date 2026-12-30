@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, isTransportDisconnectError } from "../App";
@@ -1023,8 +1023,9 @@ describe("Lot 4 — Intégration App.tsx & TopBar.tsx (sélection auto, auth gat
     await waitFor(() => {
       expect(banner.getByTestId("connection-status-badge")).toHaveTextContent(/lecture seule/i);
     });
+    fireEvent.click(banner.getByTestId("shell-context-trigger"));
     expect(banner.getByRole("button", { name: "Nouveau projet" })).toBeDisabled();
-    expect(banner.getByRole("button", { name: "Ajouter un espace de travail" })).toBeDisabled();
+    expect(banner.getByRole("button", { name: "Ajouter un dossier Git" })).toBeDisabled();
   });
 
   it("sélectionne Tauri quand __TAURI_INTERNALS__ est présent et ne sonde pas /api/v1/auth/status", async () => {
@@ -1163,13 +1164,14 @@ describe("Lot 4 — Intégration App.tsx & TopBar.tsx (sélection auto, auth gat
     await user.type(screen.getByLabelText("Mot de passe"), "secret-mot-de-passe");
     await user.click(screen.getByTestId("remote-auth-submit"));
 
-    // 3. Shell affiché avec indicateur d'acteur humain (sans préfixe technique) et bouton de déconnexion
-    expect(await screen.findByTestId("remote-actor-badge")).toHaveTextContent("louis");
-    expect(screen.getByTestId("remote-actor-badge")).not.toHaveTextContent("password:");
-    expect(screen.getByTestId("remote-logout-button")).toBeInTheDocument();
+    // 3. Shell affiché avec indicateur d'acteur humain (sans préfixe technique) et déconnexion rangée dans le menu Profil (UNLEASH-B01)
+    const actorChip = await screen.findByTestId("remote-actor-badge");
+    expect(actorChip).toHaveTextContent("louis");
+    expect(actorChip).not.toHaveTextContent("password:");
+    expect(screen.queryByTestId("remote-logout-button")).not.toBeInTheDocument();
     expect(screen.queryByTestId("remote-unauthenticated-banner")).not.toBeInTheDocument();
 
-    // 4. Vérifie les 3 limites distantes dans le popover de connexion de TopBar
+    // 4. Vérifie les 3 limites distantes dans le popover Santé fusionné de TopBar
     const badge = screen.getByTestId("connection-status-badge");
     const trigger = badge.closest("button");
     expect(trigger).not.toBeNull();
@@ -1181,6 +1183,7 @@ describe("Lot 4 — Intégration App.tsx & TopBar.tsx (sélection auto, auth gat
     expect(limitsBox).toHaveTextContent(/Clés API isolées côté hôte/i);
     expect(limitsBox).toHaveTextContent(/Google Drive \/ OneDrive/i);
     expect(limitsBox).toHaveTextContent(/Presse-papiers/i);
+    await user.keyboard("{Escape}");
 
     // 5. Aucun jeton CSRF ni mot de passe dans localStorage / sessionStorage
     const dumpStorage = (storage: Storage): string =>
@@ -1193,7 +1196,8 @@ describe("Lot 4 — Intégration App.tsx & TopBar.tsx (sélection auto, auth gat
     expect(dumpStorage(window.sessionStorage)).not.toContain(canaryCsrf);
     expect(dumpStorage(window.sessionStorage)).not.toContain("secret-mot-de-passe");
 
-    // 6. Déconnexion -> retour sur RemoteAuthGate + lien de fin de session OIDC HTTPS
+    // 6. Déconnexion depuis le menu Profil -> retour sur RemoteAuthGate + lien de fin de session OIDC HTTPS
+    await user.click(screen.getByTestId("remote-actor-badge"));
     await user.click(screen.getByTestId("remote-logout-button"));
     expect(await screen.findByTestId("remote-auth-gate")).toBeInTheDocument();
     expect(screen.getByTestId("oidc-end-session-link")).toHaveAttribute(
@@ -1455,12 +1459,15 @@ describe("Lot 4 — Intégration App.tsx & TopBar.tsx (sélection auto, auth gat
     const user = userEvent.setup();
     render(<App />);
 
-    expect(await screen.findByTestId("remote-actor-badge")).toHaveTextContent("alice");
-    expect(screen.getByTestId("remote-actor-badge")).not.toHaveTextContent("proxy:");
+    const actorBadge = await screen.findByTestId("remote-actor-badge");
+    expect(actorBadge).toHaveTextContent("alice");
+    expect(actorBadge).not.toHaveTextContent("proxy:");
+    await user.click(actorBadge);
     expect(screen.queryByTestId("remote-logout-button")).not.toBeInTheDocument();
     expect(screen.getByTestId("remote-proxy-session-note")).toHaveTextContent(
       /Session gérée par le proxy frontal/i,
     );
+    await user.keyboard("{Escape}");
 
     await waitFor(() => {
       expect(screen.getByTestId("connection-status-badge")).toHaveTextContent(
@@ -1470,7 +1477,10 @@ describe("Lot 4 — Intégration App.tsx & TopBar.tsx (sélection auto, auth gat
 
     const trigger = screen.getByTestId("connection-status-badge").closest("button");
     expect(trigger).not.toBeNull();
-    expect(trigger).toHaveAttribute("aria-label", "Connexion locale · connecté");
+    expect(trigger).toHaveAttribute(
+      "aria-label",
+      expect.stringContaining("Connexion locale · connecté"),
+    );
 
     if (trigger) {
       await user.click(trigger);
@@ -1562,11 +1572,13 @@ describe("Lot 4 — Intégration App.tsx & TopBar.tsx (sélection auto, auth gat
     const user = userEvent.setup();
     render(<App />);
 
-    const logoutBtn = await screen.findByTestId("remote-logout-button");
+    const actorChipAbort = await screen.findByTestId("remote-actor-badge");
     await waitFor(() => {
       expect(projectsFetchStarted).toBe(true);
     });
 
+    await user.click(actorChipAbort);
+    const logoutBtn = screen.getByTestId("remote-logout-button");
     await user.click(logoutBtn);
     expect(await screen.findByTestId("remote-auth-gate")).toBeInTheDocument();
     // ASTRA-144 : la réponse incomplète (sans revocation_propagation) signale explicitement une

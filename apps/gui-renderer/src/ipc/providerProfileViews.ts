@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { list, number, record, text } from "./projections";
+import { t, createLocalizedMap } from "../i18n";
 
 export type ProviderDataLocality = "local_only" | "approved_remote";
 
@@ -33,27 +34,27 @@ export type ProviderTlsSummary = {
   clientKeyFile: string | null;
 };
 
-export const PROVIDER_LABELS: ReadonlyMap<string, string> = new Map<string, string>([
-  ["openai", "OpenAI"],
-  ["anthropic", "Anthropic"],
-  ["google_gemini", "Google Gemini"],
-  ["google_vertex", "Google Vertex AI"],
-  ["mistral", "Mistral AI"],
-  ["openrouter", "OpenRouter"],
-  ["ollama", "Ollama"],
-  ["lmstudio", "LM Studio"],
-  ["llama_cpp", "llama.cpp"],
-  ["mlx", "MLX (Apple Silicon)"],
-  ["ramalama", "RamaLama"],
-  ["localai", "LocalAI"],
-  ["jan", "Jan"],
-  ["vllm", "vLLM"],
-  ["sglang", "SGLang"],
-  ["tgi", "Hugging Face TGI"],
-  ["litellm", "LiteLLM Proxy"],
-  ["openai_compatible", "Passerelle compatible OpenAI"],
-  ["anthropic_compatible", "Passerelle compatible Anthropic"],
-  ["aifm_relay", "Relais d’entreprise managé"],
+export const PROVIDER_LABELS: ReadonlyMap<string, string> = createLocalizedMap<string>([
+  ["openai", "ui.ipc.providerProfileViews.openai_a19ee5"],
+  ["anthropic", "ui.ipc.providerProfileViews.anthropic_b780a2"],
+  ["google_gemini", "ui.ipc.providerProfileViews.google_gemini_2f9610"],
+  ["google_vertex", "ui.ipc.providerProfileViews.google_vertex_ai_a53f6c"],
+  ["mistral", "ui.ipc.providerProfileViews.mistral_ai_c879d8"],
+  ["openrouter", "ui.ipc.providerProfileViews.openrouter_12ecf7"],
+  ["ollama", "ui.ipc.providerProfileViews.ollama_4d75d4"],
+  ["lmstudio", "ui.ipc.providerProfileViews.lm_studio_d5b29f"],
+  ["llama_cpp", "ui.ipc.providerProfileViews.llama_cpp_5c58ce"],
+  ["mlx", "ui.ipc.providerProfileViews.mlx_apple_silicon_bfeed6"],
+  ["ramalama", "ui.ipc.providerProfileViews.ramalama_59f15f"],
+  ["localai", "ui.ipc.providerProfileViews.localai_c85930"],
+  ["jan", "ui.ipc.providerProfileViews.jan_efed36"],
+  ["vllm", "ui.ipc.providerProfileViews.vllm_49e2a9"],
+  ["sglang", "ui.ipc.providerProfileViews.sglang_90bf7a"],
+  ["tgi", "ui.ipc.providerProfileViews.hugging_face_tgi_101d07"],
+  ["litellm", "ui.ipc.providerProfileViews.litellm_proxy_b9477b"],
+  ["openai_compatible", "ui.ipc.providerProfileViews.passerelle_compatible_openai_2891db"],
+  ["anthropic_compatible", "ui.ipc.providerProfileViews.passerelle_compatible_anthro_412587"],
+  ["aifm_relay", "ui.ipc.providerProfileViews.relais_d_entreprise_manage_977e82"],
 ]);
 
 export const PROVIDER_DEFAULT_PLACEMENTS: ReadonlyMap<string, ProviderPlacementClass> = new Map([
@@ -108,10 +109,11 @@ export function placementBadgeLabel(
   placement: ProviderPlacementClass | null,
   locality: ProviderDataLocality | null,
 ): string | null {
-  if (placement === "local_loopback") return "Local";
-  if (placement === "self_hosted_private") return "Auto-hébergé";
+  if (placement === "local_loopback") return t("ui.components.ui.modelCatalog.local_dc99d5");
+  if (placement === "self_hosted_private")
+    return t("ui.components.ui.modelCatalog.auto_heberge_868c44");
   if (placement === "external_cloud") return "Cloud";
-  if (locality === "local_only") return "Local";
+  if (locality === "local_only") return t("ui.components.ui.modelCatalog.local_dc99d5");
   return null;
 }
 
@@ -119,8 +121,8 @@ export function tlsBadgeLabel(tls: ProviderTlsSummary | null): string | null {
   if (!tls) return null;
   const hasCa = tls.caCertFile !== null;
   const hasMtls = tls.clientCertFile !== null && tls.clientKeyFile !== null;
-  if (hasCa && hasMtls) return "CA privée + mTLS";
-  if (hasCa) return "CA privée";
+  if (hasCa && hasMtls) return t("ui.ipc.providerProfileViews.ca_privee_mtls_eb12b1");
+  if (hasCa) return t("ui.ipc.providerProfileViews.ca_privee_ef17a7");
   if (hasMtls) return "mTLS";
   return null;
 }
@@ -192,7 +194,7 @@ function parseSubjectStatus(value: unknown): "revoked" | "suspended" | null {
 function profileIdentity(fields: Record<string, unknown>) {
   const version = number(fields.profile_version);
   if (version === 0) {
-    throw new Error("Version de profil illisible");
+    throw new Error(t("ui.ipc.providerProfileViews.version_de_profil_illisible_056e24"));
   }
   return {
     id: text(fields.profile_id),
@@ -276,7 +278,7 @@ export function transportProbeMandates(value: unknown, phase: TransportProbePhas
 function observedText(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== "string") {
-    throw new Error("Métadonnée de modèle IPC illisible");
+    throw new Error(t("ui.ipc.providerProfileViews.metadonnee_de_modele_ipc_ill_6317de"));
   }
   return value.trim() === "" ? null : value;
 }
@@ -285,7 +287,7 @@ function inventoryModels(value: unknown) {
   return list(record(value).models).map((model) => {
     const { name, details } = record(model);
     if (typeof name !== "string") {
-      throw new Error("Nom de modèle IPC illisible");
+      throw new Error(t("ui.ipc.providerProfileViews.nom_de_modele_ipc_illisible_3d9625"));
     }
     const metadata = details === null || details === undefined ? null : record(details);
     return {

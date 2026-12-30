@@ -10,6 +10,7 @@ import {
   type ChatAttachment,
   type MessageCommit,
 } from "./chatViews";
+import { t } from "../../i18n";
 
 export type ChatSendDraftBinding = {
   readonly draftKey: string;
@@ -92,7 +93,7 @@ export function useChatSend(
           kind: "unknown",
           command,
           check: null,
-          details: "Le reçu ne confirme pas l’enregistrement de cette commande.",
+          details: t("ui.spaces.chat.useChatSend.le_recu_ne_confirme_pas_l_en_c12946"),
           ...(draftBinding ? { draftBinding } : {}),
         });
       }

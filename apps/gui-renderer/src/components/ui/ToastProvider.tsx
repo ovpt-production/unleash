@@ -11,6 +11,7 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
+import { t, useI18n } from "../../i18n";
 
 export type ToastTone = "info" | "success" | "attention" | "danger";
 
@@ -47,6 +48,7 @@ type ToastTimerEntry = {
 };
 
 export function ToastProvider({ children }: { readonly children: ReactNode }) {
+  useI18n();
   const [items, setItems] = useState<readonly ToastItem[]>([]);
   const nextIdRef = useRef(1);
   const timersRef = useRef<Map<number, ToastTimerEntry>>(new Map());
@@ -287,7 +289,7 @@ export function ToastProvider({ children }: { readonly children: ReactNode }) {
             <button
               type="button"
               className="ui-toast-close"
-              aria-label="Fermer la notification"
+              aria-label={t("ui.components.ui.ToastProvider.fermer_la_notification_2877c2")}
               onClick={() => {
                 dismiss(item.id);
               }}

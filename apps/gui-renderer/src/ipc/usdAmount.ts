@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { getNumberFormatter } from "../i18n/formatters";
+
 /** Parses a plain USD form value without rounding fractional micros. */
 export function usdToMicros(input: string): number | null {
   const match = input.trim().match(/^(\d+)(?:[.,](\d{1,6}))?$/u);
@@ -12,13 +14,18 @@ export function usdToMicros(input: string): number | null {
   return Number.isSafeInteger(value) ? value : null;
 }
 
-const usd = new Intl.NumberFormat("fr-FR", {
+const USD_OPTIONS: Intl.NumberFormatOptions = {
   style: "currency",
   currency: "USD",
-});
+};
+
+function usdFormatter(): Intl.NumberFormat {
+  return getNumberFormatter("usd-currency", USD_OPTIONS);
+}
 
 /** Keep the original integer through the 70 %, 90 % and 100 % preview. */
 export function formatUsdMicros(micros: number, tenths: 7 | 9 | 10 = 10): string {
+  const usd = usdFormatter();
   if (!Number.isSafeInteger(micros) || micros < 0)
     return usd.format((micros * tenths) / 10_000_000);
   const scaled = BigInt(micros) * BigInt(tenths);

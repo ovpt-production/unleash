@@ -28,20 +28,36 @@ import {
 } from "./shared";
 import { isOrchestrationCommandLocked, useOrchestrationCommand } from "./useOrchestrationCommand";
 import "./orchestrationSpaces.css";
+import { t, useI18n, createLocalizedMap } from "../i18n";
 
 const VERDICTS = [
-  { value: "accept", label: "Accepter la clôture" },
+  {
+    value: "accept",
+    get label() {
+      return t("ui.spaces.MissionsSpace.accepter_la_cloture_11a3b6");
+    },
+  },
   { value: "rework", label: "Demander une reprise" },
-  { value: "escalate", label: "Escalader la décision" },
-  { value: "fail", label: "Clore en échec" },
+  {
+    value: "escalate",
+    get label() {
+      return t("ui.spaces.MissionsSpace.escalader_la_decision_263b46");
+    },
+  },
+  {
+    value: "fail",
+    get label() {
+      return t("ui.spaces.MissionsSpace.clore_en_echec_d5081f");
+    },
+  },
 ] as const;
 type Verdict = (typeof VERDICTS)[number]["value"];
 
-const DECISION_KIND_LABELS: ReadonlyMap<string, string> = new Map([
-  ["mission_decision", "Décision de mission"],
-  ["goal_decision", "Décision d’objectif"],
-  ["declassification", "Décision de déclassification"],
-  ["approval", "Approbation"],
+const DECISION_KIND_LABELS: ReadonlyMap<string, string> = createLocalizedMap([
+  ["mission_decision", "ui.spaces.MissionsSpace.decision_de_mission_f062f3"],
+  ["goal_decision", "ui.spaces.MissionsSpace.decision_d_objectif_6296de"],
+  ["declassification", "ui.spaces.MissionsSpace.decision_de_declassification_2abe0c"],
+  ["approval", "ui.spaces.MissionsSpace.approbation_c740fa"],
 ]);
 
 type PersistedMissionView = {
@@ -85,7 +101,9 @@ function formatDecisionTitle(record: Record<string, unknown>): string {
   if (!isMachineFallback) {
     return rawTitle;
   }
-  const kindLabel = DECISION_KIND_LABELS.get(kind) ?? (kind ? formatEnumLabel(kind) : "Décision");
+  const kindLabel =
+    DECISION_KIND_LABELS.get(kind) ??
+    (kind ? formatEnumLabel(kind) : t("ui.components.ui.StructuredDetailModal.decision_288791"));
   const verdictLabel = VERDICTS.find((v) => v.value === verdict)?.label;
   return verdictLabel ? `${kindLabel} · ${verdictLabel}` : kindLabel;
 }
@@ -188,6 +206,7 @@ export function MissionsSpace({
   daemonReady?: boolean;
   onNavigateSpace?: (spaceId: "activity" | "agents" | "overview") => void;
 }) {
+  const { t } = useI18n();
   const headingId = useId();
   const exchangesId = useId();
   const [attempt, setAttempt] = useState(0);
@@ -616,31 +635,31 @@ export function MissionsSpace({
       return null;
     }
     if (readOnlySession) {
-      return "Les décisions et révisions de mission sont désactivées en lecture seule.";
+      return t("ui.spaces.MissionsSpace.les_decisions_et_revisions_d_03b3a7");
     }
     if (!daemonReady) {
-      return "Le service n’est pas connecté : les décisions sont temporairement indisponibles.";
+      return t("ui.spaces.MissionsSpace.le_service_n_est_pas_connect_0b2e2a");
     }
     if (missionsRead.state === "loading") {
-      return "Actualisation de la mission en cours : patientez avant d’enregistrer une décision.";
+      return t("ui.spaces.MissionsSpace.actualisation_de_la_mission__85bfcd");
     }
     if (missionsRead.state === "error") {
-      return "Impossible de vérifier la dernière révision de la mission. Réessayez la lecture avant de décider.";
+      return t("ui.spaces.MissionsSpace.impossible_de_verifier_la_de_f9c94a");
     }
     if (command.state.kind === "submitting") {
       return "Envoi de la commande en cours pour cette mission…";
     }
     if (command.state.kind === "outcome_unknown") {
-      return "Résultat de la commande précédente à vérifier : inspectez le reçu avant toute nouvelle décision.";
+      return t("ui.spaces.MissionsSpace.resultat_de_la_commande_prec_015207");
     }
     if (command.state.kind === "retryable") {
-      return "La commande précédente peut être reprise : utilisez le bouton de reprise ou actualisez.";
+      return t("ui.spaces.MissionsSpace.la_commande_precedente_peut__fbd0fd");
     }
     if (!reason.trim()) {
-      return "Renseignez un motif pour activer la décision ou la proposition de révision.";
+      return t("ui.spaces.MissionsSpace.renseignez_un_motif_pour_act_dff392");
     }
     if (!confirmedRevision) {
-      return "Cochez la case de confirmation explicite pour valider la décision.";
+      return t("ui.spaces.MissionsSpace.cochez_la_case_de_confirmati_48ae35");
     }
     return null;
   }, [
@@ -651,6 +670,7 @@ export function MissionsSpace({
     missionsRead.state,
     readOnlySession,
     reason,
+    t,
   ]);
 
   const decisionsNextCursor = decisions.state === "ready" ? decisions.data.nextCursor : null;
@@ -669,7 +689,7 @@ export function MissionsSpace({
     >
       <div className="panel-header orchestration-header">
         <h2 id={headingId} className="panel-title">
-          Missions &amp; Échanges
+          {t("ui.ipc.router.missions_echanges_436dcd")}{" "}
         </h2>
         <div className="space-actions">
           <Button
@@ -682,7 +702,9 @@ export function MissionsSpace({
               pushMissionHistoryParams({ missionExchanges: next ? "1" : "0" });
             }}
           >
-            {showExchanges ? "Fermer les échanges" : "Voir les échanges"}
+            {showExchanges
+              ? t("ui.spaces.MissionsSpace.fermer_les_echanges_2b2b5c")
+              : t("ui.spaces.MissionsSpace.voir_les_echanges_d723f7")}
           </Button>
           <Button
             className="control-button"
@@ -694,12 +716,17 @@ export function MissionsSpace({
               pushMissionHistoryParams({ missionDecisions: next ? "1" : null });
             }}
           >
-            {showDecisions ? "Fermer les décisions" : "Examiner une décision"}
+            {showDecisions
+              ? t("ui.spaces.MissionsSpace.fermer_les_decisions_588daf")
+              : t("ui.spaces.MissionsSpace.examiner_une_decision_0db515")}
           </Button>
         </div>
       </div>
 
-      <section className="mission-selection" aria-label="Mission active">
+      <section
+        className="mission-selection"
+        aria-label={t("ui.spaces.MissionsSpace.mission_active_2bd694")}
+      >
         <div className="space-actions">
           {missionRows.length > 0 || activeOnly ? (
             <label className="space-checkbox">
@@ -715,7 +742,7 @@ export function MissionsSpace({
                   pushMissionHistoryParams({ missionActive: nextActive ? "1" : null });
                 }}
               />
-              <span>Missions actives uniquement</span>
+              <span>{t("ui.spaces.MissionsSpace.missions_actives_uniquement_9c3a43")}</span>
             </label>
           ) : null}
           {canQueryAllProjects ? (
@@ -732,17 +759,20 @@ export function MissionsSpace({
                   pushMissionHistoryParams({ missionAllProjects: nextAll ? "1" : null });
                 }}
               />
-              <span>Missions de tous les projets</span>
+              <span>{t("ui.spaces.MissionsSpace.missions_de_tous_les_projets_72b199")}</span>
             </label>
           ) : null}
         </div>
         {activeOnly && missionTarget?.projectId === null && !allProjectsMode ? (
           <p className="space-muted">
-            Missions actives de {projectsDir.selectedProject?.name ?? "ce projet"}.
+            {t("ui.spaces.MissionsSpace.missions_actives_de_152049")}{" "}
+            {projectsDir.selectedProject?.name ?? "ce projet"}.
           </p>
         ) : null}
         {allProjectsMode ? (
-          <p className="space-muted">Affichage cumulé sur tous les projets visibles.</p>
+          <p className="space-muted">
+            {t("ui.spaces.MissionsSpace.affichage_cumule_sur_tous_le_495610")}
+          </p>
         ) : null}
         {projectId || allProjectsMode ? (
           <QueryStateView
@@ -752,24 +782,25 @@ export function MissionsSpace({
             }
             emptyLabel={
               activeOnly
-                ? "Aucune mission active dans ce projet."
-                : "Aucune mission dans ce projet."
+                ? t("ui.spaces.MissionsSpace.aucune_mission_active_dans_c_d4c16b")
+                : t("ui.spaces.MissionsSpace.aucune_mission_dans_ce_proje_5140cb")
             }
-            errorLabel="Impossible de charger les missions."
+            errorLabel={t("ui.spaces.MissionsSpace.impossible_de_charger_les_mi_a189cc")}
             onRetry={refresh}
           >
             {() => (
               <div className="space-stack">
                 {needsDirectMissionLookup && directMissionRead.state === "loading" ? (
                   <p role="status" className="space-muted">
-                    Recherche de la mission demandée…
+                    {t("ui.spaces.MissionsSpace.recherche_de_la_mission_dema_d5547e")}{" "}
                   </p>
                 ) : null}
                 {fetchedMissionFilteredOut ? (
                   <div className="space-warning-box" role="alert">
                     <span>
-                      La mission demandée (<code className="mono">{selectedMissionId}</code>) est
-                      masquée par le filtre « Missions actives uniquement ».
+                      {t("ui.spaces.AgentsSpace.la_mission_demandee_720025")}
+                      <code className="mono">{selectedMissionId}</code>
+                      {t("ui.spaces.MissionsSpace.est_masquee_par_le_filtre_mi_635bc2")}{" "}
                     </span>
                     <Button
                       className="control-button"
@@ -777,15 +808,16 @@ export function MissionsSpace({
                         setFilterOverride({ active: false, nonce: missionTarget?.nonce ?? null });
                       }}
                     >
-                      Afficher toutes les missions
+                      {t("ui.spaces.MissionsSpace.afficher_toutes_les_missions_5f3aa8")}{" "}
                     </Button>
                   </div>
                 ) : null}
                 {explicitMissionMissing ? (
                   <div className="space-error-box" role="alert">
                     <span>
-                      La mission demandée (<code className="mono">{selectedMissionId}</code>) est
-                      introuvable ou indisponible dans ce périmètre.
+                      {t("ui.spaces.AgentsSpace.la_mission_demandee_720025")}
+                      <code className="mono">{selectedMissionId}</code>
+                      {t("ui.spaces.MissionsSpace.est_introuvable_ou_indisponi_6956ab")}{" "}
                     </span>
                     {missions.length > 0 ? (
                       <Button
@@ -794,7 +826,7 @@ export function MissionsSpace({
                           chooseMission("");
                         }}
                       >
-                        Afficher les missions disponibles
+                        {t("ui.spaces.MissionsSpace.afficher_les_missions_dispon_c07a0d")}{" "}
                       </Button>
                     ) : null}
                   </div>
@@ -835,15 +867,19 @@ export function MissionsSpace({
                         void loadMoreMissions();
                       }}
                     >
-                      Charger plus de missions
+                      {t("ui.spaces.MissionsSpace.charger_plus_de_missions_4d9c4e")}{" "}
                     </Button>
                     {scopedExtraMissions?.error ? (
                       <span role="alert" className="space-muted">
-                        Impossible de charger les missions suivantes.
+                        {t(
+                          "ui.components.AgentReassignmentForm.impossible_de_charger_les_mi_09cf2b",
+                        )}{" "}
                       </span>
                     ) : (
                       <span className="space-muted">
-                        Catalogue partiel ({String(missions.length)} missions chargées)
+                        {t("ui.spaces.MissionsSpace.catalogue_partiel_2ef87e")}
+                        {String(missions.length)}{" "}
+                        {t("ui.spaces.MissionsSpace.missions_chargees_4c34a2")}{" "}
                       </span>
                     )}
                   </div>
@@ -852,7 +888,9 @@ export function MissionsSpace({
             )}
           </QueryStateView>
         ) : (
-          <p className="space-empty-note">Choisissez un projet pour voir ses missions.</p>
+          <p className="space-empty-note">
+            {t("ui.spaces.MissionsSpace.choisissez_un_projet_pour_vo_0eace4")}
+          </p>
         )}
         {/* AUI-4799 : orienter l’utilisateur lorsqu’un projet n’a encore aucune mission. */}
         {(projectId || allProjectsMode) &&
@@ -864,8 +902,8 @@ export function MissionsSpace({
           <div className="space-subcard space-stack" data-testid="missions-empty-guidance">
             <p className="space-muted">
               {readOnlySession
-                ? "Aucune mission n’est encore affectée à ce projet (session en lecture seule)."
-                : "Pour préparer votre première mission, définissez un objectif dans la Vue d’ensemble ou déléguez un mandat depuis l’espace Agents."}
+                ? t("ui.spaces.MissionsSpace.aucune_mission_n_est_encore__7e7a35")
+                : t("ui.spaces.MissionsSpace.pour_preparer_votre_premiere_e67230")}
             </p>
             {!readOnlySession && onNavigateSpace ? (
               <div className="space-actions">
@@ -875,7 +913,7 @@ export function MissionsSpace({
                     onNavigateSpace("agents");
                   }}
                 >
-                  Préparer dans Agents
+                  {t("ui.spaces.MissionsSpace.preparer_dans_agents_69cfca")}{" "}
                 </Button>
                 <Button
                   className="control-button"
@@ -883,7 +921,7 @@ export function MissionsSpace({
                     onNavigateSpace("overview");
                   }}
                 >
-                  Ouvrir la Vue d’ensemble
+                  {t("ui.spaces.MissionsSpace.ouvrir_la_vue_d_ensemble_4268eb")}{" "}
                 </Button>
               </div>
             ) : null}
@@ -893,14 +931,14 @@ export function MissionsSpace({
           <div className="space-actions">
             <span className="badge">{formatEnumLabel(mission.state)}</span>
             <details className="space-muted">
-              <summary>Détails techniques de la mission</summary>
+              <summary>{t("ui.spaces.MissionsSpace.details_techniques_de_la_mis_1046c9")}</summary>
               <dl className="space-kv-list">
                 <div>
-                  <dt>Identifiant</dt>
+                  <dt>{t("auth.username")}</dt>
                   <dd className="mono">{mission.id}</dd>
                 </div>
                 <div>
-                  <dt>Révision</dt>
+                  <dt>{t("ui.components.VersionBadge.revision_d6cbfa")}</dt>
                   <dd>{mission.revision}</dd>
                 </div>
                 <div>
@@ -971,12 +1009,17 @@ export function MissionsSpace({
       ) : null}
 
       {showDecisions && mission ? (
-        <section className="space-subcard space-stack" aria-label="Décisions et approbations">
-          <h3>Décisions · {mission.title}</h3>
+        <section
+          className="space-subcard space-stack"
+          aria-label={t("ui.spaces.MissionsSpace.decisions_et_approbations_858857")}
+        >
+          <h3>
+            {t("ui.spaces.MissionsSpace.decisions_256c64")} {mission.title}
+          </h3>
           <QueryStateView
             reading={decisions}
             emptyCheck={(page) => page.items.length === 0}
-            emptyLabel="Aucune décision enregistrée pour cette mission."
+            emptyLabel={t("ui.spaces.MissionsSpace.aucune_decision_enregistree__79bb17")}
             onRetry={refresh}
           >
             {(page) => (
@@ -994,7 +1037,7 @@ export function MissionsSpace({
                 </ul>
                 {page.nextCursor ? (
                   <p className="space-muted space-mt-1" role="status">
-                    D’autres décisions sont disponibles sur la page suivante.
+                    {t("ui.spaces.MissionsSpace.d_autres_decisions_sont_disp_ae811c")}{" "}
                   </p>
                 ) : null}
               </>
@@ -1012,7 +1055,7 @@ export function MissionsSpace({
                   });
                 }}
               >
-                Décisions précédentes
+                {t("ui.spaces.MissionsSpace.decisions_precedentes_7e69e8")}{" "}
               </Button>
               <Button
                 className="control-button"
@@ -1025,19 +1068,19 @@ export function MissionsSpace({
                   });
                 }}
               >
-                Décisions suivantes
+                {t("ui.spaces.MissionsSpace.decisions_suivantes_c1d61e")}{" "}
               </Button>
             </div>
           ) : null}
           {readOnlySession ? (
             <p className="space-muted space-mt-1" data-testid="mission-decisions-readonly-notice">
-              Les décisions et révisions de mission sont désactivées en lecture seule.
+              {t("ui.spaces.MissionsSpace.les_decisions_et_revisions_d_03b3a7")}{" "}
             </p>
           ) : (
             <>
               <div className="space-form-grid">
                 <label className="space-field">
-                  <span>Décision</span>
+                  <span>{t("ui.components.ui.StructuredDetailModal.decision_288791")}</span>
                   <select
                     className="control-input"
                     value={verdict}
@@ -1057,7 +1100,7 @@ export function MissionsSpace({
                   </select>
                 </label>
                 <label className="space-field">
-                  <span>Motif de la décision</span>
+                  <span>{t("ui.spaces.MissionsSpace.motif_de_la_decision_87bb23")}</span>
                   <input
                     className="control-input"
                     value={reason}
@@ -1080,7 +1123,9 @@ export function MissionsSpace({
                     );
                   }}
                 />
-                <span>Confirmer la décision explicite pour {mission.title}</span>
+                <span>
+                  {t("ui.spaces.MissionsSpace.confirmer_la_decision_explic_f71914")} {mission.title}
+                </span>
               </label>
               <div className="space-actions">
                 <Button
@@ -1111,7 +1156,7 @@ export function MissionsSpace({
                       });
                   }}
                 >
-                  Confirmer décision mission
+                  {t("ui.spaces.MissionsSpace.confirmer_decision_mission_8f0cac")}{" "}
                 </Button>
                 <Button
                   className="control-button"
@@ -1127,7 +1172,7 @@ export function MissionsSpace({
                     });
                   }}
                 >
-                  Proposer une révision
+                  {t("ui.spaces.MissionsSpace.proposer_une_revision_eb0438")}{" "}
                 </Button>
               </div>
               {decisionHelpMessage ? (
@@ -1139,7 +1184,10 @@ export function MissionsSpace({
       ) : null}
 
       {hasVisibleAlerts ? (
-        <section className="space-subcard space-stack" aria-label="Alertes du projet">
+        <section
+          className="space-subcard space-stack"
+          aria-label={t("ui.spaces.MissionsSpace.alertes_du_projet_22b038")}
+        >
           <div className="panel-header">
             <h3>Alertes</h3>
             <label className="space-checkbox">
@@ -1151,13 +1199,17 @@ export function MissionsSpace({
                   setAlertPages({ scopeKey: "", cursors: [] });
                 }}
               />
-              <span>Inclure les alertes résolues</span>
+              <span>{t("ui.spaces.MissionsSpace.inclure_les_alertes_resolues_9b1967")}</span>
             </label>
           </div>
           <QueryStateView
             reading={alerts}
             emptyCheck={(page) => page.items.length === 0}
-            emptyLabel={showResolvedAlerts ? "Aucune alerte enregistrée." : "Aucune alerte active."}
+            emptyLabel={
+              showResolvedAlerts
+                ? t("ui.spaces.MissionsSpace.aucune_alerte_enregistree_e8f8dc")
+                : t("ui.spaces.MissionsSpace.aucune_alerte_active_51f506")
+            }
             onRetry={refresh}
           >
             {(page) => (
@@ -1182,7 +1234,7 @@ export function MissionsSpace({
                 </ul>
                 {page.nextCursor ? (
                   <p className="space-muted space-mt-1" role="status">
-                    D’autres alertes sont disponibles sur la page suivante.
+                    {t("ui.spaces.MissionsSpace.d_autres_alertes_sont_dispon_1ffb69")}{" "}
                   </p>
                 ) : null}
               </>
@@ -1200,7 +1252,7 @@ export function MissionsSpace({
                   });
                 }}
               >
-                Alertes précédentes
+                {t("ui.spaces.MissionsSpace.alertes_precedentes_9d5ea8")}{" "}
               </Button>
               <Button
                 className="control-button"
@@ -1213,7 +1265,7 @@ export function MissionsSpace({
                   });
                 }}
               >
-                Alertes suivantes
+                {t("ui.spaces.MissionsSpace.alertes_suivantes_59f08d")}{" "}
               </Button>
             </div>
           ) : null}
@@ -1222,10 +1274,10 @@ export function MissionsSpace({
         <details className="orchestration-disclosure">
           <summary>
             {!projectId
-              ? "État des alertes (aucun projet sélectionné)"
+              ? t("ui.spaces.MissionsSpace.etat_des_alertes_aucun_proje_26c38b")
               : alerts.state === "loading"
-                ? "État des alertes (chargement…)"
-                : "État des alertes (aucune alerte active)"}
+                ? t("ui.spaces.MissionsSpace.etat_des_alertes_chargement_97791d")
+                : t("ui.spaces.MissionsSpace.etat_des_alertes_aucune_aler_c9330e")}
           </summary>
           {projectId ? (
             <div className="space-stack space-mt-1">
@@ -1238,19 +1290,21 @@ export function MissionsSpace({
                     setAlertPages({ scopeKey: "", cursors: [] });
                   }}
                 />
-                <span>Inclure les alertes résolues</span>
+                <span>{t("ui.spaces.MissionsSpace.inclure_les_alertes_resolues_9b1967")}</span>
               </label>
               <QueryStateView
                 reading={alerts}
                 emptyCheck={(page) => page.items.length === 0}
-                emptyLabel="Aucune alerte active."
+                emptyLabel={t("ui.spaces.MissionsSpace.aucune_alerte_active_51f506")}
                 onRetry={refresh}
               >
                 {() => null}
               </QueryStateView>
             </div>
           ) : (
-            <p className="space-empty-note">Aucun projet sélectionné.</p>
+            <p className="space-empty-note">
+              {t("ui.spaces.MissionsSpace.aucun_projet_selectionne_30ecd1")}
+            </p>
           )}
         </details>
       )}

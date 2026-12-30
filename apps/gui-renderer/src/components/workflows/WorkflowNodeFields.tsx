@@ -5,6 +5,7 @@ import { StructuredDataView } from "../ui/StructuredDetailModal";
 import { SmartField, type SmartFieldOption } from "../SmartField";
 import { asOptionalRecord, readString } from "../../spaces/shared";
 import type { WorkflowDocument } from "./visualWorkflowEditorModel";
+import { t, useI18n } from "../../i18n";
 
 const STEP_ID_PATTERN = "[a-z0-9]+([._\\-][a-z0-9]+)*";
 const STEP_ID_MAX_LENGTH = 128;
@@ -26,8 +27,11 @@ function validateNumericBound(
       valid: false,
       error:
         min !== undefined
-          ? `Renseignez une valeur numérique (${integer ? "entier " : ""}≥ ${String(min)}).`
-          : "Renseignez une valeur numérique.",
+          ? t("ui.components.workflows.WorkflowNodeFields.renseignez_une_valeur_numeri_4d67b2", {
+              p0: integer ? "entier " : "",
+              p1: String(min),
+            })
+          : t("ui.components.workflows.WorkflowNodeFields.renseignez_une_valeur_numeri_a36ab2"),
     };
   }
   const parsed = Number(trimmed);
@@ -35,18 +39,25 @@ function validateNumericBound(
     return { valid: false, error: "Saisissez un nombre valide." };
   }
   if (integer && !Number.isInteger(parsed)) {
-    return { valid: false, error: "Saisissez un nombre entier (sans décimales)." };
+    return {
+      valid: false,
+      error: t("ui.components.workflows.WorkflowNodeFields.saisissez_un_nombre_entier_s_226f6d"),
+    };
   }
   if (min !== undefined && parsed < min) {
     return {
       valid: false,
-      error: `La valeur doit être supérieure ou égale à ${String(min)}.`,
+      error: t("ui.components.workflows.WorkflowNodeFields.la_valeur_doit_etre_superieu_42bff3", {
+        p0: String(min),
+      }),
     };
   }
   if (max !== undefined && parsed > max) {
     return {
       valid: false,
-      error: `La valeur doit être inférieure ou égale à ${String(max)}.`,
+      error: t("ui.components.workflows.WorkflowNodeFields.la_valeur_doit_etre_inferieu_707241", {
+        p0: String(max),
+      }),
     };
   }
   return { valid: true, normalized: String(parsed) };
@@ -73,6 +84,7 @@ export function WorkflowTextField({
   integer?: boolean | undefined;
   validate?: ((candidate: string) => string | null) | undefined;
 }) {
+  useI18n();
   const inputId = useId();
   const errorId = useId();
   const hintId = useId();
@@ -82,9 +94,12 @@ export function WorkflowTextField({
   const activeDraft = draft?.source === value ? draft : null;
 
   function validateStepId(candidate: string): string | null {
-    if (!candidate) return "L’identifiant de l’étape est obligatoire.";
+    if (!candidate)
+      return t("ui.components.workflows.WorkflowNodeFields.l_identifiant_de_l_etape_est_e6002a");
     if (candidate.length > STEP_ID_MAX_LENGTH) {
-      return `L’identifiant ne doit pas dépasser ${String(STEP_ID_MAX_LENGTH)} caractères ASCII.`;
+      return t("ui.components.workflows.WorkflowNodeFields.l_identifiant_ne_doit_pas_de_edcd97", {
+        p0: String(STEP_ID_MAX_LENGTH),
+      });
     }
     if (!STEP_ID_REGEX.test(candidate)) {
       return STEP_ID_FORMAT_HINT;
@@ -195,6 +210,7 @@ export function WorkflowGuardFields({
   onChange: (guard: WorkflowDocument) => void;
   label?: string;
 }) {
+  useI18n();
   const guard = asOptionalRecord(value) ?? {};
   const op = readString(guard, "op", "exists");
   if ((op === "all" || op === "any") && Array.isArray(guard.terms)) {
@@ -202,7 +218,10 @@ export function WorkflowGuardFields({
     return (
       <fieldset className="visual-workflow-group">
         <legend>
-          {label} · {op === "all" ? "Toutes les conditions" : "Au moins une condition"}
+          {label} ·{" "}
+          {op === "all"
+            ? t("ui.components.workflows.WorkflowNodeFields.toutes_les_conditions_eee4f8")
+            : "Au moins une condition"}
         </legend>
         {terms.map((term, index) => (
           <WorkflowGuardFields
@@ -223,7 +242,7 @@ export function WorkflowGuardFields({
   if (op === "not")
     return (
       <WorkflowGuardFields
-        label={`${label} inversée`}
+        label={t("ui.components.workflows.WorkflowNodeFields.p0_inversee_9bec29", { p0: label })}
         value={guard.term}
         onChange={(term) => {
           onChange({ ...guard, term });
@@ -234,7 +253,7 @@ export function WorkflowGuardFields({
     <fieldset className="visual-workflow-group">
       <legend>{label}</legend>
       <label className="space-field">
-        <span>Comparaison</span>
+        <span>{t("ui.components.workflows.WorkflowNodeFields.comparaison_17198b")}</span>
         <select
           className="control-input"
           value={op}
@@ -257,20 +276,36 @@ export function WorkflowGuardFields({
             );
           }}
         >
-          <option value="exists">La donnée existe</option>
-          <option value="eq">Est égal à</option>
-          <option value="ne">Est différent de</option>
-          <option value="gt">Est supérieur à</option>
-          <option value="gte">Est supérieur ou égal à</option>
-          <option value="lt">Est inférieur à</option>
-          <option value="lte">Est inférieur ou égal à</option>
+          <option value="exists">
+            {t("ui.components.workflows.WorkflowNodeFields.la_donnee_existe_8a84fc")}
+          </option>
+          <option value="eq">
+            {t("ui.components.workflows.WorkflowNodeFields.est_egal_a_78d9f2")}
+          </option>
+          <option value="ne">
+            {t("ui.components.workflows.WorkflowNodeFields.est_different_de_a2e480")}
+          </option>
+          <option value="gt">
+            {t("ui.components.workflows.WorkflowNodeFields.est_superieur_a_054f0c")}
+          </option>
+          <option value="gte">
+            {t("ui.components.workflows.WorkflowNodeFields.est_superieur_ou_egal_a_b83818")}
+          </option>
+          <option value="lt">
+            {t("ui.components.workflows.WorkflowNodeFields.est_inferieur_a_2657ac")}
+          </option>
+          <option value="lte">
+            {t("ui.components.workflows.WorkflowNodeFields.est_inferieur_ou_egal_a_ff9013")}
+          </option>
           {!["exists", "eq", "ne", "gt", "gte", "lt", "lte"].includes(op) ? (
-            <option value={op}>{op} · conservée</option>
+            <option value={op}>
+              {op} {t("ui.components.workflows.WorkflowNodeFields.conservee_962fc3")}
+            </option>
           ) : null}
         </select>
       </label>
       <WorkflowTextField
-        label="Chemin de la donnée"
+        label={t("ui.components.workflows.WorkflowNodeFields.chemin_de_la_donnee_e907ca")}
         value={readString(guard, "path")}
         onChange={(path) => {
           onChange({ ...guard, path });
@@ -278,7 +313,7 @@ export function WorkflowGuardFields({
       />
       {op !== "exists" && op !== "in" ? (
         <WorkflowScalarField
-          label="Valeur attendue"
+          label={t("ui.components.workflows.WorkflowNodeFields.valeur_attendue_cc67f3")}
           value={guard.value}
           onChange={(next) => {
             onChange({ ...guard, value: next });
@@ -287,7 +322,7 @@ export function WorkflowGuardFields({
       ) : null}
       {op === "in" ? (
         <p className="space-muted">
-          La liste de valeurs est conservée. Ouvrez l’édition avancée pour la modifier.
+          {t("ui.components.workflows.WorkflowNodeFields.la_liste_de_valeurs_est_cons_a0a8d2")}{" "}
         </p>
       ) : null}
     </fieldset>
@@ -303,6 +338,7 @@ function WorkflowScalarField({
   value: unknown;
   onChange: (next: unknown) => void;
 }) {
+  useI18n();
   const inputId = useId();
   const errorId = useId();
   const [numericDraft, setNumericDraft] = useState<string | null>(null);
@@ -315,7 +351,10 @@ function WorkflowScalarField({
   if (!scalar)
     return (
       <details className="ovpt-disclosure q20-tech-details">
-        <summary>{label} · donnée structurée conservée</summary>
+        <summary>
+          {label}{" "}
+          {t("ui.components.workflows.WorkflowNodeFields.donnee_structuree_conservee_28d728")}
+        </summary>
         <StructuredDataView compact data={value} />
       </details>
     );
@@ -333,8 +372,12 @@ function WorkflowScalarField({
               onChange(event.currentTarget.value === "true");
             }}
           >
-            <option value="false">Non (false)</option>
-            <option value="true">Oui (true)</option>
+            <option value="false">
+              {t("ui.components.workflows.WorkflowNodeFields.non_false_e46a0e")}
+            </option>
+            <option value="true">
+              {t("ui.components.workflows.WorkflowNodeFields.oui_true_e7d1cc")}
+            </option>
           </select>
         ) : (
           <input
@@ -370,12 +413,16 @@ function WorkflowScalarField({
         )}
         {isInvalidNumeric ? (
           <span id={errorId} className="space-error-box" role="alert">
-            Valeur numérique invalide (dernière valeur enregistrée : {String(value)}).
+            {t("ui.components.workflows.WorkflowNodeFields.valeur_numerique_invalide_de_7b8447")}{" "}
+            {String(value)}).
           </span>
         ) : null}
       </div>
       <label className="space-field">
-        <span>Type de {label.toLocaleLowerCase("fr")}</span>
+        <span>
+          {t("ui.components.workflows.WorkflowNodeFields.type_de_2886b3")}{" "}
+          {label.toLocaleLowerCase("fr")}
+        </span>
         <select
           className="control-input"
           value={type === "undefined" ? "string" : type}
@@ -387,10 +434,14 @@ function WorkflowScalarField({
             );
           }}
         >
-          <option value="string">Texte</option>
+          <option value="string">
+            {t("ui.components.workflows.WorkflowNodeFields.texte_ff9afe")}
+          </option>
           <option value="number">Nombre</option>
-          <option value="boolean">Booléen</option>
-          <option value="null">Vide</option>
+          <option value="boolean">
+            {t("ui.components.workflows.WorkflowNodeFields.booleen_76d7ac")}
+          </option>
+          <option value="null">{t("ui.components.ui.StructuredDetailModal.vide_10784a")}</option>
         </select>
       </label>
     </div>
@@ -408,6 +459,7 @@ export function WorkflowInputFields({
   onChange: (next: WorkflowDocument) => void;
   suggestions: readonly SmartFieldOption[];
 }) {
+  useI18n();
   const inputs = asOptionalRecord(value) ?? {};
   const [newKey, setNewKey] = useState("");
   const [lastRemoved, setLastRemoved] = useState<{ key: string; raw: unknown } | null>(null);
@@ -415,7 +467,7 @@ export function WorkflowInputFields({
   const duplicateNewKey = trimmedNewKey.length > 0 && Object.hasOwn(inputs, trimmedNewKey);
   return (
     <fieldset className="visual-workflow-group">
-      <legend>Entrées de l’étape</legend>
+      <legend>{t("ui.components.workflows.WorkflowNodeFields.entrees_de_l_etape_3fc8d0")}</legend>
       {Object.entries(inputs).map(([key, raw]) => {
         const input = asOptionalRecord(raw);
         const source = action ? readString(input ?? {}, "source", "literal") : "literal";
@@ -425,7 +477,10 @@ export function WorkflowInputFields({
               <strong>{key}</strong>
               <Button
                 className="control-button"
-                aria-label={`Retirer l’entrée ${key}`}
+                aria-label={t(
+                  "ui.components.workflows.WorkflowNodeFields.retirer_l_entree_p0_8c5cb6",
+                  { p0: key },
+                )}
                 onPress={() => {
                   setLastRemoved({ key, raw });
                   onChange(
@@ -433,12 +488,14 @@ export function WorkflowInputFields({
                   );
                 }}
               >
-                Retirer
+                {t("ui.components.workflows.AutomationDataTools.retirer_54ec24")}{" "}
               </Button>
             </div>
             {action ? (
               <label className="space-field">
-                <span>Source de {key}</span>
+                <span>
+                  {t("ui.components.workflows.WorkflowNodeFields.source_de_0aee37")} {key}
+                </span>
                 <select
                   className="control-input"
                   value={source}
@@ -452,22 +509,32 @@ export function WorkflowInputFields({
                     });
                   }}
                 >
-                  <option value="literal">Valeur fournie</option>
-                  <option value="path">Donnée du workflow</option>
+                  <option value="literal">
+                    {t("ui.components.workflows.WorkflowNodeFields.valeur_fournie_17e442")}
+                  </option>
+                  <option value="path">
+                    {t("ui.components.workflows.WorkflowNodeFields.donnee_du_workflow_d26a47")}
+                  </option>
                   {!["literal", "path"].includes(source) ? (
-                    <option value={source}>{source} · conservée</option>
+                    <option value={source}>
+                      {source} {t("ui.components.workflows.WorkflowNodeFields.conservee_962fc3")}
+                    </option>
                   ) : null}
                 </select>
               </label>
             ) : null}
             {source !== "literal" && source !== "path" ? (
               <p className="space-muted">
-                Source « {source} » conservée. Choisissez une autre source pour la remplacer
-                explicitement.
+                {t("ui.components.workflows.WorkflowNodeFields.source_50095a")} {source}{" "}
+                {t(
+                  "ui.components.workflows.WorkflowNodeFields.conservee_choisissez_une_aut_cb4441",
+                )}{" "}
               </p>
             ) : source === "path" ? (
               <SmartField
-                label={`Donnée pour ${key}`}
+                label={t("ui.components.workflows.WorkflowNodeFields.donnee_pour_p0_80f3f1", {
+                  p0: key,
+                })}
                 value={readString(input ?? {}, "path")}
                 options={suggestions}
                 allowCustomValue
@@ -477,7 +544,9 @@ export function WorkflowInputFields({
               />
             ) : (
               <WorkflowScalarField
-                label={`Valeur de ${key}`}
+                label={t("ui.components.workflows.WorkflowNodeFields.valeur_de_p0_308c2a", {
+                  p0: key,
+                })}
                 value={action ? input?.value : raw}
                 onChange={(next) => {
                   onChange({
@@ -491,11 +560,16 @@ export function WorkflowInputFields({
         );
       })}
       {Object.keys(inputs).length === 0 ? (
-        <p className="space-muted">Aucune entrée définie.</p>
+        <p className="space-muted">
+          {t("ui.components.workflows.WorkflowNodeFields.aucune_entree_definie_dfdc5c")}
+        </p>
       ) : null}
       {lastRemoved && !Object.hasOwn(inputs, lastRemoved.key) ? (
         <div className="space-actions" role="status">
-          <span className="space-muted">Entrée « {lastRemoved.key} » retirée.</span>
+          <span className="space-muted">
+            {t("ui.components.workflows.WorkflowNodeFields.entree_ebfb9d")} {lastRemoved.key}{" "}
+            {t("ui.components.workflows.WorkflowNodeFields.retiree_18fd75")}
+          </span>
           <Button
             className="control-button"
             onPress={() => {
@@ -503,12 +577,16 @@ export function WorkflowInputFields({
               setLastRemoved(null);
             }}
           >
-            Annuler le retrait
+            {t("ui.components.workflows.AutomationDataTools.annuler_le_retrait_76cf24")}{" "}
           </Button>
         </div>
       ) : null}
       <div className="visual-workflow-add-input">
-        <WorkflowTextField label="Nom de la nouvelle entrée" value={newKey} onChange={setNewKey} />
+        <WorkflowTextField
+          label={t("ui.components.workflows.WorkflowNodeFields.nom_de_la_nouvelle_entree_2c891e")}
+          value={newKey}
+          onChange={setNewKey}
+        />
         <Button
           className="control-button"
           isDisabled={!trimmedNewKey || duplicateNewKey}
@@ -521,12 +599,13 @@ export function WorkflowInputFields({
             setNewKey("");
           }}
         >
-          Ajouter l’entrée
+          {t("ui.components.workflows.WorkflowNodeFields.ajouter_l_entree_f3373a")}{" "}
         </Button>
       </div>
       {duplicateNewKey ? (
         <p className="space-muted" role="status">
-          Une entrée nommée « {trimmedNewKey} » existe déjà.
+          {t("ui.components.workflows.WorkflowNodeFields.une_entree_nommee_169e82")} {trimmedNewKey}{" "}
+          {t("ui.components.workflows.WorkflowNodeFields.existe_deja_d9f893")}{" "}
         </p>
       ) : null}
     </fieldset>

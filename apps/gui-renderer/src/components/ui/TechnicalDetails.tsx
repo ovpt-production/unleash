@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { CopyIdButton } from "./CopyIdButton";
+import { t, useI18n } from "../../i18n";
 
 export type TechnicalDetailEntry = {
   readonly label: string;
@@ -12,7 +13,7 @@ export type TechnicalDetailEntry = {
 };
 
 export function TechnicalDetails({
-  title = "Détails techniques",
+  title = t("topbar.technicalDetails"),
   entries = [],
   children,
   className,
@@ -24,6 +25,7 @@ export function TechnicalDetails({
   readonly className?: string;
   readonly testId?: string;
 }) {
+  useI18n();
   const visibleEntries = entries.filter(
     (entry) =>
       entry.value !== null && entry.value !== undefined && String(entry.value).trim() !== "",
@@ -58,7 +60,7 @@ export function TechnicalDetails({
                     {entry.copyable ? (
                       <CopyIdButton
                         value={stringValue}
-                        label="Copier l’ID"
+                        label={t("ui.components.ui.CopyIdButton.copier_l_id_428bf5")}
                         ariaLabel={`Copier ${entry.label}`}
                         compact
                       />

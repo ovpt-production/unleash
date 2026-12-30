@@ -7,6 +7,7 @@ import {
   readOptionalString,
   readString,
 } from "../shared";
+import { t } from "../../i18n";
 
 type SettingsPoolView = {
   readonly revision: number;
@@ -26,12 +27,12 @@ export function decodeSettings(value: unknown): SettingsPoolView {
   function requiredNumber(record: Record<string, unknown>, key: string) {
     const value = readOptionalNumber(record, key);
     if (value === null || !Number.isSafeInteger(value) || value < 0)
-      throw new Error("Réglage numérique indisponible");
+      throw new Error(t("ui.spaces.settings.settingsReads.reglage_numerique_indisponib_60705a"));
     return value;
   }
   const reserveMode = readString(pool, "control_reserve_mode");
   if (reserveMode !== "soft" && reserveMode !== "hard")
-    throw new Error("Mode de réserve indisponible");
+    throw new Error(t("ui.spaces.settings.settingsReads.mode_de_reserve_indisponible_bf512e"));
   const retention = asOptionalRecord(rec.retention_policy);
   const modelPolicies = Array.isArray(rec.model_policy_versions) ? rec.model_policy_versions : [];
   return {

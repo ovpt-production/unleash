@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { getDateTimeFormatter } from "../i18n/formatters";
+
 import { decodeReportSummaryList, type ReportSummaryProjection } from "../ipc/connectedProjections";
 import {
   asOptionalRecord,
@@ -10,66 +12,143 @@ import {
   readOptionalString,
   readString,
 } from "./shared";
+import { t } from "../i18n";
 
 const scopes: Readonly<Record<string, { label: string; report: string }>> = {
-  project: { label: "Projet", report: "Rapport du projet" },
-  mission: { label: "Mission", report: "Rapport de mission" },
-  run: { label: "Exécution", report: "Rapport d’exécution" },
-  goal: { label: "Objectif", report: "Rapport d’objectif" },
-  automation: { label: "Automatisation", report: "Rapport d’automatisation" },
-  action: { label: "Action", report: "Rapport d’action" },
+  project: {
+    get label() {
+      return t("ui.components.WorkflowRunPanel.projet_a9de3a");
+    },
+    get report() {
+      return t("ui.spaces.reportPresentation.rapport_du_projet_7c8a4a");
+    },
+  },
+  mission: {
+    label: "Mission",
+    get report() {
+      return t("ui.spaces.reportPresentation.rapport_de_mission_ec0bfd");
+    },
+  },
+  run: {
+    get label() {
+      return t("ui.components.WorkflowRunPanel.execution_9b1e0b");
+    },
+    get report() {
+      return t("ui.spaces.reportPresentation.rapport_d_execution_627bc8");
+    },
+  },
+  goal: {
+    label: "Objectif",
+    get report() {
+      return t("ui.spaces.reportPresentation.rapport_d_objectif_1f6023");
+    },
+  },
+  automation: {
+    get label() {
+      return t("ui.spaces.reportPresentation.automatisation_598357");
+    },
+    get report() {
+      return t("ui.spaces.reportPresentation.rapport_d_automatisation_65b869");
+    },
+  },
+  action: {
+    label: "Action",
+    get report() {
+      return t("ui.spaces.reportPresentation.rapport_d_action_2e46c2");
+    },
+  },
 };
 
 const sections: Readonly<Record<string, { label: string; metrics: Record<string, string> }>> = {
   outcome: {
-    label: "Résultat",
+    get label() {
+      return t("ui.components.ui.StructuredDetailModal.resultat_7186e8");
+    },
     metrics: {
-      "runs.total": "Exécutions recensées",
-      "runs.active": "Exécutions actives",
-      "runs.succeeded": "Exécutions réussies",
-      "runs.failed": "Exécutions échouées",
-      "runs.cancelled": "Exécutions annulées",
-      decisions_count: "Décisions enregistrées",
+      get "runs.total"() {
+        return t("ui.spaces.reportPresentation.executions_recensees_a880f7");
+      },
+      get "runs.active"() {
+        return t("ui.components.charts.CapacityGaugeChart.executions_actives_42728c");
+      },
+      get "runs.succeeded"() {
+        return t("ui.spaces.reportPresentation.executions_reussies_facc11");
+      },
+      get "runs.failed"() {
+        return t("ui.spaces.reportPresentation.executions_echouees_cc9fb0");
+      },
+      get "runs.cancelled"() {
+        return t("ui.spaces.reportPresentation.executions_annulees_9d9475");
+      },
+      get decisions_count() {
+        return t("ui.spaces.reportPresentation.decisions_enregistrees_34b210");
+      },
     },
   },
   deliverables: {
     label: "Livrables",
     metrics: {
-      items_count: "Actions enregistrées",
+      get items_count() {
+        return t("ui.components.workflows.WorkflowGraph.actions_enregistrees_70279a");
+      },
       publications_count: "Publications",
-      snapshots_count: "Versions capturées",
+      get snapshots_count() {
+        return t("ui.spaces.reportPresentation.versions_capturees_22f6ce");
+      },
     },
   },
   evidence: {
-    label: "Preuves",
+    get label() {
+      return t("ui.spaces.reportPresentation.preuves_8eb898");
+    },
     metrics: {
       observations_count: "Observations",
-      claims_count: "Déclarations",
+      get claims_count() {
+        return t("ui.spaces.reportPresentation.declarations_dd7a51");
+      },
       judgments_count: "Jugements",
-      missing_count: "Sources manquantes",
+      get missing_count() {
+        return t("ui.spaces.reportPresentation.sources_manquantes_d4e511");
+      },
     },
   },
   uncertainties: {
     label: "Incertitudes",
     metrics: {
       blocking_alerts_count: "Alertes bloquantes",
-      unknown_actions_count: "Actions au résultat inconnu",
-      missing_sources_count: "Sources manquantes",
+      get unknown_actions_count() {
+        return t("ui.spaces.reportPresentation.actions_au_resultat_inconnu_201e3e");
+      },
+      get missing_sources_count() {
+        return t("ui.spaces.reportPresentation.sources_manquantes_d4e511");
+      },
     },
   },
   discovery: {
-    label: "Découverte",
+    get label() {
+      return t("ui.spaces.reportPresentation.decouverte_4c4a8c");
+    },
     metrics: {
       uses_count: "Utilisations",
-      distinct_receipts_count: "Reçus distincts",
+      get distinct_receipts_count() {
+        return t("ui.spaces.reportPresentation.recus_distincts_96b5d0");
+      },
     },
   },
   costs: {
-    label: "Coûts",
+    get label() {
+      return t("ui.spaces.reportPresentation.couts_517e30");
+    },
     metrics: {
-      reported_micros: "Coût déclaré (µUSD)",
-      reserved_micros: "Budget réservé (µUSD)",
-      unknown_count: "Coûts inconnus",
+      get reported_micros() {
+        return t("ui.spaces.reportPresentation.cout_declare_usd_4ab1a2");
+      },
+      get reserved_micros() {
+        return t("ui.spaces.reportPresentation.budget_reserve_usd_69c824");
+      },
+      get unknown_count() {
+        return t("ui.spaces.reportPresentation.couts_inconnus_85b387");
+      },
     },
   },
 };
@@ -103,19 +182,21 @@ export function reportScopeLabel(scope: string): string {
 }
 
 export function reportStatusLabel(status: string): string {
-  if (status === "complete") return "Complet";
-  if (status.includes("unknown")) return "Résultat incertain";
-  if (status === "partial") return "Partiel";
-  return "État non renseigné";
+  if (status === "complete") return t("ui.spaces.reportPresentation.complet_26275e");
+  if (status.includes("unknown"))
+    return t("ui.spaces.reportPresentation.resultat_incertain_991578");
+  if (status === "partial") return t("ui.components.charts.WorkflowRunFlowChart.partiel_4a6472");
+  return t("ui.spaces.ConnectorsSpace.etat_non_renseigne_8410b1");
 }
 
 export function reportDate(timestamp: number | null): string | undefined {
   if (timestamp === null) return undefined;
   const date = new Date(timestamp);
   if (!Number.isFinite(date.getTime())) return undefined;
-  return new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "medium" }).format(
-    date,
-  );
+  return getDateTimeFormatter("report-date", {
+    dateStyle: "medium",
+    timeStyle: "medium",
+  }).format(date);
 }
 
 export function reportReference(id: string): string {
@@ -152,7 +233,10 @@ function decodeSections(value: Record<string, unknown> | null) {
         if (number === null) return [];
         // The JSON amount may already have rounded to a neighbouring integer.
         const cost = key === "costs" && (path === "reported_micros" || path === "reserved_micros");
-        const value = cost && !Number.isSafeInteger(number) ? "Précision insuffisante" : number;
+        const value =
+          cost && !Number.isSafeInteger(number)
+            ? t("ui.spaces.reportPresentation.precision_insuffisante_eaea43")
+            : number;
         return [{ key: path, label, value }];
       });
       return {

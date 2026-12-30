@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { getDateTimeFormatter } from "../i18n/formatters";
 import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
 import type { MissionRow } from "../components/hierarchyData";
@@ -22,6 +23,7 @@ import {
   useUrlSearchParamSync,
 } from "./shared";
 import { isOrchestrationCommandLocked } from "./useOrchestrationCommand";
+import { t, useI18n } from "../i18n";
 
 type Conversation = {
   id: string;
@@ -51,17 +53,21 @@ type ReferencesPage = {
   readonly nextCursor: string | null;
 };
 
-const conversationDate = new Intl.DateTimeFormat("fr-FR", {
-  dateStyle: "short",
-  timeStyle: "medium",
-});
+const conversationDate = {
+  format(value: Date | number): string {
+    return getDateTimeFormatter("mission-conv-date", {
+      dateStyle: "short",
+      timeStyle: "medium",
+    }).format(value);
+  },
+};
 
 function conversationLabel(conversation: Conversation, index: number): string {
   if (conversation.title) return conversation.title;
   const date = conversation.createdAtMs === null ? null : new Date(conversation.createdAtMs);
   return date && Number.isFinite(date.getTime())
-    ? `Fil du ${conversationDate.format(date)}`
-    : `Fil ${String(index + 1)}`;
+    ? t("ui.spaces.MissionExchanges.fil_du_p0_136fa3", { p0: conversationDate.format(date) })
+    : t("ui.spaces.MissionExchanges.fil_p0_45b7b0", { p0: String(index + 1) });
 }
 
 function decodeConversationSummaryRecord(record: Record<string, unknown>): Conversation | null {
@@ -118,7 +124,9 @@ function decodeConversation(
       if (authorRef && currentActorId && authorRef === currentActorId && sessionUserLabel) {
         author = sessionUserLabel;
       } else if (uidMatch) {
-        author = `Utilisateur local #${uidMatch[1] ?? ""}`;
+        author = t("ui.spaces.MissionExchanges.utilisateur_local_p0_1e5a03", {
+          p0: uidMatch[1] ?? "",
+        });
       } else if (!authorRef) {
         author = "Participant";
       } else if (isValidUuid(authorRef)) {
@@ -208,6 +216,7 @@ function MissionMessageList({
   attempt: number;
   refresh: () => void;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const currentActorId = runtime.remoteSession?.actor_label?.trim() || null;
   const sessionUserLabel =
@@ -259,8 +268,8 @@ function MissionMessageList({
       <QueryStateView
         reading={reading}
         emptyCheck={(data) => data.items.length === 0}
-        emptyLabel="Ce fil ne contient encore aucun message."
-        errorLabel="Impossible de charger ce fil."
+        emptyLabel={t("ui.spaces.MissionExchanges.ce_fil_ne_contient_encore_au_e30858")}
+        errorLabel={t("ui.spaces.MissionExchanges.impossible_de_charger_ce_fil_cbf53b")}
         onRetry={refresh}
       >
         {(data) => (
@@ -271,7 +280,9 @@ function MissionMessageList({
                 <p>{message.body}</p>
                 {message.attachments.length > 0 ? (
                   <details className="ovpt-disclosure space-muted">
-                    <summary>Références du message</summary>
+                    <summary>
+                      {t("ui.spaces.MissionExchanges.references_du_message_8c26bc")}
+                    </summary>
                     <ul>
                       {message.attachments.map(({ target, kind }, index) => (
                         <li key={`${target}-${String(index)}`}>
@@ -284,18 +295,21 @@ function MissionMessageList({
                 {message.visibleToN2 !== null || message.technicalAuthor ? (
                   <details className="ovpt-disclosure space-muted">
                     <summary>
-                      {message.technicalAuthor ? "Détails du message" : "Visibilité du message"}
+                      {message.technicalAuthor
+                        ? t("ui.spaces.MissionExchanges.details_du_message_0581ab")
+                        : t("ui.spaces.MissionExchanges.visibilite_du_message_ee13ff")}
                     </summary>
                     {message.visibleToN2 !== null ? (
                       <p>
                         {message.visibleToN2
                           ? "Visible par la direction de mission"
-                          : "Visibilité limitée à l’audience du message"}
+                          : t("ui.spaces.MissionExchanges.visibilite_limitee_a_l_audie_7664a1")}
                       </p>
                     ) : null}
                     {message.technicalAuthor ? (
                       <p>
-                        Identifiant de l’auteur <code>{message.technicalAuthor}</code>
+                        {t("ui.spaces.MissionExchanges.identifiant_de_l_auteur_b26366")}{" "}
+                        <code>{message.technicalAuthor}</code>
                       </p>
                     ) : null}
                   </details>
@@ -317,7 +331,7 @@ function MissionMessageList({
               pushUrlParamsState({ msgCursor: nextPages.at(-1) ?? null });
             }}
           >
-            Page précédente
+            {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
           </Button>
           <Button
             className="control-button"
@@ -331,7 +345,7 @@ function MissionMessageList({
               pushUrlParamsState({ msgCursor: nextCursor });
             }}
           >
-            Page suivante
+            {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
           </Button>
         </div>
       ) : null}
@@ -358,6 +372,7 @@ export function MissionExchanges({
   attempt: number;
   refresh: () => void;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   // AUI-3100 : distingue une cible URL initiale (posée avant l’arrivée de mission) d’un choix local.
@@ -750,9 +765,12 @@ export function MissionExchanges({
   }
 
   return (
-    <section className="space-subcard space-stack" aria-label="Échanges de mission">
+    <section
+      className="space-subcard space-stack"
+      aria-label={t("ui.spaces.MissionExchanges.echanges_de_mission_7594d4")}
+    >
       <div className="panel-header orchestration-header">
-        <h3>Échanges</h3>
+        <h3>{t("ui.spaces.MissionExchanges.echanges_79c1bb")}</h3>
         {!readOnlySession ? (
           <Button
             className="control-button"
@@ -762,10 +780,12 @@ export function MissionExchanges({
               setSelection(newConversation ? null : { missionId, conversationId: null });
             }}
           >
-            {newConversation ? "Choisir un fil existant" : "Commencer un fil"}
+            {newConversation
+              ? t("ui.spaces.MissionExchanges.choisir_un_fil_existant_f21b26")
+              : "Commencer un fil"}
           </Button>
         ) : (
-          <span className="badge badge-unknown">Lecture seule</span>
+          <span className="badge badge-unknown">{t("topbar.connectionReadOnly")}</span>
         )}
       </div>
       {daemonReady ? (
@@ -776,10 +796,10 @@ export function MissionExchanges({
             newConversation
               ? "Le premier message ouvre le fil."
               : mission && projectId && !readOnlySession
-                ? "Aucune conversation ouverte. Commencez un fil pour écrire à la mission."
-                : "Aucune conversation disponible dans ce périmètre."
+                ? t("ui.spaces.MissionExchanges.aucune_conversation_ouverte__b634a7")
+                : t("ui.spaces.MissionExchanges.aucune_conversation_disponib_46f446")
           }
-          errorLabel="Impossible de lire les conversations."
+          errorLabel={t("ui.spaces.MissionExchanges.impossible_de_lire_les_conve_61de40")}
           onRetry={refresh}
         >
           {() =>
@@ -792,8 +812,9 @@ export function MissionExchanges({
                     data-testid="direct-conversation-error"
                   >
                     <span>
-                      Impossible de relire le fil demandé (
-                      <code className="mono">{requestedConversationId}</code>) pour le moment.
+                      {t("ui.spaces.MissionExchanges.impossible_de_relire_le_fil__6e3831")}{" "}
+                      <code className="mono">{requestedConversationId}</code>
+                      {t("ui.spaces.MissionExchanges.pour_le_moment_5642f6")}{" "}
                     </span>
                     <div className="space-actions">
                       <Button
@@ -802,7 +823,7 @@ export function MissionExchanges({
                           setDirectConvRetry((n) => n + 1);
                         }}
                       >
-                        Réessayer la lecture
+                        {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
                       </Button>
                       <Button
                         className="control-button"
@@ -811,7 +832,7 @@ export function MissionExchanges({
                           setSelection(null);
                         }}
                       >
-                        Ouvrir un autre fil
+                        {t("ui.spaces.MissionExchanges.ouvrir_un_autre_fil_33d626")}{" "}
                       </Button>
                     </div>
                   </div>
@@ -822,8 +843,9 @@ export function MissionExchanges({
                     data-testid="direct-conversation-wrong-mission"
                   >
                     <span>
-                      Le fil demandé (<code className="mono">{requestedConversationId}</code>)
-                      appartient à une autre mission.
+                      {t("ui.spaces.MissionExchanges.le_fil_demande_7a7992")}
+                      <code className="mono">{requestedConversationId}</code>
+                      {t("ui.spaces.MissionExchanges.appartient_a_une_autre_missi_cd9f54")}{" "}
                     </span>
                     <Button
                       className="control-button"
@@ -832,14 +854,15 @@ export function MissionExchanges({
                         setSelection(null);
                       }}
                     >
-                      Ouvrir un autre fil
+                      {t("ui.spaces.MissionExchanges.ouvrir_un_autre_fil_33d626")}{" "}
                     </Button>
                   </div>
                 ) : missingRequestedConversation ? (
                   <div className="space-error-box" role="alert">
                     <span>
-                      Le fil demandé (<code className="mono">{requestedConversationId}</code>) est
-                      introuvable dans cette mission.
+                      {t("ui.spaces.MissionExchanges.le_fil_demande_7a7992")}
+                      <code className="mono">{requestedConversationId}</code>
+                      {t("ui.spaces.MissionDependencies.est_introuvable_dans_cette_m_e38036")}{" "}
                     </span>
                     <Button
                       className="control-button"
@@ -848,20 +871,20 @@ export function MissionExchanges({
                         setSelection(null);
                       }}
                     >
-                      Ouvrir un autre fil
+                      {t("ui.spaces.MissionExchanges.ouvrir_un_autre_fil_33d626")}{" "}
                     </Button>
                   </div>
                 ) : null}
                 {needsDirectLookup && directConvRead.state === "loading" ? (
                   <p role="status" className="space-muted">
-                    Recherche du fil demandé…
+                    {t("ui.spaces.MissionExchanges.recherche_du_fil_demande_78eed9")}{" "}
                   </p>
                 ) : null}
                 {conversations.length > 0 ? (
                   <SmartField
                     className="mission-thread-field"
                     label="Conversation"
-                    placeholder="Rechercher un fil"
+                    placeholder={t("ui.spaces.MissionExchanges.rechercher_un_fil_392880")}
                     value={active?.id ?? ""}
                     options={conversations.map((item, index) => {
                       const scopeDesc =
@@ -894,15 +917,17 @@ export function MissionExchanges({
                         void loadMoreConversations();
                       }}
                     >
-                      Charger plus de fils
+                      {t("ui.spaces.MissionExchanges.charger_plus_de_fils_b1bce8")}{" "}
                     </Button>
                     {scopedExtraConvs?.error ? (
                       <span role="alert" className="space-muted">
-                        Impossible de charger les fils suivants.
+                        {t("ui.spaces.MissionExchanges.impossible_de_charger_les_fi_37807d")}{" "}
                       </span>
                     ) : (
                       <span className="space-muted">
-                        Liste partielle ({String(conversations.length)} fils chargés)
+                        {t("ui.spaces.MissionExchanges.liste_partielle_c874de")}
+                        {String(conversations.length)}{" "}
+                        {t("ui.spaces.MissionExchanges.fils_charges_7fb95d")}{" "}
                       </span>
                     )}
                   </div>
@@ -912,7 +937,9 @@ export function MissionExchanges({
           }
         </QueryStateView>
       ) : (
-        <p className="space-empty-note">Connectez le service pour consulter les échanges.</p>
+        <p className="space-empty-note">
+          {t("ui.spaces.MissionExchanges.connectez_le_service_pour_co_cac7d7")}
+        </p>
       )}
       {active ? (
         <MissionMessageList
@@ -926,7 +953,7 @@ export function MissionExchanges({
       ) : null}
       {isArchived ? (
         <div className="space-warning-box" role="status">
-          <span>Ce fil est archivé et ne peut plus recevoir de nouveaux messages.</span>
+          <span>{t("ui.spaces.MissionExchanges.ce_fil_est_archive_et_ne_peu_de912c")}</span>
           {!readOnlySession && projectId && mission ? (
             <Button
               className="control-button"
@@ -935,14 +962,14 @@ export function MissionExchanges({
                 setSelection({ missionId, conversationId: null });
               }}
             >
-              Commencer un nouveau fil
+              {t("ui.spaces.MissionExchanges.commencer_un_nouveau_fil_7df9b2")}{" "}
             </Button>
           ) : null}
         </div>
       ) : null}
       {readOnlySession && active ? (
         <p className="space-muted">
-          Session en lecture seule : consultation des échanges uniquement.
+          {t("ui.spaces.MissionExchanges.session_en_lecture_seule_con_d166f8")}{" "}
         </p>
       ) : null}
       {scopeReady ? (
@@ -954,10 +981,10 @@ export function MissionExchanges({
           }}
         >
           <label className="space-field">
-            <span>Message</span>
+            <span>{t("ui.spaces.MissionExchanges.message_68f414")}</span>
             <textarea
               className="control-input"
-              aria-label="Message humain"
+              aria-label={t("ui.spaces.MissionExchanges.message_humain_a775db")}
               rows={3}
               value={draft.body}
               onChange={(event) => {
@@ -976,22 +1003,22 @@ export function MissionExchanges({
               setShowReferences(event.currentTarget.open);
             }}
           >
-            <summary>Ajouter une référence</summary>
+            <summary>{t("ui.spaces.ChatSpace.ajouter_une_reference_ccaa72")}</summary>
             {references.state === "loading" ? (
               <p role="status" className="space-muted">
-                Recherche des références en cours…
+                {t("ui.spaces.MissionExchanges.recherche_des_references_en__7b8848")}{" "}
               </p>
             ) : null}
             {references.state === "error" ? (
               <div className="space-error-box space-mb-2" role="alert">
-                <span>Impossible de charger les références de connaissance.</span>
+                <span>{t("ui.spaces.MissionExchanges.impossible_de_charger_les_re_b87621")}</span>
                 <Button
                   className="control-button"
                   onPress={() => {
                     setReferencesAttempt((n) => n + 1);
                   }}
                 >
-                  Réessayer
+                  {t("errorBoundary.retry")}{" "}
                 </Button>
               </div>
             ) : null}
@@ -1000,14 +1027,14 @@ export function MissionExchanges({
               references.data.limitations.length > 0 ||
               referencesNextCursor !== null) ? (
               <p className="space-muted" role="status">
-                Couverture des références partielle
+                {t("ui.spaces.MissionExchanges.couverture_des_references_pa_d81696")}{" "}
                 {references.data.limitations.length > 0
                   ? ` : ${references.data.limitations.join(" · ")}`
                   : "."}
               </p>
             ) : null}
             <SmartField
-              label="Référence citée"
+              label={t("ui.spaces.MissionExchanges.reference_citee_ad9bb6")}
               value={draft.citation}
               allowCustomValue
               options={referenceOptions}
@@ -1029,10 +1056,12 @@ export function MissionExchanges({
                     void loadMoreReferences();
                   }}
                 >
-                  Charger plus de références
+                  {t("ui.spaces.MissionExchanges.charger_plus_de_references_df6f5e")}{" "}
                 </Button>
                 {scopedExtraRefs?.error ? (
-                  <span role="alert">Échec du chargement des références suivantes.</span>
+                  <span role="alert">
+                    {t("ui.spaces.MissionExchanges.echec_du_chargement_des_refe_4b1fa5")}
+                  </span>
                 ) : null}
               </div>
             ) : null}
@@ -1043,9 +1072,13 @@ export function MissionExchanges({
               type="submit"
               isDisabled={!canSend}
             >
-              Envoyer le message
+              {t("ui.spaces.MissionExchanges.envoyer_le_message_649908")}{" "}
             </Button>
-            {draftBody ? <span className="space-muted">Brouillon local non enregistré</span> : null}
+            {draftBody ? (
+              <span className="space-muted">
+                {t("ui.spaces.MissionExchanges.brouillon_local_non_enregist_2f6e57")}
+              </span>
+            ) : null}
           </div>
         </form>
       ) : null}

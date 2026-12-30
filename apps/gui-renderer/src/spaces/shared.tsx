@@ -30,6 +30,7 @@ import type {
 import { type Reading, useIpcRead } from "../ipc/useIpcRead";
 import { UUID_PATTERN, newUuid } from "../ipc/uuid";
 import { getParityGroupsForSpace, type MappedOperation, type ParityGroupId } from "./registry";
+import { t, useI18n } from "../i18n";
 
 const UUID_REGEX = new RegExp(`^${UUID_PATTERN}$`);
 
@@ -144,7 +145,7 @@ export function InlineConfirmDialog({
   title,
   description,
   confirmLabel,
-  cancelLabel = "Annuler",
+  cancelLabel = t("ui.components.ui.AiLogicAssistModal.annuler_49ba32"),
   tone = "danger",
   isPending = false,
   testId,
@@ -162,6 +163,7 @@ export function InlineConfirmDialog({
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }) {
+  useI18n();
   const titleId = useId();
   const descId = useId();
   const cancelBtnRef = useRef<HTMLButtonElement>(null);
@@ -323,7 +325,7 @@ export function decodeRecordList(
       return nested.map((entry) => asRecord(entry));
     }
   }
-  throw new Error("Liste IPC illisible");
+  throw new Error(t("ui.spaces.shared.liste_ipc_illisible_cdcc47"));
 }
 
 export type ProjectSourceItem = {
@@ -470,6 +472,7 @@ export function ProjectDirectoryProvider({
   readonly value: SharedProjectDirectoryValue;
   readonly children: ReactNode;
 }) {
+  useI18n();
   return (
     <ProjectDirectoryContext.Provider value={value}>{children}</ProjectDirectoryContext.Provider>
   );
@@ -625,215 +628,561 @@ const ENUM_LABELS: Record<string, string> = {
   broker_only: "Courtier seul (sans garde externe)",
   guard_optional: "AI-Guard facultatif",
   guard_required: "AI-Guard obligatoire",
-  none_accepted: "Aucun profil externe",
-  "unleash.guard_mapping.approval_v1": "Approbation sécurisée v1",
-  observed_success: "Succès observé",
-  observed_failure: "Échec observé",
+  get none_accepted() {
+    return t("ui.spaces.settings.GuardSettings.aucun_profil_externe_1d4617");
+  },
+  get "unleash.guard_mapping.approval_v1"() {
+    return t("ui.spaces.shared.approbation_securisee_v1_8fe5fa");
+  },
+  get observed_success() {
+    return t("ui.components.workflows.workflowGraphModel.succes_observe_9f8320");
+  },
+  get observed_failure() {
+    return t("ui.components.workflows.workflowGraphModel.echec_observe_924710");
+  },
   outcome_unknown: "Issue inconnue",
   approval_required: "Approbation humaine requise",
-  observe_then_decide: "Observation avant décision",
-  confirmed_failure_no_effect: "Échec confirmé sans effet externe",
-  still_running: "Toujours en cours côté cible",
-  conflict: "Conflit détecté côté cible",
+  get observe_then_decide() {
+    return t("ui.spaces.shared.observation_avant_decision_a1f239");
+  },
+  get confirmed_failure_no_effect() {
+    return t("ui.spaces.shared.echec_confirme_sans_effet_ex_976c9b");
+  },
+  get still_running() {
+    return t("ui.spaces.shared.toujours_en_cours_cote_cible_b29ea7");
+  },
+  get conflict() {
+    return t("ui.spaces.shared.conflit_detecte_cote_cible_63d73a");
+  },
   unknown: "Toujours incertain",
-  confirmed_success: "Succès confirmé par preuve",
+  get confirmed_success() {
+    return t("ui.spaces.shared.succes_confirme_par_preuve_44aab8");
+  },
   abandon_effect: "Abandonner l'effet incertain",
-  accept_risk_retry: "Autoriser une nouvelle action liée",
+  get accept_risk_retry() {
+    return t("ui.spaces.TerminalsSpace.autoriser_une_nouvelle_actio_feb8b3");
+  },
   external_effect: "Effet externe",
-  model_dispatch: "Appel modèle",
-  external_effect_confirmed_by_evidence: "Effet externe confirmé hors bande",
-  forbidden: "Sans modèle (replay déterministe)",
-  allowed_bounded: "Modèle borné autorisé",
-  replay: "Replay sans modèle",
+  get model_dispatch() {
+    return t("ui.spaces.shared.appel_modele_0886c0");
+  },
+  get external_effect_confirmed_by_evidence() {
+    return t("ui.spaces.shared.effet_externe_confirme_hors__3759bb");
+  },
+  get forbidden() {
+    return t("ui.spaces.AutomationsSpace.sans_modele_replay_determini_b8459c");
+  },
+  get allowed_bounded() {
+    return t("ui.spaces.shared.modele_borne_autorise_45c4d2");
+  },
+  get replay() {
+    return t("ui.spaces.shared.replay_sans_modele_75c6d7");
+  },
   supervised: "Supervision par blocs",
-  ready: "Prêt",
-  read_only_recovery: "Reprise en lecture seule",
-  starting: "Démarrage",
-  stopping: "Arrêt en cours",
-  active: "Actif",
+  get ready() {
+    return t("ui.components.ProviderProfilesPanel.pret_c5e3c2");
+  },
+  get read_only_recovery() {
+    return t("ui.components.HomeConnectionNotice.reprise_en_lecture_seule_24c156");
+  },
+  get starting() {
+    return t("ui.spaces.shared.demarrage_93edf5");
+  },
+  get stopping() {
+    return t("ui.spaces.shared.arret_en_cours_a6da73");
+  },
+  get active() {
+    return t("ui.components.AgentGovernanceActions.actif_2eb75f");
+  },
   dormant: "Dormant",
-  eligible: "Éligible",
-  blocked: "Bloqué",
+  get eligible() {
+    return t("ui.spaces.shared.eligible_1a94b7");
+  },
+  get blocked() {
+    return t("ui.components.WorkflowRunPanel.bloque_70f90b");
+  },
   paused: "En pause",
   queued: "En file",
   waiting_tool: "Attente outil",
-  error: "Erreur",
-  retired: "Retiré",
-  running: "En cours",
+  get error() {
+    return t("ui.components.DiffAndReportPanel.erreur_ab546c");
+  },
+  get retired() {
+    return t("ui.components.InspectorPanel.retire_37523b");
+  },
+  get running() {
+    return t("ui.components.WorkflowRunPanel.en_cours_bc9b53");
+  },
   waiting: "En attente",
-  idle: "Inactif",
+  get idle() {
+    return t("ui.components.TerminalPanel.inactif_d2e033");
+  },
   none: "Aucune",
-  validated: "Validée",
-  complete: "Complète",
-  incomplete: "Incomplète",
-  invalid: "Invalide",
+  get validated() {
+    return t("ui.spaces.shared.validee_2cc6c3");
+  },
+  get complete() {
+    return t("ui.spaces.shared.complete_392a1f");
+  },
+  get incomplete() {
+    return t("ui.spaces.shared.incomplete_9a287c");
+  },
+  get invalid() {
+    return t("ui.components.workflows.WorkflowScaleWorkbench.invalide_1a7c6c");
+  },
   handed_over: "Restauration remise (bascule manuelle requise)",
-  human: "Validation humaine",
-  owner_agent: "Agent propriétaire",
-  mechanical: "Clôture mécanique",
-  mechanical_gate: "Clôture mécanique",
-  user: "Utilisateur",
+  get human() {
+    return t("ui.spaces.OverviewProjectControls.validation_humaine_cb22f5");
+  },
+  get owner_agent() {
+    return t("ui.spaces.shared.agent_proprietaire_ce9613");
+  },
+  get mechanical() {
+    return t("ui.spaces.shared.cloture_mecanique_ed3d0c");
+  },
+  get mechanical_gate() {
+    return t("ui.spaces.shared.cloture_mecanique_ed3d0c");
+  },
+  get user() {
+    return t("ui.spaces.settings.NativeSecretsSettings.utilisateur_0b20cd");
+  },
   agent: "Agent",
   draining: "Transition en cours",
-  stopped: "Arrêté",
-  degraded: "Dégradé",
-  requested: "Demandée",
+  get stopped() {
+    return t("ui.spaces.shared.arrete_e99c41");
+  },
+  get degraded() {
+    return t("ui.components.ProviderProfilesPanel.degrade_f9382d");
+  },
+  get requested() {
+    return t("ui.spaces.shared.demandee_9fe94c");
+  },
   neutralizing: "Neutralisation en cours",
-  capsule_ready: "Capsule prête",
-  aborted: "Annulée",
+  get capsule_ready() {
+    return t("ui.spaces.shared.capsule_prete_8c0790");
+  },
+  get aborted() {
+    return t("ui.spaces.shared.annulee_277657");
+  },
   claimed: "Prise en charge",
-  dispatching: "En cours de distribution",
+  get dispatching() {
+    return t("ui.spaces.shared.en_cours_de_distribution_1b9a68");
+  },
   not_dispatched: "En attente d'envoi",
-  completed: "Terminée",
-  succeeded: "Réussie",
-  failed: "Échouée",
-  cancelled: "Annulée",
-  authorized: "Autorisée",
-  healthy: "Opérationnel",
-  unhealthy: "Indisponible",
-  unavailable: "Indisponible",
-  unknown_after_send: "Issue inconnue après envoi",
-  in_flight: "En cours d'exécution",
+  get completed() {
+    return t("ui.spaces.shared.terminee_459368");
+  },
+  get succeeded() {
+    return t("ui.components.ProviderProfilesPanel.reussie_14860f");
+  },
+  get failed() {
+    return t("ui.components.ProviderProfilesPanel.echouee_bf14ba");
+  },
+  get cancelled() {
+    return t("ui.spaces.shared.annulee_277657");
+  },
+  get authorized() {
+    return t("ui.spaces.shared.autorisee_bbd067");
+  },
+  get healthy() {
+    return t("ui.components.WorkflowRunPanel.operationnel_f4036a");
+  },
+  get unhealthy() {
+    return t("ui.components.DiffAndReportPanel.indisponible_c04980");
+  },
+  get unavailable() {
+    return t("ui.components.DiffAndReportPanel.indisponible_c04980");
+  },
+  get unknown_after_send() {
+    return t("ui.spaces.shared.issue_inconnue_apres_envoi_3e9cce");
+  },
+  get in_flight() {
+    return t("ui.spaces.shared.en_cours_d_execution_2ecd24");
+  },
   awaiting_human: "En attente d'intervention",
-  awaiting_approval: "Validation humaine requise",
-  cancel_requested: "Annulation demandée",
-  external_write: "Écriture externe",
-  local_write: "Écriture locale",
-  local_read: "Lecture locale",
-  process_exec: "Exécution de processus",
-  network_egress: "Sortie réseau",
+  get awaiting_approval() {
+    return t("ui.spaces.shared.validation_humaine_requise_a63d1b");
+  },
+  get cancel_requested() {
+    return t("ui.components.workflows.workflowGraphModel.annulation_demandee_b7b78e");
+  },
+  get external_write() {
+    return t("ui.spaces.shared.ecriture_externe_d0d9c9");
+  },
+  get local_write() {
+    return t("ui.spaces.shared.ecriture_locale_14fb06");
+  },
+  get local_read() {
+    return t("ui.spaces.shared.lecture_locale_b1546a");
+  },
+  get process_exec() {
+    return t("ui.spaces.shared.execution_de_processus_0f737e");
+  },
+  get network_egress() {
+    return t("ui.spaces.shared.sortie_reseau_6beca2");
+  },
   pending: "En attente",
   satisfied: "Satisfaite",
-  unsatisfied: "Non satisfaite",
+  get unsatisfied() {
+    return t("ui.components.workflows.WorkflowScaleWorkbench.non_satisfaite_bf9377");
+  },
   open: "Ouvert",
-  closed: "Fermé",
-  reconciled: "Réconciliée",
-  abandoned: "Abandonnée",
-  disposed: "Traitée",
+  get closed() {
+    return t("ui.spaces.shared.ferme_79516c");
+  },
+  get reconciled() {
+    return t("ui.spaces.shared.reconciliee_721fb2");
+  },
+  get abandoned() {
+    return t("ui.spaces.shared.abandonnee_9ceb0a");
+  },
+  get disposed() {
+    return t("ui.spaces.shared.traitee_ed7d58");
+  },
   current: "Courante",
-  stale: "Obsolète",
+  get stale() {
+    return t("ui.components.ProviderProfilesPanel.obsolete_566a37");
+  },
   diverged: "Divergente",
-  restored: "Restaurée",
+  get restored() {
+    return t("ui.spaces.shared.restauree_3c8faf");
+  },
   public: "Publique",
-  project: "Projet",
+  get project() {
+    return t("ui.components.WorkflowRunPanel.projet_a9de3a");
+  },
   confidential: "Confidentielle",
   restricted: "Restreinte",
-  published: "Publiée",
-  deprecated: "Dépréciée",
-  identity_mismatch: "Identité non concordante",
+  get published() {
+    return t("ui.spaces.RegistryPreview.publiee_ebef6e");
+  },
+  get deprecated() {
+    return t("ui.spaces.RegistryPreview.depreciee_9dfce3");
+  },
+  get identity_mismatch() {
+    return t("ui.spaces.shared.identite_non_concordante_0f6927");
+  },
   lost: "Perdu",
-  draft: "Brouillon",
-  archived: "Archivée",
-  revoked: "Révoqué",
+  get draft() {
+    return t("ui.components.workflows.workflowGraphModel.brouillon_57d2d7");
+  },
+  get archived() {
+    return t("ui.spaces.shared.archivee_9b0598");
+  },
+  get revoked() {
+    return t("ui.components.AgentGovernanceActions.revoque_4298ba");
+  },
   suspended: "Suspendu",
-  exited: "Terminé",
-  terminated: "Arrêté",
-  timed_out: "Délai dépassé",
-  unverified: "Non vérifiée",
+  get exited() {
+    return t("ui.components.charts.WorkflowRunFlowChart.termine_3bc597");
+  },
+  get terminated() {
+    return t("ui.spaces.shared.arrete_e99c41");
+  },
+  get timed_out() {
+    return t("ui.spaces.shared.delai_depasse_c40035");
+  },
+  get unverified() {
+    return t("ui.spaces.KnowledgeSpace.non_verifiee_2e3ee6");
+  },
   compatible: "Compatible",
   incompatible: "Incompatible",
-  qualified: "Qualifié",
-  unqualified: "Non qualifié",
-  probation: "En mise à l’épreuve",
-  activated: "Activée",
-  ProjectCreated: "Projet créé",
-  ProjectRevised: "Projet mis à jour",
-  ProjectLeaderBootstrapped: "Responsable du projet créé",
-  WorkflowDraftCreated: "Brouillon de workflow créé",
-  WorkflowDraftCreatedFromIntent: "Brouillon de workflow préparé",
-  WorkflowDraftValidated: "Brouillon de workflow validé",
-  WorkflowVersionPublished: "Version du workflow publiée",
-  RunCreated: "Exécution préparée",
-  RunStarted: "Exécution démarrée",
-  RunPaused: "Exécution mise en pause",
-  RunResumed: "Exécution reprise",
-  RunCompleted: "Exécution terminée",
-  RunFailed: "Exécution échouée",
-  RunCancelled: "Exécution annulée",
-  RunCancelRequested: "Annulation du workflow demandée",
-  RunTerminated: "Workflow arrêté",
-  RunBlocked: "Exécution bloquée",
-  NodeActivated: "Étape activée",
-  MissionCreated: "Mission créée",
-  MissionAssigned: "Mission attribuée",
-  MissionCompleted: "Mission terminée",
+  get qualified() {
+    return t("ui.spaces.shared.qualifie_efabd1");
+  },
+  get unqualified() {
+    return t("ui.spaces.shared.non_qualifie_4defc5");
+  },
+  get probation() {
+    return t("ui.spaces.shared.en_mise_a_l_epreuve_604194");
+  },
+  get activated() {
+    return t("ui.spaces.shared.activee_9b4e7c");
+  },
+  get ProjectCreated() {
+    return t("ui.components.TimelinePanel.projet_cree_5867c8");
+  },
+  get ProjectRevised() {
+    return t("ui.components.TimelinePanel.projet_mis_a_jour_cc40b0");
+  },
+  get ProjectLeaderBootstrapped() {
+    return t("ui.components.hierarchyData.responsable_du_projet_cree_4a8f3e");
+  },
+  get WorkflowDraftCreated() {
+    return t("ui.spaces.shared.brouillon_de_workflow_cree_d7b7cf");
+  },
+  get WorkflowDraftCreatedFromIntent() {
+    return t("ui.components.hierarchyData.brouillon_de_workflow_prepar_f6a18f");
+  },
+  get WorkflowDraftValidated() {
+    return t("ui.spaces.shared.brouillon_de_workflow_valide_72f958");
+  },
+  get WorkflowVersionPublished() {
+    return t("ui.components.TimelinePanel.version_du_workflow_publiee_713a35");
+  },
+  get RunCreated() {
+    return t("ui.components.TimelinePanel.execution_preparee_3f375d");
+  },
+  get RunStarted() {
+    return t("ui.components.TimelinePanel.execution_demarree_73ce03");
+  },
+  get RunPaused() {
+    return t("ui.components.TimelinePanel.execution_mise_en_pause_fd071e");
+  },
+  get RunResumed() {
+    return t("ui.components.TimelinePanel.execution_reprise_4ec8db");
+  },
+  get RunCompleted() {
+    return t("ui.components.TimelinePanel.execution_terminee_87930a");
+  },
+  get RunFailed() {
+    return t("ui.spaces.shared.execution_echouee_fd7c81");
+  },
+  get RunCancelled() {
+    return t("ui.components.TimelinePanel.execution_annulee_4e9d0d");
+  },
+  get RunCancelRequested() {
+    return t("ui.components.hierarchyData.annulation_du_workflow_deman_ea52b5");
+  },
+  get RunTerminated() {
+    return t("ui.components.hierarchyData.workflow_arrete_721a39");
+  },
+  get RunBlocked() {
+    return t("ui.spaces.shared.execution_bloquee_41c61f");
+  },
+  get NodeActivated() {
+    return t("ui.components.hierarchyData.etape_activee_3faf4b");
+  },
+  get MissionCreated() {
+    return t("ui.components.TimelinePanel.mission_creee_f9fd28");
+  },
+  get MissionAssigned() {
+    return t("ui.components.TimelinePanel.mission_attribuee_7f1cf8");
+  },
+  get MissionCompleted() {
+    return t("ui.spaces.shared.mission_terminee_f4469c");
+  },
   MissionPaused: "Mission mise en pause",
   MissionResumed: "Mission reprise",
-  MissionCancelled: "Mission annulée",
-  AgentCreated: "Agent créé",
-  AgentReassignmentRequested: "Réaffectation demandée",
-  InvocationAdmitted: "Exécution admise",
-  InvocationQueued: "Exécution mise en file",
-  InvocationStarted: "Exécution démarrée",
-  InvocationCompleted: "Exécution terminée",
-  InvocationFailed: "Échec d’exécution",
-  ActionIntentRecorded: "Intention d’action enregistrée",
-  ActionAuthorizationRequested: "Autorisation de l’action demandée",
-  ActionAuthorized: "Action autorisée",
-  ActionDispatchCommitted: "Envoi de l’action enregistré",
-  ActionDispatchStarted: "Envoi de l’action démarré",
-  ActionBlocked: "Action bloquée",
-  ActionObserved: "Résultat de l’action observé",
-  ActionOutcomeObserved: "Résultat de l’action observé",
-  ActionObservedSuccess: "Succès d’action observé",
-  ActionOutcomeUnknown: "Issue d’action inconnue",
-  ActionReconciled: "Action réconciliée",
-  ApprovalRequested: "Approbation demandée",
-  DecisionRecorded: "Décision enregistrée",
-  ProviderProfileConfigured: "Profil modèle configuré",
+  get MissionCancelled() {
+    return t("ui.components.hierarchyData.mission_annulee_642a8f");
+  },
+  get AgentCreated() {
+    return t("ui.components.hierarchyData.agent_cree_135653");
+  },
+  get AgentReassignmentRequested() {
+    return t("ui.components.hierarchyData.reaffectation_demandee_eb28b8");
+  },
+  get InvocationAdmitted() {
+    return t("ui.components.hierarchyData.execution_admise_5407a4");
+  },
+  get InvocationQueued() {
+    return t("ui.components.hierarchyData.execution_mise_en_file_a595f3");
+  },
+  get InvocationStarted() {
+    return t("ui.components.TimelinePanel.execution_demarree_73ce03");
+  },
+  get InvocationCompleted() {
+    return t("ui.components.TimelinePanel.execution_terminee_87930a");
+  },
+  get InvocationFailed() {
+    return t("ui.components.hierarchyData.echec_d_execution_987778");
+  },
+  get ActionIntentRecorded() {
+    return t("ui.components.hierarchyData.intention_d_action_enregistr_529a97");
+  },
+  get ActionAuthorizationRequested() {
+    return t("ui.components.hierarchyData.autorisation_de_l_action_dem_085637");
+  },
+  get ActionAuthorized() {
+    return t("ui.components.TimelinePanel.action_autorisee_619891");
+  },
+  get ActionDispatchCommitted() {
+    return t("ui.components.hierarchyData.envoi_de_l_action_enregistre_4861db");
+  },
+  get ActionDispatchStarted() {
+    return t("ui.components.hierarchyData.envoi_de_l_action_demarre_6d5754");
+  },
+  get ActionBlocked() {
+    return t("ui.spaces.shared.action_bloquee_130f62");
+  },
+  get ActionObserved() {
+    return t("ui.components.hierarchyData.resultat_de_l_action_observe_9ecc26");
+  },
+  get ActionOutcomeObserved() {
+    return t("ui.components.hierarchyData.resultat_de_l_action_observe_9ecc26");
+  },
+  get ActionObservedSuccess() {
+    return t("ui.spaces.shared.succes_d_action_observe_94e4be");
+  },
+  get ActionOutcomeUnknown() {
+    return t("ui.spaces.shared.issue_d_action_inconnue_83ad26");
+  },
+  get ActionReconciled() {
+    return t("ui.components.hierarchyData.action_reconciliee_e61079");
+  },
+  get ApprovalRequested() {
+    return t("ui.components.TimelinePanel.approbation_demandee_17830f");
+  },
+  get DecisionRecorded() {
+    return t("ui.components.hierarchyData.decision_enregistree_6f3100");
+  },
+  get ProviderProfileConfigured() {
+    return t("ui.components.hierarchyData.profil_modele_configure_34045a");
+  },
   ProviderProbeAdmitted: "Test du fournisseur admis",
-  ProviderProbeCompleted: "Test du fournisseur terminé",
-  ProviderProbeFailed: "Échec du test du fournisseur",
-  ProcessStarted: "Processus démarré",
-  ProcessLaunchPrepared: "Lancement du processus préparé",
-  ProcessStopRequested: "Arrêt du processus demandé",
-  ProcessStopObserved: "Arrêt du processus observé",
-  ProcessExited: "Processus terminé",
-  TerminalAcquired: "Contrôle du terminal obtenu",
-  TerminalReleased: "Contrôle du terminal libéré",
-  TerminalCapacityReleased: "Capacité du terminal libérée",
-  TerminalInputPrepared: "Saisie du terminal préparée",
-  TerminalInputWritePrepared: "Écriture dans le terminal préparée",
+  get ProviderProbeCompleted() {
+    return t("ui.components.hierarchyData.test_du_fournisseur_termine_594887");
+  },
+  get ProviderProbeFailed() {
+    return t("ui.components.hierarchyData.echec_du_test_du_fournisseur_5dc994");
+  },
+  get ProcessStarted() {
+    return t("ui.components.hierarchyData.processus_demarre_6e6e22");
+  },
+  get ProcessLaunchPrepared() {
+    return t("ui.components.hierarchyData.lancement_du_processus_prepa_95e3be");
+  },
+  get ProcessStopRequested() {
+    return t("ui.components.hierarchyData.arret_du_processus_demande_9824dc");
+  },
+  get ProcessStopObserved() {
+    return t("ui.components.hierarchyData.arret_du_processus_observe_3a5a6c");
+  },
+  get ProcessExited() {
+    return t("ui.components.hierarchyData.processus_termine_dbabc8");
+  },
+  get TerminalAcquired() {
+    return t("ui.components.hierarchyData.controle_du_terminal_obtenu_d59f22");
+  },
+  get TerminalReleased() {
+    return t("ui.components.hierarchyData.controle_du_terminal_libere_e14504");
+  },
+  get TerminalCapacityReleased() {
+    return t("ui.components.hierarchyData.capacite_du_terminal_liberee_053c1d");
+  },
+  get TerminalInputPrepared() {
+    return t("ui.components.hierarchyData.saisie_du_terminal_preparee_80d136");
+  },
+  get TerminalInputWritePrepared() {
+    return t("ui.components.hierarchyData.ecriture_dans_le_terminal_pr_0f704d");
+  },
   ReplayWorkerAdmitted: "Relecture admise",
   ReplayWorkerQueued: "Relecture mise en file",
-  ReplayWorkerStarted: "Relecture démarrée",
-  ReplayWorkerEnded: "Relecture terminée",
-  ReplayWorkerCheckpointed: "Point de reprise de relecture enregistré",
-  BackupRequested: "Sauvegarde demandée",
-  BackupValidated: "Sauvegarde validée",
-  GoalCreated: "Objectif créé",
-  HumanMessageSent: "Message envoyé",
-  SubjectSuspended: "Accès suspendu",
-  SubjectResumed: "Accès rétabli",
-  SubjectRevoked: "Accès révoqué",
-  BundleExported: "Paquet exporté",
-  SourceSnapshotCaptured: "Instantané de source créé",
-  IndexGenerationPublished: "Index de recherche publié",
-  RoleDraftCreated: "Brouillon de rôle créé",
-  RoleValidated: "Rôle validé",
-  RoleVersionPublished: "Rôle publié",
-  RoleEvaluationCompleted: "Évaluation du rôle terminée",
-  RoleValidationCompleted: "Validation du rôle terminée",
-  SkillDraftCreated: "Brouillon de compétence créé",
-  SkillValidated: "Compétence validée",
-  SkillVersionPublished: "Compétence publiée",
-  AutomationDraftCreated: "Brouillon d’automatisation créé",
-  AutomationDataImported: "Données d’automatisation importées",
-  AutomationDataValidated: "Données d’automatisation validées",
-  AutomationEvaluationCompleted: "Évaluation de l’automatisation terminée",
-  AutomationValidationCompleted: "Validation de l’automatisation terminée",
-  AutomationVersionPublished: "Automatisation publiée",
-  GuidedSetupDraftCreated: "Préparation créée",
-  GuidedSetupDraftApplied: "Préparation appliquée",
-  GuidedSetupApplied: "Configuration guidée appliquée",
-  GuidedSetupDraftSaved: "Configuration guidée enregistrée",
-  GuidedSetupValidated: "Configuration guidée validée",
-  TaskAssigned: "Tâche affectée",
-  ReportSnapshotCreated: "Instantané de rapport créé",
-  DiscoveryReceiptRecorded: "Recherche prise en compte",
-  DiscoveryQueryExecuted: "Recherche effectuée",
-  DiscoveryQueryRecorded: "Recherche enregistrée",
-  WorkIntentDeclared: "Intention de travail enregistrée",
+  get ReplayWorkerStarted() {
+    return t("ui.components.hierarchyData.relecture_demarree_7aa676");
+  },
+  get ReplayWorkerEnded() {
+    return t("ui.components.hierarchyData.relecture_terminee_827cd8");
+  },
+  get ReplayWorkerCheckpointed() {
+    return t("ui.components.hierarchyData.point_de_reprise_de_relectur_4d50ed");
+  },
+  get BackupRequested() {
+    return t("ui.spaces.shared.sauvegarde_demandee_2f807e");
+  },
+  get BackupValidated() {
+    return t("ui.spaces.shared.sauvegarde_validee_64bde4");
+  },
+  get GoalCreated() {
+    return t("ui.components.hierarchyData.objectif_cree_3171e4");
+  },
+  get HumanMessageSent() {
+    return t("ui.components.hierarchyData.message_envoye_341487");
+  },
+  get SubjectSuspended() {
+    return t("ui.components.hierarchyData.acces_suspendu_d5df1a");
+  },
+  get SubjectResumed() {
+    return t("ui.components.hierarchyData.acces_retabli_6898d4");
+  },
+  get SubjectRevoked() {
+    return t("ui.components.hierarchyData.acces_revoque_b94d44");
+  },
+  get BundleExported() {
+    return t("ui.components.hierarchyData.paquet_exporte_fd0d98");
+  },
+  get SourceSnapshotCaptured() {
+    return t("ui.components.hierarchyData.instantane_de_source_cree_e207f2");
+  },
+  get IndexGenerationPublished() {
+    return t("ui.components.hierarchyData.index_de_recherche_publie_6617ae");
+  },
+  get RoleDraftCreated() {
+    return t("ui.components.hierarchyData.brouillon_de_role_cree_134f11");
+  },
+  get RoleValidated() {
+    return t("ui.components.hierarchyData.role_valide_638435");
+  },
+  get RoleVersionPublished() {
+    return t("ui.components.HierarchyDiagram.role_publie_8bb2bc");
+  },
+  get RoleEvaluationCompleted() {
+    return t("ui.components.hierarchyData.evaluation_du_role_terminee_610db9");
+  },
+  get RoleValidationCompleted() {
+    return t("ui.components.hierarchyData.validation_du_role_terminee_ab0e3f");
+  },
+  get SkillDraftCreated() {
+    return t("ui.components.hierarchyData.brouillon_de_competence_cree_287217");
+  },
+  get SkillValidated() {
+    return t("ui.components.hierarchyData.competence_validee_c4b5ac");
+  },
+  get SkillVersionPublished() {
+    return t("ui.components.hierarchyData.competence_publiee_b31182");
+  },
+  get AutomationDraftCreated() {
+    return t("ui.components.hierarchyData.brouillon_d_automatisation_c_9fbdcf");
+  },
+  get AutomationDataImported() {
+    return t("ui.components.hierarchyData.donnees_d_automatisation_imp_cab4cb");
+  },
+  get AutomationDataValidated() {
+    return t("ui.components.hierarchyData.donnees_d_automatisation_val_8a201f");
+  },
+  get AutomationEvaluationCompleted() {
+    return t("ui.components.hierarchyData.evaluation_de_l_automatisati_8c8541");
+  },
+  get AutomationValidationCompleted() {
+    return t("ui.components.hierarchyData.validation_de_l_automatisati_3a6e34");
+  },
+  get AutomationVersionPublished() {
+    return t("ui.components.hierarchyData.automatisation_publiee_751608");
+  },
+  get GuidedSetupDraftCreated() {
+    return t("ui.components.hierarchyData.preparation_creee_af6774");
+  },
+  get GuidedSetupDraftApplied() {
+    return t("ui.components.hierarchyData.preparation_appliquee_0fa7b5");
+  },
+  get GuidedSetupApplied() {
+    return t("ui.components.hierarchyData.configuration_guidee_appliqu_d6d358");
+  },
+  get GuidedSetupDraftSaved() {
+    return t("ui.components.hierarchyData.configuration_guidee_enregis_346bc4");
+  },
+  get GuidedSetupValidated() {
+    return t("ui.components.hierarchyData.configuration_guidee_validee_72fb1b");
+  },
+  get TaskAssigned() {
+    return t("ui.components.hierarchyData.tache_affectee_63091c");
+  },
+  get ReportSnapshotCreated() {
+    return t("ui.components.hierarchyData.instantane_de_rapport_cree_6e36cd");
+  },
+  get DiscoveryReceiptRecorded() {
+    return t("ui.components.hierarchyData.recherche_prise_en_compte_71fd89");
+  },
+  get DiscoveryQueryExecuted() {
+    return t("ui.components.hierarchyData.recherche_effectuee_353bfc");
+  },
+  get DiscoveryQueryRecorded() {
+    return t("ui.components.hierarchyData.recherche_enregistree_0af305");
+  },
+  get WorkIntentDeclared() {
+    return t("ui.components.hierarchyData.intention_de_travail_enregis_0805e0");
+  },
 };
 
 export function formatEnumLabel(value: string): string {
@@ -844,8 +1193,8 @@ export function formatApprovalReason(reason: string, commandSummary?: string | n
   const trimmed = reason.trim();
   if (!trimmed || trimmed === "approval_required" || trimmed === "state:approval_required") {
     return commandSummary
-      ? `Validation humaine requise · ${commandSummary}`
-      : "Validation humaine requise";
+      ? t("ui.spaces.shared.validation_humaine_requise_p_468eea", { p0: commandSummary })
+      : t("ui.spaces.shared.validation_humaine_requise_a63d1b");
   }
   if (trimmed.startsWith("state:")) {
     const code = trimmed.slice("state:".length).trim();
@@ -866,18 +1215,20 @@ export function formatApprovalScope(
 ): string {
   const trimmed = scope?.trim() ?? "";
   if (!trimmed || trimmed === "global") {
-    return projectName ? `${projectName} · périmètre vérifié` : "Portée globale vérifiée";
+    return projectName
+      ? t("ui.spaces.shared.p0_perimetre_verifie_d211ed", { p0: projectName })
+      : t("ui.spaces.shared.portee_globale_verifiee_5bcaff");
   }
   if (isValidUuid(trimmed) || /^[a-f0-9-]{24,}$/iu.test(trimmed)) {
     return projectName
-      ? `${projectName} · opération protégée`
-      : "Opération protégée (périmètre vérifié)";
+      ? t("ui.spaces.shared.p0_operation_protegee_b1ec8e", { p0: projectName })
+      : t("ui.spaces.shared.operation_protegee_perimetre_c945fc");
   }
   if (trimmed === "external_effect") {
-    return "Effet externe contrôlé";
+    return t("ui.spaces.shared.effet_externe_controle_a30eb8");
   }
   if (trimmed === "backup" || trimmed === "backup_request") {
-    return "Sauvegarde locale protégée";
+    return t("ui.spaces.shared.sauvegarde_locale_protegee_fcd0d9");
   }
   return formatEnumLabel(trimmed);
 }
@@ -906,7 +1257,7 @@ export function extractErrorDetails(error: unknown): {
       message:
         typeof obj.message === "string"
           ? sanitizeDaemonErrorText(obj.message)
-          : "Erreur de communication locale",
+          : t("ui.spaces.shared.erreur_de_communication_loca_7e8151"),
     };
   }
   return {
@@ -916,7 +1267,7 @@ export function extractErrorDetails(error: unknown): {
     message:
       typeof error === "string"
         ? sanitizeDaemonErrorText(error)
-        : "Erreur de communication locale inconnue",
+        : t("ui.spaces.shared.erreur_de_communication_loca_18e749"),
   };
 }
 
@@ -979,9 +1330,9 @@ export async function executeRunControlWithRetry(
 ): Promise<void> {
   const { op, projectId, runId, initialRevision, reason, setFeedback, onSuccess } = options;
   const requestLabel = {
-    PauseRun: "Demande de pause",
-    ResumeRun: "Demande de reprise",
-    CancelRun: "Demande d’annulation",
+    PauseRun: t("ui.spaces.shared.demande_de_pause_3b8771"),
+    ResumeRun: t("ui.spaces.shared.demande_de_reprise_59d8be"),
+    CancelRun: t("ui.spaces.shared.demande_d_annulation_96a796"),
   }[op];
   setFeedback({
     kind: "pending",
@@ -1012,7 +1363,7 @@ export async function executeRunControlWithRetry(
     if (getRunTransportFailed && attemptIdx > 0) {
       setFeedback({
         kind: "error",
-        message: `${requestLabel} impossible : service temporairement injoignable lors de la vérification d’état.`,
+        message: t("ui.spaces.shared.p0_impossible_service_tempor_6f632e", { p0: requestLabel }),
         details: `${op} · run=${runId}`,
       });
       return;
@@ -1027,7 +1378,14 @@ export async function executeRunControlWithRetry(
         command_id: attemptCommandId,
         payload: { reason },
       });
-      const receiptDetails = `${op} · run=${runId} · état du reçu=${receipt.state} · révision du reçu=${String(receipt.new_revision)} · cmd=${receipt.command_id} · reçu=${receipt.receipt_id}`;
+      const receiptDetails = t("ui.spaces.shared.p0_run_p1_etat_du_recu_p2_re_8356b8", {
+        p0: op,
+        p1: runId,
+        p2: receipt.state,
+        p3: String(receipt.new_revision),
+        p4: receipt.command_id,
+        p5: receipt.receipt_id,
+      });
       if (receipt.state === "rejected" || receipt.state === "blocked") {
         setFeedback({
           kind: "error",
@@ -1038,7 +1396,10 @@ export async function executeRunControlWithRetry(
       }
       setFeedback({
         kind: "success",
-        message: `${requestLabel} ${receipt.state === "accepted" ? "acceptée" : "traitée"}. L’état effectif est affiché dans le détail de l’exécution.`,
+        message: t("ui.spaces.shared.p0_p1_l_etat_effectif_est_af_8f1dd5", {
+          p0: requestLabel,
+          p1: receipt.state === "accepted" ? "acceptée" : "traitée",
+        }),
         details: receiptDetails,
       });
       onSuccess();
@@ -1070,8 +1431,7 @@ export async function executeRunControlWithRetry(
   }
   setFeedback({
     kind: "error",
-    message:
-      "L’exécution a progressé plus vite que 12 tentatives consécutives ; réessayez ou annulez.",
+    message: t("ui.spaces.shared.l_execution_a_progresse_plus_a52ecd"),
   });
 }
 
@@ -1471,30 +1831,74 @@ function receiptBadgeClass(receiptState: CommandReceipt["state"]): string {
 }
 
 const OPERATION_HUMAN_LABELS: Readonly<Record<string, string>> = {
-  StopDaemon: "l’arrêt du service",
-  PurgeHistory: "la purge de l’historique",
-  ReadSettings: "la lecture des paramètres",
-  GetCommandReceipt: "la vérification du reçu",
-  GetRun: "la lecture de l’exécution",
-  ResolveActionOutcome: "la résolution d’issue d’action",
-  ReconcileAction: "la réconciliation d’action",
-  ResolveActionApproval: "la décision d’approbation",
+  get StopDaemon() {
+    return t("ui.spaces.shared.l_arret_du_service_05aa28");
+  },
+  get PurgeHistory() {
+    return t("ui.spaces.shared.la_purge_de_l_historique_de75dc");
+  },
+  get ReadSettings() {
+    return t("ui.spaces.shared.la_lecture_des_parametres_4b7efa");
+  },
+  get GetCommandReceipt() {
+    return t("ui.spaces.shared.la_verification_du_recu_f4bd51");
+  },
+  get GetRun() {
+    return t("ui.spaces.shared.la_lecture_de_l_execution_b8cb2f");
+  },
+  get ResolveActionOutcome() {
+    return t("ui.spaces.shared.la_resolution_d_issue_d_acti_f77496");
+  },
+  get ReconcileAction() {
+    return t("ui.spaces.shared.la_reconciliation_d_action_2778c9");
+  },
+  get ResolveActionApproval() {
+    return t("ui.spaces.shared.la_decision_d_approbation_e3a407");
+  },
   ValidateBackup: "la validation de sauvegarde",
   RestoreBackup: "la restauration de sauvegarde",
-  RequestBackup: "la création de sauvegarde",
-  SubscribeEvents: "l’abonnement au flux d’événements",
-  CreateProject: "la création du projet",
-  ReviseProject: "la mise à jour du projet",
-  CreateGoal: "la création d’objectif",
-  CreateAgent: "la création d’agent",
-  RevokeSubject: "la révocation d’accès",
-  SuspendSubject: "la suspension d’accès",
-  ResumeSubject: "la reprise d’accès",
-  CancelRun: "l’annulation d’exécution",
-  PauseRun: "la mise en pause d’exécution",
-  ResumeRun: "la reprise d’exécution",
-  StartRun: "le démarrage d’exécution",
-  CancelMission: "l’annulation de mission",
+  get RequestBackup() {
+    return t("ui.spaces.shared.la_creation_de_sauvegarde_c4b68f");
+  },
+  get SubscribeEvents() {
+    return t("ui.spaces.shared.l_abonnement_au_flux_d_evene_bce77b");
+  },
+  get CreateProject() {
+    return t("ui.spaces.shared.la_creation_du_projet_61501c");
+  },
+  get ReviseProject() {
+    return t("ui.spaces.shared.la_mise_a_jour_du_projet_c8ad96");
+  },
+  get CreateGoal() {
+    return t("ui.spaces.shared.la_creation_d_objectif_582e96");
+  },
+  get CreateAgent() {
+    return t("ui.spaces.shared.la_creation_d_agent_690af6");
+  },
+  get RevokeSubject() {
+    return t("ui.spaces.shared.la_revocation_d_acces_36838c");
+  },
+  get SuspendSubject() {
+    return t("ui.spaces.shared.la_suspension_d_acces_04dea4");
+  },
+  get ResumeSubject() {
+    return t("ui.spaces.shared.la_reprise_d_acces_170349");
+  },
+  get CancelRun() {
+    return t("ui.spaces.shared.l_annulation_d_execution_c91040");
+  },
+  get PauseRun() {
+    return t("ui.spaces.shared.la_mise_en_pause_d_execution_7b7189");
+  },
+  get ResumeRun() {
+    return t("ui.spaces.shared.la_reprise_d_execution_55c0f6");
+  },
+  get StartRun() {
+    return t("ui.spaces.shared.le_demarrage_d_execution_0f7a2e");
+  },
+  get CancelMission() {
+    return t("ui.spaces.shared.l_annulation_de_mission_650b2a");
+  },
 };
 
 function formatOperationHumanLabel(operation: string): string {
@@ -1507,34 +1911,34 @@ function formatOperationHumanLabel(operation: string): string {
 
 function formatParityOperationTitle(operation: string): string {
   const exact: Readonly<Record<string, string>> = {
-    StopDaemon: "Arrêter le service",
-    PurgeHistory: "Purger l’historique",
-    ReadSettings: "Consulter les paramètres",
-    GetCommandReceipt: "Vérifier un reçu de commande",
-    GetRun: "Consulter une exécution",
-    ResolveActionOutcome: "Résoudre une issue d’action",
-    ReconcileAction: "Réconcilier une action",
+    StopDaemon: t("ui.spaces.settings.MaintenanceSettings.arreter_le_service_ca533c"),
+    PurgeHistory: t("ui.spaces.settings.MaintenanceSettings.purger_l_historique_1c92c4"),
+    ReadSettings: t("ui.spaces.shared.consulter_les_parametres_700bd2"),
+    GetCommandReceipt: t("ui.spaces.shared.verifier_un_recu_de_commande_4c6556"),
+    GetRun: t("ui.spaces.shared.consulter_une_execution_45e702"),
+    ResolveActionOutcome: t("ui.spaces.shared.resoudre_une_issue_d_action_5da624"),
+    ReconcileAction: t("ui.spaces.shared.reconcilier_une_action_ce5170"),
     ResolveActionApproval: "Statuer sur une approbation",
-    ValidateBackup: "Valider une sauvegarde",
-    RestoreBackup: "Restaurer une sauvegarde",
+    ValidateBackup: t("ui.spaces.shared.valider_une_sauvegarde_28ab70"),
+    RestoreBackup: t("ui.spaces.shared.restaurer_une_sauvegarde_62b80e"),
     RequestBackup: "Demander une sauvegarde",
-    SubscribeEvents: "S’abonner au flux d’événements",
-    CreateProject: "Créer un projet",
-    ReviseProject: "Modifier un projet",
+    SubscribeEvents: t("ui.spaces.shared.s_abonner_au_flux_d_evenemen_93846a"),
+    CreateProject: t("chat.quickstart.step1CtaCreate"),
+    ReviseProject: t("ui.spaces.shared.modifier_un_projet_1593ff"),
     ListProjects: "Lister les projets",
-    GetProject: "Consulter un projet",
-    GetOverview: "Consulter la vue d’ensemble",
-    RevokeSubject: "Révoquer un accès",
-    SuspendSubject: "Suspendre un accès",
-    ResumeSubject: "Rétablir un accès",
-    CancelRun: "Annuler une exécution",
-    PauseRun: "Mettre en pause une exécution",
-    ResumeRun: "Reprendre une exécution",
-    CancelMission: "Annuler une mission",
-    StopProcess: "Arrêter un processus",
-    ReleaseTerminal: "Libérer un terminal",
-    RetireWorktree: "Retirer un espace de travail",
-    DisconnectAccount: "Déconnecter un compte",
+    GetProject: t("ui.spaces.shared.consulter_un_projet_de361f"),
+    GetOverview: t("ui.spaces.shared.consulter_la_vue_d_ensemble_c64a62"),
+    RevokeSubject: t("ui.spaces.shared.revoquer_un_acces_6cca8e"),
+    SuspendSubject: t("ui.spaces.shared.suspendre_un_acces_5a6813"),
+    ResumeSubject: t("ui.spaces.shared.retablir_un_acces_c48513"),
+    CancelRun: t("ui.spaces.shared.annuler_une_execution_12b53e"),
+    PauseRun: t("ui.spaces.shared.mettre_en_pause_une_executio_8f8f34"),
+    ResumeRun: t("ui.spaces.shared.reprendre_une_execution_400115"),
+    CancelMission: t("ui.spaces.shared.annuler_une_mission_9382bb"),
+    StopProcess: t("ui.spaces.shared.arreter_un_processus_1b9047"),
+    ReleaseTerminal: t("ui.spaces.shared.liberer_un_terminal_fe0a5e"),
+    RetireWorktree: t("ui.spaces.shared.retirer_un_espace_de_travail_c334fe"),
+    DisconnectAccount: t("ui.spaces.shared.deconnecter_un_compte_df7a21"),
   };
   const direct = exact[operation];
   if (direct) {
@@ -1543,21 +1947,21 @@ function formatParityOperationTitle(operation: string): string {
   const words = operation.replace(/([a-z])([A-Z])/g, "$1 $2").trim();
   const prefixes: ReadonlyArray<readonly [RegExp, string]> = [
     [/^List\s+/u, "Lister : "],
-    [/^Get\s+/u, "Consulter : "],
-    [/^Read\s+/u, "Lire : "],
-    [/^Search\s+/u, "Rechercher : "],
-    [/^Create\s+/u, "Créer : "],
-    [/^Revise\s+/u, "Modifier : "],
-    [/^Update\s+/u, "Mettre à jour : "],
-    [/^Cancel\s+/u, "Annuler : "],
-    [/^Revoke\s+/u, "Révoquer : "],
-    [/^Suspend\s+/u, "Suspendre : "],
-    [/^Resume\s+/u, "Reprendre : "],
-    [/^Deprecate\s+/u, "Déprécier : "],
+    [/^Get\s+/u, t("ui.spaces.shared.consulter_d4a02c")],
+    [/^Read\s+/u, t("ui.spaces.shared.lire_d3114f")],
+    [/^Search\s+/u, t("ui.spaces.shared.rechercher_bbbaa3")],
+    [/^Create\s+/u, t("ui.spaces.shared.creer_d0f9e2")],
+    [/^Revise\s+/u, t("ui.spaces.shared.modifier_042cb7")],
+    [/^Update\s+/u, t("ui.spaces.shared.mettre_a_jour_bb24d3")],
+    [/^Cancel\s+/u, t("ui.spaces.shared.annuler_c28dea")],
+    [/^Revoke\s+/u, t("ui.spaces.shared.revoquer_b05d5f")],
+    [/^Suspend\s+/u, t("ui.spaces.shared.suspendre_b1d0a9")],
+    [/^Resume\s+/u, t("ui.spaces.shared.reprendre_58b978")],
+    [/^Deprecate\s+/u, t("ui.spaces.shared.deprecier_d0a04d")],
     [/^Request\s+/u, "Demander : "],
-    [/^Record\s+/u, "Enregistrer : "],
-    [/^Validate\s+/u, "Valider : "],
-    [/^Publish\s+/u, "Publier : "],
+    [/^Record\s+/u, t("ui.spaces.shared.enregistrer_11186b")],
+    [/^Validate\s+/u, t("ui.spaces.shared.valider_bc4aab")],
+    [/^Publish\s+/u, t("ui.spaces.shared.publier_2ee1bc")],
   ];
   for (const [pattern, replacement] of prefixes) {
     if (pattern.test(words)) {
@@ -1598,10 +2002,11 @@ function OutcomeUnknownReceiptCard({
   inspectionError?: string | null | undefined;
   onInspectReceipt?: (() => void) | undefined;
 }) {
+  useI18n();
   const legacyReceiptError = extractInspectionErrorFromReceipt(inspectedReceipt);
   const resolvedError =
     inspectionStatus === "error"
-      ? (inspectionError ?? "Impossible de relire le reçu auprès du service.")
+      ? (inspectionError ?? t("ui.spaces.shared.impossible_de_relire_le_recu_8ab7f3"))
       : legacyReceiptError;
   const isLoading = inspectionStatus === "loading";
   const hasValidReceipt = !isLoading && resolvedError === null && inspectedReceipt !== null;
@@ -1609,21 +2014,25 @@ function OutcomeUnknownReceiptCard({
   return (
     <div className="space-receipt-card" role="alert">
       <div className="header-meta">
-        <span className="badge badge-unknown">Issue inconnue — réconciliation requise</span>
-        <span className="badge badge-danger">aucune réémission automatique</span>
+        <span className="badge badge-unknown">
+          {t("ui.spaces.shared.issue_inconnue_reconciliatio_9fdd8d")}
+        </span>
+        <span className="badge badge-danger">
+          {t("ui.spaces.shared.aucune_reemission_automatiqu_9b4b0a")}
+        </span>
       </div>
       <p className="space-receipt-note">
-        La communication avec le service a été interrompue ou a expiré après l&apos;envoi :
-        l&apos;action a peut-être été enregistrée côté serveur. Relisez le reçu avant toute nouvelle
-        action.
+        {t("ui.spaces.shared.la_communication_avec_le_ser_a62168")}{" "}
       </p>
       {onInspectReceipt ? (
         <Button className="control-button space-mt-2" onPress={onInspectReceipt}>
-          {resolvedError !== null ? "Réessayer l’inspection du reçu" : "Inspecter le reçu"}
+          {resolvedError !== null
+            ? t("ui.spaces.shared.reessayer_l_inspection_du_re_2d7214")
+            : t("ui.spaces.shared.inspecter_le_recu_27a736")}
         </Button>
       ) : null}
       <details className="ovpt-disclosure space-muted space-mt-1">
-        <summary>Détails techniques</summary>
+        <summary>{t("topbar.technicalDetails")}</summary>
         <div className="header-meta space-mt-1">
           <span className="mono">OutcomeUnknown</span>
           <span className="mono">{operation}</span>
@@ -1638,7 +2047,7 @@ function OutcomeUnknownReceiptCard({
           role="status"
           data-testid="receipt-inspection-loading"
         >
-          Lecture du reçu en cours… L’issue de la commande reste inconnue jusqu’à réception du reçu.
+          {t("ui.spaces.shared.lecture_du_recu_en_cours_l_i_bc45aa")}{" "}
         </p>
       ) : null}
       {resolvedError !== null ? (
@@ -1647,15 +2056,18 @@ function OutcomeUnknownReceiptCard({
           role="alert"
           data-testid="receipt-inspection-error"
         >
-          <strong>Échec de la lecture du reçu</strong>
+          <strong>{t("ui.spaces.shared.echec_de_la_lecture_du_recu_961057")}</strong>
           <span>
-            {resolvedError} — l’issue de la commande reste inconnue ; réessayez l’inspection sans
-            réémettre la commande.
+            {resolvedError} {t("ui.spaces.shared.l_issue_de_la_commande_reste_b41880")}{" "}
           </span>
         </div>
       ) : null}
       {hasValidReceipt ? (
-        <StructuredDataView title="Reçu relu" compact data={inspectedReceipt} />
+        <StructuredDataView
+          title={t("ui.spaces.shared.recu_relu_9d2ae0")}
+          compact
+          data={inspectedReceipt}
+        />
       ) : null}
     </div>
   );
@@ -1670,6 +2082,7 @@ export function RunControlFeedbackBanner({
   testId?: string;
   onInspectReceipt: () => void;
 }) {
+  useI18n();
   if (!feedback) {
     return null;
   }
@@ -1700,7 +2113,7 @@ export function RunControlFeedbackBanner({
       <span>{feedback.message}</span>
       {feedback.details ? (
         <details className="ovpt-disclosure space-muted space-mt-1">
-          <summary>Détails de la demande</summary>
+          <summary>{t("ui.spaces.shared.details_de_la_demande_5a0c2f")}</summary>
           <p className="mono">{feedback.details}</p>
         </details>
       ) : null}
@@ -1723,6 +2136,7 @@ export function CommandFeedbackBox({
   onClearStaleLineage?: () => void;
   onRefreshStaleLineage?: () => Promise<boolean | undefined> | boolean | undefined;
 }) {
+  useI18n();
   const [localStaleRefresh, setLocalStaleRefresh] = useState<{
     readonly status: "idle" | "loading" | "error";
     readonly error: string | null;
@@ -1741,7 +2155,7 @@ export function CommandFeedbackBox({
     state.kind === "stale_lineage"
       ? (localStaleRefresh.error ??
         (state.refreshStatus === "error"
-          ? (state.refreshError ?? "Impossible d’actualiser l’état du service.")
+          ? (state.refreshError ?? t("ui.spaces.shared.impossible_d_actualiser_l_et_971859"))
           : null))
       : null;
   const canRecoverStaleLineage =
@@ -1764,7 +2178,7 @@ export function CommandFeedbackBox({
         if (result === false) {
           setLocalStaleRefresh({
             status: "error",
-            error: "L’actualisation de l’état courant n’a pas abouti.",
+            error: t("ui.spaces.shared.l_actualisation_de_l_etat_co_7972a1"),
           });
           return;
         }
@@ -1787,12 +2201,14 @@ export function CommandFeedbackBox({
       {state.kind === "submitting" ? (
         <div className="space-receipt-card">
           <p className="badge" role="status">
-            Envoi de {formatOperationHumanLabel(state.operation)} en cours…
+            {t("ui.spaces.shared.envoi_de_cbdfbf")} {formatOperationHumanLabel(state.operation)}{" "}
+            {t("ui.spaces.shared.en_cours_2a487e")}{" "}
           </p>
           <details className="ovpt-disclosure space-muted space-mt-1">
-            <summary>Détails techniques</summary>
+            <summary>{t("topbar.technicalDetails")}</summary>
             <span className="mono">
-              {state.operation} · cmd={state.commandId}
+              {state.operation} {t("ui.spaces.shared.cmd_17f038")}
+              {state.commandId}
             </span>
           </details>
         </div>
@@ -1803,10 +2219,12 @@ export function CommandFeedbackBox({
             <span className={receiptBadgeClass(state.receipt.state)}>
               {formatReceiptStateLabel(state.receipt.state)}
             </span>
-            <span className="space-muted">Révision {String(state.receipt.new_revision)}</span>
+            <span className="space-muted">
+              {t("ui.components.VersionBadge.revision_d6cbfa")} {String(state.receipt.new_revision)}
+            </span>
           </div>
           <details className="ovpt-disclosure space-muted space-mt-1">
-            <summary>Détails techniques</summary>
+            <summary>{t("topbar.technicalDetails")}</summary>
             <div className="header-meta space-mt-1">
               <span className="mono">
                 {state.operation} · {state.receipt.state}
@@ -1836,12 +2254,12 @@ export function CommandFeedbackBox({
       {state.kind === "stale_lineage" ? (
         <div className="space-receipt-card" role="alert" data-testid="stale-lineage-alert">
           <p className="badge badge-danger">
-            Session du service obsolète : actualisez l&apos;état avant de réessayer ({state.message}
+            {t("ui.spaces.shared.session_du_service_obsolete__5a3f82")}
+            {state.message}
             ).
           </p>
           <p className="space-receipt-note">
-            La préparation obsolète n&apos;est pas réémise automatiquement : actualisez l&apos;état
-            courant pour écarter cette demande et préparer une nouvelle action.
+            {t("ui.spaces.shared.la_preparation_obsolete_n_es_5167f3")}{" "}
           </p>
           {canRecoverStaleLineage ? (
             <div className="space-actions space-mt-2">
@@ -1855,10 +2273,10 @@ export function CommandFeedbackBox({
                 }}
               >
                 {staleRefreshBusy
-                  ? "Actualisation de l’état…"
+                  ? t("ui.spaces.shared.actualisation_de_l_etat_90a8e3")
                   : staleRefreshError !== null
-                    ? "Réessayer l’actualisation"
-                    : "Actualiser et réinitialiser"}
+                    ? t("ui.components.ProviderProfilesPanel.reessayer_l_actualisation_e0cb19")
+                    : t("ui.spaces.shared.actualiser_et_reinitialiser_4f5ee6")}
               </Button>
             </div>
           ) : null}
@@ -1868,8 +2286,7 @@ export function CommandFeedbackBox({
               role="status"
               data-testid="stale-lineage-refresh-loading"
             >
-              Relecture de l&apos;état courant du service… Les commandes restent verrouillées tant
-              que l&apos;actualisation n&apos;a pas abouti.
+              {t("ui.spaces.shared.relecture_de_l_etat_courant__0e1844")}{" "}
             </p>
           ) : null}
           {staleRefreshError !== null ? (
@@ -1878,10 +2295,9 @@ export function CommandFeedbackBox({
               role="alert"
               data-testid="stale-lineage-refresh-error"
             >
-              <strong>Échec de l&apos;actualisation</strong>
+              <strong>{t("ui.spaces.shared.echec_de_l_actualisation_4d61c2")}</strong>
               <span>
-                {staleRefreshError} — la préparation obsolète reste écartée et les commandes restent
-                verrouillées jusqu&apos;à une actualisation réussie.
+                {staleRefreshError} {t("ui.spaces.shared.la_preparation_obsolete_rest_c8e4cc")}{" "}
               </span>
             </div>
           ) : null}
@@ -1890,11 +2306,11 @@ export function CommandFeedbackBox({
       {state.kind === "retryable" ? (
         <div className="header-meta" role="alert">
           <span className="badge badge-attention">
-            Service temporairement indisponible : {state.message}
+            {t("ui.spaces.shared.service_temporairement_indis_83e19d")} {state.message}
           </span>
           {onRetryPreserved ? (
             <Button className="control-button" onPress={onRetryPreserved}>
-              Réessayer la même demande en sécurité
+              {t("ui.spaces.shared.reessayer_la_meme_demande_en_b96cc6")}{" "}
             </Button>
           ) : null}
         </div>
@@ -1902,9 +2318,9 @@ export function CommandFeedbackBox({
       {state.kind === "refused" ? (
         <div className="space-error-box" role="alert">
           <div>
-            <strong>Action refusée :</strong> {state.message}
+            <strong>{t("ui.spaces.shared.action_refusee_a19c0a")}</strong> {state.message}
             <details className="ovpt-disclosure space-muted space-mt-1">
-              <summary>Détails techniques</summary>
+              <summary>{t("topbar.technicalDetails")}</summary>
               <span className="mono">
                 Refus {state.code}
                 {state.reasonCode ? `/${state.reasonCode}` : ""} sur {state.operation}
@@ -1934,6 +2350,7 @@ export function QueryStateView<T>({
   onRetry?: () => void;
   children: (data: T) => ReactNode;
 }) {
+  useI18n();
   if (reading.state === "loading" && reading.previousData === undefined) {
     return <Skeleton variant="inline" label={loadingLabel} />;
   }
@@ -1943,21 +2360,21 @@ export function QueryStateView<T>({
         <div>
           {errorLabel ??
             (reading.code === "CapabilityDenied"
-              ? "Accès refusé pour cette ressource."
+              ? t("ui.spaces.shared.acces_refuse_pour_cette_ress_0ebc71")
               : reading.code === "InternalFailure" &&
                   /service indisponible/i.test(reading.message ?? "")
                 ? "Le service est indisponible."
-                : "Impossible de charger cette ressource.")}
+                : t("ui.spaces.shared.impossible_de_charger_cette__7be414"))}
           {reading.code && (
             <details className="space-muted">
-              <summary>Détails techniques</summary>
+              <summary>{t("topbar.technicalDetails")}</summary>
               <code>{reading.code}</code>
             </details>
           )}
         </div>
         {onRetry ? (
           <Button className="control-button" onPress={onRetry}>
-            Réessayer la lecture
+            {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
           </Button>
         ) : null}
       </div>
@@ -1972,7 +2389,7 @@ export function QueryStateView<T>({
     <div className="query-state-content" aria-busy={isRefreshing || undefined}>
       {isRefreshing ? (
         <p className="space-muted" role="status" data-testid="query-refreshing-status">
-          Actualisation en cours…
+          {t("ui.spaces.shared.actualisation_en_cours_6cc0d5")}{" "}
         </p>
       ) : null}
       {emptyCheck(activeData) ? (
@@ -1995,6 +2412,7 @@ export function SpaceSubNav({
   activeId: string;
   onChange: (id: string) => void;
 }) {
+  useI18n();
   return (
     <nav className="space-subnav" aria-label={label}>
       {items.map((item) => (
@@ -2197,17 +2615,17 @@ function guidedParityActionsForSpace(spaceId: SpaceId): readonly GuidedParityAct
       return [
         {
           id: "daemon-status",
-          label: "Vérifier l’état du service",
-          description: "Consulte la disponibilité et la révision courante du service.",
+          label: t("ui.spaces.shared.verifier_l_etat_du_service_aa8650"),
+          description: t("ui.spaces.shared.consulte_la_disponibilite_et_9541b2"),
           operation: "GetDaemonStatus",
           buildPayload: () => ({}),
         },
         {
           id: "search-events-default",
-          label: "Rechercher dans le journal",
-          description: "Interroge les derniers événements sans saisir de JSON.",
+          label: t("ui.spaces.shared.rechercher_dans_le_journal_54f179"),
+          description: t("ui.spaces.shared.interroge_les_derniers_evene_082525"),
           operation: "SearchEvents",
-          fieldLabel: "Mot-clé (optionnel)",
+          fieldLabel: t("ui.spaces.shared.mot_cle_optionnel_0aa356"),
           fieldPlaceholder: "ex. Mission, Workflow…",
           buildPayload: (value) => ({
             ...(value.trim() ? { query: value.trim() } : {}),
@@ -2268,6 +2686,7 @@ export function ParityOperationDrawer({
   defaultAggregateId?: string | null;
   groupFilter?: readonly ParityGroupId[];
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const sharedDirectory = useContext(ProjectDirectoryContext);
   const readOnlySession = runtime.remoteSession?.read_only === true;
@@ -2402,14 +2821,14 @@ export function ParityOperationDrawer({
       try {
         const parsed: unknown = JSON.parse(payloadText);
         if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-          const msg = "Les paramètres JSON doivent être un objet JSON (ex. {}).";
+          const msg = t("ui.spaces.shared.les_parametres_json_doivent__a1e4ff");
           setFieldErrors({ payload: msg });
           setValidationError(msg);
           return;
         }
         parsedPayload = parsed as Record<string, unknown>;
       } catch {
-        const msg = "Paramètres JSON syntaxiquement invalides.";
+        const msg = t("ui.spaces.shared.parametres_json_syntaxiqueme_0e3b59");
         setFieldErrors({ payload: msg });
         setValidationError(msg);
         return;
@@ -2418,7 +2837,7 @@ export function ParityOperationDrawer({
 
     const effectiveProject = projectInput.trim() ? projectInput.trim() : null;
     if (effectiveProject && !isValidUuid(effectiveProject)) {
-      const msg = "L’identifiant de projet doit être un UUID valide ou rester vide.";
+      const msg = t("ui.spaces.shared.l_identifiant_de_projet_doit_d66fd3");
       setFieldErrors({ project: msg });
       setValidationError(msg);
       return;
@@ -2427,28 +2846,27 @@ export function ParityOperationDrawer({
     if (selectedOp.kind === "command") {
       if (isSensitive && !destructiveConfirmed) {
         setValidationError(
-          `Confirmation explicite requise pour cette cible avant d'exécuter l'acte sensible ${selectedOp.operation}.`,
+          t("ui.spaces.shared.confirmation_explicite_requi_af340f", { p0: selectedOp.operation }),
         );
         return;
       }
       const agg = aggregateInput.trim();
       if (!isValidNonNilUuid(agg)) {
-        const msg = "L’identifiant de cible (aggregate_id) doit être un UUID valide non nul.";
+        const msg = t("ui.spaces.shared.l_identifiant_de_cible_aggre_00c14c");
         setFieldErrors({ aggregate: msg });
         setValidationError(msg);
         return;
       }
       const trimmedRev = revisionInput.trim();
       if (trimmedRev.length === 0 || !/^\d+$/.test(trimmedRev)) {
-        const msg =
-          "La révision attendue (expected_revision) est obligatoire et doit être un entier >= 0 (ex. 0).";
+        const msg = t("ui.spaces.shared.la_revision_attendue_expecte_a15edb");
         setFieldErrors({ revision: msg });
         setValidationError(msg);
         return;
       }
       const parsedRev = Number(trimmedRev);
       if (!Number.isSafeInteger(parsedRev) || parsedRev < 0) {
-        const msg = "La révision attendue (expected_revision) doit être un entier >= 0.";
+        const msg = t("ui.spaces.shared.la_revision_attendue_expecte_4502f2");
         setFieldErrors({ revision: msg });
         setValidationError(msg);
         return;
@@ -2474,8 +2892,7 @@ export function ParityOperationDrawer({
       const agg = aggregateInput.trim();
       if (agg.length > 0 && !isValidNonNilUuid(agg)) {
         setStreamConnecting(false);
-        const msg =
-          "L’identifiant de cible (aggregate_id) doit être un UUID valide non nul ou vide.";
+        const msg = t("ui.spaces.shared.l_identifiant_de_cible_aggre_97e77a");
         setFieldErrors({ aggregate: msg });
         setValidationError(msg);
         return;
@@ -2519,13 +2936,17 @@ export function ParityOperationDrawer({
           initialSequence: startSeq,
           currentSequence: initialCurrent,
         });
-        setStreamNotice(`Abonnement en direct actif (départ seq=${String(startSeq)}).`);
+        setStreamNotice(
+          t("ui.spaces.shared.abonnement_en_direct_actif_d_f1ef0e", { p0: String(startSeq) }),
+        );
       } catch (error) {
         if (!mountedRef.current || attempt !== streamAttemptRef.current) {
           return;
         }
         const details = extractErrorDetails(error);
-        setValidationError(`Erreur SubscribeEvents : ${details.message}`);
+        setValidationError(
+          t("ui.spaces.shared.erreur_subscribeevents_p0_d0b1a3", { p0: details.message }),
+        );
       } finally {
         if (mountedRef.current && attempt === streamAttemptRef.current) {
           setStreamConnecting(false);
@@ -2594,14 +3015,17 @@ export function ParityOperationDrawer({
         }
       }}
     >
-      <summary>Commandes avancées</summary>
+      <summary>{t("ui.spaces.shared.commandes_avancees_5c01bb")}</summary>
       <div className="panel-header space-mt-1">
         <p className="space-muted">
-          Actions guidées disponibles ·{" "}
+          {t("ui.spaces.shared.actions_guidees_disponibles_5fa782")}{" "}
           {expertMode
-            ? `${String(groups.length)} catégories · ${String(groups.reduce((acc, g) => acc + g.operations.length, 0))} opérations techniques`
-            : "catalogue technique masqué par défaut"}
-          <span className="sr-only"> (Parité catalogue)</span>
+            ? t("ui.spaces.shared.p0_categories_p1_operations__ff5703", {
+                p0: String(groups.length),
+                p1: String(groups.reduce((acc, g) => acc + g.operations.length, 0)),
+              })
+            : t("ui.spaces.shared.catalogue_technique_masque_p_76e2c1")}
+          <span className="sr-only"> {t("ui.spaces.shared.parite_catalogue_d1fafd")}</span>
         </p>
         <label className="space-checkbox">
           <input
@@ -2616,7 +3040,7 @@ export function ParityOperationDrawer({
               }
             }}
           />
-          <span>Mode développeur (catalogue technique et JSON brut)</span>
+          <span>{t("ui.spaces.shared.mode_developpeur_catalogue_t_84cc8b")}</span>
         </label>
       </div>
       <div className="space-parity-guided" data-testid="parity-guided-actions">
@@ -2649,7 +3073,9 @@ export function ParityOperationDrawer({
                   void runGuidedAction(action);
                 }}
               >
-                {guidedRunningId === action.id ? "Exécution…" : action.label}
+                {guidedRunningId === action.id
+                  ? t("ui.spaces.shared.execution_4b2d28")
+                  : action.label}
               </Button>
             </div>
           </div>
@@ -2657,8 +3083,7 @@ export function ParityOperationDrawer({
       </div>
       {readOnlySession ? (
         <p className="space-muted space-mt-1" role="status" data-testid="parity-readonly-notice">
-          Session en lecture seule : les actions de modification sont désactivées ; les
-          consultations et abonnements restent accessibles.
+          {t("ui.spaces.shared.session_en_lecture_seule_les_aa3abc")}{" "}
         </p>
       ) : null}
       {streamState ? (
@@ -2668,7 +3093,8 @@ export function ParityOperationDrawer({
           data-testid="parity-active-stream-bar"
         >
           <span className="badge badge-success mono" data-testid="parity-stream-cursor-badge">
-            flux départ seq={String(streamState.initialSequence)} · courant seq=
+            {t("ui.spaces.shared.flux_depart_seq_e1d401")}
+            {String(streamState.initialSequence)} {t("ui.spaces.shared.courant_seq_28ece4")}
             {String(streamState.currentSequence)}
           </span>
           {streamNotice ? (
@@ -2677,7 +3103,7 @@ export function ParityOperationDrawer({
             </span>
           ) : null}
           <Button className="control-button" onPress={stopStream}>
-            Arrêter l&apos;abonnement
+            {t("ui.spaces.shared.arreter_l_abonnement_1bf949")}{" "}
           </Button>
         </div>
       ) : null}
@@ -2731,16 +3157,16 @@ export function ParityOperationDrawer({
               </span>
             </h4>
             <Button className="control-button" onPress={closeEditor}>
-              Fermer éditeur
+              {t("ui.spaces.shared.fermer_editeur_db336a")}{" "}
             </Button>
           </div>
 
           <div className="space-form-grid">
             {knownProjects.length > 0 ? (
               <fieldset className="space-field" data-testid="parity-project-fieldset">
-                <legend>Projet · project_id (UUID ou vide)</legend>
+                <legend>{t("ui.spaces.shared.projet_project_id_uuid_ou_vi_0f2fee")}</legend>
                 <label className="space-field" htmlFor={projectSelectId}>
-                  <span>Choisir un projet connu</span>
+                  <span>{t("ui.spaces.shared.choisir_un_projet_connu_709145")}</span>
                   <select
                     id={projectSelectId}
                     className="control-input"
@@ -2750,7 +3176,9 @@ export function ParityOperationDrawer({
                       setConfirmedSignature(null);
                     }}
                   >
-                    <option value="">Portée globale / saisie libre</option>
+                    <option value="">
+                      {t("ui.spaces.shared.portee_globale_saisie_libre_54b4b1")}
+                    </option>
                     {knownProjects.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
@@ -2759,13 +3187,13 @@ export function ParityOperationDrawer({
                   </select>
                 </label>
                 <label className="space-field" htmlFor={projectInputId}>
-                  <span>Identifiant libre · project_id (UUID)</span>
+                  <span>{t("ui.spaces.shared.identifiant_libre_project_id_bffec6")}</span>
                   <input
                     id={projectInputId}
                     className="control-input mono"
                     aria-invalid={fieldErrors.project ? "true" : undefined}
                     aria-describedby={fieldErrors.project ? projectErrId : undefined}
-                    placeholder="UUID du projet ou vide"
+                    placeholder={t("ui.spaces.shared.uuid_du_projet_ou_vide_fd913d")}
                     value={projectInput}
                     onChange={(e) => {
                       setProjectInput(e.currentTarget.value);
@@ -2781,13 +3209,13 @@ export function ParityOperationDrawer({
               </fieldset>
             ) : (
               <label className="space-field" htmlFor={projectInputId}>
-                <span>Projet · project_id (UUID ou vide)</span>
+                <span>{t("ui.spaces.shared.projet_project_id_uuid_ou_vi_0f2fee")}</span>
                 <input
                   id={projectInputId}
                   className="control-input mono"
                   aria-invalid={fieldErrors.project ? "true" : undefined}
                   aria-describedby={fieldErrors.project ? projectErrId : undefined}
-                  placeholder="UUID du projet ou vide"
+                  placeholder={t("ui.spaces.shared.uuid_du_projet_ou_vide_fd913d")}
                   value={projectInput}
                   onChange={(e) => {
                     setProjectInput(e.currentTarget.value);
@@ -2803,12 +3231,12 @@ export function ParityOperationDrawer({
             )}
             {selectedOp.kind !== "query" ? (
               <label className="space-field">
-                <span>Cible · aggregate_id (UUID non nul)</span>
+                <span>{t("ui.spaces.shared.cible_aggregate_id_uuid_non__10cb2e")}</span>
                 <input
                   className="control-input mono"
                   aria-invalid={fieldErrors.aggregate ? "true" : undefined}
                   aria-describedby={fieldErrors.aggregate ? aggregateErrId : undefined}
-                  placeholder="UUID non nul de la ressource cible"
+                  placeholder={t("ui.spaces.shared.uuid_non_nul_de_la_ressource_da7108")}
                   value={aggregateInput}
                   onChange={(e) => {
                     setAggregateInput(e.currentTarget.value);
@@ -2824,7 +3252,7 @@ export function ParityOperationDrawer({
             ) : null}
             {selectedOp.kind === "command" ? (
               <label className="space-field">
-                <span>Révision attendue · expected_revision (entier &gt;= 0)</span>
+                <span>{t("ui.spaces.shared.revision_attendue_expected_r_fbea2f")}</span>
                 <input
                   type="number"
                   min={0}
@@ -2849,7 +3277,7 @@ export function ParityOperationDrawer({
 
           {selectedOp.kind !== "stream" ? (
             <label className="space-field">
-              <span>Payload JSON typé</span>
+              <span>{t("ui.spaces.shared.payload_json_type_845115")}</span>
               <textarea
                 className="control-input mono"
                 rows={4}
@@ -2872,12 +3300,17 @@ export function ParityOperationDrawer({
           {isSensitive ? (
             <div className="space-warning-box" role="alert" data-testid="parity-sensitive-confirm">
               <p className="space-muted">
-                Récapitulatif de la cible :{" "}
-                <strong>{formatParityOperationTitle(selectedOp.operation)}</strong> · projet{" "}
-                <code className="mono">{projectInput.trim() || "global"}</code> · cible{" "}
-                <code className="mono">{aggregateInput.trim() || "non renseignée"}</code> · révision{" "}
-                <code className="mono">{revisionInput.trim() || "vide"}</code>. Toute modification
-                d’un champ annule cette confirmation.
+                {t("ui.spaces.shared.recapitulatif_de_la_cible_8ad797")}{" "}
+                <strong>{formatParityOperationTitle(selectedOp.operation)}</strong>{" "}
+                {t("ui.spaces.shared.projet_be52dd")}{" "}
+                <code className="mono">{projectInput.trim() || "global"}</code>{" "}
+                {t("ui.spaces.shared.cible_9da0ab")}{" "}
+                <code className="mono">
+                  {aggregateInput.trim() || t("ui.spaces.shared.non_renseignee_183c75")}
+                </code>{" "}
+                {t("ui.spaces.shared.revision_65a1bc")}{" "}
+                <code className="mono">{revisionInput.trim() || "vide"}</code>
+                {t("ui.spaces.shared.toute_modification_d_un_cham_ae852d")}{" "}
               </p>
               <label className="space-checkbox">
                 <input
@@ -2888,8 +3321,9 @@ export function ParityOperationDrawer({
                   }}
                 />
                 <span>
-                  Je confirme l&apos;exécution explicite de l&apos;acte sensible{" "}
-                  <code>{selectedOp.operation}</code> pour cette cible exacte
+                  {t("ui.spaces.shared.je_confirme_l_execution_expl_8a2688")}{" "}
+                  <code>{selectedOp.operation}</code>{" "}
+                  {t("ui.spaces.shared.pour_cette_cible_exacte_5f497d")}{" "}
                 </span>
               </label>
             </div>
@@ -2912,8 +3346,8 @@ export function ParityOperationDrawer({
               {isCommandSubmitting
                 ? "Envoi en cours…"
                 : selectedOp.kind === "stream" && streamConnecting
-                  ? "Connexion au flux…"
-                  : "Exécuter l'opération"}
+                  ? t("ui.components.TimelinePanel.connexion_au_flux_935ecb")
+                  : t("ui.spaces.shared.executer_l_operation_e7611a")}
             </Button>
           </div>
           {isCommandSubmitting ? (
@@ -2922,9 +3356,9 @@ export function ParityOperationDrawer({
               role="status"
               data-testid="parity-command-in-flight-notice"
             >
-              Une commande ({formatParityOperationTitle(cmd.state.operation)}) est déjà en cours
-              d&apos;envoi — patientez avant d&apos;en lancer une autre ; vos paramètres restent
-              conservés.
+              {t("ui.spaces.shared.une_commande_0e90f6")}
+              {formatParityOperationTitle(cmd.state.operation)}
+              {t("ui.spaces.shared.est_deja_en_cours_d_envoi_pa_e28091")}{" "}
             </p>
           ) : null}
         </section>
@@ -2942,7 +3376,9 @@ export function ParityOperationDrawer({
             <p className="space-muted">{queryPreview.data}</p>
           ) : (
             <StructuredDataView
-              title={`Résultat · ${formatParityOperationTitle(queryPreview.operation)}`}
+              title={t("ui.spaces.shared.resultat_p0_cf2f23", {
+                p0: formatParityOperationTitle(queryPreview.operation),
+              })}
               compact
               includeIdentifiers
               data={queryPreview.data}
@@ -2954,7 +3390,7 @@ export function ParityOperationDrawer({
       {streamEvents.length > 0 ? (
         <div className="space-mt-2" role="status" aria-live="polite">
           <StructuredDataView
-            title="Événements du flux"
+            title={t("ui.spaces.shared.evenements_du_flux_26902a")}
             compact
             includeIdentifiers
             data={streamEvents}

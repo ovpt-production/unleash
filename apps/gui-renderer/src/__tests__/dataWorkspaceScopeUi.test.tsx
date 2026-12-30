@@ -106,7 +106,7 @@ describe("Mandat 55 — Périmètre Workspace métier (UI Web confinée & OIDC)"
     );
 
     const badge = screen.getByTestId("data-workspace-scope-badge");
-    expect(badge.textContent).toContain("Espace : Ressources Humaines");
+    expect(badge.textContent).toContain("Périmètre : Ressources Humaines");
     expect(badge.textContent).not.toContain(WS_B_UUID);
     expect(badge.getAttribute("title")).toBe("Confiné à ce workspace (+ Commun en lecture)");
   });
@@ -154,8 +154,11 @@ describe("Mandat 55 — Périmètre Workspace métier (UI Web confinée & OIDC)"
       />,
     );
 
+    const ctxTrigger = screen.getByTestId("shell-context-trigger");
+    expect(ctxTrigger.textContent).toContain("RH");
+    fireEvent.click(ctxTrigger);
     const badge = screen.getByTestId("data-workspace-scope-badge");
-    expect(badge.textContent).toContain("Espace : RH");
+    expect(badge.textContent).toContain("Périmètre : RH");
     expect(badge.getAttribute("title")).toBe("Périmètre actif (+ Commun en lecture)");
   });
 

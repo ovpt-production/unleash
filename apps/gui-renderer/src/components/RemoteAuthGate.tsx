@@ -2,6 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { Eye, EyeOff, KeyRound, LogIn, RefreshCw, ShieldCheck } from "lucide-react";
+import {
+  appendUiLocalesParam,
+  hasExplicitLocalePreference,
+  useI18n,
+  type TranslationParams,
+} from "../i18n";
 import type { ThemeMode } from "../ipc/types";
 import {
   readWebBasePath,
@@ -14,6 +20,7 @@ import {
 import { extractErrorDetails } from "../spaces/shared";
 import { BrandLogo } from "./BrandLogo";
 import { Icon } from "./Icons";
+import { LanguageSelector } from "./LanguageSelector";
 import { ShellIcon } from "./ShellIcon";
 import "./remoteAuth.css";
 
@@ -55,16 +62,14 @@ function readHttpErrorStatus(error: unknown): number | null {
 function classifySubmitError(
   error: unknown,
   fallbackCredentialsMessage: string,
+  t: (key: string, params?: TranslationParams) => string,
 ): { readonly kind: Exclude<AuthErrorKind, null>; readonly message: string } {
   const status = readHttpErrorStatus(error);
   const details = extractErrorDetails(error);
   if (status === 429 || /trop de tentatives|rate.?limit/i.test(details.message)) {
     return {
       kind: "rate_limited",
-      message:
-        details.message.length > 0
-          ? details.message
-          : "Trop de tentatives de connexion. Patientez quelques instants avant de réessayer.",
+      message: details.message.length > 0 ? details.message : t("auth.error.rateLimited"),
     };
   }
   if (
@@ -77,8 +82,8 @@ function classifySubmitError(
       kind: "service_unavailable",
       message:
         details.message.length > 0 && !/^service indisponible$/i.test(details.message)
-          ? `Service d’authentification momentanément indisponible (${details.message}). Réessayez dans quelques instants.`
-          : "Service d’authentification momentanément indisponible. Patientez quelques instants puis réessayez.",
+          ? t("auth.error.serviceUnavailableDetail", { detail: details.message })
+          : t("auth.error.serviceUnavailable"),
     };
   }
   return {
@@ -93,77 +98,33 @@ const OTP_INPUT_ID = "remote-auth-otp";
 const OTP_HINT_ID = "remote-auth-otp-hint";
 const ERROR_ALERT_ID = "remote-auth-error";
 
-function describeAuthModeHeading(mode: WebAuthMode): { title: string; subtitle: string } {
-  switch (mode) {
-    case "password":
-      return {
-        title: "Connexion à l’instance distante",
-        subtitle: "Identifiez-vous avec votre compte opérateur pour ouvrir une session sécurisée.",
-      };
-    case "one_time_code":
-      return {
-        title: "Validation par code unique",
-        subtitle:
-          "Saisissez le code à usage unique délivré sur la console de l’hôte distant Unleash.",
-      };
-    case "oidc":
-      return {
-        title: "Connexion requise",
-        subtitle:
-          "Authentifiez-vous avec votre compte unique OVPT SSO pour accéder à OVPT · Unleash.",
-      };
-    case "trusted_proxy":
-      return {
-        title: "Authentification déléguée requise",
-        subtitle:
-          "L’accès est contrôlé par le proxy frontal de confiance. Aucune identité autorisée n’a été reçue.",
-      };
-    case "persistent_confined_ui":
-      return {
-        title: "Accès réservé au propriétaire de l’espace",
-        subtitle:
-          "Cet espace persistant est confiné par AI-Guard. Si la session a été fermée ou interrompue, rouvrez votre espace depuis AI-Guard.",
-      };
-    case "none":
-      return {
-        title: "Lien de lancement requis",
-        subtitle:
-          "Ouvrez le lien de session affiché au démarrage du service Web local. Le jeton d’accès est réservé au compte propriétaire de cette session locale.",
-      };
-  }
+function describeAuthModeHeading(
+  mode: WebAuthMode,
+  t: (key: string) => string,
+): { title: string; subtitle: string } {
+  return {
+    title: t(`auth.mode.${mode}.title`),
+    subtitle: t(`auth.mode.${mode}.subtitle`),
+  };
 }
 
 function describeLogoutPropagationNotice(
   propagation: WebLogoutRevocationPropagation | null,
+  t: (key: string) => string,
 ): { readonly severity: "info" | "warning"; readonly text: string } | null {
   switch (propagation) {
     case null:
       return null;
     case "local_only":
-      return {
-        severity: "info",
-        text: "Session locale fermée sur cette instance (portée locale seule).",
-      };
+      return { severity: "info", text: t("auth.logout.local_only") };
     case "confirmed":
-      return {
-        severity: "info",
-        text: "Déconnexion confirmée et propagée au registre partagé.",
-      };
+      return { severity: "info", text: t("auth.logout.confirmed") };
     case "pending_propagation":
-      return {
-        severity: "warning",
-        text: "Session locale fermée, mais la propagation vers les autres réplicas est en attente de confirmation (reprise durable enregistrée).",
-      };
+      return { severity: "warning", text: t("auth.logout.pending_propagation") };
     case "failed":
-      return {
-        severity: "warning",
-        text: "Session locale fermée, mais l’enregistrement de la révocation partagée a échoué — reprise automatique non garantie sur les autres réplicas.",
-      };
+      return { severity: "warning", text: t("auth.logout.failed") };
     case "unconfirmed":
-      return {
-        severity: "warning",
-        text: "Session locale fermée, mais le statut de propagation globale n’a pas pu être confirmé par le serveur.",
-      };
+      return { severity: "warning", text: t("auth.logout.unconfirmed") };
   }
 }
 
@@ -178,8 +139,6 @@ function readCurrentRelativeReturnTo(): string {
     !rawPathname.startsWith("//") &&
     !rawPathname.includes("/api/v1/auth/oidc/");
   let safePath = isSafePath ? rawPathname : basePath ? `${basePath}/` : "/";
-  // AUI-3522 : la racine préfixée sans barre finale (ex. /unleash?foo=1) doit être normalisée
-  // en /unleash/ afin que le serveur ne préfixe pas une seconde fois l’adresse de retour.
   if (basePath && safePath === basePath) {
     safePath = `${basePath}/`;
   }
@@ -193,14 +152,17 @@ function readCurrentRelativeReturnTo(): string {
 
 function buildOidcLoginTarget(
   baseLoginUrl: string,
-  options: { readonly silent: boolean; readonly returnTo: string },
+  options: { readonly silent: boolean; readonly returnTo: string; readonly uiLocales?: string },
 ): string {
   const separator = baseLoginUrl.includes("?") ? "&" : "?";
   const encodedReturnTo = encodeURIComponent(options.returnTo);
-  if (options.silent) {
-    return `${baseLoginUrl}${separator}silent=1&return_to=${encodedReturnTo}`;
+  const rawUrl = options.silent
+    ? `${baseLoginUrl}${separator}silent=1&return_to=${encodedReturnTo}`
+    : `${baseLoginUrl}${separator}return_to=${encodedReturnTo}`;
+  if (options.uiLocales) {
+    return appendUiLocalesParam(rawUrl, options.uiLocales);
   }
-  return `${baseLoginUrl}${separator}return_to=${encodedReturnTo}`;
+  return rawUrl;
 }
 
 function readSilentSsoTriedFlag(): boolean {
@@ -238,6 +200,7 @@ export function RemoteAuthGate({
   postLogoutPropagation = null,
   sessionExpired = false,
 }: RemoteAuthGateProps) {
+  const { locale, t } = useI18n();
   const effectiveOidcLoginUrl = oidcLoginUrl ?? `${readWebBasePath()}/api/v1/auth/oidc/login`;
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -261,10 +224,10 @@ export function RemoteAuthGate({
   const errorAlertRef = useRef<HTMLDivElement>(null);
   const silentRedirectTriggeredRef = useRef(false);
 
-  const heading = describeAuthModeHeading(authStatus.auth_mode);
+  const heading = describeAuthModeHeading(authStatus.auth_mode, t);
   const safeEndSessionUrl =
     postLogoutEndSessionUrl !== null ? sanitizeHttpsUrl(postLogoutEndSessionUrl) : null;
-  const logoutPropagationNotice = describeLogoutPropagationNotice(postLogoutPropagation);
+  const logoutPropagationNotice = describeLogoutPropagationNotice(postLogoutPropagation, t);
   const safeWorkspaceReturnUrl = authStatus.persistent_workspace?.return_url
     ? sanitizeHttpsUrl(authStatus.persistent_workspace.return_url)
     : null;
@@ -288,7 +251,6 @@ export function RemoteAuthGate({
     };
   }, []);
 
-  // AUI-3435 : afficher une explication générique de reprise lorsque le retour SSO porte ?error ou ?auth_error.
   const oidcReturnErrorMessage = useMemo(() => {
     if (
       authStatus.auth_mode !== "oidc" ||
@@ -298,12 +260,13 @@ export function RemoteAuthGate({
       return null;
     }
     if (urlQueryState.authErrorCode === "access_denied") {
-      return "La connexion SSO a été annulée ou refusée. Vous pouvez relancer la connexion manuellement ci-dessous.";
+      return t("auth.error.oidcAccessDenied");
     }
-    return "Le retour d’authentification SSO a échoué. Relancez la connexion manuellement ci-dessous.";
+    return t("auth.error.oidcFailed");
   }, [
     authStatus.auth_mode,
     authStatus.authenticated,
+    t,
     urlQueryState.authErrorCode,
     urlQueryState.hasAuthError,
   ]);
@@ -334,6 +297,8 @@ export function RemoteAuthGate({
     !silentSsoFallbackReady &&
     !readSilentSsoTriedFlag();
 
+  const resolvedUiLocales = hasExplicitLocalePreference() ? locale : undefined;
+
   useEffect(() => {
     if (!shouldAutoSilentSso || silentRedirectTriggeredRef.current) {
       return;
@@ -344,12 +309,17 @@ export function RemoteAuthGate({
     const silentUrl = buildOidcLoginTarget(effectiveOidcLoginUrl, {
       silent: true,
       returnTo: urlQueryState.currentRelPath,
+      ...(resolvedUiLocales ? { uiLocales: resolvedUiLocales } : {}),
     });
     navigateTo(silentUrl);
-  }, [effectiveOidcLoginUrl, navigateTo, shouldAutoSilentSso, urlQueryState.currentRelPath]);
+  }, [
+    effectiveOidcLoginUrl,
+    navigateTo,
+    resolvedUiLocales,
+    shouldAutoSilentSso,
+    urlQueryState.currentRelPath,
+  ]);
 
-  // AUI-3436 : si la navigation silencieuse ne quitte pas la page (blocage navigateur,
-  // restauration bfcache ou retour d’onglet), rétablir le bouton manuel sans seconde tentative auto.
   useEffect(() => {
     if (!silentSsoRedirecting || typeof window === "undefined") {
       return;
@@ -383,14 +353,14 @@ export function RemoteAuthGate({
     }
     const trimmedUser = username.trim();
     if (trimmedUser.length === 0) {
-      setErrorMessage("Saisissez votre identifiant.");
+      setErrorMessage(t("auth.error.usernameRequired"));
       setErrorKind("invalid_credentials");
       setInvalidField("username");
       usernameRef.current?.focus();
       return;
     }
     if (password.length === 0) {
-      setErrorMessage("Saisissez votre mot de passe.");
+      setErrorMessage(t("auth.error.passwordRequired"));
       setErrorKind("invalid_credentials");
       setInvalidField("password");
       passwordRef.current?.focus();
@@ -405,7 +375,7 @@ export function RemoteAuthGate({
       setPassword("");
       onAuthenticated(nextStatus);
     } catch (error) {
-      const classified = classifySubmitError(error, "Identifiant ou mot de passe refusé.");
+      const classified = classifySubmitError(error, t("auth.error.invalidCredentials"), t);
       setErrorMessage(classified.message);
       setErrorKind(classified.kind);
       if (classified.kind === "invalid_credentials") {
@@ -429,7 +399,7 @@ export function RemoteAuthGate({
     }
     const trimmedCode = oneTimeCode.trim();
     if (trimmedCode.length === 0) {
-      setErrorMessage("Saisissez ou collez le code à usage unique.");
+      setErrorMessage(t("auth.error.otpRequired"));
       setErrorKind("invalid_credentials");
       setInvalidField("code");
       codeRef.current?.focus();
@@ -444,7 +414,7 @@ export function RemoteAuthGate({
       setOneTimeCode("");
       onAuthenticated(nextStatus);
     } catch (error) {
-      const classified = classifySubmitError(error, "Code à usage unique invalide ou expiré.");
+      const classified = classifySubmitError(error, t("auth.error.otpInvalid"), t);
       setErrorMessage(classified.message);
       setErrorKind(classified.kind);
       if (classified.kind === "invalid_credentials") {
@@ -475,21 +445,21 @@ export function RemoteAuthGate({
       if (outcome === "unreachable") {
         setRetryFeedback({
           tone: "danger",
-          text: "Le serveur Web Unleash est momentanément injoignable. Vérifiez votre connexion puis réessayez.",
+          text: t("auth.error.retryUnreachable"),
         });
       } else {
         setRetryFeedback({
           tone: "warning",
           text:
             authStatus.auth_mode === "persistent_confined_ui"
-              ? "Aucune session active n’a été détectée. Rouvrez votre espace depuis AI-Guard puis réessayez."
-              : "Aucune session autorisée n’a été détectée. Vérifiez l’authentification du proxy frontal puis réessayez.",
+              ? t("auth.error.retryConfined")
+              : t("auth.error.retryProxy"),
         });
       }
     } catch {
       setRetryFeedback({
         tone: "danger",
-        text: "La vérification de session a échoué (service injoignable). Réessayez dans quelques instants.",
+        text: t("auth.error.retryFailed"),
       });
     } finally {
       setCheckingSession(false);
@@ -502,6 +472,7 @@ export function RemoteAuthGate({
     const manualUrl = buildOidcLoginTarget(effectiveOidcLoginUrl, {
       silent: false,
       returnTo: urlQueryState.currentRelPath,
+      ...(resolvedUiLocales ? { uiLocales: resolvedUiLocales } : {}),
     });
     navigateTo(manualUrl);
   };
@@ -524,6 +495,9 @@ export function RemoteAuthGate({
         ? "session-expired"
         : "unauthenticated";
 
+  const themeToggleLabel =
+    theme === "light" ? t("topbar.themeDarkAria") : t("topbar.themeLightAria");
+
   return (
     <div
       className="ovpt-auth-gate"
@@ -536,25 +510,28 @@ export function RemoteAuthGate({
           <div className="ovpt-auth-gate__brand">
             <BrandLogo theme={theme} size="md" />
           </div>
-          {onToggleTheme ? (
-            <button
-              type="button"
-              className="shell-icon-button"
-              data-testid="remote-auth-theme-toggle"
-              aria-label={theme === "light" ? "Activer le thème sombre" : "Activer le thème clair"}
-              title={theme === "light" ? "Activer le thème sombre" : "Activer le thème clair"}
-              onClick={onToggleTheme}
-            >
-              <ShellIcon name={theme === "light" ? "moon" : "sun"} />
-            </button>
-          ) : null}
+          <div className="remote-auth-topbar-actions">
+            <LanguageSelector compact testId="remote-auth-language-selector" />
+            {onToggleTheme ? (
+              <button
+                type="button"
+                className="shell-icon-button"
+                data-testid="remote-auth-theme-toggle"
+                aria-label={themeToggleLabel}
+                title={themeToggleLabel}
+                onClick={onToggleTheme}
+              >
+                <ShellIcon name={theme === "light" ? "moon" : "sun"} />
+              </button>
+            ) : null}
+          </div>
         </header>
 
         <main className="ovpt-auth-gate__card" aria-labelledby="remote-auth-heading">
           <div className="ovpt-auth-gate__body">
             <div className="remote-auth-header">
               <h1 id="remote-auth-heading" className="ovpt-auth-gate__title">
-                {isOidcLoading ? "Vérification de votre session" : heading.title}
+                {isOidcLoading ? t("auth.probe.pendingTitle") : heading.title}
               </h1>
               {!isOidcLoading ? (
                 <p className="ovpt-auth-gate__message">{heading.subtitle}</p>
@@ -568,10 +545,7 @@ export function RemoteAuthGate({
                 data-testid="session-expired-notice"
               >
                 <Icon name="alert" />
-                <span>
-                  Votre session a expiré ou a été interrompue. Reconnectez-vous pour reprendre votre
-                  travail sur cette vue.
-                </span>
+                <span>{t("auth.sessionExpired")}</span>
               </div>
             ) : null}
 
@@ -597,17 +571,14 @@ export function RemoteAuthGate({
                 role="status"
                 data-testid="oidc-end-session-notice"
               >
-                <p>
-                  Votre session Unleash a été fermée. Vous pouvez également fermer la session auprès
-                  du fournisseur d’identité SSO.
-                </p>
+                <p>{t("auth.endSessionNotice")}</p>
                 <a
                   href={safeEndSessionUrl}
                   rel="noopener noreferrer"
                   className="remote-auth-secondary-action"
                   data-testid="oidc-end-session-link"
                 >
-                  Fermer aussi la session SSO
+                  {t("auth.endSessionLink")}
                 </a>
               </div>
             ) : null}
@@ -636,10 +607,7 @@ export function RemoteAuthGate({
                 data-testid="remote-auth-sso-fallback-notice"
               >
                 <Icon name="alert" />
-                <span>
-                  La vérification automatique de session n’a pas abouti. Cliquez sur « Se connecter
-                  avec OVPT SSO » pour poursuivre.
-                </span>
+                <span>{t("auth.ssoFallbackNotice")}</span>
               </div>
             ) : null}
 
@@ -669,7 +637,7 @@ export function RemoteAuthGate({
               >
                 <div className="remote-auth-field">
                   <label htmlFor={USERNAME_INPUT_ID} className="remote-auth-label">
-                    Identifiant
+                    {t("auth.username")}
                   </label>
                   <input
                     ref={usernameRef}
@@ -698,7 +666,7 @@ export function RemoteAuthGate({
 
                 <div className="remote-auth-field">
                   <label htmlFor={PASSWORD_INPUT_ID} className="remote-auth-label">
-                    Mot de passe
+                    {t("auth.password")}
                   </label>
                   <div className="remote-auth-password-row">
                     <input
@@ -729,9 +697,7 @@ export function RemoteAuthGate({
                       className="remote-auth-toggle"
                       aria-pressed={showPassword}
                       aria-controls={PASSWORD_INPUT_ID}
-                      aria-label={
-                        showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"
-                      }
+                      aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
                       data-testid="remote-auth-password-toggle"
                       onClick={() => {
                         setShowPassword((current) => !current);
@@ -742,7 +708,7 @@ export function RemoteAuthGate({
                       ) : (
                         <Eye size={15} strokeWidth={1.85} aria-hidden="true" />
                       )}
-                      <span>{showPassword ? "Masquer" : "Afficher"}</span>
+                      <span>{showPassword ? t("auth.hide") : t("auth.show")}</span>
                     </button>
                   </div>
                 </div>
@@ -756,7 +722,7 @@ export function RemoteAuthGate({
                     data-testid="remote-auth-submit"
                   >
                     <LogIn size={16} strokeWidth={2} aria-hidden="true" />
-                    <span>{submitting ? "Connexion en cours…" : "Se connecter"}</span>
+                    <span>{submitting ? t("auth.signingIn") : t("auth.signIn")}</span>
                   </button>
                 </div>
               </form>
@@ -771,11 +737,10 @@ export function RemoteAuthGate({
               >
                 <div className="remote-auth-field">
                   <label htmlFor={OTP_INPUT_ID} className="remote-auth-label">
-                    Code à usage unique
+                    {t("auth.otpLabel")}
                   </label>
                   <p id={OTP_HINT_ID} className="remote-auth-hint">
-                    Copiez-collez le code affiché par l’hôte distant. Il expire automatiquement
-                    après son délai de validité.
+                    {t("auth.otpHint")}
                   </p>
                   <input
                     ref={codeRef}
@@ -812,7 +777,7 @@ export function RemoteAuthGate({
                     data-testid="remote-auth-submit"
                   >
                     <KeyRound size={16} strokeWidth={2} aria-hidden="true" />
-                    <span>{submitting ? "Vérification en cours…" : "Valider le code"}</span>
+                    <span>{submitting ? t("auth.verifying") : t("auth.validateCode")}</span>
                   </button>
                 </div>
               </form>
@@ -827,7 +792,7 @@ export function RemoteAuthGate({
                       data-testid="remote-auth-sso-loading"
                     >
                       <span className="ovpt-auth-gate__spinner" aria-hidden="true" />
-                      <span>Vérification de votre session OVPT SSO…</span>
+                      <span>{t("auth.ssoChecking")}</span>
                     </div>
                     <button
                       type="button"
@@ -836,7 +801,7 @@ export function RemoteAuthGate({
                       data-testid="remote-auth-oidc-manual-fallback"
                     >
                       <ShieldCheck size={16} strokeWidth={2} aria-hidden="true" />
-                      <span>Continuer manuellement avec OVPT SSO</span>
+                      <span>{t("auth.ssoManualFallback")}</span>
                     </button>
                   </>
                 ) : (
@@ -847,7 +812,7 @@ export function RemoteAuthGate({
                     data-testid="remote-auth-oidc-button"
                   >
                     <ShieldCheck size={17} strokeWidth={2} aria-hidden="true" />
-                    <span>Se connecter avec OVPT SSO</span>
+                    <span>{t("auth.ssoSignIn")}</span>
                   </button>
                 )}
               </div>
@@ -861,7 +826,7 @@ export function RemoteAuthGate({
                     className="ovpt-auth-gate__cta"
                     data-testid="remote-auth-workspace-return-link"
                   >
-                    Rouvrir mon espace dans AI-Guard
+                    {t("auth.reopenInAiGuard")}
                   </a>
                 ) : null}
                 <button
@@ -880,16 +845,13 @@ export function RemoteAuthGate({
                   data-testid="remote-auth-retry-button"
                 >
                   <RefreshCw size={16} strokeWidth={2} aria-hidden="true" />
-                  <span>{checkingSession ? "Vérification en cours…" : "Vérifier la session"}</span>
+                  <span>{checkingSession ? t("auth.verifying") : t("auth.checkSession")}</span>
                 </button>
               </div>
             )}
           </div>
 
-          <footer className="ovpt-auth-gate__footer">
-            Authentification unique souveraine · OVPT Identity — aucun identifiant stocké dans le
-            navigateur.
-          </footer>
+          <footer className="ovpt-auth-gate__footer">{t("auth.footer")}</footer>
         </main>
       </div>
     </div>

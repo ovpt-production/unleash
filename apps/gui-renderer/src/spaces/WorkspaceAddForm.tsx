@@ -18,6 +18,7 @@ import {
   readOptionalString,
   useSpaceCommand,
 } from "./shared";
+import { t, useI18n } from "../i18n";
 
 export function WorkspaceAddForm({
   transport,
@@ -34,6 +35,7 @@ export function WorkspaceAddForm({
   onSelected: (workspace: WorkspaceChoice) => void;
   onClose: () => void;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const isDemo = demoMode || runtime.runtimeMode === "demo";
   const readOnlySession = runtime.remoteSession?.read_only === true;
@@ -184,7 +186,7 @@ export function WorkspaceAddForm({
           !rootPath ||
           item.status === "retired"
         )
-          throw new Error("Espace relu incohérent");
+          throw new Error(t("ui.spaces.WorkspaceAddForm.espace_relu_incoherent_be6486"));
         onSelected({
           id: workspaceId,
           projectId,
@@ -193,14 +195,12 @@ export function WorkspaceAddForm({
           worktreeId: readOptionalString(item, "worktree_id"),
           status: readOptionalString(item, "status"),
         });
-        setSelectionNotice("Espace enregistré et sélectionné.");
+        setSelectionNotice(t("ui.spaces.WorkspaceAddForm.espace_enregistre_et_selecti_ac0a5d"));
         return;
       }
-      throw new Error("Le reçu ne référence aucun espace de travail.");
+      throw new Error(t("ui.spaces.WorkspaceAddForm.le_recu_ne_reference_aucun_e_32fcd7"));
     } catch {
-      setSelectionNotice(
-        "Le projet est enregistré. La sélection de l’espace est indisponible, actualisez la liste.",
-      );
+      setSelectionNotice(t("ui.spaces.WorkspaceAddForm.le_projet_est_enregistre_la__980943"));
     }
   }
 
@@ -209,19 +209,19 @@ export function WorkspaceAddForm({
       <section
         className="catalog-pane workspace-add-form"
         ref={formRef}
-        aria-label="Dossier persistant auto-monté"
+        aria-label={t("ui.spaces.WorkspaceAddForm.dossier_persistant_auto_mont_99004f")}
         data-testid="workspace-add-k8s-blocked"
       >
         <div className="catalog-row">
-          <h3>Dossier de travail persistant auto-monté</h3>
+          <h3>{t("ui.spaces.WorkspaceAddForm.dossier_de_travail_persistan_6c207d")}</h3>
           <Button className="control-button" onPress={onClose}>
-            Fermer
+            {t("shell.close")}{" "}
           </Button>
         </div>
         <p className="catalog-caption">
-          Dans cet espace confiné Kubernetes, votre dossier persistant{" "}
-          <code className="mono">{persistentInfo.workspaceDir}</code> est déjà monté
-          automatiquement. L’ajout manuel d’un chemin disque local est désactivé.
+          {t("ui.spaces.WorkspaceAddForm.dans_cet_espace_confine_kube_949b14")}{" "}
+          <code className="mono">{persistentInfo.workspaceDir}</code>{" "}
+          {t("ui.spaces.WorkspaceAddForm.est_deja_monte_automatiqueme_794e44")}{" "}
         </p>
       </section>
     );
@@ -231,25 +231,25 @@ export function WorkspaceAddForm({
     <section
       className="catalog-pane workspace-add-form"
       ref={formRef}
-      aria-label="Ajouter un espace de travail"
+      aria-label={t("ui.spaces.WorkspaceAddForm.ajouter_un_espace_de_travail_0932c1")}
     >
       <div className="catalog-row">
-        <h3>Ajouter un espace de travail</h3>
+        <h3>{t("ui.spaces.WorkspaceAddForm.ajouter_un_espace_de_travail_0932c1")}</h3>
         <Button className="control-button" onPress={onClose}>
-          Fermer
+          {t("shell.close")}{" "}
         </Button>
       </div>
       <p className="catalog-caption" data-testid="workspace-add-host-guidance">
         {remoteSession
-          ? "Choisissez un emplacement autorisé sur l’hôte distant du service Unleash (distinct de votre poste navigateur). Son chemin et ses droits seront vérifiés avant l’enregistrement."
-          : "Choisissez un dossier existant accessible au service local. Son chemin et ses droits seront vérifiés avant l’enregistrement."}
+          ? t("ui.spaces.WorkspaceAddForm.choisissez_un_emplacement_au_bed734")
+          : t("ui.spaces.WorkspaceAddForm.choisissez_un_dossier_exista_0849ad")}
       </p>
       <QueryStateView
         reading={projectRead}
         emptyCheck={() => false}
         emptyLabel=""
-        errorLabel="Impossible de lire la configuration du projet."
-        loadingLabel="Lecture du projet…"
+        errorLabel={t("ui.spaces.WorkspaceAddForm.impossible_de_lire_la_config_bba253")}
+        loadingLabel={t("ui.spaces.WorkspaceAddForm.lecture_du_projet_7012b1")}
         onRetry={() => {
           setAttempt((value) => value + 1);
         }}
@@ -263,8 +263,8 @@ export function WorkspaceAddForm({
             >
               <span>
                 {isDemo
-                  ? "L’ajout d’espace de travail est indisponible en mode démonstration (aucune fiche de projet modifiable n’est disponible)."
-                  : "La configuration renvoyée pour ce projet est incomplète (identifiant ou révision absent) : l’ajout d’espace ne peut pas être validé."}
+                  ? t("ui.spaces.WorkspaceAddForm.l_ajout_d_espace_de_travail__5ed3ee")
+                  : t("ui.spaces.WorkspaceAddForm.la_configuration_renvoyee_po_5d1cce")}
               </span>
               {!isDemo ? (
                 <Button
@@ -273,14 +273,14 @@ export function WorkspaceAddForm({
                     setAttempt((value) => value + 1);
                   }}
                 >
-                  Relire la configuration du projet
+                  {t("ui.spaces.WorkspaceAddForm.relire_la_configuration_du_p_59bcd8")}{" "}
                 </Button>
               ) : null}
             </div>
           ) : (
             <>
               <SmartField
-                label="Chemin du dossier"
+                label={t("ui.spaces.WorkspaceAddForm.chemin_du_dossier_3c04c5")}
                 value={path}
                 onValueChange={setPath}
                 options={suggestions}
@@ -292,12 +292,11 @@ export function WorkspaceAddForm({
               />
               {remoteSession && suggestions.length === 0 ? (
                 <p className="catalog-caption" role="note" data-testid="workspace-add-remote-empty">
-                  Aucun emplacement de projet pré-déclaré : demandez à l’opérateur de l’instance
-                  distante le chemin du volume autorisé pour ce projet.
+                  {t("ui.spaces.WorkspaceAddForm.aucun_emplacement_de_projet__371ca1")}{" "}
                 </p>
               ) : null}
               <SmartField
-                label="Accès de la nouvelle source"
+                label={t("ui.spaces.WorkspaceAddForm.acces_de_la_nouvelle_source_c05707")}
                 value={effectiveAccessValue}
                 onValueChange={setAccess}
                 options={[
@@ -312,9 +311,11 @@ export function WorkspaceAddForm({
                   role="note"
                   data-testid="workspace-add-declared-mode"
                 >
-                  Ce dossier est déjà déclaré sur ce projet en mode «{" "}
-                  {declaredSourceMatch.readOnly ? "Lecture seule" : "Lecture et écriture"} » : son
-                  mode existant est conservé lors de l’adoption.
+                  {t("ui.spaces.WorkspaceAddForm.ce_dossier_est_deja_declare__99c88b")}{" "}
+                  {declaredSourceMatch.readOnly
+                    ? t("topbar.connectionReadOnly")
+                    : t("ui.spaces.ConnectorsSpace.lecture_et_ecriture_1efc37")}{" "}
+                  {t("ui.spaces.WorkspaceAddForm.son_mode_existant_est_conser_c4a3b8")}{" "}
                 </p>
               ) : null}
               <div className="space-actions">
@@ -333,7 +334,9 @@ export function WorkspaceAddForm({
                     void register();
                   }}
                 >
-                  {busy ? "Enregistrement…" : "Enregistrer cet espace"}
+                  {busy
+                    ? "Enregistrement…"
+                    : t("ui.spaces.WorkspaceAddForm.enregistrer_cet_espace_06d1de")}
                 </Button>
               </div>
             </>
@@ -343,7 +346,7 @@ export function WorkspaceAddForm({
       {command.state.kind === "refused" && command.state.code === "RevisionConflict" ? (
         <div className="space-actions">
           <p className="catalog-caption">
-            Le projet a été modifié. Relisez sa configuration avant de réessayer.
+            {t("ui.spaces.WorkspaceAddForm.le_projet_a_ete_modifie_reli_7e4ead")}{" "}
           </p>
           <Button
             className="control-button"
@@ -352,7 +355,7 @@ export function WorkspaceAddForm({
               setAttempt((value) => value + 1);
             }}
           >
-            Relire la configuration du projet
+            {t("ui.spaces.WorkspaceAddForm.relire_la_configuration_du_p_59bcd8")}{" "}
           </Button>
         </div>
       ) : null}

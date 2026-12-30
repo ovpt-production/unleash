@@ -433,15 +433,15 @@ describe("FUN-003 — Accueil et Timeline alimentés par le daemon réel (m0Fixt
     });
     const user = userEvent.setup();
     render(<App transport={transport} />);
-    const context = within(screen.getByRole("banner")).getByRole("combobox", {
-      name: "Projet actif",
-    });
     await waitFor(() => {
-      expect(context).toHaveValue("Atlas");
+      expect(
+        within(screen.getByRole("banner")).getByTestId("shell-context-trigger"),
+      ).toHaveTextContent("Atlas");
     });
     await openHomeDiagnostics();
+    await user.click(within(screen.getByRole("banner")).getByTestId("shell-context-trigger"));
     const spaces = within(screen.getByRole("banner")).getByRole("combobox", {
-      name: "Espace de travail",
+      name: "Dossier Git",
     });
     await user.clear(spaces);
     await user.type(spaces, "transit");

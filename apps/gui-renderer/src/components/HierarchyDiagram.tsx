@@ -13,17 +13,18 @@ import {
   type InvocationRow,
 } from "./hierarchyData";
 import { rolePolicyLabel, useRoleModelPolicy, type RolePolicyReader } from "./useRoleModelPolicy";
+import { t, useI18n, createLocalizedMap } from "../i18n";
 
 export type HierarchyTarget =
   { kind: "agent"; id: string } | { kind: "link"; id: string; parentId: string };
 
 type Point = { x: number; y: number; width: number; height: number };
 
-const STANDARD_ROLE_LABELS: ReadonlyMap<string, string> = new Map([
-  ["director", "Directeur de domaine"],
-  ["team-leader", "Chef d’équipe"],
-  ["implementer", "Exécutant technique"],
-  ["verifier", "Vérificateur"],
+const STANDARD_ROLE_LABELS: ReadonlyMap<string, string> = createLocalizedMap([
+  ["director", "ui.components.HierarchyDiagram.directeur_de_domaine_2f3a46"],
+  ["team-leader", "ui.components.HierarchyDiagram.chef_d_equipe_daf7b7"],
+  ["implementer", "ui.components.HierarchyDiagram.executant_technique_8583cb"],
+  ["verifier", "ui.components.HierarchyDiagram.verificateur_fad08d"],
 ]);
 
 /** AUI-3119 : traduit les codes de rôle standard en français tout en préservant les rôles libres. */
@@ -50,6 +51,7 @@ function CardModelPolicy({
   projectId: string | null;
   roleVersionId: string | null;
 }) {
+  useI18n();
   const policy = useRoleModelPolicy(reader, projectId, roleVersionId);
   return (
     <>
@@ -57,11 +59,11 @@ function CardModelPolicy({
         <span className="hierarchy-node-detail" title={roleVersionId}>
           {policy.roleName
             ? `Rôle · ${policy.roleName}${policy.roleVersion !== undefined ? ` v${String(policy.roleVersion)}` : ""}`
-            : "Rôle publié"}
+            : t("ui.components.HierarchyDiagram.role_publie_8bb2bc")}
         </span>
       ) : null}
       <span className="hierarchy-node-detail" id={descriptionId}>
-        {policy.kind === "ready" ? "Politique modèle · " : ""}
+        {policy.kind === "ready" ? t("ui.components.HierarchyDiagram.politique_modele_ba6493") : ""}
         {rolePolicyLabel(policy)}
       </span>
     </>
@@ -93,6 +95,7 @@ export function HierarchyDiagram({
   onSelect: (target: HierarchyTarget) => void;
   onCreateAgent?: ((level: HierarchyAgent["node"]["level"]) => void) | undefined;
 }) {
+  useI18n();
   const arrowId = useId();
   const invocationCounts = new Map<string, number>();
   if (agents.length && invocations) {
@@ -166,7 +169,11 @@ export function HierarchyDiagram({
   }
 
   return (
-    <div className="hierarchy-diagram" role="group" aria-label="Graphe des niveaux N+2, N+1 et N">
+    <div
+      className="hierarchy-diagram"
+      role="group"
+      aria-label={t("ui.components.HierarchyDiagram.graphe_des_niveaux_n_2_n_1_e_98fc7c")}
+    >
       <div
         className="hierarchy-canvas"
         ref={canvas}
@@ -220,9 +227,15 @@ export function HierarchyDiagram({
             ? `${String(visibleCount)} / ${String(loadedCount)}${isPaginated ? "+" : ""}`
             : `${String(visibleCount)}${isPaginated && visibleCount > 0 ? "+" : ""}`;
           const countTitle = isPartialLevel
-            ? `${String(visibleCount)} affichés sur ${String(loadedCount)} chargés${isPaginated ? " (page courante)" : ""}`
+            ? t("ui.components.HierarchyDiagram.p0_affiches_sur_p1_charges_p_079dea", {
+                p0: String(visibleCount),
+                p1: String(loadedCount),
+                p2: isPaginated ? " (page courante)" : "",
+              })
             : isPaginated
-              ? `${String(visibleCount)} sur la page courante (d’autres pages disponibles)`
+              ? t("ui.components.HierarchyDiagram.p0_sur_la_page_courante_d_au_d8779d", {
+                  p0: String(visibleCount),
+                })
               : `${String(visibleCount)} agent${visibleCount > 1 ? "s" : ""}`;
           return (
             <section
@@ -258,13 +271,18 @@ export function HierarchyDiagram({
                       ? (invocationCounts.get(node.id) ?? 0)
                       : undefined;
                     const invocationLabel =
-                      invocationCount === 1 ? "exécution chargée" : "exécutions chargées";
+                      invocationCount === 1
+                        ? t("ui.components.HierarchyDiagram.execution_chargee_b9d426")
+                        : t("ui.components.HierarchyDiagram.executions_chargees_39ee11");
                     const linkEvents = parent
                       ? relatedEvents.filter((item) => eventRelatesToAgent(item, parent.node.id))
                       : [];
                     const linkActivityLabel =
                       linkEvents.length > 0
-                        ? `${String(linkEvents.length)} événement${linkEvents.length === 1 ? "" : "s"}`
+                        ? t("ui.components.HierarchyDiagram.p0_evenement_p1_14301c", {
+                            p0: String(linkEvents.length),
+                            p1: linkEvents.length === 1 ? "" : "s",
+                          })
                         : null;
                     const assignedMission =
                       mission &&
@@ -302,7 +320,10 @@ export function HierarchyDiagram({
                         <button
                           type="button"
                           className="hierarchy-node"
-                          aria-label={`Inspecter ${name} — ${level}`}
+                          aria-label={t("ui.components.HierarchyDiagram.inspecter_p0_p1_66114f", {
+                            p0: name,
+                            p1: level,
+                          })}
                           aria-describedby={describedByIds}
                           aria-pressed={isDirectlySelected}
                           data-highlighted={highlighted ? "true" : "false"}
@@ -333,7 +354,7 @@ export function HierarchyDiagram({
                               {state === "suspended"
                                 ? "Suspendu"
                                 : state === "revoked"
-                                  ? "Révoqué"
+                                  ? t("ui.components.AgentGovernanceActions.revoque_4298ba")
                                   : formatEnumLabel(state)}
                             </span>
                           </span>
@@ -349,7 +370,9 @@ export function HierarchyDiagram({
                             </span>
                           ) : null}
                           {node.model && node.model !== "non renseigné" ? (
-                            <span className="hierarchy-node-detail">Modèle · {node.model}</span>
+                            <span className="hierarchy-node-detail">
+                              {t("ui.components.HierarchyDiagram.modele_45cb54")} {node.model}
+                            </span>
                           ) : null}
                           <CardModelPolicy
                             descriptionId={policyId}
@@ -360,17 +383,27 @@ export function HierarchyDiagram({
                           {events ? (
                             <span className="hierarchy-node-detail">
                               {relatedEvents.length === 0
-                                ? "Aucun événement récent"
-                                : `${String(relatedEvents.length)} événement${relatedEvents.length === 1 ? "" : "s"} récent${relatedEvents.length === 1 ? "" : "s"}`}
+                                ? t("ui.components.HierarchyDiagram.aucun_evenement_recent_47bdde")
+                                : relatedEvents.length === 1
+                                  ? t("ui.components.HierarchyDiagram.recentEventSingular", {
+                                      count: String(relatedEvents.length),
+                                    })
+                                  : t("ui.components.HierarchyDiagram.recentEventPlural", {
+                                      count: String(relatedEvents.length),
+                                    })}
                             </span>
                           ) : null}
                           {invocationCount !== undefined ? (
                             <span
                               className="hierarchy-node-detail"
-                              title="Exécutions visibles parmi les 100 entrées chargées"
+                              title={t(
+                                "ui.components.HierarchyDiagram.executions_visibles_parmi_le_556706",
+                              )}
                             >
                               {invocationCount === 0
-                                ? "Aucune exécution chargée"
+                                ? t(
+                                    "ui.components.HierarchyDiagram.aucune_execution_chargee_3c06e2",
+                                  )
                                 : `${String(invocationCount)} ${invocationLabel}`}
                             </span>
                           ) : null}
@@ -393,7 +426,11 @@ export function HierarchyDiagram({
                           >
                             <Icon name="corner-down-right" /> {parent.name}
                             {linkActivityLabel ? (
-                              <span title="Événements récents qui concernent les deux agents">
+                              <span
+                                title={t(
+                                  "ui.components.HierarchyDiagram.evenements_recents_qui_conce_030273",
+                                )}
+                              >
                                 {" "}
                                 · {linkActivityLabel}
                               </span>
@@ -405,7 +442,7 @@ export function HierarchyDiagram({
                   })}
                 {agents.every(({ node }) => node.level !== level) ? (
                   <div className="hierarchy-empty-tier">
-                    <p>Aucun agent affiché</p>
+                    <p>{t("ui.components.HierarchyDiagram.aucun_agent_affiche_de2e1b")}</p>
                     {onCreateAgent ? (
                       <button
                         type="button"
@@ -414,7 +451,7 @@ export function HierarchyDiagram({
                           onCreateAgent(level);
                         }}
                       >
-                        Ajouter un agent {level}
+                        {t("ui.components.HierarchyDiagram.ajouter_un_agent_f503c2")} {level}
                       </button>
                     ) : null}
                   </div>

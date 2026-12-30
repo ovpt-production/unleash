@@ -26,6 +26,7 @@ import {
   type FlatWorkflowStep,
   type WorkflowFilterKind,
 } from "./workflowTierPresets";
+import { t, useI18n } from "../../i18n";
 
 export type DryRunDiagnosticView = {
   readonly code: string;
@@ -59,20 +60,40 @@ const STEP_PAGE_SIZE = 25;
 
 const KIND_LABELS: Readonly<Record<string, string>> = {
   action: "Action",
-  task: "Étape agent",
+  get task() {
+    return t("ui.components.workflows.WorkflowScaleWorkbench.etape_agent_4eef13");
+  },
   choice: "Condition",
-  parallel: "Parallèle",
+  get parallel() {
+    return t("ui.components.workflows.WorkflowScaleWorkbench.parallele_28ffdf");
+  },
   for_each: "Boucle",
-  repeat: "Répétition",
-  fail: "Arrêt",
-  sequence: "Séquence",
+  get repeat() {
+    return t("ui.components.workflows.WorkflowScaleWorkbench.repetition_e2192b");
+  },
+  get fail() {
+    return t("ui.components.workflows.WorkflowScaleWorkbench.arret_102bcc");
+  },
+  get sequence() {
+    return t("ui.components.workflows.WorkflowScaleWorkbench.sequence_74f70e");
+  },
 };
 
 const FILTER_OPTIONS: readonly { readonly id: WorkflowFilterKind; readonly label: string }[] = [
-  { id: "all", label: "Tous" },
+  {
+    id: "all",
+    get label() {
+      return t("ui.components.wizards.ProviderSetupWizard.tous_b97ae3");
+    },
+  },
   { id: "action", label: "Action" },
   { id: "choice", label: "Condition" },
-  { id: "parallel", label: "Parallèle" },
+  {
+    id: "parallel",
+    get label() {
+      return t("ui.components.workflows.WorkflowScaleWorkbench.parallele_28ffdf");
+    },
+  },
   { id: "loop", label: "Boucle" },
 ];
 
@@ -98,9 +119,14 @@ type ImportSourceOrigin =
 
 function describeImportOrigin(origin: ImportSourceOrigin | null): string {
   if (!origin) return "saisie manuelle";
-  if (origin.kind === "file") return `fichier « ${origin.fileName} »`;
+  if (origin.kind === "file")
+    return t("ui.components.workflows.WorkflowScaleWorkbench.fichier_p0_11985b", {
+      p0: origin.fileName,
+    });
   return origin.baseFileName
-    ? `saisie manuelle (modifiée depuis « ${origin.baseFileName} »)`
+    ? t("ui.components.workflows.WorkflowScaleWorkbench.saisie_manuelle_modifiee_dep_213338", {
+        p0: origin.baseFileName,
+      })
     : "saisie manuelle";
 }
 
@@ -123,6 +149,7 @@ const StepWorkbenchRow = memo(function StepWorkbenchRow({
   readonly onMove: (path: string, direction: -1 | 1) => void;
   readonly onSelectOnGraph?: ((path: string) => void) | undefined;
 }) {
+  useI18n();
   const bodyId = useId();
   const kindLabel = KIND_LABELS[step.kind] ?? step.kind;
 
@@ -204,7 +231,7 @@ const StepWorkbenchRow = memo(function StepWorkbenchRow({
         <div id={bodyId} className="wf-workbench-step-body">
           <dl className="wf-workbench-step-meta">
             <div>
-              <dt>Identifiant</dt>
+              <dt>{t("auth.username")}</dt>
               <dd className="mono">{step.id}</dd>
             </div>
             <div>
@@ -213,15 +240,19 @@ const StepWorkbenchRow = memo(function StepWorkbenchRow({
             </div>
             {step.operationId ? (
               <div>
-                <dt>Opération</dt>
+                <dt>{t("ui.components.workflows.WorkflowScaleWorkbench.operation_a1fa7e")}</dt>
                 <dd className="mono">{step.operationId}</dd>
               </div>
             ) : null}
             {step.timeoutSeconds !== null ? (
               <div>
-                <dt>Délai / tentatives</dt>
+                <dt>
+                  {t("ui.components.workflows.WorkflowScaleWorkbench.delai_tentatives_ecc5b0")}
+                </dt>
                 <dd>
-                  {String(step.timeoutSeconds)} s · {pluralizeFr(step.maxAttempts ?? 1, "essai")}
+                  {String(step.timeoutSeconds)}{" "}
+                  {t("ui.components.workflows.WorkflowScaleWorkbench.s_23c9b0")}{" "}
+                  {pluralizeFr(step.maxAttempts ?? 1, "essai")}
                 </dd>
               </div>
             ) : null}
@@ -233,7 +264,9 @@ const StepWorkbenchRow = memo(function StepWorkbenchRow({
                 onSelectOnGraph(step.path);
               }}
             >
-              Sélectionner sur le graphe
+              {t(
+                "ui.components.workflows.WorkflowScaleWorkbench.selectionner_sur_le_graphe_fc0491",
+              )}{" "}
             </Button>
           ) : null}
         </div>
@@ -293,6 +326,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
   readonly catalogReady?: boolean;
   readonly hasUnsavedChanges?: boolean;
 }) {
+  const { t } = useI18n();
   const [searchTerm, setSearchTerm] = useState("");
   const [filterKind, setFilterKind] = useState<WorkflowFilterKind>("all");
   const [visibleLimit, setVisibleLimit] = useState(STEP_PAGE_SIZE);
@@ -390,15 +424,18 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
       if (!definition) return;
       const result = duplicateWorkflowStepAtPath(definition, path);
       if (!result) return;
-      onUpdateDocument(result.document, "Étape dupliquée dans le brouillon.");
+      onUpdateDocument(
+        result.document,
+        t("ui.components.workflows.WorkflowScaleWorkbench.etape_dupliquee_dans_le_brou_271841"),
+      );
       setStepNotice(
-        "Étape dupliquée. Enregistrez puis validez ou simulez le brouillon pour le vérifier.",
+        t("ui.components.workflows.WorkflowScaleWorkbench.etape_dupliquee_enregistrez__ead97d"),
       );
       const copy = workflowNodeAt(result.document, result.insertedPath);
       const id = readString(copy ?? {}, "id", result.insertedPath);
       setManualExpanded((prev) => new Map(prev).set(id, true));
     },
-    [definition, onUpdateDocument],
+    [definition, onUpdateDocument, t],
   );
 
   const handleMoveStep = useCallback(
@@ -406,10 +443,17 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
       if (!definition) return;
       const result = moveWorkflowStepAtPath(definition, path, direction);
       if (!result) return;
-      onUpdateDocument(result.document, "Ordre des étapes mis à jour.");
-      setStepNotice(direction < 0 ? "Étape déplacée vers le haut." : "Étape déplacée vers le bas.");
+      onUpdateDocument(
+        result.document,
+        t("ui.components.workflows.WorkflowScaleWorkbench.ordre_des_etapes_mis_a_jour_a49db8"),
+      );
+      setStepNotice(
+        direction < 0
+          ? t("ui.components.workflows.WorkflowScaleWorkbench.etape_deplacee_vers_le_haut_665f4a")
+          : t("ui.components.workflows.WorkflowScaleWorkbench.etape_deplacee_vers_le_bas_e2b9f4"),
+      );
     },
-    [definition, onUpdateDocument],
+    [definition, onUpdateDocument, t],
   );
 
   const workflowTitle = readString(definition ?? {}, "name", "Workflow");
@@ -418,10 +462,16 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
     const slug = sanitizeFilenameSegment(workflowTitle, "workflow");
     const content = definition ? JSON.stringify(definition, null, 2) : sourceText;
     if (!downloadJsonFile(`unleash-workflow-${slug}.json`, content)) {
-      setStepNotice("Impossible de télécharger le fichier JSON. Réessayez.");
+      setStepNotice(
+        t("ui.components.workflows.WorkflowScaleWorkbench.impossible_de_telecharger_le_c9418f"),
+      );
       return;
     }
-    setStepNotice(`Export JSON déclenché pour « ${workflowTitle} ».`);
+    setStepNotice(
+      t("ui.components.workflows.WorkflowScaleWorkbench.export_json_declenche_pour_p_d087d1", {
+        p0: workflowTitle,
+      }),
+    );
   }
 
   function handleApplyImport() {
@@ -441,8 +491,8 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
     onImportWorkflowJson(parsed.formattedJson);
     setStepNotice(
       hasUnsavedChanges
-        ? "Confirmation requise avant de remplacer le brouillon local modifié."
-        : "JSON chargé dans l’éditeur. Consultez le résultat de la commande.",
+        ? t("ui.components.workflows.WorkflowScaleWorkbench.confirmation_requise_avant_d_e7c78d")
+        : t("ui.components.workflows.WorkflowScaleWorkbench.json_charge_dans_l_editeur_c_cf7c02"),
     );
   }
 
@@ -466,37 +516,54 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
   return (
     <section
       className="wf-scale-workbench"
-      aria-label="Synthèse, simulation et explorateur d’étapes"
+      aria-label={t(
+        "ui.components.workflows.WorkflowScaleWorkbench.synthese_simulation_et_explo_934190",
+      )}
       data-testid="workflow-scale-workbench"
     >
       <div className="wf-scale-summary" data-testid="workflow-scale-summary">
         <div className="wf-scale-metric">
-          <span className="wf-scale-metric-label">Étapes</span>
+          <span className="wf-scale-metric-label">
+            {t("ui.components.ui.StructuredDetailModal.etapes_adabc0")}
+          </span>
           <strong>
-            {pluralizeFr(summary.actionSteps, "action")} ({pluralizeFr(summary.totalSteps, "nœud")})
+            {pluralizeFr(summary.actionSteps, "action")} (
+            {pluralizeFr(
+              summary.totalSteps,
+              t("ui.components.workflows.WorkflowScaleWorkbench.n_ud_c3b4fd"),
+            )}
+            )
           </strong>
         </div>
         <div className="wf-scale-metric">
-          <span className="wf-scale-metric-label">Branches parallèles</span>
+          <span className="wf-scale-metric-label">
+            {t("ui.components.workflows.WorkflowScaleWorkbench.branches_paralleles_55ffb6")}
+          </span>
           <strong>
             {String(summary.parallelBranches)} ({pluralizeFr(summary.parallelGroups, "bloc")})
           </strong>
         </div>
         <div className="wf-scale-metric">
-          <span className="wf-scale-metric-label">Conditions / Boucles</span>
+          <span className="wf-scale-metric-label">
+            {t("ui.components.workflows.WorkflowScaleWorkbench.conditions_boucles_86bf6b")}
+          </span>
           <strong>
             {String(summary.choiceCount)} / {String(summary.loopCount)}
           </strong>
         </div>
         <div className="wf-scale-metric">
-          <span className="wf-scale-metric-label">Budget &amp; Politique</span>
+          <span className="wf-scale-metric-label">
+            {t("ui.components.workflows.WorkflowScaleWorkbench.budget_politique_bc69ff")}
+          </span>
           <strong>
             {summary.modelPolicyLabel} · {pluralizeFr(summary.maxLlmCalls, "appel")} /{" "}
             {summary.maxCostUsd}
           </strong>
         </div>
         <div className="wf-scale-metric">
-          <span className="wf-scale-metric-label">Validation</span>
+          <span className="wf-scale-metric-label">
+            {t("ui.components.workflows.WorkflowScaleWorkbench.validation_dd74d1")}
+          </span>
           <strong data-testid="workflow-scale-validation-status">{validationStatusLabel}</strong>
         </div>
       </div>
@@ -510,7 +577,9 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           onPress={onDryRun}
         >
           <PlayCircle size={15} strokeWidth={1.85} aria-hidden="true" />
-          <span>Simuler le workflow</span>
+          <span>
+            {t("ui.components.workflows.WorkflowScaleWorkbench.simuler_le_workflow_0fdd6a")}
+          </span>
         </Button>
         {onValidateSyntax ? (
           <Button
@@ -520,7 +589,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
             isPending={dryRunPending}
             onPress={onValidateSyntax}
           >
-            Valider la syntaxe
+            {t("ui.components.workflows.WorkflowScaleWorkbench.valider_la_syntaxe_f65431")}{" "}
           </Button>
         ) : null}
         <Button
@@ -530,7 +599,9 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           onPress={onCloneWorkflow}
         >
           <CopyPlus size={14} strokeWidth={1.85} aria-hidden="true" />
-          <span>Cloner ce workflow</span>
+          <span>
+            {t("ui.components.workflows.WorkflowScaleWorkbench.cloner_ce_workflow_59ed9d")}
+          </span>
         </Button>
         <Button
           className="control-button"
@@ -538,7 +609,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           onPress={handleExportJson}
         >
           <Download size={14} strokeWidth={1.85} aria-hidden="true" />
-          <span>Exporter JSON</span>
+          <span>{t("ui.components.workflows.WorkflowScaleWorkbench.exporter_json_c44485")}</span>
         </Button>
         <Button
           className="control-button"
@@ -555,7 +626,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           }}
         >
           <Upload size={14} strokeWidth={1.85} aria-hidden="true" />
-          <span>Importer JSON</span>
+          <span>{t("ui.components.workflows.WorkflowScaleWorkbench.importer_json_ccc165")}</span>
         </Button>
       </div>
 
@@ -578,8 +649,12 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           </strong>
           <p className="space-muted">
             {effectiveConsentIntent === "validate"
-              ? "Ce brouillon n’est pas encore enregistré ou contient des modifications locales. Aucune sauvegarde automatique n’a été envoyée. Confirmez pour enregistrer la révision puis lancer la validation structurelle uniquement."
-              : "Ce brouillon n’est pas encore enregistré ou contient des modifications locales. Aucune sauvegarde automatique n’a été envoyée. Confirmez pour enregistrer la révision puis lancer la validation et la simulation."}
+              ? t(
+                  "ui.components.workflows.WorkflowScaleWorkbench.ce_brouillon_n_est_pas_encor_dc0c9d",
+                )
+              : t(
+                  "ui.components.workflows.WorkflowScaleWorkbench.ce_brouillon_n_est_pas_encor_990aeb",
+                )}
           </p>
           <div className="space-actions">
             {onConsentSaveAndSimulate ? (
@@ -590,13 +665,17 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                 onPress={onConsentSaveAndSimulate}
               >
                 {effectiveConsentIntent === "validate"
-                  ? "Enregistrer puis valider"
-                  : "Enregistrer puis simuler"}
+                  ? t(
+                      "ui.components.workflows.WorkflowScaleWorkbench.enregistrer_puis_valider_6bd3ef",
+                    )
+                  : t(
+                      "ui.components.workflows.WorkflowScaleWorkbench.enregistrer_puis_simuler_67e93f",
+                    )}
               </Button>
             ) : null}
             {onDismissSaveConsent ? (
               <Button className="control-button" onPress={onDismissSaveConsent}>
-                Annuler
+                {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
               </Button>
             ) : null}
           </div>
@@ -610,12 +689,18 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           role="alert"
           data-testid="workflow-workbench-loop-fixture-error"
         >
-          <strong>Simulation bloquée par une donnée de boucle invalide</strong>
+          <strong>
+            {t(
+              "ui.components.workflows.WorkflowScaleWorkbench.simulation_bloquee_par_une_d_76fa51",
+            )}
+          </strong>
           <span>{loopFixtureError}</span>
           {onOpenLoopFixtures ? (
             <div className="space-actions">
               <Button className="control-button" onPress={onOpenLoopFixtures}>
-                Corriger les données de boucle
+                {t(
+                  "ui.components.workflows.WorkflowScaleWorkbench.corriger_les_donnees_de_bouc_a6e2aa",
+                )}{" "}
               </Button>
             </div>
           ) : null}
@@ -625,13 +710,17 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
       {importOpen ? (
         <div className="wf-import-panel" data-testid="workflow-import-panel">
           <label className="space-field">
-            <span>Importer une définition workflow JSON (unleash.workflow.v1.2)</span>
+            <span>
+              {t(
+                "ui.components.workflows.WorkflowScaleWorkbench.importer_une_definition_work_cfd9bf",
+              )}
+            </span>
             <textarea
               className="control-input mono"
               data-testid="workflow-import-textarea"
               rows={5}
               value={importText}
-              placeholder='{"schema_version": "unleash.workflow.v1.2", ...}'
+              placeholder='{"schema_version": "unleash.workflow.v1.2", …}'
               onChange={(event) => {
                 importEpoch.current += 1;
                 setFileRead("ready");
@@ -649,7 +738,9 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           </label>
           <div className="space-actions">
             <label className="control-button wf-file-upload-label">
-              <span>Charger un fichier .json</span>
+              <span>
+                {t("ui.components.workflows.WorkflowScaleWorkbench.charger_un_fichier_json_8b4294")}
+              </span>
               <input
                 type="file"
                 accept=".json,application/json"
@@ -702,7 +793,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               isDisabled={disabled || !canEditProject || !catalogReady || filePending}
               onPress={handleApplyImport}
             >
-              Importer et valider
+              {t("ui.components.workflows.WorkflowScaleWorkbench.importer_et_valider_adb6cb")}{" "}
             </Button>
             <Button
               className="control-button"
@@ -715,19 +806,28 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                 setImportError(null);
               }}
             >
-              Annuler
+              {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </Button>
           </div>
-          {fileRead === "loading" ? <p role="status">Lecture du fichier…</p> : null}
+          {fileRead === "loading" ? (
+            <p role="status">
+              {t("ui.components.workflows.WorkflowScaleWorkbench.lecture_du_fichier_5e8482")}
+            </p>
+          ) : null}
           {/* AUI-2942 : tracer clairement la provenance du fichier lu, en cours ou conservé après erreur */}
           {pendingFileName || failedFileName || importOrigin ? (
             <p className="space-muted" data-testid="workflow-import-origin">
               {fileRead === "loading" && pendingFileName
-                ? `Fichier en cours de lecture : « ${pendingFileName} ».`
+                ? t(
+                    "ui.components.workflows.WorkflowScaleWorkbench.fichier_en_cours_de_lecture__4500d6",
+                    { p0: pendingFileName },
+                  )
                 : fileRead === "failed" && importText.trim()
                   ? `Texte conservé à l’écran : ${describeImportOrigin(importOrigin)}${failedFileName ? ` (le fichier « ${failedFileName} » n’a pas pu être lu)` : ""}.`
                   : importOrigin
-                    ? `Source active : ${describeImportOrigin(importOrigin)}.`
+                    ? t("ui.components.workflows.WorkflowScaleWorkbench.source_active_p0_d12aa6", {
+                        p0: describeImportOrigin(importOrigin),
+                      })
                     : null}
             </p>
           ) : null}
@@ -740,7 +840,9 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                 setImportError(null);
               }}
             >
-              Utiliser le texte affiché
+              {t(
+                "ui.components.workflows.WorkflowScaleWorkbench.utiliser_le_texte_affiche_8a7a0f",
+              )}{" "}
             </Button>
           ) : null}
           {importError ? (
@@ -762,27 +864,35 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                 : "wf-dry-run-card wf-dry-run-valid"
           }
           data-tone={resultTone}
-          aria-label="Résultat de validation et simulation"
+          aria-label={t(
+            "ui.components.workflows.WorkflowScaleWorkbench.resultat_de_validation_et_si_4840d4",
+          )}
           data-testid="workflow-dry-run-card"
         >
           {dryRunReport ? (
             <>
               <div className="wf-dry-run-header">
                 <strong>
-                  Validation structurelle :{" "}
+                  {t(
+                    "ui.components.workflows.WorkflowScaleWorkbench.validation_structurelle_ba57fd",
+                  )}{" "}
                   {dryRunReport.status === "valid"
-                    ? "Schéma et contrat valides"
+                    ? t(
+                        "ui.components.workflows.WorkflowScaleWorkbench.schema_et_contrat_valides_b8d7c1",
+                      )
                     : "Correctifs requis avant validation"}
                 </strong>
                 <span className="badge">
-                  {dryRunReport.status === "valid" ? "Valide" : "Invalide"}
+                  {dryRunReport.status === "valid"
+                    ? "Valide"
+                    : t("ui.components.workflows.WorkflowScaleWorkbench.invalide_1a7c6c")}
                 </span>
               </div>
               {!simulationReport ? (
                 <p className="space-muted">
-                  Validation structurelle seule — aucune simulation de parcours exécutée pour cette
-                  révision. La publication et le démarrage d’une exécution restent des étapes
-                  distinctes.
+                  {t(
+                    "ui.components.workflows.WorkflowScaleWorkbench.validation_structurelle_seul_2841b8",
+                  )}{" "}
                 </p>
               ) : null}
             </>
@@ -801,49 +911,74 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               data-testid="workflow-workbench-simulation-result"
             >
               <strong>
-                Simulation déterministe :{" "}
+                {t("ui.components.workflows.WorkflowScaleWorkbench.simulation_deterministe_ff5d59")}{" "}
                 {simulationReport.resultStatus === "bounded_partial"
-                  ? "Partielle (branches omises)"
+                  ? t(
+                      "ui.components.workflows.WorkflowScaleWorkbench.partielle_branches_omises_b963c2",
+                    )
                   : formatEnumLabel(simulationReport.resultStatus)}
               </strong>
               <div>
-                Condition de succès ·{" "}
+                {t("ui.components.workflows.WorkflowScaleWorkbench.condition_de_succes_be9cc4")}{" "}
                 {simulationReport.completionSatisfied === true
                   ? "Satisfaite"
                   : simulationReport.completionSatisfied === false
-                    ? "Non satisfaite"
-                    : "Non renseignée"}
+                    ? t("ui.components.workflows.WorkflowScaleWorkbench.non_satisfaite_bf9377")
+                    : t("ui.components.workflows.WorkflowScaleWorkbench.non_renseignee_d6a3c5")}
               </div>
               <div>
-                Scénario exploré · {pluralizeFr(simulationReport.exploredPathsCount, "chemin")} ·{" "}
-                {pluralizeFr(simulationReport.visited.length, "étape simulée", "étapes simulées")}
+                {t("ui.components.workflows.WorkflowScaleWorkbench.scenario_explore_39dec9")}{" "}
+                {pluralizeFr(simulationReport.exploredPathsCount, "chemin")} ·{" "}
+                {pluralizeFr(
+                  simulationReport.visited.length,
+                  t("ui.components.workflows.WorkflowScaleWorkbench.etape_simulee_553a73"),
+                  t("ui.components.workflows.WorkflowScaleWorkbench.etapes_simulees_035c23"),
+                )}
                 {simulationReport.maxPaths !== null
-                  ? ` · Plafond d’étapes · ${String(simulationReport.maxPaths)}`
+                  ? t("ui.components.workflows.WorkflowScaleWorkbench.plafond_d_etapes_p0_d6531b", {
+                      p0: String(simulationReport.maxPaths),
+                    })
                   : ""}
               </div>
               {simulationReport.unexploredBranches.length > 0 ? (
                 <div>
-                  Branches non explorées · {simulationReport.unexploredBranches.join(" · ")}
+                  {t(
+                    "ui.components.workflows.WorkflowScaleWorkbench.branches_non_explorees_a52611",
+                  )}{" "}
+                  {simulationReport.unexploredBranches.join(" · ")}
                 </div>
               ) : null}
               <p className="space-muted">
-                Aucune exécution réelle consommée ; la préparation et le lancement se font depuis
-                l’onglet Exécutions après publication.
+                {t(
+                  "ui.components.workflows.WorkflowScaleWorkbench.aucune_execution_reelle_cons_b7e9dd",
+                )}{" "}
               </p>
             </div>
           ) : null}
 
           <dl className="wf-dry-run-grid">
             <div>
-              <dt>Étapes déclarées (définition)</dt>
+              <dt>
+                {t(
+                  "ui.components.workflows.WorkflowScaleWorkbench.etapes_declarees_definition_a8a206",
+                )}
+              </dt>
               <dd>
                 {pluralizeFr(summary.actionSteps, "action")} ·{" "}
-                {pluralizeFr(summary.parallelBranches, "branche parallèle", "branches parallèles")}{" "}
+                {pluralizeFr(
+                  summary.parallelBranches,
+                  t("ui.components.workflows.WorkflowScaleWorkbench.branche_parallele_c9f01a"),
+                  t("ui.components.workflows.WorkflowScaleWorkbench.branches_paralleles_4faad6"),
+                )}{" "}
                 · {pluralizeFr(summary.loopCount, "boucle")}
               </dd>
             </div>
             <div>
-              <dt>Politique &amp; Plafonds déclarés</dt>
+              <dt>
+                {t(
+                  "ui.components.workflows.WorkflowScaleWorkbench.politique_plafonds_declares_ed5eb4",
+                )}
+              </dt>
               <dd>
                 {summary.modelPolicyLabel} · {pluralizeFr(summary.maxLlmCalls, "appel")} ·{" "}
                 {pluralizeFr(summary.maxOutputTokens, "jeton")} · {summary.maxCostUsd} ·{" "}
@@ -851,21 +986,38 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               </dd>
             </div>
             <div>
-              <dt>Contraintes déclarées</dt>
+              <dt>
+                {t("ui.components.workflows.WorkflowScaleWorkbench.contraintes_declarees_16393e")}
+              </dt>
               <dd>
                 {summary.modelPolicy === "forbidden"
-                  ? "Replay sans appel modèle · Plafonds de budget déclarés"
-                  : "Appels modèles bornés · Plafonds de budget déclarés"}
+                  ? t(
+                      "ui.components.workflows.WorkflowScaleWorkbench.replay_sans_appel_modele_pla_2b2e1f",
+                    )
+                  : t(
+                      "ui.components.workflows.WorkflowScaleWorkbench.appels_modeles_bornes_plafon_26ec73",
+                    )}
               </dd>
             </div>
             <div>
-              <dt>Garde de sécurité (état observé)</dt>
+              <dt>
+                {t(
+                  "ui.components.workflows.WorkflowScaleWorkbench.garde_de_securite_etat_obser_4301ad",
+                )}
+              </dt>
               <dd>
-                {observedGuardStatus ?? "Non observé dans ce rapport (consulter Sécurité & Garde)"}
+                {observedGuardStatus ??
+                  t(
+                    "ui.components.workflows.WorkflowScaleWorkbench.non_observe_dans_ce_rapport__6ee719",
+                  )}
               </dd>
             </div>
             <div>
-              <dt>Étapes déclarées (tous chemins)</dt>
+              <dt>
+                {t(
+                  "ui.components.workflows.WorkflowScaleWorkbench.etapes_declarees_tous_chemin_16d45b",
+                )}
+              </dt>
               <dd>
                 {summary.criticalPathLabels.slice(0, 5).join(" · ")}
                 {summary.criticalPathLabels.length > 5
@@ -881,7 +1033,9 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                   <strong>{diag.message}</strong>
                   {diag.pointer ? (
                     <TechnicalDetails
-                      title="Référence du diagnostic"
+                      title={t(
+                        "ui.components.workflows.WorkflowScaleWorkbench.reference_du_diagnostic_d71c62",
+                      )}
                       entries={[
                         { label: "Emplacement", value: diag.pointer },
                         { label: "Code", value: diag.code },
@@ -899,21 +1053,31 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
       <div className="wf-step-explorer" data-testid="workflow-step-explorer">
         <div className="wf-step-explorer-controls">
           <label className="wf-step-search-field">
-            <span className="sr-only">Rechercher une étape</span>
+            <span className="sr-only">
+              {t("ui.components.workflows.WorkflowScaleWorkbench.rechercher_une_etape_3883cf")}
+            </span>
             <Search size={15} strokeWidth={1.85} aria-hidden="true" />
             <input
               type="search"
               className="control-input"
               data-testid="workflow-step-search"
               value={searchTerm}
-              placeholder="Filtrer par nom, ID ou opération…"
+              placeholder={t(
+                "ui.components.workflows.WorkflowScaleWorkbench.filtrer_par_nom_id_ou_operat_bff16b",
+              )}
               onChange={(event) => {
                 setSearchTerm(event.currentTarget.value);
                 setVisibleLimit(STEP_PAGE_SIZE);
               }}
             />
           </label>
-          <div className="wf-step-filter-group" role="group" aria-label="Filtrer par type d’étape">
+          <div
+            className="wf-step-filter-group"
+            role="group"
+            aria-label={t(
+              "ui.components.workflows.WorkflowScaleWorkbench.filtrer_par_type_d_etape_cad50e",
+            )}
+          >
             {FILTER_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
@@ -942,7 +1106,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                 setManualExpanded(new Map());
               }}
             >
-              Tout replier
+              {t("ui.components.workflows.WorkflowScaleWorkbench.tout_replier_cc5dc2")}{" "}
             </Button>
             <Button
               className="control-button"
@@ -954,7 +1118,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                 setManualExpanded(new Map());
               }}
             >
-              Tout déplier
+              {t("ui.components.workflows.WorkflowScaleWorkbench.tout_deplier_dcb00c")}{" "}
             </Button>
           </div>
         </div>
@@ -966,7 +1130,11 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
         ) : null}
 
         {filteredSteps.length === 0 ? (
-          <p className="space-muted">Aucune étape ne correspond à ce filtre.</p>
+          <p className="space-muted">
+            {t(
+              "ui.components.workflows.WorkflowScaleWorkbench.aucune_etape_ne_correspond_a_6be040",
+            )}
+          </p>
         ) : (
           <>
             <ul className="wf-workbench-step-list" data-testid="workflow-step-list">
@@ -989,8 +1157,12 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
             {hiddenStepsCount > 0 ? (
               <div className="space-actions space-mt-2" data-testid="workflow-step-pagination">
                 <span className="space-muted">
-                  Affichage de {String(visibleSteps.length)} sur{" "}
-                  {pluralizeFr(filteredSteps.length, "étape")}
+                  {t("ui.components.workflows.WorkflowScaleWorkbench.affichage_de_a5fede")}{" "}
+                  {String(visibleSteps.length)} sur{" "}
+                  {pluralizeFr(
+                    filteredSteps.length,
+                    t("ui.components.WorkflowRunPanel.etape_4605a3"),
+                  )}
                 </span>
                 <Button
                   className="control-button"
@@ -998,11 +1170,11 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                     setVisibleLimit((n) => n + STEP_PAGE_SIZE);
                   }}
                 >
-                  Afficher{" "}
+                  {t("auth.show")}{" "}
                   {pluralizeFr(
                     Math.min(STEP_PAGE_SIZE, hiddenStepsCount),
-                    "étape suivante",
-                    "étapes suivantes",
+                    t("ui.components.workflows.WorkflowScaleWorkbench.etape_suivante_5f7de6"),
+                    t("ui.components.workflows.WorkflowScaleWorkbench.etapes_suivantes_ac8684"),
                   )}
                 </Button>
                 <Button
@@ -1011,7 +1183,10 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                     setVisibleLimit(filteredSteps.length);
                   }}
                 >
-                  Afficher toutes les étapes ({String(filteredSteps.length)})
+                  {t(
+                    "ui.components.workflows.WorkflowScaleWorkbench.afficher_toutes_les_etapes_2888de",
+                  )}
+                  {String(filteredSteps.length)})
                 </Button>
               </div>
             ) : null}

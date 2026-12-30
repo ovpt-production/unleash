@@ -20,42 +20,43 @@ import {
   readOptionalString,
   useSpaceCommand,
 } from "./shared";
+import { t, useI18n, createLocalizedMap } from "../i18n";
 
-const publicationLabels: ReadonlyMap<string, string> = new Map([
-  ["published", "Publiée"],
-  ["retired", "Retirée"],
-  ["deprecated", "Dépréciée"],
-  ["revoked", "Révoquée"],
-]);
-
-const capabilityLabels: ReadonlyMap<string, string> = new Map([
-  ["evidence.read", "Lire les preuves"],
-  ["leader.decide", "Rendre une décision de supervision"],
-  ["workspace.read", "Lire l’espace de travail"],
-  ["workspace.write", "Modifier l’espace de travail"],
-  ["git.inspect", "Consulter Git"],
-  ["git.write", "Modifier Git"],
-  ["registry.search", "Rechercher dans le registre"],
-  ["network.http", "Accéder au réseau HTTP"],
-  ["process.spawn", "Lancer des processus"],
-]);
-const validatorLabels: ReadonlyMap<string, string> = new Map([
-  ["json_schema", "Structure des données"],
-  ["artifact_present", "Présence du livrable"],
-  ["discovery_receipt_present", "Recherche préalable consignée"],
-  ["command_exit", "Résultat d’une commande"],
-  ["human_approval", "Approbation humaine"],
+const publicationLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["published", "ui.spaces.RegistryPreview.publiee_ebef6e"],
+  ["retired", "ui.spaces.RegistryPreview.retiree_780e89"],
+  ["deprecated", "ui.spaces.RegistryPreview.depreciee_9dfce3"],
+  ["revoked", "ui.spaces.RegistryPreview.revoquee_fb33e9"],
 ]);
 
-const dependencyKindLabels: ReadonlyMap<string, string> = new Map([
-  ["skill", "Compétence"],
-  ["role", "Rôle"],
-  ["contract", "Contrat"],
+const capabilityLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["evidence.read", "ui.spaces.RegistryPreview.lire_les_preuves_d22754"],
+  ["leader.decide", "ui.spaces.RegistryPreview.rendre_une_decision_de_super_f2b8fd"],
+  ["workspace.read", "ui.spaces.RegistryPreview.lire_l_espace_de_travail_38341a"],
+  ["workspace.write", "ui.spaces.RegistryPreview.modifier_l_espace_de_travail_bd8776"],
+  ["git.inspect", "ui.spaces.RegistryPreview.consulter_git_fc115e"],
+  ["git.write", "ui.spaces.RegistryPreview.modifier_git_78ba25"],
+  ["registry.search", "ui.spaces.RegistryPreview.rechercher_dans_le_registre_8e2023"],
+  ["network.http", "ui.spaces.RegistryPreview.acceder_au_reseau_http_7daa8c"],
+  ["process.spawn", "ui.spaces.RegistryPreview.lancer_des_processus_f4f853"],
 ]);
-const dependencyScopeLabels: ReadonlyMap<string, string> = new Map([
-  ["project", "projet"],
-  ["global", "global"],
-  ["repository", "dépôt"],
+const validatorLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["json_schema", "ui.spaces.RegistryPreview.structure_des_donnees_34dbdc"],
+  ["artifact_present", "ui.spaces.RegistryPreview.presence_du_livrable_57a112"],
+  ["discovery_receipt_present", "ui.spaces.RegistryPreview.recherche_prealable_consigne_04e8ae"],
+  ["command_exit", "ui.spaces.RegistryPreview.resultat_d_une_commande_812443"],
+  ["human_approval", "ui.spaces.RegistryPreview.approbation_humaine_6c3db3"],
+]);
+
+const dependencyKindLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["skill", "ui.spaces.ChatSpace.competence_af548e"],
+  ["role", "ui.components.HierarchyInspector.role_8b8247"],
+  ["contract", "ui.spaces.RegistryPreview.contrat_d008bd"],
+]);
+const dependencyScopeLabels: ReadonlyMap<string, string> = createLocalizedMap([
+  ["project", "ui.spaces.RegistryPreview.projet_0046db"],
+  ["global", "ui.spaces.RegistryPreview.global_9027cc"],
+  ["repository", "ui.spaces.RegistryPreview.depot_10b6f4"],
 ]);
 
 function formatRegistryDependencyLabel(dependency: string): string {
@@ -97,6 +98,7 @@ function declaredDefinition(document: Record<string, unknown>): Record<string, u
 }
 
 export function RegistryDocumentPreview({ document }: { document: Record<string, unknown> }) {
+  useI18n();
   const definition = declaredDefinition(document);
   const contract = asOptionalRecord(document.contract);
   const rules =
@@ -150,7 +152,7 @@ export function RegistryDocumentPreview({ document }: { document: Record<string,
           <pre>{instructions}</pre>
         </>
       ) : null}
-      <h4>Autorisations demandées</h4>
+      <h4>{t("ui.spaces.ConnectorSetup.autorisations_demandees_8cf924")}</h4>
       {capabilities.length > 0 ? (
         <ul className="exploration-permissions">
           {capabilities.map((value) => (
@@ -158,18 +160,22 @@ export function RegistryDocumentPreview({ document }: { document: Record<string,
           ))}
         </ul>
       ) : (
-        <p className="catalog-caption">Aucune capacité demandée dans ce document.</p>
+        <p className="catalog-caption">
+          {t("ui.spaces.RegistryPreview.aucune_capacite_demandee_dan_cc156c")}
+        </p>
       )}
-      <h4>Contrat de résultat</h4>
+      <h4>{t("ui.spaces.RegistryPreview.contrat_de_resultat_22ea6f")}</h4>
       {rules.length > 0 ? (
         <ul>
           {rules.map((rule, index) => (
             <li key={readOptionalString(rule, "id") ?? String(index)}>
               {validatorLabels.get(String(rule.validator)) ??
                 readOptionalString(rule, "validator") ??
-                "Contrôle déclaré"}
+                t("ui.spaces.RegistryPreview.controle_declare_d391e5")}
               {rule.severity === "required" ? " · requis" : ""}
-              {rule.on_unknown === "block" ? " · bloque si le résultat reste inconnu" : ""}
+              {rule.on_unknown === "block"
+                ? t("ui.spaces.RegistryPreview.bloque_si_le_resultat_reste__ac12f2")
+                : ""}
             </li>
           ))}
         </ul>
@@ -184,13 +190,13 @@ export function RegistryDocumentPreview({ document }: { document: Record<string,
       ) : (
         <p className="catalog-caption">
           {contract && Object.keys(contract).length > 0
-            ? "Contrat structuré disponible dans le document complet."
-            : "Aucun contrôle de résultat déclaré dans ce document."}
+            ? t("ui.spaces.RegistryPreview.contrat_structure_disponible_f0458d")
+            : t("ui.spaces.RegistryPreview.aucun_controle_de_resultat_d_db3713")}
         </p>
       )}
       {dependencies.length > 0 ? (
         <>
-          <h4>Dépendances déclarées</h4>
+          <h4>{t("ui.spaces.RegistryPreview.dependances_declarees_8ad177")}</h4>
           <ul>
             {dependencies.map((dependency) => (
               <li key={dependency}>{formatRegistryDependencyLabel(dependency)}</li>
@@ -198,7 +204,7 @@ export function RegistryDocumentPreview({ document }: { document: Record<string,
           </ul>
         </>
       ) : null}
-      <CatalogDetails title="Document complet et schémas">
+      <CatalogDetails title={t("ui.spaces.RegistryPreview.document_complet_et_schemas_b388bd")}>
         <StructuredDataView
           compact
           fields={[{ label: "Sections du document", value: String(Object.keys(document).length) }]}
@@ -240,6 +246,7 @@ function RegistryPublishedPreview({
   registryVersionKey: string;
   readOnlySession: boolean;
 }) {
+  useI18n();
   const exportNoticeId = useId();
   const command = useSpaceCommand(transport);
   const reference = readWorkflowExportRef(command.state);
@@ -272,7 +279,10 @@ function RegistryPublishedPreview({
           setRead({
             reference,
             attempt: readAttempt,
-            error: error instanceof Error ? error.message : "Aperçu indisponible.",
+            error:
+              error instanceof Error
+                ? error.message
+                : t("ui.spaces.RegistryPreview.apercu_indisponible_4f0d6e"),
           });
       },
     );
@@ -304,8 +314,8 @@ function RegistryPublishedPreview({
         data-testid="registry-preview-export-notice"
       >
         {readOnlySession
-          ? "La création d’un export filtré enregistré (nécessaire pour l’aperçu de cette version) est désactivée en session lecture seule."
-          : "Cette action crée et enregistre un export filtré de cette version auprès du service Unleash avant d’en afficher le contenu."}
+          ? t("ui.spaces.RegistryPreview.la_creation_d_un_export_filt_f281b8")
+          : t("ui.spaces.RegistryPreview.cette_action_cree_et_enregis_08fd6b")}
       </p>
       {!reference ? (
         <div className="space-actions">
@@ -325,16 +335,20 @@ function RegistryPublishedPreview({
               });
             }}
           >
-            Charger l’aperçu
+            {t("ui.spaces.RegistryPreview.charger_l_apercu_91c4ea")}{" "}
           </Button>
           {!readOnlySession ? (
             <span className="catalog-caption" data-testid="registry-preview-export-action-hint">
-              Crée un export enregistré côté service
+              {t("ui.spaces.RegistryPreview.cree_un_export_enregistre_co_6284ff")}{" "}
             </span>
           ) : null}
         </div>
       ) : null}
-      {reference && !current ? <p role="status">Lecture du document…</p> : null}
+      {reference && !current ? (
+        <p role="status">
+          {t("ui.components.workflows.WorkflowRoleContract.lecture_du_document_f74989")}
+        </p>
+      ) : null}
       {current && "error" in current ? (
         <div className="space-error-box" role="alert">
           <p>{current.error}</p>
@@ -344,7 +358,7 @@ function RegistryPublishedPreview({
               setReadAttempt((value) => value + 1);
             }}
           >
-            Relire cet export
+            {t("ui.spaces.RegistryPreview.relire_cet_export_0e4b45")}{" "}
           </Button>
         </div>
       ) : null}
@@ -375,6 +389,7 @@ export function RegistryPreview({
   aggregateId: string;
   draft: boolean;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const request = useMemo<GuiQueryInput>(
@@ -402,16 +417,18 @@ export function RegistryPreview({
         reading={draftRead}
         emptyCheck={() => false}
         emptyLabel=""
-        errorLabel="Le brouillon est indisponible."
-        loadingLabel="Lecture des consignes…"
+        errorLabel={t("ui.spaces.RegistryPreview.le_brouillon_est_indisponibl_3db715")}
+        loadingLabel={t("ui.spaces.RegistryPreview.lecture_des_consignes_27ec3d")}
       >
         {(data) =>
           data.draftId !== aggregateId ? (
-            <p role="alert">Le brouillon relu ne correspond pas à la sélection.</p>
+            <p role="alert">{t("ui.spaces.RegistryPreview.le_brouillon_relu_ne_corresp_2588ec")}</p>
           ) : data.document ? (
             <RegistryDocumentPreview document={data.document} />
           ) : (
-            <pre>{data.text ?? "Contenu du brouillon indisponible."}</pre>
+            <pre>
+              {data.text ?? t("ui.spaces.RegistryPreview.contenu_du_brouillon_indispo_7cb25e")}
+            </pre>
           )
         }
       </QueryStateView>
@@ -421,8 +438,8 @@ export function RegistryPreview({
       reading={versionRead}
       emptyCheck={() => false}
       emptyLabel=""
-      errorLabel="La version est indisponible."
-      loadingLabel="Lecture de la version…"
+      errorLabel={t("ui.spaces.RegistryPreview.la_version_est_indisponible_db4d90")}
+      loadingLabel={t("ui.spaces.RegistryPreview.lecture_de_la_version_812fbe")}
     >
       {(version) => {
         // AUI-3411 : vérifier l'identité et le type de la version avant de choisir la source du document.
@@ -430,7 +447,9 @@ export function RegistryPreview({
         if (!identityMatches) {
           return (
             <div className="exploration-contract">
-              <p role="alert">La version relue ne correspond pas à la sélection.</p>
+              <p role="alert">
+                {t("ui.spaces.RegistryPreview.la_version_relue_ne_correspo_84256f")}
+              </p>
             </div>
           );
         }
@@ -465,7 +484,7 @@ export function RegistryPreview({
             {inlineDocument ? (
               <>
                 <p className="catalog-caption" data-testid="registry-preview-inline-note">
-                  Consultation directe du document déjà disponible (aucun export créé).
+                  {t("ui.spaces.RegistryPreview.consultation_directe_du_docu_5c6d40")}{" "}
                 </p>
                 <RegistryDocumentPreview document={inlineDocument} />
               </>
@@ -481,7 +500,9 @@ export function RegistryPreview({
                 readOnlySession={readOnlySession}
               />
             ) : (
-              <p role="alert">La version relue ne correspond pas à la sélection.</p>
+              <p role="alert">
+                {t("ui.spaces.RegistryPreview.la_version_relue_ne_correspo_84256f")}
+              </p>
             )}
           </div>
         );

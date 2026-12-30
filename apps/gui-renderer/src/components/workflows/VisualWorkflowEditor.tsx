@@ -31,6 +31,7 @@ import {
 import { WorkflowGuardFields, WorkflowInputFields, WorkflowTextField } from "./WorkflowNodeFields";
 import { WorkflowRoleContract } from "./WorkflowRoleContract";
 import "./visualWorkflowEditor.css";
+import { t, useI18n } from "../../i18n";
 
 const categories = [
   ["action", "Action", "Utiliser une opération et son contrat exact."],
@@ -54,8 +55,12 @@ type RoleRegistryEntry = {
 
 const SCOPE_LABELS: Readonly<Record<string, string>> = {
   global: "Global",
-  project: "Projet",
-  repository: "Dépôt",
+  get project() {
+    return t("ui.components.WorkflowRunPanel.projet_a9de3a");
+  },
+  get repository() {
+    return t("ui.components.workflows.VisualWorkflowEditor.depot_4c1c61");
+  },
 };
 
 function decodeRoleSearchPage(value: unknown): {
@@ -143,6 +148,7 @@ export function VisualWorkflowEditor({
   onSelectedPathChange?: (path: string | null) => void;
   onOpenAdvanced?: () => void;
 }) {
+  useI18n();
   const document = useMemo(() => parseWorkflowSource(source), [source]);
   const [uncontrolledPath, setUncontrolledPath] = useState<string | null>(null);
   const selectedPath =
@@ -288,7 +294,10 @@ export function VisualWorkflowEditor({
     value: `${entry.id}@${String(entry.version)}`,
     label: workflowLabel(entry.id),
     keywords: [entry.id],
-    description: `Version ${String(entry.version)} · ${entry.executionLabel}`,
+    description: t("ui.components.workflows.VisualWorkflowEditor.version_p0_p1_14d284", {
+      p0: String(entry.version),
+      p1: entry.executionLabel,
+    }),
     unavailableReason: entry.unavailableReason,
   }));
   const currentOperation = asOptionalRecord(node?.operation) ?? {};
@@ -298,7 +307,7 @@ export function VisualWorkflowEditor({
   const selectedOperation = operations.find(({ value }) => value === operationKey);
   const references = (graph?.availableResults ?? []).map((id) => ({
     value: "/results/" + id + "/outputs",
-    label: "Sortie de " + workflowLabel(id),
+    label: t("ui.components.workflows.VisualWorkflowEditor.sortie_de_af5d92") + workflowLabel(id),
   }));
   const bindings = asOptionalRecord(document?.bindings) ?? {};
   const binding = readString(node ?? {}, "binding");
@@ -453,9 +462,11 @@ export function VisualWorkflowEditor({
   if (!document || !graph)
     return (
       <p className="space-empty-note">
-        La définition est incomplète.{" "}
+        {t("ui.components.workflows.VisualWorkflowEditor.la_definition_est_incomplete_20ca38")}{" "}
         <Button className="control-button" onPress={() => onOpenAdvanced?.()}>
-          Ouvrir l’édition JSON avancée
+          {t(
+            "ui.components.workflows.VisualWorkflowEditor.ouvrir_l_edition_json_avance_a8e3bf",
+          )}{" "}
         </Button>
       </p>
     );
@@ -476,7 +487,12 @@ export function VisualWorkflowEditor({
     const id = nextWorkflowNodeId(definition);
     const stop = (suffix: string) => workflowDraftPlaceholder(`${id}.${suffix}`, "path");
     const fields: Record<string, WorkflowDocument> = {
-      fail: { code: "STOP_REQUESTED", message: "Arrêt explicite du workflow." },
+      fail: {
+        code: "STOP_REQUESTED",
+        message: t(
+          "ui.components.workflows.VisualWorkflowEditor.arret_explicite_du_workflow_585c4e",
+        ),
+      },
       action: {
         operation: { id: "", version: 1 },
         contract_profile: { id: "", version: 1 },
@@ -521,8 +537,8 @@ export function VisualWorkflowEditor({
     closePicker();
     setNotice(
       isPlaceholder
-        ? "Étape définie. Renseignez ses paramètres, puis vérifiez le brouillon."
-        : "Étape ajoutée. Sélectionnez-la pour renseigner ses paramètres, puis vérifiez le brouillon.",
+        ? t("ui.components.workflows.VisualWorkflowEditor.etape_definie_renseignez_ses_f75b76")
+        : t("ui.components.workflows.VisualWorkflowEditor.etape_ajoutee_selectionnez_l_9da8b5"),
     );
   }
 
@@ -533,8 +549,10 @@ export function VisualWorkflowEditor({
     <div className="visual-workflow-editor" ref={editorRef} data-inspecting={Boolean(node)}>
       <WorkflowGraph
         graph={graph}
-        title="Étapes du brouillon"
-        description="Sélectionnez un nœud pour le configurer ou une flèche pour inspecter sa liaison."
+        title={t("ui.components.workflows.VisualWorkflowEditor.etapes_du_brouillon_e4e17a")}
+        description={t(
+          "ui.components.workflows.VisualWorkflowEditor.selectionnez_un_n_ud_pour_le_7eb025",
+        )}
         selectedNodeId={selectedPath}
         onSelectionChange={(path) => {
           setSelectedPath(path);
@@ -572,19 +590,23 @@ export function VisualWorkflowEditor({
       {adding ? (
         <section
           className="visual-workflow-picker"
-          aria-label="Choisir une étape"
+          aria-label={t("ui.components.workflows.VisualWorkflowEditor.choisir_une_etape_5ea886")}
           tabIndex={-1}
           ref={picker}
         >
           <div className="visual-workflow-head">
-            <h4>Quelle étape ajouter ?</h4>
+            <h4>{t("ui.components.workflows.VisualWorkflowEditor.quelle_etape_ajouter_092b29")}</h4>
             <Button className="control-button" onPress={closePicker}>
-              Fermer les types d’étapes
+              {t(
+                "ui.components.workflows.VisualWorkflowEditor.fermer_les_types_d_etapes_3437a3",
+              )}{" "}
             </Button>
           </div>
           {versionOne ? (
             <p className="space-muted">
-              Le format v1 ne permet ni les actions ni le parcours d’une liste.
+              {t(
+                "ui.components.workflows.VisualWorkflowEditor.le_format_v1_ne_permet_ni_le_e90afb",
+              )}{" "}
             </p>
           ) : null}
           <div className="visual-workflow-categories">
@@ -603,7 +625,11 @@ export function VisualWorkflowEditor({
                   <strong>{label}</strong>
                   <span>{description}</span>
                   {unavailableInV1 ? (
-                    <small className="space-muted">Indisponible au format v1</small>
+                    <small className="space-muted">
+                      {t(
+                        "ui.components.workflows.VisualWorkflowEditor.indisponible_au_format_v1_d7f2cc",
+                      )}
+                    </small>
                   ) : null}
                 </Button>
               );
@@ -616,13 +642,15 @@ export function VisualWorkflowEditor({
           className="visual-workflow-inspector"
           role="dialog"
           aria-modal="false"
-          aria-label="Configurer l’étape"
+          aria-label={t("ui.components.workflows.VisualWorkflowEditor.configurer_l_etape_fb5ab6")}
           tabIndex={-1}
           ref={panel}
         >
           <div className="visual-workflow-head">
             <div>
-              <span className="space-muted">Configuration de l’étape</span>
+              <span className="space-muted">
+                {t("ui.components.workflows.VisualWorkflowEditor.configuration_de_l_etape_79b9e6")}
+              </span>
               <h4>{workflowLabel(readString(node, "id", "Étape"))}</h4>
             </div>
             <Button
@@ -632,12 +660,16 @@ export function VisualWorkflowEditor({
                 restoreNodeFocus();
               }}
             >
-              Fermer la configuration
+              {t(
+                "ui.components.workflows.VisualWorkflowEditor.fermer_la_configuration_083472",
+              )}{" "}
             </Button>
           </div>
           <fieldset key={selectedPath} disabled={disabled} className="visual-workflow-fields">
             <WorkflowTextField
-              label="Identifiant de l’étape"
+              label={t(
+                "ui.components.workflows.VisualWorkflowEditor.identifiant_de_l_etape_6d7d1c",
+              )}
               commitOnBlur
               value={readString(node, "id")}
               validate={(candidate) =>
@@ -653,14 +685,14 @@ export function VisualWorkflowEditor({
             {node.kind === "fail" && !isPlaceholder ? (
               <>
                 <WorkflowTextField
-                  label="Motif de l’arrêt"
+                  label={t("ui.components.workflows.VisualWorkflowEditor.motif_de_l_arret_90c7ae")}
                   value={readString(node, "message")}
                   onChange={(message) => {
                     edit({ message });
                   }}
                 />
                 <WorkflowTextField
-                  label="Code de l’arrêt"
+                  label={t("ui.components.workflows.VisualWorkflowEditor.code_de_l_arret_c5241a")}
                   value={readString(node, "code")}
                   onChange={(code) => {
                     edit({ code });
@@ -671,7 +703,9 @@ export function VisualWorkflowEditor({
             {node.kind === "action" ? (
               <>
                 <SmartField
-                  label="Opération de l’action"
+                  label={t(
+                    "ui.components.workflows.VisualWorkflowEditor.operation_de_l_action_db710a",
+                  )}
                   value={selectedOperation?.value ?? operationId}
                   options={operations}
                   allowCustomValue
@@ -687,15 +721,21 @@ export function VisualWorkflowEditor({
                   }}
                   description={
                     selectedOperation?.description ??
-                    "Choisissez une version du catalogue ou saisissez sa référence exacte."
+                    t(
+                      "ui.components.workflows.VisualWorkflowEditor.choisissez_une_version_du_ca_eb75fa",
+                    )
                   }
-                  emptyMessage="Aucune opération trouvée dans le catalogue."
+                  emptyMessage={t(
+                    "ui.components.workflows.VisualWorkflowEditor.aucune_operation_trouvee_dan_d86ec0",
+                  )}
                 />
                 {selectedOperation?.unavailableReason ? (
                   <p className="space-muted">{selectedOperation.unavailableReason}</p>
                 ) : null}
                 <WorkflowTextField
-                  label="Version de l’opération"
+                  label={t(
+                    "ui.components.workflows.VisualWorkflowEditor.version_de_l_operation_37024f",
+                  )}
                   type="number"
                   min={1}
                   integer
@@ -705,17 +745,23 @@ export function VisualWorkflowEditor({
                   }}
                 />
                 <WorkflowTextField
-                  label="Contrat de l’action"
+                  label={t(
+                    "ui.components.workflows.VisualWorkflowEditor.contrat_de_l_action_32f974",
+                  )}
                   value={readString(asOptionalRecord(node.contract_profile) ?? {}, "id")}
                   onChange={(id) => {
                     edit({ contract_profile: { ...asOptionalRecord(node.contract_profile), id } });
                   }}
                 />
                 <p className="space-muted">
-                  Le contrat fixe les sorties utilisables par les étapes suivantes.
+                  {t(
+                    "ui.components.workflows.VisualWorkflowEditor.le_contrat_fixe_les_sorties__fec575",
+                  )}{" "}
                 </p>
                 <WorkflowTextField
-                  label="Version du contrat"
+                  label={t(
+                    "ui.components.workflows.VisualWorkflowEditor.version_du_contrat_f2f1a0",
+                  )}
                   type="number"
                   min={1}
                   integer
@@ -734,7 +780,7 @@ export function VisualWorkflowEditor({
             {node.kind === "task" ? (
               <>
                 <SmartField
-                  label="Rôle de l’étape"
+                  label={t("ui.components.workflows.VisualWorkflowEditor.role_de_l_etape_f916f2")}
                   options={visibleRoles.map((entry) => {
                     const pairKey = `${entry.id}@${String(entry.version)}`;
                     const ambiguous = (roleKeyCounts.get(pairKey) ?? 0) > 1;
@@ -799,20 +845,30 @@ export function VisualWorkflowEditor({
                   loading={rolesRead.state === "loading"}
                   emptyMessage={
                     rolesRead.state === "error"
-                      ? "Lecture des rôles indisponible."
-                      : "Aucun rôle publié disponible dans ce projet."
+                      ? t(
+                          "ui.components.workflows.VisualWorkflowEditor.lecture_des_roles_indisponib_da1a1d",
+                        )
+                      : t(
+                          "ui.components.workflows.VisualWorkflowEditor.aucun_role_publie_disponible_34d52b",
+                        )
                   }
                 />
                 {rolesRead.state === "error" ? (
                   <div className="space-error-box space-actions" role="alert">
-                    <span>Impossible de charger la liste des rôles publiés.</span>
+                    <span>
+                      {t(
+                        "ui.components.workflows.VisualWorkflowEditor.impossible_de_charger_la_lis_193e71",
+                      )}
+                    </span>
                     <Button
                       className="control-button"
                       onPress={() => {
                         setRolesAttempt((n) => n + 1);
                       }}
                     >
-                      Relire les rôles
+                      {t(
+                        "ui.components.workflows.VisualWorkflowEditor.relire_les_roles_43d159",
+                      )}{" "}
                     </Button>
                   </div>
                 ) : null}
@@ -825,7 +881,9 @@ export function VisualWorkflowEditor({
                           setRoleCursors((prev) => prev.slice(0, -1));
                         }}
                       >
-                        Page précédente · rôles
+                        {t(
+                          "ui.components.workflows.VisualWorkflowEditor.page_precedente_roles_864bc1",
+                        )}{" "}
                       </Button>
                     ) : null}
                     {nextRoleCursor !== null ? (
@@ -835,7 +893,9 @@ export function VisualWorkflowEditor({
                           setRoleCursors((prev) => [...prev, nextRoleCursor]);
                         }}
                       >
-                        Page suivante · rôles
+                        {t(
+                          "ui.components.workflows.VisualWorkflowEditor.page_suivante_roles_d6282c",
+                        )}{" "}
                       </Button>
                     ) : null}
                   </div>
@@ -846,18 +906,24 @@ export function VisualWorkflowEditor({
                     role="status"
                     data-testid="role-selection-ambiguous"
                   >
-                    Plusieurs espaces de noms publient « {roleId} » v{String(roleVersion)}
+                    {t(
+                      "ui.components.workflows.VisualWorkflowEditor.plusieurs_espaces_de_noms_pu_636139",
+                    )}{" "}
+                    {roleId} {t("ui.components.workflows.VisualWorkflowEditor.v_439bbf")}
+                    {String(roleVersion)}
                     {homonymScopesForSelected.length > 0
                       ? ` (${homonymScopesForSelected.join(" ; ")})`
                       : ""}
-                    {" : "}le format de liaison de workflow ne distingue pas l’espace de noms et
-                    résoudra la portée prioritaire du projet.
+                    {" : "}
+                    {t(
+                      "ui.components.workflows.VisualWorkflowEditor.le_format_de_liaison_de_work_158c9c",
+                    )}{" "}
                   </p>
                 ) : null}
                 {selectedRoleEntry &&
                 (selectedRoleEntry.scopeKind || selectedRoleEntry.versionId) ? (
                   <p className="space-muted" data-testid="role-selection-qualification">
-                    Portée qualifiée :{" "}
+                    {t("ui.components.workflows.VisualWorkflowEditor.portee_qualifiee_352719")}{" "}
                     {[
                       selectedRoleEntry.scopeKind
                         ? (SCOPE_LABELS[selectedRoleEntry.scopeKind] ?? selectedRoleEntry.scopeKind)
@@ -872,7 +938,9 @@ export function VisualWorkflowEditor({
                   </p>
                 ) : null}
                 <p className="space-muted">
-                  Le rôle choisi détermine la compétence et la politique modèle de cette étape.
+                  {t(
+                    "ui.components.workflows.VisualWorkflowEditor.le_role_choisi_determine_la__d818d4",
+                  )}{" "}
                 </p>
                 {projectId && roleId && roleVersion > 0 ? (
                   <WorkflowRoleContract
@@ -884,7 +952,9 @@ export function VisualWorkflowEditor({
                   />
                 ) : null}
                 <label className="space-field">
-                  <span>Type de travail</span>
+                  <span>
+                    {t("ui.components.workflows.VisualWorkflowEditor.type_de_travail_dd61fd")}
+                  </span>
                   <select
                     className="control-input"
                     value={readString(node, "task_type")}
@@ -892,9 +962,19 @@ export function VisualWorkflowEditor({
                       edit({ task_type: event.currentTarget.value });
                     }}
                   >
-                    <option value="execute_skill">Exécuter une compétence</option>
-                    <option value="leader_decision">Décision du responsable</option>
-                    <option value="integrate">Intégrer</option>
+                    <option value="execute_skill">
+                      {t(
+                        "ui.components.workflows.VisualWorkflowEditor.executer_une_competence_6494a8",
+                      )}
+                    </option>
+                    <option value="leader_decision">
+                      {t(
+                        "ui.components.workflows.VisualWorkflowEditor.decision_du_responsable_846b73",
+                      )}
+                    </option>
+                    <option value="integrate">
+                      {t("ui.components.workflows.VisualWorkflowEditor.integrer_a06a76")}
+                    </option>
                   </select>
                 </label>
               </>
@@ -902,7 +982,9 @@ export function VisualWorkflowEditor({
             {node.kind === "action" || node.kind === "task" ? (
               <>
                 <WorkflowTextField
-                  label="Périmètre de l’étape"
+                  label={t(
+                    "ui.components.workflows.VisualWorkflowEditor.perimetre_de_l_etape_61a3fe",
+                  )}
                   value={readString(node, "scope_key")}
                   onChange={(scope_key) => {
                     edit({ scope_key });
@@ -910,7 +992,9 @@ export function VisualWorkflowEditor({
                 />
                 <div className="visual-workflow-pair">
                   <WorkflowTextField
-                    label="Délai maximal en secondes"
+                    label={t(
+                      "ui.components.workflows.VisualWorkflowEditor.delai_maximal_en_secondes_610a8a",
+                    )}
                     type="number"
                     min={1}
                     integer
@@ -920,7 +1004,9 @@ export function VisualWorkflowEditor({
                     }}
                   />
                   <WorkflowTextField
-                    label="Nombre maximal de tentatives"
+                    label={t(
+                      "ui.components.workflows.VisualWorkflowEditor.nombre_maximal_de_tentatives_66e4a0",
+                    )}
                     type="number"
                     min={1}
                     integer
@@ -975,7 +1061,9 @@ export function VisualWorkflowEditor({
                     });
                   }}
                 >
-                  Ajouter une condition
+                  {t(
+                    "ui.components.workflows.VisualWorkflowEditor.ajouter_une_condition_cbf842",
+                  )}{" "}
                 </Button>
               </>
             ) : null}
@@ -983,13 +1071,17 @@ export function VisualWorkflowEditor({
               <>
                 <WorkflowGuardFields
                   value={node.until}
-                  label="Arrêter la répétition quand"
+                  label={t(
+                    "ui.components.workflows.VisualWorkflowEditor.arreter_la_repetition_quand_f30ada",
+                  )}
                   onChange={(until) => {
                     edit({ until });
                   }}
                 />
                 <WorkflowTextField
-                  label="Nombre maximal de répétitions"
+                  label={t(
+                    "ui.components.workflows.VisualWorkflowEditor.nombre_maximal_de_repetition_12e187",
+                  )}
                   type="number"
                   min={1}
                   integer
@@ -1003,7 +1095,7 @@ export function VisualWorkflowEditor({
             {node.kind === "for_each" ? (
               <>
                 <SmartField
-                  label="Liste à parcourir"
+                  label={t("ui.components.workflows.VisualWorkflowEditor.liste_a_parcourir_9dde2b")}
                   value={readString(asOptionalRecord(node.items) ?? {}, "path")}
                   options={[{ value: "/input/items", label: "Liste fournie au lancement" }]}
                   allowCustomValue
@@ -1013,7 +1105,9 @@ export function VisualWorkflowEditor({
                 />
                 <div className="visual-workflow-pair">
                   <WorkflowTextField
-                    label="Nombre maximal d’éléments"
+                    label={t(
+                      "ui.components.workflows.VisualWorkflowEditor.nombre_maximal_d_elements_c402fa",
+                    )}
                     type="number"
                     min={1}
                     integer
@@ -1023,7 +1117,9 @@ export function VisualWorkflowEditor({
                     }}
                   />
                   <WorkflowTextField
-                    label="Éléments par lot"
+                    label={t(
+                      "ui.components.workflows.VisualWorkflowEditor.elements_par_lot_9a6843",
+                    )}
                     type="number"
                     min={1}
                     integer
@@ -1037,7 +1133,9 @@ export function VisualWorkflowEditor({
             ) : null}
             {node.kind === "parallel" ? (
               <label className="space-field">
-                <span>Réunir les branches</span>
+                <span>
+                  {t("ui.components.workflows.VisualWorkflowEditor.reunir_les_branches_b6b7ff")}
+                </span>
                 <select
                   className="control-input"
                   value={readString(node, "join", "all")}
@@ -1053,15 +1151,25 @@ export function VisualWorkflowEditor({
                     );
                   }}
                 >
-                  <option value="all">Toutes réussissent</option>
-                  <option value="any_success">Au moins une réussit</option>
-                  <option value="quorum">Un nombre défini réussit</option>
+                  <option value="all">
+                    {t("ui.components.workflows.VisualWorkflowEditor.toutes_reussissent_b52faf")}
+                  </option>
+                  <option value="any_success">
+                    {t("ui.components.workflows.VisualWorkflowEditor.au_moins_une_reussit_bc9546")}
+                  </option>
+                  <option value="quorum">
+                    {t(
+                      "ui.components.workflows.VisualWorkflowEditor.un_nombre_defini_reussit_e54cc0",
+                    )}
+                  </option>
                 </select>
               </label>
             ) : null}
             {node.kind === "parallel" && node.join === "quorum" ? (
               <WorkflowTextField
-                label="Nombre de réussites requis"
+                label={t(
+                  "ui.components.workflows.VisualWorkflowEditor.nombre_de_reussites_requis_3c6cb1",
+                )}
                 type="number"
                 min={1}
                 max={Array.isArray(node.branches) ? node.branches.length : undefined}
@@ -1085,7 +1193,9 @@ export function VisualWorkflowEditor({
                   });
                 }}
               >
-                Ajouter une branche parallèle
+                {t(
+                  "ui.components.workflows.VisualWorkflowEditor.ajouter_une_branche_parallel_a49a18",
+                )}{" "}
               </Button>
             ) : null}
             {node.kind === "for_each" && !node.after_batch ? (
@@ -1100,7 +1210,9 @@ export function VisualWorkflowEditor({
                   });
                 }}
               >
-                Ajouter une étape après chaque lot
+                {t(
+                  "ui.components.workflows.VisualWorkflowEditor.ajouter_une_etape_apres_chaq_048087",
+                )}{" "}
               </Button>
             ) : null}
           </fieldset>
@@ -1123,7 +1235,7 @@ export function VisualWorkflowEditor({
                   }
                 }}
               >
-                Déplacer avant
+                {t("ui.components.workflows.VisualWorkflowEditor.deplacer_avant_6b9dce")}{" "}
               </Button>
               <Button
                 className="control-button"
@@ -1142,7 +1254,7 @@ export function VisualWorkflowEditor({
                   }
                 }}
               >
-                Déplacer après
+                {t("ui.components.workflows.VisualWorkflowEditor.deplacer_apres_891439")}{" "}
               </Button>
               <Button
                 className="control-button control-button-danger"
@@ -1151,7 +1263,7 @@ export function VisualWorkflowEditor({
                   setConfirmRemoveTarget({ path: selectedPath, nodeId: currentNodeId });
                 }}
               >
-                Supprimer l’étape
+                {t("ui.components.workflows.VisualWorkflowEditor.supprimer_l_etape_d2bbb3")}{" "}
               </Button>
             </div>
           ) : null}
@@ -1162,9 +1274,16 @@ export function VisualWorkflowEditor({
               confirmRemoveTarget.nodeId === currentNodeId &&
               Boolean(canRemove)
             }
-            title="Confirmer la suppression de l’étape ?"
-            description={`L’étape « ${workflowLabel(readString(node, "id", "Étape"))} » et ses sous-étapes éventuelles seront retirées du brouillon.`}
-            confirmLabel="Confirmer la suppression"
+            title={t(
+              "ui.components.workflows.VisualWorkflowEditor.confirmer_la_suppression_de__a51090",
+            )}
+            description={t(
+              "ui.components.workflows.VisualWorkflowEditor.l_etape_p0_et_ses_sous_etape_5bba53",
+              { p0: workflowLabel(readString(node, "id", "Étape")) },
+            )}
+            confirmLabel={t(
+              "ui.components.workflows.VisualWorkflowEditor.confirmer_la_suppression_c4d5fa",
+            )}
             testId="visual-workflow-confirm-remove"
             onConfirm={() => {
               if (
@@ -1189,18 +1308,24 @@ export function VisualWorkflowEditor({
             }}
           >
             {isPlaceholder
-              ? "Définir cette étape"
+              ? t("ui.components.workflows.VisualWorkflowEditor.definir_cette_etape_bce00b")
               : node.kind === "fail"
-                ? "Insérer une étape avant l’arrêt"
-                : "Insérer une étape après"}
+                ? t(
+                    "ui.components.workflows.VisualWorkflowEditor.inserer_une_etape_avant_l_ar_3288f3",
+                  )
+                : t("ui.components.workflows.VisualWorkflowEditor.inserer_une_etape_apres_41f755")}
           </Button>
         </div>
       ) : null}
       <details className="ovpt-disclosure visual-workflow-settings">
-        <summary>Résultat attendu et politique du workflow</summary>
+        <summary>
+          {t("ui.components.workflows.VisualWorkflowEditor.resultat_attendu_et_politiqu_541c5e")}
+        </summary>
         <fieldset disabled={disabled} className="visual-workflow-fields">
           <label className="space-field">
-            <span>Appels aux modèles</span>
+            <span>
+              {t("ui.components.workflows.VisualWorkflowEditor.appels_aux_modeles_10f46c")}
+            </span>
             <select
               className="control-input"
               disabled={versionOne}
@@ -1209,13 +1334,23 @@ export function VisualWorkflowEditor({
                 write({ ...definition, model_policy: event.currentTarget.value });
               }}
             >
-              {versionOne ? <option value="">Politique indisponible en v1</option> : null}
-              <option value="forbidden">Interdits · sans modèle</option>
-              <option value="allowed_bounded">Autorisés dans le budget</option>
+              {versionOne ? (
+                <option value="">
+                  {t(
+                    "ui.components.workflows.VisualWorkflowEditor.politique_indisponible_en_v1_d406b9",
+                  )}
+                </option>
+              ) : null}
+              <option value="forbidden">
+                {t("ui.components.workflows.VisualWorkflowEditor.interdits_sans_modele_2a7bf2")}
+              </option>
+              <option value="allowed_bounded">
+                {t("ui.components.workflows.VisualWorkflowEditor.autorises_dans_le_budget_d6af50")}
+              </option>
             </select>
           </label>
           <WorkflowGuardFields
-            label="Résultat attendu"
+            label={t("ui.components.workflows.VisualWorkflowEditor.resultat_attendu_2bee37")}
             value={guard}
             onChange={(success_when) => {
               write({

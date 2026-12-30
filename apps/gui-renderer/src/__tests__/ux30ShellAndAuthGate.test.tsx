@@ -505,12 +505,15 @@ describe("M306 Vague 2B — Routeur UX-30, Shell OVPT v2 & AuthGate OIDC silenci
     );
     expect(container.querySelector("details.connection-popover")).toBeNull();
 
-    // Franglais supprimé
+    // Franglais supprimé & terminologie UNLEASH-A02 / UNLEASH-B01 (Périmètre / Dossier Git dans le sélecteur hiérarchique)
     const topBar = screen.getByRole("banner");
-    expect(within(topBar).getByTestId("data-workspace-scope-badge")).toHaveTextContent("Espace :");
+    await user.click(within(topBar).getByTestId("shell-context-trigger"));
+    expect(within(topBar).getByTestId("data-workspace-scope-badge")).toHaveTextContent(
+      "Périmètre :",
+    );
     expect(within(topBar).getByTestId("data-workspace-scope-select")).toHaveAttribute(
       "aria-label",
-      "Espace actif",
+      "Périmètre actif",
     );
 
     // Explication des boutons disabled
@@ -518,7 +521,7 @@ describe("M306 Vague 2B — Routeur UX-30, Shell OVPT v2 & AuthGate OIDC silenci
       "title",
       expect.stringMatching(/lecture seule/i),
     );
-    expect(screen.getByRole("button", { name: "Ajouter un espace de travail" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Ajouter un dossier Git" })).toHaveAttribute(
       "title",
       expect.stringMatching(/lecture seule/i),
     );

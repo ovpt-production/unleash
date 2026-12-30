@@ -6,24 +6,28 @@ import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { AgentGovernance } from "./hierarchyData";
 import { InlineConfirmDialog, type useSpaceCommand } from "../spaces/shared";
 import { isOrchestrationCommandLocked } from "../spaces/useOrchestrationCommand";
+import { t, useI18n, createLocalizedMap } from "../i18n";
 
-const PROPAGATION_LABELS: ReadonlyMap<string, string> = new Map([
-  ["local_only", "locale uniquement (aucun garde externe actif)"],
-  ["propagated", "propagée au garde externe (portée distante confirmée)"],
+const PROPAGATION_LABELS: ReadonlyMap<string, string> = createLocalizedMap([
+  ["local_only", "ui.components.AgentGovernanceActions.locale_uniquement_aucun_gard_36a151"],
+  ["propagated", "ui.components.AgentGovernanceActions.propagee_au_garde_externe_po_8891e2"],
   [
     "unnegotiated_warning",
-    "locale uniquement — avertissement : propagation non négociée avec le garde distant",
+    "ui.components.AgentGovernanceActions.locale_uniquement_avertissem_a997b0",
   ],
-  ["confirmed", "confirmée"],
-  ["pending_propagation", "propagation en cours (prise en compte locale uniquement confirmée)"],
-  ["failed", "échec de propagation (prise en compte locale uniquement confirmée)"],
-  ["unconfirmed", "non confirmée (prise en compte locale uniquement confirmée)"],
+  ["confirmed", "ui.components.AgentGovernanceActions.confirmee_225807"],
+  [
+    "pending_propagation",
+    "ui.components.AgentGovernanceActions.propagation_en_cours_prise_e_4ae628",
+  ],
+  ["failed", "ui.components.AgentGovernanceActions.echec_de_propagation_prise_e_05c95d"],
+  ["unconfirmed", "ui.components.AgentGovernanceActions.non_confirmee_prise_en_compt_c8fdeb"],
 ]);
 
 function formatPropagationState(state: string): string {
   return (
     PROPAGATION_LABELS.get(state) ??
-    "état de propagation non reconnu (prise en compte locale uniquement confirmée)"
+    t("ui.components.AgentGovernanceActions.etat_de_propagation_non_reco_817ef0")
   );
 }
 
@@ -44,6 +48,7 @@ export function AgentGovernanceActions({
   fresh: boolean;
   readOnly?: boolean;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const isReadOnly = readOnly || runtime.remoteSession?.read_only === true;
   const [reason, setReason] = useState("");
@@ -69,7 +74,7 @@ export function AgentGovernanceActions({
       setConfirmRevokeOpen(false);
       openedRevisionRef.current = null;
       setRevokeNotice(
-        "L’état de cet agent a changé pendant l’actualisation : vérifiez sa fiche puis confirmez à nouveau si nécessaire.",
+        t("ui.components.AgentGovernanceActions.l_etat_de_cet_agent_a_change_b103d8"),
       );
     }
   }, [confirmRevokeOpen, currentRevision, currentStatus]);
@@ -79,17 +84,19 @@ export function AgentGovernanceActions({
   const locked =
     isReadOnly || !fresh || !reason.trim() || isOrchestrationCommandLocked(command.state);
   const lockReason = isReadOnly
-    ? "Session en lecture seule : les modifications d’accès sont désactivées."
+    ? t("ui.components.AgentGovernanceActions.session_en_lecture_seule_les_a390ef")
     : !fresh
-      ? "Actualisation de l’état en cours avant toute modification."
+      ? t("ui.components.AgentGovernanceActions.actualisation_de_l_etat_en_c_3bb218")
       : !reason.trim()
-        ? "Saisissez un motif obligatoire pour activer la modification d’accès."
+        ? t("ui.components.AgentGovernanceActions.saisissez_un_motif_obligatoi_ef72dc")
         : isOrchestrationCommandLocked(command.state)
-          ? "Une commande de gouvernance est déjà en cours."
+          ? t("ui.components.AgentGovernanceActions.une_commande_de_gouvernance__ed0343")
           : null;
   const scopeLabel = governance.scopeKind === "global" ? "dans tous les projets" : "dans ce projet";
   const shortAgentId = agentId.slice(0, 8);
-  const targetIdentity = agentName ? `${agentName} (${shortAgentId})` : `l’agent ${shortAgentId}`;
+  const targetIdentity = agentName
+    ? `${agentName} (${shortAgentId})`
+    : t("ui.components.AgentGovernanceActions.l_agent_p0_8f4b65", { p0: shortAgentId });
   function act(operation: "SuspendSubject" | "ResumeSubject" | "RevokeSubject") {
     if (!governance || locked) return;
     void command.submit(operation, {
@@ -106,34 +113,46 @@ export function AgentGovernanceActions({
     });
   }
   return (
-    <section className="hierarchy-governance" aria-label="Accès de cet agent">
-      <h5>Accès de cet agent</h5>
+    <section
+      className="hierarchy-governance"
+      aria-label={t("ui.components.AgentGovernanceActions.acces_de_cet_agent_14e902")}
+    >
+      <h5>{t("ui.components.AgentGovernanceActions.acces_de_cet_agent_14e902")}</h5>
       <p>
         {governance.status === "suspended"
           ? "Suspendu"
           : governance.status === "revoked"
-            ? "Révoqué"
-            : "Actif"}{" "}
-        · {governance.scopeKind === "global" ? "Tous les projets" : "Ce projet"}
+            ? t("ui.components.AgentGovernanceActions.revoque_4298ba")
+            : t("ui.components.AgentGovernanceActions.actif_2eb75f")}{" "}
+        ·{" "}
+        {governance.scopeKind === "global"
+          ? t("ui.components.AgentGovernanceActions.tous_les_projets_92b88c")
+          : "Ce projet"}
       </p>
       {governance.reason ? <p className="space-muted">{governance.reason}</p> : null}
       {globalBlock ? (
         <p className="space-muted">
-          Une restriction globale s’applique également à cet agent ·{" "}
-          {globalGovernance.status === "revoked" ? "révocation" : "suspension"}
+          {t("ui.components.AgentGovernanceActions.une_restriction_globale_s_ap_0eb859")}{" "}
+          {globalGovernance.status === "revoked"
+            ? t("ui.components.AgentGovernanceActions.revocation_5b501a")
+            : "suspension"}
           {globalGovernance.reason ? ` · ${globalGovernance.reason}` : ""}.
         </p>
       ) : null}
       {governance.status !== "revoked" ? (
         <>
           <label className="space-field">
-            <span>Motif de la modification d’accès</span>
+            <span>
+              {t("ui.components.AgentGovernanceActions.motif_de_la_modification_d_a_825aea")}
+            </span>
             <input
               className="control-input"
               required
               disabled={isReadOnly}
               value={reason}
-              placeholder="Motif obligatoire (audit de gouvernance)"
+              placeholder={t(
+                "ui.components.AgentGovernanceActions.motif_obligatoire_audit_de_g_9dfa4c",
+              )}
               onChange={(event) => {
                 setReason(event.currentTarget.value);
               }}
@@ -149,7 +168,7 @@ export function AgentGovernanceActions({
                   act("ResumeSubject");
                 }}
               >
-                Reprendre cet agent
+                {t("ui.components.AgentGovernanceActions.reprendre_cet_agent_3b2e96")}{" "}
               </Button>
             ) : (
               <Button
@@ -159,7 +178,7 @@ export function AgentGovernanceActions({
                   act("SuspendSubject");
                 }}
               >
-                Suspendre cet agent
+                {t("ui.components.AgentGovernanceActions.suspendre_cet_agent_f65ee3")}{" "}
               </Button>
             )}
             <Button
@@ -172,7 +191,7 @@ export function AgentGovernanceActions({
                 setConfirmRevokeOpen(true);
               }}
             >
-              Révoquer l’accès de cet agent
+              {t("ui.components.AgentGovernanceActions.revoquer_l_acces_de_cet_agen_22b403")}{" "}
             </Button>
           </div>
           {revokeNotice ? (
@@ -182,13 +201,23 @@ export function AgentGovernanceActions({
           ) : null}
           <InlineConfirmDialog
             open={confirmRevokeOpen && !isReadOnly}
-            title={`Confirmer la révocation définitive de ${targetIdentity} ?`}
+            title={t("ui.components.AgentGovernanceActions.confirmer_la_revocation_defi_c40dc6", {
+              p0: targetIdentity,
+            })}
             description={
               !fresh
-                ? `La révocation retire définitivement l’autorisation d’agir de ${targetIdentity} ${scopeLabel}. Actualisation de l’état en cours : patientez avant de confirmer.`
-                : `La révocation retire définitivement l’autorisation d’agir de ${targetIdentity} ${scopeLabel}. Cette action est irréversible.`
+                ? t("ui.components.AgentGovernanceActions.la_revocation_retire_definit_a138a6", {
+                    p0: targetIdentity,
+                    p1: scopeLabel,
+                  })
+                : t("ui.components.AgentGovernanceActions.la_revocation_retire_definit_c50844", {
+                    p0: targetIdentity,
+                    p1: scopeLabel,
+                  })
             }
-            confirmLabel="Confirmer la révocation de cet agent"
+            confirmLabel={t(
+              "ui.components.AgentGovernanceActions.confirmer_la_revocation_de_c_53b595",
+            )}
             isPending={!fresh || isOrchestrationCommandLocked(command.state)}
             testId="agent-revoke-confirm"
             onConfirm={() => {
@@ -212,7 +241,8 @@ export function AgentGovernanceActions({
       ) : null}
       {governance.guardPropagationState ? (
         <p className="space-muted">
-          Propagation AI-Guard · {formatPropagationState(governance.guardPropagationState)}
+          {t("ui.components.AgentGovernanceActions.propagation_ai_guard_654bc9")}{" "}
+          {formatPropagationState(governance.guardPropagationState)}
         </p>
       ) : null}
     </section>

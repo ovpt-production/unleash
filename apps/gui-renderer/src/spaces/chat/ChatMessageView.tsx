@@ -6,6 +6,7 @@ import type { TransportAdapter } from "../../ipc/types";
 import { CHAT_DATE, referenceKey, type AssistantTurn, type ChatMessage } from "./chatViews";
 import { ChatMarkdown, CopyText } from "./ChatMarkdown";
 import { ChatProvenance } from "./ChatTurnStatus";
+import { t, useI18n } from "../../i18n";
 
 function attachmentLabel(kind: string) {
   switch (kind) {
@@ -18,7 +19,7 @@ function attachmentLabel(kind: string) {
     case "skill_version":
       return "Compétence";
     default:
-      return "Référence";
+      return t("ui.components.charts.ModelCostComparisonChart.reference_f8130b");
   }
 }
 
@@ -29,7 +30,9 @@ export function formatParticipantDetail(author: string): string | null {
   }
   if (trimmed.startsWith("uid:")) {
     const uid = trimmed.slice(4).trim();
-    return uid.length > 0 ? `Compte #${uid}` : trimmed;
+    return uid.length > 0
+      ? t("ui.spaces.chat.ChatMessageView.compte_p0_99d41c", { p0: uid })
+      : trimmed;
   }
   const colonIdx = trimmed.indexOf(":");
   if (colonIdx > 0 && colonIdx < trimmed.length - 1) {
@@ -60,6 +63,7 @@ export function ChatMessageView({
   onTransform?: () => void;
   turn?: AssistantTurn;
 }) {
+  useI18n();
   const assistant = item.author === "assistant";
   const human = operatorUid !== null && item.author === `uid:${String(operatorUid)}`;
   const participantDetail =
@@ -82,7 +86,9 @@ export function ChatMessageView({
         <time dateTime={new Date(item.createdAt).toISOString()}>
           {CHAT_DATE.format(item.createdAt)}
         </time>
-        {item.needsProcessing ? <span>En attente de traitement</span> : null}
+        {item.needsProcessing ? (
+          <span>{t("ui.spaces.chat.ChatMessageView.en_attente_de_traitement_e570e1")}</span>
+        ) : null}
       </div>
       {assistant ? (
         <ChatMarkdown body={item.body} transport={transport} />
@@ -92,16 +98,22 @@ export function ChatMessageView({
       {assistant && turn ? <ChatProvenance turn={turn} /> : null}
       {assistant ? (
         <div className="chat-message-actions">
-          <CopyText text={item.body} label="Copier la réponse" />
+          <CopyText
+            text={item.body}
+            label={t("ui.spaces.chat.ChatMessageView.copier_la_reponse_6af78c")}
+          />
           {onTransform ? (
             <Button className="chat-text-button" onPress={onTransform}>
-              Transformer en workflow
+              {t("ui.spaces.chat.ChatMessageView.transformer_en_workflow_5b2dd5")}{" "}
             </Button>
           ) : null}
         </div>
       ) : null}
       {item.attachments.length > 0 ? (
-        <ul className="chat-attachment-list" aria-label="Pièces jointes du message">
+        <ul
+          className="chat-attachment-list"
+          aria-label={t("ui.spaces.chat.ChatMessageView.pieces_jointes_du_message_797845")}
+        >
           {item.attachments.map((attachment, index) => (
             <li key={referenceKey(attachment) + "-" + String(index)}>
               <span>{attachmentLabel(attachment.kind)}</span>

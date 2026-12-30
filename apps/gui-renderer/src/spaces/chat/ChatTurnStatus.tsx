@@ -3,24 +3,32 @@
 import { useState } from "react";
 import { Button } from "react-aria-components";
 import type { ReasonCode } from "../../generated/ReasonCode";
+import { t, useI18n, createLocalizedMap } from "../../i18n";
+import { formatLocalizedNumber } from "../../i18n/formatters";
 import { number, record } from "../../ipc/projections";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import type { TransportAdapter } from "../../ipc/types";
 import { CommandFeedbackBox, isRemoteRuntimeSession, useSpaceCommand } from "../shared";
 import type { AssistantTurn } from "./chatViews";
 
-const TURN_LABELS = new Map([
-  ["queued", "En attente d’une place de génération"],
-  ["running", "L’assistant prépare sa réponse"],
-  ["failed", "La réponse n’a pas pu être produite"],
-  ["cancelled", "Génération arrêtée"],
-  ["outcome_unknown", "Résultat de génération inconnu"],
+const TURN_LABELS = createLocalizedMap([
+  ["queued", "ui.spaces.chat.ChatTurnStatus.en_attente_d_une_place_de_ge_fdb837"],
+  ["running", "ui.spaces.chat.ChatTurnStatus.l_assistant_prepare_sa_repon_96be91"],
+  ["failed", "ui.spaces.chat.ChatTurnStatus.la_reponse_n_a_pas_pu_etre_p_3282ea"],
+  ["cancelled", "ui.spaces.chat.ChatTurnStatus.generation_arretee_dfc71f"],
+  ["outcome_unknown", "ui.spaces.chat.ChatTurnStatus.resultat_de_generation_incon_387bdb"],
 ]);
 
 const PROTOCOL_TURN_REASONS: Partial<Record<ReasonCode, string>> = {
-  BUDGET_EXHAUSTED: "Le budget configuré pour ce modèle ou ce projet est atteint ou manquant.",
-  MODEL_CALLS_FORBIDDEN: "La politique interdit les appels au modèle.",
-  PRICING_UNKNOWN: "Ce modèle n’a pas de tarif connu.",
+  get BUDGET_EXHAUSTED() {
+    return t("ui.spaces.chat.ChatTurnStatus.le_budget_configure_pour_ce__4eab06");
+  },
+  get MODEL_CALLS_FORBIDDEN() {
+    return t("ui.spaces.chat.ChatTurnStatus.la_politique_interdit_les_ap_9797dc");
+  },
+  get PRICING_UNKNOWN() {
+    return t("ui.spaces.chat.ChatTurnStatus.ce_modele_n_a_pas_de_tarif_c_a9ee4f");
+  },
 };
 
 const TURN_REASONS = new Map<string, string>([
@@ -41,32 +49,38 @@ const TURN_REASONS = new Map<string, string>([
 ]);
 
 export function ChatProvenance({ turn }: { turn: AssistantTurn }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const isRemote = isRemoteRuntimeSession(runtime);
   const localityBadge =
     turn.observedLocality === "local" || turn.observedLocality === "local_only"
-      ? "Local observé"
+      ? t("ui.spaces.chat.ChatTurnStatus.local_observe_e7435c")
       : !isRemote && turn.observedLocality === "approved_remote"
-        ? "Distant approuvé"
+        ? t("ui.spaces.chat.ChatTurnStatus.distant_approuve_f0dbb2")
         : !isRemote && turn.observedLocality === "remote"
-          ? "Distant observé"
+          ? t("ui.spaces.chat.ChatTurnStatus.distant_observe_be9512")
           : null;
 
   return (
-    <div className="chat-provenance" aria-label="Provenance de la réponse">
+    <div
+      className="chat-provenance"
+      aria-label={t("ui.spaces.chat.ChatTurnStatus.provenance_de_la_reponse_dc127d")}
+    >
       <span>{turn.model}</span>
       {localityBadge ? <span>{localityBadge}</span> : null}
       {turn.latencyMs === null ? null : (
         <span>
           {turn.latencyMs > 0 && turn.latencyMs < 1000
-            ? `${turn.latencyMs.toLocaleString("fr-FR")} ms`
-            : `${(turn.latencyMs / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} s`}
+            ? `${formatLocalizedNumber(turn.latencyMs)} ms`
+            : `${formatLocalizedNumber(turn.latencyMs / 1000, { maximumFractionDigits: 1 })} s`}
         </span>
       )}
       {turn.outputTokens === null ? null : (
         <span>
-          {turn.outputTokens.toLocaleString("fr-FR")} jeton{turn.outputTokens > 1 ? "s" : ""} en
-          sortie
+          {turn.outputTokens > 1
+            ? t("units.tokenPlural", { value: formatLocalizedNumber(turn.outputTokens) })
+            : t("units.tokenSingular", { value: formatLocalizedNumber(turn.outputTokens) })}{" "}
+          {t("ui.spaces.chat.ChatTurnStatus.en_sortie_4b39dc")}{" "}
         </span>
       )}
     </div>
@@ -92,6 +106,7 @@ export function ChatTurnStatus({
   canRetry?: boolean;
   retryDisabledReason?: string | undefined;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const isRemote = isRemoteRuntimeSession(runtime);
   const readOnlySession = runtime.remoteSession?.read_only === true;
@@ -129,12 +144,12 @@ export function ChatTurnStatus({
         payload: {
           target_kind: "invocation",
           target_id: turn.invocationId,
-          reason: "Arrêt demandé depuis la conversation",
+          reason: t("ui.spaces.chat.ChatTurnStatus.arret_demande_depuis_la_conv_51e5a8"),
         },
       });
       if (accepted) setRequested(true);
     } catch {
-      setError("Impossible de relire la génération pour demander son arrêt. Actualisez le fil.");
+      setError(t("ui.spaces.chat.ChatTurnStatus.impossible_de_relire_la_gene_34e605"));
     } finally {
       setReading(false);
     }
@@ -145,22 +160,25 @@ export function ChatTurnStatus({
     <section
       className="chat-turn-status"
       data-state={turn.state}
-      aria-label="État de la réponse IA"
+      aria-label={t("ui.spaces.chat.ChatTurnStatus.etat_de_la_reponse_ia_dee1f0")}
     >
       <div className="chat-turn-caption" role="status">
         {active ? <span className="chat-generation-indicator" aria-hidden="true" /> : null}
-        <strong>{TURN_LABELS.get(turn.state) ?? "État de génération non reconnu"}</strong>
+        <strong>
+          {TURN_LABELS.get(turn.state) ??
+            t("ui.spaces.chat.ChatTurnStatus.etat_de_generation_non_recon_1464cb")}
+        </strong>
       </div>
       {turn.reason ? (
         <>
           <p>
             {TURN_REASONS.get(turn.reason) ??
               (isRemote
-                ? "Le service Unleash n’a pas terminé cette génération. Consultez le motif technique."
-                : "Le service local n’a pas terminé cette génération. Consultez le motif technique.")}
+                ? t("ui.spaces.chat.ChatTurnStatus.le_service_unleash_n_a_pas_t_6fab4b")
+                : t("ui.spaces.chat.ChatTurnStatus.le_service_local_n_a_pas_ter_290a82"))}
           </p>
           <details className="chat-technical">
-            <summary>Motif technique</summary>
+            <summary>{t("ui.components.ProviderProbeOutcome.motif_technique_aaa96b")}</summary>
             <code>{turn.reason}</code>
           </details>
         </>
@@ -168,27 +186,31 @@ export function ChatTurnStatus({
       {requested && active ? (
         <p role="status">
           {isRemote
-            ? "Arrêt demandé. En attente de confirmation du service."
-            : "Arrêt demandé. En attente de confirmation du service local."}
+            ? t("ui.spaces.chat.ChatTurnStatus.arret_demande_en_attente_de__360655")
+            : t("ui.spaces.chat.ChatTurnStatus.arret_demande_en_attente_de__71577f")}
         </p>
       ) : null}
       {turn.state === "outcome_unknown" ? (
-        <p>Vérifiez le résultat avant tout nouvel envoi.</p>
+        <p>{t("ui.spaces.chat.ChatTurnStatus.verifiez_le_resultat_avant_t_9f19a5")}</p>
       ) : null}
       <div className="chat-inline">
         {active && allowStop ? (
           <Button className="control-button" isDisabled={locked} onPress={() => void stop()}>
-            {reading ? "Lecture de la génération…" : requested ? "Arrêt demandé" : "Arrêter"}
+            {reading
+              ? t("ui.spaces.chat.ChatTurnStatus.lecture_de_la_generation_e2cc20")
+              : requested
+                ? t("ui.spaces.chat.ChatTurnStatus.arret_demande_ca7c70")
+                : t("ui.spaces.chat.ChatTurnStatus.arreter_1b1cd2")}
           </Button>
         ) : null}
         {(turn.state === "failed" || turn.state === "cancelled") && allowRetry ? (
           <Button className="control-button" onPress={onRetry}>
-            Reprendre cette question
+            {t("ui.spaces.ChatSpace.reprendre_cette_question_239972")}{" "}
           </Button>
         ) : null}
         {!active || error ? (
           <Button className="chat-text-button" onPress={onRefresh}>
-            Actualiser le fil
+            {t("ui.spaces.chat.ChatTurnStatus.actualiser_le_fil_4e8f73")}{" "}
           </Button>
         ) : null}
       </div>
@@ -196,8 +218,8 @@ export function ChatTurnStatus({
         <p className="chat-muted">
           {retryDisabledReason ??
             (readOnlySession
-              ? "Reprise indisponible en session de lecture seule."
-              : "Reprise indisponible dans l’état actuel du fil.")}
+              ? t("ui.spaces.chat.ChatTurnStatus.reprise_indisponible_en_sess_50d7dc")
+              : t("ui.spaces.chat.ChatTurnStatus.reprise_indisponible_dans_l__2f0cf4"))}
         </p>
       ) : null}
       {error ? <p role="alert">{error}</p> : null}

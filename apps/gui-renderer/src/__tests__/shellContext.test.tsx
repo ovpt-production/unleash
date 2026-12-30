@@ -37,6 +37,7 @@ describe("REQ-UI-001 — contexte partagé entre destinations", () => {
     const user = userEvent.setup();
     render(<App transport={transport} />);
     await user.click(screen.getByRole("tab", { name: "Missions & Échanges" }));
+    await user.click(within(screen.getByRole("banner")).getByTestId("shell-context-trigger"));
     const context = within(screen.getByRole("banner")).getByRole("combobox", {
       name: "Projet actif",
     });
@@ -75,10 +76,12 @@ describe("REQ-UI-001 — contexte partagé entre destinations", () => {
     await user.keyboard("{ArrowDown}");
     await user.click(await screen.findByRole("option", { name: "Bêta" }));
     await waitFor(() => {
-      expect(screen.getByRole("combobox", { name: "Projet actif" })).toHaveValue("Bêta");
+      expect(screen.getByTestId("shell-context-trigger")).toHaveTextContent("Bêta");
       expect(screen.getByRole("combobox", { name: "Portée" })).toHaveValue("Bêta");
       expect(transport.queries("ListProviderProfiles").at(-1)?.request.project_id).toBe(beta);
     });
+    await user.click(screen.getByTestId("shell-context-trigger"));
+    expect(screen.getByRole("combobox", { name: "Projet actif" })).toHaveValue("Bêta");
   });
 
   it("place la saisie dans la question dès le clic depuis l’accueil", async () => {
@@ -100,10 +103,13 @@ describe("REQ-UI-001 — contexte partagé entre destinations", () => {
   });
 
   it("affiche le projet de la démonstration autonome dans le sélecteur commun", async () => {
+    const user = userEvent.setup();
     render(<App demoMode agentCount={3} eventTotalCount={10} />);
-    const context = screen.getByRole("combobox", { name: "Projet actif" });
     await waitFor(() => {
-      expect(context).toHaveValue("Qualification M0");
+      expect(screen.getByTestId("shell-context-trigger")).toHaveTextContent("Qualification M0");
     });
+    await user.click(screen.getByTestId("shell-context-trigger"));
+    const context = screen.getByRole("combobox", { name: "Projet actif" });
+    expect(context).toHaveValue("Qualification M0");
   });
 });

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
@@ -193,20 +193,22 @@ describe("M313 Phase 1 — Shell / TopBar / PersistentWorkspaceBanner / Overview
     const header = screen.getByRole("banner");
     expect(header).toHaveAttribute("data-single-row-mobile", "true");
 
-    // 1. Le select périmètre utilise la classe .ovpt-select avec padding-inline-end: 2.25rem dans shell.css
+    // 1. Le select périmètre (regroupé dans le sélecteur de contexte hiérarchique UNLEASH-B01)
+    //    utilise la classe .ovpt-select avec padding-inline-end: 2.25rem dans shell.css
+    const ctxTrigger = within(header).getByTestId("shell-context-trigger");
+    fireEvent.click(ctxTrigger);
     const scopeSelect = within(header).getByTestId("data-workspace-scope-select");
     expect(scopeSelect).toHaveClass("ovpt-select");
     expect(shellCss).toMatch(/\.ovpt-select[\s\S]*padding-inline-end:\s*2\.25rem;/);
 
-    // 2. La mention "Connexion distante · connecté" est fusionnée dans l'infobulle de la pastille Santé
-    //    et le badge connexion ne consomme pas d'espace texte visible redondant quand healthPill est actif.
+    // 2. La mention "Connexion distante · connecté" est fusionnée dans la pilule Santé unique
+    //    et aucun bouton connexion redondant ne consomme d'espace dans .shell-tools quand healthPill est actif.
     const healthPill = within(header).getByTestId("global-health-pill");
     expect(healthPill).toHaveAttribute(
       "title",
       expect.stringContaining("Connexion distante · connecté"),
     );
-    const connTrigger = within(header).getByTestId("connection-popover-trigger");
-    expect(connTrigger).toHaveAttribute("data-merged-with-health", "true");
+    expect(within(header).queryByTestId("connection-popover-trigger")).not.toBeInTheDocument();
 
     // 3. Règle CSS mobile <= 64px sur une rangée + non-enroulement des labels contextuels desktop
     //    + exclusion stricte de [data-single-row-mobile="true"] dans app.css (@media max-width: 560px)
@@ -308,6 +310,11 @@ describe("M313 Phase 1 — Shell / TopBar / PersistentWorkspaceBanner / Overview
     window.history.replaceState(null, "", "/settings/security/guard");
     render(<App />);
 
+    const ctxTriggerScope = await screen.findByTestId("shell-context-trigger");
+    await waitFor(() => {
+      expect(ctxTriggerScope).toHaveTextContent("Direction Alpha");
+    });
+    await user.click(ctxTriggerScope);
     const scopeSelect = await screen.findByTestId<HTMLSelectElement>("data-workspace-scope-select");
     // L'option ws-beta doit afficher le libellé lisible ("Beta") et non le slug brut ("ws-beta")
     const betaOption = within(scopeSelect).getByRole("option", { name: "Beta" });

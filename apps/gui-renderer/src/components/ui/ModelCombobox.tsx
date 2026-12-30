@@ -33,6 +33,7 @@ import {
   modelOptionSlug,
   type ModelCapability,
 } from "./modelCatalog";
+import { t, useI18n } from "../../i18n";
 
 export type ModelComboboxOption = {
   readonly id: string;
@@ -62,6 +63,7 @@ export type ModelComboboxProps = {
 };
 
 function SovereigntyChip({ tier }: { readonly tier: SovereigntyTier }) {
+  useI18n();
   return (
     <span className="ui-placement-badge ui-mc-tier" data-tier={tier}>
       {tier === "local" ? (
@@ -83,13 +85,18 @@ function CapabilityChip({
   readonly capability: ModelCapability;
   readonly source?: "verified" | "declared" | "estimated" | undefined;
 }) {
+  useI18n();
   const isEstimated = source === "estimated";
   return (
     <span
       className="ui-mc-cap"
       data-cap={capability}
       {...(source ? { "data-source": source } : {})}
-      title={isEstimated ? "Capacité estimée d’après le nom du modèle" : undefined}
+      title={
+        isEstimated
+          ? t("ui.components.ui.ModelCombobox.capacite_estimee_d_apres_le__5ea02b")
+          : undefined
+      }
     >
       {capability === "tools" ? (
         <Wrench size={10} strokeWidth={2} aria-hidden="true" />
@@ -100,18 +107,18 @@ function CapabilityChip({
       )}
       <span>
         {CAPABILITY_LABELS[capability]}
-        {isEstimated ? " (estimé)" : ""}
+        {isEstimated ? t("ui.components.ui.ModelCombobox.estime_13d395") : ""}
       </span>
     </span>
   );
 }
 
 export function ModelCombobox({
-  label = "Modèle IA",
+  label = t("ui.components.ui.ModelCombobox.modele_ia_a6fcac"),
   value,
   onChange,
   options,
-  placeholder = "Rechercher un modèle détecté ou suggéré…",
+  placeholder = t("ui.components.ui.ModelCombobox.rechercher_un_modele_detecte_44c135"),
   description,
   disabled = false,
   loading = false,
@@ -119,6 +126,7 @@ export function ModelCombobox({
   allowCustomId = true,
   className,
 }: ModelComboboxProps) {
+  const { t } = useI18n();
   const { contains } = useFilter({ sensitivity: "base" });
   const customInputRef = useRef<HTMLInputElement>(null);
   const [searchDraft, setSearchDraft] = useState<{ committed: string; text: string } | null>(null);
@@ -154,12 +162,14 @@ export function ModelCombobox({
         opt.label ?? "",
         opt.providerLabel ?? "",
         SOVEREIGNTY_LABELS[opt.tier],
-        opt.detectedLive ? "détecté en direct inventaire" : "",
+        opt.detectedLive
+          ? t("ui.components.ui.ModelCombobox.detecte_en_direct_inventaire_68af6c")
+          : "",
         ...caps.map((c) => CAPABILITY_LABELS[c]),
       ];
       return tokens.some((token) => contains(token, query));
     });
-  }, [normalizedOptions, query, contains]);
+  }, [normalizedOptions, query, contains, t]);
 
   const liveCount = useMemo(
     () => normalizedOptions.filter((opt) => opt.detectedLive).length,
@@ -196,7 +206,10 @@ export function ModelCombobox({
           {liveCount > 0 ? (
             <span className="ui-mc-live-summary">
               <Sparkles size={12} strokeWidth={2} aria-hidden="true" />
-              {liveCount} {liveCount > 1 ? "modèles détectés" : "modèle détecté"}
+              {liveCount}{" "}
+              {liveCount > 1
+                ? t("ui.components.ui.ModelCombobox.modeles_detectes_0db7a3")
+                : t("ui.components.ui.ModelCombobox.modele_detecte_5172a4")}
             </span>
           ) : null}
         </div>
@@ -218,7 +231,10 @@ export function ModelCombobox({
               setSearchDraft({ committed: value, text: event.currentTarget.value });
             }}
           />
-          <Button className="ui-fselect-btn" aria-label="Afficher la liste des modèles disponibles">
+          <Button
+            className="ui-fselect-btn"
+            aria-label={t("ui.components.ui.ModelCombobox.afficher_la_liste_des_modele_31868b")}
+          >
             <ChevronDown size={15} strokeWidth={1.85} aria-hidden="true" />
           </Button>
         </Group>
@@ -243,7 +259,9 @@ export function ModelCombobox({
               const caps = option.capabilities ?? [];
               const metaParts = [
                 option.providerLabel,
-                option.format ? `Format ${option.format}` : null,
+                option.format
+                  ? t("ui.components.ui.ModelCombobox.format_p0_afd3f0", { p0: option.format })
+                  : null,
                 option.quantization ? `Quantification ${option.quantization}` : null,
                 option.statusLabel,
               ].filter((part): part is string => Boolean(part));
@@ -262,7 +280,9 @@ export function ModelCombobox({
                             {option.label ?? option.id}
                           </Text>
                           {option.detectedLive ? (
-                            <span className="ui-mc-live-pill">Détecté</span>
+                            <span className="ui-mc-live-pill">
+                              {t("ui.components.ui.ModelCombobox.detecte_34ac4d")}
+                            </span>
                           ) : null}
                         </div>
                         {metaParts.length > 0 ? (
@@ -320,13 +340,17 @@ export function ModelCombobox({
           >
             <PencilLine size={12} strokeWidth={1.85} aria-hidden="true" />
             <span>
-              {customOpen ? "Masquer la saisie personnalisée" : "Saisir un ID personnalisé"}
+              {customOpen
+                ? t("ui.components.ui.ModelCombobox.masquer_la_saisie_personnali_73a1a5")
+                : t("ui.components.ui.ModelCombobox.saisir_un_id_personnalise_f0e4fd")}
             </span>
           </button>
           {customOpen ? (
             <div className="ui-mc-custom-field">
               <label className="space-field">
-                <span>Identifiant personnalisé du modèle</span>
+                <span>
+                  {t("ui.components.ui.ModelCombobox.identifiant_personnalise_du__0b89bb")}
+                </span>
                 <input
                   ref={customInputRef}
                   type="text"
@@ -336,7 +360,7 @@ export function ModelCombobox({
                   autoCorrect="off"
                   autoCapitalize="none"
                   spellCheck={false}
-                  placeholder="Ex. mon-modele-lora:latest"
+                  placeholder={t("ui.components.ui.ModelCombobox.ex_mon_modele_lora_latest_a61f16")}
                   value={value}
                   disabled={disabled}
                   onChange={(event) => {

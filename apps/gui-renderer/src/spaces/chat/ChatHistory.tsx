@@ -9,6 +9,7 @@ import { useIpcRead, type Reading } from "../../ipc/useIpcRead";
 import { isRemoteRuntimeSession, QueryStateView } from "../shared";
 import { CHAT_DATE, conversationLabel, conversationPage, relativeChatDate } from "./chatViews";
 import { useSearchTerm } from "./useSearchTerm";
+import { t, useI18n } from "../../i18n";
 
 type ConversationPageData = ReturnType<typeof conversationPage>;
 
@@ -63,6 +64,7 @@ export function ChatHistory({
   onClose?: () => void;
   closeButtonRef?: Ref<HTMLButtonElement>;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const isRemote = isRemoteRuntimeSession(runtime);
   const isDemoDisabled = !enabled && disabledReason === "demo";
@@ -124,7 +126,11 @@ export function ChatHistory({
   const nextCursor = reading.state === "ready" ? reading.data.next : null;
 
   return (
-    <aside id={id} className="chat-history" aria-label="Conversations récentes">
+    <aside
+      id={id}
+      className="chat-history"
+      aria-label={t("ui.spaces.ChatSpace.conversations_recentes_52d3a7")}
+    >
       <div className="chat-history-header-actions">
         <Button
           className="chat-new-question"
@@ -132,13 +138,13 @@ export function ChatHistory({
           {...(!canCreate ? { "aria-describedby": readOnlyHintId } : {})}
           onPress={onNew}
         >
-          <Icon name="plus" /> Nouvelle question
+          <Icon name="plus" /> {t("ui.spaces.ChatSpace.nouvelle_question_d06813")}{" "}
         </Button>
         {onClose ? (
           <Button
             {...(closeButtonRef !== undefined ? { ref: closeButtonRef } : {})}
             className="chat-text-button chat-history-close"
-            aria-label="Fermer l’historique"
+            aria-label={t("ui.spaces.ChatSpace.fermer_l_historique_19966f")}
             onPress={onClose}
           >
             <Icon name="close" />
@@ -147,20 +153,20 @@ export function ChatHistory({
       </div>
       {!canCreate ? (
         <p id={readOnlyHintId} className="chat-muted chat-readonly-hint">
-          {readOnlyReason ?? "Création désactivée en session de lecture seule."}
+          {readOnlyReason ?? t("ui.spaces.chat.ChatHistory.creation_desactivee_en_sessi_fe4ac9")}
         </p>
       ) : null}
       <input
-        aria-label="Rechercher une conversation"
+        aria-label={t("ui.spaces.chat.ChatHistory.rechercher_une_conversation_8c3706")}
         {...(!enabled ? { "aria-describedby": unavailableId, "data-unavailable": "true" } : {})}
         className="control-input"
         type="search"
         placeholder={
           enabled
-            ? "Rechercher…"
+            ? t("chat.history.searchPlaceholder")
             : isDemoDisabled
-              ? "Recherche indisponible en mode démonstration"
-              : "Recherche indisponible hors connexion"
+              ? t("ui.spaces.chat.ChatHistory.recherche_indisponible_en_mo_114e07")
+              : t("ui.spaces.chat.ChatHistory.recherche_indisponible_hors__9b487d")
         }
         value={input}
         disabled={!enabled}
@@ -168,10 +174,10 @@ export function ChatHistory({
           updateSearch({ input: event.currentTarget.value, page: null });
         }}
       />
-      <h2>Conversations récentes</h2>
+      <h2>{t("ui.spaces.ChatSpace.conversations_recentes_52d3a7")}</h2>
       {isUpdating ? (
         <p className="chat-muted" role="status">
-          Actualisation de la liste…
+          {t("ui.spaces.chat.ChatHistory.actualisation_de_la_liste_293740")}{" "}
         </p>
       ) : null}
       {enabled ? (
@@ -182,9 +188,13 @@ export function ChatHistory({
               value.rows.filter((row) => row.projectId === projectId).length === 0 &&
               value.next === null
             }
-            emptyLabel={term ? "Aucun fil correspondant." : "Vos conversations apparaîtront ici."}
-            loadingLabel="Recherche des conversations…"
-            errorLabel="Impossible de charger les conversations."
+            emptyLabel={
+              term
+                ? t("ui.spaces.chat.ChatHistory.aucun_fil_correspondant_322a4b")
+                : t("ui.spaces.chat.ChatHistory.vos_conversations_apparaitro_5f1cf8")
+            }
+            loadingLabel={t("ui.spaces.chat.ChatHistory.recherche_des_conversations_953157")}
+            errorLabel={t("ui.spaces.chat.ChatHistory.impossible_de_charger_les_co_660dbe")}
             onRetry={() => {
               setAttempt((next) => next + 1);
             }}
@@ -194,10 +204,10 @@ export function ChatHistory({
               return visibleRows.length === 0 ? (
                 <p className="chat-muted">
                   {term
-                    ? "Aucun fil correspondant sur cette page."
+                    ? t("ui.spaces.chat.ChatHistory.aucun_fil_correspondant_sur__66f643")
                     : projectId === null
-                      ? "Aucune conversation personnelle sur cette page."
-                      : "Aucune conversation dans ce projet sur cette page."}
+                      ? t("ui.spaces.chat.ChatHistory.aucune_conversation_personne_785643")
+                      : t("ui.spaces.chat.ChatHistory.aucune_conversation_dans_ce__2283b0")}
                 </p>
               ) : (
                 <ul className="chat-history-list" aria-busy={isUpdating || undefined}>
@@ -246,7 +256,7 @@ export function ChatHistory({
                     }
                   }}
                 >
-                  Page précédente
+                  {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                 </Button>
               ) : null}
               {cursor !== null ? (
@@ -256,7 +266,7 @@ export function ChatHistory({
                     updateSearch({ input, page: null });
                   }}
                 >
-                  Début
+                  {t("ui.components.workflows.workflowGraphModel.debut_f09553")}{" "}
                 </Button>
               ) : null}
               {nextCursor !== null ? (
@@ -269,7 +279,7 @@ export function ChatHistory({
                     });
                   }}
                 >
-                  Conversations suivantes
+                  {t("ui.spaces.chat.ChatHistory.conversations_suivantes_dd878e")}{" "}
                 </Button>
               ) : null}
             </div>
@@ -278,10 +288,10 @@ export function ChatHistory({
       ) : (
         <p id={unavailableId} className="chat-muted">
           {isDemoDisabled
-            ? "Historique indisponible dans l’aperçu en mode démonstration."
+            ? t("ui.spaces.chat.ChatHistory.historique_indisponible_dans_42b6f7")
             : isRemote
-              ? "L’historique s’ouvre dès que le service de l’espace est connecté."
-              : "L’historique s’ouvre dès que le service local est connecté."}
+              ? t("ui.spaces.chat.ChatHistory.l_historique_s_ouvre_des_que_4c1f54")
+              : t("ui.spaces.chat.ChatHistory.l_historique_s_ouvre_des_que_6947cc")}
         </p>
       )}
     </aside>

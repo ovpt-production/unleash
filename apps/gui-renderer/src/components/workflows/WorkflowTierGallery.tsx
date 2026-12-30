@@ -5,6 +5,7 @@ import { Button } from "react-aria-components";
 import { Flame, GitBranch, Layers, Sparkles } from "lucide-react";
 import { InlineConfirmDialog } from "../../spaces/shared";
 import { WORKFLOW_TIER_PRESETS, type WorkflowTierPresetSpec } from "./workflowTierPresets";
+import { t, useI18n } from "../../i18n";
 
 function tierIcon(tierNumber: 1 | 2 | 3 | 4) {
   switch (tierNumber) {
@@ -34,21 +35,26 @@ export const WorkflowTierGallery = memo(function WorkflowTierGallery({
   readonly willCreateInProject?: boolean;
   readonly confirmExternally?: boolean;
 }) {
+  useI18n();
   const [pendingPreset, setPendingPreset] = useState<WorkflowTierPresetSpec | null>(null);
 
   return (
     <section
       className="wf-tier-gallery"
-      aria-label="Galerie de modèles prêts à l’emploi"
+      aria-label={t(
+        "ui.components.workflows.WorkflowTierGallery.galerie_de_modeles_prets_a_l_f3a75e",
+      )}
       data-testid="workflow-tier-gallery"
     >
       <div className="wf-tier-gallery-header">
         <div>
-          <h4>Modèles prêts à l’emploi (4 paliers)</h4>
+          <h4>
+            {t("ui.components.workflows.WorkflowTierGallery.modeles_prets_a_l_emploi_4_p_70bdac")}
+          </h4>
           <p className="space-muted">
-            Chargez en 1 clic du démarrage 2 étapes jusqu’à la configuration complète 26 étapes.
+            {t("ui.components.workflows.WorkflowTierGallery.chargez_en_1_clic_du_demarra_c0fe7c")}{" "}
             {willCreateInProject
-              ? " Le chargement crée un nouveau brouillon dans le projet actif."
+              ? t("ui.components.workflows.WorkflowTierGallery.le_chargement_cree_un_nouvea_138641")
               : ""}
           </p>
         </div>
@@ -73,7 +79,7 @@ export const WorkflowTierGallery = memo(function WorkflowTierGallery({
                     className="badge badge-info"
                     data-testid={`tier-preset-current-${preset.id}`}
                   >
-                    Modèle actuel
+                    {t("ui.components.workflows.WorkflowTierGallery.modele_actuel_8d6367")}{" "}
                   </span>
                 ) : null}
               </div>
@@ -87,7 +93,10 @@ export const WorkflowTierGallery = memo(function WorkflowTierGallery({
               <Button
                 className="control-button control-button-primary wf-tier-load-btn"
                 data-testid={`tier-preset-load-${preset.id}`}
-                aria-label={`Charger en 1 clic — ${preset.title}`}
+                aria-label={t(
+                  "ui.components.workflows.WorkflowTierGallery.charger_en_1_clic_p0_1e1056",
+                  { p0: preset.title },
+                )}
                 isDisabled={disabled}
                 onPress={() => {
                   if (hasUnsavedChanges && !confirmExternally) {
@@ -97,7 +106,7 @@ export const WorkflowTierGallery = memo(function WorkflowTierGallery({
                   onLoadPreset(preset);
                 }}
               >
-                Charger en 1 clic
+                {t("ui.components.workflows.WorkflowTierGallery.charger_en_1_clic_eea71c")}{" "}
               </Button>
             </article>
           );
@@ -105,14 +114,21 @@ export const WorkflowTierGallery = memo(function WorkflowTierGallery({
       </div>
       <InlineConfirmDialog
         open={pendingPreset !== null}
-        title="Remplacer les modifications non enregistrées ?"
+        title={t("ui.components.workflows.WorkflowTierGallery.remplacer_les_modifications__51d9f5")}
         description={
           pendingPreset
-            ? `Charger « ${pendingPreset.title} » remplacera vos modifications locales non enregistrées${willCreateInProject ? " et créera un nouveau brouillon dans le projet actif" : ""}.`
+            ? t("ui.components.workflows.WorkflowTierGallery.charger_p0_remplacera_vos_mo_e18ec8", {
+                p0: pendingPreset.title,
+                p1: willCreateInProject
+                  ? " et créera un nouveau brouillon dans le projet actif"
+                  : "",
+              })
             : ""
         }
-        confirmLabel="Remplacer sans enregistrer"
-        cancelLabel="Annuler"
+        confirmLabel={t(
+          "ui.components.workflows.WorkflowTierGallery.remplacer_sans_enregistrer_0a0f83",
+        )}
+        cancelLabel={t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}
         tone="warning"
         testId="tier-gallery-replace-confirm"
         onConfirm={() => {

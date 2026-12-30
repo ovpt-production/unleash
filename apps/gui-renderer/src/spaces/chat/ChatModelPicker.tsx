@@ -48,6 +48,7 @@ import { newUuid } from "../../ipc/uuid";
 import { CommandFeedbackBox, useSpaceCommand } from "../shared";
 import type { AssistantRequest, AssistantTurn, ChatReference } from "./chatViews";
 import { useChatProfilePreference } from "./useChatProfilePreference";
+import { t, useI18n } from "../../i18n";
 
 export function formatFriendlyModelLabel(rawName: string, rawId?: string): string {
   const trimmed = rawName.trim();
@@ -62,7 +63,7 @@ export function formatFriendlyModelLabel(rawName: string, rawId?: string): strin
     idLower === "sovereign-default" ||
     idLower === "sovereign_default"
   ) {
-    return "Modèle par défaut (Souverain)";
+    return t("ui.spaces.chat.ChatModelPicker.modele_par_defaut_souverain_461c9c");
   }
   if (
     /^(?:nvidia\/)?nvidia[-_ ]nemotron[-_ ]3\.5[-_ ]bolt[-_ ](?:e2b[-_ ]2gb|2b)$/i.test(trimmed) ||
@@ -100,19 +101,22 @@ function chatProviderLabel(provider: string): string {
 }
 
 function qualificationLabel(value: string) {
-  return value === "qualified" || value === "ready" ? "Prêt" : "À qualifier";
+  return value === "qualified" || value === "ready"
+    ? t("ui.components.ProviderProfilesPanel.pret_c5e3c2")
+    : t("ui.spaces.chat.ChatModelPicker.a_qualifier_095361");
 }
 
 function localityLabel(
   value: ProviderDataLocality | null,
   placement?: ProviderPlacementClass | null,
 ) {
-  if (placement === "self_hosted_private") return "Auto-hébergé privé";
+  if (placement === "self_hosted_private")
+    return t("ui.components.wizards.ProviderSetupWizard.auto_heberge_prive_ac230c");
   return value === "local_only"
-    ? "Local uniquement"
+    ? t("ui.spaces.chat.ChatModelPicker.local_uniquement_c34324")
     : value === "approved_remote"
-      ? "Distant autorisé (cloud possible)"
-      : "Localité inconnue";
+      ? t("ui.spaces.chat.ChatModelPicker.distant_autorise_cloud_possi_3f29a0")
+      : t("ui.spaces.chat.ChatModelPicker.localite_inconnue_e18f6e");
 }
 
 type ScopedProfile = ProviderProfileRow & { projectId: string | null };
@@ -233,6 +237,7 @@ function EnterpriseChatModelPicker({
   conversationProfile?: AssistantTurn;
   openRequest?: number;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [catalog, setCatalog] = useState<DynamicModelCatalogResponse | null>(null);
@@ -321,36 +326,41 @@ function EnterpriseChatModelPicker({
           errorMessage:
             err instanceof Error
               ? err.message
-              : "Impossible de lire les profils associés aux modèles entreprise.",
+              : t("ui.spaces.chat.ChatModelPicker.impossible_de_lire_les_profi_16278a"),
         });
       });
-  }, [projectId, transport]);
+  }, [projectId, transport, t]);
 
-  const loadModels = useCallback((forceRefresh: boolean) => {
-    modelsAbortRef.current?.abort();
-    const controller = new AbortController();
-    modelsAbortRef.current = controller;
-    const seq = requestSeqRef.current + 1;
-    requestSeqRef.current = seq;
-    if (forceRefresh) setRefreshing(true);
-    else setLoading(true);
-    setErrorMessage(null);
-    void fetchDynamicModels({ refresh: forceRefresh, signal: controller.signal })
-      .then((data) => {
-        if (requestSeqRef.current !== seq || controller.signal.aborted) return;
-        setCatalog(data);
-        setLoading(false);
-        setRefreshing(false);
-      })
-      .catch((err: unknown) => {
-        if (requestSeqRef.current !== seq || controller.signal.aborted) return;
-        setErrorMessage(
-          err instanceof Error ? err.message : "Impossible de lire les modèles entreprise.",
-        );
-        setLoading(false);
-        setRefreshing(false);
-      });
-  }, []);
+  const loadModels = useCallback(
+    (forceRefresh: boolean) => {
+      modelsAbortRef.current?.abort();
+      const controller = new AbortController();
+      modelsAbortRef.current = controller;
+      const seq = requestSeqRef.current + 1;
+      requestSeqRef.current = seq;
+      if (forceRefresh) setRefreshing(true);
+      else setLoading(true);
+      setErrorMessage(null);
+      void fetchDynamicModels({ refresh: forceRefresh, signal: controller.signal })
+        .then((data) => {
+          if (requestSeqRef.current !== seq || controller.signal.aborted) return;
+          setCatalog(data);
+          setLoading(false);
+          setRefreshing(false);
+        })
+        .catch((err: unknown) => {
+          if (requestSeqRef.current !== seq || controller.signal.aborted) return;
+          setErrorMessage(
+            err instanceof Error
+              ? err.message
+              : t("ui.spaces.chat.ChatModelPicker.impossible_de_lire_les_model_eb5d5a"),
+          );
+          setLoading(false);
+          setRefreshing(false);
+        });
+    },
+    [t],
+  );
 
   useEffect(() => {
     loadModels(false);
@@ -524,19 +534,23 @@ function EnterpriseChatModelPicker({
         kind: "error",
         reason:
           profilesState.errorMessage ??
-          "Impossible de lire les profils associés aux modèles entreprise.",
+          t("ui.spaces.chat.ChatModelPicker.impossible_de_lire_les_profi_16278a"),
       };
     }
     if (manualChoiceUnavailable) {
       return {
         kind: "needs_choice",
-        reason: `Le modèle choisi (« ${manualChoice.displayName} ») n’est plus disponible. Sélectionnez un autre modèle.`,
+        reason: t("ui.spaces.chat.ChatModelPicker.le_modele_choisi_p0_n_est_pl_bfdc61", {
+          p0: manualChoice.displayName,
+        }),
       };
     }
     if (manualChoice === null && conversationProfile && pinnedResolution.unavailable) {
       return {
         kind: "needs_choice",
-        reason: `Le modèle du dernier tour (« ${conversationProfile.model} ») n’est plus disponible. Choisissez un autre modèle pour continuer.`,
+        reason: t("ui.spaces.chat.ChatModelPicker.le_modele_du_dernier_tour_p0_f97d06", {
+          p0: conversationProfile.model,
+        }),
       };
     }
     if (activeModels.length === 0) {
@@ -544,14 +558,14 @@ function EnterpriseChatModelPicker({
       return {
         kind: "empty",
         reason: hasInactiveOnly
-          ? "Aucun modèle entreprise actif (tous les modèles du catalogue sont désactivés ou obsolètes)."
-          : "Aucun modèle entreprise actif pour le moment.",
+          ? t("ui.spaces.chat.ChatModelPicker.aucun_modele_entreprise_acti_43a07e")
+          : t("ui.spaces.chat.ChatModelPicker.aucun_modele_entreprise_acti_020def"),
       };
     }
     if (selectableModels.length === 0) {
       return {
         kind: "empty",
-        reason: "Aucun modèle entreprise ne dispose d’un profil compatible dans cet espace.",
+        reason: t("ui.spaces.chat.ChatModelPicker.aucun_modele_entreprise_ne_d_119759"),
       };
     }
     if (selectedModel !== null) {
@@ -559,7 +573,7 @@ function EnterpriseChatModelPicker({
     }
     return {
       kind: "needs_choice",
-      reason: "Choisissez un modèle entreprise pour envoyer votre question.",
+      reason: t("ui.spaces.chat.ChatModelPicker.choisissez_un_modele_entrepr_b79bb7"),
     };
   }, [
     activeModels.length,
@@ -574,6 +588,7 @@ function EnterpriseChatModelPicker({
     profilesState.status,
     selectableModels.length,
     selectedModel,
+    t,
   ]);
 
   useEffect(() => {
@@ -596,12 +611,12 @@ function EnterpriseChatModelPicker({
   const triggerText =
     selectedLabel ??
     (loading || profilesState.status === "loading"
-      ? "Chargement des modèles…"
+      ? t("ui.spaces.chat.ChatModelPicker.chargement_des_modeles_6f00e4")
       : manualChoiceUnavailable
-        ? "Modèle indisponible"
+        ? t("ui.spaces.chat.ChatModelPicker.modele_indisponible_348328")
         : conversationProfile && pinnedResolution.unavailable
-          ? "Choisir un remplaçant"
-          : "Modèle");
+          ? t("ui.spaces.chat.ChatModelPicker.choisir_un_remplacant_3752d4")
+          : t("ui.components.CloudProviderProfileForm.modele_985317"));
 
   return (
     <div className="chat-models" data-testid="chat-enterprise-model-picker">
@@ -610,7 +625,13 @@ function EnterpriseChatModelPicker({
           className="chat-model-pill"
           data-testid="chat-quick-model-trigger"
           isDisabled={writeLocked}
-          aria-label={selectedLabel ? `Choisir un modèle, ${selectedLabel}` : "Choisir un modèle"}
+          aria-label={
+            selectedLabel
+              ? t("ui.spaces.chat.ChatModelPicker.choisir_un_modele_p0_4d206d", {
+                  p0: selectedLabel,
+                })
+              : t("ui.spaces.chat.ChatModelPicker.choisir_un_modele_426a41")
+          }
         >
           <Icon name="cloud" />
           <span className="chat-model-pill-name" title={selectedModel?.id}>
@@ -625,9 +646,14 @@ function EnterpriseChatModelPicker({
           containerPadding={12}
           isNonModal
         >
-          <Dialog className="chat-model-dialog" aria-label="Choisir un modèle">
+          <Dialog
+            className="chat-model-dialog"
+            aria-label={t("ui.spaces.chat.ChatModelPicker.choisir_un_modele_426a41")}
+          >
             <div className="catalog-row">
-              <Heading slot="title">Modèles disponibles</Heading>
+              <Heading slot="title">
+                {t("ui.spaces.chat.ChatModelPicker.modeles_disponibles_125e3e")}
+              </Heading>
               <Button
                 className="chat-text-button"
                 data-testid="chat-models-refresh"
@@ -638,19 +664,25 @@ function EnterpriseChatModelPicker({
                 }}
               >
                 <RefreshCw size={14} strokeWidth={1.85} aria-hidden="true" />
-                <span>{refreshing ? "Actualisation…" : "Actualiser"}</span>
+                <span>
+                  {refreshing
+                    ? "Actualisation…"
+                    : t("ui.components.HierarchyPanel.actualiser_9d3b2a")}
+                </span>
               </Button>
             </div>
             {errorMessage ? (
               <p className="chat-muted" role="alert">
                 {catalog !== null
-                  ? `Actualisation échouée — la liste précédente est conservée. ${errorMessage}`
+                  ? t("ui.spaces.chat.ChatModelPicker.actualisation_echouee_la_lis_3c850f", {
+                      p0: errorMessage,
+                    })
                   : errorMessage}
               </p>
             ) : null}
             {profilesState.status === "loading" ? (
               <p className="chat-muted" role="status">
-                Lecture des profils associés…
+                {t("ui.spaces.chat.ChatModelPicker.lecture_des_profils_associes_255a44")}{" "}
                 {profilesState.pagesLoaded > 0
                   ? ` (${String(profilesState.pagesLoaded)} page${profilesState.pagesLoaded > 1 ? "s" : ""} lue${profilesState.pagesLoaded > 1 ? "s" : ""})`
                   : ""}
@@ -659,25 +691,30 @@ function EnterpriseChatModelPicker({
             {profilesState.status === "error" ? (
               <p className="chat-muted" role="alert">
                 {profilesState.errorMessage ??
-                  "Impossible de lire les profils associés. Actualisez pour réessayer."}
+                  t("ui.spaces.chat.ChatModelPicker.impossible_de_lire_les_profi_25fe48")}
               </p>
             ) : null}
             {manualChoiceUnavailable ? (
               <p className="chat-muted" role="alert" data-testid="chat-enterprise-choice-lost">
-                Le modèle choisi (« {manualChoice.displayName} ») n’est plus disponible.
-                Sélectionnez un remplacement.
+                {t("ui.spaces.chat.ChatModelPicker.le_modele_choisi_db952b")}{" "}
+                {manualChoice.displayName}{" "}
+                {t("ui.spaces.chat.ChatModelPicker.n_est_plus_disponible_select_435e3f")}{" "}
               </p>
             ) : null}
             {manualChoice === null && conversationProfile && pinnedResolution.unavailable ? (
               <p className="chat-muted" role="alert" data-testid="chat-enterprise-pinned-lost">
-                Le modèle du dernier tour (« {conversationProfile.model} ») n’est plus disponible.
-                Choisissez un autre modèle pour continuer.
+                {t("ui.spaces.chat.ChatModelPicker.le_modele_du_dernier_tour_f5ccd5")}{" "}
+                {conversationProfile.model}{" "}
+                {t("ui.spaces.chat.ChatModelPicker.n_est_plus_disponible_choisi_463d9d")}{" "}
               </p>
             ) : null}
             {unmappedCount > 0 ? (
               <p className="chat-muted" role="status">
-                {String(unmappedCount)} modèle{unmappedCount > 1 ? "s" : ""} sans profil compatible
-                dans cet espace ne {unmappedCount > 1 ? "sont" : "est"} pas sélectionnable
+                {String(unmappedCount)} {t("ui.spaces.chat.ChatModelPicker.modele_609247")}
+                {unmappedCount > 1 ? "s" : ""}{" "}
+                {t("ui.spaces.chat.ChatModelPicker.sans_profil_compatible_dans__88624b")}{" "}
+                {unmappedCount > 1 ? "sont" : "est"}{" "}
+                {t("ui.spaces.chat.ChatModelPicker.pas_selectionnable_36fdf7")}{" "}
                 {unmappedCount > 1 ? "s" : ""}.
               </p>
             ) : null}
@@ -685,21 +722,21 @@ function EnterpriseChatModelPicker({
               <p className="chat-muted" role="status">
                 {String(profilesState.suspendedCount)} profil
                 {profilesState.suspendedCount > 1
-                  ? "s suspendus sont écartés"
-                  : " suspendu est écarté"}
+                  ? t("ui.spaces.chat.ChatModelPicker.s_suspendus_sont_ecartes_10b442")
+                  : t("ui.spaces.chat.ChatModelPicker.suspendu_est_ecarte_12aaaa")}
                 .
               </p>
             ) : null}
             {activeModels.length > 0 ? (
               <div className="chat-quick-switch-block">
                 <label className="sr-only" htmlFor="chat-enterprise-model-filter">
-                  Rechercher un modèle
+                  {t("ui.spaces.chat.ChatModelPicker.rechercher_un_modele_e0b52f")}{" "}
                 </label>
                 <input
                   id="chat-enterprise-model-filter"
                   type="search"
                   className="control-input"
-                  placeholder="Rechercher un modèle…"
+                  placeholder={t("ui.spaces.chat.ChatModelPicker.rechercher_un_modele_57af3d")}
                   value={filter}
                   onChange={(event) => {
                     setFilter(event.currentTarget.value);
@@ -708,7 +745,8 @@ function EnterpriseChatModelPicker({
                 {filter.trim().length > 0 ? (
                   <div className="chat-inline" role="status">
                     <span className="chat-muted">
-                      {String(filteredModels.length)} résultat
+                      {String(filteredModels.length)}{" "}
+                      {t("ui.spaces.chat.ChatModelPicker.resultat_b39950")}{" "}
                       {filteredModels.length > 1 ? "s" : ""} sur {String(activeModels.length)}
                     </span>
                     <Button
@@ -717,16 +755,20 @@ function EnterpriseChatModelPicker({
                         setFilter("");
                       }}
                     >
-                      Effacer la recherche
+                      {t(
+                        "ui.components.workflows.GuidedTemplatePicker.effacer_la_recherche_189351",
+                      )}{" "}
                     </Button>
                   </div>
                 ) : null}
                 {filteredModels.length === 0 ? (
-                  <p className="chat-muted">Aucun modèle ne correspond à votre recherche.</p>
+                  <p className="chat-muted">
+                    {t("ui.spaces.chat.ChatModelPicker.aucun_modele_ne_correspond_a_9a10fd")}
+                  </p>
                 ) : (
                   <ul
                     className="chat-quick-model-list"
-                    aria-label="Modèles entreprise actifs"
+                    aria-label={t("banner.modelsActive")}
                     data-testid="chat-enterprise-model-list"
                   >
                     {filteredModels.map((entry) => {
@@ -777,10 +819,14 @@ function EnterpriseChatModelPicker({
                             </span>
                             <span className="provider-badges">
                               {!hasCompatibleProfile && profilesReady ? (
-                                <span className="badge">Aucun profil associé</span>
+                                <span className="badge">
+                                  {t("ui.spaces.chat.ChatModelPicker.aucun_profil_associe_01c536")}
+                                </span>
                               ) : null}
                               {isDefault ? (
-                                <span className="badge badge-success">Par défaut</span>
+                                <span className="badge badge-success">
+                                  {t("ui.components.ProviderProfilesPanel.par_defaut_4550c6")}
+                                </span>
                               ) : null}
                               {capLabels.map((capLabel) => (
                                 <span key={capLabel} className="badge">
@@ -796,19 +842,23 @@ function EnterpriseChatModelPicker({
                 )}
               </div>
             ) : loading ? (
-              <p className="chat-muted">Découverte des modèles entreprise…</p>
+              <p className="chat-muted">
+                {t("ui.spaces.chat.ChatModelPicker.decouverte_des_modeles_entre_8aadee")}
+              </p>
             ) : catalog === null && errorMessage !== null ? (
               <p className="chat-muted">
-                Catalogue indisponible pour le moment. Utilisez Actualiser pour réessayer.
+                {t("ui.spaces.chat.ChatModelPicker.catalogue_indisponible_pour__08d6ec")}{" "}
               </p>
             ) : (
               <p className="chat-muted">
                 {(catalog?.models.length ?? 0) > 0
-                  ? "Aucun modèle entreprise actif pour le moment (toutes les entrées du catalogue sont désactivées ou obsolètes)."
-                  : "Aucun modèle entreprise actif pour le moment."}
+                  ? t("ui.spaces.chat.ChatModelPicker.aucun_modele_entreprise_acti_c5d09f")
+                  : t("ui.spaces.chat.ChatModelPicker.aucun_modele_entreprise_acti_020def")}
               </p>
             )}
-            <p className="chat-muted">Modèles gouvernés par votre entreprise (AI-Guard).</p>
+            <p className="chat-muted">
+              {t("ui.spaces.chat.ChatModelPicker.modeles_gouvernes_par_votre__554d9b")}
+            </p>
           </Dialog>
         </Popover>
       </DialogTrigger>
@@ -830,6 +880,7 @@ export function ChatModelPicker(props: {
   newConversation: boolean;
   openRequest?: number;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const useEnterprisePicker =
     isEnterprisePolicyLocked(runtime.remoteSession) ||
@@ -889,6 +940,7 @@ function LocalChatModelPicker({
   newConversation: boolean;
   openRequest?: number;
 }) {
+  useI18n();
   const runtime = useRuntimeContext();
   const canCreateLocalProfile =
     runtime.allowLocalApiKeys &&
@@ -1070,10 +1122,15 @@ function LocalChatModelPicker({
           model:
             directPreferredRead.data.model ??
             profileDisplayName({
-              model: `Profil ${providerLabel(directPreferredRead.data.provider ?? "modèle")} (v${String(directPreferredRead.data.version)})`,
+              model: t("ui.spaces.chat.ChatModelPicker.profil_p0_v_p1_372c5a", {
+                p0: providerLabel(directPreferredRead.data.provider ?? "modèle"),
+                p1: String(directPreferredRead.data.version),
+              }),
               extraHeaders: directPreferredRead.data.extraHeaders,
             }),
-          provider: directPreferredRead.data.provider ?? "Profil par défaut",
+          provider:
+            directPreferredRead.data.provider ??
+            t("ui.spaces.chat.ChatModelPicker.profil_par_defaut_693c28"),
           qualification: directPreferredRead.data.qualification,
           dataLocality: directPreferredRead.data.dataLocality,
           placementClass: directPreferredRead.data.placementClass,
@@ -1200,9 +1257,7 @@ function LocalChatModelPicker({
   const exactVersion = exact?.version;
   useEffect(() => {
     if (!validOutputLimit) {
-      onValidationError?.(
-        "Longueur maximale de réponse invalide : choisissez un entier entre 1 et 4 096 jetons dans Options de réponse.",
-      );
+      onValidationError?.(t("ui.spaces.chat.ChatModelPicker.longueur_maximale_de_reponse_c54810"));
     } else {
       onValidationError?.(null);
     }
@@ -1302,9 +1357,7 @@ function LocalChatModelPicker({
           item.configurationDigest === exact.configurationDigest,
       );
       if (!current) {
-        setProbeStatus(
-          "L’autorisation d’inventaire a changé. Relisez le profil avant d’actualiser les modèles.",
-        );
+        setProbeStatus(t("ui.spaces.chat.ChatModelPicker.l_autorisation_d_inventaire__a7a411"));
         refresh();
         return;
       }
@@ -1329,7 +1382,7 @@ function LocalChatModelPicker({
       });
       if (receipt) setProbeId(id);
     } catch {
-      setProbeStatus("Impossible de relire l’autorisation de test. Réessayez après actualisation.");
+      setProbeStatus(t("ui.spaces.chat.ChatModelPicker.impossible_de_relire_l_autor_bb6c6e"));
     } finally {
       qualifying.current = false;
       setChecking(false);
@@ -1353,8 +1406,10 @@ function LocalChatModelPicker({
           isDisabled={writeLocked}
           aria-label={
             selected
-              ? `Choisir un modèle, ${formatFriendlyModelLabel(selected.model)}`
-              : "Choisir un modèle"
+              ? t("ui.spaces.chat.ChatModelPicker.choisir_un_modele_p0_4d206d", {
+                  p0: formatFriendlyModelLabel(selected.model),
+                })
+              : t("ui.spaces.chat.ChatModelPicker.choisir_un_modele_426a41")
           }
           {...(!validOutputLimit || selected !== null ? { "aria-describedby": readinessId } : {})}
         >
@@ -1363,19 +1418,19 @@ function LocalChatModelPicker({
             {selected
               ? formatFriendlyModelLabel(selected.model)
               : loading
-                ? "Lecture des modèles…"
-                : "Modèle"}
+                ? t("ui.spaces.chat.ChatModelPicker.lecture_des_modeles_a268fb")
+                : t("ui.components.CloudProviderProfileForm.modele_985317")}
           </span>
           {!validOutputLimit ? (
             <span id={readinessId} className="chat-model-readiness" data-invalid="true">
-              Limite invalide
+              {t("ui.spaces.chat.ChatModelPicker.limite_invalide_1fd0b0")}{" "}
             </span>
           ) : selected ? (
             <span id={readinessId} className="chat-model-readiness">
               {exactSuspended
                 ? "Suspendu"
                 : isProfileDetailQualified(exact)
-                  ? "Prêt"
+                  ? t("ui.components.ProviderProfilesPanel.pret_c5e3c2")
                   : qualificationLabel(exact?.qualification ?? selected.qualification)}
             </span>
           ) : null}
@@ -1388,16 +1443,21 @@ function LocalChatModelPicker({
           containerPadding={12}
           isNonModal
         >
-          <Dialog className="chat-model-dialog" aria-label="Choisir un modèle">
-            <Heading slot="title">Votre modèle</Heading>
+          <Dialog
+            className="chat-model-dialog"
+            aria-label={t("ui.spaces.chat.ChatModelPicker.choisir_un_modele_426a41")}
+          >
+            <Heading slot="title">
+              {t("ui.spaces.chat.ChatModelPicker.votre_modele_926415")}
+            </Heading>
             {preference.error ? (
               <p className="chat-muted" role="status">
-                Préférence de modèle indisponible. Choisissez un profil explicitement.
+                {t("ui.spaces.chat.ChatModelPicker.preference_de_modele_indispo_4debfb")}{" "}
               </p>
             ) : null}
             {directPreferredLoading ? (
               <p className="chat-muted" role="status">
-                Vérification du modèle par défaut…
+                {t("ui.spaces.chat.ChatModelPicker.verification_du_modele_par_d_7e7875")}{" "}
               </p>
             ) : null}
             {!preference.loading &&
@@ -1408,10 +1468,10 @@ function LocalChatModelPicker({
             chosen === null ? (
               <p className="chat-muted" role="status">
                 {directPreferredSuspended
-                  ? "Le modèle par défaut est actuellement suspendu (indisponible). Choisissez un autre profil."
+                  ? t("ui.spaces.chat.ChatModelPicker.le_modele_par_defaut_est_act_3e8511")
                   : directPreferredError
-                    ? "Impossible de vérifier le modèle par défaut pour le moment. Choisissez un profil ou actualisez."
-                    : "La version du modèle par défaut n’est plus disponible. Choisissez un profil."}
+                    ? t("ui.spaces.chat.ChatModelPicker.impossible_de_verifier_le_mo_d818d1")
+                    : t("ui.spaces.chat.ChatModelPicker.la_version_du_modele_par_def_f09c32")}
               </p>
             ) : null}
             {suspendedProfiles.length > 0 ? (
@@ -1426,7 +1486,7 @@ function LocalChatModelPicker({
             {choices.length > 0 ? (
               <div className="chat-quick-switch-block">
                 <SmartField
-                  label="Profil de modèle"
+                  label={t("ui.spaces.ChatSpace.profil_de_modele_2bdf8a")}
                   options={choices.map((profile) => {
                     const availability =
                       profile.subjectStatus === "suspended"
@@ -1452,16 +1512,18 @@ function LocalChatModelPicker({
                       setMandateReference("");
                     }
                   }}
-                  placeholder="Rechercher ou choisir un profil…"
+                  placeholder={t(
+                    "ui.spaces.chat.ChatModelPicker.rechercher_ou_choisir_un_pro_ea423d",
+                  )}
                 />
               </div>
             ) : (
               <p className="chat-muted">
                 {loading
-                  ? "Lecture des profils…"
+                  ? t("ui.components.ProviderProfilesPanel.lecture_des_profils_c76ad9")
                   : unavailable
-                    ? "Lecture des profils indisponible."
-                    : "Aucun modèle configuré."}
+                    ? t("ui.spaces.chat.ChatModelPicker.lecture_des_profils_indispon_6eaa25")
+                    : t("ui.spaces.chat.ChatModelPicker.aucun_modele_configure_d9c9a9")}
               </p>
             )}
             {selected && exact ? (
@@ -1471,7 +1533,7 @@ function LocalChatModelPicker({
                 </p>
                 <p className="chat-muted">
                   {isProfileDetailQualified(exact)
-                    ? "Prêt"
+                    ? t("ui.components.ProviderProfilesPanel.pret_c5e3c2")
                     : qualificationLabel(exact.qualification)}
                 </p>
                 <ProviderProbeOutcome outcome={exact.latestProbeOutcome} />
@@ -1479,16 +1541,20 @@ function LocalChatModelPicker({
                   <details className="chat-technical">
                     <summary>
                       {detectedModels.length}{" "}
-                      {detectedModels.length === 1 ? "modèle détecté" : "modèles détectés"}
+                      {detectedModels.length === 1
+                        ? t("ui.components.ui.ModelCombobox.modele_detecte_5172a4")
+                        : t("ui.components.ui.ModelCombobox.modeles_detectes_0db7a3")}
                     </summary>
-                    <ul aria-label="Modèles détectés">
+                    <ul aria-label={t("ui.spaces.chat.ChatModelPicker.modeles_detectes_3a8e05")}>
                       {detectedModels.map((name) => (
                         <li key={name}>{name}</li>
                       ))}
                     </ul>
                   </details>
                 ) : detectedModels !== null ? (
-                  <p className="chat-muted">Aucun modèle détecté</p>
+                  <p className="chat-muted">
+                    {t("ui.spaces.chat.ChatModelPicker.aucun_modele_detecte_6ab5cd")}
+                  </p>
                 ) : null}
                 {exact.configurationDigest === null ? null : (
                   <Button
@@ -1508,11 +1574,13 @@ function LocalChatModelPicker({
                       setOpen(false);
                     }}
                   >
-                    Citer ce profil
+                    {t("ui.spaces.chat.ChatModelPicker.citer_ce_profil_2a8039")}{" "}
                   </Button>
                 )}
                 <details className="chat-technical" data-testid="chat-profile-admin">
-                  <summary>Administration du profil &amp; inventaire</summary>
+                  <summary>
+                    {t("ui.spaces.chat.ChatModelPicker.administration_du_profil_inv_4b8313")}
+                  </summary>
                   <p className="chat-muted">
                     {chatProviderLabel(selected.provider)} ·{" "}
                     {localityLabel(
@@ -1543,7 +1611,7 @@ function LocalChatModelPicker({
                   ) : null}
                   {available.length > 1 ? (
                     <label className="chat-probe-mandate">
-                      Autorisation de test
+                      {t("ui.spaces.chat.ChatModelPicker.autorisation_de_test_cdbbcd")}{" "}
                       <select
                         className="control-input"
                         value={mandateReference}
@@ -1551,7 +1619,9 @@ function LocalChatModelPicker({
                           setMandateReference(event.currentTarget.value);
                         }}
                       >
-                        <option value="">Choisir une autorisation</option>
+                        <option value="">
+                          {t("ui.spaces.chat.ChatModelPicker.choisir_une_autorisation_0cd495")}
+                        </option>
                         {available.map((item) => (
                           <option key={item.reference} value={item.reference}>
                             {item.principal}
@@ -1565,21 +1635,24 @@ function LocalChatModelPicker({
                     isDisabled={locked || !mandate}
                     onPress={() => void refreshInventory()}
                   >
-                    {checking ? "Actualisation en cours…" : "Actualiser les modèles disponibles"}
+                    {checking
+                      ? "Actualisation en cours…"
+                      : t("ui.spaces.chat.ChatModelPicker.actualiser_les_modeles_dispo_23650d")}
                   </Button>
                   <p className="chat-muted">
-                    Interroge l’inventaire du serveur (sans appel de génération). Pour qualifier la
-                    génération, ouvrez Paramètres → Modèles.
+                    {t("ui.spaces.chat.ChatModelPicker.interroge_l_inventaire_du_se_0e13f5")}{" "}
                   </p>
                   {mandates.state === "loading" ? (
                     <p className="chat-muted" role="status">
-                      Lecture des autorisations de test…
+                      {t("ui.spaces.chat.ChatModelPicker.lecture_des_autorisations_de_e996d8")}{" "}
                     </p>
                   ) : null}
                   {mandates.state === "error" ? (
                     <div className="chat-inline" role="alert">
                       <p className="chat-muted">
-                        Impossible de lire les autorisations de test pour cette version.
+                        {t(
+                          "ui.spaces.chat.ChatModelPicker.impossible_de_lire_les_autor_748249",
+                        )}{" "}
                       </p>
                       <Button
                         className="chat-text-button"
@@ -1587,26 +1660,26 @@ function LocalChatModelPicker({
                           setMandateAttempt((n) => n + 1);
                         }}
                       >
-                        Relire les autorisations
+                        {t("ui.spaces.chat.ChatModelPicker.relire_les_autorisations_18b9c0")}{" "}
                       </Button>
                     </div>
                   ) : null}
                   {mandates.state === "ready" && available.length === 0 ? (
                     <p className="chat-muted">
-                      Aucune autorisation d’inventaire active pour cette version. Accordez un mandat
-                      dans « Paramètres → Modèles » (onglet Détails du profil) ou demandez à un
-                      administrateur habilité.
+                      {t("ui.spaces.chat.ChatModelPicker.aucune_autorisation_d_invent_5b2c11")}{" "}
                     </p>
                   ) : null}
                   {probeId && !observed && !probeTimedOut ? (
                     <p role="status" className="chat-muted">
-                      Inventaire demandé. En attente du résultat du service…
+                      {t("ui.spaces.chat.ChatModelPicker.inventaire_demande_en_attent_52ee06")}{" "}
                     </p>
                   ) : null}
                   {probeId && !observed && probeTimedOut ? (
                     <div className="chat-inline" role="status">
                       <p className="chat-muted">
-                        Le résultat tarde à apparaître. Relisez manuellement le profil.
+                        {t(
+                          "ui.spaces.chat.ChatModelPicker.le_resultat_tarde_a_apparait_592522",
+                        )}{" "}
                       </p>
                       <Button
                         className="chat-text-button"
@@ -1616,18 +1689,21 @@ function LocalChatModelPicker({
                           setDetailPollAttempt((n) => n + 1);
                         }}
                       >
-                        Relire le résultat
+                        {t("ui.components.ProviderProfilesPanel.relire_le_resultat_b74536")}{" "}
                       </Button>
                     </div>
                   ) : null}
                   <dl>
-                    <dt>Version</dt>
+                    <dt>{t("ui.components.VersionBadge.version_2da600")}</dt>
                     <dd>{exact.version}</dd>
-                    <dt>Référence</dt>
+                    <dt>{t("ui.components.charts.ModelCostComparisonChart.reference_f8130b")}</dt>
                     <dd>{exact.reference}</dd>
                     <dt>Empreinte</dt>
-                    <dd>{exact.configurationDigest ?? "Indisponible"}</dd>
-                    <dt>Politique de localité</dt>
+                    <dd>
+                      {exact.configurationDigest ??
+                        t("ui.components.DiffAndReportPanel.indisponible_c04980")}
+                    </dd>
+                    <dt>{t("ui.spaces.chat.ChatModelPicker.politique_de_localite_886193")}</dt>
                     <dd>
                       {localityLabel(
                         exact.dataLocality,
@@ -1640,10 +1716,10 @@ function LocalChatModelPicker({
             ) : selected ? (
               <p className="chat-muted" role="status">
                 {exactSuspended
-                  ? "Ce profil est suspendu et indisponible. Choisissez un autre modèle."
+                  ? t("ui.spaces.chat.ChatModelPicker.ce_profil_est_suspendu_et_in_7244f1")
                   : detail.state === "loading"
-                    ? "Lecture du profil…"
-                    : "Détails du profil indisponibles."}
+                    ? t("ui.spaces.chat.ChatModelPicker.lecture_du_profil_6723f1")
+                    : t("ui.spaces.chat.ChatModelPicker.details_du_profil_indisponib_d8f56c")}
               </p>
             ) : null}
             {probeStatus ? (
@@ -1664,9 +1740,9 @@ function LocalChatModelPicker({
                 setOptionsExpanded(event.currentTarget.open);
               }}
             >
-              <summary>Options de réponse</summary>
+              <summary>{t("ui.spaces.chat.ChatModelPicker.options_de_reponse_32a021")}</summary>
               <label className="chat-probe-mandate">
-                Longueur maximale de réponse (jetons)
+                {t("ui.spaces.chat.ChatModelPicker.longueur_maximale_de_reponse_0c800a")}{" "}
                 <input
                   ref={outputLimitInputRef}
                   type="number"
@@ -1682,9 +1758,11 @@ function LocalChatModelPicker({
                   }}
                 />
               </label>
-              <p>Entre 1 et 4 096 jetons. Le service local applique aussi les limites du profil.</p>
+              <p>{t("ui.spaces.chat.ChatModelPicker.entre_1_et_4_096_jetons_le_s_7beae8")}</p>
               {!validOutputLimit ? (
-                <p role="alert">Choisissez une valeur entière entre 1 et 4 096.</p>
+                <p role="alert">
+                  {t("ui.spaces.chat.ChatModelPicker.choisissez_une_valeur_entier_9d3c22")}
+                </p>
               ) : null}
             </details>
             <div className="chat-inline">
@@ -1697,7 +1775,7 @@ function LocalChatModelPicker({
                     setConfiguring(true);
                   }}
                 >
-                  Ajouter un modèle local
+                  {t("ui.spaces.chat.ChatModelPicker.ajouter_un_modele_local_104349")}{" "}
                 </Button>
               ) : null}
               <Button
@@ -1707,11 +1785,11 @@ function LocalChatModelPicker({
                   onConfigureModel();
                 }}
               >
-                Ouvrir les paramètres
+                {t("ui.spaces.chat.ChatModelPicker.ouvrir_les_parametres_57d49e")}{" "}
               </Button>
               {unavailable || directPreferredError || cursor.personal || cursor.project ? (
                 <Button className="chat-text-button" onPress={refresh}>
-                  Relire les profils
+                  {t("ui.components.ProviderProfilesPanel.relire_les_profils_3671a8")}{" "}
                 </Button>
               ) : null}
               {nextProject ? (
@@ -1721,7 +1799,7 @@ function LocalChatModelPicker({
                     setCursor({ ...cursor, project: nextProject });
                   }}
                 >
-                  Autres profils du projet
+                  {t("ui.spaces.chat.ChatModelPicker.autres_profils_du_projet_e6c1e8")}{" "}
                 </Button>
               ) : null}
               {nextPersonal ? (
@@ -1731,7 +1809,7 @@ function LocalChatModelPicker({
                     setCursor({ ...cursor, personal: nextPersonal });
                   }}
                 >
-                  Autres profils personnels
+                  {t("ui.spaces.chat.ChatModelPicker.autres_profils_personnels_daa41f")}{" "}
                 </Button>
               ) : null}
             </div>
@@ -1746,14 +1824,16 @@ function LocalChatModelPicker({
             setConfiguring(true);
           }}
         >
-          Ajouter un modèle local
+          {t("ui.spaces.chat.ChatModelPicker.ajouter_un_modele_local_104349")}{" "}
         </Button>
       ) : null}
       {configuring && canCreateLocalProfile ? (
         <ModalOverlay className="chat-overlay" isOpen isDismissable onOpenChange={setConfiguring}>
           <Modal className="chat-dialog-shell">
             <Dialog className="chat-dialog">
-              <Heading slot="title">Ajouter un modèle local</Heading>
+              <Heading slot="title">
+                {t("ui.spaces.chat.ChatModelPicker.ajouter_un_modele_local_104349")}
+              </Heading>
               <LocalProviderProfileForm
                 transport={transport}
                 scope={projectId}
@@ -1764,7 +1844,7 @@ function LocalChatModelPicker({
               />
               <div className="chat-inline">
                 <Button className="control-button" onPress={onConfigureModel}>
-                  Ouvrir les paramètres
+                  {t("ui.spaces.chat.ChatModelPicker.ouvrir_les_parametres_57d49e")}{" "}
                 </Button>
                 <Button
                   className="chat-text-button"
@@ -1772,7 +1852,7 @@ function LocalChatModelPicker({
                     setConfiguring(false);
                   }}
                 >
-                  Fermer
+                  {t("shell.close")}{" "}
                 </Button>
               </div>
             </Dialog>

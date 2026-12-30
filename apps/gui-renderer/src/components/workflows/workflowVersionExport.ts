@@ -3,6 +3,7 @@
 import type { TransportAdapter } from "../../ipc/types";
 import { UUID_PATTERN } from "../../ipc/uuid";
 import { asOptionalRecord, asRecord, type SpaceCommandState } from "../../spaces/shared";
+import { t } from "../../i18n";
 
 const SHA256_PATTERN = "sha256:[0-9a-f]{64}";
 export const VERSION_DIGEST = new RegExp(`^${SHA256_PATTERN}$`, "u");
@@ -87,7 +88,10 @@ async function readVersionExport(
   artifactVersionKey: string = versionId,
 ): Promise<Record<string, unknown>> {
   const [, exportId, exportDigest] = EXPORT_REF.exec(reference) ?? [];
-  if (!exportId || !exportDigest) throw new Error("Référence de l’export invalide.");
+  if (!exportId || !exportDigest)
+    throw new Error(
+      t("ui.components.workflows.workflowVersionExport.reference_de_l_export_invali_a84521"),
+    );
 
   let bytes: Uint8Array<ArrayBuffer> | null = null;
   let offset = 0;
@@ -114,10 +118,14 @@ async function readVersionExport(
       typeof block.data_base64 !== "string" ||
       block.data_base64.length > 4 * Math.ceil(BLOCK_BYTES / 3)
     ) {
-      throw new Error("L’artefact relu ne correspond pas au reçu d’export.");
+      throw new Error(
+        t("ui.components.workflows.workflowVersionExport.l_artefact_relu_ne_correspon_5fc5b5"),
+      );
     }
     if (size > MAX_BUNDLE_BYTES) {
-      throw new Error("L’export dépasse la taille que cette vue peut afficher.");
+      throw new Error(
+        t("ui.components.workflows.workflowVersionExport.l_export_depasse_la_taille_q_ded9a2"),
+      );
     }
     const data = atob(block.data_base64);
     const end = offset + data.length;
@@ -127,7 +135,9 @@ async function readVersionExport(
       data.length !== Math.min(BLOCK_BYTES, size - offset) ||
       block.next_offset_bytes !== (end < size ? end : null)
     ) {
-      throw new Error("Le bloc de l’export est incomplet ou hors séquence.");
+      throw new Error(
+        t("ui.components.workflows.workflowVersionExport.le_bloc_de_l_export_est_inco_eba334"),
+      );
     }
     for (let index = 0; index < data.length; index += 1) {
       bytes[offset + index] = data.charCodeAt(index);
@@ -141,7 +151,10 @@ async function readVersionExport(
   if (webCrypto.subtle) {
     const hash = new Uint8Array(await webCrypto.subtle.digest("SHA-256", bytes));
     const hex = Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
-    if (exportDigest !== `sha256:${hex}`) throw new Error("Empreinte de l’export incohérente.");
+    if (exportDigest !== `sha256:${hex}`)
+      throw new Error(
+        t("ui.components.workflows.workflowVersionExport.empreinte_de_l_export_incohe_6ebccd"),
+      );
   }
   const bundle = asRecord(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   const target = asOptionalRecord(bundle.target_ref);
@@ -159,7 +172,9 @@ async function readVersionExport(
       artifactVersionKey ||
     artifact.content_hash !== versionDigest
   ) {
-    throw new Error("L’export ne correspond pas à la version demandée.");
+    throw new Error(
+      t("ui.components.workflows.workflowVersionExport.l_export_ne_correspond_pas_a_cc3cb4"),
+    );
   }
   return asRecord(artifact.document);
 }

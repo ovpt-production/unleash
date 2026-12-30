@@ -20,6 +20,7 @@ import {
   readWorkflowExportRef,
   VERSION_DIGEST,
 } from "./workflowVersionExport";
+import { t, useI18n } from "../../i18n";
 
 type RegistryKind = "role" | "skill";
 type RegistryTarget = {
@@ -87,6 +88,7 @@ function RegistryContractExcerpt({
   exportHint: string;
   children: (value: Record<string, unknown>) => ReactNode;
 }) {
+  useI18n();
   const { remoteSession } = useRuntimeContext();
   const readOnlySession = remoteSession?.read_only === true;
   const command = useSpaceCommand(transport);
@@ -132,8 +134,14 @@ function RegistryContractExcerpt({
             reference,
             attempt: readAttempt,
             error: invalidContent
-              ? `Contenu d’export non conforme : ${details.message}`
-              : `Lecture temporairement impossible (${details.message}).`,
+              ? t(
+                  "ui.components.workflows.WorkflowRoleContract.contenu_d_export_non_conform_702230",
+                  { p0: details.message },
+                )
+              : t(
+                  "ui.components.workflows.WorkflowRoleContract.lecture_temporairement_impos_3bc6b1",
+                  { p0: details.message },
+                ),
             invalidContent,
           });
         }
@@ -150,8 +158,9 @@ function RegistryContractExcerpt({
       {!reference ? (
         readOnlySession ? (
           <p className="space-muted" role="status">
-            La consultation détaillée nécessite un export local, indisponible en session lecture
-            seule.
+            {t(
+              "ui.components.workflows.WorkflowRoleContract.la_consultation_detaillee_ne_b73ae0",
+            )}{" "}
           </p>
         ) : (
           <>
@@ -185,11 +194,13 @@ function RegistryContractExcerpt({
               setReadAttempt((value) => value + 1);
             }}
           >
-            Relire l’export
+            {t("ui.components.workflows.PublishedWorkflowGraph.relire_l_export_ffa4cd")}{" "}
           </Button>
         </div>
       ) : (
-        <p role="status">Lecture du document…</p>
+        <p role="status">
+          {t("ui.components.workflows.WorkflowRoleContract.lecture_du_document_f74989")}
+        </p>
       )}
       <CommandFeedbackBox
         state={command.state}
@@ -207,7 +218,9 @@ function RegistryContractExcerpt({
 
 const schemaTypes: Readonly<Record<string, string>> = {
   array: "liste",
-  boolean: "booléen",
+  get boolean() {
+    return t("ui.components.workflows.WorkflowRoleContract.booleen_d28d98");
+  },
   integer: "entier",
   null: "nul",
   number: "nombre",
@@ -216,6 +229,7 @@ const schemaTypes: Readonly<Record<string, string>> = {
 };
 
 function SchemaFields({ label, value }: { label: string; value: unknown }) {
+  useI18n();
   const schema = asOptionalRecord(value);
   if (!schema) return null;
   const properties = Object.entries(asOptionalRecord(schema.properties) ?? {});
@@ -238,17 +252,26 @@ function SchemaFields({ label, value }: { label: string; value: unknown }) {
           })}
         </ul>
       ) : (
-        <p className="space-muted">Aucun champ nommé déclaré.</p>
+        <p className="space-muted">
+          {t("ui.components.workflows.WorkflowRoleContract.aucun_champ_nomme_declare_6f0941")}
+        </p>
       )}
     </div>
   );
 }
 
 export function WorkflowContractSchemas({ input, output }: { input: unknown; output: unknown }) {
+  useI18n();
   return (
     <>
-      <SchemaFields label="Entrées attendues" value={input} />
-      <SchemaFields label="Sorties prévues" value={output} />
+      <SchemaFields
+        label={t("ui.components.workflows.WorkflowRoleContract.entrees_attendues_10a3c2")}
+        value={input}
+      />
+      <SchemaFields
+        label={t("ui.components.workflows.WorkflowRoleContract.sorties_prevues_ba5b8a")}
+        value={output}
+      />
     </>
   );
 }
@@ -280,6 +303,7 @@ function WorkflowSkillContract({
   scopeKind: string;
   owner: string;
 }) {
+  useI18n();
   const [cursor, setCursor] = useState<string | null>(null);
   const [pagesLoaded, setPagesLoaded] = useState(1);
   const [retryAttempt, setRetryAttempt] = useState(0);
@@ -352,7 +376,9 @@ function WorkflowSkillContract({
           transport={transport}
           projectId={projectId}
           target={exact}
-          label="Exporter et afficher les entrées et sorties"
+          label={t(
+            "ui.components.workflows.WorkflowRoleContract.exporter_et_afficher_les_ent_50b138",
+          )}
           exportHint="Crée un export local expurgé pour consulter les schémas d’entrée et de sortie."
         >
           {(document) => {
@@ -360,30 +386,41 @@ function WorkflowSkillContract({
             return skill?.skill_id === id && skill.version === version ? (
               <WorkflowContractSchemas input={skill.input_schema} output={skill.output_schema} />
             ) : (
-              <p className="space-muted">Schémas indisponibles pour cette compétence.</p>
+              <p className="space-muted">
+                {t(
+                  "ui.components.workflows.WorkflowRoleContract.schemas_indisponibles_pour_c_bc348e",
+                )}
+              </p>
             );
           }}
         </RegistryContractExcerpt>
       ) : readError ? (
         <div className="space-error-box space-actions" role="alert">
-          <span>Erreur lors de la lecture de la compétence ({readError.message}).</span>
+          <span>
+            {t("ui.components.workflows.WorkflowRoleContract.erreur_lors_de_la_lecture_de_9a481d")}
+            {readError.message}).
+          </span>
           <Button
             className="control-button"
             onPress={() => {
               setRetryAttempt((n) => n + 1);
             }}
           >
-            Réessayer
+            {t("errorBoundary.retry")}{" "}
           </Button>
         </div>
       ) : candidates.state === "loading" ||
         shouldAutoAdvance ||
         (matchedVersionId && reading.state === "loading") ? (
-        <p role="status">Recherche de la compétence…</p>
+        <p role="status">
+          {t("ui.components.workflows.WorkflowRoleContract.recherche_de_la_competence_88a1bc")}
+        </p>
       ) : !matchedVersionId && nextCursor !== null ? (
         <div className="space-actions">
           <p className="space-muted" role="status">
-            Liste partielle : la compétence exacte n’a pas encore été trouvée sur les pages lues.
+            {t(
+              "ui.components.workflows.WorkflowRoleContract.liste_partielle_la_competenc_b06ab0",
+            )}{" "}
           </p>
           <Button
             className="control-button"
@@ -392,11 +429,13 @@ function WorkflowSkillContract({
               setPagesLoaded((count) => count + 1);
             }}
           >
-            Poursuivre la recherche
+            {t("ui.components.workflows.WorkflowRoleContract.poursuivre_la_recherche_409a8c")}{" "}
           </Button>
         </div>
       ) : (
-        <p className="space-muted">La compétence exacte est indisponible dans ce registre.</p>
+        <p className="space-muted">
+          {t("ui.components.workflows.WorkflowRoleContract.la_competence_exacte_est_ind_cd9d2d")}
+        </p>
       )}
     </div>
   );
@@ -413,6 +452,7 @@ export function WorkflowRoleContract({
   id: string;
   version: number;
 }) {
+  useI18n();
   const [roleRetryAttempt, setRoleRetryAttempt] = useState(0);
   const request = useMemo<GuiQueryInput>(
     () => ({
@@ -422,7 +462,12 @@ export function WorkflowRoleContract({
     [projectId, id, version],
   );
   const reading = useIpcRead(transport, "GetRoleVersion", request, asRecord, roleRetryAttempt);
-  if (reading.state === "loading") return <p role="status">Lecture du rôle publié…</p>;
+  if (reading.state === "loading")
+    return (
+      <p role="status">
+        {t("ui.components.workflows.WorkflowRoleContract.lecture_du_role_publie_52ec37")}
+      </p>
+    );
   if (reading.state === "error") {
     const isNotFound = reading.code === "NotFoundOrHidden" || reading.code === "NotFound";
     if (isNotFound) {
@@ -432,14 +477,18 @@ export function WorkflowRoleContract({
           role="status"
           data-testid="workflow-role-not-found"
         >
-          <span>Le rôle demandé (v{String(version)}) est introuvable dans ce registre.</span>
+          <span>
+            {t("ui.components.workflows.WorkflowRoleContract.le_role_demande_v_70582e")}
+            {String(version)}
+            {t("ui.components.workflows.WorkflowRoleContract.est_introuvable_dans_ce_regi_d774c1")}
+          </span>
           <Button
             className="control-button"
             onPress={() => {
               setRoleRetryAttempt((n) => n + 1);
             }}
           >
-            Relire le rôle
+            {t("ui.components.workflows.WorkflowRoleContract.relire_le_role_bd0428")}{" "}
           </Button>
         </div>
       );
@@ -450,26 +499,36 @@ export function WorkflowRoleContract({
         role="alert"
         data-testid="workflow-role-read-error"
       >
-        <span>Impossible de lire le rôle publié ({reading.message ?? "erreur de lecture"}).</span>
+        <span>
+          {t("ui.components.workflows.WorkflowRoleContract.impossible_de_lire_le_role_p_6273d6")}
+          {reading.message ?? "erreur de lecture"}).
+        </span>
         <Button
           className="control-button"
           onPress={() => {
             setRoleRetryAttempt((n) => n + 1);
           }}
         >
-          Réessayer
+          {t("errorBoundary.retry")}{" "}
         </Button>
       </div>
     );
   }
   const target = registryTarget(reading.data, "role", { id, version });
   if (!target)
-    return <p className="space-muted">Le rôle relu diffère de la version sélectionnée.</p>;
+    return (
+      <p className="space-muted">
+        {t("ui.components.workflows.WorkflowRoleContract.le_role_relu_differe_de_la_v_014a04")}
+      </p>
+    );
   const ref = asOptionalRecord(asOptionalRecord(reading.data.model_policy)?.policy_ref);
   const policyId = readString(ref ?? {}, "id");
   const policyVersion = readNumber(ref ?? {}, "version", 0);
   return (
-    <section aria-label="Contrat du rôle" className="visual-workflow-group">
+    <section
+      aria-label={t("ui.components.workflows.WorkflowRoleContract.contrat_du_role_9ec262")}
+      className="visual-workflow-group"
+    >
       <CatalogMeta
         rows={[
           [
@@ -485,7 +544,9 @@ export function WorkflowRoleContract({
         transport={transport}
         projectId={projectId}
         target={target}
-        label="Exporter et afficher la compétence du rôle"
+        label={t(
+          "ui.components.workflows.WorkflowRoleContract.exporter_et_afficher_la_comp_b8bec5",
+        )}
         exportHint="Crée un export local expurgé pour lire la compétence d’entrée de ce rôle."
       >
         {(document) => {
@@ -510,7 +571,11 @@ export function WorkflowRoleContract({
               owner={owner}
             />
           ) : (
-            <p className="space-muted">Aucune compétence d’entrée exploitable pour ce rôle.</p>
+            <p className="space-muted">
+              {t(
+                "ui.components.workflows.WorkflowRoleContract.aucune_competence_d_entree_e_aa9aa6",
+              )}
+            </p>
           );
         }}
       </RegistryContractExcerpt>

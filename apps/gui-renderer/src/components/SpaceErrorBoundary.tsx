@@ -2,6 +2,7 @@
 
 import { Component, type ReactNode } from "react";
 import { Button } from "react-aria-components";
+import { useI18n } from "../i18n";
 import { resetFailedLazySpaces } from "../spaces/lazySpaces";
 
 type SpaceErrorBoundaryProps = {
@@ -14,6 +15,46 @@ type SpaceErrorBoundaryProps = {
 type SpaceErrorBoundaryState = {
   error: Error | null;
 };
+
+function SpaceErrorFallback({
+  spaceLabel,
+  errorMessage,
+  onRetry,
+  onReturnHome,
+}: {
+  readonly spaceLabel?: string;
+  readonly errorMessage: string;
+  readonly onRetry: () => void;
+  readonly onReturnHome?: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <section className="space-error-boundary" role="alert">
+      <h2>
+        {spaceLabel
+          ? t("errorBoundary.titleWithSpace", { space: spaceLabel })
+          : t("errorBoundary.titleGeneric")}
+      </h2>
+      <p className="space-error-boundary-detail">{t("errorBoundary.detail")}</p>
+      <div className="space-error-boundary-actions">
+        <Button className="control-button control-button-primary" onPress={onRetry}>
+          {t("errorBoundary.retry")}
+        </Button>
+        {onReturnHome ? (
+          <Button className="control-button" onPress={onReturnHome}>
+            {t("errorBoundary.returnHome")}
+          </Button>
+        ) : null}
+      </div>
+      {errorMessage ? (
+        <details className="space-muted">
+          <summary>{t("errorBoundary.technicalDetails")}</summary>
+          <code className="mono">{errorMessage}</code>
+        </details>
+      ) : null}
+    </section>
+  );
+}
 
 export class SpaceErrorBoundary extends Component<
   SpaceErrorBoundaryProps,
@@ -52,33 +93,12 @@ export class SpaceErrorBoundary extends Component<
     }
 
     return (
-      <section className="space-error-boundary" role="alert">
-        <h2>
-          {this.props.spaceLabel
-            ? `Impossible d’afficher ${this.props.spaceLabel}`
-            : "Impossible d’afficher cet espace"}
-        </h2>
-        <p className="space-error-boundary-detail">
-          L’affichage de cette vue a échoué de manière inattendue. Si une opération était en cours,
-          vérifiez son état réel avant toute nouvelle tentative.
-        </p>
-        <div className="space-error-boundary-actions">
-          <Button className="control-button control-button-primary" onPress={this.handleRetry}>
-            Réessayer
-          </Button>
-          {this.props.onReturnHome ? (
-            <Button className="control-button" onPress={this.handleReturnHome}>
-              Retour à l’Accueil
-            </Button>
-          ) : null}
-        </div>
-        {error.message ? (
-          <details className="space-muted">
-            <summary>Détails techniques</summary>
-            <code className="mono">{error.message}</code>
-          </details>
-        ) : null}
-      </section>
+      <SpaceErrorFallback
+        {...(this.props.spaceLabel ? { spaceLabel: this.props.spaceLabel } : {})}
+        errorMessage={error.message}
+        onRetry={this.handleRetry}
+        {...(this.props.onReturnHome ? { onReturnHome: this.handleReturnHome } : {})}
+      />
     );
   }
 }

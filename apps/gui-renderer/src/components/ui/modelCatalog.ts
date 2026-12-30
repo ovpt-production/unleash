@@ -2,6 +2,7 @@
 
 import type { ProviderDataLocality, ProviderPlacementClass } from "../../ipc/providerProfileViews";
 import type { SovereigntyTier } from "./PlacementBadge";
+import { t } from "../../i18n";
 
 export type ModelCapability = "tools" | "vision" | "reasoning";
 
@@ -39,7 +40,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "ollama",
     providerKind: "ollama",
     name: "Ollama",
-    subtitle: "Exécution locale rapide sur votre machine",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.execution_locale_rapide_sur__aa3138");
+    },
     family: "local",
     dialect: "ollama_chat",
     defaultEndpoint: "http://127.0.0.1:11434",
@@ -80,7 +83,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "llama_cpp",
     providerKind: "llama_cpp",
     name: "llama.cpp",
-    subtitle: "Serveur léger GGUF haute performance",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.serveur_leger_gguf_haute_per_fcdc41");
+    },
     family: "local",
     dialect: "openai_chat_completions",
     defaultEndpoint: "http://127.0.0.1:8080/v1",
@@ -99,7 +104,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "mlx",
     providerKind: "mlx",
     name: "MLX (Apple Silicon)",
-    subtitle: "Inférence optimisée sur puce Apple M1/M2/M3/M4",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.inference_optimisee_sur_puce_835155");
+    },
     family: "local",
     dialect: "openai_chat_completions",
     defaultEndpoint: "http://127.0.0.1:8080/v1",
@@ -119,7 +126,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "vllm",
     providerKind: "vllm",
     name: "vLLM",
-    subtitle: "Serveur GPU d’entreprise à haut débit (CA privée / mTLS)",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.serveur_gpu_d_entreprise_a_h_f7a573");
+    },
     family: "self_hosted",
     dialect: "openai_chat_completions",
     defaultEndpoint: "https://vllm.internal/v1",
@@ -138,7 +147,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "sglang",
     providerKind: "sglang",
     name: "SGLang",
-    subtitle: "Moteur d’inférence structurée auto-hébergé",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.moteur_d_inference_structure_8fe5c1");
+    },
     family: "self_hosted",
     dialect: "openai_chat_completions",
     defaultEndpoint: "https://sglang.internal/v1",
@@ -170,7 +181,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "litellm",
     providerKind: "litellm",
     name: "LiteLLM Proxy",
-    subtitle: "Passerelle unifiée interne multi-fournisseurs",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.passerelle_unifiee_interne_m_d22778");
+    },
     family: "self_hosted",
     dialect: "openai_chat_completions",
     defaultEndpoint: "https://litellm.internal/v1",
@@ -189,7 +202,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "openai_compatible",
     providerKind: "openai_compatible",
     name: "Passerelle compatible OpenAI",
-    subtitle: "Serveur interne ou proxy privé respectant /v1",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.serveur_interne_ou_proxy_pri_9f7938");
+    },
     family: "self_hosted",
     dialect: "openai_chat_completions",
     defaultEndpoint: "https://llm.internal/v1",
@@ -205,7 +220,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "aifm_relay",
     providerKind: "aifm_relay",
     name: "Relais d’entreprise managé",
-    subtitle: "Relais interne sans clé côté poste",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.relais_interne_sans_cle_cote_814c9c");
+    },
     family: "self_hosted",
     dialect: "openai_chat_completions",
     defaultEndpoint: "https://relay.internal/v1",
@@ -226,7 +243,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "gemini",
     providerKind: "google_gemini",
     name: "Google Gemini",
-    subtitle: "Modèles Neon, Carbon, Gemini 2.5 & 3 via API native",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.modeles_neon_carbon_gemini_2_f74ceb");
+    },
     family: "cloud",
     dialect: "google_gemini_native",
     defaultEndpoint: "https://generativelanguage.googleapis.com",
@@ -285,7 +304,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "openai",
     providerKind: "openai",
     name: "OpenAI",
-    subtitle: "Familles GPT-6 & GPT-5 via API chiffrée",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.familles_gpt_6_gpt_5_via_api_488b11");
+    },
     family: "cloud",
     dialect: "openai_responses",
     defaultEndpoint: "https://api.openai.com/v1",
@@ -355,7 +376,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "openrouter",
     providerKind: "openrouter",
     name: "OpenRouter",
-    subtitle: "Catalogue multi-modèles unifié compatible OpenAI",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.catalogue_multi_modeles_unif_86c200");
+    },
     family: "cloud",
     dialect: "openai_chat_completions",
     defaultEndpoint: "https://openrouter.ai/api/v1",
@@ -408,7 +431,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "mistral",
     providerKind: "mistral",
     name: "Mistral AI",
-    subtitle: "Modèles européens Mistral & Devstral",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.modeles_europeens_mistral_de_7f3c35");
+    },
     family: "cloud",
     dialect: "openai_chat_completions",
     defaultEndpoint: "https://api.mistral.ai/v1",
@@ -442,14 +467,20 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
 ];
 
 export const CAPABILITY_LABELS: Readonly<Record<ModelCapability, string>> = {
-  tools: "Outils",
+  get tools() {
+    return t("ui.components.ui.modelCatalog.outils_e1fe47");
+  },
   vision: "Vision",
   reasoning: "Raisonnement",
 };
 
 export const SOVEREIGNTY_LABELS: Readonly<Record<SovereigntyTier, string>> = {
-  local: "Local",
-  self_hosted: "Auto-hébergé",
+  get local() {
+    return t("ui.components.ui.modelCatalog.local_dc99d5");
+  },
+  get self_hosted() {
+    return t("ui.components.ui.modelCatalog.auto_heberge_868c44");
+  },
   cloud: "Cloud",
 };
 

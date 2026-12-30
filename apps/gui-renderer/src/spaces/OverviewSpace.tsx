@@ -2,6 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
+import { useI18n } from "../i18n";
 import { HierarchyPanel } from "../components/HierarchyPanel";
 import { Icon } from "../components/Icons";
 import { ShellIcon } from "../components/ShellIcon";
@@ -162,6 +163,7 @@ export function OverviewSpace({
   onOpenTarget?: (target: NavigationTarget, event?: TimelineEventItem) => void;
   onCreateAgent?: (level?: AgentNode["level"]) => void;
 }) {
+  const { t } = useI18n();
   const headingId = useId();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
@@ -676,9 +678,11 @@ export function OverviewSpace({
   // AUI-4629 : expliciter le périmètre combiné des modèles dans la carte d’activité.
   const modelsScopeLabel = projectId
     ? projectsDir.selectedProject?.name
-      ? `Utilisateur et projet ${projectsDir.selectedProject.name}`
-      : "Utilisateur et projet courant"
-    : "Portée utilisateur";
+      ? t("ui.spaces.OverviewSpace.utilisateur_et_projet_p0_61d2db", {
+          p0: projectsDir.selectedProject.name,
+        })
+      : t("ui.spaces.OverviewSpace.utilisateur_et_projet_couran_122a85")
+    : t("ui.spaces.OverviewSpace.portee_utilisateur_2527e1");
   const profilesLoading =
     profilesRead.state === "loading" ||
     (projectId !== null && projectProfilesRead.state === "loading");
@@ -707,13 +711,13 @@ export function OverviewSpace({
   const stats = displayedOverview
     ? [
         {
-          label: "Projets",
+          label: t("ui.spaces.OverviewSpace.projets_b1e8cd"),
           value: displayedOverview.projectsCount,
           kind: "project" as const,
           icon: "workspaces" as const,
         },
         {
-          label: "Objectifs actifs",
+          label: t("ui.spaces.OverviewSpace.objectifs_actifs_12c02a"),
           value: displayedOverview.activeGoalsCount,
           kind: "goal" as const,
           icon: "overview" as const,
@@ -725,7 +729,7 @@ export function OverviewSpace({
           icon: "conversations" as const,
         },
         {
-          label: "Exécutions non terminées",
+          label: t("ui.components.WorkflowRunPanel.executions_non_terminees_39ce33"),
           value: displayedOverview.activeRunsCount,
           kind: "run" as const,
           icon: "workflows" as const,
@@ -736,24 +740,28 @@ export function OverviewSpace({
   const modelStepMessage = enterpriseManaged
     ? enterpriseModelLabel
       ? enterpriseModelVerified
-        ? `Modèle gouverné vérifié : ${enterpriseModelLabel}.`
+        ? t("ui.spaces.OverviewSpace.modele_gouverne_verifie_p0_ed67ee", {
+            p0: enterpriseModelLabel,
+          })
         : hasVerifiedQualifiedModel
-          ? "Un profil gouverné est prêt ; le modèle d’organisation configuré n’est pas encore vérifié."
+          ? t("ui.spaces.OverviewSpace.un_profil_gouverne_est_pret__5654b8")
           : enterpriseRelayConfigured
-            ? `Relais d’entreprise configuré (${enterpriseModelLabel}) — disponibilité non vérifiée.`
-            : "Modèles gérés par l’organisation — aucun relais ni profil vérifié (disponibilité inconnue)."
+            ? t("ui.spaces.OverviewSpace.relais_d_entreprise_configur_3594b9", {
+                p0: enterpriseModelLabel,
+              })
+            : t("ui.spaces.OverviewSpace.modeles_geres_par_l_organisa_98385e")
       : hasVerifiedQualifiedModel
-        ? "Un modèle gouverné vérifié est prêt."
+        ? t("ui.spaces.OverviewSpace.un_modele_gouverne_verifie_e_69dad4")
         : enterpriseRelayConfigured
-          ? "Relais d’entreprise configuré — disponibilité non vérifiée."
-          : "Modèles gérés par l’organisation — aucun relais ni profil vérifié (disponibilité inconnue)."
+          ? t("ui.spaces.OverviewSpace.relais_d_entreprise_configur_111194")
+          : t("ui.spaces.OverviewSpace.modeles_geres_par_l_organisa_98385e")
     : hasVerifiedQualifiedModel
-      ? "Un modèle prêt à l’emploi est disponible."
+      ? t("ui.spaces.OverviewSpace.un_modele_pret_a_l_emploi_es_1decd6")
       : profilesStillLoading && !anyProfileReadError
-        ? "Vérification des modèles en cours…"
+        ? t("ui.spaces.OverviewSpace.verification_des_modeles_en__ffc90a")
         : modelVerificationUnknown
-          ? "Disponibilité des modèles non vérifiée (lecture partielle ou indisponible)."
-          : "Ajoutez un modèle local ou cloud pour démarrer.";
+          ? t("ui.spaces.OverviewSpace.disponibilite_des_modeles_no_d1667c")
+          : t("ui.spaces.OverviewSpace.ajoutez_un_modele_local_ou_c_246c5b");
 
   const handleToggleGuidedSetup = useCallback(() => {
     const nextOpen = !showGuidedSetup;
@@ -770,22 +778,24 @@ export function OverviewSpace({
       aria-labelledby={headingId}
     >
       <div className="panel-header orchestration-header">
-        <h2 id={headingId} className="panel-title">
-          Vue d’ensemble
-        </h2>
+        <h1 id={headingId} className="panel-title">
+          {t("ui.spaces.OverviewSpace.vue_d_ensemble_de0d96")}{" "}
+        </h1>
         <Button className="control-button" onPress={refresh}>
           {isLoaded
-            ? "Actualiser la vue"
+            ? t("ui.spaces.OverviewSpace.actualiser_la_vue_011f62")
             : daemonDisconnected
-              ? "Reconnecter avant de charger"
-              : "Charger la vue"}
+              ? t("ui.spaces.OverviewSpace.reconnecter_avant_de_charger_1cf5b2")
+              : t("ui.spaces.OverviewSpace.charger_la_vue_1df8c4")}
         </Button>
       </div>
       {showQuickstart ? (
-        <section className="overview-quickstart" aria-label="Démarrer en 3 étapes">
+        <section className="overview-quickstart" aria-label={t("chat.quickstart.title")}>
           <div className="overview-quickstart-header">
-            <h3>Démarrer en 3 étapes</h3>
-            <span className="space-muted">Mise en route guidée</span>
+            <h3>{t("chat.quickstart.title")}</h3>
+            <span className="space-muted">
+              {t("ui.spaces.OverviewSpace.mise_en_route_guidee_8774ff")}
+            </span>
           </div>
           <ol className="overview-quickstart-steps">
             <li className="overview-quickstart-step" data-done={hasVerifiedQualifiedModel}>
@@ -794,17 +804,19 @@ export function OverviewSpace({
                   <span className="overview-quickstart-index" aria-hidden="true">
                     {hasVerifiedQualifiedModel ? <Icon name="check" /> : "1"}
                   </span>
-                  <strong>Modèle IA</strong>
+                  <strong>{t("ui.components.ui.ModelCombobox.modele_ia_a6fcac")}</strong>
                 </div>
                 <p>{modelStepMessage}</p>
               </div>
               {enterpriseManaged ? (
-                <span className="badge badge-success">Gouverné par l’entreprise</span>
+                <span className="badge badge-success">
+                  {t("ui.spaces.OverviewSpace.gouverne_par_l_entreprise_82e413")}
+                </span>
               ) : (
                 <div className="space-actions">
                   {modelVerificationUnknown ? (
                     <Button className="control-button" onPress={refresh}>
-                      Revérifier les modèles
+                      {t("ui.spaces.OverviewSpace.reverifier_les_modeles_1c0dad")}{" "}
                     </Button>
                   ) : null}
                   <Button
@@ -821,7 +833,7 @@ export function OverviewSpace({
                       }
                     }}
                   >
-                    Configurer un modèle IA
+                    {t("ui.components.ui.AiLogicAssistModal.configurer_un_modele_ia_8092bf")}{" "}
                   </Button>
                 </div>
               )}
@@ -832,12 +844,10 @@ export function OverviewSpace({
                   <span className="overview-quickstart-index" aria-hidden="true">
                     {hasProjects ? <Icon name="check" /> : "2"}
                   </span>
-                  <strong>Projet</strong>
+                  <strong>{t("ui.components.WorkflowRunPanel.projet_a9de3a")}</strong>
                 </div>
                 <p>
-                  {hasProjects
-                    ? "Un projet actif est disponible."
-                    : "Créez votre premier espace de travail."}
+                  {hasProjects ? "Un projet actif est disponible." : t("overview.firstProjectStep")}
                 </p>
               </div>
               {/* AUI-3188 : quand un projet actif existe déjà, orienter vers sa consultation et distinguer une nouvelle création. */}
@@ -857,7 +867,7 @@ export function OverviewSpace({
                       }
                     }}
                   >
-                    Consulter le projet actif
+                    {t("ui.spaces.OverviewSpace.consulter_le_projet_actif_78af71")}{" "}
                   </Button>
                   {!readOnlySession ? (
                     <Button
@@ -866,7 +876,7 @@ export function OverviewSpace({
                         setInternalFocusReq({ target: "create_project", nonce: Date.now() });
                       }}
                     >
-                      Créer un autre projet
+                      {t("ui.spaces.OverviewSpace.creer_un_autre_projet_744d9d")}{" "}
                     </Button>
                   ) : null}
                 </div>
@@ -884,7 +894,7 @@ export function OverviewSpace({
                     }
                   }}
                 >
-                  Créer un projet
+                  {t("chat.quickstart.step1CtaCreate")}{" "}
                 </Button>
               )}
             </li>
@@ -894,9 +904,9 @@ export function OverviewSpace({
                   <span className="overview-quickstart-index" aria-hidden="true">
                     {hasFirstActionDone ? <Icon name="check" /> : "3"}
                   </span>
-                  <strong>Première action</strong>
+                  <strong>{t("ui.spaces.OverviewSpace.premiere_action_ceacc7")}</strong>
                 </div>
-                <p>Interrogez un assistant ou lancez une procédure reproductible.</p>
+                <p>{t("ui.spaces.OverviewSpace.interrogez_un_assistant_ou_l_9740a9")}</p>
               </div>
               <div className="space-actions">
                 <Button
@@ -909,14 +919,16 @@ export function OverviewSpace({
                     onNavigateSpace("chat");
                   }}
                 >
-                  Poser une question
+                  {t("nav.dest.chat")}{" "}
                 </Button>
                 <Button
                   className="control-button"
                   aria-expanded={showGuidedSetup}
                   onPress={handleToggleGuidedSetup}
                 >
-                  {showGuidedSetup ? "Fermer la préparation" : "Préparer une automatisation"}
+                  {showGuidedSetup
+                    ? t("ui.spaces.OverviewSpace.fermer_la_preparation_b0aa66")
+                    : t("ui.spaces.AutomationsSpace.preparer_une_automatisation_51238a")}
                 </Button>
                 <Button
                   className="control-button"
@@ -924,13 +936,15 @@ export function OverviewSpace({
                   aria-label={
                     hasGitRepo
                       ? "Diff Git"
-                      : "Choisir un espace Git (aucun dépôt Git dans la sélection actuelle)"
+                      : t("ui.spaces.OverviewSpace.choisir_un_espace_git_aucun__54539f")
                   }
                   onPress={() => {
                     onNavigateSpace("workspaces");
                   }}
                 >
-                  {hasGitRepo ? "Diff Git" : "Choisir un espace Git"}
+                  {hasGitRepo
+                    ? "Diff Git"
+                    : t("ui.spaces.OverviewSpace.choisir_un_espace_git_758271")}
                 </Button>
                 <Button className="control-button" onPress={openTerminal}>
                   Terminal
@@ -948,14 +962,16 @@ export function OverviewSpace({
                 onNavigateSpace("chat");
               }}
             >
-              Poser une question
+              {t("nav.dest.chat")}{" "}
             </Button>
             <Button
               className="control-button"
               aria-expanded={showGuidedSetup}
               onPress={handleToggleGuidedSetup}
             >
-              {showGuidedSetup ? "Fermer la préparation" : "Préparer une automatisation"}
+              {showGuidedSetup
+                ? t("ui.spaces.OverviewSpace.fermer_la_preparation_b0aa66")
+                : t("ui.spaces.AutomationsSpace.preparer_une_automatisation_51238a")}
             </Button>
             <Button
               className="control-button"
@@ -963,13 +979,13 @@ export function OverviewSpace({
               aria-label={
                 hasGitRepo
                   ? "Diff Git"
-                  : "Choisir un espace Git (aucun dépôt Git dans la sélection actuelle)"
+                  : t("ui.spaces.OverviewSpace.choisir_un_espace_git_aucun__54539f")
               }
               onPress={() => {
                 onNavigateSpace("workspaces");
               }}
             >
-              {hasGitRepo ? "Diff Git" : "Choisir un espace Git"}
+              {hasGitRepo ? "Diff Git" : t("ui.spaces.OverviewSpace.choisir_un_espace_git_758271")}
             </Button>
             <Button className="control-button" onPress={openTerminal}>
               Terminal
@@ -978,10 +994,10 @@ export function OverviewSpace({
           {isLoaded && !enterpriseManaged && anyProfileReadError && !hasVerifiedQualifiedModel ? (
             <div className="space-actions space-mt-2" role="status">
               <span className="space-muted">
-                Vérification des modèles incomplète (une portée n’a pas pu être relue).
+                {t("ui.spaces.OverviewSpace.verification_des_modeles_inc_1849ef")}{" "}
               </span>
               <Button className="control-button" onPress={refresh}>
-                Réessayer la vérification
+                {t("ui.spaces.OverviewSpace.reessayer_la_verification_4836a5")}{" "}
               </Button>
             </div>
           ) : null}
@@ -990,12 +1006,15 @@ export function OverviewSpace({
 
       {showGuidedSetup ? (
         <SpaceErrorBoundary
-          spaceLabel="l’assistant d’automatisation"
+          spaceLabel={t("ui.spaces.OverviewSpace.l_assistant_d_automatisation_5558b9")}
           resetKey={`${projectId ?? "all"}/${resumeDraftTarget?.draftId ?? "new"}`}
         >
           <Suspense
             fallback={
-              <Skeleton variant="space" label="Chargement de l’assistant d’automatisation…" />
+              <Skeleton
+                variant="space"
+                label={t("ui.spaces.OverviewSpace.chargement_de_l_assistant_d__539892")}
+              />
             }
           >
             {/* R2-V1-AUI-1162 : isole l’état embarqué d’AutomationsSpace lors d’un changement de projet. */}
@@ -1026,8 +1045,8 @@ export function OverviewSpace({
       {isLoaded ? (
         <>
           {displayedOverview ? (
-            <section aria-label="Indicateurs de tous les projets">
-              <h3>En un coup d’œil</h3>
+            <section aria-label={t("ui.spaces.OverviewSpace.indicateurs_de_tous_les_proj_adb0d0")}>
+              <h3>{t("ui.spaces.OverviewSpace.en_un_coup_d_il_b9d624")}</h3>
               <dl className="overview-stats" data-testid="overview-daemon-counters">
                 {stats.map((item) => (
                   <div key={item.label} className="overview-stat-action">
@@ -1038,7 +1057,10 @@ export function OverviewSpace({
                     <dd>
                       <button
                         type="button"
-                        aria-label={`Voir ${item.label.toLowerCase()} · ${String(item.value)}`}
+                        aria-label={t("ui.spaces.OverviewSpace.voir_p0_p1_fc3cd3", {
+                          p0: item.label.toLowerCase(),
+                          p1: String(item.value),
+                        })}
                         onClick={() => {
                           if (onOpenTarget)
                             onOpenTarget({
@@ -1065,10 +1087,13 @@ export function OverviewSpace({
               </dl>
               {countersStale ? (
                 <p className="space-muted" role="status">
-                  Derniers compteurs lus · périmés
+                  {t("ui.spaces.OverviewSpace.derniers_compteurs_lus_perim_a8ff88")}{" "}
                 </p>
               ) : null}
-              <div className="ui-analytics-grid" aria-label="Visualisations d’activité et capacité">
+              <div
+                className="ui-analytics-grid"
+                aria-label={t("ui.spaces.OverviewSpace.visualisations_d_activite_et_debd61")}
+              >
                 {displayedOverview.projectsCount +
                   displayedOverview.activeGoalsCount +
                   displayedOverview.activeMissionsCount +
@@ -1077,15 +1102,20 @@ export function OverviewSpace({
                   <section
                     className="overview-activity-empty"
                     data-testid="overview-activity-empty"
-                    aria-label="Activité · tous les projets"
+                    aria-label={t(
+                      "ui.components.charts.OverviewActivityChart.activite_tous_les_projets_cc6beb",
+                    )}
                   >
                     <div className="overview-capacity-header">
-                      <strong>Activité · tous les projets</strong>
+                      <strong>
+                        {t(
+                          "ui.components.charts.OverviewActivityChart.activite_tous_les_projets_cc6beb",
+                        )}
+                      </strong>
                       <span className="space-muted">{modelsScopeLabel}</span>
                     </div>
                     <p className="space-muted">
-                      Aucune activité enregistrée pour le moment. Créez un projet ou posez une
-                      question pour suivre vos objectifs, missions et exécutions ici.
+                      {t("ui.spaces.OverviewSpace.aucune_activite_enregistree__929e25")}{" "}
                     </p>
                   </section>
                 ) : (
@@ -1111,7 +1141,9 @@ export function OverviewSpace({
                     qualifiedModels={qualifiedModelsCount}
                     totalModels={totalModelsCount}
                     modelsStatus={chartModelsStatus}
-                    scopeTitle="Activité · tous les projets"
+                    scopeTitle={t(
+                      "ui.components.charts.OverviewActivityChart.activite_tous_les_projets_cc6beb",
+                    )}
                     modelsScopeLabel={modelsScopeLabel}
                   />
                 )}
@@ -1119,14 +1151,18 @@ export function OverviewSpace({
                   <section
                     className="overview-capacity-card"
                     data-testid="overview-capacity-card"
-                    aria-label={`Capacité d’admission : 0 / ${String(configuredPoolLimit)} actives`}
+                    aria-label={t("overview.concurrentRunsAria", {
+                      limit: configuredPoolLimit,
+                    })}
                   >
                     <div className="overview-capacity-header">
-                      <strong>Capacité d’admission</strong>
-                      <span className="space-muted">Plafond : {String(hardPoolLimit)}</span>
+                      <strong>{t("overview.concurrentRunsTitle")}</strong>
+                      <span className="space-muted">
+                        {t("overview.allowedSlots", { limit: hardPoolLimit })}
+                      </span>
                     </div>
                     <div className="overview-capacity-metric">
-                      0 / {String(configuredPoolLimit)} actives
+                      {t("overview.concurrentRunsMetric", { limit: configuredPoolLimit })}
                     </div>
                     <div
                       className="overview-capacity-bar-track"
@@ -1134,13 +1170,14 @@ export function OverviewSpace({
                       aria-valuenow={0}
                       aria-valuemin={0}
                       aria-valuemax={configuredPoolLimit}
-                      aria-label={`Capacité d’admission : 0 / ${String(configuredPoolLimit)} actives`}
+                      aria-label={t("overview.concurrentRunsAria", {
+                        limit: configuredPoolLimit,
+                      })}
                     >
                       <div className="overview-capacity-bar-fill" style={{ width: "0%" }} />
                     </div>
                     <p className="space-muted">
-                      Aucune exécution active actuellement ({String(configuredPoolLimit)} places
-                      disponibles).
+                      {t("overview.noActiveRun", { limit: configuredPoolLimit })}
                     </p>
                   </section>
                 ) : (
@@ -1155,13 +1192,16 @@ export function OverviewSpace({
               </div>
             </section>
           ) : !counterError ? (
-            <Skeleton variant="inline" label="Chargement des indicateurs…" />
+            <Skeleton
+              variant="inline"
+              label={t("ui.spaces.OverviewSpace.chargement_des_indicateurs_b4327e")}
+            />
           ) : null}
           {counterError ? (
             <div className="space-error-box" role="alert">
-              <span>Compteurs indisponibles</span>
+              <span>{t("ui.spaces.OverviewSpace.compteurs_indisponibles_133558")}</span>
               <Button className="control-button" onPress={refresh}>
-                Réessayer
+                {t("errorBoundary.retry")}{" "}
               </Button>
             </div>
           ) : null}

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "../i18n";
+import { formatLocalizedNumber, getDateTimeFormatter } from "../i18n/formatters";
 import {
   readWebBasePath,
   sanitizeHttpsUrl,
@@ -298,50 +300,58 @@ export function resolvePersistentWorkspaceInfo(
   };
 }
 
-/** Convertit un volume en octets en chaîne lisible `X Mio` (locale FR). */
+/** Convertit un volume en octets en chaîne lisible `X Mio` / `X MiB` selon la locale active. */
 export function formatBytesAsMib(bytes: number | null | undefined): string {
   if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) {
-    return "0 Mio";
+    return t("units.mib", { value: 0 });
   }
   const mib = bytes / (1024 * 1024);
   if (mib === 0) {
-    return "0 Mio";
+    return t("units.mib", { value: 0 });
   }
   if (mib < 10) {
-    return `${mib.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Mio`;
+    return t("units.mib", { value: formatLocalizedNumber(mib, { maximumFractionDigits: 1 }) });
   }
-  return `${Math.round(mib).toLocaleString("fr-FR")} Mio`;
+  return t("units.mib", { value: formatLocalizedNumber(Math.round(mib)) });
 }
 
-/** Libellé FR lisible d'une capacité modèle issue de `GET /api/v1/models`. */
+/** Libellé lisible d'une capacité modèle issue de `GET /api/v1/models`. */
 export function formatDynamicCapabilityLabel(capability: string): string | null {
   const normalized = capability.trim().toLowerCase();
   if (normalized === "reasoning" || normalized.includes("think")) return "Raisonnement";
   if (normalized === "vision" || normalized.includes("image") || normalized.includes("multimodal"))
     return "Vision";
-  if (normalized === "tools" || normalized.includes("function")) return "Outils";
+  if (normalized === "tools" || normalized.includes("function"))
+    return t("ui.components.ui.modelCatalog.outils_e1fe47");
   return null;
 }
 
-/** Formate la fenêtre de contexte d'un modèle (ex. `200 k jetons`). */
+/** Formate la fenêtre de contexte d'un modèle (ex. `200 k jetons` / `200 k tokens`). */
 export function formatContextWindow(contextWindow: number | null | undefined): string | null {
   if (typeof contextWindow !== "number" || !Number.isFinite(contextWindow) || contextWindow <= 0) {
     return null;
   }
   if (contextWindow >= 1_000_000) {
     const millions = contextWindow / 1_000_000;
-    return `${millions.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} M jetons`;
+    return t("units.tokensMillion", {
+      value: formatLocalizedNumber(millions, { maximumFractionDigits: 1 }),
+    });
   }
   if (contextWindow >= 1_000) {
     const thousands = Math.round(contextWindow / 1_000);
-    return `${thousands.toLocaleString("fr-FR")} k jetons`;
+    return t("units.tokensThousand", { value: formatLocalizedNumber(thousands) });
   }
-  return `${contextWindow.toLocaleString("fr-FR")} jetons`;
+  return t("units.tokens", { value: formatLocalizedNumber(contextWindow) });
 }
 
-let sharedSyncTimestampFormatter: Intl.DateTimeFormat | null = null;
+const SYNC_TIMESTAMP_OPTIONS: Intl.DateTimeFormatOptions = {
+  day: "2-digit",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+};
 
-/** Formate un horodatage ISO-8601 de synchronisation de manière lisible en français. */
+/** Formate un horodatage ISO-8601 de synchronisation de manière lisible selon la locale active. */
 export function formatSyncTimestamp(iso: string | null | undefined): string | null {
   if (typeof iso !== "string" || iso.trim().length === 0) {
     return null;
@@ -350,20 +360,14 @@ export function formatSyncTimestamp(iso: string | null | undefined): string | nu
   if (Number.isNaN(parsed)) {
     return iso.trim();
   }
-  sharedSyncTimestampFormatter ??= new Intl.DateTimeFormat("fr-FR", {
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  return sharedSyncTimestampFormatter.format(parsed);
+  return getDateTimeFormatter("sync-timestamp", SYNC_TIMESTAMP_OPTIONS).format(parsed);
 }
 
 /** Parse et normalise le payload JSON de `GET /api/v1/models`. */
 export function parseDynamicModelCatalog(value: unknown): DynamicModelCatalogResponse {
   const rec = asPlainObject(value);
   if (!rec) {
-    throw new Error("Catalogue de modèles invalide.");
+    throw new Error(t("ui.ipc.enterpriseCatalog.catalogue_de_modeles_invalid_4852ea"));
   }
   const rawModels = Array.isArray(rec.models) ? rec.models : [];
   const models: DynamicModelEntry[] = rawModels.flatMap((entry) => {
@@ -379,7 +383,7 @@ export function parseDynamicModelCatalog(value: unknown): DynamicModelCatalogRes
     const provider =
       typeof item.provider === "string" && item.provider.trim().length > 0
         ? item.provider.trim()
-        : "Passerelle entreprise";
+        : t("ui.ipc.enterpriseCatalog.passerelle_entreprise_d348df");
     const status =
       typeof item.status === "string" && item.status.trim().length > 0
         ? item.status.trim()
@@ -417,7 +421,7 @@ export function parseDynamicModelCatalog(value: unknown): DynamicModelCatalogRes
 export function parseSyncedSkillsCatalog(value: unknown): SyncedSkillsCatalog {
   const rec = asPlainObject(value);
   if (!rec) {
-    throw new Error("Catalogue de compétences synchronisées invalide.");
+    throw new Error(t("ui.ipc.enterpriseCatalog.catalogue_de_competences_syn_77a27f"));
   }
   const rawSkills = Array.isArray(rec.skills) ? rec.skills : [];
   const skills: SyncedSkillEntry[] = rawSkills.flatMap((entry) => {
@@ -529,7 +533,11 @@ export async function fetchDynamicModels(options?: {
     ...(options?.signal ? { signal: options.signal } : {}),
   });
   if (!response.ok) {
-    throw new Error(`Impossible de charger les modèles (HTTP ${String(response.status)}).`);
+    throw new Error(
+      t("ui.ipc.enterpriseCatalog.impossible_de_charger_les_mo_3a487c", {
+        p0: String(response.status),
+      }),
+    );
   }
   const body: unknown = await response.json();
   return parseDynamicModelCatalog(body);
@@ -555,7 +563,9 @@ export async function fetchSyncedSkills(options?: {
   });
   if (!response.ok) {
     throw new Error(
-      `Impossible de charger les compétences synchronisées (HTTP ${String(response.status)}).`,
+      t("ui.ipc.enterpriseCatalog.impossible_de_charger_les_co_ded8f3", {
+        p0: String(response.status),
+      }),
     );
   }
   const body: unknown = await response.json();
@@ -587,7 +597,9 @@ export async function syncAifmSkills(options?: {
   });
   if (!response.ok) {
     throw new Error(
-      `Impossible de synchroniser les compétences AIFM (HTTP ${String(response.status)}).`,
+      t("ui.ipc.enterpriseCatalog.impossible_de_synchroniser_l_08f0d5", {
+        p0: String(response.status),
+      }),
     );
   }
   const body: unknown = await response.json();

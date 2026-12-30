@@ -25,6 +25,7 @@ import {
   readString,
   useSpaceCommand,
 } from "./shared";
+import { t, useI18n } from "../i18n";
 
 const STUDIO_DRAFT_HANDOFF_KEY = "unleash.studio.pendingDraft.v1";
 
@@ -112,8 +113,18 @@ export type ResumedSkillDraftInput = {
 
 const templates = [
   { value: "skill.relecture", label: "Relecture" },
-  { value: "skill.synthese", label: "Synthèse" },
-  { value: "skill.reconciliation", label: "Réconciliation" },
+  {
+    value: "skill.synthese",
+    get label() {
+      return t("ui.spaces.SkillDraftEditor.synthese_ab761b");
+    },
+  },
+  {
+    value: "skill.reconciliation",
+    get label() {
+      return t("ui.spaces.SkillDraftEditor.reconciliation_cbf70a");
+    },
+  },
 ];
 const initialContent =
   "## Objectif\nRelire le document et relever les points à vérifier.\n\n## Sortie attendue\nPrésenter les corrections proposées et citer les passages concernés.";
@@ -140,21 +151,25 @@ export function translateReceiptSearchQuery(rawQuery: string): string {
   if (!trimmed) return "";
   const normalized = normalizeFrenchSearchText(trimmed);
   if (
-    "creation consignee".includes(normalized) &&
-    (normalized.startsWith("crea") || normalized.includes("creation"))
+    ("creation consignee".includes(normalized) &&
+      (normalized.startsWith("crea") || normalized.includes("creation"))) ||
+    ("recorded creation".includes(normalized) && normalized.includes("creat"))
   ) {
     return "create";
   }
   if (
-    "reutilisation consignee".includes(normalized) &&
-    (normalized.startsWith("reut") || normalized.includes("reutilisation"))
+    ("reutilisation consignee".includes(normalized) &&
+      (normalized.startsWith("reut") || normalized.includes("reutilisation"))) ||
+    ("recorded reuse".includes(normalized) && normalized.includes("reus"))
   ) {
     return "reuse";
   }
   if (
     normalized === "consignee" ||
     normalized === "consigne" ||
-    "decision de decouverte".includes(normalized)
+    normalized === "recorded" ||
+    "decision de decouverte".includes(normalized) ||
+    "discovery decision".includes(normalized)
   ) {
     return "";
   }
@@ -173,10 +188,10 @@ function decodeDiscoveries(value: unknown): DiscoveryPage {
     const decision = readString(record, "title", "");
     const label =
       decision === "create"
-        ? "Création consignée"
+        ? t("ui.spaces.SkillDraftEditor.creation_consignee_977b7d")
         : decision === "reuse"
-          ? "Réutilisation consignée"
-          : "Décision de découverte";
+          ? t("ui.spaces.SkillDraftEditor.reutilisation_consignee_64071e")
+          : t("ui.spaces.SkillDraftEditor.decision_de_decouverte_d8a990");
     return [
       {
         value: id,
@@ -410,6 +425,7 @@ export function SkillDraftEditor({
   onDirtyChange?: (dirty: boolean) => void;
   onChange: () => void;
 }) {
+  const { t } = useI18n();
   const discoveryNoticeId = useId();
   const { remoteSession, persistentWorkspace } = useRuntimeContext();
   const enterpriseLocked =
@@ -669,8 +685,7 @@ export function SkillDraftEditor({
         kind: "error",
         revision: validatedRev,
         reportId: null,
-        message:
-          "Aucun identifiant de rapport de validation renvoyé par le service : impossible de confirmer le verdict « passed » avant publication.",
+        message: t("ui.spaces.SkillDraftEditor.aucun_identifiant_de_rapport_e9afe7"),
       });
       return;
     }
@@ -693,8 +708,7 @@ export function SkillDraftEditor({
             setValidationVerdictState({
               kind: "failed",
               revision: validatedRev,
-              message:
-                "La vérification du brouillon a échoué (verdict : failed). Corrigez les consignes puis relancez la vérification avant de publier.",
+              message: t("ui.spaces.SkillDraftEditor.la_verification_du_brouillon_41ac9e"),
             });
           } else {
             setValidatedRevision(null);
@@ -702,8 +716,7 @@ export function SkillDraftEditor({
               kind: "error",
               revision: validatedRev,
               reportId,
-              message:
-                "Le verdict du rapport de validation est indisponible ou non confirmé : la publication reste bloquée.",
+              message: t("ui.spaces.SkillDraftEditor.le_verdict_du_rapport_de_val_8c932a"),
             });
           }
         },
@@ -714,8 +727,7 @@ export function SkillDraftEditor({
             kind: "error",
             revision: validatedRev,
             reportId,
-            message:
-              "Impossible de lire le rapport de validation pour confirmer le verdict « passed ».",
+            message: t("ui.spaces.SkillDraftEditor.impossible_de_lire_le_rappor_f65259"),
           });
         },
       );
@@ -843,14 +855,14 @@ export function SkillDraftEditor({
       return [
         {
           value: initialReceiptId,
-          label: "Reçu consigné depuis Connaissances",
+          label: t("ui.spaces.SkillDraftEditor.recu_consigne_depuis_connais_f3f964"),
           keywords: [initialReceiptId],
         },
         ...base,
       ];
     }
     return base;
-  }, [accumulatedChoices, discoveries, initialReceiptId, receiptScopeKey]);
+  }, [accumulatedChoices, discoveries, initialReceiptId, receiptScopeKey, t]);
 
   const nextReceiptCursor = discoveries.state === "ready" ? discoveries.data.nextCursor : null;
   const selectedDiscovery = choices.find((choice) => choice.value === discoveryId);
@@ -899,13 +911,12 @@ export function SkillDraftEditor({
         data-testid="skill-draft-enterprise-notice"
       >
         <span>
-          Les compétences de cet espace sont publiées dans l’Atelier Compétences AIFM puis
-          synchronisées automatiquement.
+          {t("ui.spaces.SkillDraftEditor.les_competences_de_cet_espac_af1924")}{" "}
           {aifmSkillsUrl ? (
             <>
               {" "}
               <a href={aifmSkillsUrl} target="_blank" rel="noopener noreferrer">
-                Ouvrir l’Atelier Compétences AIFM
+                {t("ui.spaces.SkillDraftEditor.ouvrir_l_atelier_competences_79bdf2")}{" "}
               </a>
             </>
           ) : null}
@@ -915,8 +926,10 @@ export function SkillDraftEditor({
   }
 
   const summaryTitle = resumedDraft
-    ? `Brouillon repris : ${name || resumedDraft.id.slice(0, 8)}`
-    : "Nouvelle compétence";
+    ? t("ui.spaces.SkillDraftEditor.brouillon_repris_p0_6188b7", {
+        p0: name || resumedDraft.id.slice(0, 8),
+      })
+    : t("ui.spaces.SkillDraftEditor.nouvelle_competence_14bdb6");
 
   return (
     <details
@@ -931,8 +944,8 @@ export function SkillDraftEditor({
         {resumedDraft ? (
           <div className="space-actions">
             <span className="catalog-caption">
-              Reprise du brouillon (révision {String(revision)})
-              {draftRead.state === "loading" ? " · chargement du contenu…" : ""}
+              {t("ui.spaces.SkillDraftEditor.reprise_du_brouillon_revisio_a025b8")}{" "}
+              {String(revision)}){draftRead.state === "loading" ? " · chargement du contenu…" : ""}
             </span>
             {onResetNewDraft ? (
               <Button
@@ -940,23 +953,22 @@ export function SkillDraftEditor({
                 isDisabled={busy || commandBlocked}
                 onPress={onResetNewDraft}
               >
-                Nouveau brouillon
+                {t("ui.spaces.SkillDraftEditor.nouveau_brouillon_e5cde1")}{" "}
               </Button>
             ) : null}
           </div>
         ) : null}
         {resumedDraft && draftRead.state === "loading" && draftBlockedByRead ? (
           <p role="status" className="catalog-caption" data-testid="skill-draft-read-loading">
-            Chargement du contenu complet du brouillon… L’enregistrement est temporairement bloqué
-            pour préserver les consignes existantes.
+            {t("ui.spaces.SkillDraftEditor.chargement_du_contenu_comple_0d3f51")}{" "}
           </p>
         ) : null}
         {resumedDraft && draftRead.state === "error" ? (
           <div className="space-error-box" role="alert" data-testid="skill-draft-read-error">
             <span>
-              Impossible de relire le contenu complet de ce brouillon depuis le service.
+              {t("ui.spaces.SkillDraftEditor.impossible_de_relire_le_cont_74d330")}{" "}
               {draftBlockedByRead
-                ? " L’enregistrement est bloqué afin d’éviter d’écraser les consignes existantes."
+                ? t("ui.spaces.SkillDraftEditor.l_enregistrement_est_bloque__cd977d")
                 : ""}
             </span>
             <Button
@@ -966,16 +978,13 @@ export function SkillDraftEditor({
                 setDraftReadAttempt((value) => value + 1);
               }}
             >
-              Relire le brouillon
+              {t("ui.spaces.SkillDraftEditor.relire_le_brouillon_5724eb")}{" "}
             </Button>
           </div>
         ) : null}
         {resumedDraft && draftReadMismatch ? (
           <div className="space-error-box" role="alert" data-testid="skill-draft-read-mismatch">
-            <span>
-              La réponse du service ne correspond pas au brouillon demandé. L’enregistrement reste
-              bloqué pour éviter toute confusion de cible.
-            </span>
+            <span>{t("ui.spaces.SkillDraftEditor.la_reponse_du_service_ne_cor_7c392a")} </span>
             <Button
               className="control-button"
               data-testid="skill-draft-retry-read"
@@ -983,7 +992,7 @@ export function SkillDraftEditor({
                 setDraftReadAttempt((value) => value + 1);
               }}
             >
-              Relire le brouillon
+              {t("ui.spaces.SkillDraftEditor.relire_le_brouillon_5724eb")}{" "}
             </Button>
           </div>
         ) : null}
@@ -993,10 +1002,7 @@ export function SkillDraftEditor({
             role="status"
             data-testid="skill-draft-handoff-restored"
           >
-            <span>
-              Vos modifications locales saisies avant la découverte ont été restaurées sans être
-              écrasées par la version enregistrée. Enregistrez-les avant de vérifier ou publier.
-            </span>
+            <span>{t("ui.spaces.SkillDraftEditor.vos_modifications_locales_sa_418b1d")} </span>
             <Button
               className="control-button"
               data-testid="skill-draft-revert-server"
@@ -1008,31 +1014,33 @@ export function SkillDraftEditor({
                 clearStudioDraftHandoff(draftId);
               }}
             >
-              Rétablir la version enregistrée
+              {t("ui.spaces.SkillDraftEditor.retablir_la_version_enregist_4c937b")}{" "}
             </Button>
           </div>
         ) : null}
         <CatalogSteps
-          label="Étapes de création d’une compétence"
+          label={t("ui.spaces.SkillDraftEditor.etapes_de_creation_d_une_com_0db4e3")}
           labels={["Consignes", "Vérification", "Publication"]}
           activeStep={published ? 2 : isValidated ? 2 : revision > 0 ? 1 : 0}
         />
         {isReadOnly ? (
           <p className="catalog-caption" role="note">
-            Mode consultation : la création, la vérification et la publication sont désactivées en
-            session lecture seule.
+            {t("ui.spaces.SkillDraftEditor.mode_consultation_la_creatio_903714")}{" "}
           </p>
         ) : null}
         {revision > 0 && registryEntryId ? (
           <p className="catalog-caption" data-testid="skill-registry-entry-id">
-            Identifiant fixe du registre : <code className="mono">{registryEntryId}</code>
+            {t("ui.spaces.SkillDraftEditor.identifiant_fixe_du_registre_f3a9e6")}{" "}
+            <code className="mono">{registryEntryId}</code>
             {name.trim() && name.trim() !== registryEntryId
-              ? ` · Titre modifié du brouillon : « ${name.trim()} »`
+              ? t("ui.spaces.SkillDraftEditor.titre_modifie_du_brouillon_p_3db2cd", {
+                  p0: name.trim(),
+                })
               : ""}
           </p>
         ) : null}
         <SmartField
-          label="Nom de la compétence"
+          label={t("ui.spaces.SkillDraftEditor.nom_de_la_competence_5fcf7d")}
           options={templates}
           allowCustomValue
           value={name}
@@ -1097,7 +1105,9 @@ export function SkillDraftEditor({
               });
             }}
           >
-            {revision > 0 ? "Enregistrer les modifications" : "Créer le brouillon"}
+            {revision > 0
+              ? t("ui.spaces.SkillDraftEditor.enregistrer_les_modification_2a9459")
+              : t("ui.spaces.SkillDraftEditor.creer_le_brouillon_7e5d27")}
           </Button>
           {revision > 0 ? (
             <Button
@@ -1113,7 +1123,7 @@ export function SkillDraftEditor({
                 });
               }}
             >
-              Vérifier le brouillon
+              {t("ui.spaces.SkillDraftEditor.verifier_le_brouillon_6b3c95")}{" "}
             </Button>
           ) : null}
         </div>
@@ -1121,7 +1131,7 @@ export function SkillDraftEditor({
           <div className="catalog-stack">
             {dirty ? (
               <p className="catalog-caption">
-                Enregistrez vos modifications avant de vérifier ou de publier.
+                {t("ui.spaces.SkillDraftEditor.enregistrez_vos_modification_9c3051")}{" "}
               </p>
             ) : validationVerdictState.kind === "checking" ? (
               <p
@@ -1129,7 +1139,7 @@ export function SkillDraftEditor({
                 role="status"
                 data-testid="skill-validation-checking-notice"
               >
-                Vérification du verdict du rapport de validation…
+                {t("ui.spaces.SkillDraftEditor.verification_du_verdict_du_r_832e37")}{" "}
               </p>
             ) : validationVerdictState.kind === "failed" ? (
               <div
@@ -1156,20 +1166,20 @@ export function SkillDraftEditor({
                       );
                     }}
                   >
-                    Relire le rapport de validation
+                    {t("ui.spaces.SkillDraftEditor.relire_le_rapport_de_validat_ca1f23")}{" "}
                   </Button>
                 ) : null}
               </div>
             ) : !isValidated ? (
               <p className="catalog-caption" data-testid="skill-validation-required-notice">
-                Vérifiez cette révision du brouillon avant de pouvoir la publier.
+                {t("ui.spaces.SkillDraftEditor.verifiez_cette_revision_du_b_424812")}{" "}
               </p>
             ) : null}
             {projectId === null ? (
               eligibleProjects.length > 0 ? (
                 <SmartField
-                  label="Projet source des reçus de découverte"
-                  placeholder="Choisir un projet pour charger ses reçus"
+                  label={t("ui.spaces.SkillDraftEditor.projet_source_des_recus_de_d_49e214")}
+                  placeholder={t("ui.spaces.SkillDraftEditor.choisir_un_projet_pour_charg_fc72e7")}
                   options={eligibleProjects.map((project) => ({
                     value: project.id,
                     label: project.name,
@@ -1177,7 +1187,7 @@ export function SkillDraftEditor({
                   }))}
                   value={effectiveReceiptProjectId ?? ""}
                   onValueChange={setSelectedReceiptProjectId}
-                  description="Les reçus de découverte sont enregistrés par projet : choisissez le projet admissible à consulter."
+                  description={t("ui.spaces.SkillDraftEditor.les_recus_de_decouverte_sont_0c8062")}
                 />
               ) : (
                 <p
@@ -1185,18 +1195,17 @@ export function SkillDraftEditor({
                   role="note"
                   data-testid="skill-global-receipt-notice"
                 >
-                  Aucun projet sélectionné : les reçus de découverte ne peuvent être recherchés
-                  qu’au sein d’un projet. Créez ou sélectionnez un projet pour consigner un reçu.
+                  {t("ui.spaces.SkillDraftEditor.aucun_projet_selectionne_les_81104f")}{" "}
                 </p>
               )
             ) : null}
             <SmartField
-              label="Reçu de découverte"
+              label={t("ui.spaces.KnowledgeSpace.recu_de_decouverte_452c6b")}
               options={choices}
               placeholder={
                 effectiveEmbeddedReceiptId
-                  ? "Optionnel : remplacer le reçu déjà présent dans le brouillon"
-                  : "Requis avant publication : sélectionner un reçu de découverte"
+                  ? t("ui.spaces.SkillDraftEditor.optionnel_remplacer_le_recu__f3e606")
+                  : t("ui.spaces.SkillDraftEditor.requis_avant_publication_sel_b11cd8")
               }
               clearable
               value={selectedDiscovery?.value ?? ""}
@@ -1206,15 +1215,15 @@ export function SkillDraftEditor({
               disabled={effectiveReceiptProjectId === null || draftBlockedByRead}
               emptyMessage={
                 effectiveReceiptProjectId === null
-                  ? "Sélectionnez d’abord un projet pour consulter ses reçus."
+                  ? t("ui.spaces.SkillDraftEditor.selectionnez_d_abord_un_proj_14ee82")
                   : discoveries.state === "error"
-                    ? "Impossible de charger les reçus de découverte."
-                    : "Aucun reçu de découverte dans le projet."
+                    ? t("ui.spaces.SkillDraftEditor.impossible_de_charger_les_re_296057")
+                    : t("ui.spaces.SkillDraftEditor.aucun_recu_de_decouverte_dan_641922")
               }
               {...(!isReadOnly && effectiveReceiptProjectId !== null
                 ? {
                     emptyAction: {
-                      label: "Consigner un reçu dans Connaissances",
+                      label: t("ui.spaces.SkillDraftEditor.consigner_un_recu_dans_conna_626cb1"),
                       onPress: openKnowledgeDiscovery,
                     },
                   }
@@ -1223,7 +1232,7 @@ export function SkillDraftEditor({
             {discoveries.state === "error" && effectiveReceiptProjectId !== null ? (
               <div className="space-actions" role="alert">
                 <span className="catalog-caption">
-                  Erreur lors du chargement des reçus de découverte.
+                  {t("ui.spaces.SkillDraftEditor.erreur_lors_du_chargement_de_5ecb0e")}{" "}
                 </span>
                 <Button
                   className="control-button"
@@ -1232,7 +1241,7 @@ export function SkillDraftEditor({
                     setReceiptAttempt((value) => value + 1);
                   }}
                 >
-                  Réessayer la lecture des reçus
+                  {t("ui.spaces.SkillDraftEditor.reessayer_la_lecture_des_rec_8c6ddd")}{" "}
                 </Button>
               </div>
             ) : null}
@@ -1245,7 +1254,7 @@ export function SkillDraftEditor({
                     setReceiptCursor(nextReceiptCursor);
                   }}
                 >
-                  Charger plus de reçus
+                  {t("ui.spaces.SkillDraftEditor.charger_plus_de_recus_f9ca3d")}{" "}
                 </Button>
               ) : null}
               {!isReadOnly && effectiveReceiptProjectId !== null ? (
@@ -1259,7 +1268,7 @@ export function SkillDraftEditor({
                   isDisabled={draftBlockedByRead}
                   onPress={openKnowledgeDiscovery}
                 >
-                  Consigner un reçu dans Connaissances
+                  {t("ui.spaces.SkillDraftEditor.consigner_un_recu_dans_conna_626cb1")}{" "}
                 </Button>
               ) : null}
             </div>
@@ -1271,15 +1280,15 @@ export function SkillDraftEditor({
             >
               {selectedDiscovery
                 ? isValidated
-                  ? "Reçu de découverte sélectionné et brouillon vérifié — prêt à publier."
-                  : "Reçu de découverte sélectionné — vérifiez le brouillon avant publication."
+                  ? t("ui.spaces.SkillDraftEditor.recu_de_decouverte_selection_728f7b")
+                  : t("ui.spaces.SkillDraftEditor.recu_de_decouverte_selection_952659")
                 : effectiveEmbeddedReceiptId
                   ? isValidated
-                    ? "Un reçu de découverte réutilisable est déjà présent dans les métadonnées du brouillon (sélection facultative) et le brouillon est vérifié — prêt à publier."
-                    : "Un reçu de découverte réutilisable est déjà présent dans les métadonnées du brouillon (sélection facultative) — vérifiez le brouillon avant publication."
+                    ? t("ui.spaces.SkillDraftEditor.un_recu_de_decouverte_reutil_c284b0")
+                    : t("ui.spaces.SkillDraftEditor.un_recu_de_decouverte_reutil_8b9862")
                   : isValidated
-                    ? "Reçu de découverte requis par le service avant publication : aucun reçu n’est présent dans ce brouillon. Sélectionnez un reçu existant ou consignez-en un dans Connaissances (votre brouillon sera conservé et repris automatiquement)."
-                    : "Vérifiez le brouillon puis associez un reçu de découverte préalable (requis par le service) ; vous pouvez le consigner dans Connaissances sans perdre ce brouillon."}
+                    ? t("ui.spaces.SkillDraftEditor.recu_de_decouverte_requis_pa_6d7efa")
+                    : t("ui.spaces.SkillDraftEditor.verifiez_le_brouillon_puis_a_649979")}
             </p>
             <div className="space-actions">
               <Button
@@ -1309,7 +1318,7 @@ export function SkillDraftEditor({
                   });
                 }}
               >
-                Publier la compétence
+                {t("ui.spaces.SkillDraftEditor.publier_la_competence_d29ee3")}{" "}
               </Button>
             </div>
           </div>

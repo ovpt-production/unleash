@@ -15,6 +15,7 @@ import {
   WorkflowRunPreparationFields,
 } from "./WorkflowRunPreparationFields";
 import "./workflowRunPreparation.css";
+import { t, useI18n } from "../i18n";
 
 type RunReference = {
   runId: string;
@@ -33,10 +34,10 @@ function refusalMessage(error: unknown) {
   const code = "code" in error ? error.code : null;
   const reason = "reason_code" in error ? error.reason_code : null;
   if (code === "ResourceBusy" && reason === "PREDECESSOR_NOT_TERMINAL") {
-    return "L’exécution précédente doit être terminée.";
+    return t("ui.components.WorkflowRunCreateForm.l_execution_precedente_doit__ec2abe");
   }
   if (code === "InvalidArgument" && reason === "SUCCESSOR_EXISTS") {
-    return "Cette exécution précédente a déjà une suite.";
+    return t("ui.components.WorkflowRunCreateForm.cette_execution_precedente_a_b54301");
   }
   if (
     "retry_class" in error &&
@@ -46,7 +47,7 @@ function refusalMessage(error: unknown) {
       code === "ScopeDenied" ||
       code === "NotFoundOrHidden")
   ) {
-    return "Vérifiez la mission, la portée et la version publiée.";
+    return t("ui.components.WorkflowRunCreateForm.verifiez_la_mission_la_porte_90ee89");
   }
   if ("retry_class" in error && error.retry_class === "never") {
     const details = extractErrorDetails(error);
@@ -65,7 +66,7 @@ function readPreparedRun(value: unknown, projectId: string, target: RunReference
     fields.definition_hash !== target.definitionHash ||
     fields.purpose !== "operational"
   ) {
-    throw new Error("Le run relu ne correspond pas à la préparation.");
+    throw new Error(t("ui.components.WorkflowRunCreateForm.le_run_relu_ne_correspond_pa_dea0c7"));
   }
   if (target.automation) {
     const automation = record(fields.automation);
@@ -74,7 +75,7 @@ function readPreparedRun(value: unknown, projectId: string, target: RunReference
       automation.data_revision_id !== target.automation.dataRevisionRef ||
       automation.automation_mode !== target.automation.mode
     ) {
-      throw new Error("Les données relues ne correspondent pas à la révision CSV préparée.");
+      throw new Error(t("ui.components.WorkflowRunCreateForm.les_donnees_relues_ne_corres_6920e7"));
     }
   }
   const versionId = text(fields.workflow_version_id);
@@ -86,7 +87,7 @@ function readPreparedRun(value: unknown, projectId: string, target: RunReference
       plan.mission_revision !== target.published.missionRevision ||
       plan.scope_manifest_hash !== target.scope
     ) {
-      throw new Error("Le plan relu ne correspond pas à la préparation.");
+      throw new Error(t("ui.components.WorkflowRunCreateForm.le_plan_relu_ne_correspond_p_fdbb8c"));
     }
   }
   return versionId;
@@ -109,6 +110,7 @@ export function WorkflowRunCreateForm({
   onPublishWorkflow?: (() => void) | undefined;
   onOpenMissions?: (() => void) | undefined;
 }) {
+  useI18n();
   const { remoteSession } = useRuntimeContext();
   const readOnlySession = remoteSession?.read_only === true;
   const id = useId();
@@ -214,12 +216,14 @@ export function WorkflowRunCreateForm({
       });
       if (receipt.command_id === commandId && receipt.aggregate_id === proposed.runId) {
         if (receipt.state === "rejected") {
-          outcome = { state: "refused", message: "Vérifiez les références saisies." };
+          outcome = {
+            state: "refused",
+            message: t("ui.components.WorkflowRunCreateForm.verifiez_les_references_sais_1a46d0"),
+          };
         } else if (receipt.state === "blocked") {
           outcome = {
             state: "blocked",
-            message:
-              "La commande a été bloquée avant la création de l’exécution. Corrigez la préparation ou vérifiez les autorisations avant de réessayer.",
+            message: t("ui.components.WorkflowRunCreateForm.la_commande_a_ete_bloquee_av_e3b7ee"),
           };
         }
       }
@@ -239,8 +243,7 @@ export function WorkflowRunCreateForm({
   if (readOnlySession) {
     return (
       <p className="space-muted workflow-run-readonly-notice" role="status">
-        Préparation d’exécution indisponible en session lecture seule. Les fiches d’exécutions
-        existantes restent consultables.
+        {t("ui.components.WorkflowRunCreateForm.preparation_d_execution_indi_046b09")}{" "}
       </p>
     );
   }
@@ -252,27 +255,35 @@ export function WorkflowRunCreateForm({
         if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
       }}
     >
-      <summary ref={summary}>Préparer une exécution</summary>
+      <summary ref={summary}>
+        {t("ui.components.WorkflowRunCreateForm.preparer_une_execution_3e9b0b")}
+      </summary>
       <div
         ref={feedback}
         tabIndex={-1}
         role="group"
-        aria-label="Suivi de la préparation"
+        aria-label={t("ui.components.WorkflowRunCreateForm.suivi_de_la_preparation_830cd5")}
         aria-live="polite"
       >
         {submission?.state === "refused" ? (
-          <p role="alert">Préparation refusée. {submission.message}</p>
+          <p role="alert">
+            {t("ui.components.WorkflowRunCreateForm.preparation_refusee_950550")}{" "}
+            {submission.message}
+          </p>
         ) : null}
         {submission?.state === "blocked" ? (
-          <p role="alert">Préparation bloquée. {submission.message}</p>
+          <p role="alert">
+            {t("ui.components.WorkflowRunCreateForm.preparation_bloquee_43a6a2")}{" "}
+            {submission.message}
+          </p>
         ) : null}
         {submission?.state === "sending" || (target !== null && read.state === "loading") ? (
-          <p>Vérification de la préparation…</p>
+          <p>{t("ui.components.WorkflowRunCreateForm.verification_de_la_preparati_11f46a")}</p>
         ) : null}
         {target !== null && read.state === "error" ? (
           <div>
             <p role="alert">
-              Préparation non confirmée. Relisez cette exécution pour retrouver son état.
+              {t("ui.components.WorkflowRunCreateForm.preparation_non_confirmee_re_ec46a6")}{" "}
             </p>
             <div className="workflow-run-create-actions">
               <Button
@@ -282,7 +293,7 @@ export function WorkflowRunCreateForm({
                   setAttempt((value) => value + 1);
                 }}
               >
-                Relire l’exécution demandée
+                {t("ui.components.WorkflowRunCreateForm.relire_l_execution_demandee_996156")}{" "}
               </Button>
               {read.code === "NotFoundOrHidden" ? (
                 <Button
@@ -292,23 +303,29 @@ export function WorkflowRunCreateForm({
                     recordSubmission(null);
                   }}
                 >
-                  Revenir au formulaire
+                  {t("ui.components.WorkflowRunCreateForm.revenir_au_formulaire_8a2fd8")}{" "}
                 </Button>
               ) : null}
             </div>
             <TechnicalDetails
-              title="Référence de l’exécution"
+              title={t("ui.components.WorkflowRunCreateForm.reference_de_l_execution_9df299")}
               entries={[{ label: "Identifiant", value: target.runId, copyable: true }]}
             />
           </div>
         ) : null}
         {target !== null && read.state === "ready" ? (
           <section className="workflow-run-detail" aria-labelledby={id}>
-            <h3 id={id}>Exécution créée</h3>
-            {target.published ? <p>{target.published.label} · Prêt à consulter</p> : null}
+            <h3 id={id}>{t("ui.components.WorkflowRunCreateForm.execution_creee_3e802d")}</h3>
+            {target.published ? (
+              <p>
+                {target.published.label}{" "}
+                {t("ui.components.WorkflowRunCreateForm.pret_a_consulter_a639dc")}
+              </p>
+            ) : null}
             {target.automation ? (
               <p>
-                Révision CSV conservée : <code>{target.automation.dataRevisionRef}</code>
+                {t("ui.components.WorkflowRunCreateForm.revision_csv_conservee_dc0fb8")}{" "}
+                <code>{target.automation.dataRevisionRef}</code>
               </p>
             ) : null}
             <div className="workflow-run-create-actions">
@@ -318,7 +335,7 @@ export function WorkflowRunCreateForm({
                   onConsult(target.runId);
                 }}
               >
-                Consulter l’exécution créée
+                {t("ui.components.WorkflowRunCreateForm.consulter_l_execution_creee_3528ad")}{" "}
               </Button>
               <Button
                 className="control-button"
@@ -328,11 +345,11 @@ export function WorkflowRunCreateForm({
                   recordSubmission(null);
                 }}
               >
-                Préparer une autre exécution
+                {t("ui.components.WorkflowRunCreateForm.preparer_une_autre_execution_997794")}{" "}
               </Button>
             </div>
             <TechnicalDetails
-              title="Informations techniques de la préparation"
+              title={t("ui.components.WorkflowRunCreateForm.informations_techniques_de_l_7dfce0")}
               entries={[
                 { label: "Identifiant", value: target.runId, copyable: true },
                 { label: "Version engagée", value: read.data },

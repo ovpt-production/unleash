@@ -5,6 +5,12 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { Skeleton } from "./Skeleton";
 import { Button, Input, Label, SearchField } from "react-aria-components";
 import { buildEventPage, demoEventWindows } from "../data/m0Fixtures";
+import { t, useI18n, createLocalizedMap } from "../i18n";
+import {
+  formatLocalizedNumber,
+  getDateTimeFormatter,
+  getRelativeTimeFormatter,
+} from "../i18n/formatters";
 import {
   decodeActivitySnapshot,
   decodeSearchEventsPage,
@@ -42,33 +48,33 @@ type TimelinePanelProps = {
   refreshSignal?: number;
 };
 
-const eventLabel = new Map([
-  ["RunCreated", "Exécution préparée"],
-  ["RunStarted", "Exécution démarrée"],
-  ["RunPaused", "Exécution mise en pause"],
-  ["RunResumed", "Exécution reprise"],
-  ["RunCancelled", "Exécution annulée"],
-  ["RunCompleted", "Exécution terminée"],
-  ["WorkflowDraftCreated", "Brouillon créé"],
-  ["WorkflowDraftValidated", "Brouillon vérifié"],
-  ["WorkflowVersionPublished", "Version du workflow publiée"],
-  ["MissionCreated", "Mission créée"],
-  ["MissionAssigned", "Mission attribuée"],
-  ["ProviderProfileConfigured", "Profil de modèle configuré"],
-  ["ProjectCreated", "Projet créé"],
-  ["ProjectRevised", "Projet mis à jour"],
-  ["InvocationAdmitted", "Invocation acceptée"],
-  ["ActionProposed", "Action proposée"],
-  ["ActionAuthorized", "Action autorisée"],
-  ["ActionDispatched", "Action exécutée"],
-  ["ObservationRecorded", "Observation enregistrée"],
-  ["CheckpointReached", "Point de contrôle atteint"],
-  ["CheckpointCreated", "Point de contrôle créé"],
-  ["IntegrationBlocked", "Intégration bloquée"],
-  ["DocumentStaleDetected", "Document obsolète détecté"],
-  ["OutcomeUnknown", "Issue inconnue"],
-  ["ApprovalRequested", "Approbation demandée"],
-  ["ApprovalResolved", "Approbation tranchée"],
+const eventLabel = createLocalizedMap([
+  ["RunCreated", "ui.components.TimelinePanel.execution_preparee_3f375d"],
+  ["RunStarted", "ui.components.TimelinePanel.execution_demarree_73ce03"],
+  ["RunPaused", "ui.components.TimelinePanel.execution_mise_en_pause_fd071e"],
+  ["RunResumed", "ui.components.TimelinePanel.execution_reprise_4ec8db"],
+  ["RunCancelled", "ui.components.TimelinePanel.execution_annulee_4e9d0d"],
+  ["RunCompleted", "ui.components.TimelinePanel.execution_terminee_87930a"],
+  ["WorkflowDraftCreated", "ui.components.TimelinePanel.brouillon_cree_5fbabb"],
+  ["WorkflowDraftValidated", "ui.components.TimelinePanel.brouillon_verifie_59ea96"],
+  ["WorkflowVersionPublished", "ui.components.TimelinePanel.version_du_workflow_publiee_713a35"],
+  ["MissionCreated", "ui.components.TimelinePanel.mission_creee_f9fd28"],
+  ["MissionAssigned", "ui.components.TimelinePanel.mission_attribuee_7f1cf8"],
+  ["ProviderProfileConfigured", "ui.components.TimelinePanel.profil_de_modele_configure_c4ef37"],
+  ["ProjectCreated", "ui.components.TimelinePanel.projet_cree_5867c8"],
+  ["ProjectRevised", "ui.components.TimelinePanel.projet_mis_a_jour_cc40b0"],
+  ["InvocationAdmitted", "ui.components.TimelinePanel.invocation_acceptee_891f2a"],
+  ["ActionProposed", "ui.components.TimelinePanel.action_proposee_43fb84"],
+  ["ActionAuthorized", "ui.components.TimelinePanel.action_autorisee_619891"],
+  ["ActionDispatched", "ui.components.TimelinePanel.action_executee_7c6d6d"],
+  ["ObservationRecorded", "ui.components.HierarchyPanel.observation_enregistree_a4d3a4"],
+  ["CheckpointReached", "ui.components.HierarchyPanel.point_de_controle_atteint_4110a9"],
+  ["CheckpointCreated", "ui.components.TimelinePanel.point_de_controle_cree_f06c4e"],
+  ["IntegrationBlocked", "ui.components.HierarchyPanel.integration_bloquee_dd8d7f"],
+  ["DocumentStaleDetected", "ui.components.TimelinePanel.document_obsolete_detecte_f49f2d"],
+  ["OutcomeUnknown", "ui.components.TimelinePanel.issue_inconnue_e189f4"],
+  ["ApprovalRequested", "ui.components.TimelinePanel.approbation_demandee_17830f"],
+  ["ApprovalResolved", "ui.components.TimelinePanel.approbation_tranchee_bbdc09"],
 ]);
 
 const DEMO_EVENT_TYPES = [
@@ -80,13 +86,28 @@ const DEMO_EVENT_TYPES = [
   "DocumentStaleDetected",
 ] as const;
 
-const relativeTime = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
-const eventDate = new Intl.DateTimeFormat("fr", { dateStyle: "medium", timeStyle: "short" });
-const preciseEventTime = new Intl.DateTimeFormat("fr", {
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-});
+const relativeTime = {
+  format(value: number, unit: Intl.RelativeTimeFormatUnit): string {
+    return getRelativeTimeFormatter("timeline-rel", { numeric: "auto" }).format(value, unit);
+  },
+};
+const eventDate = {
+  format(value: Date | number): string {
+    return getDateTimeFormatter("timeline-date", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(value);
+  },
+};
+const preciseEventTime = {
+  format(value: Date | number): string {
+    return getDateTimeFormatter("timeline-precise-time", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).format(value);
+  },
+};
 
 function normalizeSearchText(raw: string): string {
   return raw
@@ -96,15 +117,15 @@ function normalizeSearchText(raw: string): string {
 }
 
 function severityLabel(severity: TimelineEventItem["severity"]): string {
-  if (severity === "danger") return "Critique";
+  if (severity === "danger") return t("ui.components.TimelinePanel.critique_6256de");
   if (severity === "attention") return "Attention";
   return "Info";
 }
 
 function severityAccessibleLabel(severity: TimelineEventItem["severity"]): string {
-  if (severity === "danger") return "Critique";
+  if (severity === "danger") return t("ui.components.TimelinePanel.critique_6256de");
   if (severity === "attention") return "Attention";
-  return "Information";
+  return t("ui.components.TimelinePanel.information_0eb5ed");
 }
 
 function severitySymbol(severity: TimelineEventItem["severity"]): string {
@@ -269,10 +290,12 @@ function buildRowAccessibleLabel(
   const precise = formatPreciseEventTime(item.envelope.occurred_at);
   const parts = [
     name,
-    `séquence #${String(item.envelope.sequence)}`,
+    t("ui.components.TimelinePanel.sequence_p0_2ed0d6", { p0: String(item.envelope.sequence) }),
     `niveau ${sev}`,
-    precise ? `à ${precise}` : null,
-    isImplicitInspectTarget ? "cible d’inspection par défaut" : null,
+    precise ? t("ui.components.TimelinePanel.a_p0_b5f4dc", { p0: precise }) : null,
+    isImplicitInspectTarget
+      ? t("ui.components.TimelinePanel.cible_d_inspection_par_defau_6b0693")
+      : null,
   ].filter(Boolean);
   return parts.join(", ");
 }
@@ -335,6 +358,7 @@ function TimelineEventCaption({
   disambiguate?: boolean;
   isImplicitInspectTarget?: boolean;
 }) {
+  useI18n();
   const { event_type: eventType, occurred_at: date, sequence } = item.envelope;
   const badgeClass =
     item.severity === "danger"
@@ -357,7 +381,7 @@ function TimelineEventCaption({
         </span>
         {isImplicitInspectTarget ? (
           <span className="badge" data-testid="timeline-implicit-target-badge">
-            Cible d’inspection
+            {t("ui.components.TimelinePanel.cible_d_inspection_e2c87c")}{" "}
           </span>
         ) : null}
         <span className={`badge ${badgeClass}`}>{formatEnumLabel(item.envelope.sensitivity)}</span>
@@ -393,7 +417,7 @@ function TimelineEventCaption({
       </span>
       {isImplicitInspectTarget ? (
         <span className="badge" data-testid="timeline-implicit-target-badge">
-          Cible d’inspection
+          {t("ui.components.TimelinePanel.cible_d_inspection_e2c87c")}{" "}
         </span>
       ) : null}
       {when ? (
@@ -424,6 +448,7 @@ function DemoTimelinePanel({
   selectedEventId: string | null;
   onSelectEvent: (item: TimelineEventItem) => void;
 }) {
+  useI18n();
   const titleId = useId();
   const [requestedOffset, setPageOffset] = useState(0);
   const [filterInput, setFilterInput] = useState<string>(
@@ -500,29 +525,40 @@ function DemoTimelinePanel({
         <div>
           <h2 id={titleId} className="panel-title">
             {compact
-              ? "Journal du projet"
-              : `Journal d’activité (${totalEvents.toLocaleString("fr-FR")} total, page de ${String(page.items.length)})`}
+              ? t("ui.components.TimelinePanel.journal_du_projet_ba205c")
+              : t("ui.components.TimelinePanel.journal_d_activite_p0_total__ef1719", {
+                  p0: formatLocalizedNumber(totalEvents),
+                  p1: String(page.items.length),
+                })}
           </h2>
           <div className="header-meta panel-meta-offset">
             {compact ? (
               <details className="ovpt-disclosure workflow-timeline-details">
-                <summary>État du journal</summary>
-                <span className="badge mono">Curseur : séquence {page.cursor.sequence}</span>
+                <summary>{t("ui.components.TimelinePanel.etat_du_journal_b37082")}</summary>
+                <span className="badge mono">
+                  {t("ui.components.TimelinePanel.curseur_sequence_21dbe4")} {page.cursor.sequence}
+                </span>
                 <span className="badge">
-                  Fenêtre : {totalEvents ? pageOffset + 1 : 0}..
+                  {t("ui.components.TimelinePanel.fenetre_8def68")}{" "}
+                  {totalEvents ? pageOffset + 1 : 0}..
                   {Math.min(totalEvents, pageOffset + pageSize)}
                 </span>
                 <span className="badge">
                   {laggingCount !== null && laggingCount > 0
-                    ? `Retard simulé : ${String(laggingCount)} en attente`
-                    : "Retard simulé : aucun événement en attente"}
+                    ? t("ui.components.TimelinePanel.retard_simule_p0_en_attente_8e9d9f", {
+                        p0: String(laggingCount),
+                      })
+                    : t("ui.components.TimelinePanel.retard_simule_aucun_evenemen_5a6911")}
                 </span>
               </details>
             ) : (
               <>
-                <span className="badge mono">Curseur : séquence {page.cursor.sequence}</span>
+                <span className="badge mono">
+                  {t("ui.components.TimelinePanel.curseur_sequence_21dbe4")} {page.cursor.sequence}
+                </span>
                 <span className="badge">
-                  Fenêtre : {totalEvents ? pageOffset + 1 : 0}..
+                  {t("ui.components.TimelinePanel.fenetre_8def68")}{" "}
+                  {totalEvents ? pageOffset + 1 : 0}..
                   {Math.min(totalEvents, pageOffset + pageSize)}
                 </span>
               </>
@@ -534,12 +570,16 @@ function DemoTimelinePanel({
                 data-testid="timeline-demo-stream-status"
               >
                 {compact
-                  ? "Démonstration · flux retardé"
-                  : `Flux simulé retardé : ${String(laggingCount)} en attente`}
+                  ? t("ui.components.TimelinePanel.demonstration_flux_retarde_b0dcd0")
+                  : t("ui.components.TimelinePanel.flux_simule_retarde_p0_en_at_f228a0", {
+                      p0: String(laggingCount),
+                    })}
               </span>
             ) : (
               <span className="badge badge-success" data-testid="timeline-demo-stream-status">
-                {compact ? "Démonstration · flux simulé à jour" : "Flux simulé à jour"}
+                {compact
+                  ? t("ui.components.TimelinePanel.demonstration_flux_simule_a__50aeff")
+                  : t("ui.components.TimelinePanel.flux_simule_a_jour_b805b3")}
               </span>
             )}
           </div>
@@ -547,7 +587,7 @@ function DemoTimelinePanel({
 
         <div className="header-meta">
           <SearchField
-            aria-label="Filtrer les événements du journal d’activité"
+            aria-label={t("ui.components.TimelinePanel.filtrer_les_evenements_du_jo_1e68fb")}
             value={filterInput}
             onChange={(nextValue) => {
               setFilterInput(nextValue);
@@ -557,10 +597,12 @@ function DemoTimelinePanel({
               }
             }}
           >
-            <Label className="filter-label">Filtrer</Label>
+            <Label className="filter-label">
+              {t("ui.components.TimelinePanel.filtrer_a7a02e")}
+            </Label>
             <Input
               className="control-input"
-              placeholder="Type, lot, séquence…"
+              placeholder={t("ui.components.TimelinePanel.type_lot_sequence_7c59c7")}
               data-testid="timeline-filter-input"
               onCompositionStart={() => {
                 setIsComposing(true);
@@ -581,7 +623,7 @@ function DemoTimelinePanel({
                 setPageOffset(0);
               }}
             >
-              Effacer
+              {t("ui.components.AgentTreePanel.effacer_fe23de")}{" "}
             </Button>
           ) : null}
         </div>
@@ -594,13 +636,15 @@ function DemoTimelinePanel({
             icon={<ScrollText size={18} strokeWidth={1.75} />}
             title={
               committedFilter.trim().length > 0
-                ? `Aucun événement ne correspond au filtre « ${committedFilter.trim()} ».`
-                : "Aucun événement enregistré pour le moment."
+                ? t("ui.components.TimelinePanel.aucun_evenement_ne_correspon_b7b95e", {
+                    p0: committedFilter.trim(),
+                  })
+                : t("ui.components.TimelinePanel.aucun_evenement_enregistre_p_731fc1")
             }
             description={
               committedFilter.trim().length > 0
-                ? "Essayez un autre mot-clé ou effacez le filtre."
-                : "Les actions et exécutions du projet apparaîtront ici en temps réel."
+                ? t("ui.components.TimelinePanel.essayez_un_autre_mot_cle_ou__7cbbe6")
+                : t("ui.components.TimelinePanel.les_actions_et_executions_du_e317d8")
             }
             {...(committedFilter.trim().length > 0
               ? {
@@ -613,7 +657,7 @@ function DemoTimelinePanel({
                         setPageOffset(0);
                       }}
                     >
-                      Effacer le filtre
+                      {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                     </Button>
                   ),
                 }
@@ -625,7 +669,7 @@ function DemoTimelinePanel({
           ref={scrollContainerRef}
           className="virtual-scroll"
           role="list"
-          aria-label="Journal d'événements paginé"
+          aria-label={t("ui.components.TimelinePanel.journal_d_evenements_pagine_f97b84")}
           data-testid="timeline-scroll"
         >
           <div
@@ -692,7 +736,7 @@ function DemoTimelinePanel({
               setPageOffset(Math.max(0, pageOffset - pageSize));
             }}
           >
-            Page précédente
+            {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
           </Button>
           <Button
             className="control-button"
@@ -701,7 +745,7 @@ function DemoTimelinePanel({
               setPageOffset(Math.min(lastOffset, pageOffset + pageSize));
             }}
           >
-            Page suivante
+            {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
           </Button>
           <Button
             className="control-button"
@@ -709,12 +753,14 @@ function DemoTimelinePanel({
               setPageOffset(lastOffset);
             }}
           >
-            Fin ({totalEvents.toLocaleString("fr-FR").replace(/[\u202f\u00a0]/g, " ")})
+            {t("ui.components.TimelinePanel.fin_968079")}
+            {formatLocalizedNumber(totalEvents).replace(/[\u202f\u00a0]/g, " ")})
           </Button>
         </div>
         {compact ? null : (
           <span className="mono">
-            Cache borné : {page.items.length} / {pageSize} max par page
+            {t("ui.components.TimelinePanel.cache_borne_20365b")} {page.items.length} / {pageSize}{" "}
+            {t("ui.components.TimelinePanel.max_par_page_57b221")}{" "}
           </span>
         )}
       </div>
@@ -747,6 +793,7 @@ function ConnectedTimelinePanel({
   onSelectEvent: (item: TimelineEventItem) => void;
   refreshSignal: number;
 }) {
+  useI18n();
   const titleId = useId();
   const [attempt, setAttempt] = useState(0);
   const [filterInput, setFilterInput] = useState<string>(
@@ -1261,22 +1308,34 @@ function ConnectedTimelinePanel({
     items.reduce((max, item) => Math.max(max, item.envelope.sequence), 0);
 
   const countLabel =
-    nextCursor !== null ? `${String(items.length)}+ affichés` : String(items.length);
-  const eventCount = items.length.toLocaleString("fr-FR");
+    nextCursor !== null
+      ? t("ui.components.TimelinePanel.p0_affiches_a220d0", { p0: String(items.length) })
+      : String(items.length);
+  const eventCount = formatLocalizedNumber(items.length);
   const eventPlural = items.length > 1 ? "s" : "";
   const compactEventCountLabel =
-    `${eventCount} événement${eventPlural}` +
-    (nextCursor !== null ? ` affiché${eventPlural} · suite disponible` : "");
+    t("ui.components.HierarchyDiagram.p0_evenement_p1_14301c", {
+      p0: eventCount,
+      p1: eventPlural,
+    }) +
+    (nextCursor !== null
+      ? items.length > 1
+        ? t("ui.components.TimelinePanel.shownMorePlural")
+        : t("ui.components.TimelinePanel.shownMoreSingular")
+      : "");
 
   const metadata = (
     <>
       <span className="badge mono">
-        Curseur : séquence {connectionStatus === "connected" ? String(watermarkSeq) : "—"}
+        {t("ui.components.TimelinePanel.curseur_sequence_21dbe4")}{" "}
+        {connectionStatus === "connected" ? String(watermarkSeq) : "—"}
       </span>
       {activityRead.state === "ready" ? (
         <span className="badge mono">
-          Exécutions : {String(activityRead.data.activeRuns)} · Terminaux :{" "}
-          {String(activityRead.data.activeTerminals)} · Issues inconnues :{" "}
+          {t("ui.components.TimelinePanel.executions_7655e3")}{" "}
+          {String(activityRead.data.activeRuns)} {t("ui.components.TimelinePanel.terminaux_fcd996")}{" "}
+          {String(activityRead.data.activeTerminals)}{" "}
+          {t("ui.components.TimelinePanel.issues_inconnues_27e208")}{" "}
           {String(activityRead.data.unknownOutcomeActions)}
         </span>
       ) : null}
@@ -1293,12 +1352,14 @@ function ConnectedTimelinePanel({
       <div className="panel-header">
         <div>
           <h2 id={titleId} className="panel-title">
-            {compact ? "Journal du projet" : `Journal d’activité (${countLabel})`}
+            {compact
+              ? t("ui.components.TimelinePanel.journal_du_projet_ba205c")
+              : t("ui.components.TimelinePanel.journal_d_activite_p0_9811ea", { p0: countLabel })}
           </h2>
           <div className="header-meta panel-meta-offset">
             {compact ? (
               <details className="ovpt-disclosure workflow-timeline-details">
-                <summary>État du journal</summary>
+                <summary>{t("ui.components.TimelinePanel.etat_du_journal_b37082")}</summary>
                 <span className="badge">{compactEventCountLabel}</span>
                 {metadata}
               </details>
@@ -1307,26 +1368,33 @@ function ConnectedTimelinePanel({
             )}
             {connectionStatus === "disconnected" || activeStreamStatus === "disconnected" ? (
               <span className="badge badge-danger" role="status">
-                Flux interrompu
-                {activeDisconnectReason ? ` : ${activeDisconnectReason}` : " (service déconnecté)"}
+                {t("ui.components.TimelinePanel.flux_interrompu_147257")}{" "}
+                {activeDisconnectReason
+                  ? ` : ${activeDisconnectReason}`
+                  : t("ui.components.TimelinePanel.service_deconnecte_583cfe")}
               </span>
             ) : connectionStatus === "connected" && activeStreamStatus === "unavailable" ? (
               <span className="badge badge-attention" role="status">
-                Flux temps réel indisponible
+                {t("ui.components.TimelinePanel.flux_temps_reel_indisponible_8cfe75")}{" "}
               </span>
             ) : laggingCount !== null && laggingCount > 0 ? (
               <span className="badge badge-attention" role="status">
-                Flux retardé : {laggingCount} en attente
+                {t("ui.components.TimelinePanel.flux_retarde_289006")} {laggingCount}{" "}
+                {t("ui.components.TimelinePanel.en_attente_5fba9c")}{" "}
               </span>
             ) : connectionStatus === "connected" && activeStreamStatus === "live" ? (
-              <span className="badge badge-success">Flux temps réel actif</span>
+              <span className="badge badge-success">
+                {t("ui.components.TimelinePanel.flux_temps_reel_actif_d95308")}
+              </span>
             ) : connectionStatus === "connected" ? (
               <span className="badge" role="status">
-                Connexion au flux…
+                {t("ui.components.TimelinePanel.connexion_au_flux_935ecb")}{" "}
               </span>
             ) : (
               <span className="badge">
-                {connectionStatus === "connecting" ? "Connexion…" : "Service en démarrage"}
+                {connectionStatus === "connecting"
+                  ? "Connexion…"
+                  : t("ui.components.TimelinePanel.service_en_demarrage_7208c4")}
               </span>
             )}
           </div>
@@ -1334,7 +1402,7 @@ function ConnectedTimelinePanel({
 
         <div className="header-meta">
           <SearchField
-            aria-label="Filtrer les événements du journal d’activité"
+            aria-label={t("ui.components.TimelinePanel.filtrer_les_evenements_du_jo_1e68fb")}
             value={filterInput}
             onChange={(nextValue) => {
               setFilterInput(nextValue);
@@ -1345,10 +1413,12 @@ function ConnectedTimelinePanel({
               }
             }}
           >
-            <Label className="filter-label">Filtrer</Label>
+            <Label className="filter-label">
+              {t("ui.components.TimelinePanel.filtrer_a7a02e")}
+            </Label>
             <Input
               className="control-input"
-              placeholder="Type, acteur, contenu…"
+              placeholder={t("ui.components.TimelinePanel.type_acteur_contenu_402fc6")}
               data-testid="timeline-filter-input"
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !isComposing) {
@@ -1378,7 +1448,7 @@ function ConnectedTimelinePanel({
                 setCursorHistory([]);
               }}
             >
-              Effacer
+              {t("ui.components.AgentTreePanel.effacer_fe23de")}{" "}
             </Button>
           ) : null}
           {isRefreshing ? (
@@ -1388,25 +1458,26 @@ function ConnectedTimelinePanel({
           ) : null}
           {shouldRead ? (
             <Button className="control-button" onPress={handleRetry}>
-              Actualiser
+              {t("ui.components.HierarchyPanel.actualiser_9d3b2a")}{" "}
             </Button>
           ) : null}
           {activeInspectableItem ? (
             <Button
               className="control-button"
               data-testid="structured-detail-open-event"
-              aria-label={`Inspecter l’événement #${String(activeInspectableItem.envelope.sequence)}${
-                isImplicitInspectDefault ? " (cible par défaut)" : ""
-              }`}
+              aria-label={t("ui.components.TimelinePanel.inspecter_l_evenement_p0_p1_aa47fe", {
+                p0: String(activeInspectableItem.envelope.sequence),
+                p1: isImplicitInspectDefault ? " (cible par défaut)" : "",
+              })}
               onPress={() => {
                 openInspector(activeInspectableItem);
               }}
             >
-              Inspecter (#{String(activeInspectableItem.envelope.sequence)})
+              {t("timeline.viewDetailBtn", { sequence: activeInspectableItem.envelope.sequence })}
             </Button>
           ) : effectiveSelectedEventId && items.length > 0 ? (
             <span className="space-muted" role="status">
-              Événement sélectionné hors de cette page.
+              {t("ui.components.TimelinePanel.evenement_selectionne_hors_d_dc58df")}{" "}
             </span>
           ) : null}
         </div>
@@ -1414,33 +1485,34 @@ function ConnectedTimelinePanel({
 
       {degradedRecent ? (
         <div className="space-error-box" role="status" data-testid="timeline-degraded-recent">
-          <span>
-            Recherche complète indisponible : affichage des événements récents uniquement (la
-            pagination complète est temporairement indisponible).
-          </span>
+          <span>{t("ui.components.TimelinePanel.recherche_complete_indisponi_314167")} </span>
           <Button className="control-button" onPress={handleRetry}>
-            Réessayer la recherche complète
+            {t("ui.components.TimelinePanel.reessayer_la_recherche_compl_ff97ef")}{" "}
           </Button>
         </div>
       ) : null}
 
       {connectionStatus === "disconnected" ? (
         <div className="space-error-box" role="alert" data-testid="timeline-disconnected">
-          <span>Journal indisponible : service déconnecté.</span>
+          <span>{t("ui.components.TimelinePanel.journal_indisponible_service_045392")}</span>
         </div>
       ) : connectionStatus !== "connected" ? (
         <p className="space-empty-note" role="status" data-testid="timeline-waiting">
           {connectionStatus === "connecting"
-            ? "Connexion au service en cours pour charger les événements…"
-            : "Service en cours de préparation — lecture des événements en attente."}
+            ? t("ui.components.TimelinePanel.connexion_au_service_en_cour_b50eeb")
+            : t("ui.components.TimelinePanel.service_en_cours_de_preparat_803fb5")}
         </p>
       ) : isLoading ? (
-        <Skeleton variant="list" label="Chargement des événements…" testId="timeline-loading" />
+        <Skeleton
+          variant="list"
+          label={t("ui.components.TimelinePanel.chargement_des_evenements_6b8d35")}
+          testId="timeline-loading"
+        />
       ) : hasError ? (
         <div className="space-error-box" role="alert" data-testid="timeline-error">
-          <span>Journal indisponible : impossible de lire les événements.</span>
+          <span>{t("ui.components.TimelinePanel.journal_indisponible_impossi_171c76")}</span>
           <Button className="control-button" onPress={handleRetry}>
-            Réessayer la lecture
+            {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
           </Button>
         </div>
       ) : items.length === 0 ? (
@@ -1450,13 +1522,15 @@ function ConnectedTimelinePanel({
             icon={<ScrollText size={18} strokeWidth={1.75} />}
             title={
               committedFilter.trim().length > 0
-                ? `Aucun événement ne correspond au filtre « ${committedFilter.trim()} ».`
-                : "Aucun événement enregistré pour le moment."
+                ? t("ui.components.TimelinePanel.aucun_evenement_ne_correspon_b7b95e", {
+                    p0: committedFilter.trim(),
+                  })
+                : t("ui.components.TimelinePanel.aucun_evenement_enregistre_p_731fc1")
             }
             description={
               committedFilter.trim().length > 0
-                ? "Essayez un autre mot-clé ou effacez le filtre."
-                : "Les actions et exécutions du projet apparaîtront ici en temps réel."
+                ? t("ui.components.TimelinePanel.essayez_un_autre_mot_cle_ou__7cbbe6")
+                : t("ui.components.TimelinePanel.les_actions_et_executions_du_e317d8")
             }
           />
         </div>
@@ -1470,7 +1544,7 @@ function ConnectedTimelinePanel({
               : undefined
           }
           role="list"
-          aria-label="Journal d'événements paginé"
+          aria-label={t("ui.components.TimelinePanel.journal_d_evenements_pagine_f97b84")}
           data-testid="timeline-scroll"
         >
           <div
@@ -1547,7 +1621,7 @@ function ConnectedTimelinePanel({
               setActiveCursor(prevCursor);
             }}
           >
-            Page précédente
+            {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
           </Button>
           <Button
             className="control-button"
@@ -1576,20 +1650,28 @@ function ConnectedTimelinePanel({
               setActiveCursor({ cursor: nextCursor, beforeSequence });
             }}
           >
-            Page suivante
+            {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
           </Button>
         </div>
         {compact ? null : (
           <span className="mono" data-testid="timeline-cache-counter">
             {liveArrivalsCount > 0
-              ? `Page : ${String(pageItemCount)} / ${String(pageSize)} max · +${String(liveArrivalsCount)} nouveauté${liveArrivalsCount > 1 ? "s" : ""} en direct`
-              : `Cache borné : ${String(items.length)} / ${String(pageSize)} max par page`}
+              ? t("ui.components.TimelinePanel.page_p0_p1_max_p2_nouveaute__dfa080", {
+                  p0: String(pageItemCount),
+                  p1: String(pageSize),
+                  p2: String(liveArrivalsCount),
+                  p3: liveArrivalsCount > 1 ? "s" : "",
+                })
+              : t("ui.components.TimelinePanel.cache_borne_p0_p1_max_par_pa_a3d9aa", {
+                  p0: String(items.length),
+                  p1: String(pageSize),
+                })}
           </span>
         )}
       </div>
       {directEventReq && !resolvedInspectedItem && directEventRead.state === "loading" ? (
         <p className="space-muted" role="status" data-testid="timeline-event-lookup-status">
-          Recherche de l’événement demandé hors de la page courante…
+          {t("ui.components.TimelinePanel.recherche_de_l_evenement_dem_c7dc69")}{" "}
         </p>
       ) : null}
       {directEventReq &&
@@ -1601,11 +1683,12 @@ function ConnectedTimelinePanel({
           data-testid="timeline-event-not-found"
         >
           <span>
-            L’événement demandé (<code className="mono">{inspectedEventId}</code>) est introuvable
-            sur cette page du journal.
+            {t("ui.components.TimelinePanel.l_evenement_demande_b8d6a2")}
+            <code className="mono">{inspectedEventId}</code>
+            {t("ui.components.TimelinePanel.est_introuvable_sur_cette_pa_2edde3")}{" "}
           </span>
           <Button className="control-button" onPress={closeInspector}>
-            Fermer
+            {t("shell.close")}{" "}
           </Button>
         </div>
       ) : null}
@@ -1675,6 +1758,7 @@ export function TimelinePanel({
   onSelectEvent,
   refreshSignal = 0,
 }: TimelinePanelProps) {
+  useI18n();
   if (demoMode) {
     return (
       <DemoTimelinePanel
@@ -1689,7 +1773,9 @@ export function TimelinePanel({
   }
 
   if (!enabled && connectionStatus === "connected") {
-    return <p role="status">Lecture du journal en attente.</p>;
+    return (
+      <p role="status">{t("ui.components.TimelinePanel.lecture_du_journal_en_attent_6e83df")}</p>
+    );
   }
 
   return (

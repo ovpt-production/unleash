@@ -10,6 +10,7 @@ import { useIpcRead } from "../../ipc/useIpcRead";
 import { isValidUuid } from "../shared";
 import { optionalText, referenceKey, type ChatReference } from "./chatViews";
 import { useSearchTerm } from "./useSearchTerm";
+import { t, useI18n, createLocalizedMap } from "../../i18n";
 
 type PagedReferences = {
   items: ChatReference[];
@@ -22,23 +23,23 @@ type KnowledgePage = PagedReferences & {
   limitations: string[];
 };
 
-const FRESHNESS_LABELS: ReadonlyMap<string, string> = new Map([
-  ["stale", "périmée"],
-  ["unknown", "fraîcheur inconnue"],
-  ["unavailable", "index indisponible"],
+const FRESHNESS_LABELS: ReadonlyMap<string, string> = createLocalizedMap([
+  ["stale", "ui.spaces.chat.ChatReferencePicker.perimee_ad0234"],
+  ["unknown", "ui.spaces.chat.ChatReferencePicker.fraicheur_inconnue_eb5014"],
+  ["unavailable", "ui.spaces.chat.ChatReferencePicker.index_indisponible_48a325"],
 ]);
 
-const COVERAGE_LABELS: ReadonlyMap<string, string> = new Map([
-  ["partial", "couverture partielle de l’index"],
-  ["stale", "index de connaissances périmé"],
-  ["unavailable", "index de connaissances indisponible"],
+const COVERAGE_LABELS: ReadonlyMap<string, string> = createLocalizedMap([
+  ["partial", "ui.spaces.chat.ChatReferencePicker.couverture_partielle_de_l_in_acc85b"],
+  ["stale", "ui.spaces.chat.ChatReferencePicker.index_de_connaissances_perim_074946"],
+  ["unavailable", "ui.spaces.chat.ChatReferencePicker.index_de_connaissances_indis_385a92"],
 ]);
 
-const WORKFLOW_STATUS_LABELS: ReadonlyMap<string, string> = new Map([
-  ["published", "publié"],
-  ["deprecated", "obsolète"],
-  ["revoked", "révoqué"],
-  ["draft", "brouillon"],
+const WORKFLOW_STATUS_LABELS: ReadonlyMap<string, string> = createLocalizedMap([
+  ["published", "ui.spaces.chat.ChatReferencePicker.publie_bf5040"],
+  ["deprecated", "ui.spaces.chat.ChatReferencePicker.obsolete_6037f4"],
+  ["revoked", "ui.spaces.chat.ChatReferencePicker.revoque_0f3732"],
+  ["draft", "ui.spaces.chat.ChatReferencePicker.brouillon_8ffb91"],
 ]);
 
 type ExtraPageState = {
@@ -73,7 +74,7 @@ const INITIAL_EXTRA_KNOWLEDGE_PAGE: ExtraKnowledgePageState = {
 function projectReferences(value: unknown): ChatReference[] {
   return projectChoices(value).map(({ id, name }) => ({
     label: name,
-    description: "Projet",
+    description: t("ui.components.WorkflowRunPanel.projet_a9de3a"),
     attachment: { kind: "project", id },
   }));
 }
@@ -97,7 +98,9 @@ function workflowReferences(value: unknown): PagedReferences {
       const label = localizedStatus ? `${baseLabel} (${localizedStatus})` : baseLabel;
       const descParts = [
         `Workflow · version ${String(fields.version)}`,
-        digest ? digest.slice(0, 14) : `réf. ${versionId.slice(0, 8)}`,
+        digest
+          ? digest.slice(0, 14)
+          : t("ui.spaces.chat.ChatReferencePicker.ref_p0_8df014", { p0: versionId.slice(0, 8) }),
       ].filter((part): part is string => Boolean(part));
       return {
         label,
@@ -131,7 +134,9 @@ function skillReferences(value: unknown): PagedReferences {
         : [
             {
               label: text(fields.id),
-              description: `Compétence · version ${String(fields.version)}`,
+              description: t("ui.spaces.chat.ChatReferencePicker.competence_version_p0_4d2fbf", {
+                p0: String(fields.version),
+              }),
               attachment: { kind: "skill_version", id, version: String(fields.version) },
             },
           ];
@@ -158,9 +163,9 @@ function knowledgeReferences(value: unknown): KnowledgePage {
         descParts.push(freshnessLabel);
       }
       if (confidence === "inferred") {
-        descParts.push("inférée");
+        descParts.push(t("ui.spaces.chat.ChatReferencePicker.inferee_5144a4"));
       } else if (confidence === "unverified") {
-        descParts.push("non vérifiée");
+        descParts.push(t("ui.spaces.chat.ChatReferencePicker.non_verifiee_d7322e"));
       }
       return {
         label: text(fields.title),
@@ -186,6 +191,7 @@ export function ChatReferencePicker({
   onSelect: (reference: ChatReference) => void;
   onClose: () => void;
 }) {
+  useI18n();
   const [input, setInput] = useState("");
   const term = useSearchTerm(input);
   const [attempts, setAttempts] = useState({
@@ -271,12 +277,20 @@ export function ChatReferencePicker({
 
   const activeSources =
     projectId === null
-      ? [{ key: "skills" as const, label: "Compétences", state: skills.state }]
+      ? [{ key: "skills" as const, label: t("nav.enterprise.skills"), state: skills.state }]
       : [
-          { key: "projects" as const, label: "Projets", state: projects.state },
+          {
+            key: "projects" as const,
+            label: t("ui.spaces.OverviewSpace.projets_b1e8cd"),
+            state: projects.state,
+          },
           { key: "workflows" as const, label: "Workflows", state: workflows.state },
-          { key: "skills" as const, label: "Compétences", state: skills.state },
-          { key: "knowledge" as const, label: "Connaissances", state: knowledge.state },
+          { key: "skills" as const, label: t("nav.enterprise.skills"), state: skills.state },
+          {
+            key: "knowledge" as const,
+            label: t("ui.ipc.router.connaissances_ca209b"),
+            state: knowledge.state,
+          },
         ];
   const failedSources = activeSources.filter((src) => src.state === "error");
   const allFailed = failedSources.length > 0 && failedSources.length === activeSources.length;
@@ -435,9 +449,9 @@ export function ChatReferencePicker({
     >
       <Modal className="chat-dialog-shell">
         <Dialog className="chat-dialog">
-          <Heading slot="title">Ajouter une référence</Heading>
+          <Heading slot="title">{t("ui.spaces.ChatSpace.ajouter_une_reference_ccaa72")}</Heading>
           <SmartField
-            label="Rechercher une référence"
+            label={t("ui.spaces.chat.ChatReferencePicker.rechercher_une_reference_def5a7")}
             options={[...options].map(([value, reference]) => ({
               value,
               label: reference.label,
@@ -448,15 +462,15 @@ export function ChatReferencePicker({
             loading={activeSources.some((src) => src.state === "loading")}
             emptyMessage={
               allFailed
-                ? "Impossible de charger les sources de références."
+                ? t("ui.spaces.chat.ChatReferencePicker.impossible_de_charger_les_so_474dff")
                 : projectId === null
-                  ? "Aucune compétence disponible."
-                  : "Aucune référence lisible pour ce projet."
+                  ? t("ui.spaces.chat.ChatReferencePicker.aucune_competence_disponible_00796c")
+                  : t("ui.spaces.chat.ChatReferencePicker.aucune_reference_lisible_pou_8cd31e")
             }
             placeholder={
               projectId === null
-                ? "Rechercher une compétence…"
-                : "Projet, workflow, compétence, document…"
+                ? t("ui.spaces.chat.ChatReferencePicker.rechercher_une_competence_e7d4ea")
+                : t("ui.spaces.chat.ChatReferencePicker.projet_workflow_competence_d_e5d1ca")
             }
             onInputChange={setInput}
             onValueChange={(value) => {
@@ -466,15 +480,20 @@ export function ChatReferencePicker({
           />
           {knowledgeWarnings.length > 0 ? (
             <p className="chat-muted" role="status">
-              Connaissances — couverture ou fraîcheur limitée : {knowledgeWarnings.join(" · ")}.
+              {t("ui.spaces.chat.ChatReferencePicker.connaissances_couverture_ou__45b0fb")}{" "}
+              {knowledgeWarnings.join(" · ")}.
             </p>
           ) : null}
           {failedSources.length > 0 ? (
             <div className="chat-inline" role="alert">
               <p className="chat-muted">
                 {allFailed
-                  ? `Impossible de lire les références (${failedSources.map((s) => s.label).join(", ")}).`
-                  : `Sources indisponibles : ${failedSources.map((s) => s.label).join(", ")}.`}
+                  ? t("ui.spaces.chat.ChatReferencePicker.impossible_de_lire_les_refer_f55719", {
+                      p0: failedSources.map((s) => s.label).join(", "),
+                    })
+                  : t("ui.spaces.chat.ChatReferencePicker.sources_indisponibles_p0_119475", {
+                      p0: failedSources.map((s) => s.label).join(", "),
+                    })}
               </p>
               <Button
                 className="chat-text-button"
@@ -495,7 +514,7 @@ export function ChatReferencePicker({
                   }));
                 }}
               >
-                Réessayer les sources en échec
+                {t("ui.spaces.chat.ChatReferencePicker.reessayer_les_sources_en_ech_9a37ce")}{" "}
               </Button>
             </div>
           ) : null}
@@ -509,7 +528,9 @@ export function ChatReferencePicker({
                     void loadMoreWorkflows();
                   }}
                 >
-                  {extraWorkflows.loading ? "Chargement…" : "Charger plus de workflows"}
+                  {extraWorkflows.loading
+                    ? "Chargement…"
+                    : t("ui.spaces.chat.ChatReferencePicker.charger_plus_de_workflows_4020f0")}
                 </Button>
               ) : null}
               {skillsNextCursor ? (
@@ -520,7 +541,9 @@ export function ChatReferencePicker({
                     void loadMoreSkills();
                   }}
                 >
-                  {extraSkills.loading ? "Chargement…" : "Charger plus de compétences"}
+                  {extraSkills.loading
+                    ? "Chargement…"
+                    : t("ui.spaces.chat.ChatReferencePicker.charger_plus_de_competences_fb3cc8")}
                 </Button>
               ) : null}
               {knowledgeNextCursor ? (
@@ -531,18 +554,20 @@ export function ChatReferencePicker({
                     void loadMoreKnowledge();
                   }}
                 >
-                  {extraKnowledge.loading ? "Chargement…" : "Charger plus de connaissances"}
+                  {extraKnowledge.loading
+                    ? "Chargement…"
+                    : t("ui.spaces.chat.ChatReferencePicker.charger_plus_de_connaissance_891e83")}
                 </Button>
               ) : null}
             </div>
           ) : null}
           {extraWorkflows.error || extraSkills.error || extraKnowledge.error ? (
             <p className="chat-muted" role="alert">
-              Impossible de charger la page suivante de certaines références.
+              {t("ui.spaces.chat.ChatReferencePicker.impossible_de_charger_la_pag_85f3f9")}{" "}
             </p>
           ) : null}
           <Button className="control-button" onPress={onClose}>
-            Fermer
+            {t("shell.close")}{" "}
           </Button>
         </Dialog>
       </Modal>
