@@ -156,7 +156,10 @@ describe("M313 Phase 1 — WorkflowsSpace / WorkflowRunPanel / GuardSettings", (
       </ProjectContext.Provider>,
     );
 
-    await user.click(await screen.findByTestId("tier-preset-load-tier-1-debutant"));
+    await waitFor(() => {
+      expect(screen.getByTestId("tier-preset-load-tier-1-debutant")).toBeEnabled();
+    });
+    await user.click(screen.getByTestId("tier-preset-load-tier-1-debutant"));
     const titleField = await screen.findByLabelText("Titre du workflow");
     fireEvent.change(titleField, { target: { value: "Brouillon protégé popstate" } });
 
