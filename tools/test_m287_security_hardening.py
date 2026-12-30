@@ -30,31 +30,56 @@ def _load_module(name: str, rel_path: str):
 
 class TestM287SecurityHardening(unittest.TestCase):
     def test_cve_watch_registry_host_sanitization_blocks_spoofed_urls(self) -> None:
-        """M287 (#241, #242): cve_watch registry parsing must check exact hostname via urlparse."""
+        """M287 (#241, #242): canonical cve_watch registry parsing must match exact host and reject traversal."""
         cw = _load_module("m287_cve_watch", ".github/scripts/cve_watch.py")
 
-        self.assertEqual(
-            cw._parse_registry_host_and_repo("docker.io/library/alpine"),
-            ("docker.io", "library/alpine"),
-        )
-        self.assertEqual(
-            cw._parse_registry_host_and_repo("ghcr.io/ovpt-production/unleash"),
-            ("ghcr.io", "ovpt-production/unleash"),
-        )
+        called_urls: list[str] = []
 
-        # Spoofed/embedded/traversal refs MUST be rejected fail-closed.
-        for bad in (
-            "docker.io.evil.com/library/alpine",
-            "evil.com/docker.io/alpine",
-            "ghcr.io@evil.com/org/repo",
-            "docker.io:8443/library/alpine",
-            "ghcr.io/ovpt/../secret",
-            "https://ghcr.io/org/repo",
-            "ghcr.io/org/repo?foo=bar",
-            "ghcr.io/",
-            "",
-        ):
-            self.assertIsNone(cw._parse_registry_host_and_repo(bad), f"must reject {bad!r}")
+        def fake_http_json(url: str, headers: dict[str, str] | None = None, timeout: int = 20):
+            called_urls.append(url)
+            if url.startswith("https://hub.docker.com/v2/repositories/"):
+                return 200, {"results": [{"name": "v1.0.0"}]}, {}
+            if url.startswith("https://ghcr.io/token?"):
+                return 200, {"token": "tok"}, {}
+            if url.startswith("https://ghcr.io/v2/"):
+                return 200, {"tags": ["dev-12345678"]}, {}
+            return 404, {}, {}
+
+        with mock.patch.object(cw, "http_json", side_effect=fake_http_json):
+            self.assertEqual(
+                cw.resolve_registry_ref("docker.io/library/alpine", ["v"], None, None),
+                "docker.io/library/alpine:v1.0.0",
+            )
+            self.assertEqual(
+                cw.resolve_registry_ref("ghcr.io/ovpt-production/unleash", ["dev-"], None, None),
+                "ghcr.io/ovpt-production/unleash:dev-12345678",
+            )
+            self.assertTrue(any("hub.docker.com/v2/repositories/library/alpine/" in u for u in called_urls))
+            self.assertTrue(any("ghcr.io/v2/ovpt-production/unleash/tags/list" in u for u in called_urls))
+
+            called_urls.clear()
+            # Spoofed/embedded/traversal refs MUST never trigger hub.docker.com or ghcr.io API calls.
+            for bad in (
+                "docker.io.evil.com/library/alpine",
+                "evil.com/docker.io/alpine",
+                "ghcr.io@evil.com/org/repo",
+                "docker.io:8443/library/alpine",
+                "ghcr.io/ovpt/../secret",
+                "https://ghcr.io/org/repo",
+                "ghcr.io/org/repo?foo=bar",
+                "ghcr.io/",
+                "",
+            ):
+                cw.resolve_registry_ref(bad, ["v"], None, None)
+            self.assertEqual(called_urls, [], f"spoofed/traversal refs must never call registry APIs: {called_urls}")
+            # Traversal/malformed paths on allowlisted registries MUST return None fail-closed.
+            for rejected in (
+                "ghcr.io/ovpt/../secret",
+                "ghcr.io/org/repo?foo=bar",
+                "ghcr.io/",
+                "",
+            ):
+                self.assertIsNone(cw.resolve_registry_ref(rejected, ["v"], None, None), f"must reject {rejected!r}")
 
     def test_ollama_request_counter_sanitizes_content_type_header(self) -> None:
         """M287 (#245): sanitize_content_type must strip/reject CRLF response splitting."""

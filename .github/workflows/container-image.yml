@@ -41,6 +41,9 @@ jobs:
   # after `ci-gate` succeeds.
   ci-gate:
     name: CI Gate (exact SHA)
+    permissions:
+      contents: read
+      pull-requests: write
     uses: ./.github/workflows/ci.yml
 
   build-and-push:
@@ -58,6 +61,12 @@ jobs:
       ghcr_ref: ${{ steps.ref.outputs.ghcr_ref }}
       dockerhub_enabled: ${{ steps.dockerhub.outputs.enabled }}
     steps:
+      - name: Harden Runner (audit egress & supply-chain telemetry)
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
