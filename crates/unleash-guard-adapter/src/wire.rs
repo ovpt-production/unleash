@@ -3146,14 +3146,9 @@ mod tests {
             project_id: None,
             scope_revision: Revision::new(1),
             verb: String::from("fs.read"),
-            resource_refs: (0..65)
-                .map(|i| {
-                    if i == 64 {
-                        String::from("path:/workspace/.env")
-                    } else {
-                        format!("path:/workspace/file_{i}.txt")
-                    }
-                })
+            resource_refs: (0..64)
+                .map(|i| format!("path:/workspace/file_{i}.txt"))
+                .chain(std::iter::once(String::from("path:/workspace/.env")))
                 .collect(),
             payload_digest: Sha256Digest::from_bytes(b"{\"m314\":\"w3\"}"),
             effects_class: EffectsClass::LocalWrite,
@@ -3184,17 +3179,20 @@ mod tests {
                 .map(String::as_str),
             Some("65")
         );
-        let v11_trunc = GuardEvaluateRequestV1_1::from_broker_request(
+        let wire_v11 = GuardEvaluateRequestV1_1::from_broker_request(
             &broker_req,
             "unleash.guard.v1.1",
             String::from("req-w3-v11"),
             "unleash.guard_mapping.approval_v1",
         )
         .expect("v1.1 must preserve resource_count > resources.len() for AI-Guard truncation gate");
-        assert_eq!(v11_trunc.resources.len(), MAX_WIRE_RESOURCES);
-        assert_eq!(v11_trunc.resource_count, 65);
+        assert_eq!(wire_v11.resources.len(), MAX_WIRE_RESOURCES);
+        assert_eq!(wire_v11.resource_count, 65);
         // Secret placed at index 64 (beyond wire cutoff) MUST still be rejected fail-closed in BOTH v1 and v1.1!
-        broker_req.resource_refs[64] = String::from("path:/workspace/Bearer secret_token_value");
+        let _ = broker_req.resource_refs.pop();
+        broker_req
+            .resource_refs
+            .push(String::from("path:/workspace/Bearer secret_token_value"));
         assert!(matches!(
             GuardEvaluateRequest::from_broker_request(
                 &broker_req,
