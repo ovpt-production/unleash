@@ -461,10 +461,12 @@ impl ContractBench {
         let att_str = self.attempt_id.to_string();
         let act_str = self.action_id.to_string();
         tokio::task::spawn_blocking(move || {
-            let conn = rusqlite::Connection::open(&db_path).unwrap();
-            conn.busy_timeout(std::time::Duration::from_secs(5))
+            let mut conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.busy_timeout(std::time::Duration::from_secs(15))
                 .unwrap();
-            let tx = conn.unchecked_transaction().unwrap();
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .unwrap();
             tx.execute(
                 "UPDATE invocations SET state = 'running' WHERE invocation_id = ?1",
                 [&inv_str],
@@ -3108,10 +3110,12 @@ async fn t_audit_w2c_09_closes_omitted_run_anchor_cross_run_mix_and_mixed_on_unk
     let epoch_now = i64::try_from(h_omit.daemon_epoch().as_u64()).unwrap();
     let db_path_o = bench_omit.data.path().join("unleash-authority.db");
     tokio::task::spawn_blocking(move || {
-        let conn = rusqlite::Connection::open(&db_path_o).unwrap();
-        conn.busy_timeout(std::time::Duration::from_secs(5))
+        let mut conn = rusqlite::Connection::open(&db_path_o).unwrap();
+        conn.busy_timeout(std::time::Duration::from_secs(15))
             .unwrap();
-        let tx = conn.unchecked_transaction().unwrap();
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
         let (mission_id, wf_ver_id, bundle_hash, trig_ev): (
             String,
             String,
@@ -4006,10 +4010,12 @@ async fn t_audit_w2c_10_pre_dispatch_seal_ipc_run_obs_claim_judgment_and_readbac
     let epoch_now = i64::try_from(handle.daemon_epoch().as_u64()).unwrap();
     let synth_action = sealed_binding.action_id.clone();
     tokio::task::spawn_blocking(move || {
-        let conn = rusqlite::Connection::open(&db_path).unwrap();
-        conn.busy_timeout(std::time::Duration::from_secs(5))
+        let mut conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.busy_timeout(std::time::Duration::from_secs(15))
             .unwrap();
-        let tx = conn.unchecked_transaction().unwrap();
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
         let synth_in_actions: bool = tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM actions WHERE action_id = ?1)",

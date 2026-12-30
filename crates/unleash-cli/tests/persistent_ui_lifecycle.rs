@@ -24,9 +24,11 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use unleash_testkit::local_test_dir;
 use unleash_web::auth::aiguard_proxy::{
-    HEADER_AIGUARD_AUTH_SIG, HEADER_AIGUARD_AUTH_TS, HEADER_AIGUARD_GENERATION,
-    HEADER_AIGUARD_OWNER_DISPLAY_NAME, HEADER_AIGUARD_OWNER_PRINCIPAL, HEADER_AIGUARD_TENANT_ID,
-    HEADER_AIGUARD_WORKSPACE_ID, compute_aiguard_identity_hmac,
+    AIGUARD_AUTH_VERSION_V3, AiGuardRequestSignatureInput, HEADER_AIGUARD_AUTH_SIG,
+    HEADER_AIGUARD_AUTH_TS, HEADER_AIGUARD_AUTH_VERSION, HEADER_AIGUARD_BODY_SHA256,
+    HEADER_AIGUARD_GENERATION, HEADER_AIGUARD_NONCE, HEADER_AIGUARD_OWNER_DISPLAY_NAME,
+    HEADER_AIGUARD_OWNER_PRINCIPAL, HEADER_AIGUARD_TENANT_ID, HEADER_AIGUARD_WORKSPACE_ID,
+    compute_aiguard_request_hmac_v3, sha256_hex_lower,
 };
 use uuid::Uuid;
 
@@ -125,24 +127,45 @@ fn signed_client_req(
     generation: u64,
 ) -> reqwest::RequestBuilder {
     let ts_unix = chrono_like_now_unix();
+    let (client, req_res) = req.build_split();
+    let request = req_res.expect("build request");
+    let method_upper = request.method().as_str().to_ascii_uppercase();
+    let target = match request.url().query() {
+        Some(q) => format!("{}?{q}", request.url().path()),
+        None => request.url().path().to_owned(),
+    };
+    let body_bytes = request.body().and_then(|b| b.as_bytes()).unwrap_or(b"");
+    let body_sha256 = sha256_hex_lower(body_bytes);
+    let nonce = Uuid::new_v4().simple().to_string();
     let sig = hex::encode(
-        compute_aiguard_identity_hmac(
+        compute_aiguard_request_hmac_v3(
             key,
-            tenant_id,
-            owner,
-            display_name,
-            workspace_id,
-            generation,
-            ts_unix,
+            &AiGuardRequestSignatureInput {
+                tenant_id,
+                owner_principal_id: owner,
+                owner_display_name: display_name,
+                workspace_id,
+                data_workspace_id: None,
+                generation,
+                ts_unix,
+                nonce: &nonce,
+                method_upper: &method_upper,
+                target: &target,
+                body_sha256: &body_sha256,
+            },
         )
         .as_ref(),
     );
-    req.header(HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+    reqwest::RequestBuilder::from_parts(client, request)
+        .header(HEADER_AIGUARD_AUTH_VERSION, AIGUARD_AUTH_VERSION_V3)
+        .header(HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
         .header(HEADER_AIGUARD_OWNER_PRINCIPAL, owner)
         .header(HEADER_AIGUARD_OWNER_DISPLAY_NAME, display_name)
         .header(HEADER_AIGUARD_WORKSPACE_ID, workspace_id.to_string())
         .header(HEADER_AIGUARD_GENERATION, generation.to_string())
         .header(HEADER_AIGUARD_AUTH_TS, ts_unix.to_string())
+        .header(HEADER_AIGUARD_NONCE, nonce)
+        .header(HEADER_AIGUARD_BODY_SHA256, body_sha256)
         .header(HEADER_AIGUARD_AUTH_SIG, sig)
 }
 

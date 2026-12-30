@@ -179,3 +179,117 @@ fn t_m189_web_airgap_rejects_cloud_llm_api_keys_without_secret_leak() {
         ])
         .expect("cloud mode may hold Cloud LLM key");
 }
+
+#[test]
+fn t_m315_oidc_client_id_env_override_and_aiguard_generation_resolution() {
+    use unleash_web::{
+        ENV_AIGUARD_WORKSPACE_GENERATION, ENV_OIDC_CLIENT_ID, ENV_UNLEASH_OIDC_CLIENT_ID,
+        resolve_aiguard_workspace_generation_from_lookup, resolve_oidc_client_id_from_lookup,
+    };
+
+    // 1. OIDC_CLIENT_ID takes precedence over UNLEASH_OIDC_CLIENT_ID and TOML default.
+    let id = resolve_oidc_client_id_from_lookup("unleash-web", |k| match k {
+        ENV_OIDC_CLIENT_ID => Some(String::from("  unleash-airgap  ")),
+        ENV_UNLEASH_OIDC_CLIENT_ID => Some(String::from("fallback-client")),
+        _ => None,
+    })
+    .expect("OIDC_CLIENT_ID must override");
+    assert_eq!(id, "unleash-airgap");
+
+    // 2. Fallback to UNLEASH_OIDC_CLIENT_ID when primary is absent.
+    let id_alias = resolve_oidc_client_id_from_lookup("unleash-web", |k| {
+        (k == ENV_UNLEASH_OIDC_CLIENT_ID).then(|| String::from("unleash-airgap"))
+    })
+    .expect("UNLEASH_OIDC_CLIENT_ID fallback");
+    assert_eq!(id_alias, "unleash-airgap");
+
+    // 3. Empty/whitespace or control chars fail closed.
+    resolve_oidc_client_id_from_lookup("unleash-web", |k| {
+        (k == ENV_OIDC_CLIENT_ID).then(|| String::from("   "))
+    })
+    .expect_err("blank OIDC_CLIENT_ID must fail closed");
+    resolve_oidc_client_id_from_lookup("unleash-web", |k| {
+        (k == ENV_OIDC_CLIENT_ID).then(|| String::from("bad\nclient"))
+    })
+    .expect_err("control char in OIDC_CLIENT_ID must fail closed");
+
+    // 4. End-to-end WebConfig::validate_with_env_vars applies OIDC_CLIENT_ID.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let oidc_secret = write_secret_file(&tmp, "OIDC_CLIENT_SECRET", "oidc-secret-ok");
+    let cfg = minimal_oidc_config(
+        Some(oidc_secret),
+        "https://unleash-airgap.dev.k8s.home.arpa",
+    );
+    let validated = cfg
+        .validate_with_env_vars(&[(
+            ENV_OIDC_CLIENT_ID.to_owned(),
+            String::from("unleash-airgap"),
+        )])
+        .expect("OIDC_CLIENT_ID override validates");
+    assert_eq!(
+        validated.config.auth.oidc.as_ref().expect("oidc").client_id,
+        "unleash-airgap"
+    );
+
+    // 5. AIGUARD_WORKSPACE_GENERATION resolution: valid >=1, rejects 0 / blank / mismatch.
+    assert_eq!(
+        resolve_aiguard_workspace_generation_from_lookup(None, |k| {
+            (k == ENV_AIGUARD_WORKSPACE_GENERATION).then(|| String::from("7"))
+        })
+        .expect("valid generation"),
+        Some(7)
+    );
+    resolve_aiguard_workspace_generation_from_lookup(None, |k| {
+        (k == ENV_AIGUARD_WORKSPACE_GENERATION).then(|| String::from("0"))
+    })
+    .expect_err("generation 0 must fail closed");
+    resolve_aiguard_workspace_generation_from_lookup(None, |k| {
+        (k == ENV_AIGUARD_WORKSPACE_GENERATION).then(|| String::from("not-a-number"))
+    })
+    .expect_err("non-numeric generation must fail closed");
+    resolve_aiguard_workspace_generation_from_lookup(Some(3), |k| {
+        (k == ENV_AIGUARD_WORKSPACE_GENERATION).then(|| String::from("4"))
+    })
+    .expect_err("mismatched configured vs env generation must fail closed");
+}
+
+#[test]
+fn t_m315_k8s_overlays_airgap_and_cloud_oidc_client_id_contract() {
+    let overlays_root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/k8s/overlays");
+    let mut airgap_count = 0usize;
+    let mut cloud_count = 0usize;
+    for entry in std::fs::read_dir(&overlays_root).expect("read deploy/k8s/overlays") {
+        let entry = entry.expect("dir entry");
+        let toml_path = entry.path().join("unleash-web.toml");
+        if !toml_path.is_file() {
+            continue;
+        }
+        let raw = std::fs::read_to_string(&toml_path).expect("read unleash-web.toml");
+        let parsed: unleash_web::WebConfigFile =
+            toml::from_str(&raw).expect("parse unleash-web.toml");
+        let Some(oidc) = parsed.web.auth.oidc else {
+            continue;
+        };
+        let issuer = oidc.issuer_url.trim_end_matches('/');
+        if issuer.ends_with("/realms/ovpt-airgap") {
+            airgap_count += 1;
+            assert_eq!(
+                oidc.client_id,
+                "unleash-airgap",
+                "{} targets /realms/ovpt-airgap and must use client_id=unleash-airgap",
+                toml_path.display()
+            );
+        } else if issuer.ends_with("/realms/ovpt-cloud") {
+            cloud_count += 1;
+            assert_eq!(
+                oidc.client_id,
+                "unleash-web",
+                "{} targets /realms/ovpt-cloud and must use client_id=unleash-web",
+                toml_path.display()
+            );
+        }
+    }
+    assert_eq!(airgap_count, 3, "expected 3 Airgap overlays");
+    assert_eq!(cloud_count, 3, "expected 3 Cloud overlays");
+}

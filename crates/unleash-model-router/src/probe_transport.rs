@@ -742,6 +742,7 @@ impl ProbeExecutor<'_> {
             reason: REMOTE_PROBE_OUTCOME_UNKNOWN.into(),
         };
         let mut attempt = 1_u32;
+        let mut last_rate_limit_failure: Option<ActionExecutionFailure> = None;
         loop {
             if !self.bound(intent, decision, secret.map_or(&[], std::slice::from_ref)) {
                 return Err(denied());
@@ -772,7 +773,9 @@ impl ProbeExecutor<'_> {
                         .as_ref()
                         .map(|(header, _)| header.as_str())
                 });
-            let remaining_ms = self.remaining_ms(intent, decision).ok_or_else(unknown)?;
+            let Some(remaining_ms) = self.remaining_ms(intent, decision) else {
+                return Err(last_rate_limit_failure.unwrap_or_else(unknown));
+            };
             match exchange(
                 FrozenExchange {
                     url: &self.request.url,
@@ -805,6 +808,7 @@ impl ProbeExecutor<'_> {
                     if delay_ms >= left_ms {
                         return Err(mapped);
                     }
+                    last_rate_limit_failure = Some(mapped);
                     if delay_ms > 0 {
                         tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
                     }

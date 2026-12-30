@@ -13,7 +13,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
-use ring::hmac;
 use serde_json::{Map, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpStream, UnixListener, UnixStream};
@@ -34,9 +33,11 @@ use uuid::Uuid;
 
 use super::*;
 use crate::auth::aiguard_proxy::{
-    AIGUARD_PROXY_IDENTITY_HMAC_DOMAIN, HEADER_AIGUARD_AUTH_SIG, HEADER_AIGUARD_AUTH_TS,
-    HEADER_AIGUARD_GENERATION, HEADER_AIGUARD_OWNER_DISPLAY_NAME, HEADER_AIGUARD_OWNER_PRINCIPAL,
-    HEADER_AIGUARD_TENANT_ID, HEADER_AIGUARD_WORKSPACE_ID,
+    AIGUARD_AUTH_VERSION_V3, AiGuardRequestSignatureInput, EMPTY_BODY_SHA256_HEX,
+    HEADER_AIGUARD_AUTH_SIG, HEADER_AIGUARD_AUTH_TS, HEADER_AIGUARD_AUTH_VERSION,
+    HEADER_AIGUARD_BODY_SHA256, HEADER_AIGUARD_GENERATION, HEADER_AIGUARD_NONCE,
+    HEADER_AIGUARD_OWNER_DISPLAY_NAME, HEADER_AIGUARD_OWNER_PRINCIPAL, HEADER_AIGUARD_TENANT_ID,
+    HEADER_AIGUARD_WORKSPACE_ID, compute_aiguard_request_hmac_v3,
 };
 use crate::config::{PersistentConfinedUiConfig, WebAuthConfig};
 use crate::{CSRF_HEADER_NAME, LOCAL_SESSION_COOKIE_NAME};
@@ -417,7 +418,8 @@ async fn cldb_404_sse_reste_ouvert_en_persistent_confined_ui() {
             model_profile_id: None,
             c14_relay_configured: true,
             allow_local_api_keys: false,
-            max_clock_skew_secs: 300,
+            max_clock_skew_secs: 60,
+            expected_generation: Some(generation),
             data_workspace_id: None,
             data_workspace_slug: None,
             data_workspace_label: None,
@@ -443,27 +445,46 @@ async fn cldb_404_sse_reste_ouvert_en_persistent_confined_ui() {
     });
 
     let ts_unix = Utc::now().timestamp();
-    let mut msg = Vec::new();
-    msg.extend_from_slice(AIGUARD_PROXY_IDENTITY_HMAC_DOMAIN);
-    msg.extend_from_slice(
-        format!("{tenant_id}\n{owner}\n{display}\n{workspace_id}\n{generation}\n{ts_unix}")
-            .as_bytes(),
-    );
-    let sig_key = hmac::Key::new(hmac::HMAC_SHA256, &key_bytes);
-    let sig_hex = hex::encode(hmac::sign(&sig_key, &msg).as_ref());
-    let proxy_hdrs = format!(
-        "{HEADER_AIGUARD_TENANT_ID}: {tenant_id}\r\n\
-         {HEADER_AIGUARD_OWNER_PRINCIPAL}: {owner}\r\n\
-         {HEADER_AIGUARD_OWNER_DISPLAY_NAME}: {display}\r\n\
-         {HEADER_AIGUARD_WORKSPACE_ID}: {workspace_id}\r\n\
-         {HEADER_AIGUARD_GENERATION}: {generation}\r\n\
-         {HEADER_AIGUARD_AUTH_TS}: {ts_unix}\r\n\
-         {HEADER_AIGUARD_AUTH_SIG}: {sig_hex}\r\n"
-    );
+    let make_proxy_hdrs = |target: &str| -> String {
+        let nonce = Uuid::new_v4().simple().to_string();
+        let sig_hex = hex::encode(
+            compute_aiguard_request_hmac_v3(
+                &key_bytes,
+                &AiGuardRequestSignatureInput {
+                    tenant_id,
+                    owner_principal_id: owner,
+                    owner_display_name: display,
+                    workspace_id,
+                    data_workspace_id: None,
+                    generation,
+                    ts_unix,
+                    nonce: &nonce,
+                    method_upper: "GET",
+                    target,
+                    body_sha256: EMPTY_BODY_SHA256_HEX,
+                },
+            )
+            .as_ref(),
+        );
+        format!(
+            "{HEADER_AIGUARD_AUTH_VERSION}: {AIGUARD_AUTH_VERSION_V3}\r\n\
+             {HEADER_AIGUARD_TENANT_ID}: {tenant_id}\r\n\
+             {HEADER_AIGUARD_OWNER_PRINCIPAL}: {owner}\r\n\
+             {HEADER_AIGUARD_OWNER_DISPLAY_NAME}: {display}\r\n\
+             {HEADER_AIGUARD_WORKSPACE_ID}: {workspace_id}\r\n\
+             {HEADER_AIGUARD_GENERATION}: {generation}\r\n\
+             {HEADER_AIGUARD_AUTH_TS}: {ts_unix}\r\n\
+             {HEADER_AIGUARD_NONCE}: {nonce}\r\n\
+             {HEADER_AIGUARD_BODY_SHA256}: {EMPTY_BODY_SHA256_HEX}\r\n\
+             {HEADER_AIGUARD_AUTH_SIG}: {sig_hex}\r\n"
+        )
+    };
+    let status_proxy_hdrs = make_proxy_hdrs("/api/v1/auth/status");
+    let sse_proxy_hdrs = make_proxy_hdrs("/api/v1/events");
 
     let mut status_tcp = TcpStream::connect(addr).await.expect("connect status");
     let status_req = format!(
-        "GET /api/v1/auth/status HTTP/1.1\r\nHost: {addr}\r\n{proxy_hdrs}Connection: close\r\n\r\n"
+        "GET /api/v1/auth/status HTTP/1.1\r\nHost: {addr}\r\n{status_proxy_hdrs}Connection: close\r\n\r\n"
     );
     status_tcp
         .write_all(status_req.as_bytes())
@@ -488,7 +509,7 @@ async fn cldb_404_sse_reste_ouvert_en_persistent_confined_ui() {
         "GET /api/v1/events HTTP/1.1\r\n\
          Host: {addr}\r\n\
          Origin: http://{addr}\r\n\
-         {proxy_hdrs}\
+         {sse_proxy_hdrs}\
          {CSRF_HEADER_NAME}: {csrf}\r\n\
          Connection: close\r\n\r\n"
     );

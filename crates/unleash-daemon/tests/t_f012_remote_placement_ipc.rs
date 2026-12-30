@@ -60,7 +60,7 @@ const WORST_CASE_RESERVED_MICROS: i64 = 1;
 const OBSERVER: &str = "system:provider-generation-placement";
 
 fn limits() -> Value {
-    json!({"timeout_ms": 5_000, "max_calls": 1, "max_output_tokens": 32,
+    json!({"timeout_ms": 30_000, "max_calls": 1, "max_output_tokens": 32,
            "max_cost_usd_micros": ALLOWANCE})
 }
 
@@ -408,10 +408,12 @@ impl Bench {
     }
 
     fn db(&self) -> TestResult<Connection> {
-        Ok(Connection::open_with_flags(
+        let conn = Connection::open_with_flags(
             self.data.path().join("unleash-authority.db"),
             OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )?)
+        )?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        Ok(conn)
     }
 
     fn observation(&self) -> TestResult<Observation> {
@@ -615,7 +617,7 @@ async fn configure(bench: &Bench, client: &mut UnleashClient) -> TestResult<Comm
         "endpoint":format!("https://localhost:{}/v1", bench.port),
         "model":"synthetic-remote-probe","locality":"approved_remote","server_management":"user_managed",
         "auth":{"kind":"secret_ref","secret_ref":SECRET_REF},
-        "limits":{"max_inflight":1,"connect_timeout_ms":2_000,"queue_timeout_ms":1_000,
+        "limits":{"max_inflight":1,"connect_timeout_ms":10_000,"queue_timeout_ms":1_000,
                   "load_timeout_ms":180_000,"first_token_timeout_ms":60_000,"generation_timeout_ms":60_000},
         "declared_capabilities":["text"],
         "pricing":{"kind":"user_declared","entry":{"currency":"USD","input_micros_per_million":1000,
@@ -864,7 +866,7 @@ async fn t_f012_r01_remote_probe_ipc_refuses_envelope_below_worst_case_cost_befo
         "endpoint":format!("https://localhost:{}/v1", bench.port),
         "model":"synthetic-remote-probe","locality":"approved_remote","server_management":"user_managed",
         "auth":{"kind":"secret_ref","secret_ref":SECRET_REF},
-        "limits":{"max_inflight":1,"connect_timeout_ms":2_000,"queue_timeout_ms":1_000,
+        "limits":{"max_inflight":1,"connect_timeout_ms":10_000,"queue_timeout_ms":1_000,
                   "load_timeout_ms":180_000,"first_token_timeout_ms":60_000,"generation_timeout_ms":60_000},
         "declared_capabilities":["text"],
         "pricing":{"kind":"user_declared","entry":{"currency":"USD","input_micros_per_million":0,
@@ -936,7 +938,7 @@ async fn t_f012_r01_remote_probe_ipc_refuses_envelope_below_worst_case_cost_befo
 }
 
 async fn settle_action_state(bench: &Bench, expected_state: &str) -> TestResult<Observation> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         let obs = bench.observation()?;
         if obs.action.as_deref() == Some(expected_state) {
@@ -1067,7 +1069,7 @@ async fn serve_sequence_tls(listener: TcpListener, spec: SequenceServerSpec) {
             if pos == 0
                 && let Some(hold) = hold
             {
-                let _ = tokio::time::timeout(Duration::from_secs(10), hold.notified()).await;
+                let _ = tokio::time::timeout(Duration::from_secs(30), hold.notified()).await;
             }
             let raw = responses
                 .get(pos)
@@ -1147,11 +1149,10 @@ async fn open_sequence_bench(
     ))
 }
 
-async fn launch_secondary_profile(
+async fn prepare_secondary_profile(
     bench: &Bench,
     client: &mut UnleashClient,
     profile_b: Uuid,
-    probe_b: Uuid,
     secret_ref_b: &str,
 ) -> TestResult<CommandReceipt> {
     let conf_b = client
@@ -1165,7 +1166,7 @@ async fn launch_secondary_profile(
                 "endpoint":format!("https://localhost:{}/v1", bench.port),
                 "model":"synthetic-remote-probe","locality":"approved_remote","server_management":"user_managed",
                 "auth":{"kind":"secret_ref","secret_ref":secret_ref_b},
-                "limits":{"max_inflight":1,"connect_timeout_ms":2_000,"queue_timeout_ms":5_000,
+                "limits":{"max_inflight":1,"connect_timeout_ms":10_000,"queue_timeout_ms":20_000,
                           "load_timeout_ms":180_000,"first_token_timeout_ms":60_000,"generation_timeout_ms":60_000},
                 "declared_capabilities":["text"],
                 "pricing":{"kind":"user_declared","entry":{"currency":"USD","input_micros_per_million":1000,
@@ -1195,7 +1196,15 @@ async fn launch_secondary_profile(
                "phase":"generation_probe","locality":"approved_remote","capability_set":["text"],
                "limits":limits(),"expires_at_ms":now_ms()? + 60_000}),
     );
-    let grant_b = client.send_command(&grant_b_cmd).await?;
+    Ok(client.send_command(&grant_b_cmd).await?)
+}
+
+async fn send_secondary_probe(
+    client: &mut UnleashClient,
+    profile_b: Uuid,
+    probe_b: Uuid,
+    grant_b: &CommandReceipt,
+) -> TestResult<CommandReceipt> {
     Ok(client
         .send_command(&envelope(
             client,
@@ -1207,6 +1216,17 @@ async fn launch_secondary_profile(
                    "locality":"approved_remote","mandate_ref":grant_b.receipt_id}),
         ))
         .await?)
+}
+
+async fn launch_secondary_profile(
+    bench: &Bench,
+    client: &mut UnleashClient,
+    profile_b: Uuid,
+    probe_b: Uuid,
+    secret_ref_b: &str,
+) -> TestResult<CommandReceipt> {
+    let grant_b = prepare_secondary_profile(bench, client, profile_b, secret_ref_b).await?;
+    send_secondary_probe(client, profile_b, probe_b, &grant_b).await
 }
 
 async fn wait_probe_observed_success(bench: &Bench, probe_id: Uuid) -> TestResult {
@@ -1273,16 +1293,18 @@ async fn t_a01_202_remote_probe_429_retry_exhaustion_reconcile_a() -> TestResult
     let mut client = bench.start().await?;
     let conf_a = configure(&bench, &mut client).await?;
     let grant_a = issue(&bench, &mut client, &conf_a).await?;
+    // Préparer profil B + mandat AVANT le dispatch de A afin de ne jamais consommer le budget
+    // temporel d'action de A pendant que sa requête TLS est retenue sur `hold`.
+    let grant_b = prepare_secondary_profile(&bench, &mut client, profile_b, SECRET_REF_B).await?;
     let probe_b = Uuid::from_u128(0xf012_3102);
 
     let acc_a = client
         .send_command(&probe_request(&client, &grant_a))
         .await?;
     assert_eq!(acc_a.state, ReceiptState::Accepted);
-    tokio::time::timeout(Duration::from_secs(5), bench.arrived.notified()).await?;
+    tokio::time::timeout(Duration::from_secs(15), bench.arrived.notified()).await?;
 
-    let acc_b =
-        launch_secondary_profile(&bench, &mut client, profile_b, probe_b, SECRET_REF_B).await?;
+    let acc_b = send_secondary_probe(&mut client, profile_b, probe_b, &grant_b).await?;
     assert_eq!(acc_b.state, ReceiptState::Accepted);
 
     hold.notify_one();

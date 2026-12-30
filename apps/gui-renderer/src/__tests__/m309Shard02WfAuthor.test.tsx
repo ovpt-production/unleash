@@ -1104,6 +1104,9 @@ describe("M309 Shard-02 — Gallery, GuidedTemplatePicker, Wizard & WorkflowsSpa
       target: { value: "Modifications locales précieuses" },
     });
     fireEvent.click(screen.getByText(/Charger un autre modèle prêt à l’emploi/i));
+    await waitFor(() => {
+      expect(screen.getByTestId("tier-preset-load-tier-1-debutant")).toBeEnabled();
+    });
     fireEvent.click(screen.getByTestId("tier-preset-load-tier-1-debutant"));
     expect(await screen.findByTestId("workflow-preset-replace-confirm")).toBeVisible();
     expect(transport.commands("CreateWorkflowDraft")).toHaveLength(0);
@@ -1735,7 +1738,10 @@ describe("M309 Shard-02 — WorkflowDraftsSection intégrité, conflits, exécut
       expect(
         screen.getByRole("heading", { name: "Workflows · Brouillons & Validation" }),
       ).toBeVisible();
-      fireEvent.click(await screen.findByTestId("tier-preset-load-tier-1-debutant"));
+      await waitFor(() => {
+        expect(screen.getByTestId("tier-preset-load-tier-1-debutant")).toBeEnabled();
+      });
+      fireEvent.click(screen.getByTestId("tier-preset-load-tier-1-debutant"));
       const titleField = await screen.findByLabelText("Titre du workflow");
       fireEvent.change(titleField, { target: { value: "Édition locale à préserver" } });
 
@@ -1932,7 +1938,10 @@ describe("M309 Shard-02 — WorkflowDraftsSection intégrité, conflits, exécut
           onNavigateRuns={vi.fn()}
         />,
       );
-      fireEvent.click(await screen.findByTestId("tier-preset-load-tier-1-debutant"));
+      await waitFor(() => {
+        expect(screen.getByTestId("tier-preset-load-tier-1-debutant")).toBeEnabled();
+      });
+      fireEvent.click(screen.getByTestId("tier-preset-load-tier-1-debutant"));
       await waitFor(() => {
         expect(transport.commands("CreateWorkflowDraft")).toHaveLength(1);
       });

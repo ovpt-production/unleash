@@ -20,7 +20,13 @@ use unleash_client::ClientConfig;
 use unleash_domain::StreamId;
 use unleash_protocol::ClientKind;
 use unleash_testkit::local_test_dir;
-use unleash_web::auth::aiguard_proxy::compute_aiguard_identity_hmac_v2;
+use unleash_web::auth::aiguard_proxy::{
+    AIGUARD_AUTH_VERSION_V3, AiGuardRequestSignatureInput, HEADER_AIGUARD_AUTH_SIG,
+    HEADER_AIGUARD_AUTH_TS, HEADER_AIGUARD_AUTH_VERSION, HEADER_AIGUARD_BODY_SHA256,
+    HEADER_AIGUARD_DATA_WORKSPACE_ID, HEADER_AIGUARD_GENERATION, HEADER_AIGUARD_NONCE,
+    HEADER_AIGUARD_OWNER_DISPLAY_NAME, HEADER_AIGUARD_OWNER_PRINCIPAL, HEADER_AIGUARD_TENANT_ID,
+    HEADER_AIGUARD_WORKSPACE_ID, compute_aiguard_request_hmac_v3, sha256_hex_lower,
+};
 use unleash_web::{
     AuthMode, PersistentConfinedUiConfig, WebAuthConfig, WebConfig, WebServerOptions,
 };
@@ -59,6 +65,7 @@ async fn m56_ext_confined_proxy_v2_blocks_cross_workspace_mutations_sse_tamper_a
                 c14_relay_configured: true,
                 allow_local_api_keys: false,
                 max_clock_skew_secs: 60,
+                expected_generation: Some(9),
                 data_workspace_id: Some(ws_finance),
                 data_workspace_slug: Some(String::from("ws-finance")),
                 data_workspace_label: Some(String::from("Direction Financière")),
@@ -75,44 +82,61 @@ async fn m56_ext_confined_proxy_v2_blocks_cross_workspace_mutations_sse_tamper_a
     let origin = format!("http://{}", srv.addr);
     let now_ts = chrono::Utc::now().timestamp();
 
-    let sign_v2 = |data_ws: Uuid, ts: i64, owner: &str| -> String {
-        hex::encode(
-            compute_aiguard_identity_hmac_v2(
+    let sign_and_apply = |req: reqwest::RequestBuilder,
+                          data_ws: Uuid,
+                          ts: i64,
+                          override_header_data_ws: Option<Uuid>|
+     -> reqwest::RequestBuilder {
+        let (client, req_res) = req.build_split();
+        let request = req_res.expect("build request");
+        let method_upper = request.method().as_str().to_ascii_uppercase();
+        let target = match request.url().query() {
+            Some(q) => format!("{}?{q}", request.url().path()),
+            None => request.url().path().to_owned(),
+        };
+        let body_bytes = request.body().and_then(|b| b.as_bytes()).unwrap_or(b"");
+        let body_sha256 = sha256_hex_lower(body_bytes);
+        let nonce = Uuid::new_v4().simple().to_string();
+        let sig = hex::encode(
+            compute_aiguard_request_hmac_v3(
                 &hmac_key,
-                tenant_id,
-                owner,
-                "Élodie Martin",
-                atelier_id,
-                9,
-                ts,
-                data_ws,
+                &AiGuardRequestSignatureInput {
+                    tenant_id,
+                    owner_principal_id: "elodie.martin",
+                    owner_display_name: "Élodie Martin",
+                    workspace_id: atelier_id,
+                    data_workspace_id: Some(data_ws),
+                    generation: 9,
+                    ts_unix: ts,
+                    nonce: &nonce,
+                    method_upper: &method_upper,
+                    target: &target,
+                    body_sha256: &body_sha256,
+                },
             )
             .as_ref(),
-        )
+        );
+        let hdr_data_ws = override_header_data_ws.unwrap_or(data_ws);
+        reqwest::RequestBuilder::from_parts(client, request)
+            .header(HEADER_AIGUARD_AUTH_VERSION, AIGUARD_AUTH_VERSION_V3)
+            .header(HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+            .header(HEADER_AIGUARD_OWNER_PRINCIPAL, "elodie.martin")
+            .header(HEADER_AIGUARD_OWNER_DISPLAY_NAME, "Élodie Martin")
+            .header(HEADER_AIGUARD_WORKSPACE_ID, atelier_id.to_string())
+            .header(HEADER_AIGUARD_DATA_WORKSPACE_ID, hdr_data_ws.to_string())
+            .header(HEADER_AIGUARD_GENERATION, "9")
+            .header(HEADER_AIGUARD_AUTH_TS, ts.to_string())
+            .header(HEADER_AIGUARD_NONCE, nonce)
+            .header(HEADER_AIGUARD_BODY_SHA256, body_sha256)
+            .header(HEADER_AIGUARD_AUTH_SIG, sig)
     };
 
-    let apply_headers = |req: reqwest::RequestBuilder,
-                         data_ws: Uuid,
-                         ts: i64,
-                         sig: String|
-     -> reqwest::RequestBuilder {
-        req.header("x-aiguard-tenant-id", tenant_id.to_string())
-            .header("x-aiguard-owner-principal", "elodie.martin")
-            .header("x-aiguard-owner-display-name", "Élodie Martin")
-            .header("x-aiguard-workspace-id", atelier_id.to_string())
-            .header("x-aiguard-data-workspace-id", data_ws.to_string())
-            .header("x-aiguard-generation", "9")
-            .header("x-aiguard-auth-ts", ts.to_string())
-            .header("x-aiguard-auth-sig", sig)
-    };
-
-    // 1. Valid v2 identity -> 200 OK, strict confined scope (allow_public_workspace_read=false)
-    let ok_sig = sign_v2(ws_finance, now_ts, "elodie.martin");
-    let status_resp = apply_headers(
+    // 1. Valid v3 identity -> 200 OK, strict confined scope (allow_public_workspace_read=false)
+    let status_resp = sign_and_apply(
         http.get(format!("{origin}{base_path}/api/v1/auth/status")),
         ws_finance,
         now_ts,
-        ok_sig.clone(),
+        None,
     )
     .send()
     .await
@@ -131,18 +155,17 @@ async fn m56_ext_confined_proxy_v2_blocks_cross_workspace_mutations_sse_tamper_a
     );
 
     // 2. Cross-workspace command signed for ws_rh_other -> HTTP 403 & 0 command forwarded!
-    let other_sig = sign_v2(ws_rh_other, now_ts, "elodie.martin");
-    let cross_cmd = with_json(
-        apply_headers(
+    let cross_cmd = sign_and_apply(
+        with_json(
             http.post(format!("{origin}{base_path}/api/v1/command/CreateProject"))
                 .header("origin", &origin)
                 .header("sec-fetch-site", "same-origin")
                 .header("x-unleash-csrf", &csrf),
-            ws_rh_other,
-            now_ts,
-            other_sig.clone(),
+            &json!({ "project_id": null, "payload": { "name": "Cross-WS Forbidden" } }),
         ),
-        &json!({ "project_id": null, "payload": { "name": "Cross-WS Forbidden" } }),
+        ws_rh_other,
+        now_ts,
+        None,
     )
     .send()
     .await
@@ -150,11 +173,11 @@ async fn m56_ext_confined_proxy_v2_blocks_cross_workspace_mutations_sse_tamper_a
     assert_eq!(cross_cmd.status().as_u16(), 403);
 
     // 3. Valid signature for ws_finance replayed with tampered X-AIGuard-Data-Workspace-Id header -> 401 Unauthorized (HMAC mismatch)!
-    let tampered_hdr = apply_headers(
+    let tampered_hdr = sign_and_apply(
         http.get(format!("{origin}{base_path}/api/v1/auth/status")),
-        ws_rh_other,
+        ws_finance,
         now_ts,
-        ok_sig.clone(),
+        Some(ws_rh_other),
     )
     .send()
     .await
@@ -162,29 +185,28 @@ async fn m56_ext_confined_proxy_v2_blocks_cross_workspace_mutations_sse_tamper_a
     assert_eq!(
         tampered_hdr.status().as_u16(),
         401,
-        "tampered X-AIGuard-Data-Workspace-Id breaking HMAC v2 MUST return 401 Unauthorized"
+        "tampered X-AIGuard-Data-Workspace-Id breaking HMAC v3 MUST return 401 Unauthorized"
     );
 
     // 4. Cross-workspace SSE stream -> HTTP 403 before stream opens!
-    let cross_sse = apply_headers(
+    let cross_sse = sign_and_apply(
         http.get(format!("{origin}{base_path}/api/v1/events")),
         ws_rh_other,
         now_ts,
-        other_sig,
+        None,
     )
     .send()
     .await
     .expect("cross sse");
     assert_eq!(cross_sse.status().as_u16(), 403);
 
-    // 5. Expired timestamp (beyond max_clock_skew_secs = 60s) -> HTTP 403!
+    // 5. Expired timestamp (beyond max_clock_skew_secs = 60s) -> HTTP 401!
     let stale_ts = now_ts - 600;
-    let stale_sig = sign_v2(ws_finance, stale_ts, "elodie.martin");
-    let stale_resp = apply_headers(
+    let stale_resp = sign_and_apply(
         http.get(format!("{origin}{base_path}/api/v1/auth/status")),
         ws_finance,
         stale_ts,
-        stale_sig,
+        None,
     )
     .send()
     .await
@@ -196,17 +218,17 @@ async fn m56_ext_confined_proxy_v2_blocks_cross_workspace_mutations_sse_tamper_a
     );
 
     // 6. RBH-003: PersistentConfinedUi MUST enforce workspace_slug payload & project isolation!
-    let forged_payload_ws = with_json(
-        apply_headers(
+    let forged_payload_ws = sign_and_apply(
+        with_json(
             http.post(format!("{origin}{base_path}/api/v1/query/GetDaemonStatus"))
                 .header("origin", &origin)
                 .header("sec-fetch-site", "same-origin")
                 .header("x-unleash-csrf", &csrf),
-            ws_finance,
-            now_ts,
-            ok_sig.clone(),
+            &json!({ "project_id": null, "payload": { "workspace_slug": "ws-rh" } }),
         ),
-        &json!({ "project_id": null, "payload": { "workspace_slug": "ws-rh" } }),
+        ws_finance,
+        now_ts,
+        None,
     )
     .send()
     .await
@@ -232,57 +254,57 @@ async fn m56_ext_confined_proxy_v2_blocks_cross_workspace_mutations_sse_tamper_a
     //    and verify foreign unknown project_id returns 403 while owned project succeeds 200!
     let owned_pid = Uuid::new_v4();
     let foreign_pid = Uuid::new_v4();
-    let create_ok = with_json(
-        apply_headers(
+    let create_ok = sign_and_apply(
+        with_json(
             http.post(format!("{origin}{base_path}/api/v1/command/CreateProject"))
                 .header("origin", &origin)
                 .header("sec-fetch-site", "same-origin")
                 .header("x-unleash-csrf", &csrf),
-            ws_finance,
-            now_ts,
-            ok_sig.clone(),
+            &json!({
+                "command_id": Uuid::new_v4(),
+                "aggregate_id": owned_pid,
+                "project_id": owned_pid,
+                "expected_revision": 0,
+                "payload": { "name": "Projet Confiné Finance" }
+            }),
         ),
-        &json!({
-            "command_id": Uuid::new_v4(),
-            "aggregate_id": owned_pid,
-            "project_id": owned_pid,
-            "expected_revision": 0,
-            "payload": { "name": "Projet Confiné Finance" }
-        }),
+        ws_finance,
+        now_ts,
+        None,
     )
     .send()
     .await
     .expect("create confined project");
     assert_eq!(create_ok.status().as_u16(), 200);
 
-    let get_owned = with_json(
-        apply_headers(
+    let get_owned = sign_and_apply(
+        with_json(
             http.post(format!("{origin}{base_path}/api/v1/query/GetProject"))
                 .header("origin", &origin)
                 .header("sec-fetch-site", "same-origin")
                 .header("x-unleash-csrf", &csrf),
-            ws_finance,
-            now_ts,
-            ok_sig.clone(),
+            &json!({ "project_id": owned_pid, "payload": {} }),
         ),
-        &json!({ "project_id": owned_pid, "payload": {} }),
+        ws_finance,
+        now_ts,
+        None,
     )
     .send()
     .await
     .expect("get owned");
     assert_eq!(get_owned.status().as_u16(), 200);
 
-    let get_foreign = with_json(
-        apply_headers(
+    let get_foreign = sign_and_apply(
+        with_json(
             http.post(format!("{origin}{base_path}/api/v1/query/GetProject"))
                 .header("origin", &origin)
                 .header("sec-fetch-site", "same-origin")
                 .header("x-unleash-csrf", &csrf),
-            ws_finance,
-            now_ts,
-            ok_sig,
+            &json!({ "project_id": foreign_pid, "payload": {} }),
         ),
-        &json!({ "project_id": foreign_pid, "payload": {} }),
+        ws_finance,
+        now_ts,
+        None,
     )
     .send()
     .await
@@ -327,6 +349,7 @@ async fn m56_ext_confined_proxy_without_slug_still_enforces_workspace_guards() {
                 c14_relay_configured: true,
                 allow_local_api_keys: false,
                 max_clock_skew_secs: 60,
+                expected_generation: Some(1),
                 data_workspace_id: Some(ws_finance),
                 data_workspace_slug: None,
                 data_workspace_label: None,
@@ -342,28 +365,48 @@ async fn m56_ext_confined_proxy_without_slug_still_enforces_workspace_guards() {
     let http = plain_http_client();
     let origin = format!("http://{}", srv.addr);
     let now_ts = chrono::Utc::now().timestamp();
-    let sig = hex::encode(
-        compute_aiguard_identity_hmac_v2(
-            &hmac_key,
-            tenant_id,
-            "elodie.martin",
-            "Élodie Martin",
-            atelier_id,
-            1,
-            now_ts,
-            ws_finance,
-        )
-        .as_ref(),
-    );
     let apply_headers = |req: reqwest::RequestBuilder| -> reqwest::RequestBuilder {
-        req.header("x-aiguard-tenant-id", tenant_id.to_string())
-            .header("x-aiguard-owner-principal", "elodie.martin")
-            .header("x-aiguard-owner-display-name", "Élodie Martin")
-            .header("x-aiguard-workspace-id", atelier_id.to_string())
-            .header("x-aiguard-data-workspace-id", ws_finance.to_string())
-            .header("x-aiguard-generation", "1")
-            .header("x-aiguard-auth-ts", now_ts.to_string())
-            .header("x-aiguard-auth-sig", sig.clone())
+        let (client, req_res) = req.build_split();
+        let request = req_res.expect("build request");
+        let method_upper = request.method().as_str().to_ascii_uppercase();
+        let target = match request.url().query() {
+            Some(q) => format!("{}?{q}", request.url().path()),
+            None => request.url().path().to_owned(),
+        };
+        let body_bytes = request.body().and_then(|b| b.as_bytes()).unwrap_or(b"");
+        let body_sha256 = sha256_hex_lower(body_bytes);
+        let nonce = Uuid::new_v4().simple().to_string();
+        let sig = hex::encode(
+            compute_aiguard_request_hmac_v3(
+                &hmac_key,
+                &AiGuardRequestSignatureInput {
+                    tenant_id,
+                    owner_principal_id: "elodie.martin",
+                    owner_display_name: "Élodie Martin",
+                    workspace_id: atelier_id,
+                    data_workspace_id: Some(ws_finance),
+                    generation: 1,
+                    ts_unix: now_ts,
+                    nonce: &nonce,
+                    method_upper: &method_upper,
+                    target: &target,
+                    body_sha256: &body_sha256,
+                },
+            )
+            .as_ref(),
+        );
+        reqwest::RequestBuilder::from_parts(client, request)
+            .header(HEADER_AIGUARD_AUTH_VERSION, AIGUARD_AUTH_VERSION_V3)
+            .header(HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+            .header(HEADER_AIGUARD_OWNER_PRINCIPAL, "elodie.martin")
+            .header(HEADER_AIGUARD_OWNER_DISPLAY_NAME, "Élodie Martin")
+            .header(HEADER_AIGUARD_WORKSPACE_ID, atelier_id.to_string())
+            .header(HEADER_AIGUARD_DATA_WORKSPACE_ID, ws_finance.to_string())
+            .header(HEADER_AIGUARD_GENERATION, "1")
+            .header(HEADER_AIGUARD_AUTH_TS, now_ts.to_string())
+            .header(HEADER_AIGUARD_NONCE, nonce)
+            .header(HEADER_AIGUARD_BODY_SHA256, body_sha256)
+            .header(HEADER_AIGUARD_AUTH_SIG, sig)
     };
 
     let status_json: Value = recv_json(
@@ -382,30 +425,26 @@ async fn m56_ext_confined_proxy_without_slug_still_enforces_workspace_guards() {
 
     // Foreign project MUST be rejected 403 even without data_workspace_slug!
     let foreign_pid = Uuid::new_v4();
-    let denied = with_json(
-        apply_headers(
-            http.post(format!("{origin}{base_path}/api/v1/query/GetProject"))
-                .header("origin", &origin)
-                .header("sec-fetch-site", "same-origin")
-                .header("x-unleash-csrf", &csrf),
-        ),
+    let denied = apply_headers(with_json(
+        http.post(format!("{origin}{base_path}/api/v1/query/GetProject"))
+            .header("origin", &origin)
+            .header("sec-fetch-site", "same-origin")
+            .header("x-unleash-csrf", &csrf),
         &json!({ "project_id": foreign_pid, "payload": {} }),
-    )
+    ))
     .send()
     .await
     .expect("foreign get project");
     assert_eq!(denied.status().as_u16(), 403);
 
     // Forged workspace_slug in payload MUST also be rejected 403!
-    let forged = with_json(
-        apply_headers(
-            http.post(format!("{origin}{base_path}/api/v1/query/GetDaemonStatus"))
-                .header("origin", &origin)
-                .header("sec-fetch-site", "same-origin")
-                .header("x-unleash-csrf", &csrf),
-        ),
+    let forged = apply_headers(with_json(
+        http.post(format!("{origin}{base_path}/api/v1/query/GetDaemonStatus"))
+            .header("origin", &origin)
+            .header("sec-fetch-site", "same-origin")
+            .header("x-unleash-csrf", &csrf),
         &json!({ "project_id": null, "payload": { "workspace_slug": "ws-rh" } }),
-    )
+    ))
     .send()
     .await
     .expect("forged ws");

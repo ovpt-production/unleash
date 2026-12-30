@@ -947,23 +947,15 @@ async fn handle_request_inner(
     let method = req.method().clone();
     let path = strip_configured_base_path(req.uri().path(), state.base_path.as_deref());
 
-    // 1c. En mode `persistent_confined_ui`, vérifier la signature cryptographique AI-Guard
-    //     sur TOUTE requête hors sondes de santé/prêteté (`/healthz`, `/readyz`, `/api/v1/healthz`,
-    //     `/api/v1/readyz`, `M310-07`) et métadonnée publique de version (`/api/version`, `OVPT-VERSION-1`).
-    if let AuthRuntime::PersistentConfinedUi(ref proxy_auth) = state.auth
-        && !(method == Method::GET
-            && (is_health_or_ready_probe_path(&path) || is_version_path(&path)))
-        && let Err(err) = proxy_auth.verify_headers(req.headers())
-    {
-        tracing::warn!(
-            error_code = "AIGUARD_HMAC_REJECTED",
-            client_ip = %peer.client_ip,
-            path = %path,
-            status = err.status.as_u16(),
-            "Requête persistent_confined_ui refusée par vérification HMAC AI-Guard"
-        );
-        return build_error_response(&err, peer.is_secure);
-    }
+    // 1c. En mode `persistent_confined_ui`, vérifier la signature cryptographique AI-Guard v3
+    //     (méthode + cible filaire + SHA-256 du corps + génération + nonce unique anti-rejeu)
+    //     UNE SEULE FOIS sur toute requête hors sondes de santé/prêteté (`/healthz`, `/readyz`,
+    //     `/api/v1/healthz`, `/api/v1/readyz`, `M310-07`) et métadonnée de version (`/api/version`).
+    let req =
+        match authenticate_persistent_confined_request(&method, &path, req, &peer, &state).await {
+            Ok(wrapped) => wrapped,
+            Err(resp) => return resp,
+        };
 
     // 2. Politique HTTPS obligatoire hors loopback / public_origin HTTPS.
     if state.https_required && !peer.is_secure {
@@ -1044,10 +1036,167 @@ fn enforce_csrf_origin_gate(
     None
 }
 
+enum RequestBody {
+    Incoming(Incoming),
+    Buffered(Vec<u8>),
+}
+
+struct WebRequest {
+    parts: http::request::Parts,
+    body: RequestBody,
+    verified_aiguard: Option<crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
+}
+
+impl WebRequest {
+    fn headers(&self) -> &HeaderMap {
+        &self.parts.headers
+    }
+
+    fn uri(&self) -> &http::Uri {
+        &self.parts.uri
+    }
+}
+
+fn is_websocket_upgrade_request(headers: &HeaderMap) -> bool {
+    let upgrade_ws = headers
+        .get(http::header::UPGRADE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("websocket"));
+    let conn_upgrade = headers
+        .get_all(http::header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|v| {
+            v.split(',')
+                .any(|tok| tok.trim().eq_ignore_ascii_case("upgrade"))
+        });
+    upgrade_ws && conn_upgrade
+}
+
+fn validate_empty_websocket_upgrade_body(headers: &HeaderMap) -> Result<(), HttpApiError> {
+    if headers.contains_key(http::header::TRANSFER_ENCODING) {
+        return Err(HttpApiError::unauthorized(
+            "Requête WebSocket upgrade avec Transfer-Encoding refusée.",
+        ));
+    }
+    if let Some(len) = headers.get(CONTENT_LENGTH) {
+        let parsed = len
+            .to_str()
+            .ok()
+            .and_then(|s| s.trim().parse::<usize>().ok());
+        if parsed != Some(0) {
+            return Err(HttpApiError::unauthorized(
+                "Requête WebSocket upgrade avec corps non vide refusée.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn max_body_bytes_for_route(method: &Method, path: &str) -> usize {
+    if *method == Method::POST {
+        if path == "/api/v1/auth/login" {
+            return MAX_AUTH_BODY_BYTES;
+        }
+        if path == "/api/v1/secrets/import-write-only" {
+            return MAX_SECRET_IMPORT_BODY_BYTES;
+        }
+        if path == "/api/v1/markdown"
+            || path.starts_with("/api/v1/query/")
+            || path.starts_with("/api/v1/command/")
+        {
+            return MAX_GUI_PAYLOAD_BYTES;
+        }
+    }
+    MAX_AUTH_BODY_BYTES
+}
+
+async fn authenticate_persistent_confined_request(
+    method: &Method,
+    path: &str,
+    req: Request<Incoming>,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Result<WebRequest, Response<BoxBody<Bytes, std::io::Error>>> {
+    let (parts, incoming) = req.into_parts();
+    let AuthRuntime::PersistentConfinedUi(ref proxy_auth) = state.auth else {
+        return Ok(WebRequest {
+            parts,
+            body: RequestBody::Incoming(incoming),
+            verified_aiguard: None,
+        });
+    };
+    if *method == Method::GET && (is_health_or_ready_probe_path(path) || is_version_path(path)) {
+        return Ok(WebRequest {
+            parts,
+            body: RequestBody::Incoming(incoming),
+            verified_aiguard: None,
+        });
+    }
+
+    let target = parts
+        .uri
+        .path_and_query()
+        .map_or("/", http::uri::PathAndQuery::as_str)
+        .to_owned();
+    let (body, verified) = if is_websocket_upgrade_request(&parts.headers) {
+        if let Err(err) = validate_empty_websocket_upgrade_body(&parts.headers) {
+            return Err(build_error_response(&err, peer.is_secure));
+        }
+        let verified = match proxy_auth.verify_request(method, &target, &parts.headers, &[]) {
+            Ok(v) => v,
+            Err(err) => {
+                tracing::warn!(
+                    error_code = "AIGUARD_HMAC_REJECTED",
+                    client_ip = %peer.client_ip,
+                    path = %path,
+                    status = err.status.as_u16(),
+                    "Requête WebSocket persistent_confined_ui refusée par vérification HMAC AI-Guard v3"
+                );
+                return Err(build_error_response(&err, peer.is_secure));
+            }
+        };
+        (RequestBody::Incoming(incoming), verified)
+    } else {
+        let max_bytes = max_body_bytes_for_route(method, path);
+        let bytes = match read_bounded_incoming(
+            &parts.headers,
+            incoming,
+            max_bytes,
+            state.body_read_timeout,
+        )
+        .await
+        {
+            Ok(b) => b,
+            Err(err) => return Err(build_error_response(&err, peer.is_secure)),
+        };
+        let verified = match proxy_auth.verify_request(method, &target, &parts.headers, &bytes) {
+            Ok(v) => v,
+            Err(err) => {
+                tracing::warn!(
+                    error_code = "AIGUARD_HMAC_REJECTED",
+                    client_ip = %peer.client_ip,
+                    path = %path,
+                    status = err.status.as_u16(),
+                    "Requête persistent_confined_ui refusée par vérification HMAC AI-Guard v3"
+                );
+                return Err(build_error_response(&err, peer.is_secure));
+            }
+        };
+        (RequestBody::Buffered(bytes), verified)
+    };
+
+    Ok(WebRequest {
+        parts,
+        body,
+        verified_aiguard: Some(verified),
+    })
+}
+
 async fn route_request(
     method: Method,
     path: &str,
-    req: Request<Incoming>,
+    req: WebRequest,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
@@ -1057,7 +1206,7 @@ async fn route_request(
         }
         (Method::GET, p) if is_version_path(p) => handle_version(peer.is_secure),
         (Method::GET, "/api/v1/auth/status") => {
-            handle_auth_status(req.headers(), peer, state).await
+            handle_auth_status(req.headers(), req.verified_aiguard.as_ref(), peer, state).await
         }
         (Method::POST, "/api/v1/auth/login") => handle_auth_login(req, peer, state).await,
         (Method::GET, "/api/v1/auth/oidc/login") => {
@@ -1067,19 +1216,27 @@ async fn route_request(
             handle_oidc_callback(req.uri().query(), req.headers(), peer, state).await
         }
         (Method::POST, "/api/v1/auth/logout") => {
-            handle_auth_logout(req.headers(), peer, state).await
+            handle_auth_logout(req.headers(), req.verified_aiguard.as_ref(), peer, state).await
         }
         (Method::GET, "/api/v1/models") => {
-            handle_get_models(req.uri().query(), req.headers(), peer, state).await
+            handle_get_models(
+                req.uri().query(),
+                req.headers(),
+                req.verified_aiguard.as_ref(),
+                peer,
+                state,
+            )
+            .await
         }
         (Method::GET, "/api/v1/skills/synced") => {
-            handle_get_skills_synced(req.headers(), peer, state).await
+            handle_get_skills_synced(req.headers(), req.verified_aiguard.as_ref(), peer, state)
+                .await
         }
         (Method::POST, "/api/v1/skills/sync") => {
-            handle_post_skills_sync(req.headers(), peer, state).await
+            handle_post_skills_sync(req.headers(), req.verified_aiguard.as_ref(), peer, state).await
         }
         (Method::GET, "/api/v1/operations") => {
-            handle_list_operations(req.headers(), peer, state).await
+            handle_list_operations(req.headers(), req.verified_aiguard.as_ref(), peer, state).await
         }
         (Method::POST, "/api/v1/markdown") => handle_markdown(req, peer, state).await,
         (Method::GET, "/api/v1/events") => handle_sse_events(req, peer, state).await,
@@ -2670,16 +2827,26 @@ fn verify_command_workspace_access(
 
 async fn require_authenticated_session(
     headers: &HeaderMap,
+    verified_aiguard: Option<&crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
     peer: &PeerContext,
     state: &WebAppState,
     require_csrf: bool,
 ) -> Result<(String, SessionSnapshot, Option<String>), HttpApiError> {
-    require_authenticated_session_with_workspace(headers, None, peer, state, require_csrf, true)
-        .await
+    require_authenticated_session_with_workspace(
+        headers,
+        verified_aiguard,
+        None,
+        peer,
+        state,
+        require_csrf,
+        true,
+    )
+    .await
 }
 
 async fn require_authenticated_session_with_workspace(
     headers: &HeaderMap,
+    verified_aiguard: Option<&crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
     query_workspace: Option<&str>,
     peer: &PeerContext,
     state: &WebAppState,
@@ -2688,7 +2855,9 @@ async fn require_authenticated_session_with_workspace(
 ) -> Result<(String, SessionSnapshot, Option<String>), HttpApiError> {
     let (raw_token, snapshot, confined_slug) =
         if let AuthRuntime::PersistentConfinedUi(proxy_auth) = &state.auth {
-            let verified = proxy_auth.verify_headers(headers)?;
+            let verified = verified_aiguard.cloned().ok_or_else(|| {
+                HttpApiError::unauthorized("Identité cryptographique AI-Guard non vérifiée.")
+            })?;
             let confined_slug = persistent_confined_workspace_key(proxy_auth.config());
             let authorized_workspaces = confined_slug.iter().cloned().collect();
             (
@@ -2723,13 +2892,16 @@ async fn require_authenticated_session_with_workspace(
 
 async fn require_authenticated_session_for_logout(
     headers: &HeaderMap,
+    verified_aiguard: Option<&crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
     peer: &PeerContext,
     state: &WebAppState,
     require_csrf: bool,
 ) -> Result<(String, SessionSnapshot), HttpApiError> {
     let (raw_token, snapshot, confined_slug) =
         if let AuthRuntime::PersistentConfinedUi(proxy_auth) = &state.auth {
-            let verified = proxy_auth.verify_headers(headers)?;
+            let verified = verified_aiguard.cloned().ok_or_else(|| {
+                HttpApiError::unauthorized("Identité cryptographique AI-Guard non vérifiée.")
+            })?;
             let confined_slug = persistent_confined_workspace_key(proxy_auth.config());
             let authorized_workspaces = confined_slug.iter().cloned().collect();
             (
@@ -2762,20 +2934,25 @@ async fn require_authenticated_session_for_logout(
     Ok((raw_token, snapshot))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Gestion complète des 6 modes d'authentification sur /api/v1/auth/status"
+)]
 async fn handle_auth_status(
     headers: &HeaderMap,
+    verified_aiguard: Option<&crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    if let AuthRuntime::PersistentConfinedUi(ref proxy_auth) = state.auth {
-        return match proxy_auth.verify_headers(headers) {
-            Ok(verified) => {
+    if matches!(state.auth, AuthRuntime::PersistentConfinedUi(_)) {
+        return match verified_aiguard {
+            Some(verified) => {
                 let storage_used = measure_workspace_storage_used_bytes(state).await;
                 let status = build_auth_status_with_storage(
                     state,
                     true,
-                    Some(verified.actor_label),
-                    verified.display_name,
+                    Some(verified.actor_label.clone()),
+                    verified.display_name.clone(),
                     false,
                     Some(verified.csrf_token.as_str().to_owned()),
                     Vec::new(),
@@ -2784,7 +2961,10 @@ async fn handle_auth_status(
                 );
                 build_json_response(StatusCode::OK, &status, peer.is_secure, &[], false)
             }
-            Err(err) => build_error_response(&err, peer.is_secure),
+            None => build_error_response(
+                &HttpApiError::unauthorized("Identité cryptographique AI-Guard non vérifiée."),
+                peer.is_secure,
+            ),
         };
     }
 
@@ -2965,7 +3145,7 @@ fn issue_preauth_csrf_status(
 }
 
 async fn handle_auth_login(
-    req: Request<Incoming>,
+    req: WebRequest,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
@@ -3391,11 +3571,20 @@ async fn handle_oidc_callback(
 async fn handle_get_models(
     query: Option<&str>,
     headers: &HeaderMap,
+    verified_aiguard: Option<&crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    if let Err(err) =
-        require_authenticated_session_with_workspace(headers, None, peer, state, false, false).await
+    if let Err(err) = require_authenticated_session_with_workspace(
+        headers,
+        verified_aiguard,
+        None,
+        peer,
+        state,
+        false,
+        false,
+    )
+    .await
     {
         return build_error_response(&err, peer.is_secure);
     }
@@ -3417,11 +3606,20 @@ async fn handle_get_models(
 
 async fn handle_get_skills_synced(
     headers: &HeaderMap,
+    verified_aiguard: Option<&crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    if let Err(err) =
-        require_authenticated_session_with_workspace(headers, None, peer, state, false, false).await
+    if let Err(err) = require_authenticated_session_with_workspace(
+        headers,
+        verified_aiguard,
+        None,
+        peer,
+        state,
+        false,
+        false,
+    )
+    .await
     {
         return build_error_response(&err, peer.is_secure);
     }
@@ -3431,16 +3629,24 @@ async fn handle_get_skills_synced(
 
 async fn handle_post_skills_sync(
     headers: &HeaderMap,
+    verified_aiguard: Option<&crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    let (_, session, _) =
-        match require_authenticated_session_with_workspace(headers, None, peer, state, true, false)
-            .await
-        {
-            Ok(triple) => triple,
-            Err(err) => return build_error_response(&err, peer.is_secure),
-        };
+    let (_, session, _) = match require_authenticated_session_with_workspace(
+        headers,
+        verified_aiguard,
+        None,
+        peer,
+        state,
+        true,
+        false,
+    )
+    .await
+    {
+        Ok(triple) => triple,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
     if session.read_only {
         return build_error_response(
             &HttpApiError::forbidden(
@@ -3455,14 +3661,22 @@ async fn handle_post_skills_sync(
 
 async fn handle_auth_logout(
     headers: &HeaderMap,
+    verified_aiguard: Option<&crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    let (raw_token, snapshot) =
-        match require_authenticated_session_for_logout(headers, peer, state, true).await {
-            Ok(pair) => pair,
-            Err(err) => return build_error_response(&err, peer.is_secure),
-        };
+    let (raw_token, snapshot) = match require_authenticated_session_for_logout(
+        headers,
+        verified_aiguard,
+        peer,
+        state,
+        true,
+    )
+    .await
+    {
+        Ok(pair) => pair,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
     if matches!(state.auth, AuthRuntime::PersistentConfinedUi(_)) {
         state.core.cancel_session_streams(&snapshot.session_id);
         let result = WebLogoutResult {
@@ -3528,11 +3742,20 @@ async fn handle_auth_logout(
 
 async fn handle_list_operations(
     headers: &HeaderMap,
+    verified_aiguard: Option<&crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    if let Err(err) =
-        require_authenticated_session_with_workspace(headers, None, peer, state, false, false).await
+    if let Err(err) = require_authenticated_session_with_workspace(
+        headers,
+        verified_aiguard,
+        None,
+        peer,
+        state,
+        false,
+        false,
+    )
+    .await
     {
         return build_error_response(&err, peer.is_secure);
     }
@@ -3792,7 +4015,7 @@ async fn authorize_sse_workspace(
 
 async fn handle_query_operation(
     op_name: String,
-    req: Request<Incoming>,
+    req: WebRequest,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
@@ -3812,11 +4035,18 @@ async fn handle_query_operation(
             peer.is_secure,
         );
     }
-    let (_, session, active_ws) =
-        match require_authenticated_session(req.headers(), peer, state, true).await {
-            Ok(triple) => triple,
-            Err(err) => return build_error_response(&err, peer.is_secure),
-        };
+    let (_, session, active_ws) = match require_authenticated_session(
+        req.headers(),
+        req.verified_aiguard.as_ref(),
+        peer,
+        state,
+        true,
+    )
+    .await
+    {
+        Ok(triple) => triple,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
     let op = match resolve_web_operation(&op_name, OperationKind::Query) {
         Ok(op) => op,
         Err(err) => return build_error_response(&err, peer.is_secure),
@@ -3947,17 +4177,28 @@ async fn record_command_post_effects(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exécution complète d'une commande IPC avec contrôles CSRF/RBAC/workspace/post-effets"
+)]
 async fn handle_command_operation(
     op_name: String,
-    req: Request<Incoming>,
+    req: WebRequest,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    let (_, session, active_ws) =
-        match require_authenticated_session(req.headers(), peer, state, true).await {
-            Ok(triple) => triple,
-            Err(err) => return build_error_response(&err, peer.is_secure),
-        };
+    let (_, session, active_ws) = match require_authenticated_session(
+        req.headers(),
+        req.verified_aiguard.as_ref(),
+        peer,
+        state,
+        true,
+    )
+    .await
+    {
+        Ok(triple) => triple,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
     if session.read_only {
         tracing::warn!(
             error_code = "VIEWER_MUTATION_FORBIDDEN",
@@ -4048,11 +4289,19 @@ async fn handle_command_operation(
 }
 
 async fn handle_markdown(
-    req: Request<Incoming>,
+    req: WebRequest,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    if let Err(err) = require_authenticated_session(req.headers(), peer, state, true).await {
+    if let Err(err) = require_authenticated_session(
+        req.headers(),
+        req.verified_aiguard.as_ref(),
+        peer,
+        state,
+        true,
+    )
+    .await
+    {
         return build_error_response(&err, peer.is_secure);
     }
     let body = match read_bounded_body(req, MAX_GUI_PAYLOAD_BYTES, state.body_read_timeout).await {
@@ -4075,7 +4324,7 @@ async fn handle_markdown(
 }
 
 async fn handle_sse_events(
-    req: Request<Incoming>,
+    req: WebRequest,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
@@ -4091,6 +4340,7 @@ async fn handle_sse_events(
     });
     let (_, session, active_ws) = match require_authenticated_session_with_workspace(
         req.headers(),
+        req.verified_aiguard.as_ref(),
         query_ws.as_deref(),
         peer,
         state,
@@ -4184,7 +4434,7 @@ mod cldb_404_tests;
 mod m314_security_audit_tests;
 
 async fn handle_secret_import_write_only(
-    req: Request<Incoming>,
+    req: WebRequest,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
@@ -4202,11 +4452,18 @@ async fn handle_secret_import_write_only(
             false,
         );
     }
-    let (_, session, _) =
-        match require_authenticated_session(req.headers(), peer, state, true).await {
-            Ok(triple) => triple,
-            Err(err) => return build_error_response(&err, peer.is_secure),
-        };
+    let (_, session, _) = match require_authenticated_session(
+        req.headers(),
+        req.verified_aiguard.as_ref(),
+        peer,
+        state,
+        true,
+    )
+    .await
+    {
+        Ok(triple) => triple,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
     if session.read_only {
         tracing::warn!(
             error_code = "VIEWER_SECRET_IMPORT_FORBIDDEN",
@@ -4310,12 +4567,13 @@ fn resolve_web_operation(
     Ok(op)
 }
 
-async fn read_bounded_body(
-    req: Request<Incoming>,
+async fn read_bounded_incoming(
+    headers: &HeaderMap,
+    mut body: Incoming,
     max_bytes: usize,
     read_timeout: Duration,
 ) -> Result<Vec<u8>, HttpApiError> {
-    if let Some(len_hdr) = req.headers().get(CONTENT_LENGTH)
+    if let Some(len_hdr) = headers.get(CONTENT_LENGTH)
         && let Ok(len_str) = len_hdr.to_str()
         && let Ok(declared) = len_str.trim().parse::<usize>()
         && declared > max_bytes
@@ -4323,7 +4581,6 @@ async fn read_bounded_body(
         return Err(HttpApiError::payload_too_large(max_bytes));
     }
 
-    let mut body = req.into_body();
     let read_fut = async {
         let mut out = Vec::new();
         while let Some(frame_res) = body.frame().await {
@@ -4346,6 +4603,24 @@ async fn read_bounded_body(
                 "Délai maximal de lecture du corps de requête HTTP dépassé.",
             )
         })?
+}
+
+async fn read_bounded_body(
+    req: WebRequest,
+    max_bytes: usize,
+    read_timeout: Duration,
+) -> Result<Vec<u8>, HttpApiError> {
+    match req.body {
+        RequestBody::Buffered(bytes) => {
+            if bytes.len() > max_bytes {
+                return Err(HttpApiError::payload_too_large(max_bytes));
+            }
+            Ok(bytes)
+        }
+        RequestBody::Incoming(incoming) => {
+            read_bounded_incoming(&req.parts.headers, incoming, max_bytes, read_timeout).await
+        }
+    }
 }
 
 fn full_body(bytes: Bytes) -> BoxBody<Bytes, std::io::Error> {
@@ -5170,26 +5445,38 @@ mod tests {
         use crate::auth::aiguard_proxy as ap;
 
         let now_ts = chrono::Utc::now().timestamp();
+        let target = format!("{base_path}/api/v1/auth/status");
+        let nonce = uuid::Uuid::new_v4().simple().to_string();
         let sig = hex::encode(
-            ap::compute_aiguard_identity_hmac(
+            ap::compute_aiguard_request_hmac_v3(
                 hmac_key,
-                tenant_id,
-                "probe-owner",
-                "Probe Owner",
-                ws_id,
-                1,
-                now_ts,
+                &ap::AiGuardRequestSignatureInput {
+                    tenant_id,
+                    owner_principal_id: "probe-owner",
+                    owner_display_name: "Probe Owner",
+                    workspace_id: ws_id,
+                    data_workspace_id: None,
+                    generation: 1,
+                    ts_unix: now_ts,
+                    nonce: &nonce,
+                    method_upper: "GET",
+                    target: &target,
+                    body_sha256: ap::EMPTY_BODY_SHA256_HEX,
+                },
             )
             .as_ref(),
         );
         let auth_resp = http
-            .get(format!("http://{addr}{base_path}/api/v1/auth/status"))
+            .get(format!("http://{addr}{target}"))
+            .header(ap::HEADER_AIGUARD_AUTH_VERSION, ap::AIGUARD_AUTH_VERSION_V3)
             .header(ap::HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
             .header(ap::HEADER_AIGUARD_OWNER_PRINCIPAL, "probe-owner")
             .header(ap::HEADER_AIGUARD_OWNER_DISPLAY_NAME, "Probe Owner")
             .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
             .header(ap::HEADER_AIGUARD_GENERATION, "1")
             .header(ap::HEADER_AIGUARD_AUTH_TS, now_ts.to_string())
+            .header(ap::HEADER_AIGUARD_NONCE, &nonce)
+            .header(ap::HEADER_AIGUARD_BODY_SHA256, ap::EMPTY_BODY_SHA256_HEX)
             .header(ap::HEADER_AIGUARD_AUTH_SIG, sig)
             .send()
             .await
@@ -5244,7 +5531,8 @@ mod tests {
                     model_profile_id: None,
                     c14_relay_configured: true,
                     allow_local_api_keys: false,
-                    max_clock_skew_secs: 300,
+                    max_clock_skew_secs: 60,
+                    expected_generation: Some(1),
                     data_workspace_id: None,
                     data_workspace_slug: None,
                     data_workspace_label: None,
