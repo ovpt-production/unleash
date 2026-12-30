@@ -1338,6 +1338,82 @@ class ContainerHardeningTests(unittest.TestCase):
         self.assertEqual(airgap_checked, 3, "Expected 3 Airgap overlays targeting /realms/ovpt-airgap")
         self.assertEqual(cloud_checked, 3, "Expected 3 Cloud overlays targeting /realms/ovpt-cloud")
 
+    def test_m316_unleash_redirect_routes_emit_hsts(self) -> None:
+        """M316 GAP-UNL-HSTS-01: Traefik redirectRegex short-circuits before unleash-web,
+        so every overlay attaching a redirectRegex Middleware MUST enforce HSTS
+        (max-age>=31536000, includeSubDomains, forceSTSHeader, nosniff) before the redirect."""
+        import shutil
+
+        kubectl_bin = shutil.which("kubectl")
+
+        for env_name in ("dev", "qa"):
+            odir = REPO_ROOT / "deploy" / "k8s" / "overlays" / env_name
+            mw_text = (odir / "traefik-redirect-standalone.yaml").read_text(encoding="utf-8")
+            self.assertIn("name: unleash-web-redirect-hsts", mw_text)
+            self.assertIn("stsSeconds: 31536000", mw_text)
+            self.assertIn("stsIncludeSubdomains: true", mw_text)
+            self.assertIn("forceSTSHeader: true", mw_text)
+            self.assertIn("contentTypeNosniff: true", mw_text)
+
+            patch_text = (odir / f"patches-{env_name}.yaml").read_text(encoding="utf-8")
+            self.assertIn("name: unleash-web-redirect-hsts", patch_text)
+            self.assertLess(
+                patch_text.index("name: unleash-web-redirect-hsts"),
+                patch_text.index("name: unleash-web-redirect-to-aiguard"),
+                f"unleash-web-redirect-hsts must precede redirectRegex in {env_name} patch",
+            )
+
+            if kubectl_bin is not None:
+                res = subprocess.run(
+                    [kubectl_bin, "kustomize", str(odir)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, f"kubectl kustomize failed for {odir}: {res.stderr}")
+                if yaml is not None:
+                    docs = [d for d in yaml.safe_load_all(res.stdout) if isinstance(d, dict)]
+                    mws = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Middleware"}
+                    self.assertIn("unleash-web-redirect-hsts", mws, f"Missing HSTS middleware in {env_name}")
+                    headers = mws["unleash-web-redirect-hsts"]["spec"]["headers"]
+                    self.assertGreaterEqual(int(headers.get("stsSeconds", 0)), 31536000)
+                    self.assertIs(headers.get("stsIncludeSubdomains"), True)
+                    self.assertIs(headers.get("forceSTSHeader"), True)
+                    self.assertIs(headers.get("contentTypeNosniff"), True)
+
+                    routes = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "IngressRoute"}
+                    mw_names = [m["name"] for m in routes["unleash-web"]["spec"]["routes"][0]["middlewares"]]
+                    self.assertIn("unleash-web-redirect-hsts", mw_names)
+                    self.assertLess(
+                        mw_names.index("unleash-web-redirect-hsts"),
+                        mw_names.index("unleash-web-redirect-to-aiguard"),
+                        f"unleash-web-redirect-hsts must precede redirectRegex in {env_name}",
+                    )
+
+        # qa-demo public redirect route MUST also emit HSTS before redirectRegex.
+        demo_dir = REPO_ROOT / "deploy" / "k8s" / "overlays" / "qa-demo"
+        demo_raw = (demo_dir / "traefik-routing-demo.yaml").read_text(encoding="utf-8")
+        self.assertIn("stsSeconds: 31536000", demo_raw)
+        self.assertIn("stsIncludeSubdomains: true", demo_raw)
+        self.assertIn("forceSTSHeader: true", demo_raw)
+        self.assertIn("contentTypeNosniff: true", demo_raw)
+        if kubectl_bin is not None:
+            res_demo = subprocess.run(
+                [kubectl_bin, "kustomize", str(demo_dir)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_demo.returncode, 0, f"kubectl kustomize failed for qa-demo: {res_demo.stderr}")
+            if yaml is not None:
+                demo_docs = [d for d in yaml.safe_load_all(res_demo.stdout) if isinstance(d, dict)]
+                demo_mws = {d["metadata"]["name"]: d for d in demo_docs if d.get("kind") == "Middleware"}
+                demo_headers = demo_mws["unleash-web-demo-headers"]["spec"]["headers"]
+                self.assertGreaterEqual(int(demo_headers.get("stsSeconds", 0)), 31536000)
+                self.assertIs(demo_headers.get("stsIncludeSubdomains"), True)
+                self.assertIs(demo_headers.get("forceSTSHeader"), True)
+                self.assertIs(demo_headers.get("contentTypeNosniff"), True)
+
 
 if __name__ == "__main__":
     unittest.main()

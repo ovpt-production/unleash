@@ -15,6 +15,12 @@ spec:
     # empêche `POST /api/v1/auth/logout` de purger le cookie `ovpt_demo_session` (`Domain=.demo.ovpt.ai`)
     # posé par Caddy `demo-gate` (W3C Clear-Site-Data §4.2.4), tout en conservant la révocation serveur
     # et `Set-Cookie: __Host-unleash_session=; Max-Age=0`.
+    # M316 GAP-UNL-HSTS-01 : `unleash-web-demo-redirect-to-aiguard` court-circuite avant `unleash-web`,
+    # donc HSTS + nosniff doivent être posés explicitement par Traefik sur la réponse 307.
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+    forceSTSHeader: true
+    contentTypeNosniff: true
     customRequestHeaders:
       Forwarded: ""
       X-Forwarded-User: ""
