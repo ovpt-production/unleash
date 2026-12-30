@@ -353,13 +353,84 @@ where
     if let Some(explicit) = read_env("UNLEASH_AIFM_SKILLS_PUBLIC_URL") {
         return crate::auth::sanitize_scribe_public_url(&explicit);
     }
-    let base = read_env("UNLEASH_AIFM_PUBLIC_URL").or_else(|| read_env("OVPT_AIFM_PUBLIC_URL"))?;
-    let clean = crate::auth::sanitize_scribe_public_url(&base)?;
-    if clean.ends_with("/skills") {
-        Some(clean)
-    } else {
-        Some(format!("{clean}/skills"))
+    if let Some(base) =
+        read_env("UNLEASH_AIFM_PUBLIC_URL").or_else(|| read_env("OVPT_AIFM_PUBLIC_URL"))
+    {
+        let clean = crate::auth::sanitize_scribe_public_url(&base)?;
+        return if clean.ends_with("/skills") {
+            Some(clean)
+        } else {
+            Some(format!("{clean}/skills"))
+        };
     }
+    read_env("UNLEASH_WEB_PUBLIC_ORIGIN").and_then(|origin| {
+        derive_aifm_skills_url_from_web_origin(&origin)
+    })
+}
+
+/// Dérive dynamiquement l'URL publique de l'Atelier Compétences AIFM (`/skills`) depuis
+/// `UNLEASH_WEB_PUBLIC_ORIGIN` (`M322 FB-02`) :
+/// - Strictement HTTPS, sans userinfo, ni IP/localhost.
+/// - Retire un éventuel préfixe d'atelier `w-<hex>.`.
+/// - Mappe `ws-ai-guard.<rest>` → `https://aifm.<rest>/skills` et
+///   `ws-ai-guard-<suffix>.<rest>` → `https://aifm-<suffix>.<rest>/skills` (0 fuite Cloud en Airgap).
+fn derive_aifm_skills_url_from_web_origin(raw_origin: &str) -> Option<String> {
+    let trimmed = raw_origin.trim();
+    if trimmed.is_empty() || trimmed.len() > 2_048 || trimmed.bytes().any(|b| b.is_ascii_control())
+    {
+        return None;
+    }
+    let parsed = Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.fragment().is_some()
+    {
+        return None;
+    }
+    let host = parsed.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    let bare_host = host.trim_start_matches('[').trim_end_matches(']');
+    if bare_host.is_empty()
+        || bare_host == "localhost"
+        || bare_host.ends_with(".localhost")
+        || bare_host.parse::<IpAddr>().is_ok()
+    {
+        return None;
+    }
+    let raw_labels: Vec<&str> = bare_host.split('.').filter(|s| !s.is_empty()).collect();
+    let labels: &[&str] = if let Some(first) = raw_labels.first()
+        && let Some(hex) = first.strip_prefix("w-")
+        && !hex.is_empty()
+        && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        raw_labels.get(1..)?
+    } else {
+        &raw_labels
+    };
+    if labels.len() < 3 {
+        return None;
+    }
+    let first = *labels.first()?;
+    let second = *labels.get(1)?;
+    if second == "standalone" {
+        return None;
+    }
+    let tail = labels.get(1..)?.join(".");
+    let aifm_host = if first == "ws-ai-guard" || first == "unleash" {
+        format!("aifm.{tail}")
+    } else if let Some(suffix) = first
+        .strip_prefix("ws-ai-guard-")
+        .or_else(|| first.strip_prefix("unleash-"))
+    {
+        if suffix.is_empty() || suffix == "standalone" {
+            return None;
+        }
+        format!("aifm-{suffix}.{tail}")
+    } else {
+        return None;
+    };
+    let port_part = parsed.port().map_or_else(String::new, |p| format!(":{p}"));
+    crate::auth::sanitize_scribe_public_url(&format!("https://{aifm_host}{port_part}/skills"))
 }
 
 struct SyncStateMeta {
@@ -1664,5 +1735,82 @@ mod tests {
             Some(PathBuf::from("/env/unleash-ws/.unleash/skills"))
         );
         assert_eq!(resolve_skills_dir_from_lookup(None, None, env_none), None);
+    }
+
+    #[test]
+    fn m322_fb02_resolve_public_aifm_skills_url_priority_and_dynamic_origin_derivation() {
+        // 1. Priority: UNLEASH_AIFM_SKILLS_PUBLIC_URL > UNLEASH_AIFM_PUBLIC_URL > OVPT_AIFM_PUBLIC_URL > UNLEASH_WEB_PUBLIC_ORIGIN
+        let all_set = |k: &str| -> Option<String> {
+            match k {
+                "UNLEASH_AIFM_SKILLS_PUBLIC_URL" => Some("https://custom.aifm.test/skills/".into()),
+                "UNLEASH_AIFM_PUBLIC_URL" => Some("https://aifm1.test".into()),
+                "OVPT_AIFM_PUBLIC_URL" => Some("https://aifm2.test".into()),
+                "UNLEASH_WEB_PUBLIC_ORIGIN" => Some("https://ws-ai-guard.qa.k8s.home.arpa".into()),
+                _ => None,
+            }
+        };
+        assert_eq!(
+            resolve_public_aifm_skills_url_from_lookup(all_set).as_deref(),
+            Some("https://custom.aifm.test/skills")
+        );
+
+        let aifm_public = |k: &str| -> Option<String> {
+            match k {
+                "UNLEASH_AIFM_PUBLIC_URL" => Some("https://aifm.qa.k8s.home.arpa/".into()),
+                "UNLEASH_WEB_PUBLIC_ORIGIN" => Some("https://ws-ai-guard.dev.k8s.home.arpa".into()),
+                _ => None,
+            }
+        };
+        assert_eq!(
+            resolve_public_aifm_skills_url_from_lookup(aifm_public).as_deref(),
+            Some("https://aifm.qa.k8s.home.arpa/skills")
+        );
+
+        // 2. Dynamic derivation from UNLEASH_WEB_PUBLIC_ORIGIN across all lanes (0 hardcoded domain, 0 Cloud leak in Airgap)
+        for (origin, expected) in [
+            (
+                "https://ws-ai-guard.cloud.demo.ovpt.ai",
+                Some("https://aifm.cloud.demo.ovpt.ai/skills"),
+            ),
+            (
+                "https://ws-ai-guard.airgap.demo.ovpt.ai",
+                Some("https://aifm.airgap.demo.ovpt.ai/skills"),
+            ),
+            (
+                "https://ws-ai-guard.qa.k8s.home.arpa",
+                Some("https://aifm.qa.k8s.home.arpa/skills"),
+            ),
+            (
+                "https://ws-ai-guard-airgap.qa.k8s.home.arpa",
+                Some("https://aifm-airgap.qa.k8s.home.arpa/skills"),
+            ),
+            (
+                "https://ws-ai-guard.dev.k8s.home.arpa",
+                Some("https://aifm.dev.k8s.home.arpa/skills"),
+            ),
+            (
+                "https://w-a1b2c3d4.ws-ai-guard.cloud.demo.ovpt.ai",
+                Some("https://aifm.cloud.demo.ovpt.ai/skills"),
+            ),
+            (
+                "https://w-deadbeef.ws-ai-guard-airgap.qa.k8s.home.arpa",
+                Some("https://aifm-airgap.qa.k8s.home.arpa/skills"),
+            ),
+            // Strictly HTTPS, reject http / standalone / unknown / IP / credentials
+            ("http://ws-ai-guard.qa.k8s.home.arpa", None),
+            ("https://ws-ai-guard-standalone.qa.k8s.home.arpa", None),
+            ("https://user:pass@ws-ai-guard.qa.k8s.home.arpa", None),
+            ("https://127.0.0.1:8443", None),
+            ("https://unknown.example.com", None),
+        ] {
+            let lookup = |k: &str| -> Option<String> {
+                (k == "UNLEASH_WEB_PUBLIC_ORIGIN").then(|| origin.to_owned())
+            };
+            assert_eq!(
+                resolve_public_aifm_skills_url_from_lookup(lookup).as_deref(),
+                expected,
+                "origin={origin}"
+            );
+        }
     }
 }

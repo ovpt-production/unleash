@@ -565,8 +565,61 @@ fn read_workspace_guard_secret(
     Ok(Some(SecretString::from(secret.to_owned())))
 }
 
+const PEM_CERT_BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+const PEM_CERT_END: &str = "-----END CERTIFICATE-----";
+const OVTP_PKI_CA_FILE: &str = "/etc/ovtp-pki/ca.crt";
+
+/// Extracts every `CERTIFICATE` PEM block from `raw`, deduplicating while preserving order.
+fn append_dedup_pem_cert_blocks(
+    raw: &[u8],
+    seen: &mut BTreeSet<String>,
+    out: &mut Vec<u8>,
+) -> usize {
+    let Ok(text) = std::str::from_utf8(raw) else {
+        return 0;
+    };
+    let normalized = text.replace("\r\n", "\n");
+    let mut rest = normalized.as_str();
+    let mut found = 0usize;
+    while let Some(start) = rest.find(PEM_CERT_BEGIN) {
+        let after_start = &rest[start..];
+        let Some(end_rel) = after_start.find(PEM_CERT_END) else {
+            break;
+        };
+        let end_idx = end_rel + PEM_CERT_END.len();
+        let block = after_start[..end_idx].trim();
+        found += 1;
+        if seen.insert(block.to_owned()) {
+            if !out.is_empty() && !out.ends_with(b"\n") {
+                out.push(b'\n');
+            }
+            out.extend_from_slice(block.as_bytes());
+            out.push(b'\n');
+        }
+        rest = &after_start[end_idx..];
+    }
+    found
+}
+
 fn load_pinned_guard_mtls_credentials(
     dir: &Path,
+) -> Result<ResolvedGuardCredentials, ActionBrokerError> {
+    let mut extra_ca_paths = Vec::new();
+    for env_key in ["UNLEASH_GUARD_CA_CERT_FILE", "UNLEASH_CA_CERT_FILE"] {
+        if let Ok(raw) = std::env::var(env_key) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                extra_ca_paths.push(PathBuf::from(trimmed));
+            }
+        }
+    }
+    extra_ca_paths.push(PathBuf::from(OVTP_PKI_CA_FILE));
+    load_pinned_guard_mtls_credentials_with_extra_ca_paths(dir, &extra_ca_paths)
+}
+
+fn load_pinned_guard_mtls_credentials_with_extra_ca_paths(
+    dir: &Path,
+    extra_ca_paths: &[PathBuf],
 ) -> Result<ResolvedGuardCredentials, ActionBrokerError> {
     unleash_platform::assert_not_under_claude(dir).map_err(|_| {
         ActionBrokerError::GuardUnavailable {
@@ -581,12 +634,34 @@ fn load_pinned_guard_mtls_credentials(
         combined.push(b'\n');
     }
     combined.extend_from_slice(&key);
-    let ca_path = dir.join("ca.crt");
-    let tls_root_certs_pem = if ca_path.is_file() {
-        Some((*read_bounded_guard_pem(&ca_path, "ca.crt")?).clone())
-    } else {
-        None
-    };
+
+    // M322 FB-01 (#1A): merge multi-CA PEM bundle with deduplication (ca.crt + guard-ca.crt
+    // + optional UNLEASH_GUARD_CA_CERT_FILE / UNLEASH_CA_CERT_FILE / /etc/ovtp-pki/ca.crt)
+    // without ever disabling TLS verification.
+    let mut seen_ca_blocks = BTreeSet::new();
+    let mut merged_ca_pem = Vec::new();
+    for (file_name, label) in [("ca.crt", "ca.crt"), ("guard-ca.crt", "guard-ca.crt")] {
+        let ca_path = dir.join(file_name);
+        if ca_path.is_file() {
+            let bytes = read_bounded_guard_pem(&ca_path, label)?;
+            let count =
+                append_dedup_pem_cert_blocks(&bytes, &mut seen_ca_blocks, &mut merged_ca_pem);
+            if count == 0 {
+                return Err(ActionBrokerError::GuardUnavailable {
+                    reason: format!("Fichier {label} AI-Guard sans bloc certificat PEM valide"),
+                });
+            }
+        }
+    }
+    for extra_path in extra_ca_paths {
+        if extra_path.is_file()
+            && let Ok(bytes) = read_bounded_guard_pem(extra_path, "extra-ca.crt")
+        {
+            let _ = append_dedup_pem_cert_blocks(&bytes, &mut seen_ca_blocks, &mut merged_ca_pem);
+        }
+    }
+    let tls_root_certs_pem = (!merged_ca_pem.is_empty()).then_some(merged_ca_pem);
+
     let bearer_token = read_workspace_guard_secret(dir, WORKSPACE_GUARD_TOKEN_FILE)?;
     let hmac_key = read_workspace_guard_secret(dir, WORKSPACE_GUARD_HMAC_FILE)?;
     if bearer_token.is_some() != hmac_key.is_some() {
@@ -822,6 +897,15 @@ fn build_guard_adapter_config(
     mut builder: unleash_guard_adapter::GuardAdapterConfigBuilder,
     creds: ResolvedGuardCredentials,
 ) -> Result<GuardAdapterConfig, ActionBrokerError> {
+    // M322 FB-01 (#1C): workspace tokens (`aigw1.*`) require `unleash.guard.v1.1` on AI-Guard.
+    if builder.is_approval_v1_preferred()
+        && creds
+            .bearer_token
+            .as_ref()
+            .is_some_and(|tok| tok.expose_secret().starts_with("aigw1."))
+    {
+        builder = builder.contract_version(unleash_guard_adapter::CONTRACT_VERSION_V1_1);
+    }
     if let Some(tok) = creds.bearer_token {
         builder = builder.bearer_token(tok);
     }
@@ -2514,5 +2598,116 @@ mod tests {
 
         let missing = tempfile::tempdir().expect("empty tempdir");
         assert!(load_pinned_guard_mtls_credentials(missing.path()).is_err());
+    }
+
+    #[test]
+    fn m322_fb01_pinned_mtls_merges_multi_ca_bundle_and_builds_http_client() {
+        use std::process::Command;
+
+        let pki = tempfile::tempdir().expect("pki tempdir");
+        let run_openssl = |args: &str| {
+            let system = Path::new("/usr/bin/openssl");
+            let out = Command::new(if system.is_file() {
+                system
+            } else {
+                Path::new("openssl")
+            })
+            .args(args.split_whitespace())
+            .current_dir(pki.path())
+            .output()
+            .expect("openssl exec");
+            assert!(
+                out.status.success(),
+                "openssl {args}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+
+        std::fs::write(
+            pki.path().join("ext.cnf"),
+            "[req]\ndistinguished_name=dn\n[dn]\n\
+             [ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n\
+             [client]\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=clientAuth\n",
+        )
+        .unwrap();
+
+        for name in ["ca1", "ca2", "client"] {
+            run_openssl(&format!("ecparam -name prime256v1 -genkey -noout -out {name}.ec"));
+            run_openssl(&format!("pkcs8 -topk8 -nocrypt -in {name}.ec -out {name}.key"));
+        }
+        run_openssl("req -new -x509 -days 1 -key ca1.key -out ca1.crt -subj /CN=aifm-internal-ca -config ext.cnf -extensions ca");
+        run_openssl("req -new -x509 -days 1 -key ca2.key -out ca2.crt -subj /CN=homelab-qa-ca -config ext.cnf -extensions ca");
+        run_openssl("req -new -key client.key -out client.csr -subj /CN=worker -config ext.cnf");
+        run_openssl("x509 -req -days 1 -sha256 -in client.csr -CA ca1.crt -CAkey ca1.key -CAcreateserial -out client.crt -extfile ext.cnf -extensions client");
+
+        let mounted = tempfile::tempdir().expect("mounted mtls dir");
+        std::fs::copy(pki.path().join("client.crt"), mounted.path().join("tls.crt")).unwrap();
+        std::fs::copy(pki.path().join("client.key"), mounted.path().join("tls.key")).unwrap();
+        std::fs::copy(pki.path().join("ca1.crt"), mounted.path().join("ca.crt")).unwrap();
+        // Put ca1 (duplicate) + ca2 inside guard-ca.crt to verify multi-CA merge & deduplication!
+        let ca1_pem = std::fs::read_to_string(pki.path().join("ca1.crt")).unwrap();
+        let ca2_pem = std::fs::read_to_string(pki.path().join("ca2.crt")).unwrap();
+        std::fs::write(
+            mounted.path().join("guard-ca.crt"),
+            format!("{ca1_pem}\n{ca2_pem}"),
+        )
+        .unwrap();
+        std::fs::write(
+            mounted.path().join(WORKSPACE_GUARD_TOKEN_FILE),
+            "aigw1.workspace-test-token-123456\n",
+        )
+        .unwrap();
+        std::fs::write(
+            mounted.path().join(WORKSPACE_GUARD_HMAC_FILE),
+            "m322-workspace-hmac-key-32-bytes!\n",
+        )
+        .unwrap();
+
+        let creds = load_pinned_guard_mtls_credentials(mounted.path()).expect("load multi-ca");
+        let ca_bytes = creds.tls_root_certs_pem.expect("merged ca bundle");
+        let ca_text = std::str::from_utf8(&ca_bytes).expect("utf8 bundle");
+        let cert_count = ca_text.matches("-----BEGIN CERTIFICATE-----").count();
+        assert_eq!(
+            cert_count, 2,
+            "merged bundle must include both ca.crt and guard-ca.crt with deduplication (got {cert_count})"
+        );
+
+        // Also verify optional extra CA path merging (UNLEASH_GUARD_CA_CERT_FILE / UNLEASH_CA_CERT_FILE / /etc/ovtp-pki/ca.crt)
+        let extra_ca = pki.path().join("ca3.crt");
+        run_openssl("ecparam -name prime256v1 -genkey -noout -out ca3.ec");
+        run_openssl("pkcs8 -topk8 -nocrypt -in ca3.ec -out ca3.key");
+        run_openssl("req -new -x509 -days 1 -key ca3.key -out ca3.crt -subj /CN=ovtp-pki-ca -config ext.cnf -extensions ca");
+        let creds_extra = load_pinned_guard_mtls_credentials_with_extra_ca_paths(
+            mounted.path(),
+            &[extra_ca],
+        )
+        .expect("load multi-ca with extra path");
+        let ca_extra_bytes = creds_extra.tls_root_certs_pem.expect("merged 3-ca bundle");
+        let ca_extra_text = std::str::from_utf8(&ca_extra_bytes).expect("utf8 3-ca");
+        assert_eq!(
+            ca_extra_text.matches("-----BEGIN CERTIFICATE-----").count(),
+            3,
+            "merged bundle with extra CA must contain 3 deduplicated certificates"
+        );
+
+        // Verify GuardAdapterConfig::validate + HttpGuardAdapter::new (build_http_client) accepts the merged bundle
+        // and uses CONTRACT_VERSION_V1_1 directly for aigw1.* tokens under approval_v1!
+        let profile = parse_mapping_profile(APPROVAL_V1_PROFILE_ID).unwrap();
+        let builder = build_guard_adapter_config_builder(
+            "https://gateway-mtls.ai-guard.svc.cluster.local:8443",
+            false,
+            true,
+            5_000,
+            &profile,
+        );
+        let adapter_cfg = build_pinned_guard_adapter_config(builder, true, Some(mounted.path()))
+            .expect("pinned adapter config");
+        assert_eq!(
+            adapter_cfg.contract_version(),
+            unleash_guard_adapter::CONTRACT_VERSION_V1_1,
+            "aigw1.* workspace credentials with approval_v1 must pin v1.1 contract"
+        );
+        let _adapter = HttpGuardAdapter::new(adapter_cfg)
+            .expect("build_http_client succeeds with multi-CA");
     }
 }

@@ -15,18 +15,13 @@ import {
   isSyncedSkillsReadError,
   isSyncedSkillsTruncated,
   isSyncedSkillsWriteFailed,
-  resolveAiGuardConsoleUrl,
   resolveAifmSkillsUrl,
   syncAifmSkills,
   type SyncedSkillsCatalog,
 } from "../ipc/enterpriseCatalog";
 import { parseUnleashRoute, pushUnleashRoute } from "../ipc/router";
 import { useRuntimeContext } from "../ipc/runtimeContext";
-import {
-  sanitizeHttpsUrl,
-  type PersistentWorkspaceStatus,
-  type WebAuthStatus,
-} from "../ipc/webBridge";
+import type { PersistentWorkspaceStatus, WebAuthStatus } from "../ipc/webBridge";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { newUuid } from "../ipc/uuid";
@@ -318,33 +313,14 @@ function deriveAifmSkillsCtaUrl(
   persistentWorkspace: PersistentWorkspaceStatus | null | undefined,
   syncedCatalog: SyncedSkillsCatalog | null,
 ): string | null {
-  const direct = resolveAifmSkillsUrl(remoteSession, syncedCatalog);
-  if (direct) return direct;
-  const rawReturn =
-    remoteSession?.persistent_workspace?.return_url ?? persistentWorkspace?.return_url ?? null;
-  if (typeof rawReturn === "string") {
-    const safeReturn = sanitizeHttpsUrl(rawReturn);
-    if (safeReturn) {
-      try {
-        const parsed = new URL(safeReturn);
-        if (parsed.pathname.includes("/skills")) {
-          return safeReturn;
-        }
-        return `${parsed.origin}/skills`;
-      } catch {
-        return null;
-      }
-    }
-  }
-  const consoleUrl = resolveAiGuardConsoleUrl(remoteSession);
-  if (consoleUrl) {
-    try {
-      return `${new URL(consoleUrl).origin}/skills`;
-    } catch {
-      return null;
-    }
-  }
-  return null;
+  const effectiveSession: WebAuthStatus | null | undefined =
+    remoteSession ??
+    (persistentWorkspace
+      ? ({
+          persistent_workspace: persistentWorkspace,
+        } as WebAuthStatus)
+      : null);
+  return resolveAifmSkillsUrl(effectiveSession, syncedCatalog);
 }
 
 function readInitialSkillRouteId(): string | null {

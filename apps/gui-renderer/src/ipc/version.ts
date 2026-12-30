@@ -92,14 +92,28 @@ export function normalizeGitRevision(raw: string | undefined | null): string {
   return stripped.slice(0, SHORT_REVISION_LEN).toLowerCase();
 }
 
+function readRuntimeMetaContent(name: string): string | undefined {
+  if (typeof document === "undefined") {
+    return undefined;
+  }
+  const meta = document.querySelector(`meta[name="${name}"]`);
+  const content = meta?.getAttribute("content")?.trim();
+  return content && content.length > 0 ? content : undefined;
+}
+
 export function buildFallbackProductVersion(overrides?: VersionEnvOverrides): ProductVersionInfo {
   const env = import.meta.env;
+  const metaReleaseTag = readRuntimeMetaContent("ovpt-release-tag");
+  const metaGitSha = readRuntimeMetaContent("ovpt-git-sha");
   const pkgFallback =
     overrides?.pkgVersion ??
     (typeof __OVPT_PKG_VERSION__ === "string" ? __OVPT_PKG_VERSION__ : "26.12.29");
   const candidates = [
-    overrides?.releaseTag ?? env.VITE_OVPT_RELEASE_TAG,
-    overrides?.buildVersion ?? env.VITE_OVPT_BUILD_VERSION,
+    overrides?.releaseTag,
+    metaReleaseTag,
+    env.VITE_OVPT_RELEASE_TAG,
+    overrides?.buildVersion,
+    env.VITE_OVPT_BUILD_VERSION,
     pkgFallback,
   ];
   let resolved: { readonly release: string; readonly version: string } | null = null;
@@ -110,7 +124,15 @@ export function buildFallbackProductVersion(overrides?: VersionEnvOverrides): Pr
     }
   }
   const finalVersion = resolved ?? { release: "v26.12.29.0", version: "26.12.29.0" };
-  const revision = normalizeGitRevision(overrides?.gitSha ?? env.VITE_OVPT_GIT_SHA);
+  const revisionCandidates = [overrides?.gitSha, metaGitSha, env.VITE_OVPT_GIT_SHA];
+  let revision = UNKNOWN_REVISION;
+  for (const candidate of revisionCandidates) {
+    const normalized = normalizeGitRevision(candidate);
+    if (normalized !== UNKNOWN_REVISION) {
+      revision = normalized;
+      break;
+    }
+  }
   return {
     product: UNLEASH_PRODUCT_ID,
     release: finalVersion.release,
