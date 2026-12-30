@@ -250,20 +250,30 @@ fn read_bounded_pem_file(
     role: &'static str,
     require_private_key_mode: bool,
 ) -> Result<Zeroizing<Vec<u8>>, TlsTransportError> {
+    use std::io::Read as _;
+
     let path = Path::new(path_str);
-    if path.components().any(|comp| {
-        matches!(comp, std::path::Component::ParentDir)
-            || matches!(comp, std::path::Component::Normal(seg) if seg == ".claude")
-    }) {
+    if path.as_os_str().as_encoded_bytes().contains(&0)
+        || path
+            .components()
+            .any(|comp| matches!(comp, std::path::Component::ParentDir))
+        || unleash_platform::assert_not_under_claude(path).is_err()
+    {
         return Err(TlsTransportError::InvalidPemFile {
             role,
             reason: String::from("chemin PEM avec traversée '..' ou '.claude' interdit"),
         });
     }
-    let meta = fs::metadata(path).map_err(|_| TlsTransportError::InvalidPemFile {
+    let file = fs::File::open(path).map_err(|_| TlsTransportError::InvalidPemFile {
         role,
         reason: String::from("fichier introuvable ou inaccessible"),
     })?;
+    let meta = file
+        .metadata()
+        .map_err(|_| TlsTransportError::InvalidPemFile {
+            role,
+            reason: String::from("métadonnées fichier inaccessibles"),
+        })?;
     if !meta.is_file() {
         return Err(TlsTransportError::InvalidPemFile {
             role,
@@ -286,10 +296,20 @@ fn read_bounded_pem_file(
             }
         }
     }
-    let bytes = fs::read(path).map_err(|_| TlsTransportError::InvalidPemFile {
-        role,
-        reason: String::from("lecture impossible"),
-    })?;
+    let mut bytes = Vec::new();
+    file.take(MAX_TLS_PEM_FILE_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|_| TlsTransportError::InvalidPemFile {
+            role,
+            reason: String::from("lecture impossible"),
+        })?;
+    let read_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    if read_len == 0 || read_len > MAX_TLS_PEM_FILE_BYTES {
+        return Err(TlsTransportError::InvalidPemFile {
+            role,
+            reason: String::from("taille vide ou supérieure à 256 Kio"),
+        });
+    }
     Ok(Zeroizing::new(bytes))
 }
 

@@ -216,14 +216,33 @@ fn enforce_profile_env_policies(payload: &SetProviderProfilePayload) -> Result<(
     if unleash_model_router::transport::is_airgap_local_only_env() {
         unleash_model_router::transport::enforce_airgap_zero_cloud_llm_env(std::env::vars(), true)
             .map_err(StoreError::Unauthorized)?;
-        if payload.effective_placement_class() == PlacementClass::ExternalCloud {
+    }
+    enforce_profile_env_policies_with_flags(
+        payload,
+        unleash_model_router::transport::is_airgap_local_only_env(),
+        unleash_model_router::transport::is_openrouter_free_only_env(),
+    )
+}
+
+fn enforce_profile_env_policies_with_flags(
+    payload: &SetProviderProfilePayload,
+    airgap_enforced: bool,
+    openrouter_free_only: bool,
+) -> Result<(), StoreError> {
+    if airgap_enforced {
+        let placement = payload.effective_placement_class();
+        let endpoint_forbidden = unleash_protocol::is_airgap_forbidden_provider_endpoint(
+            payload.endpoint(),
+            placement == PlacementClass::LocalLoopback,
+        );
+        if placement == PlacementClass::ExternalCloud || endpoint_forbidden {
             return Err(StoreError::Unauthorized(
                 "Mode Airgap / local_only actif : fournisseur Cloud externe interdit (AUD-P5-UNLEASH-001)"
                     .to_owned(),
             ));
         }
     }
-    if unleash_model_router::transport::is_openrouter_free_only_env() {
+    if openrouter_free_only {
         let provider_label =
             if payload.provider_kind() == unleash_protocol::ProviderKind::Openrouter {
                 "openrouter"
@@ -390,4 +409,72 @@ fn prepare_and_commit(
     });
     store.retire_owned_object_reference(published, "provider_profile_preparation_finished")?;
     result
+}
+
+#[cfg(test)]
+mod m314_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    fn make_self_hosted_payload(endpoint: &str, model: &str) -> SetProviderProfilePayload {
+        serde_json::from_value(serde_json::json!({
+            "provider_kind": "openai_compatible",
+            "dialect": { "kind": "openai_chat_completions", "version": 1 },
+            "placement_class": "self_hosted_private",
+            "endpoint": endpoint,
+            "model": model,
+            "locality": "approved_remote",
+            "server_management": "user_managed",
+            "auth": { "kind": "none" },
+            "limits": {
+                "max_inflight": 4,
+                "connect_timeout_ms": 2000,
+                "queue_timeout_ms": 1000,
+                "load_timeout_ms": 5000,
+                "first_token_timeout_ms": 10000,
+                "generation_timeout_ms": 60000
+            },
+            "declared_capabilities": ["text"],
+            "pricing": { "kind": "none_local" }
+        }))
+        .expect("valid SetProviderProfilePayload")
+    }
+
+    #[test]
+    fn m314_h05_daemon_airgap_and_openrouter_free_only_block_disguised_cloud_endpoints() {
+        let disguised_openai = make_self_hosted_payload("https://api.openai.com/v1", "gpt-4o");
+        assert!(
+            matches!(
+                enforce_profile_env_policies_with_flags(&disguised_openai, true, false),
+                Err(StoreError::Unauthorized(_))
+            ),
+            "H05: daemon Airgap MUST reject api.openai.com disguised as self_hosted_private"
+        );
+
+        let disguised_public_ip = make_self_hosted_payload("https://8.8.8.8/v1", "custom-llm");
+        assert!(
+            matches!(
+                enforce_profile_env_policies_with_flags(&disguised_public_ip, true, false),
+                Err(StoreError::Unauthorized(_))
+            ),
+            "H05: daemon Airgap MUST reject public IP literal disguised as self_hosted_private"
+        );
+
+        let trailing_dot_openrouter =
+            make_self_hosted_payload("https://openrouter.ai./api/v1", "openai/gpt-4o");
+        assert!(
+            enforce_profile_env_policies_with_flags(&trailing_dot_openrouter, false, true).is_err(),
+            "H05: daemon OPENROUTER_FREE_ONLY MUST reject trailing-dot openrouter.ai. paid model"
+        );
+
+        let legit_internal = make_self_hosted_payload(
+            "https://engine-v1.ovpt-aifm-airgap.svc.cluster.local:8447/v1",
+            "qwen2.5-coder",
+        );
+        assert!(
+            enforce_profile_env_policies_with_flags(&legit_internal, true, true).is_ok(),
+            "legitimate internal Airgap cluster endpoint MUST remain allowed"
+        );
+    }
 }

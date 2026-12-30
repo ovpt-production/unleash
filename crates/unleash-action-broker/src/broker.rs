@@ -809,6 +809,7 @@ pub struct ActionBroker {
     evaluate_timeout_ms: AtomicU64,
     canaries: Vec<SecretString>,
     state: Mutex<BrokerState>,
+    governance_op_lock: tokio::sync::Mutex<()>,
     journal: Arc<dyn BrokerJournalPort>,
 }
 
@@ -905,6 +906,7 @@ impl ActionBroker {
                     .max(1),
             ),
             canaries: config.canaries_to_redact,
+            governance_op_lock: tokio::sync::Mutex::new(()),
             journal,
             state: Mutex::new(BrokerState {
                 current_fence: config.current_fence,
@@ -1468,6 +1470,34 @@ impl ActionBroker {
         })
     }
 
+    fn commit_subject_revoke_locked(
+        &self,
+        key: &str,
+        expected_revision: Revision,
+        sanitized_reason: &str,
+    ) -> Result<(Revision, Option<Arc<dyn GuardPort>>), ActionBrokerError> {
+        let mut st = self.lock_state();
+        let gov = st.subjects.entry(key.to_owned()).or_default();
+        if gov.revision != expected_revision {
+            return Err(ActionBrokerError::RevisionConflict {
+                current_revision: gov.revision,
+                expected_revision,
+            });
+        }
+        gov.revoked = true;
+        gov.suspended = false;
+        gov.revision = gov.revision.next();
+        let next_rev = gov.revision;
+
+        st.cache.invalidate_subject(key);
+        st.cache_generation = st.cache_generation.next();
+        st.events.push(BrokerAuditEvent::SubjectRevoked {
+            subject: key.to_owned(),
+            reason: sanitized_reason.to_owned(),
+        });
+        Ok((next_rev, st.guard_port.clone()))
+    }
+
     async fn check_shared_not_revoked(
         &self,
         key: &str,
@@ -1827,30 +1857,33 @@ impl ActionBroker {
 
         let key = cmd.subject.canonical_key();
         let sanitized_reason = self.sanitize(&cmd.reason);
-        self.check_local_subject_precondition(
-            &key,
-            cmd.expected_revision,
-            true,
-            "Sujet déjà définitivement révoqué",
-        )?;
-        self.check_shared_not_revoked(&key, cmd.project_id, "SuspendSubject")
-            .await?;
-        self.sync_shared_subject_governance(
-            caller.actor_id.as_str(),
-            &key,
-            cmd.project_id,
-            SharedSubjectGovernanceStatus::Suspended {
-                reason: sanitized_reason.clone(),
-            },
-        )
-        .await?;
-
         let SubjectSuspendCommit {
             next_rev,
             in_flight,
             guard_opt,
             supports_remote,
-        } = self.commit_subject_suspend_locked(&key, cmd.expected_revision, &sanitized_reason)?;
+        } = {
+            let _gov_guard = self.governance_op_lock.lock().await;
+            self.check_local_subject_precondition(
+                &key,
+                cmd.expected_revision,
+                true,
+                "Sujet déjà définitivement révoqué",
+            )?;
+            self.check_shared_not_revoked(&key, cmd.project_id, "SuspendSubject")
+                .await?;
+            self.sync_shared_subject_governance(
+                caller.actor_id.as_str(),
+                &key,
+                cmd.project_id,
+                SharedSubjectGovernanceStatus::Suspended {
+                    reason: sanitized_reason.clone(),
+                },
+            )
+            .await?;
+
+            self.commit_subject_suspend_locked(&key, cmd.expected_revision, &sanitized_reason)?
+        };
 
         let remote_propagation = match guard_opt {
             None => RemotePropagationStatus::NoGuardConfigured,
@@ -1911,23 +1944,24 @@ impl ActionBroker {
 
         let key = cmd.subject.canonical_key();
         let sanitized_reason = self.sanitize(&cmd.reason);
-        self.check_local_subject_precondition(
-            &key,
-            cmd.expected_revision,
-            true,
-            "Impossible de lever la suspension : le sujet est définitivement révoqué",
-        )?;
-        self.check_shared_not_revoked(&key, cmd.project_id, "ResumeSubject")
-            .await?;
-        self.sync_shared_subject_governance(
-            caller.actor_id.as_str(),
-            &key,
-            cmd.project_id,
-            SharedSubjectGovernanceStatus::Active,
-        )
-        .await?;
-
         let (next_rev, guard_opt, supports_remote) = {
+            let _gov_guard = self.governance_op_lock.lock().await;
+            self.check_local_subject_precondition(
+                &key,
+                cmd.expected_revision,
+                true,
+                "Impossible de lever la suspension : le sujet est définitivement révoqué",
+            )?;
+            self.check_shared_not_revoked(&key, cmd.project_id, "ResumeSubject")
+                .await?;
+            self.sync_shared_subject_governance(
+                caller.actor_id.as_str(),
+                &key,
+                cmd.project_id,
+                SharedSubjectGovernanceStatus::Active,
+            )
+            .await?;
+
             let mut st = self.lock_state();
             let gov = st.subjects.entry(key.clone()).or_default();
             if gov.revoked {
@@ -2020,38 +2054,19 @@ impl ActionBroker {
 
         let key = cmd.subject.canonical_key();
         let sanitized_reason = self.sanitize(&cmd.reason);
-        self.check_local_subject_precondition(&key, cmd.expected_revision, false, "")?;
-        self.sync_shared_subject_governance(
-            caller.actor_id.as_str(),
-            &key,
-            cmd.project_id,
-            SharedSubjectGovernanceStatus::Revoked {
-                reason: sanitized_reason.clone(),
-            },
-        )
-        .await?;
-
         let (next_rev, guard_opt) = {
-            let mut st = self.lock_state();
-            let gov = st.subjects.entry(key.clone()).or_default();
-            if gov.revision != cmd.expected_revision {
-                return Err(ActionBrokerError::RevisionConflict {
-                    current_revision: gov.revision,
-                    expected_revision: cmd.expected_revision,
-                });
-            }
-            gov.revoked = true;
-            gov.suspended = false;
-            gov.revision = gov.revision.next();
-            let next_rev = gov.revision;
-
-            st.cache.invalidate_subject(&key);
-            st.cache_generation = st.cache_generation.next();
-            st.events.push(BrokerAuditEvent::SubjectRevoked {
-                subject: key.clone(),
-                reason: sanitized_reason.clone(),
-            });
-            (next_rev, st.guard_port.clone())
+            let _gov_guard = self.governance_op_lock.lock().await;
+            self.check_local_subject_precondition(&key, cmd.expected_revision, false, "")?;
+            self.sync_shared_subject_governance(
+                caller.actor_id.as_str(),
+                &key,
+                cmd.project_id,
+                SharedSubjectGovernanceStatus::Revoked {
+                    reason: sanitized_reason.clone(),
+                },
+            )
+            .await?;
+            self.commit_subject_revoke_locked(&key, cmd.expected_revision, &sanitized_reason)?
         };
 
         let mut remote_ref = None;

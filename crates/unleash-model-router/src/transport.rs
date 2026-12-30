@@ -458,7 +458,7 @@ pub fn is_openrouter_endpoint_or_provider(endpoint: &reqwest::Url, provider: &st
         return true;
     }
     endpoint.host_str().is_some_and(|host| {
-        let lower = host.trim().to_ascii_lowercase();
+        let lower = host.trim().trim_end_matches('.').to_ascii_lowercase();
         lower == "openrouter.ai" || lower.ends_with(".openrouter.ai")
     })
 }
