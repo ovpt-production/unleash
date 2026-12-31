@@ -904,8 +904,8 @@ class ReleaseBundleTests(unittest.TestCase):
             )
         checkout_count = len(re.findall(r"uses:\s*actions/checkout@[0-9a-f]{40}", text))
         persist_false_count = len(re.findall(r"persist-credentials:\s*false", text))
-        self.assertEqual(checkout_count, 5)
-        self.assertEqual(persist_false_count, 5)
+        self.assertEqual(checkout_count, 6)
+        self.assertEqual(persist_false_count, 6)
 
         # Fallback regex check on all run blocks even when PyYAML is not installed.
         run_blocks = extract_run_blocks_from_text(text)
