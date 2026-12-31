@@ -17,10 +17,9 @@ on:
       - "crates/**"
       - "apps/gui-renderer/**"
       - "tools/ci/oci_promote.py"
+      - ".github/scripts/resolve_oci_tags.py"
       - ".github/workflows/ci.yml"
       - ".github/workflows/container-image.yml"
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag_suffix:
@@ -69,7 +68,27 @@ jobs:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-tags: true
           persist-credentials: false
+
+      - name: Checkout canonical OVPT OCI CalVer tag resolver
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ovpt-production/.github
+          ref: cd449c3e71d67086abc4f2a4c79dd528fbec1427
+          path: .ovpt-oci-tags
+          sparse-checkout: scripts/resolve_oci_tags.py
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Stage and verify canonical resolve_oci_tags.py (SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "cc148924b130522c29f03e038a83156b6a3a1fe2ea194335c1476a85d6ef067e  .ovpt-oci-tags/scripts/resolve_oci_tags.py" | sha256sum --check
+          install -m 0755 .ovpt-oci-tags/scripts/resolve_oci_tags.py "${RUNNER_TEMP}/resolve_oci_tags.py"
+          rm -rf .ovpt-oci-tags
 
       - name: Isolate Docker CLI configuration
         shell: bash
@@ -131,7 +150,6 @@ jobs:
         shell: bash
         env:
           TAG_SUFFIX: ${{ github.event.inputs.tag_suffix }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
           DOCKERHUB_ENABLED: ${{ steps.dockerhub.outputs.enabled }}
         run: |
           set -euo pipefail
@@ -140,15 +158,10 @@ jobs:
           DOCKERHUB_IMAGE="docker.io/dolicorp/unleash"
           BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-          TAG_NAMES=("sha-${SHORT_SHA}")
-          PRIMARY_TAG="sha-${SHORT_SHA}"
-          IMAGE_VERSION="sha-${SHORT_SHA}"
-
-          RAW_RELEASE_TAG=""
-          if [ "${GITHUB_EVENT_NAME}" = "release" ] && [ -n "${RELEASE_TAG}" ]; then
-            RAW_RELEASE_TAG="${RELEASE_TAG}"
-          elif [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ -n "${GITHUB_REF_NAME:-}" ]; then
-            RAW_RELEASE_TAG="${GITHUB_REF_NAME}"
+          # M325 anti-race guard: PROD tags are promoted strictly by release.yml after Cosign PASS.
+          if [ "${GITHUB_EVENT_NAME:-}" = "release" ] || [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            echo "::error::container-image.yml must never run on release/tag events (PROD tags belong exclusively to release.yml)." >&2
+            exit 1
           fi
 
           validate_oci_tag() {
@@ -166,22 +179,31 @@ jobs:
             fi
           }
 
-          if [ -n "${RAW_RELEASE_TAG}" ]; then
-            validate_oci_tag "release tag" "${RAW_RELEASE_TAG}"
-            TAG_NAMES+=("${RAW_RELEASE_TAG}")
-            if [[ "${RAW_RELEASE_TAG}" =~ ^v[0-9] ]]; then
-              STRIPPED_VER="${RAW_RELEASE_TAG#v}"
-              validate_oci_tag "release version" "${STRIPPED_VER}"
-              TAG_NAMES+=("${STRIPPED_VER}")
-            fi
-            PRIMARY_TAG="${RAW_RELEASE_TAG}"
-            IMAGE_VERSION="${RAW_RELEASE_TAG}"
-          elif [ "${GITHUB_REF_NAME:-}" = "main" ]; then
-            TAG_NAMES+=("main-${SHORT_SHA}")
-          else
-            # Keep existing GHCR dev-<short-sha> convention alongside sha-<short-sha>.
-            TAG_NAMES+=("dev-${SHORT_SHA}")
+          OCI_RESOLVER="${RUNNER_TEMP:-}/resolve_oci_tags.py"
+          if [ ! -f "${OCI_RESOLVER}" ]; then
+            OCI_RESOLVER="${GITHUB_WORKSPACE:-.}/.github/scripts/resolve_oci_tags.py"
           fi
+          RESOLVER_OUT="$(mktemp)"
+          trap 'rm -f "${RESOLVER_OUT}"' EXIT
+          python3 -B "${OCI_RESOLVER}" \
+            --role publish \
+            --repo-dir "${GITHUB_WORKSPACE:-.}" \
+            --event-name "${GITHUB_EVENT_NAME:-push}" \
+            --ref-type "${GITHUB_REF_TYPE:-branch}" \
+            --ref-name "${GITHUB_REF_NAME:-dev}" \
+            --commit-sha "${GITHUB_SHA}" \
+            --format github-output \
+            --require-pushable > "${RESOLVER_OUT}"
+
+          PRIMARY_TAG="$(awk -F= '$1=="primary_tag"{print substr($0, index($0,"=")+1); exit}' "${RESOLVER_OUT}")"
+          UPDATE_LATEST="$(awk -F= '$1=="update_latest"{print substr($0, index($0,"=")+1); exit}' "${RESOLVER_OUT}")"
+          if [ -z "${PRIMARY_TAG}" ] || [ "${UPDATE_LATEST}" != "false" ]; then
+            echo "::error::resolve_oci_tags.py failed closed (primary_tag='${PRIMARY_TAG}', update_latest='${UPDATE_LATEST}')." >&2
+            exit 1
+          fi
+          validate_oci_tag "primary CalVer tag" "${PRIMARY_TAG}"
+          TAG_NAMES=("${PRIMARY_TAG}")
+          IMAGE_VERSION="${PRIMARY_TAG}"
 
           if [ -n "${TAG_SUFFIX}" ]; then
             TRIMMED_SUFFIX="$(printf '%s' "${TAG_SUFFIX}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
@@ -233,6 +255,7 @@ jobs:
             echo "short_sha=${SHORT_SHA}"
             echo "primary_tag=${PRIMARY_TAG}"
             echo "image_version=${IMAGE_VERSION}"
+            echo "update_latest=${UPDATE_LATEST}"
             echo "build_date=${BUILD_DATE}"
             echo "tag_names=${TAG_NAMES_CSV}"
             echo "ghcr_tags=${GHCR_TAGS_CSV}"
@@ -370,6 +393,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/ci/oci_promote.py promote \
+            --mode ci \
             --oci-layout "${RUNNER_TEMP}/oci-dir/unleash" \
             --receipt "${RECEIPT_PATH}" \
             --destination ghcr \
@@ -388,6 +412,7 @@ jobs:
             exit 1
           fi
           python3 tools/ci/oci_promote.py promote \
+            --mode ci \
             --oci-layout "${RUNNER_TEMP}/oci-dir/unleash" \
             --receipt "${RECEIPT_PATH}" \
             --destination dockerhub \

@@ -489,10 +489,10 @@ class ContainerHardeningTests(unittest.TestCase):
                     "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                     "GITHUB_SHA": "1234567890abcdef1234567890abcdef12345678",
                     "GITHUB_REPOSITORY": "ovpt-production/unleash",
+                    "GITHUB_WORKSPACE": str(REPO_ROOT),
                     "GITHUB_EVENT_NAME": event_name,
                     "GITHUB_REF_NAME": ref_name,
                     "TAG_SUFFIX": tag_suffix,
-                    "RELEASE_TAG": release_tag,
                     "DOCKERHUB_ENABLED": dockerhub_enabled,
                     "GITHUB_OUTPUT": str(out_path),
                 }
@@ -513,39 +513,29 @@ class ContainerHardeningTests(unittest.TestCase):
         proc, kv = run_meta(ref_name="dev")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(kv["dockerhub_image"], "docker.io/dolicorp/unleash")
-        self.assertEqual(kv["primary_tag"], "sha-12345678")
-        self.assertIn("docker.io/dolicorp/unleash:sha-12345678", kv["tags"])
-        self.assertIn("ghcr.io/ovpt-production/unleash:sha-12345678", kv["tags"])
-        self.assertEqual(
-            kv["ghcr_tags"],
-            "ghcr.io/ovpt-production/unleash:sha-12345678,ghcr.io/ovpt-production/unleash:dev-12345678",
-        )
-        self.assertEqual(
-            kv["dockerhub_tags"],
-            "docker.io/dolicorp/unleash:sha-12345678,docker.io/dolicorp/unleash:dev-12345678",
-        )
+        self.assertRegex(kv["primary_tag"], r"^v\d{2}\.\d{2}\.\d{2}\.\d+-dev$")
+        self.assertEqual(kv["update_latest"], "false")
+        self.assertEqual(kv["ghcr_tags"], f"ghcr.io/ovpt-production/unleash:{kv['primary_tag']}")
+        self.assertEqual(kv["dockerhub_tags"], f"docker.io/dolicorp/unleash:{kv['primary_tag']}")
+        self.assertNotIn(":latest", kv["tags"])
 
-        # Pushing to `main` must not label the release branch image as `dev-<short-sha>`.
+        # Pushing to `main` produces unique CalVer `-qa` tag with update_latest=false.
         proc_main, kv_main = run_meta(ref_name="main")
         self.assertEqual(proc_main.returncode, 0, proc_main.stderr)
+        self.assertRegex(kv_main["primary_tag"], r"^v\d{2}\.\d{2}\.\d{2}\.\d+-qa$")
+        self.assertEqual(kv_main["update_latest"], "false")
         self.assertEqual(
             kv_main["ghcr_tags"],
-            "ghcr.io/ovpt-production/unleash:sha-12345678,ghcr.io/ovpt-production/unleash:main-12345678",
+            f"ghcr.io/ovpt-production/unleash:{kv_main['primary_tag']}",
         )
         self.assertEqual(
             kv_main["dockerhub_tags"],
-            "docker.io/dolicorp/unleash:sha-12345678,docker.io/dolicorp/unleash:main-12345678",
+            f"docker.io/dolicorp/unleash:{kv_main['primary_tag']}",
         )
 
-        # Release event produces sha-<short>, vX.Y.Z, X.Y.Z with primary_tag=vX.Y.Z.
-        proc_rel, kv_rel = run_meta(event_name="release", ref_name="v1.2.3", release_tag="v1.2.3")
-        self.assertEqual(proc_rel.returncode, 0, proc_rel.stderr)
-        self.assertEqual(kv_rel["primary_tag"], "v1.2.3")
-        self.assertEqual(kv_rel["tag_names"], "sha-12345678,v1.2.3,1.2.3")
-        self.assertEqual(
-            kv_rel["dockerhub_tags"],
-            "docker.io/dolicorp/unleash:sha-12345678,docker.io/dolicorp/unleash:v1.2.3,docker.io/dolicorp/unleash:1.2.3",
-        )
+        # M325 anti-race: release events MUST fail closed in container-image.yml (PROD belongs to release.yml).
+        proc_rel, _ = run_meta(event_name="release", ref_name="v26.12.30.0")
+        self.assertNotEqual(proc_rel.returncode, 0)
 
         # Docker Hub disabled -> dockerhub_tags empty and tags contains only GHCR.
         proc_ghcr, kv_ghcr = run_meta(dockerhub_enabled="false")
@@ -557,9 +547,6 @@ class ContainerHardeningTests(unittest.TestCase):
         for bad_suffix in ("latest", "LATEST", "bad/tag", "   "):
             proc_bad, _ = run_meta(event_name="workflow_dispatch", tag_suffix=bad_suffix)
             self.assertNotEqual(proc_bad.returncode, 0, f"Expected refusal for {bad_suffix!r}")
-
-        proc_bad_rel, _ = run_meta(event_name="release", release_tag="latest")
-        self.assertNotEqual(proc_bad_rel.returncode, 0)
 
     def test_container_workflow_yaml_outputs_ref_and_summary_scripts(self) -> None:
         workflow_text = WORKFLOW_PATH.read_text(encoding="utf-8")
@@ -577,7 +564,7 @@ class ContainerHardeningTests(unittest.TestCase):
             parsed = yaml.safe_load(workflow_text)
             on_cfg = parsed.get("on", parsed.get(True))
             self.assertEqual(on_cfg["push"]["branches"], ["main", "dev"])
-            self.assertIn("release", on_cfg)
+            self.assertNotIn("release", on_cfg)
             self.assertIn("workflow_dispatch", on_cfg)
             job = parsed["jobs"]["build-and-push"]
             self.assertEqual(
@@ -840,7 +827,7 @@ class ContainerHardeningTests(unittest.TestCase):
     def test_container_workflow_ci_gate_enforced_for_all_triggers(self) -> None:
         text = WORKFLOW_PATH.read_text(encoding="utf-8")
         self.assertIn("push:", text)
-        self.assertIn("release:", text)
+        self.assertNotIn("release:", text)
         self.assertIn("workflow_dispatch:", text)
         self.assertRegex(text, r"(?m)^  ci-gate:\n[\s\S]*?uses:\s+\./\.github/workflows/ci\.yml")
         self.assertRegex(text, r"(?m)^  build-and-push:\n[\s\S]*?needs:\s*\[ci-gate\]")

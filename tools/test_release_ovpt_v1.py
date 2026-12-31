@@ -1257,6 +1257,94 @@ class ReleaseOvptV1Tests(unittest.TestCase):
             self.assertIsNotNone(upload_dry)
             self.assertEqual(upload_dry.get("if"), "needs.validate.outputs.dry_run == 'true'")
 
+            # M325 contract: pinned resolve_oci_tags.py + post-Cosign :latest promotion stable PROD only
+            self.assertIn("cd449c3e71d67086abc4f2a4c79dd528fbec1427", text)
+            self.assertIn("cc148924b130522c29f03e038a83156b6a3a1fe2ea194335c1476a85d6ef067e", text)
+            step_names = [str(s.get("name", "")) for s in publish_steps]
+            cosign_idx = next(
+                i for i, n in enumerate(step_names) if n.startswith("Sign and verify immutable OCI digests with Cosign")
+            )
+            latest_idx = next(i for i, n in enumerate(step_names) if n.startswith("Promote :latest"))
+            self.assertGreater(latest_idx, cosign_idx)
+            latest_step = publish_steps[latest_idx]
+            self.assertEqual(
+                latest_step.get("if"),
+                "needs.validate.outputs.dry_run == 'false' && needs.validate.outputs.is_prerelease == 'false' && steps.oci_tags.outputs.update_latest == 'true'",
+            )
+            self.assertIn("--tag latest", latest_step["run"])
+            self.assertIn("--allow-latest", latest_step["run"])
+
+    def test_m325_retag_latest_guard_and_calver_source_candidates(self) -> None:
+        helper = load_helper()
+        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+        head_sha = "2" * 40
+        raw_index = _make_fake_oci_index("sha256:" + ("e" * 64))
+        expected_digest = "sha256:" + hashlib.sha256(raw_index).hexdigest()
+
+        # Resolve via CalVer -qa candidate passed from resolve_oci_tags.py
+        def inspect_raw_qa(ref: str, _auth: str | None) -> bytes | None:
+            if ref.endswith(":v26.12.30.0-qa"):
+                return raw_index
+            return None
+
+        resolved = helper.resolve_oci_digests(
+            manifest,
+            commit_sha=head_sha,
+            tag="v26.12.30.0",
+            repo_dir=REPO_ROOT,
+            dry_run=False,
+            source_candidates=["v26.12.30.0-qa"],
+            inspect_raw_fn=inspect_raw_qa,
+            inspect_config_fn=lambda _r, _a: {
+                "config": {"Labels": {"org.opencontainers.image.revision": head_sha}}
+            },
+            ancestors_fn=lambda _r, _c: [],
+        )
+        self.assertEqual(resolved["unleash-ghcr"]["source_tag"], "v26.12.30.0-qa")
+        self.assertEqual(resolved["unleash-dockerhub"]["digest"], expected_digest)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            auth = Path(tmp) / "config.json"
+            auth.write_text('{"auths":{}}', encoding="utf-8")
+            old_raw = _make_fake_oci_index("sha256:" + ("f" * 64))
+            state = {
+                "docker://ghcr.io/ovpt-production/unleash:latest": old_raw,
+                "docker://docker.io/dolicorp/unleash:latest": old_raw,
+            }
+
+            # :latest without allow_latest=True MUST fail closed.
+            with self.assertRaisesRegex(ValueError, "allow_latest"):
+                helper.retag_oci_images(
+                    resolved,
+                    tag="latest",
+                    authfile=str(auth),
+                    dockerhub_enabled=True,
+                    allow_latest=False,
+                    inspect_raw_fn=lambda ref, _a: state.get(ref),
+                    run_fn=lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, "", ""),
+                )
+
+            # :latest with allow_latest=True advances existing :latest to exact signed digest.
+            cmds: list[list[str]] = []
+
+            def fake_copy(cmd: list[str], **_kw) -> subprocess.CompletedProcess[str]:
+                cmds.append(cmd)
+                state[cmd[-1]] = raw_index
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            promoted = helper.retag_oci_images(
+                resolved,
+                tag="latest",
+                authfile=str(auth),
+                dockerhub_enabled=True,
+                allow_latest=True,
+                inspect_raw_fn=lambda ref, _a: state.get(ref),
+                run_fn=fake_copy,
+            )
+            self.assertEqual(len(promoted), 2)
+            self.assertEqual(len(cmds), 2)
+            self.assertTrue(all(":latest@" in p for p in promoted))
+
 
 if __name__ == "__main__":
     unittest.main()
