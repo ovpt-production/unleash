@@ -2,7 +2,7 @@
 
 - **Jalon / Tâche** : `g0001-m0` / `t08` (branche `task/g0001-m0/t08`)
 - **Date d'exécution** : `2026-11-17`
-- **Crate du spike** : [`spikes/m0-04-contracts-knowledge/`](../../spikes/m0-04-contracts-knowledge/Cargo.toml) (autonome, exclue du workspace Cargo racine)
+- **Crate du spike** : `spikes/m0-04-contracts-knowledge/` (prototype exploratoire M0 retiré en M326 Clean-Slate)
 - **Exigences éclairées** : `REQ-CONTRACT-004`, `REQ-CONTRACT-005`, `REQ-CONTRACT-006`, `REQ-CONTRACT-007`, `REQ-KNOW-001`, `REQ-KNOW-002`, `REQ-KNOW-003`
 - **Statut produit** : Les campagnes d'acceptation `EV-F008-*` et `EV-F009-*` du dossier `.claude/` restent `not_run` ; ce rapport consigne uniquement la qualification expérimentale M0 du spike.
 

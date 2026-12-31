@@ -1975,18 +1975,6 @@ function formatParityOperationTitle(operation: string): string {
   return words;
 }
 
-function extractInspectionErrorFromReceipt(value: unknown): string | null {
-  const rec = asOptionalRecord(value);
-  if (!rec) {
-    return null;
-  }
-  const keys = Object.keys(rec);
-  if (keys.length === 1 && typeof rec.error === "string" && rec.error.trim().length > 0) {
-    return rec.error;
-  }
-  return null;
-}
-
 function OutcomeUnknownReceiptCard({
   operation,
   commandId,
@@ -2007,11 +1995,10 @@ function OutcomeUnknownReceiptCard({
   onInspectReceipt?: (() => void) | undefined;
 }) {
   useI18n();
-  const legacyReceiptError = extractInspectionErrorFromReceipt(inspectedReceipt);
   const resolvedError =
     inspectionStatus === "error"
       ? (inspectionError ?? t("ui.spaces.shared.impossible_de_relire_le_recu_8ab7f3"))
-      : legacyReceiptError;
+      : null;
   const isLoading = inspectionStatus === "loading";
   const hasValidReceipt = !isLoading && resolvedError === null && inspectedReceipt !== null;
 

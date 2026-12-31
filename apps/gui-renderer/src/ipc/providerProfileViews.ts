@@ -6,28 +6,6 @@ export type ProviderDataLocality = "local_only" | "approved_remote";
 
 export type ProviderPlacementClass = "local_loopback" | "self_hosted_private" | "external_cloud";
 
-export type ProviderKind =
-  | "openai"
-  | "anthropic"
-  | "google_gemini"
-  | "google_vertex"
-  | "mistral"
-  | "openrouter"
-  | "ollama"
-  | "lmstudio"
-  | "llama_cpp"
-  | "mlx"
-  | "ramalama"
-  | "localai"
-  | "jan"
-  | "vllm"
-  | "sglang"
-  | "tgi"
-  | "litellm"
-  | "openai_compatible"
-  | "anthropic_compatible"
-  | "aifm_relay";
-
 export type ProviderTlsSummary = {
   caCertFile: string | null;
   clientCertFile: string | null;
