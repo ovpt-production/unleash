@@ -590,10 +590,53 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
+      - name: Checkout canonical OVPT OCI CalVer tag resolver
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ovpt-production/.github
+          ref: cd449c3e71d67086abc4f2a4c79dd528fbec1427
+          path: .ovpt-oci-tags
+          sparse-checkout: scripts/resolve_oci_tags.py
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+          persist-credentials: false
+
       - name: Setup Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
+
+      - name: Resolve canonical OCI tags & :latest policy (resolve_oci_tags.py)
+        id: oci_tags
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          DRY_RUN: ${{ needs.validate.outputs.dry_run }}
+          IS_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          echo "cc148924b130522c29f03e038a83156b6a3a1fe2ea194335c1476a85d6ef067e  .ovpt-oci-tags/scripts/resolve_oci_tags.py" | sha256sum --check
+          install -m 0755 .ovpt-oci-tags/scripts/resolve_oci_tags.py "$RUNNER_TEMP/resolve_oci_tags.py"
+          rm -rf .ovpt-oci-tags
+          resolver_args=(
+            --role release
+            --repo-dir "$GITHUB_WORKSPACE"
+            --event-name "$EVENT_NAME"
+            --ref-type "$REF_TYPE"
+            --ref-name "$REF_NAME"
+            --tag "$TAG"
+            --commit-sha "$TARGET_SHA"
+            --prerelease "$IS_PRERELEASE"
+            --format github-output
+          )
+          if [[ "$DRY_RUN" == "true" ]]; then
+            resolver_args+=(--dry-run)
+          fi
+          python3 -B "$RUNNER_TEMP/resolve_oci_tags.py" "${resolver_args[@]}" | tee -a "$GITHUB_OUTPUT"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -737,6 +780,7 @@ jobs:
           DRY_RUN: ${{ needs.validate.outputs.dry_run }}
           TARGET_SHA: ${{ github.sha }}
           DOCKERHUB_ENABLED: ${{ steps.oci_auth.outputs.dockerhub_enabled }}
+          SOURCE_CANDIDATES_CSV: ${{ steps.oci_tags.outputs.source_candidates_csv }}
         run: |
           set -euo pipefail
           resolve_args=(
@@ -746,6 +790,7 @@ jobs:
             --repo-dir "$GITHUB_WORKSPACE"
             --authfile "$RUNNER_TEMP/release-docker-cfg/config.json"
             --dockerhub-enabled "$DOCKERHUB_ENABLED"
+            --source-candidates-csv "$SOURCE_CANDIDATES_CSV"
             --out "$RUNNER_TEMP/release-work/images-digests.json"
             --github-output "$GITHUB_OUTPUT"
           )
@@ -1036,6 +1081,20 @@ jobs:
             --verify-max-attempts 5 \
             --verify-backoff-secs 5,5,10,10 \
             --out "$RUNNER_TEMP/release-reports/cosign-verification.json"
+
+      - name: Promote :latest on GHCR & Docker Hub (stable PROD post-Cosign PASS only)
+        if: needs.validate.outputs.dry_run == 'false' && needs.validate.outputs.is_prerelease == 'false' && steps.oci_tags.outputs.update_latest == 'true'
+        shell: bash
+        env:
+          DOCKERHUB_ENABLED: ${{ steps.oci_auth.outputs.dockerhub_enabled }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/release_ovpt_v1.py retag-oci-images \
+            --digests "$RUNNER_TEMP/release-work/images-digests.json" \
+            --tag latest \
+            --allow-latest \
+            --authfile "$RUNNER_TEMP/release-docker-cfg/config.json" \
+            --dockerhub-enabled "$DOCKERHUB_ENABLED"
 
       - name: Generate SLSA v1 Build Provenance Attestation (live release only)
         if: needs.validate.outputs.dry_run == 'false'
