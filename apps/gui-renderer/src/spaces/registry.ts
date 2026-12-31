@@ -1220,20 +1220,6 @@ export function getParityGroupsForSpace(spaceId: SpaceId): readonly ParityGroupD
   return PARITY_GROUPS.filter((group) => group.spaceId === spaceId);
 }
 
-export function getSpaceOperations(spaceId: SpaceId): readonly MappedOperation[] {
-  const seen = new Set<OperationName>();
-  const collected: MappedOperation[] = [];
-  for (const group of getParityGroupsForSpace(spaceId)) {
-    for (const op of group.operations) {
-      if (!seen.has(op.operation)) {
-        seen.add(op.operation);
-        collected.push(op);
-      }
-    }
-  }
-  return collected;
-}
-
 export function getAllMappedOperations(): readonly OperationName[] {
   const seen = new Set<OperationName>();
   for (const group of PARITY_GROUPS) {

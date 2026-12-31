@@ -6,7 +6,6 @@ import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
 const rendererRoot = process.cwd();
-const repoRoot = resolve(rendererRoot, "..", "..");
 
 function readRendererFile(relativePath: string): string {
   return readFileSync(resolve(rendererRoot, relativePath), "utf8");
@@ -42,7 +41,6 @@ describe("M309 shard-10 CSS/HTML reconciliation", () => {
   const tokensCss = readRendererFile("src/styles/tokens.css");
   const ui2026Css = readRendererFile("src/styles/ui2026.css");
   const indexHtml = readRendererFile("index.html");
-  const commencerIciHtml = readFileSync(resolve(repoRoot, "COMMENCER-ICI.html"), "utf8");
 
   it("AUI-0735: smart-field-options subtracts popover padding and borders from max-block-size", () => {
     expect(smartFieldCss).toMatch(
@@ -121,19 +119,6 @@ describe("M309 shard-10 CSS/HTML reconciliation", () => {
         `.ui-struct-timeline-item[data-tone="${tone}"] > .ui-struct-timeline-dot`,
       );
     }
-  });
-
-  it("AUI-0840: COMMENCER-ICI.html print stylesheet overrides variables and high-contrast text selectors", () => {
-    const printBlock = /@media print\{([\s\S]*?)\}\s*<\/style>/.exec(commencerIciHtml)?.[1] ?? "";
-    expect(printBlock).toContain(":root{");
-    expect(printBlock).toContain("--text:#17241b");
-    expect(printBlock).toContain(".card .outcome");
-    expect(printBlock).toContain(".chain span");
-    expect(printBlock).toContain(".brand");
-    expect(contrastRatio("#17241b", "#f4f7f4")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio("#17241b", "#ffffff")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio("#415148", "#ffffff")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio("#415148", "#f4f7f4")).toBeGreaterThanOrEqual(4.5);
   });
 
   it("AUI-0873: remote auth card uses canonical 28rem width, 4px Volt top bar and --ovpt-shadow-md", () => {

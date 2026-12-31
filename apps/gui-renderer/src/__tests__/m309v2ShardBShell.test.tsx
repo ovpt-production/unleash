@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Suspense, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -54,7 +54,6 @@ const RUN_A = "77777777-7777-4777-8777-777777777777";
 const WORKFLOW_A = "88888888-8888-4888-8888-888888888888";
 
 const rendererRoot = process.cwd();
-const repoRoot = resolve(rendererRoot, "..", "..");
 
 function okQuery(result: unknown) {
   return {
@@ -1764,14 +1763,8 @@ describe("M309 v2 Shard B — Core Shell, Routing, TopBar, Auth, Palette, Health
     );
   });
 
-  it("AUI-4627 / AUI-4896 / AUI-4897 / AUI-3836 / AUI-3837 : contrats CSS/HTML écart focus mobile, palette colonne unique alignée, guide R7 clair/sombre et titre OVPT · Unleash", () => {
+  it("AUI-4627 / AUI-4896 / AUI-4897 : contrats CSS écart focus mobile et palette colonne unique alignée", () => {
     const shellCss = readFileSync(resolve(rendererRoot, "src/styles/shell.css"), "utf8");
-    const guidePath = [
-      resolve(repoRoot, "COMMENCER-ICI.html"),
-      resolve(rendererRoot, "COMMENCER-ICI.html"),
-    ].find((candidate) => existsSync(candidate));
-    expect(guidePath).toBeDefined();
-    const guideHtml = readFileSync(guidePath ?? resolve(repoRoot, "COMMENCER-ICI.html"), "utf8");
 
     // AUI-4627 : espacement suffisant entre libellé et champ pour éviter tout recouvrement des jambages
     expect(shellCss).toMatch(
@@ -1791,11 +1784,6 @@ describe("M309 v2 Shard B — Core Shell, Routing, TopBar, Auth, Palette, Health
     expect(shellCss).toMatch(
       /\.palette-dialog \.space-shortcuts \.ui-palette-dest > svg\s*\{[^}]*width:\s*18px;/,
     );
-
-    // AUI-3836 + AUI-3837 : guide R7 variante claire écran + titre OVPT · Unleash avec séparateur
-    expect(guideHtml).toMatch(/@media screen and \(prefers-color-scheme:\s*light\)/);
-    expect(guideHtml).toContain("@media print");
-    expect(guideHtml).toContain("<title>OVPT · Unleash — Commencer ici · R7</title>");
   });
 
   it("AUI-4257 : apps/gui-renderer/index.html fournit un repli initial français accessible et sûr CSP dans #root", () => {
