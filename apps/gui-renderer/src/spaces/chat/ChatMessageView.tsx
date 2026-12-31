@@ -103,7 +103,11 @@ export function ChatMessageView({
             label={t("ui.spaces.chat.ChatMessageView.copier_la_reponse_6af78c")}
           />
           {onTransform ? (
-            <Button className="chat-text-button" onPress={onTransform}>
+            <Button
+              className="chat-text-button"
+              onPress={onTransform}
+              data-testid="chat-message-view-btn-transformer-en-workflow"
+            >
               {t("ui.spaces.chat.ChatMessageView.transformer_en_workflow_5b2dd5")}{" "}
             </Button>
           ) : null}

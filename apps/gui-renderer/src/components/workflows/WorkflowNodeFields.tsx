@@ -186,6 +186,7 @@ export function WorkflowTextField({
             commitDraft(event.currentTarget);
           }
         }}
+        data-testid="workflow-node-fields-input-item-l143"
       />
       {commitOnBlur ? (
         <span id={hintId} className="space-muted">
@@ -193,7 +194,12 @@ export function WorkflowTextField({
         </span>
       ) : null}
       {displayedError ? (
-        <span id={errorId} className="space-error-box" role="alert">
+        <span
+          id={errorId}
+          className="space-error-box"
+          role="alert"
+          data-testid="workflow-node-fields-alert-item-l196"
+        >
           {displayedError}
         </span>
       ) : null}
@@ -275,6 +281,7 @@ export function WorkflowGuardFields({
                   },
             );
           }}
+          data-testid="workflow-node-fields-select-conservee"
         >
           <option value="exists">
             {t("ui.components.workflows.WorkflowNodeFields.la_donnee_existe_8a84fc")}
@@ -351,7 +358,7 @@ function WorkflowScalarField({
   if (!scalar)
     return (
       <details className="ovpt-disclosure q20-tech-details">
-        <summary>
+        <summary data-testid="workflow-node-fields-disclosure-donnee-structuree-conservee">
           {label}{" "}
           {t("ui.components.workflows.WorkflowNodeFields.donnee_structuree_conservee_28d728")}
         </summary>
@@ -371,6 +378,7 @@ function WorkflowScalarField({
             onChange={(event) => {
               onChange(event.currentTarget.value === "true");
             }}
+            data-testid="workflow-node-fields-select-label"
           >
             <option value="false">
               {t("ui.components.workflows.WorkflowNodeFields.non_false_e46a0e")}
@@ -409,10 +417,16 @@ function WorkflowScalarField({
               setNumericDraft(text);
               if (text.trim() && Number.isFinite(Number(text))) onChange(Number(text));
             }}
+            data-testid="workflow-node-fields-input-label"
           />
         )}
         {isInvalidNumeric ? (
-          <span id={errorId} className="space-error-box" role="alert">
+          <span
+            id={errorId}
+            className="space-error-box"
+            role="alert"
+            data-testid="workflow-node-fields-alert-valeur-numerique-invalide-de"
+          >
             {t("ui.components.workflows.WorkflowNodeFields.valeur_numerique_invalide_de_7b8447")}{" "}
             {String(value)}).
           </span>
@@ -433,6 +447,7 @@ function WorkflowScalarField({
               next === "number" ? 0 : next === "boolean" ? true : next === "null" ? null : "",
             );
           }}
+          data-testid="workflow-node-fields-select-item-l426"
         >
           <option value="string">
             {t("ui.components.workflows.WorkflowNodeFields.texte_ff9afe")}
@@ -487,6 +502,7 @@ export function WorkflowInputFields({
                     Object.fromEntries(Object.entries(inputs).filter(([name]) => name !== key)),
                   );
                 }}
+                data-testid="workflow-node-fields-btn-retirer"
               >
                 {t("ui.components.workflows.AutomationDataTools.retirer_54ec24")}{" "}
               </Button>
@@ -508,6 +524,7 @@ export function WorkflowInputFields({
                           : { source: "literal", value: "" },
                     });
                   }}
+                  data-testid="workflow-node-fields-select-conservee-2"
                 >
                   <option value="literal">
                     {t("ui.components.workflows.WorkflowNodeFields.valeur_fournie_17e442")}
@@ -541,6 +558,7 @@ export function WorkflowInputFields({
                 onValueChange={(path) => {
                   onChange({ ...inputs, [key]: { ...input, path } });
                 }}
+                testId="workflow-node-fields-field-donnee-pour-p0"
               />
             ) : (
               <WorkflowScalarField
@@ -565,7 +583,11 @@ export function WorkflowInputFields({
         </p>
       ) : null}
       {lastRemoved && !Object.hasOwn(inputs, lastRemoved.key) ? (
-        <div className="space-actions" role="status">
+        <div
+          className="space-actions"
+          role="status"
+          data-testid="workflow-node-fields-alert-item-l568"
+        >
           <span className="space-muted">
             {t("ui.components.workflows.WorkflowNodeFields.entree_ebfb9d")} {lastRemoved.key}{" "}
             {t("ui.components.workflows.WorkflowNodeFields.retiree_18fd75")}
@@ -576,6 +598,7 @@ export function WorkflowInputFields({
               onChange({ ...inputs, [lastRemoved.key]: lastRemoved.raw });
               setLastRemoved(null);
             }}
+            data-testid="workflow-node-fields-btn-annuler-le-retrait"
           >
             {t("ui.components.workflows.AutomationDataTools.annuler_le_retrait_76cf24")}{" "}
           </Button>
@@ -598,12 +621,17 @@ export function WorkflowInputFields({
             });
             setNewKey("");
           }}
+          data-testid="workflow-node-fields-btn-ajouter-l-entree"
         >
           {t("ui.components.workflows.WorkflowNodeFields.ajouter_l_entree_f3373a")}{" "}
         </Button>
       </div>
       {duplicateNewKey ? (
-        <p className="space-muted" role="status">
+        <p
+          className="space-muted"
+          role="status"
+          data-testid="workflow-node-fields-alert-une-entree-nommee-existe-dej"
+        >
           {t("ui.components.workflows.WorkflowNodeFields.une_entree_nommee_169e82")} {trimmedNewKey}{" "}
           {t("ui.components.workflows.WorkflowNodeFields.existe_deja_d9f893")}{" "}
         </p>

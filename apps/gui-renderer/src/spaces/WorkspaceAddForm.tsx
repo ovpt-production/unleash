@@ -214,7 +214,11 @@ export function WorkspaceAddForm({
       >
         <div className="catalog-row">
           <h3>{t("ui.spaces.WorkspaceAddForm.dossier_de_travail_persistan_6c207d")}</h3>
-          <Button className="control-button" onPress={onClose}>
+          <Button
+            className="control-button"
+            onPress={onClose}
+            data-testid="workspace-add-form-btn-close"
+          >
             {t("shell.close")}{" "}
           </Button>
         </div>
@@ -235,7 +239,11 @@ export function WorkspaceAddForm({
     >
       <div className="catalog-row">
         <h3>{t("ui.spaces.WorkspaceAddForm.ajouter_un_espace_de_travail_0932c1")}</h3>
-        <Button className="control-button" onPress={onClose}>
+        <Button
+          className="control-button"
+          onPress={onClose}
+          data-testid="workspace-add-form-btn-close-2"
+        >
           {t("shell.close")}{" "}
         </Button>
       </div>
@@ -253,6 +261,7 @@ export function WorkspaceAddForm({
         onRetry={() => {
           setAttempt((value) => value + 1);
         }}
+        testId="workspace-add-form-query-item-l247"
       >
         {() =>
           !projectRecordValid ? (
@@ -272,6 +281,7 @@ export function WorkspaceAddForm({
                   onPress={() => {
                     setAttempt((value) => value + 1);
                   }}
+                  data-testid="workspace-add-form-btn-relire-la-configuration-du-p"
                 >
                   {t("ui.spaces.WorkspaceAddForm.relire_la_configuration_du_p_59bcd8")}{" "}
                 </Button>
@@ -289,6 +299,7 @@ export function WorkspaceAddForm({
                   remoteSession ? "/chemin/sur/hote-distant/dossier" : "/chemin/vers/le/dossier"
                 }
                 disabled={busy || blocked || completed}
+                testId="workspace-add-form-field-chemin-du-dossier"
               />
               {remoteSession && suggestions.length === 0 ? (
                 <p className="catalog-caption" role="note" data-testid="workspace-add-remote-empty">
@@ -304,6 +315,7 @@ export function WorkspaceAddForm({
                   { value: "read_write", label: "Lecture et écriture" },
                 ]}
                 disabled={busy || blocked || completed || declaredSourceMatch !== null}
+                testId="workspace-add-form-field-acces-de-la-nouvelle-source"
               />
               {declaredSourceMatch !== null ? (
                 <p
@@ -333,6 +345,7 @@ export function WorkspaceAddForm({
                     if (readOnlySession) return;
                     void register();
                   }}
+                  data-testid="workspace-add-form-btn-enregistrer-cet-espace"
                 >
                   {busy
                     ? "Enregistrement…"
@@ -354,12 +367,17 @@ export function WorkspaceAddForm({
             onPress={() => {
               setAttempt((value) => value + 1);
             }}
+            data-testid="workspace-add-form-btn-relire-la-configuration-du-p-2"
           >
             {t("ui.spaces.WorkspaceAddForm.relire_la_configuration_du_p_59bcd8")}{" "}
           </Button>
         </div>
       ) : null}
-      {selectionNotice ? <p role="status">{selectionNotice}</p> : null}
+      {selectionNotice ? (
+        <p role="status" data-testid="workspace-add-form-alert-item-l362">
+          {selectionNotice}
+        </p>
+      ) : null}
       <CommandFeedbackBox
         state={command.state}
         testId="workspace-add-feedback"

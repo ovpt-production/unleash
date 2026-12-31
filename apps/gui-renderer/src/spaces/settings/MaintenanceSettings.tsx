@@ -143,7 +143,11 @@ export function MaintenanceSettings({
                   : t("ui.spaces.settings.MaintenanceSettings.lecture_de_l_etat_du_service_50215d")}
           </p>
         </div>
-        <Button className="control-button" onPress={refresh}>
+        <Button
+          className="control-button"
+          onPress={refresh}
+          data-testid="maintenance-settings-btn-actualiser-l-etat"
+        >
           {t("ui.components.HomeConnectionNotice.actualiser_l_etat_28244a")}{" "}
         </Button>
       </div>
@@ -167,6 +171,7 @@ export function MaintenanceSettings({
               },
             });
           }}
+          data-testid="maintenance-settings-btn-reconstruire-l-index"
         >
           {t("ui.spaces.KnowledgeIndexAction.reconstruire_l_index_7fa85a")}{" "}
         </Button>
@@ -203,7 +208,9 @@ export function MaintenanceSettings({
             }
           }}
         >
-          <summary>{t("ui.spaces.settings.MaintenanceSettings.entretien_avance_dc041d")}</summary>
+          <summary data-testid="maintenance-settings-disclosure-entretien-avance">
+            {t("ui.spaces.settings.MaintenanceSettings.entretien_avance_dc041d")}
+          </summary>
           <div className="space-warning-box space-mt-3" data-testid="maintenance-purge-scope-box">
             <p className="space-muted">
               <strong>
@@ -223,7 +230,11 @@ export function MaintenanceSettings({
                     "ui.spaces.settings.MaintenanceSettings.impossible_de_lire_la_politi_7a69d5",
                   )}{" "}
                 </span>
-                <Button className="control-button" onPress={refresh}>
+                <Button
+                  className="control-button"
+                  onPress={refresh}
+                  data-testid="maintenance-settings-btn-relire-la-politique-de-reten"
+                >
                   {t(
                     "ui.spaces.settings.MaintenanceSettings.relire_la_politique_de_reten_ea3c88",
                   )}{" "}
@@ -238,6 +249,7 @@ export function MaintenanceSettings({
                 onChange={(e) => {
                   setConfirmPurgeHistory(e.currentTarget.checked);
                 }}
+                data-testid="maintenance-settings-toggle-item-l234"
               />
               <span>
                 {t(
@@ -265,6 +277,7 @@ export function MaintenanceSettings({
                   },
                 });
               }}
+              data-testid="maintenance-settings-btn-purger-l-historique"
             >
               {t("ui.spaces.settings.MaintenanceSettings.purger_l_historique_1c92c4")}{" "}
             </Button>
@@ -284,6 +297,7 @@ export function MaintenanceSettings({
                 onChange={(e) => {
                   setConfirmStopDaemon(e.currentTarget.checked);
                 }}
+                data-testid="maintenance-settings-toggle-item-l281"
               />
               <span>
                 {t("ui.spaces.settings.MaintenanceSettings.confirmer_l_arret_controle_d_1d8679")}
@@ -308,13 +322,14 @@ export function MaintenanceSettings({
                   },
                 });
               }}
+              data-testid="maintenance-settings-btn-arreter-le-service"
             >
               {t("ui.spaces.settings.MaintenanceSettings.arreter_le_service_ca533c")}{" "}
             </Button>
           </div>
 
           <details className="local-disclosure space-mt-2">
-            <summary>
+            <summary data-testid="maintenance-settings-disclosure-details-techniques-de-retent">
               {t("ui.spaces.settings.MaintenanceSettings.details_techniques_de_retent_d200da")}
             </summary>
             <p className="space-muted" data-testid="maintenance-retention-details">

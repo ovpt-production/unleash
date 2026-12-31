@@ -260,6 +260,7 @@ export function InlineConfirmDialog({
               <Button
                 ref={cancelBtnRef}
                 className="control-button"
+                data-testid={testId ? `${testId}-cancel` : "inline-confirm-cancel"}
                 isDisabled={isPending}
                 onPress={onCancel}
               >
@@ -267,6 +268,7 @@ export function InlineConfirmDialog({
               </Button>
               <Button
                 className="control-button control-button-danger"
+                data-testid={testId ? `${testId}-confirm` : "inline-confirm-confirm"}
                 isDisabled={isPending}
                 isPending={isPending}
                 onPress={onConfirm}
@@ -2003,12 +2005,22 @@ function OutcomeUnknownReceiptCard({
   const hasValidReceipt = !isLoading && resolvedError === null && inspectedReceipt !== null;
 
   return (
-    <div className="space-receipt-card" role="alert">
+    <div
+      className="space-receipt-card"
+      role="alert"
+      data-testid="shared-alert-reessayer-l-inspection-du-re"
+    >
       <div className="header-meta">
-        <span className="badge badge-unknown">
+        <span
+          className="badge badge-unknown"
+          data-testid="shared-badge-issue-inconnue-reconciliatio"
+        >
           {t("ui.spaces.shared.issue_inconnue_reconciliatio_9fdd8d")}
         </span>
-        <span className="badge badge-danger">
+        <span
+          className="badge badge-danger"
+          data-testid="shared-badge-aucune-reemission-automatiqu"
+        >
           {t("ui.spaces.shared.aucune_reemission_automatiqu_9b4b0a")}
         </span>
       </div>
@@ -2016,14 +2028,20 @@ function OutcomeUnknownReceiptCard({
         {t("ui.spaces.shared.la_communication_avec_le_ser_a62168")}{" "}
       </p>
       {onInspectReceipt ? (
-        <Button className="control-button space-mt-2" onPress={onInspectReceipt}>
+        <Button
+          className="control-button space-mt-2"
+          onPress={onInspectReceipt}
+          data-testid="shared-btn-reessayer-l-inspection-du-re"
+        >
           {resolvedError !== null
             ? t("ui.spaces.shared.reessayer_l_inspection_du_re_2d7214")
             : t("ui.spaces.shared.inspecter_le_recu_27a736")}
         </Button>
       ) : null}
       <details className="ovpt-disclosure space-muted space-mt-1">
-        <summary>{t("topbar.technicalDetails")}</summary>
+        <summary data-testid="shared-disclosure-technical-details">
+          {t("topbar.technicalDetails")}
+        </summary>
         <div className="header-meta space-mt-1">
           <span className="mono">OutcomeUnknown</span>
           <span className="mono">{operation}</span>
@@ -2104,7 +2122,9 @@ export function RunControlFeedbackBanner({
       <span>{feedback.message}</span>
       {feedback.details ? (
         <details className="ovpt-disclosure space-muted space-mt-1">
-          <summary>{t("ui.spaces.shared.details_de_la_demande_5a0c2f")}</summary>
+          <summary data-testid="shared-disclosure-details-de-la-demande">
+            {t("ui.spaces.shared.details_de_la_demande_5a0c2f")}
+          </summary>
           <p className="mono">{feedback.details}</p>
         </details>
       ) : null}
@@ -2191,12 +2211,14 @@ export function CommandFeedbackBox({
     <div className="space-feedback" data-testid={testId} aria-live="polite">
       {state.kind === "submitting" ? (
         <div className="space-receipt-card">
-          <p className="badge" role="status">
+          <p className="badge" role="status" data-testid="shared-alert-envoi-de-en-cours">
             {t("ui.spaces.shared.envoi_de_cbdfbf")} {formatOperationHumanLabel(state.operation)}{" "}
             {t("ui.spaces.shared.en_cours_2a487e")}{" "}
           </p>
           <details className="ovpt-disclosure space-muted space-mt-1">
-            <summary>{t("topbar.technicalDetails")}</summary>
+            <summary data-testid="shared-disclosure-technical-details-2">
+              {t("topbar.technicalDetails")}
+            </summary>
             <span className="mono">
               {state.operation} {t("ui.spaces.shared.cmd_17f038")}
               {state.commandId}
@@ -2205,7 +2227,7 @@ export function CommandFeedbackBox({
         </div>
       ) : null}
       {state.kind === "receipt" ? (
-        <div className="space-receipt-card" role="status">
+        <div className="space-receipt-card" role="status" data-testid="shared-alert-item-l2223">
           <div className="header-meta">
             <span className={receiptBadgeClass(state.receipt.state)}>
               {formatReceiptStateLabel(state.receipt.state)}
@@ -2215,7 +2237,9 @@ export function CommandFeedbackBox({
             </span>
           </div>
           <details className="ovpt-disclosure space-muted space-mt-1">
-            <summary>{t("topbar.technicalDetails")}</summary>
+            <summary data-testid="shared-disclosure-technical-details-3">
+              {t("topbar.technicalDetails")}
+            </summary>
             <div className="header-meta space-mt-1">
               <span className="mono">
                 {state.operation} · {state.receipt.state}
@@ -2244,7 +2268,7 @@ export function CommandFeedbackBox({
       ) : null}
       {state.kind === "stale_lineage" ? (
         <div className="space-receipt-card" role="alert" data-testid="stale-lineage-alert">
-          <p className="badge badge-danger">
+          <p className="badge badge-danger" data-testid="shared-badge-session-du-service-obsolete">
             {t("ui.spaces.shared.session_du_service_obsolete__5a3f82")}
             {state.message}
             ).
@@ -2295,23 +2319,36 @@ export function CommandFeedbackBox({
         </div>
       ) : null}
       {state.kind === "retryable" ? (
-        <div className="header-meta" role="alert">
-          <span className="badge badge-attention">
+        <div
+          className="header-meta"
+          role="alert"
+          data-testid="shared-alert-reessayer-la-meme-demande-en"
+        >
+          <span
+            className="badge badge-attention"
+            data-testid="shared-badge-service-temporairement-indis"
+          >
             {t("ui.spaces.shared.service_temporairement_indis_83e19d")} {state.message}
           </span>
           {onRetryPreserved ? (
-            <Button className="control-button" onPress={onRetryPreserved}>
+            <Button
+              className="control-button"
+              onPress={onRetryPreserved}
+              data-testid="shared-btn-reessayer-la-meme-demande-en"
+            >
               {t("ui.spaces.shared.reessayer_la_meme_demande_en_b96cc6")}{" "}
             </Button>
           ) : null}
         </div>
       ) : null}
       {state.kind === "refused" ? (
-        <div className="space-error-box" role="alert">
+        <div className="space-error-box" role="alert" data-testid="shared-alert-item-l2325">
           <div>
             <strong>{t("ui.spaces.shared.action_refusee_a19c0a")}</strong> {state.message}
             <details className="ovpt-disclosure space-muted space-mt-1">
-              <summary>{t("topbar.technicalDetails")}</summary>
+              <summary data-testid="shared-disclosure-technical-details-4">
+                {t("topbar.technicalDetails")}
+              </summary>
               <span className="mono">
                 Refus {state.code}
                 {state.reasonCode ? `/${state.reasonCode}` : ""} sur {state.operation}
@@ -2331,6 +2368,7 @@ export function QueryStateView<T>({
   loadingLabel = "Chargement…",
   errorLabel,
   onRetry,
+  testId = "query-state",
   children,
 }: {
   reading: Reading<T>;
@@ -2339,15 +2377,16 @@ export function QueryStateView<T>({
   loadingLabel?: string;
   errorLabel?: string;
   onRetry?: () => void;
+  testId?: string;
   children: (data: T) => ReactNode;
 }) {
   useI18n();
   if (reading.state === "loading" && reading.previousData === undefined) {
-    return <Skeleton variant="inline" label={loadingLabel} />;
+    return <Skeleton variant="inline" label={loadingLabel} testId={`${testId}-loading`} />;
   }
   if (reading.state === "error") {
     return (
-      <div className="space-error-box" role="alert">
+      <div className="space-error-box" role="alert" data-testid={`${testId}-error`}>
         <div>
           {errorLabel ??
             (reading.code === "CapabilityDenied"
@@ -2358,13 +2397,15 @@ export function QueryStateView<T>({
                 : t("ui.spaces.shared.impossible_de_charger_cette__7be414"))}
           {reading.code && (
             <details className="space-muted">
-              <summary>{t("topbar.technicalDetails")}</summary>
+              <summary data-testid={`${testId}-error-details`}>
+                {t("topbar.technicalDetails")}
+              </summary>
               <code>{reading.code}</code>
             </details>
           )}
         </div>
         {onRetry ? (
-          <Button className="control-button" onPress={onRetry}>
+          <Button className="control-button" data-testid={`${testId}-retry`} onPress={onRetry}>
             {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
           </Button>
         ) : null}
@@ -2373,7 +2414,7 @@ export function QueryStateView<T>({
   }
   const activeData = reading.state === "ready" ? reading.data : reading.previousData;
   if (activeData === undefined) {
-    return <Skeleton variant="inline" label={loadingLabel} />;
+    return <Skeleton variant="inline" label={loadingLabel} testId={`${testId}-loading`} />;
   }
   const isRefreshing = reading.state === "loading";
   return (
@@ -2384,7 +2425,9 @@ export function QueryStateView<T>({
         </p>
       ) : null}
       {emptyCheck(activeData) ? (
-        <p className="space-empty-note">{emptyLabel}</p>
+        <p className="space-empty-note" data-testid={`${testId}-empty`}>
+          {emptyLabel}
+        </p>
       ) : (
         children(activeData)
       )}
@@ -2397,20 +2440,23 @@ export function SpaceSubNav({
   items,
   activeId,
   onChange,
+  testId = "space-subnav",
 }: {
   label: string;
   items: ReadonlyArray<{ id: string; label: string }>;
   activeId: string;
   onChange: (id: string) => void;
+  testId?: string;
 }) {
   useI18n();
   return (
-    <nav className="space-subnav" aria-label={label}>
+    <nav className="space-subnav" aria-label={label} data-testid={testId}>
       {items.map((item) => (
         <button
           key={item.id}
           type="button"
           className="control-button"
+          data-testid={`${testId}-item-${item.id}`}
           aria-pressed={item.id === activeId}
           data-selected={item.id === activeId}
           onClick={() => {
@@ -3047,7 +3093,9 @@ export function ParityOperationDrawer({
         }
       }}
     >
-      <summary>{t("ui.spaces.shared.commandes_avancees_5c01bb")}</summary>
+      <summary data-testid="shared-disclosure-commandes-avancees">
+        {t("ui.spaces.shared.commandes_avancees_5c01bb")}
+      </summary>
       <div className="panel-header space-mt-1">
         <p className="space-muted">
           {t("ui.spaces.shared.actions_guidees_disponibles_5fa782")}{" "}
@@ -3094,6 +3142,7 @@ export function ParityOperationDrawer({
                       const nextValue = event.currentTarget.value;
                       setGuidedInputs((prev) => ({ ...prev, [action.id]: nextValue }));
                     }}
+                    data-testid="shared-input-item-l3113"
                   />
                 </label>
               ) : null}
@@ -3104,6 +3153,7 @@ export function ParityOperationDrawer({
                 onPress={() => {
                   void runGuidedAction(action);
                 }}
+                data-testid="shared-btn-execution"
               >
                 {guidedRunningId === action.id
                   ? t("ui.spaces.shared.execution_4b2d28")
@@ -3134,7 +3184,11 @@ export function ParityOperationDrawer({
               {streamNotice}
             </span>
           ) : null}
-          <Button className="control-button" onPress={stopStream}>
+          <Button
+            className="control-button"
+            onPress={stopStream}
+            data-testid="shared-btn-arreter-l-abonnement"
+          >
             {t("ui.spaces.shared.arreter_l_abonnement_1bf949")}{" "}
           </Button>
         </div>
@@ -3144,7 +3198,9 @@ export function ParityOperationDrawer({
           {groups.map((group) => (
             <div key={group.id} className="space-parity-group">
               <div className="header-meta">
-                <span className="badge mono">{group.id}</span>
+                <span className="badge mono" data-testid="shared-badge-item-l3171">
+                  {group.id}
+                </span>
                 <span>{group.title}</span>
               </div>
               <div className="space-parity-ops">
@@ -3163,6 +3219,7 @@ export function ParityOperationDrawer({
                           selectOperation(op);
                         }
                       }}
+                      data-testid="shared-btn-item-l3179"
                     >
                       <span>{businessTitle}</span>
                       <span className="mono space-muted">
@@ -3188,7 +3245,11 @@ export function ParityOperationDrawer({
                 — {selectedOp.operation} ({selectedOp.kind} · {selectedOp.tauriCommand})
               </span>
             </h4>
-            <Button className="control-button" onPress={closeEditor}>
+            <Button
+              className="control-button"
+              onPress={closeEditor}
+              data-testid="shared-btn-fermer-editeur"
+            >
               {t("ui.spaces.shared.fermer_editeur_db336a")}{" "}
             </Button>
           </div>
@@ -3207,6 +3268,7 @@ export function ParityOperationDrawer({
                       setProjectInput(e.currentTarget.value);
                       setConfirmedSignature(null);
                     }}
+                    data-testid="shared-select-item-l3226"
                   >
                     <option value="">
                       {t("ui.spaces.shared.portee_globale_saisie_libre_54b4b1")}
@@ -3231,10 +3293,16 @@ export function ParityOperationDrawer({
                       setProjectInput(e.currentTarget.value);
                       setConfirmedSignature(null);
                     }}
+                    data-testid="shared-input-item-l3247"
                   />
                 </label>
                 {fieldErrors.project ? (
-                  <span id={projectErrId} className="badge badge-danger" role="alert">
+                  <span
+                    id={projectErrId}
+                    className="badge badge-danger"
+                    role="alert"
+                    data-testid="shared-alert-item-l3261"
+                  >
                     {fieldErrors.project}
                   </span>
                 ) : null}
@@ -3253,9 +3321,15 @@ export function ParityOperationDrawer({
                     setProjectInput(e.currentTarget.value);
                     setConfirmedSignature(null);
                   }}
+                  data-testid="shared-input-item-l3269"
                 />
                 {fieldErrors.project ? (
-                  <span id={projectErrId} className="badge badge-danger" role="alert">
+                  <span
+                    id={projectErrId}
+                    className="badge badge-danger"
+                    role="alert"
+                    data-testid="shared-alert-item-l3282"
+                  >
                     {fieldErrors.project}
                   </span>
                 ) : null}
@@ -3274,9 +3348,15 @@ export function ParityOperationDrawer({
                     setAggregateInput(e.currentTarget.value);
                     setConfirmedSignature(null);
                   }}
+                  data-testid="shared-input-item-l3291"
                 />
                 {fieldErrors.aggregate ? (
-                  <span id={aggregateErrId} className="badge badge-danger" role="alert">
+                  <span
+                    id={aggregateErrId}
+                    className="badge badge-danger"
+                    role="alert"
+                    data-testid="shared-alert-item-l3303"
+                  >
                     {fieldErrors.aggregate}
                   </span>
                 ) : null}
@@ -3297,9 +3377,15 @@ export function ParityOperationDrawer({
                     setRevisionInput(e.currentTarget.value);
                     setConfirmedSignature(null);
                   }}
+                  data-testid="shared-input-item-l3312"
                 />
                 {fieldErrors.revision ? (
-                  <span id={revisionErrId} className="badge badge-danger" role="alert">
+                  <span
+                    id={revisionErrId}
+                    className="badge badge-danger"
+                    role="alert"
+                    data-testid="shared-alert-item-l3326"
+                  >
                     {fieldErrors.revision}
                   </span>
                 ) : null}
@@ -3320,9 +3406,15 @@ export function ParityOperationDrawer({
                   setPayloadText(e.currentTarget.value);
                   setConfirmedSignature(null);
                 }}
+                data-testid="shared-input-item-l3337"
               />
               {fieldErrors.payload ? (
-                <span id={payloadErrId} className="badge badge-danger" role="alert">
+                <span
+                  id={payloadErrId}
+                  className="badge badge-danger"
+                  role="alert"
+                  data-testid="shared-alert-item-l3349"
+                >
                   {fieldErrors.payload}
                 </span>
               ) : null}
@@ -3351,6 +3443,7 @@ export function ParityOperationDrawer({
                   onChange={(e) => {
                     setConfirmedSignature(e.currentTarget.checked ? targetSignature : null);
                   }}
+                  data-testid="shared-toggle-item-l3372"
                 />
                 <span>
                   {t("ui.spaces.shared.je_confirme_l_execution_expl_8a2688")}{" "}
@@ -3374,6 +3467,7 @@ export function ParityOperationDrawer({
               onPress={() => {
                 void executeSelected();
               }}
+              data-testid="shared-btn-connexion-au-flux"
             >
               {isCommandSubmitting
                 ? "Envoi en cours…"
@@ -3397,13 +3491,22 @@ export function ParityOperationDrawer({
       ) : null}
 
       {validationError ? (
-        <p className="badge badge-danger space-mt-2" role="alert">
+        <p
+          className="badge badge-danger space-mt-2"
+          role="alert"
+          data-testid="shared-alert-item-l3424"
+        >
           {validationError}
         </p>
       ) : null}
 
       {queryPreview !== null ? (
-        <div className="space-mt-2" role="status" aria-live="polite">
+        <div
+          className="space-mt-2"
+          role="status"
+          aria-live="polite"
+          data-testid="shared-alert-resultat-p0"
+        >
           {typeof queryPreview.data === "string" ? (
             <p className="space-muted">{queryPreview.data}</p>
           ) : (
@@ -3420,7 +3523,12 @@ export function ParityOperationDrawer({
       ) : null}
 
       {streamEvents.length > 0 ? (
-        <div className="space-mt-2" role="status" aria-live="polite">
+        <div
+          className="space-mt-2"
+          role="status"
+          aria-live="polite"
+          data-testid="shared-alert-item-l3447"
+        >
           <StructuredDataView
             title={t("ui.spaces.shared.evenements_du_flux_26902a")}
             compact

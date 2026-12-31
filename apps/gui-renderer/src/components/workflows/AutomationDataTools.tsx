@@ -1740,6 +1740,7 @@ export function AutomationDataTools({
             setModeKey("");
             setAutomationVersionId("");
           }}
+          testId="automation-data-tools-field-version-a-examiner"
         />
         {catalogLoad.state === "ready" && catalogLoad.truncated ? (
           <p
@@ -1765,6 +1766,7 @@ export function AutomationDataTools({
             }))}
             value={selectedMode ? readString(selectedMode, "automation_mode") : ""}
             onValueChange={setModeKey}
+            testId="automation-data-tools-field-mode-de-la-version"
           />
         ) : null}
       </div>
@@ -1783,13 +1785,18 @@ export function AutomationDataTools({
             onPress={() => {
               setCatalogAttempt((n) => n + 1);
             }}
+            data-testid="automation-data-tools-btn-reessayer-le-catalogue"
           >
             {t("ui.components.workflows.AutomationDataTools.reessayer_le_catalogue_c4b0ac")}{" "}
           </Button>
         </div>
       ) : null}
       {versionRead.state === "error" ? (
-        <p className="space-empty-note" role="status">
+        <p
+          className="space-empty-note"
+          role="status"
+          data-testid="automation-data-tools-alert-impossible-de-lire-la-defini"
+        >
           {t(
             "ui.components.workflows.AutomationDataTools.impossible_de_lire_la_defini_8750ef",
           )}{" "}
@@ -1808,7 +1815,11 @@ export function AutomationDataTools({
               "ui.components.workflows.AutomationDataTools.la_verification_de_revision__46456e",
             )}{" "}
           </span>
-          <Button className="control-button" onPress={retryWorkflowVersion}>
+          <Button
+            className="control-button"
+            onPress={retryWorkflowVersion}
+            data-testid="automation-data-tools-btn-relire-la-version-du-workflo"
+          >
             {t(
               "ui.components.workflows.AutomationDataTools.relire_la_version_du_workflo_594222",
             )}{" "}
@@ -1816,7 +1827,7 @@ export function AutomationDataTools({
         </div>
       ) : null}
       <details className="ovpt-disclosure q20-tech-details">
-        <summary>
+        <summary data-testid="automation-data-tools-disclosure-reprendre-une-revision-csv-e">
           {t("ui.components.workflows.AutomationDataTools.reprendre_une_revision_csv_e_46f417")}
         </summary>
         <p>
@@ -1834,6 +1845,7 @@ export function AutomationDataTools({
             onChange={(event) => {
               setSealedRevisionRef(event.currentTarget.value);
             }}
+            data-testid="automation-data-tools-input-item-l1831"
           />
         </label>
         <Button
@@ -1848,6 +1860,7 @@ export function AutomationDataTools({
           onPress={() => {
             void restoreSealedRevision();
           }}
+          data-testid="automation-data-tools-btn-relecture-de-la-revision"
         >
           {restoreBusy
             ? t("ui.components.workflows.AutomationDataTools.relecture_de_la_revision_ee3a19")
@@ -1959,6 +1972,7 @@ export function AutomationDataTools({
                     }
                   });
               }}
+              data-testid="automation-data-tools-input-item-l1912"
             />
           </label>
           <label className="space-field">
@@ -1980,6 +1994,7 @@ export function AutomationDataTools({
                   setCsvParserProfile(v);
                 }
               }}
+              data-testid="automation-data-tools-select-item-l1968"
             >
               <option value="rfc4180">
                 {t("ui.components.workflows.AutomationDataTools.rfc_4180_virgule_f80add")}
@@ -2004,6 +2019,7 @@ export function AutomationDataTools({
                 onChange={(e) => {
                   setCsvMaxRowsText(e.currentTarget.value);
                 }}
+                data-testid="automation-data-tools-input-item-l1997"
               />
             </label>
             <span id={maxRowsHintId} className="space-muted" data-testid="csv-max-rows-source">
@@ -2038,6 +2054,7 @@ export function AutomationDataTools({
                 onPress={() => {
                   setCsvMaxRowsText("");
                 }}
+                data-testid="automation-data-tools-btn-utiliser-la-limite-du-schema"
               >
                 {t(
                   "ui.components.workflows.AutomationDataTools.utiliser_la_limite_du_schema_b08137",
@@ -2073,6 +2090,7 @@ export function AutomationDataTools({
                 onPress={() => {
                   setLocalFileLoadState({ kind: "idle" });
                 }}
+                data-testid="automation-data-tools-btn-conserver-le-contenu-precede"
               >
                 {t(
                   "ui.components.workflows.AutomationDataTools.conserver_le_contenu_precede_e543e3",
@@ -2083,7 +2101,11 @@ export function AutomationDataTools({
         ) : null}
         {editedTable !== null ? (
           <div className="space-actions space-mt-2" data-testid="csv-raw-text-deferred">
-            <span className="space-muted" role="status">
+            <span
+              className="space-muted"
+              role="status"
+              data-testid="automation-data-tools-alert-mode-grille-actif-lignes-la"
+            >
               {t("ui.components.workflows.AutomationDataTools.mode_grille_actif_240e97")}
               {String(editedTable.rows.length)}{" "}
               {t(
@@ -2097,6 +2119,7 @@ export function AutomationDataTools({
                 setEditedTable(null);
                 setEditedCsvBytes(null);
               }}
+              data-testid="automation-data-tools-btn-editer-en-texte-brut"
             >
               {t("ui.components.workflows.AutomationDataTools.editer_en_texte_brut_778823")}{" "}
             </Button>
@@ -2120,12 +2143,16 @@ export function AutomationDataTools({
                 setCsvContent(editedCsvCell(csvContent, e.currentTarget.value));
                 setCsvPage(0);
               }}
+              data-testid="automation-data-tools-input-item-l2109"
             />
           </label>
         )}
 
         {!hasCsvPayload ? (
-          <p className="space-empty-note">
+          <p
+            className="space-empty-note"
+            data-testid="automation-data-tools-view-charger-un-fichier-ou-coller"
+          >
             {t(
               "ui.components.workflows.AutomationDataTools.charger_un_fichier_ou_coller_cb415f",
             )}{" "}
@@ -2157,6 +2184,7 @@ export function AutomationDataTools({
                 onPress={() => {
                   setCsvSchemaJson(JSON.stringify(buildSchemaFromTable(parsedCsv.table), null, 2));
                 }}
+                data-testid="automation-data-tools-btn-deduire-les-colonnes-du-fich"
               >
                 {t(
                   "ui.components.workflows.AutomationDataTools.deduire_les_colonnes_du_fich_97d27a",
@@ -2211,6 +2239,7 @@ export function AutomationDataTools({
                       onPress={() => {
                         setShowAllCsvIssues((prev) => !prev);
                       }}
+                      data-testid="automation-data-tools-btn-reduire-aux-p0-premieres-ano"
                     >
                       {showAllCsvIssues
                         ? t(
@@ -2226,7 +2255,11 @@ export function AutomationDataTools({
                 </div>
               </div>
             ) : (
-              <p className="badge badge-success space-mt-2" role="status">
+              <p
+                className="badge badge-success space-mt-2"
+                role="status"
+                data-testid="automation-data-tools-alert-tableau-csv-conforme-ligne-s"
+              >
                 {t("ui.components.workflows.AutomationDataTools.tableau_csv_conforme_da9577")}
                 {String(parsedCsv.table.rows.length)} ligne(s))
               </p>
@@ -2248,6 +2281,7 @@ export function AutomationDataTools({
                     onPress={() => {
                       setCsvPage((p) => Math.max(0, p - 1));
                     }}
+                    data-testid="automation-data-tools-btn-page-precedente"
                   >
                     {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                   </Button>
@@ -2257,6 +2291,7 @@ export function AutomationDataTools({
                     onPress={() => {
                       setCsvPage((p) => Math.min(totalCsvPages - 1, p + 1));
                     }}
+                    data-testid="automation-data-tools-btn-page-suivante"
                   >
                     {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                   </Button>
@@ -2332,6 +2367,7 @@ export function AutomationDataTools({
                                 onChange={(e) => {
                                   updateCsvCell(rowIdx, colIdx, e.currentTarget.value);
                                 }}
+                                data-testid="automation-data-tools-input-aria-label"
                               />
                             </td>
                           );
@@ -2346,6 +2382,7 @@ export function AutomationDataTools({
                             onPress={() => {
                               removeCsvRow(rowIdx);
                             }}
+                            data-testid="automation-data-tools-btn-retirer"
                           >
                             {t("ui.components.workflows.AutomationDataTools.retirer_54ec24")}{" "}
                           </Button>
@@ -2372,6 +2409,7 @@ export function AutomationDataTools({
                   ref={undoRemoveBtnRef}
                   className="control-button"
                   onPress={undoRemoveCsvRow}
+                  data-testid="automation-data-tools-btn-annuler-le-retrait"
                 >
                   {t("ui.components.workflows.AutomationDataTools.annuler_le_retrait_76cf24")}{" "}
                 </Button>
@@ -2379,7 +2417,11 @@ export function AutomationDataTools({
             ) : null}
 
             <div className="space-actions space-mt-2">
-              <Button className="control-button" onPress={addCsvRow}>
+              <Button
+                className="control-button"
+                onPress={addCsvRow}
+                data-testid="automation-data-tools-btn-ajouter-une-ligne-csv"
+              >
                 {t("ui.components.workflows.AutomationDataTools.ajouter_une_ligne_csv_9b96a0")}{" "}
               </Button>
               <Button
@@ -2387,6 +2429,7 @@ export function AutomationDataTools({
                 onPress={() => {
                   setCsvSchemaJson(JSON.stringify(buildSchemaFromTable(parsedCsv.table), null, 2));
                 }}
+                data-testid="automation-data-tools-btn-deduire-les-colonnes-du-fich-2"
               >
                 {t(
                   "ui.components.workflows.AutomationDataTools.deduire_les_colonnes_du_fich_97d27a",
@@ -2434,6 +2477,7 @@ export function AutomationDataTools({
                     payload: importPayload,
                   });
                 }}
+                data-testid="automation-data-tools-btn-enregistrer-revision-csv-cor"
               >
                 {t(
                   "ui.components.workflows.AutomationDataTools.enregistrer_revision_csv_cor_a6b9ed",
@@ -2444,7 +2488,7 @@ export function AutomationDataTools({
         )}
 
         <details className="q20-tech-details space-mt-2">
-          <summary>
+          <summary data-testid="automation-data-tools-disclosure-options-avancees-schema-liai">
             {t("ui.components.workflows.AutomationDataTools.options_avancees_schema_liai_3df894")}
           </summary>
           <div className="space-form-grid space-mt-2">
@@ -2458,6 +2502,7 @@ export function AutomationDataTools({
                 onChange={(e) => {
                   setCorrectionProvenance(e.currentTarget.value);
                 }}
+                data-testid="automation-data-tools-input-item-l2455"
               />
             </label>
             <label className="space-field">
@@ -2473,6 +2518,7 @@ export function AutomationDataTools({
                 onChange={(e) => {
                   setCsvSchemaJson(e.currentTarget.value);
                 }}
+                data-testid="automation-data-tools-input-item-l2469"
               />
             </label>
             <label className="space-field">
@@ -2487,6 +2533,7 @@ export function AutomationDataTools({
                 onChange={(e) => {
                   setSourceBindingId(e.currentTarget.value);
                 }}
+                data-testid="automation-data-tools-input-item-l2484"
               />
             </label>
             <label className="space-field">
@@ -2501,6 +2548,7 @@ export function AutomationDataTools({
                 onChange={(e) => {
                   setParentDataRevisionId(e.currentTarget.value);
                 }}
+                data-testid="automation-data-tools-input-item-l2498"
               />
             </label>
             <label className="space-field">
@@ -2523,13 +2571,18 @@ export function AutomationDataTools({
                     setCsvRevisionView(null);
                   }
                 }}
+                data-testid="automation-data-tools-input-item-l2512"
               />
             </label>
           </div>
         </details>
 
         {csvRevisionQueryError ? (
-          <p className="badge badge-danger space-mt-2" role="alert">
+          <p
+            className="badge badge-danger space-mt-2"
+            role="alert"
+            data-testid="automation-data-tools-alert-lecture-revision-csv-impossi"
+          >
             {t("ui.components.workflows.AutomationDataTools.lecture_revision_csv_impossi_d961ea")}{" "}
             {csvRevisionQueryError}
           </p>
@@ -2576,7 +2629,7 @@ export function AutomationDataTools({
                 : t("ui.components.workflows.AutomationDataTools.lignes_enregistrees_b8abe5")}
             </p>
             <details className="ovpt-disclosure q20-tech-details">
-              <summary>
+              <summary data-testid="automation-data-tools-disclosure-details-de-la-revision">
                 {t("ui.components.workflows.AutomationDataTools.details_de_la_revision_c52638")}
               </summary>
               <label className="space-field">
@@ -2592,6 +2645,7 @@ export function AutomationDataTools({
                   onFocus={(event) => {
                     event.currentTarget.select();
                   }}
+                  data-testid="automation-data-tools-input-item-l2588"
                 />
               </label>
               <div className="mono space-muted">
@@ -2629,6 +2683,7 @@ export function AutomationDataTools({
           description={t(
             "ui.components.workflows.AutomationDataTools.chemin_du_fichier_dans_le_pr_0b5709",
           )}
+          testId="automation-data-tools-field-fichier-csv-du-projet"
         />
         <label className="space-field">
           <span>{t("ui.components.workflows.AutomationDataTools.cible_d_evaluation_d8a468")}</span>
@@ -2642,6 +2697,7 @@ export function AutomationDataTools({
                 setConfirmedRealTargetKey(null);
               }
             }}
+            data-testid="automation-data-tools-select-item-l2635"
           >
             <option value="fixture">
               {t("ui.components.workflows.AutomationDataTools.simulation_sans_effet_donnee_1e49b0")}
@@ -2656,7 +2712,11 @@ export function AutomationDataTools({
         </label>
       </div>
       {projectFilePathChanged ? (
-        <p className="badge badge-attention space-mt-2" role="status">
+        <p
+          className="badge badge-attention space-mt-2"
+          role="status"
+          data-testid="automation-data-tools-alert-le-chemin-affiche-differe-du"
+        >
           {t("ui.components.workflows.AutomationDataTools.le_chemin_affiche_differe_du_1c7366")}{" "}
           {importedOrigin.path}{" "}
           {t(
@@ -2665,7 +2725,11 @@ export function AutomationDataTools({
         </p>
       ) : null}
       {inlineEditsUnsavedSinceImport ? (
-        <p className="badge badge-attention space-mt-2" role="status">
+        <p
+          className="badge badge-attention space-mt-2"
+          role="status"
+          data-testid="automation-data-tools-alert-le-tableau-csv-a-ete-modifie"
+        >
           {t(
             "ui.components.workflows.AutomationDataTools.le_tableau_csv_a_ete_modifie_af61e3",
           )}{" "}
@@ -2723,6 +2787,7 @@ export function AutomationDataTools({
                 onChange={(e) => {
                   setConfirmedRealTargetKey(e.currentTarget.checked ? evalConfirmationKey : null);
                 }}
+                data-testid="automation-data-tools-toggle-item-l2720"
               />
               <span>
                 {t(
@@ -2768,6 +2833,7 @@ export function AutomationDataTools({
               payload: { source: { kind: "project_file", path: trimmedPath } },
             });
           }}
+          data-testid="automation-data-tools-btn-importer-donnees-csv"
         >
           {t("ui.components.workflows.AutomationDataTools.importer_donnees_csv_560606")}{" "}
         </Button>
@@ -2798,6 +2864,7 @@ export function AutomationDataTools({
               },
             });
           }}
+          data-testid="automation-data-tools-btn-valider-donnees-csv"
         >
           {t("ui.components.workflows.AutomationDataTools.valider_donnees_csv_29b71e")}{" "}
         </Button>
@@ -2835,6 +2902,7 @@ export function AutomationDataTools({
               },
             });
           }}
+          data-testid="automation-data-tools-btn-lancer-l-evaluation-sur-cibl"
         >
           {isRealEvalTarget
             ? t("ui.components.workflows.AutomationDataTools.lancer_l_evaluation_sur_cibl_917f39")
@@ -2899,7 +2967,7 @@ export function AutomationDataTools({
         />
       ) : null}
       <details className="ovpt-disclosure q20-tech-details">
-        <summary>
+        <summary data-testid="automation-data-tools-disclosure-brouillon-publication-et-ref">
           {t("ui.components.workflows.AutomationDataTools.brouillon_publication_et_ref_963d5b")}
         </summary>
         <p>
@@ -2915,6 +2983,7 @@ export function AutomationDataTools({
             onChange={(event) => {
               setDiscoveryReceipt(event.currentTarget.value);
             }}
+            data-testid="automation-data-tools-input-reference-de-decouverte-facu"
           />
         </label>
         {evalDraft ? (
@@ -2955,6 +3024,7 @@ export function AutomationDataTools({
                   onPress={() => {
                     submitCreateDraft(evalDraftEntryId, discoveryReceipt.trim());
                   }}
+                  data-testid="automation-data-tools-btn-creer-un-brouillon-avec-ce-r"
                 >
                   {t(
                     "ui.components.workflows.AutomationDataTools.creer_un_brouillon_avec_ce_r_7c414d",
@@ -2992,6 +3062,7 @@ export function AutomationDataTools({
                   setLeftSource(event.currentTarget.value);
                 }}
                 placeholder="ventes.csv"
+                data-testid="automation-data-tools-input-source-csv-gauche"
               />
             </label>
             <label className="space-field">
@@ -3003,6 +3074,7 @@ export function AutomationDataTools({
                   setRightSource(event.currentTarget.value);
                 }}
                 placeholder="factures.csv"
+                data-testid="automation-data-tools-input-source-csv-droite"
               />
             </label>
             <label className="space-field">
@@ -3013,6 +3085,7 @@ export function AutomationDataTools({
                 onChange={(event) => {
                   setJoinKey(event.currentTarget.value);
                 }}
+                data-testid="automation-data-tools-input-colonne-de-rapprochement"
               />
             </label>
             <label className="space-field">
@@ -3023,6 +3096,7 @@ export function AutomationDataTools({
                 onChange={(event) => {
                   setCompareColumns(event.currentTarget.value);
                 }}
+                data-testid="automation-data-tools-input-colonnes-a-comparer"
               />
             </label>
           </div>
@@ -3061,6 +3135,7 @@ export function AutomationDataTools({
             onValueChange={setAutomationEntryId}
             allowCustomValue
             placeholder="auto.rapprochement"
+            testId="automation-data-tools-field-identifiant-du-brouillon"
           />
           <SmartField
             label={t(
@@ -3084,12 +3159,13 @@ export function AutomationDataTools({
             placeholder={t(
               "ui.components.workflows.AutomationDataTools.rechercher_un_brouillon_par__66f0ad",
             )}
+            testId="automation-data-tools-field-brouillon-a-evaluer-ou-publi"
           />
           <details
             className="ovpt-disclosure space-field"
             data-testid="automation-draft-uuid-details"
           >
-            <summary>
+            <summary data-testid="automation-data-tools-disclosure-saisir-un-identifiant-techni">
               {t("ui.components.workflows.AutomationDataTools.saisir_un_identifiant_techni_682ac8")}
             </summary>
             <label className="space-field space-mt-1">
@@ -3105,6 +3181,7 @@ export function AutomationDataTools({
                 onChange={(event) => {
                   setAutomationDraftRef(event.currentTarget.value);
                 }}
+                data-testid="automation-data-tools-input-item-l3101"
               />
             </label>
           </details>
@@ -3114,7 +3191,11 @@ export function AutomationDataTools({
             </p>
           ) : null}
           {draftRead.state === "error" && draftRequest ? (
-            <p className="space-muted" role="status">
+            <p
+              className="space-muted"
+              role="status"
+              data-testid="automation-data-tools-alert-brouillon-indisponible-dans"
+            >
               {t(
                 "ui.components.workflows.AutomationDataTools.brouillon_indisponible_dans__d83ee5",
               )}{" "}
@@ -3136,6 +3217,7 @@ export function AutomationDataTools({
               onChange={(event) => {
                 setStepId(event.currentTarget.value);
               }}
+              data-testid="automation-data-tools-input-format-uuid-requis-ex-550e84"
             />
             {stepIdInvalid ? (
               <span
@@ -3172,6 +3254,7 @@ export function AutomationDataTools({
               onChange={(event) => {
                 setStepRevision(event.currentTarget.value);
               }}
+              data-testid="automation-data-tools-input-la-revision-de-l-etape-doit"
             />
             {stepRevInvalid ? (
               <span
@@ -3196,6 +3279,7 @@ export function AutomationDataTools({
               onChange={(event) => {
                 setAutomationVersionId(event.currentTarget.value);
               }}
+              data-testid="automation-data-tools-input-item-l3193"
             />
           </label>
         </div>
@@ -3206,6 +3290,7 @@ export function AutomationDataTools({
             onPress={() => {
               submitCreateDraft();
             }}
+            data-testid="automation-data-tools-btn-creer-brouillon-d-automatisa"
           >
             {t(
               "ui.components.workflows.AutomationDataTools.creer_brouillon_d_automatisa_61fec9",
@@ -3223,6 +3308,7 @@ export function AutomationDataTools({
                   payload: {},
                 });
             }}
+            data-testid="automation-data-tools-btn-valider-le-brouillon-d-autom"
           >
             {t(
               "ui.components.workflows.AutomationDataTools.valider_le_brouillon_d_autom_a34beb",
@@ -3234,6 +3320,7 @@ export function AutomationDataTools({
             onPress={() => {
               void handlePublishVersion();
             }}
+            data-testid="automation-data-tools-btn-publier-la-version"
           >
             {t("ui.components.workflows.AutomationDataTools.publier_la_version_a9d3ed")}{" "}
           </Button>
@@ -3249,6 +3336,7 @@ export function AutomationDataTools({
                 payload: { reason: "AUTOMATION_HUMAN_STEP_REQUIRED résolu par l'utilisateur" },
               });
             }}
+            data-testid="automation-data-tools-btn-reprendre-apres-etape-humain"
           >
             {t(
               "ui.components.workflows.AutomationDataTools.reprendre_apres_etape_humain_66e750",
@@ -3288,7 +3376,11 @@ export function AutomationDataTools({
       </details>
 
       {evaluationQueryError ? (
-        <p className="badge badge-danger space-mt-2" role="alert">
+        <p
+          className="badge badge-danger space-mt-2"
+          role="alert"
+          data-testid="automation-data-tools-alert-lecture-evaluation-impossibl"
+        >
           {t("ui.components.workflows.AutomationDataTools.lecture_evaluation_impossibl_6696c6")}{" "}
           {evaluationQueryError}
         </p>
@@ -3342,6 +3434,7 @@ export function AutomationDataTools({
                 setEvaluationView(null);
                 setEvaluationContext(null);
               }}
+              data-testid="automation-data-tools-btn-masquer-ce-bilan-anterieur"
             >
               {t(
                 "ui.components.workflows.AutomationDataTools.masquer_ce_bilan_anterieur_b47b95",
@@ -3349,7 +3442,7 @@ export function AutomationDataTools({
             </Button>
           ) : null}
           <details className="ovpt-disclosure q20-tech-details space-mt-1">
-            <summary>
+            <summary data-testid="automation-data-tools-disclosure-details-techniques-de-l-eval">
               {t("ui.components.workflows.AutomationDataTools.details_techniques_de_l_eval_e659c0")}
             </summary>
             <div className="mono space-muted">

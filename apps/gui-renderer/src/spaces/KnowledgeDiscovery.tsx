@@ -342,7 +342,9 @@ export function KnowledgeDiscovery({
             setPanelOpen(event.currentTarget.open);
           }}
         >
-          <summary>{t("ui.spaces.KnowledgeDiscovery.decouvrir_une_ressource_cf8ee1")}</summary>
+          <summary data-testid="knowledge-discovery-disclosure-decouvrir-une-ressource">
+            {t("ui.spaces.KnowledgeDiscovery.decouvrir_une_ressource_cf8ee1")}
+          </summary>
           <div className="catalog-details-body">
             <CatalogSteps
               label={t("ui.spaces.KnowledgeDiscovery.etapes_de_recherche_de_resso_74d4c4")}
@@ -365,6 +367,7 @@ export function KnowledgeDiscovery({
                   }
                 }}
                 disabled={locked}
+                testId="knowledge-discovery-field-categorie-de-ressource"
               />
               <label className="space-field">
                 <span>{t("ui.components.wizards.WorkflowCreationWizard.objectif_47d1c2")}</span>
@@ -380,6 +383,7 @@ export function KnowledgeDiscovery({
                     setObjectiveInput(nextVal);
                     invalidateProgressOnInputEdit(nextVal);
                   }}
+                  data-testid="knowledge-discovery-input-item-l371"
                 />
               </label>
             </div>
@@ -423,6 +427,7 @@ export function KnowledgeDiscovery({
                     },
                   });
                 }}
+                data-testid="knowledge-discovery-btn-enregistrer-l-objectif"
               >
                 {t("ui.spaces.KnowledgeDiscovery.enregistrer_l_objectif_54634c")}{" "}
               </Button>
@@ -452,6 +457,7 @@ export function KnowledgeDiscovery({
                       },
                     });
                   }}
+                  data-testid="knowledge-discovery-btn-lancer-la-recherche"
                 >
                   {t("ui.spaces.KnowledgeDiscovery.lancer_la_recherche_f7aac2")}{" "}
                 </Button>
@@ -460,7 +466,11 @@ export function KnowledgeDiscovery({
             {intent && !intentDiverged && queryInfo ? (
               <div className="catalog-stack">
                 {loadingReceipt ? (
-                  <p role="status" className="catalog-caption">
+                  <p
+                    role="status"
+                    className="catalog-caption"
+                    data-testid="knowledge-discovery-alert-lecture-du-recu-de-recherche"
+                  >
                     {t("ui.spaces.KnowledgeDiscovery.lecture_du_recu_de_recherche_5751e0")}{" "}
                   </p>
                 ) : null}
@@ -482,6 +492,7 @@ export function KnowledgeDiscovery({
                           queryInfo.resultRef,
                         );
                       }}
+                      data-testid="knowledge-discovery-btn-relire-le-recu-de-recherche"
                     >
                       {t("ui.spaces.KnowledgeDiscovery.relire_le_recu_de_recherche_3b59fd")}{" "}
                     </Button>
@@ -559,6 +570,7 @@ export function KnowledgeDiscovery({
                         setJustification("");
                         updateJustificationOrigin(null);
                       }}
+                      data-testid="knowledge-discovery-btn-effacer-le-motif"
                     >
                       {t("ui.spaces.KnowledgeDiscovery.effacer_le_motif_7e8ef8")}{" "}
                     </Button>
@@ -582,6 +594,7 @@ export function KnowledgeDiscovery({
                           : null,
                       );
                     }}
+                    data-testid="knowledge-discovery-input-item-l569"
                   />
                 </label>
                 <div className="space-actions">
@@ -609,6 +622,7 @@ export function KnowledgeDiscovery({
                         },
                       });
                     }}
+                    data-testid="knowledge-discovery-btn-consigner-la-creation-d-une"
                   >
                     {t("ui.spaces.KnowledgeDiscovery.consigner_la_creation_d_une__ed411f")}{" "}
                   </Button>
@@ -646,6 +660,7 @@ export function KnowledgeDiscovery({
                     onPress={() => {
                       returnToStudio(null);
                     }}
+                    data-testid="knowledge-discovery-btn-retourner-au-brouillon-dans"
                   >
                     {t("ui.spaces.KnowledgeDiscovery.retourner_au_brouillon_dans__b7d4d9")}{" "}
                   </Button>

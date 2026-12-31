@@ -715,7 +715,9 @@ export function TerminalPanel({
               Terminal
             </h2>
           </div>
-          <span className="badge">{t("ui.components.TerminalPanel.inactif_d2e033")}</span>
+          <span className="badge" data-testid="terminal-badge-inactif">
+            {t("ui.components.TerminalPanel.inactif_d2e033")}
+          </span>
         </div>
         {emptyAction ? (
           <div role="status" data-testid="terminal-empty-state">
@@ -724,6 +726,7 @@ export function TerminalPanel({
               title={emptyTitle ?? emptyLabel}
               {...(emptyTitle ? { description: emptyLabel } : {})}
               action={emptyAction}
+              testId="terminal-empty-empty-title-empty-label"
             />
           </div>
         ) : (
@@ -845,7 +848,7 @@ export function TerminalPanel({
         </div>
         {showInput ? (
           <div className="header-meta">
-            <span className="badge" role="status">
+            <span className="badge" role="status" data-testid="terminal-alert-item-l848">
               {statusMessage}
             </span>
           </div>
@@ -948,7 +951,9 @@ export function TerminalPanel({
         className="ovpt-disclosure local-disclosure terminal-text-view"
         {...(emulatorUnavailable ? { open: true } : {})}
       >
-        <summary>{t("ui.components.TerminalPanel.sortie_en_texte_91837b")}</summary>
+        <summary data-testid="terminal-disclosure-sortie-en-texte">
+          {t("ui.components.TerminalPanel.sortie_en_texte_91837b")}
+        </summary>
         <pre
           className="mono space-code-preview"
           aria-label={t("ui.components.TerminalPanel.journal_textuel_borne_du_ter_aeedb4")}
@@ -964,6 +969,7 @@ export function TerminalPanel({
             event.preventDefault();
             void handleSendCommand();
           }}
+          data-testid="terminal-form-item-l961"
         >
           <label className="space-field">
             <span>{t("ui.components.TerminalPanel.commande_478443")}</span>
@@ -985,6 +991,7 @@ export function TerminalPanel({
             className="control-button control-button-primary"
             isPending={isSending}
             isDisabled={!canSend}
+            data-testid="terminal-btn-envoyer-au-terminal"
           >
             {t("ui.components.TerminalPanel.envoyer_au_terminal_ca5742")}{" "}
           </Button>
@@ -1002,6 +1009,7 @@ export function TerminalPanel({
             onPress={() => {
               runtime.openTerminalActivity();
             }}
+            data-testid="terminal-btn-ouvrir-dans-activite-et-term"
           >
             {t("ui.components.TerminalPanel.ouvrir_dans_activite_et_term_dd653c")}{" "}
           </Button>

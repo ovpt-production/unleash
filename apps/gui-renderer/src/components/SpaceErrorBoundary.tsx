@@ -29,7 +29,7 @@ function SpaceErrorFallback({
 }) {
   const { t } = useI18n();
   return (
-    <section className="space-error-boundary" role="alert">
+    <section className="space-error-boundary" role="alert" data-testid="space-error-boundary-alert">
       <h2>
         {spaceLabel
           ? t("errorBoundary.titleWithSpace", { space: spaceLabel })
@@ -37,18 +37,28 @@ function SpaceErrorFallback({
       </h2>
       <p className="space-error-boundary-detail">{t("errorBoundary.detail")}</p>
       <div className="space-error-boundary-actions">
-        <Button className="control-button control-button-primary" onPress={onRetry}>
+        <Button
+          className="control-button control-button-primary"
+          data-testid="space-error-boundary-btn-retry"
+          onPress={onRetry}
+        >
           {t("errorBoundary.retry")}
         </Button>
         {onReturnHome ? (
-          <Button className="control-button" onPress={onReturnHome}>
+          <Button
+            className="control-button"
+            data-testid="space-error-boundary-btn-return-home"
+            onPress={onReturnHome}
+          >
             {t("errorBoundary.returnHome")}
           </Button>
         ) : null}
       </div>
       {errorMessage ? (
         <details className="space-muted">
-          <summary>{t("errorBoundary.technicalDetails")}</summary>
+          <summary data-testid="space-error-boundary-disclosure-details">
+            {t("errorBoundary.technicalDetails")}
+          </summary>
           <code className="mono">{errorMessage}</code>
         </details>
       ) : null}

@@ -904,7 +904,11 @@ export function StudioSpace({
           title={t("ui.spaces.StudioSpace.atelier_competences_e72167")}
           description={t("ui.spaces.StudioSpace.verification_du_mode_de_gest_90f585")}
         />
-        <p role="status" className="space-muted">
+        <p
+          role="status"
+          className="space-muted"
+          data-testid="studio-alert-chargement-du-catalogue-de-c"
+        >
           {t("ui.spaces.StudioSpace.chargement_du_catalogue_de_c_79573f")}{" "}
         </p>
       </section>
@@ -1062,6 +1066,7 @@ export function StudioSpace({
                 onChange={(event) => {
                   setSearch(event.currentTarget.value);
                 }}
+                data-testid="studio-input-item-l1057"
               />
             </label>
             {isTruncated ? (
@@ -1101,7 +1106,7 @@ export function StudioSpace({
         ) : null}
 
         {syncError ? (
-          <div className="space-warning-box" role="alert">
+          <div className="space-warning-box" role="alert" data-testid="studio-alert-item-l1104">
             <span>{syncError}</span>
           </div>
         ) : null}
@@ -1121,6 +1126,7 @@ export function StudioSpace({
                 onPress={() => {
                   handleSelectSyncedSkill(null);
                 }}
+                data-testid="studio-btn-revenir-au-catalogue"
               >
                 {t("ui.spaces.StudioSpace.revenir_au_catalogue_f91707")}{" "}
               </Button>
@@ -1140,6 +1146,7 @@ export function StudioSpace({
                 onPress={() => {
                   setSearch("");
                 }}
+                data-testid="studio-btn-effacer-le-filtre"
               >
                 {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
               </Button>
@@ -1148,7 +1155,11 @@ export function StudioSpace({
         ) : null}
 
         {isInitialLoading ? (
-          <p role="status" className="space-muted">
+          <p
+            role="status"
+            className="space-muted"
+            data-testid="studio-alert-chargement-des-competences-s"
+          >
             {t("ui.spaces.StudioSpace.chargement_des_competences_s_b4a7d9")}{" "}
           </p>
         ) : isErrorWithoutData ? (
@@ -1159,7 +1170,12 @@ export function StudioSpace({
                 t("ui.spaces.StudioSpace.impossible_de_lire_la_copie__a7e860")}
             </p>
             <div className="space-actions">
-              <Button className="control-button" isDisabled={syncing} onPress={handleManualSync}>
+              <Button
+                className="control-button"
+                isDisabled={syncing}
+                onPress={handleManualSync}
+                data-testid="studio-btn-reessayer-la-lecture"
+              >
                 {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
               </Button>
             </div>
@@ -1177,12 +1193,14 @@ export function StudioSpace({
                     target="_blank"
                     rel="noopener noreferrer"
                     className="control-button control-button-primary"
+                    data-testid="studio-link-item-l1175"
                   >
                     <span>{t("ui.spaces.StudioSpace.ouvrir_l_atelier_competences_b3fe31")}</span>
                     <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
                   </a>
                 ) : undefined
               }
+              testId="studio-empty-aucune-competence-publiee-po"
             />
           </div>
         ) : filteredSyncedSkills.length === 0 ? (
@@ -1200,6 +1218,7 @@ export function StudioSpace({
                 onPress={() => {
                   setSearch("");
                 }}
+                data-testid="studio-btn-effacer-le-filtre-2"
               >
                 {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
               </Button>
@@ -1225,7 +1244,9 @@ export function StudioSpace({
                           {t("ui.components.VersionBadge.version_2da600")} {entry.version}
                         </span>
                       </div>
-                      <span className="badge badge-success">AIFM</span>
+                      <span className="badge badge-success" data-testid="studio-badge-aifm">
+                        AIFM
+                      </span>
                     </div>
                     {entry.description ? (
                       <p className="space-subtitle">{entry.description}</p>
@@ -1236,7 +1257,11 @@ export function StudioSpace({
                         aria-label={t("ui.spaces.StudioSpace.declencheurs_aeedf5")}
                       >
                         {entry.triggers.map((trigger) => (
-                          <span key={trigger} className="badge">
+                          <span
+                            key={trigger}
+                            className="badge"
+                            data-testid="studio-badge-item-l1239"
+                          >
                             {trigger}
                           </span>
                         ))}
@@ -1271,6 +1296,7 @@ export function StudioSpace({
                         onPress={() => {
                           handleSelectSyncedSkill(expanded ? null : entry.id);
                         }}
+                        data-testid="studio-btn-masquer-les-consignes"
                       >
                         {expanded
                           ? t("ui.spaces.StudioSpace.masquer_les_consignes_bf6908")
@@ -1344,6 +1370,7 @@ export function StudioSpace({
                             : { kind: "skill", key },
                         );
                       }}
+                      data-testid="studio-btn-voir-les-consignes-et-le-con"
                     >
                       {t("ui.spaces.StudioSpace.voir_les_consignes_et_le_con_949a2c")}{" "}
                     </Button>
@@ -1411,6 +1438,7 @@ export function StudioSpace({
                                 return next;
                               });
                             }}
+                            data-testid="studio-input-item-l1399"
                           />
                         </label>
                         <div className="space-actions">
@@ -1427,6 +1455,7 @@ export function StudioSpace({
                                     customReason.trim() || "Dépréciation demandée depuis l’atelier",
                                 });
                               }}
+                              data-testid="studio-btn-deprecier-la-version"
                             >
                               {t("ui.spaces.StudioSpace.deprecier_la_version_6316ae")}{" "}
                             </Button>
@@ -1443,6 +1472,7 @@ export function StudioSpace({
                                   customReason.trim() || "Révocation demandée depuis l’atelier",
                               });
                             }}
+                            data-testid="studio-btn-revoquer-la-version"
                           >
                             {t("ui.spaces.StudioSpace.revoquer_la_version_568d29")}{" "}
                           </Button>
@@ -1479,6 +1509,7 @@ export function StudioSpace({
                     history: prev.history.slice(0, -1),
                   }));
                 }}
+                data-testid="studio-btn-page-precedente"
               >
                 {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
               </Button>
@@ -1489,6 +1520,7 @@ export function StudioSpace({
                 onPress={() => {
                   setSkillPagination({ cursor: null, history: [] });
                 }}
+                data-testid="studio-btn-premiere-page"
               >
                 {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
               </Button>
@@ -1503,6 +1535,7 @@ export function StudioSpace({
                     history: [...prev.history, prev.cursor],
                   }));
                 }}
+                data-testid="studio-btn-page-suivante"
               >
                 {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
               </Button>
@@ -1566,6 +1599,7 @@ export function StudioSpace({
                               : { kind: "role", key },
                           );
                         }}
+                        data-testid="studio-btn-voir-le-role-et-ses-autorisa"
                       >
                         {t("ui.spaces.StudioSpace.voir_le_role_et_ses_autorisa_059199")}{" "}
                       </Button>
@@ -1657,7 +1691,7 @@ export function StudioSpace({
                           setOpenRoleLifecycleKey(event.currentTarget.open ? key : null);
                         }}
                       >
-                        <summary>
+                        <summary data-testid="studio-disclosure-valider-et-publier">
                           {t("ui.spaces.StudioSpace.valider_et_publier_714b57")} {entry.id}
                         </summary>
                         <div className="catalog-details-body">
@@ -1720,6 +1754,7 @@ export function StudioSpace({
                               emptyMessage={t(
                                 "ui.spaces.StudioSpace.aucun_recu_de_decouverte_dan_9b4824",
                               )}
+                              testId="studio-field-recu-de-decouverte-pour-p0"
                             />
                           ) : (
                             <p className="catalog-caption" role="note">
@@ -1778,6 +1813,7 @@ export function StudioSpace({
                     history: prev.history.slice(0, -1),
                   }));
                 }}
+                data-testid="studio-btn-page-precedente-2"
               >
                 {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
               </Button>
@@ -1788,6 +1824,7 @@ export function StudioSpace({
                 onPress={() => {
                   setRolePagination({ cursor: null, history: [] });
                 }}
+                data-testid="studio-btn-premiere-page-2"
               >
                 {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
               </Button>
@@ -1802,6 +1839,7 @@ export function StudioSpace({
                     history: [...prev.history, prev.cursor],
                   }));
                 }}
+                data-testid="studio-btn-page-suivante-2"
               >
                 {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
               </Button>
@@ -1832,7 +1870,11 @@ export function StudioSpace({
         title={t("ui.spaces.StudioSpace.atelier_competences_e72167")}
         description={t("ui.spaces.StudioSpace.preparez_les_consignes_que_v_a495ae")}
         actions={
-          <Button className="control-button" onPress={refresh}>
+          <Button
+            className="control-button"
+            onPress={refresh}
+            data-testid="studio-btn-actualiser-le-registre"
+          >
             {t("ui.spaces.StudioSpace.actualiser_le_registre_6086b1")}{" "}
           </Button>
         }
@@ -1848,6 +1890,7 @@ export function StudioSpace({
           options={names}
           allowCustomValue
           clearable
+          testId="studio-field-rechercher-une-competence-ou"
         />
         <p className="catalog-caption" data-testid="studio-active-scope">
           {t("ui.spaces.StudioSpace.portee_consultee_fe96d7")}{" "}
@@ -1863,7 +1906,11 @@ export function StudioSpace({
         >
           <h3>{t("nav.enterprise.skills")}</h3>
           {skillsRefreshing ? (
-            <p role="status" className="catalog-caption">
+            <p
+              role="status"
+              className="catalog-caption"
+              data-testid="studio-alert-actualisation-des-competence"
+            >
               {t("ui.spaces.StudioSpace.actualisation_des_competence_aa42a0")}{" "}
             </p>
           ) : null}
@@ -1871,7 +1918,9 @@ export function StudioSpace({
             renderSkillsList(skillsPage)
           ) : skillsRefreshing && skillsPage ? (
             <div className="catalog-stack">
-              <p className="space-empty-note">{emptySkillsLabel}</p>
+              <p className="space-empty-note" data-testid="studio-view-item-l1874">
+                {emptySkillsLabel}
+              </p>
               {debouncedSearch ? (
                 <div className="space-actions">
                   <Button
@@ -1879,6 +1928,7 @@ export function StudioSpace({
                     onPress={() => {
                       setSearch("");
                     }}
+                    data-testid="studio-btn-effacer-le-filtre-3"
                   >
                     {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                   </Button>
@@ -1894,6 +1944,7 @@ export function StudioSpace({
                 loadingLabel={t("ui.spaces.StudioSpace.chargement_des_competences_ff88a2")}
                 errorLabel={t("ui.spaces.StudioSpace.impossible_de_charger_les_co_213f9f")}
                 onRetry={refresh}
+                testId="studio-query-item-l1890"
               >
                 {(page) => renderSkillsList(page)}
               </QueryStateView>
@@ -1913,6 +1964,7 @@ export function StudioSpace({
                           history: prev.history.slice(0, -1),
                         }));
                       }}
+                      data-testid="studio-btn-page-precedente-3"
                     >
                       {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                     </Button>
@@ -1923,6 +1975,7 @@ export function StudioSpace({
                       onPress={() => {
                         setSkillPagination({ cursor: null, history: [] });
                       }}
+                      data-testid="studio-btn-premiere-page-3"
                     >
                       {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                     </Button>
@@ -1975,7 +2028,11 @@ export function StudioSpace({
         >
           <h3>{t("ui.spaces.StudioSpace.roles_df3183")}</h3>
           {rolesRefreshing ? (
-            <p role="status" className="catalog-caption">
+            <p
+              role="status"
+              className="catalog-caption"
+              data-testid="studio-alert-actualisation-des-roles"
+            >
               {t("ui.spaces.StudioSpace.actualisation_des_roles_9bb477")}{" "}
             </p>
           ) : null}
@@ -1983,7 +2040,9 @@ export function StudioSpace({
             renderRolesList(rolesPage)
           ) : rolesRefreshing && rolesPage ? (
             <div className="catalog-stack">
-              <p className="space-empty-note">{emptyRolesLabel}</p>
+              <p className="space-empty-note" data-testid="studio-view-item-l1986">
+                {emptyRolesLabel}
+              </p>
               {debouncedSearch ? (
                 <div className="space-actions">
                   <Button
@@ -1991,6 +2050,7 @@ export function StudioSpace({
                     onPress={() => {
                       setSearch("");
                     }}
+                    data-testid="studio-btn-effacer-le-filtre-4"
                   >
                     {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                   </Button>
@@ -2006,6 +2066,7 @@ export function StudioSpace({
                 loadingLabel={t("ui.spaces.AgentDelegationForm.chargement_des_roles_a26c21")}
                 errorLabel={t("ui.spaces.StudioSpace.impossible_de_charger_les_ro_8d2341")}
                 onRetry={refresh}
+                testId="studio-query-item-l2002"
               >
                 {(page) => renderRolesList(page)}
               </QueryStateView>
@@ -2025,6 +2086,7 @@ export function StudioSpace({
                           history: prev.history.slice(0, -1),
                         }));
                       }}
+                      data-testid="studio-btn-page-precedente-4"
                     >
                       {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                     </Button>
@@ -2035,6 +2097,7 @@ export function StudioSpace({
                       onPress={() => {
                         setRolePagination({ cursor: null, history: [] });
                       }}
+                      data-testid="studio-btn-premiere-page-4"
                     >
                       {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                     </Button>
@@ -2065,6 +2128,7 @@ export function StudioSpace({
               value={roleName}
               onValueChange={setRoleName}
               allowCustomValue
+              testId="studio-field-nom-du-role"
             />
             <SmartField
               label={t("ui.components.HierarchyInspector.niveau_hierarchique_713918")}
@@ -2075,6 +2139,7 @@ export function StudioSpace({
                   setRoleLevel(next);
                 }
               }}
+              testId="studio-field-niveau-hierarchique"
             />
             <SmartField
               label={t("ui.spaces.StudioSpace.competence_associee_914c34")}
@@ -2092,6 +2157,7 @@ export function StudioSpace({
               emptyMessage={t("ui.spaces.StudioSpace.aucune_competence_publiee_da_a4e41f", {
                 p0: activeScopeSummary,
               })}
+              testId="studio-field-competence-associee"
             />
             {eligibleRoleSkill ? (
               <p className="catalog-caption" data-testid="role-selected-skill-summary">
@@ -2143,6 +2209,7 @@ export function StudioSpace({
                     },
                   });
                 }}
+                data-testid="studio-btn-creer-le-brouillon-de-role"
               >
                 {t("ui.spaces.StudioSpace.creer_le_brouillon_de_role_8a3c1f")}{" "}
               </Button>

@@ -244,7 +244,11 @@ export function AgentTreePanel({
             {compact ? (
               <>
                 {t("ui.components.AgentTreePanel.agents_du_projet_c842cb")}{" "}
-                <span className="badge ui-title-count" aria-hidden="true">
+                <span
+                  className="badge ui-title-count"
+                  aria-hidden="true"
+                  data-testid="agent-tree-badge-item-l247"
+                >
                   {agents.length}
                 </span>
               </>
@@ -255,25 +259,34 @@ export function AgentTreePanel({
             )}
           </h2>
           <div className="header-meta panel-meta-offset" data-testid="agent-tree-summary-badges">
-            <span className={activeCount > 0 ? "badge badge-success" : "badge"}>
+            <span
+              className={activeCount > 0 ? "badge badge-success" : "badge"}
+              data-testid="agent-tree-badge-actifs"
+            >
               {t("ui.components.AgentTreePanel.actifs_3cc7b0")} {activeCount}
             </span>
-            <span className="badge">
+            <span className="badge" data-testid="agent-tree-badge-dormants">
               {t("ui.components.AgentTreePanel.dormants_b426d3")} {dormantCount}
             </span>
-            <span className={blockedCount > 0 ? "badge badge-danger" : "badge"}>
+            <span
+              className={blockedCount > 0 ? "badge badge-danger" : "badge"}
+              data-testid="agent-tree-badge-bloques"
+            >
               {t("ui.components.AgentTreePanel.bloques_f959be")} {blockedCount}
             </span>
-            <span className={errorCount > 0 ? "badge badge-danger" : "badge"}>
+            <span
+              className={errorCount > 0 ? "badge badge-danger" : "badge"}
+              data-testid="agent-tree-badge-en-erreur"
+            >
               {t("ui.components.AgentTreePanel.en_erreur_38b881")} {errorCount}
             </span>
             {waitingCount > 0 ? (
-              <span className="badge badge-attention">
+              <span className="badge badge-attention" data-testid="agent-tree-badge-en-attente">
                 {t("ui.components.AgentTreePanel.en_attente_43e36b")} {waitingCount}
               </span>
             ) : null}
             {otherCount > 0 ? (
-              <span className="badge">
+              <span className="badge" data-testid="agent-tree-badge-autres">
                 {t("ui.components.AgentTreePanel.autres_6cd51c")} {otherCount}
               </span>
             ) : null}
@@ -290,6 +303,7 @@ export function AgentTreePanel({
                         ? "badge badge-attention"
                         : "badge badge-success"
                 }
+                data-testid="agent-tree-badge-pool-global-max-reserve"
               >
                 {t("ui.components.AgentTreePanel.pool_global_572380")} {pool.activeSlots}/
                 {pool.configuredLimit} (max {pool.hardMaxLimit}
@@ -298,7 +312,7 @@ export function AgentTreePanel({
                 {pool.queuedCount !== null ? `, file ${String(pool.queuedCount)}` : ", file —"})
               </span>
             ) : (
-              <span className="badge">
+              <span className="badge" data-testid="agent-tree-badge-pool-global-indisponible">
                 {t("ui.components.AgentTreePanel.pool_global_indisponible_b0a4fa")}
               </span>
             )}
@@ -314,6 +328,7 @@ export function AgentTreePanel({
               setCommittedFilter(nextValue);
             }
           }}
+          data-testid="agent-tree-input-effacer"
         >
           <Label className="filter-label">
             {t("ui.components.AgentTreePanel.filtre_agents_89999a")}
@@ -338,6 +353,7 @@ export function AgentTreePanel({
                 setFilterInput("");
                 setCommittedFilter("");
               }}
+              data-testid="agent-tree-btn-effacer"
             >
               {t("ui.components.AgentTreePanel.effacer_fe23de")}{" "}
             </button>
@@ -366,6 +382,7 @@ export function AgentTreePanel({
                 ? t("ui.components.AgentTreePanel.aucun_agent_n_est_actuelleme_763c11")
                 : t("ui.components.AgentTreePanel.creez_un_agent_strategique_n_75416a")
             }
+            testId="agent-tree-empty-aucun-agent-logique-enregist"
           />
         </div>
       ) : visibleAgents.length === 0 ? (
@@ -383,10 +400,12 @@ export function AgentTreePanel({
                   setFilterInput("");
                   setCommittedFilter("");
                 }}
+                data-testid="agent-tree-btn-effacer-le-filtre"
               >
                 {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
               </button>
             }
+            testId="agent-tree-empty-aucun-agent-ne-correspond-a"
           />
         </div>
       ) : (
@@ -481,6 +500,7 @@ export function AgentTreePanel({
                           event.stopPropagation();
                           toggleCollapse(agent.id);
                         }}
+                        data-testid="agent-tree-btn-deplier-p0"
                       >
                         {isCollapsed ? "+" : "−"}
                       </button>
@@ -489,7 +509,9 @@ export function AgentTreePanel({
                         ·
                       </span>
                     )}
-                    <span className="badge">{agent.level}</span>
+                    <span className="badge" data-testid="agent-tree-badge-item-l492">
+                      {agent.level}
+                    </span>
                     <span className="agent-tree-name" title={agent.name}>
                       {name}
                     </span>
@@ -508,6 +530,7 @@ export function AgentTreePanel({
                               ? "badge-attention"
                               : ""
                       }`}
+                      data-testid="agent-tree-badge-execution"
                     >
                       {formatEnumLabel(agent.logicalState)}{" "}
                       {t("ui.components.AgentTreePanel.execution_39cdf0")}{" "}

@@ -157,6 +157,7 @@ export function AgentGovernanceActions({
               onChange={(event) => {
                 setReason(event.currentTarget.value);
               }}
+              data-testid="agent-governance-actions-input-item-l149"
             />
           </label>
           {lockReason ? <p className="space-muted">{lockReason}</p> : null}
@@ -168,6 +169,7 @@ export function AgentGovernanceActions({
                 onPress={() => {
                   act("ResumeSubject");
                 }}
+                data-testid="agent-governance-actions-btn-reprendre-cet-agent"
               >
                 {t("ui.components.AgentGovernanceActions.reprendre_cet_agent_3b2e96")}{" "}
               </Button>
@@ -178,6 +180,7 @@ export function AgentGovernanceActions({
                 onPress={() => {
                   act("SuspendSubject");
                 }}
+                data-testid="agent-governance-actions-btn-suspendre-cet-agent"
               >
                 {t("ui.components.AgentGovernanceActions.suspendre_cet_agent_f65ee3")}{" "}
               </Button>
@@ -191,6 +194,7 @@ export function AgentGovernanceActions({
                 openedRevisionRef.current = governance.revision;
                 setConfirmRevokeOpen(true);
               }}
+              data-testid="agent-governance-actions-btn-revoquer-l-acces-de-cet-agen"
             >
               {t("ui.components.AgentGovernanceActions.revoquer_l_acces_de_cet_agen_22b403")}{" "}
             </Button>

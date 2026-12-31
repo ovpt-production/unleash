@@ -426,6 +426,7 @@ export const TopBar = memo(function TopBar(props: Props) {
       ref={bar}
       className="top-header project-topbar"
       aria-label={t("topbar.ariaLabel")}
+      data-testid="topbar-header"
       data-enterprise-mode={isEnterpriseMode ? "true" : undefined}
       data-single-row-mobile="true"
     >
@@ -433,6 +434,7 @@ export const TopBar = memo(function TopBar(props: Props) {
         <button
           type="button"
           className="shell-icon-button"
+          data-testid="topbar-nav-menu-btn"
           aria-label={t("topbar.navMenu")}
           aria-expanded={props.navExpanded}
           aria-controls={props.navExpanded ? "shell-navigation" : undefined}
@@ -584,6 +586,7 @@ export const TopBar = memo(function TopBar(props: Props) {
                     }
                   >
                     <SmartField
+                      testId="top-bar-field-active-project"
                       label={t("topbar.activeProject")}
                       placeholder={t("topbar.chooseProject")}
                       options={projectOptions}
@@ -676,11 +679,16 @@ export const TopBar = memo(function TopBar(props: Props) {
                           setInlineProjectOpen(false);
                           setInlineProjectError(null);
                         }}
+                        data-testid="top-bar-btn-inline-project-cancel"
                       >
                         {t("m321.topbar.inlineProjectCancel")}
                       </button>
                       {inlineProjectError ? (
-                        <span className="space-error-box" role="alert">
+                        <span
+                          className="space-error-box"
+                          role="alert"
+                          data-testid="top-bar-alert-item-l686"
+                        >
                           {inlineProjectError}
                         </span>
                       ) : null}
@@ -695,6 +703,7 @@ export const TopBar = memo(function TopBar(props: Props) {
                       title={t("topbar.gitFolderTitle", { name: activeWorkspaceLabel })}
                     >
                       <SmartField
+                        testId="topbar-git-folder-field"
                         label={t("topbar.gitFolder")}
                         placeholder={
                           projectId ? t("topbar.chooseGitFolder") : t("topbar.selectProjectFirst")
@@ -827,6 +836,7 @@ export const TopBar = memo(function TopBar(props: Props) {
           aria-label={paletteAriaLabel}
           title={paletteAriaLabel}
           className="shell-icon-button shell-palette-trigger"
+          data-testid="topbar-command-palette-btn"
           onClick={props.onPalette}
         >
           <ShellIcon name="palette" />

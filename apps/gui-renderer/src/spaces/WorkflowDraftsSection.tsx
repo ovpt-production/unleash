@@ -2165,6 +2165,7 @@ export function WorkflowDraftsSection({
           onPress={() => {
             downloadLocalBackupJson();
           }}
+          data-testid="workflow-drafts-section-btn-reessayer-la-sauvegarde-json"
         >
           {t("ui.spaces.WorkflowDraftsSection.reessayer_la_sauvegarde_json_d16647")}{" "}
         </Button>
@@ -2331,6 +2332,7 @@ export function WorkflowDraftsSection({
                 }
                 resetDraft();
               }}
+              data-testid="workflow-drafts-section-btn-nouveau-brouillon"
             >
               {t("ui.spaces.SkillDraftEditor.nouveau_brouillon_e5cde1")}{" "}
             </Button>
@@ -2369,11 +2371,16 @@ export function WorkflowDraftsSection({
                     if (saved) activateDraftSource(buildWorkflowTierSource(preset));
                   });
                 }}
+                data-testid="workflow-drafts-section-btn-enregistrer-puis-charger-ce"
               >
                 {t("ui.spaces.WorkflowDraftsSection.enregistrer_puis_charger_ce__e3051c")}{" "}
               </Button>
             ) : null}
-            <Button className="control-button" onPress={downloadLocalBackupJson}>
+            <Button
+              className="control-button"
+              onPress={downloadLocalBackupJson}
+              data-testid="workflow-drafts-section-btn-conserver-une-copie-json"
+            >
               {t("ui.spaces.WorkflowDraftsSection.conserver_une_copie_json_c754da")}{" "}
             </Button>
             {pendingPresetReplace ? (
@@ -2384,6 +2391,7 @@ export function WorkflowDraftsSection({
                   setPendingPresetReplace(null);
                   activateDraftSource(buildWorkflowTierSource(preset));
                 }}
+                data-testid="workflow-drafts-section-btn-remplacer-sans-enregistrer"
               >
                 {t(
                   "ui.components.workflows.WorkflowTierGallery.remplacer_sans_enregistrer_0a0f83",
@@ -2397,6 +2405,7 @@ export function WorkflowDraftsSection({
               onClick={() => {
                 setPendingPresetReplace(null);
               }}
+              data-testid="workflow-drafts-section-btn-annuler"
             >
               {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </button>
@@ -2427,11 +2436,16 @@ export function WorkflowDraftsSection({
                     if (saved) resetDraft();
                   });
                 }}
+                data-testid="workflow-drafts-section-btn-enregistrer-puis-reinitialis"
               >
                 {t("ui.spaces.WorkflowDraftsSection.enregistrer_puis_reinitialis_4f32f0")}{" "}
               </Button>
             ) : null}
-            <Button className="control-button" onPress={downloadLocalBackupJson}>
+            <Button
+              className="control-button"
+              onPress={downloadLocalBackupJson}
+              data-testid="workflow-drafts-section-btn-conserver-une-copie-json-2"
+            >
               {t("ui.spaces.WorkflowDraftsSection.conserver_une_copie_json_c754da")}{" "}
             </Button>
             <Button
@@ -2440,6 +2454,7 @@ export function WorkflowDraftsSection({
                 setConfirmResetOpen(false);
                 resetDraft();
               }}
+              data-testid="workflow-drafts-section-btn-reinitialiser-sans-enregistr"
             >
               {t("ui.spaces.WorkflowDraftsSection.reinitialiser_sans_enregistr_728871")}{" "}
             </Button>
@@ -2450,6 +2465,7 @@ export function WorkflowDraftsSection({
               onClick={() => {
                 setConfirmResetOpen(false);
               }}
+              data-testid="workflow-drafts-section-btn-annuler-2"
             >
               {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </button>
@@ -2486,11 +2502,16 @@ export function WorkflowDraftsSection({
                     }
                   });
                 }}
+                data-testid="workflow-drafts-section-btn-enregistrer-puis-importer"
               >
                 {t("ui.spaces.WorkflowDraftsSection.enregistrer_puis_importer_2b4b67")}{" "}
               </Button>
             ) : null}
-            <Button className="control-button" onPress={downloadLocalBackupJson}>
+            <Button
+              className="control-button"
+              onPress={downloadLocalBackupJson}
+              data-testid="workflow-drafts-section-btn-conserver-une-copie-json-3"
+            >
               {t("ui.spaces.WorkflowDraftsSection.conserver_une_copie_json_c754da")}{" "}
             </Button>
             {pendingImportReplace ? (
@@ -2504,6 +2525,7 @@ export function WorkflowDraftsSection({
                     preserveOnCreateFailure: true,
                   });
                 }}
+                data-testid="workflow-drafts-section-btn-importer-sans-enregistrer"
               >
                 {t("ui.spaces.WorkflowDraftsSection.importer_sans_enregistrer_540c86")}{" "}
               </Button>
@@ -2515,6 +2537,7 @@ export function WorkflowDraftsSection({
               onClick={() => {
                 setPendingImportReplace(null);
               }}
+              data-testid="workflow-drafts-section-btn-annuler-3"
             >
               {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </button>
@@ -2552,11 +2575,16 @@ export function WorkflowDraftsSection({
                     if (saved) void loadDraft(nextTarget);
                   });
                 }}
+                data-testid="workflow-drafts-section-btn-enregistrer-puis-ouvrir"
               >
                 {t("ui.spaces.WorkflowDraftsSection.enregistrer_puis_ouvrir_abb1e5")}{" "}
               </Button>
             ) : null}
-            <Button className="control-button" onPress={downloadLocalBackupJson}>
+            <Button
+              className="control-button"
+              onPress={downloadLocalBackupJson}
+              data-testid="workflow-drafts-section-btn-conserver-une-copie-json-4"
+            >
               {t("ui.spaces.WorkflowDraftsSection.conserver_une_copie_json_c754da")}{" "}
             </Button>
             {pendingSwitchDraft ? (
@@ -2567,6 +2595,7 @@ export function WorkflowDraftsSection({
                   setPendingSwitchDraft(null);
                   void loadDraft(nextTarget);
                 }}
+                data-testid="workflow-drafts-section-btn-ouvrir-sans-enregistrer"
               >
                 {t("ui.spaces.WorkflowDraftsSection.ouvrir_sans_enregistrer_ddec20")}{" "}
               </Button>
@@ -2578,6 +2607,7 @@ export function WorkflowDraftsSection({
               onClick={() => {
                 setPendingSwitchDraft(null);
               }}
+              data-testid="workflow-drafts-section-btn-annuler-4"
             >
               {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </button>
@@ -2611,11 +2641,16 @@ export function WorkflowDraftsSection({
                     if (saved) applyCreatedDraftPayload(incoming);
                   });
                 }}
+                data-testid="workflow-drafts-section-btn-enregistrer-puis-ouvrir-le-n"
               >
                 {t("ui.spaces.WorkflowDraftsSection.enregistrer_puis_ouvrir_le_n_fbf684")}{" "}
               </Button>
             ) : null}
-            <Button className="control-button" onPress={downloadLocalBackupJson}>
+            <Button
+              className="control-button"
+              onPress={downloadLocalBackupJson}
+              data-testid="workflow-drafts-section-btn-conserver-une-copie-json-5"
+            >
               {t("ui.spaces.WorkflowDraftsSection.conserver_une_copie_json_c754da")}{" "}
             </Button>
             {pendingCreatedDraftReplace ? (
@@ -2626,6 +2661,7 @@ export function WorkflowDraftsSection({
                   setPendingCreatedDraftReplace(null);
                   applyCreatedDraftPayload(incoming);
                 }}
+                data-testid="workflow-drafts-section-btn-ouvrir-sans-enregistrer-2"
               >
                 {t("ui.spaces.WorkflowDraftsSection.ouvrir_sans_enregistrer_ddec20")}{" "}
               </Button>
@@ -2639,6 +2675,7 @@ export function WorkflowDraftsSection({
                 setPendingCreatedDraftReplace(null);
                 if (cancelled) onCreatedDraftConsumed?.(cancelled.nonce);
               }}
+              data-testid="workflow-drafts-section-btn-annuler-5"
             >
               {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </button>
@@ -2647,7 +2684,11 @@ export function WorkflowDraftsSection({
       </WorkflowActionConfirmModal>
 
       {markdownExportFailed ? (
-        <p className="space-error-box" role="alert">
+        <p
+          className="space-error-box"
+          role="alert"
+          data-testid="workflow-drafts-section-alert-le-dernier-telechargement-ma"
+        >
           {t("ui.spaces.WorkflowDraftsSection.le_dernier_telechargement_ma_7e9177")}{" "}
         </p>
       ) : null}
@@ -2677,7 +2718,7 @@ export function WorkflowDraftsSection({
           data-testid="workflow-workspace-scope-badge"
           title={workflowWorkspaceTooltip}
         >
-          <span className="badge">
+          <span className="badge" data-testid="workflow-drafts-section-badge-espace">
             {t("ui.spaces.WorkflowDraftsSection.espace_39ec26")} {workflowWorkspaceLabel}
           </span>{" "}
           <span>{workflowWorkspaceTooltip}</span>
@@ -2685,13 +2726,20 @@ export function WorkflowDraftsSection({
       ) : null}
 
       {!activeProject ? (
-        <p className="space-empty-note">
+        <p
+          className="space-empty-note"
+          data-testid="workflow-drafts-section-view-choisissez-un-projet-dans-la"
+        >
           {t("ui.spaces.WorkflowDraftsSection.choisissez_un_projet_dans_la_3279ce")}{" "}
         </p>
       ) : null}
 
       {pendingIntent ? (
-        <div className="space-receipt-card" role="status">
+        <div
+          className="space-receipt-card"
+          role="status"
+          data-testid="workflow-drafts-section-alert-item-l2694"
+        >
           <p>
             {t("ui.spaces.WorkflowDraftsSection.une_reponse_est_prete_a_deve_b0f9ac")}{" "}
             {dirty
@@ -2708,6 +2756,7 @@ export function WorkflowDraftsSection({
               setIntentEditedFromChat(false);
               setPendingIntent(null);
             }}
+            data-testid="workflow-drafts-section-btn-utiliser-la-reponse-pour-un"
           >
             {t("ui.spaces.WorkflowDraftsSection.utiliser_la_reponse_pour_un__952bb4")}{" "}
           </Button>
@@ -2737,11 +2786,16 @@ export function WorkflowDraftsSection({
                   setUrlDraftLoadState("loading");
                   void loadDraft(requestedUrlDraftId, undefined, { fromUrl: true });
                 }}
+                data-testid="workflow-drafts-section-btn-reessayer-la-lecture"
               >
                 {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
               </Button>
             ) : null}
-            <Button className="control-button control-button-primary" onPress={resetDraft}>
+            <Button
+              className="control-button control-button-primary"
+              onPress={resetDraft}
+              data-testid="workflow-drafts-section-btn-creer-un-nouveau-brouillon"
+            >
               {t("ui.spaces.WorkflowDraftsSection.creer_un_nouveau_brouillon_45c443")}{" "}
             </Button>
           </div>
@@ -2770,6 +2824,7 @@ export function WorkflowDraftsSection({
                 },
               });
             }}
+            data-testid="workflow-drafts-section-form-return-to-chat-session-lectu"
           >
             {intentSource ? (
               <div className="space-stack">
@@ -2788,7 +2843,7 @@ export function WorkflowDraftsSection({
                   </Button>
                 </div>
                 <details className="q20-tech-details">
-                  <summary>
+                  <summary data-testid="workflow-drafts-section-disclosure-intention-issue-d-une-repons">
                     {intentEditedFromChat
                       ? t("ui.spaces.WorkflowDraftsSection.intention_issue_d_une_repons_6b9781")
                       : t("ui.spaces.WorkflowDraftsSection.intention_issue_d_une_repons_2f341d")}
@@ -2815,6 +2870,7 @@ export function WorkflowDraftsSection({
                   setIntent(event.currentTarget.value);
                   if (intentSource) setIntentEditedFromChat(true);
                 }}
+                data-testid="workflow-drafts-section-input-item-l2805"
               />
             </label>
             {readOnlySession ? (
@@ -2848,6 +2904,7 @@ export function WorkflowDraftsSection({
                     setIntentSource(null);
                     setIntentEditedFromChat(false);
                   }}
+                  data-testid="workflow-drafts-section-btn-item-l2831"
                 >
                   {suggestion}
                 </Button>
@@ -2881,6 +2938,7 @@ export function WorkflowDraftsSection({
                         setIntentEditedFromChat(false);
                         setPendingIntentSuggestion(null);
                       }}
+                      data-testid="workflow-drafts-section-btn-remplacer-par-cet-exemple"
                     >
                       {t("ui.spaces.WorkflowDraftsSection.remplacer_par_cet_exemple_39f1a1")}{" "}
                     </Button>
@@ -2892,6 +2950,7 @@ export function WorkflowDraftsSection({
                     onClick={() => {
                       setPendingIntentSuggestion(null);
                     }}
+                    data-testid="workflow-drafts-section-btn-conserver-mon-texte"
                   >
                     {t("ui.spaces.WorkflowDraftsSection.conserver_mon_texte_e0d523")}{" "}
                   </button>
@@ -2903,6 +2962,7 @@ export function WorkflowDraftsSection({
               type="submit"
               isDisabled={!canCreateIntent}
               isPending={draftReadBusy || cmd.state.kind === "submitting"}
+              data-testid="workflow-drafts-section-btn-creer-le-brouillon"
             >
               {t("ui.spaces.SkillDraftEditor.creer_le_brouillon_7e5d27")}{" "}
             </Button>
@@ -2911,7 +2971,7 @@ export function WorkflowDraftsSection({
       ) : (
         <>
           <details className="q20-tech-details wf-tier-switcher">
-            <summary>
+            <summary data-testid="workflow-drafts-section-disclosure-charger-un-autre-modele-pret">
               {t("ui.spaces.WorkflowDraftsSection.charger_un_autre_modele_pret_bce258")}
             </summary>
             <WorkflowTierGallery
@@ -3009,12 +3069,20 @@ export function WorkflowDraftsSection({
             />
           ) : null}
           {dryRunMissingProjectError ? (
-            <p className="space-error-box" role="alert">
+            <p
+              className="space-error-box"
+              role="alert"
+              data-testid="workflow-drafts-section-alert-item-l3012"
+            >
               {dryRunMissingProjectError}
             </p>
           ) : null}
           {createAttemptFailed && draftRevision < 1 ? (
-            <div className="space-warning-box space-stack" role="alert">
+            <div
+              className="space-warning-box space-stack"
+              role="alert"
+              data-testid="workflow-drafts-section-alert-reessayer-la-creation-du-bro"
+            >
               <span>
                 {t("ui.spaces.WorkflowDraftsSection.la_creation_du_brouillon_cot_a97d2d")}{" "}
               </span>
@@ -3025,6 +3093,7 @@ export function WorkflowDraftsSection({
                   onPress={() => {
                     void persistDraftSource(activeProject);
                   }}
+                  data-testid="workflow-drafts-section-btn-reessayer-la-creation-du-bro"
                 >
                   {t("ui.spaces.WorkflowDraftsSection.reessayer_la_creation_du_bro_d03104")}{" "}
                 </Button>
@@ -3046,6 +3115,7 @@ export function WorkflowDraftsSection({
                         JSON.stringify({ ...definition, name: event.currentTarget.value }, null, 2),
                       );
                     }}
+                    data-testid="workflow-drafts-section-input-item-l3040"
                   />
                 </label>
               ) : null}
@@ -3068,6 +3138,7 @@ export function WorkflowDraftsSection({
                     setStage("review");
                   }
                 }}
+                data-testid="workflow-drafts-section-btn-continuer-vers-la-verificati"
               >
                 {t("ui.spaces.WorkflowDraftsSection.continuer_vers_la_verificati_d28bf6")}{" "}
               </Button>
@@ -3080,6 +3151,7 @@ export function WorkflowDraftsSection({
                 onPress={() => {
                   setStage("graph");
                 }}
+                data-testid="workflow-drafts-section-btn-revoir-les-etapes"
               >
                 {t("ui.spaces.WorkflowDraftsSection.revoir_les_etapes_368b51")}{" "}
               </Button>
@@ -3090,6 +3162,7 @@ export function WorkflowDraftsSection({
                   onPress={() => {
                     setStage("publish");
                   }}
+                  data-testid="workflow-drafts-section-btn-continuer-vers-la-publicatio"
                 >
                   {t("ui.spaces.WorkflowDraftsSection.continuer_vers_la_publicatio_28da20")}{" "}
                 </Button>
@@ -3099,6 +3172,7 @@ export function WorkflowDraftsSection({
                   <Button
                     className="control-button control-button-primary"
                     onPress={onNavigateRuns}
+                    data-testid="workflow-drafts-section-btn-voir-les-executions"
                   >
                     {t("ui.spaces.WorkflowDraftsSection.voir_les_executions_0ffaf4")}{" "}
                   </Button>
@@ -3108,6 +3182,7 @@ export function WorkflowDraftsSection({
                       clearValidation();
                       setStage("graph");
                     }}
+                    data-testid="workflow-drafts-section-btn-preparer-une-nouvelle-revisi"
                   >
                     {t("ui.spaces.WorkflowDraftsSection.preparer_une_nouvelle_revisi_6bf00a")}{" "}
                   </Button>
@@ -3117,7 +3192,11 @@ export function WorkflowDraftsSection({
           ) : null}
           {/* AUI-2893 : reprise explicite si review/publish atteint sans révision enregistrée */}
           {(stage === "review" || stage === "publish") && draftRevision < 1 ? (
-            <div className="space-warning-box space-stack" role="status">
+            <div
+              className="space-warning-box space-stack"
+              role="status"
+              data-testid="workflow-drafts-section-alert-creer-et-enregistrer-le-brou"
+            >
               <p>{t("ui.spaces.WorkflowDraftsSection.ce_brouillon_n_a_pas_encore__ebb7ad")} </p>
               {activeProject && !readOnlySession ? (
                 <Button
@@ -3126,6 +3205,7 @@ export function WorkflowDraftsSection({
                   onPress={() => {
                     void persistDraftSource(activeProject);
                   }}
+                  data-testid="workflow-drafts-section-btn-creer-et-enregistrer-le-brou"
                 >
                   {t("ui.spaces.WorkflowDraftsSection.creer_et_enregistrer_le_brou_c68c71")}{" "}
                 </Button>
@@ -3136,7 +3216,11 @@ export function WorkflowDraftsSection({
       )}
 
       {draftReadError && urlDraftLoadState !== "error" ? (
-        <p role="alert" className="space-error-box">
+        <p
+          role="alert"
+          className="space-error-box"
+          data-testid="workflow-drafts-section-alert-item-l3139"
+        >
           {draftReadError}
         </p>
       ) : null}
@@ -3151,6 +3235,7 @@ export function WorkflowDraftsSection({
               onPress={() => {
                 void loadDraft(activeDraftConflict.draftId);
               }}
+              data-testid="workflow-drafts-section-btn-relire-la-version-enregistre"
             >
               {t("ui.spaces.WorkflowDraftsSection.relire_la_version_enregistre_3d8dc1")}{" "}
             </Button>
@@ -3160,6 +3245,7 @@ export function WorkflowDraftsSection({
                 onPress={() => {
                   setDraftConflict(null);
                 }}
+                data-testid="workflow-drafts-section-btn-j-ai-conserve-mes-modificati"
               >
                 {t("ui.spaces.WorkflowDraftsSection.j_ai_conserve_mes_modificati_16d824")}{" "}
               </Button>
@@ -3188,7 +3274,11 @@ export function WorkflowDraftsSection({
           )}
         </div>
       ) : draftConflict && draftConflict.projectId === activeProject ? (
-        <div className="space-warning-box space-actions" role="status">
+        <div
+          className="space-warning-box space-actions"
+          role="status"
+          data-testid="workflow-drafts-section-alert-item-l3191"
+        >
           <span>
             {t("ui.spaces.WorkflowDraftsSection.un_conflit_non_acquitte_rest_52453d")}{" "}
             {String(draftConflict.failedRevision)}).
@@ -3198,6 +3288,7 @@ export function WorkflowDraftsSection({
             onPress={() => {
               requestLoadDraft(draftConflict.draftId, "le brouillon en conflit");
             }}
+            data-testid="workflow-drafts-section-btn-revenir-au-brouillon-en-conf"
           >
             {t("ui.spaces.WorkflowDraftsSection.revenir_au_brouillon_en_conf_275144")}{" "}
           </Button>
@@ -3206,6 +3297,7 @@ export function WorkflowDraftsSection({
             onPress={() => {
               setDraftConflict(null);
             }}
+            data-testid="workflow-drafts-section-btn-ecarter-la-copie-en-conflit"
           >
             {t("ui.spaces.WorkflowDraftsSection.ecarter_la_copie_en_conflit_3f7a20")}{" "}
           </Button>
@@ -3216,16 +3308,28 @@ export function WorkflowDraftsSection({
       {activeProject ? (
         <div className="space-stack" data-testid="workflow-drafts-catalog-status">
           {draftsRead.state === "loading" && draftRows.length === 0 ? (
-            <p className="space-muted" role="status">
+            <p
+              className="space-muted"
+              role="status"
+              data-testid="workflow-drafts-section-alert-chargement-des-brouillons-en"
+            >
               {t("ui.spaces.WorkflowDraftsSection.chargement_des_brouillons_en_a26547")}{" "}
             </p>
           ) : draftsRead.state === "error" ? (
-            <div className="space-error-box space-actions" role="alert">
+            <div
+              className="space-error-box space-actions"
+              role="alert"
+              data-testid="workflow-drafts-section-alert-item-l3223"
+            >
               <span>
                 {t("ui.spaces.WorkflowDraftsSection.impossible_de_charger_la_lis_6d050c")}{" "}
                 {draftsRead.message ?? "erreur de lecture"}.
               </span>
-              <Button className="control-button" onPress={refreshDraftsOnly}>
+              <Button
+                className="control-button"
+                onPress={refreshDraftsOnly}
+                data-testid="workflow-drafts-section-btn-reessayer-les-brouillons"
+              >
                 {t("ui.spaces.WorkflowDraftsSection.reessayer_les_brouillons_c93c69")}{" "}
               </Button>
             </div>
@@ -3247,6 +3351,7 @@ export function WorkflowDraftsSection({
               onValueChange={(selectedId) => {
                 if (selectedId) void loadDraft(selectedId);
               }}
+              testId="workflow-drafts-section-field-ouvrir-un-brouillon-enregist"
             />
           ) : null}
         </div>
@@ -3276,7 +3381,12 @@ export function WorkflowDraftsSection({
                   <div key={path} className="space-stack">
                     <div className="space-actions">
                       <code className="mono">{path}</code>
-                      <span className="badge">{statusBadge}</span>
+                      <span
+                        className="badge"
+                        data-testid="workflow-drafts-section-badge-item-l3279"
+                      >
+                        {statusBadge}
+                      </span>
                       <Button
                         className="control-button"
                         isDisabled={readOnlySession}
@@ -3286,6 +3396,7 @@ export function WorkflowDraftsSection({
                             jsonText: '[{"id": 1, "label": "exemple"}]',
                           });
                         }}
+                        data-testid="workflow-drafts-section-btn-preremplir-1-element"
                       >
                         {t("ui.spaces.WorkflowDraftsSection.preremplir_1_element_2c9683")}{" "}
                       </Button>
@@ -3295,6 +3406,7 @@ export function WorkflowDraftsSection({
                         onPress={() => {
                           updateLoopFixture(path, { mode: "empty", jsonText: "[]" });
                         }}
+                        data-testid="workflow-drafts-section-btn-tableau-vide"
                       >
                         {t("ui.spaces.WorkflowDraftsSection.tableau_vide_ed9367")}{" "}
                       </Button>
@@ -3304,6 +3416,7 @@ export function WorkflowDraftsSection({
                         onPress={() => {
                           updateLoopFixture(path, { mode: "absent", jsonText: entry.jsonText });
                         }}
+                        data-testid="workflow-drafts-section-btn-laisser-absente"
                       >
                         {t("ui.spaces.WorkflowDraftsSection.laisser_absente_4c482f")}{" "}
                       </Button>
@@ -3325,6 +3438,7 @@ export function WorkflowDraftsSection({
                               jsonText: event.currentTarget.value,
                             });
                           }}
+                          data-testid="workflow-drafts-section-input-item-l3316"
                         />
                       </label>
                     ) : null}
@@ -3332,7 +3446,11 @@ export function WorkflowDraftsSection({
                 );
               })}
               {loopFixtureError ? (
-                <p className="space-error-box" role="alert">
+                <p
+                  className="space-error-box"
+                  role="alert"
+                  data-testid="workflow-drafts-section-alert-item-l3335"
+                >
                   {loopFixtureError}
                 </p>
               ) : null}
@@ -3366,6 +3484,7 @@ export function WorkflowDraftsSection({
                   },
                 });
               }}
+              data-testid="workflow-drafts-section-btn-valider-brouillon"
             >
               {t("ui.spaces.WorkflowDraftsSection.valider_brouillon_47ec94")}{" "}
             </Button>
@@ -3405,6 +3524,7 @@ export function WorkflowDraftsSection({
                   },
                 });
               }}
+              data-testid="workflow-drafts-section-btn-simuler-fixtures"
             >
               {t("ui.spaces.WorkflowDraftsSection.simuler_fixtures_3fa3d5")}{" "}
             </Button>
@@ -3429,6 +3549,7 @@ export function WorkflowDraftsSection({
                   },
                 });
               }}
+              data-testid="workflow-drafts-section-btn-publier-version"
             >
               {t("ui.spaces.WorkflowDraftsSection.publier_version_417eb7")}{" "}
             </Button>
@@ -3584,7 +3705,9 @@ export function WorkflowDraftsSection({
                 : t("ui.spaces.WorkflowDraftsSection.invalide_publication_bloquee_6b4a16")}
             </strong>
             <details className="ovpt-disclosure q20-tech-details">
-              <summary>{t("ui.spaces.WorkflowDraftsSection.details_du_rapport_3a8433")}</summary>
+              <summary data-testid="workflow-drafts-section-disclosure-details-du-rapport">
+                {t("ui.spaces.WorkflowDraftsSection.details_du_rapport_3a8433")}
+              </summary>
               <p className="mono space-muted">{validationReport.validationReportId}</p>
               {validationReport.normalizedDigest ? (
                 <p className="mono space-muted">{validationReport.normalizedDigest}</p>
@@ -3597,7 +3720,7 @@ export function WorkflowDraftsSection({
                     <strong>{diag.message}</strong>
                     {diag.suggestion ? <p>{diag.suggestion}</p> : null}
                     <details className="ovpt-disclosure space-muted">
-                      <summary>
+                      <summary data-testid="workflow-drafts-section-disclosure-detail-technique-du-diagnost">
                         {t("ui.spaces.WorkflowDraftsSection.detail_technique_du_diagnost_8e5b25")}
                       </summary>
                       <code>
@@ -3613,13 +3736,21 @@ export function WorkflowDraftsSection({
       ) : null}
 
       {validationReadNotice ? (
-        <p className="badge badge-attention space-mt-2" role="status">
+        <p
+          className="badge badge-attention space-mt-2"
+          role="status"
+          data-testid="workflow-drafts-section-alert-item-l3616"
+        >
           {validationReadNotice}
         </p>
       ) : null}
 
       {simulationReadError ? (
-        <p className="badge badge-danger space-mt-2" role="alert">
+        <p
+          className="badge badge-danger space-mt-2"
+          role="alert"
+          data-testid="workflow-drafts-section-alert-lecture-simulation-impossibl"
+        >
           {t("ui.spaces.WorkflowDraftsSection.lecture_simulation_impossibl_eb4f10")}{" "}
           {simulationReadError}
         </p>
@@ -3698,7 +3829,7 @@ export function WorkflowDraftsSection({
       ) : null}
 
       <details className="ovpt-disclosure q20-tech-details workflow-editor" ref={expert}>
-        <summary>
+        <summary data-testid="workflow-drafts-section-disclosure-edition-avancee-et-controle">
           {t("ui.spaces.WorkflowDraftsSection.edition_avancee_et_controle__c0de71")}
         </summary>
         {runsStatus === "loading" && runs.length === 0 ? (
@@ -3720,6 +3851,7 @@ export function WorkflowDraftsSection({
               onPress={() => {
                 setRunsAttempt((n) => n + 1);
               }}
+              data-testid="workflow-drafts-section-btn-reessayer-la-lecture-des-exe"
             >
               {t("ui.spaces.WorkflowDraftsSection.reessayer_la_lecture_des_exe_d0ca18")}{" "}
             </Button>
@@ -3749,9 +3881,14 @@ export function WorkflowDraftsSection({
               onValueChange={(nextId) => {
                 setSelectedRunId(nextId || null);
               }}
+              testId="workflow-drafts-section-field-execution-a-controler"
             />
             {selectedRunMissing ? (
-              <p className="space-warning-box" role="status">
+              <p
+                className="space-warning-box"
+                role="status"
+                data-testid="workflow-drafts-section-alert-l-execution-precedemment-cho"
+              >
                 {t("ui.spaces.WorkflowDraftsSection.l_execution_precedemment_cho_bd7682")}{" "}
               </p>
             ) : null}
@@ -3771,6 +3908,7 @@ export function WorkflowDraftsSection({
                   onPress={() => {
                     void loadMoreRuns();
                   }}
+                  data-testid="workflow-drafts-section-btn-reessayer-la-page-suivante"
                 >
                   {t("ui.spaces.WorkflowDraftsSection.reessayer_la_page_suivante_17bdba")}{" "}
                 </Button>
@@ -3789,10 +3927,15 @@ export function WorkflowDraftsSection({
                   onPress={() => {
                     void loadMoreRuns();
                   }}
+                  data-testid="workflow-drafts-section-btn-charger-plus-d-executions"
                 >
                   {t("ui.components.HierarchyInspector.charger_plus_d_executions_636889")}{" "}
                 </Button>
-                <Button className="control-button" onPress={onNavigateRuns}>
+                <Button
+                  className="control-button"
+                  onPress={onNavigateRuns}
+                  data-testid="workflow-drafts-section-btn-voir-toutes-les-executions"
+                >
                   {t("ui.spaces.WorkflowDraftsSection.voir_toutes_les_executions_9fb27f")}{" "}
                 </Button>
               </div>
@@ -3817,6 +3960,7 @@ export function WorkflowDraftsSection({
               if (readOnlySession) return;
               updateSource(e.currentTarget.value);
             }}
+            data-testid="workflow-drafts-section-input-item-l3809"
           />
         </label>
 
@@ -3834,6 +3978,7 @@ export function WorkflowDraftsSection({
               if (!readOnlySession) setWorkflowId(next);
             }}
             allowCustomValue
+            testId="workflow-drafts-section-field-identifiant-workflow-a-publi"
           />
           <label className="space-field">
             <span>{t("ui.spaces.WorkflowDraftsSection.reference_du_rapport_de_vali_af2045")}</span>
@@ -3845,6 +3990,7 @@ export function WorkflowDraftsSection({
               onChange={(e) => {
                 if (!readOnlySession) setValidationReportId(e.currentTarget.value);
               }}
+              data-testid="workflow-drafts-section-input-item-l3840"
             />
           </label>
           <label className="space-field">
@@ -3857,6 +4003,7 @@ export function WorkflowDraftsSection({
               onChange={(e) => {
                 if (!readOnlySession) setNormalizedDigest(e.currentTarget.value);
               }}
+              data-testid="workflow-drafts-section-input-item-l3852"
             />
           </label>
           <label className="space-field">
@@ -3870,6 +4017,7 @@ export function WorkflowDraftsSection({
               onChange={(e) => {
                 if (!readOnlySession) setExpectedPrevVersion(Number(e.currentTarget.value) || 0);
               }}
+              data-testid="workflow-drafts-section-input-item-l3864"
             />
           </label>
         </div>
@@ -3893,6 +4041,7 @@ export function WorkflowDraftsSection({
                 payload: { source: { kind: "text", text: draftSource } },
               });
             }}
+            data-testid="workflow-drafts-section-btn-creer-un-brouillon-workflow"
           >
             {t("ui.spaces.WorkflowDraftsSection.creer_un_brouillon_workflow_586789")}{" "}
           </Button>
@@ -3915,6 +4064,7 @@ export function WorkflowDraftsSection({
                 payload: { text: draftSource },
               });
             }}
+            data-testid="workflow-drafts-section-btn-sauvegarder-brouillon"
           >
             {t("ui.spaces.WorkflowDraftsSection.sauvegarder_brouillon_3e7c01")}{" "}
           </Button>
@@ -3930,6 +4080,7 @@ export function WorkflowDraftsSection({
                 payload: {},
               });
             }}
+            data-testid="workflow-drafts-section-btn-normaliser-le-brouillon"
           >
             {t("ui.spaces.WorkflowDraftsSection.normaliser_le_brouillon_c80bfd")}{" "}
           </Button>
@@ -3945,6 +4096,7 @@ export function WorkflowDraftsSection({
               if (!activeProject || !selectedRun || !canPauseRun) return;
               void sendRunControlWithRetry("PauseRun", selectedRun);
             }}
+            data-testid="workflow-drafts-section-btn-mettre-en-pause"
           >
             {t("ui.components.WorkflowRunPanel.mettre_en_pause_4515da")}{" "}
           </Button>
@@ -3955,6 +4107,7 @@ export function WorkflowDraftsSection({
               if (!activeProject || !selectedRun || !canResumeRun) return;
               void sendRunControlWithRetry("ResumeRun", selectedRun);
             }}
+            data-testid="workflow-drafts-section-btn-reprendre-l-execution"
           >
             {t("ui.components.WorkflowRunPanel.reprendre_l_execution_32c618")}{" "}
           </Button>
@@ -3965,13 +4118,18 @@ export function WorkflowDraftsSection({
               if (!activeProject || !selectedRun || !canCancelRun) return;
               setConfirmCancelRunId(selectedRun.runId);
             }}
+            data-testid="workflow-drafts-section-btn-annuler-l-execution"
           >
             {t("ui.components.WorkflowRunPanel.annuler_l_execution_6bb017")}{" "}
           </Button>
         </div>
 
         {activeRunHasUnknownOutcome ? (
-          <p className="space-warning-box space-mt-1" role="status">
+          <p
+            className="space-warning-box space-mt-1"
+            role="status"
+            data-testid="workflow-drafts-section-alert-une-commande-precedente-sur"
+          >
             {t("ui.spaces.WorkflowDraftsSection.une_commande_precedente_sur__ca7d1f")}{" "}
           </p>
         ) : selectedRunStateHint ? (
@@ -4018,16 +4176,28 @@ export function WorkflowDraftsSection({
           <div className="panel-header">
             <h4>{t("ui.spaces.WorkflowDraftsSection.versions_publiees_5cf76f")}</h4>
             {workflowsRead.loadingMore ? (
-              <span className="space-muted" role="status">
+              <span
+                className="space-muted"
+                role="status"
+                data-testid="workflow-drafts-section-alert-chargement-des-pages-suivant"
+              >
                 {t("ui.spaces.WorkflowDraftsSection.chargement_des_pages_suivant_68a745")}{" "}
               </span>
             ) : null}
             {showMissingNavVersionWarning ? (
-              <p className="space-muted" role="status">
+              <p
+                className="space-muted"
+                role="status"
+                data-testid="workflow-drafts-section-alert-la-version-demandee-ne-figur"
+              >
                 {t("ui.spaces.WorkflowDraftsSection.la_version_demandee_ne_figur_2468d3")}{" "}
               </p>
             ) : null}
-            <Button className="control-button" onPress={refresh}>
+            <Button
+              className="control-button"
+              onPress={refresh}
+              data-testid="workflow-drafts-section-btn-actualiser-workflows"
+            >
               {t("ui.spaces.WorkflowDraftsSection.actualiser_workflows_85537f")}{" "}
             </Button>
           </div>
@@ -4048,6 +4218,7 @@ export function WorkflowDraftsSection({
                 onPress={() => {
                   setSelectedVersion(null);
                 }}
+                data-testid="workflow-drafts-section-btn-revenir-au-catalogue"
               >
                 {t("ui.spaces.StudioSpace.revenir_au_catalogue_f91707")}{" "}
               </Button>
@@ -4064,6 +4235,7 @@ export function WorkflowDraftsSection({
                 setVisibleCatalogCount(CATALOG_PAGE_SIZE);
               }}
               placeholder={t("ui.spaces.WorkflowDraftsSection.nom_ou_reference_du_workflow_2d2bd2")}
+              data-testid="workflow-drafts-section-input-rechercher-une-version-publi"
             />
           </label>
           <QueryStateView
@@ -4071,11 +4243,16 @@ export function WorkflowDraftsSection({
             emptyCheck={(items) => items.length === 0}
             emptyLabel={t("ui.spaces.WorkflowDraftsSection.aucune_version_publiee_dans__cedf36")}
             onRetry={refresh}
+            testId="workflow-drafts-section-query-item-l4069"
           >
             {() => {
               if (filteredWorkflows.length === 0) {
                 return (
-                  <div className="space-actions" role="status">
+                  <div
+                    className="space-actions"
+                    role="status"
+                    data-testid="workflow-drafts-section-alert-effacer-le-filtre"
+                  >
                     <p className="space-muted">
                       {t("ui.spaces.WorkflowDraftsSection.aucune_version_publiee_ne_co_651cd8")}
                     </p>
@@ -4085,6 +4262,7 @@ export function WorkflowDraftsSection({
                         onPress={() => {
                           setLibraryFilter("");
                         }}
+                        data-testid="workflow-drafts-section-btn-effacer-le-filtre"
                       >
                         {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                       </Button>
@@ -4122,7 +4300,12 @@ export function WorkflowDraftsSection({
                               {wf.id.slice(-8)}
                             </span>
                           ) : null}
-                          <span className="badge">{workflowStateLabel(wf.status)}</span>
+                          <span
+                            className="badge"
+                            data-testid="workflow-drafts-section-badge-item-l4125"
+                          >
+                            {workflowStateLabel(wf.status)}
+                          </span>
                           {wf.versionId ? (
                             <Button
                               className="control-button"
@@ -4140,6 +4323,7 @@ export function WorkflowDraftsSection({
                                   visible: current?.id === wf.versionId ? !current.visible : true,
                                 }));
                               }}
+                              data-testid="workflow-drafts-section-btn-action-verb-accessible-workf"
                             >
                               {actionVerb}
                             </Button>
@@ -4160,6 +4344,7 @@ export function WorkflowDraftsSection({
                         onPress={() => {
                           setVisibleCatalogCount((n) => n + CATALOG_PAGE_SIZE);
                         }}
+                        data-testid="workflow-drafts-section-btn-afficher-plus-de-versions"
                       >
                         {t("ui.spaces.WorkflowDraftsSection.afficher_plus_de_versions_9de28b")}{" "}
                       </Button>
@@ -4235,6 +4420,7 @@ export function WorkflowDraftsSection({
                     onPress={() => {
                       setLibraryFilter("");
                     }}
+                    data-testid="workflow-drafts-section-btn-effacer-le-filtre-2"
                   >
                     {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                   </Button>
@@ -4243,6 +4429,7 @@ export function WorkflowDraftsSection({
                     onPress={() => {
                       setSelectedVersion({ id: selectedPublished.versionId, visible: false });
                     }}
+                    data-testid="workflow-drafts-section-btn-masquer-le-graphe"
                   >
                     {t("ui.spaces.WorkflowDraftsSection.masquer_le_graphe_f8aef9")}{" "}
                   </Button>

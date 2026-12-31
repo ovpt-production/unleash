@@ -477,6 +477,7 @@ function ReportList({
             }
             onSelect(value || null);
           }}
+          testId="reports-field-rechercher-un-rapport"
         />
       ) : null}
       {totalPages > 1 ? (
@@ -497,6 +498,7 @@ function ReportList({
             onPress={() => {
               setWindowIndex((n) => Math.max(0, n - 1));
             }}
+            data-testid="reports-btn-afficher-les-precedents"
           >
             {t("ui.spaces.ReportsSpace.afficher_les_precedents_1980d2")}{" "}
           </Button>
@@ -506,6 +508,7 @@ function ReportList({
             onPress={() => {
               setWindowIndex((n) => Math.min(totalPages - 1, n + 1));
             }}
+            data-testid="reports-btn-afficher-les-suivants"
           >
             {t("ui.spaces.ReportsSpace.afficher_les_suivants_8cf364")}{" "}
           </Button>
@@ -520,6 +523,7 @@ function ReportList({
               onPress={() => {
                 onSelect(item.reportId);
               }}
+              data-testid="reports-btn-item-l517"
             >
               <span className="catalog-row-name">
                 <strong>{reportTitle(item.title, item.scope, item.reportId, projectName)}</strong>
@@ -1105,7 +1109,11 @@ export function ReportsSpace({
         description={t("ui.spaces.ReportsSpace.consultez_et_comparez_les_re_860406")}
         actions={
           <>
-            <Button className="control-button" onPress={refresh}>
+            <Button
+              className="control-button"
+              onPress={refresh}
+              data-testid="reports-btn-actualiser"
+            >
               {t("ui.components.HierarchyPanel.actualiser_9d3b2a")}{" "}
             </Button>
             <Button
@@ -1124,6 +1132,7 @@ export function ReportsSpace({
                     payload: { scope: "project" },
                   });
               }}
+              data-testid="reports-btn-creer-un-rapport"
             >
               {t("ui.spaces.ReportsSpace.creer_un_rapport_753ede")}{" "}
             </Button>
@@ -1174,7 +1183,9 @@ export function ReportsSpace({
             </p>
           ) : null}
           {selectedReportId && !listedReport && reportsRead.state === "ready" ? (
-            <p role="status">{t("ui.spaces.ReportsSpace.le_rapport_demande_est_absen_84c93e")} </p>
+            <p role="status" data-testid="reports-alert-le-rapport-demande-est-absen">
+              {t("ui.spaces.ReportsSpace.le_rapport_demande_est_absen_84c93e")}{" "}
+            </p>
           ) : null}
           {!activeProject ? (
             demoMode ? (
@@ -1182,14 +1193,18 @@ export function ReportsSpace({
                 {t("ui.spaces.ReportsSpace.le_rapport_d_exemple_est_ouv_76a682")}
               </p>
             ) : projectsDir.projectsRead.state === "error" ? (
-              <div role="alert" className="space-error-box">
+              <div role="alert" className="space-error-box" data-testid="reports-alert-item-l1185">
                 <span>{t("ui.spaces.ReportsSpace.impossible_de_charger_les_pr_f8c705")}</span>
-                <Button className="control-button" onPress={refresh}>
+                <Button
+                  className="control-button"
+                  onPress={refresh}
+                  data-testid="reports-btn-retry"
+                >
                   {t("errorBoundary.retry")}{" "}
                 </Button>
               </div>
             ) : (
-              <p className="catalog-empty">
+              <p className="catalog-empty" data-testid="reports-view-selectionnez-un-projet-pour">
                 {t("ui.spaces.ReportsSpace.selectionnez_un_projet_pour__400e48")}{" "}
               </p>
             )
@@ -1203,6 +1218,7 @@ export function ReportsSpace({
               onRetry={() => {
                 setAttempt((n) => n + 1);
               }}
+              testId="reports-query-item-l1197"
             >
               {({ next }) =>
                 reports.length === 0 ? (
@@ -1225,6 +1241,7 @@ export function ReportsSpace({
                           {t("ui.spaces.ReportsSpace.lancer_une_mission_pour_gene_e390d9")}{" "}
                         </Button>
                       }
+                      testId="reports-empty-aucun-rapport-pour-ce-projet"
                     />
                   </div>
                 ) : (
@@ -1245,6 +1262,7 @@ export function ReportsSpace({
                             previous: reports,
                           });
                         }}
+                        data-testid="reports-btn-charger-les-rapports-suivant"
                       >
                         {t("ui.spaces.ReportsSpace.charger_les_rapports_suivant_281cb5")}{" "}
                       </Button>
@@ -1260,7 +1278,11 @@ export function ReportsSpace({
           <div ref={reportReaderRef} tabIndex={-1} className="catalog-stack">
             {outcome ? <SnapshotSectionView section={outcome} /> : null}
             {reportId && snapshotReq && snapshotRead.state === "loading" && !effectiveAst ? (
-              <p role="status" className="catalog-pane">
+              <p
+                role="status"
+                className="catalog-pane"
+                data-testid="reports-alert-chargement-du-rapport"
+              >
                 {t("ui.spaces.ReportsSpace.chargement_du_rapport_e62fe7")}{" "}
               </p>
             ) : (
@@ -1289,13 +1311,17 @@ export function ReportsSpace({
               />
             )}
             {snapshot?.unavailableSections.length ? (
-              <p className="catalog-pane" role="status">
+              <p
+                className="catalog-pane"
+                role="status"
+                data-testid="reports-alert-sections-indisponibles-dans"
+              >
                 {t("ui.spaces.ReportsSpace.sections_indisponibles_dans__5a7aa1")}{" "}
                 {snapshot.unavailableSections.map(reportSectionLabel).join(", ")}.
               </p>
             ) : null}
             {snapshot?.missing.length ? (
-              <p className="catalog-pane" role="status">
+              <p className="catalog-pane" role="status" data-testid="reports-alert-item-l1298">
                 {snapshot.missing.length === 1
                   ? "Une source indisponible pour ce rapport."
                   : `${String(snapshot.missing.length)} sources indisponibles pour ce rapport.`}
@@ -1322,6 +1348,7 @@ export function ReportsSpace({
                       onChange={(event) => {
                         setExportFormat(event.currentTarget.value === "json" ? "json" : "markdown");
                       }}
+                      data-testid="reports-select-item-l1319"
                     >
                       <option value="markdown">
                         {t("ui.spaces.ReportsSpace.markdown_md_b8306d")}
@@ -1381,6 +1408,7 @@ export function ReportsSpace({
                         }
                       })();
                     }}
+                    data-testid="reports-btn-exporter"
                   >
                     {t("ui.spaces.ReportsSpace.exporter_0cd84b")}{" "}
                   </Button>
@@ -1616,6 +1644,7 @@ export function ReportsSpace({
                         onPress={() => {
                           void triggerExportDownload(activeExportArtifact);
                         }}
+                        data-testid="reports-btn-telecharger-le-document-expo"
                       >
                         {activeExportArtifact.resultRef?.startsWith("export:")
                           ? t("ui.spaces.ReportsSpace.telecharger_le_document_expo_0771b6")
@@ -1694,6 +1723,7 @@ export function ReportsSpace({
                               });
                             }
                           }}
+                          data-testid="reports-btn-reference-copiee"
                         >
                           {exportRefCopied
                             ? t("ui.spaces.ReportsSpace.reference_copiee_7265cc")
@@ -1738,6 +1768,7 @@ export function ReportsSpace({
                           onFocus={(event) => {
                             event.currentTarget.select();
                           }}
+                          data-testid="reports-input-reference-d-export-a-copier"
                         />
                       </div>
                     ) : null}
@@ -1763,9 +1794,15 @@ export function ReportsSpace({
                     {t("ui.spaces.ReportsSpace.la_demande_cree_un_brouillon_943f7f")}{" "}
                   </p>
                   {automationsRead.state === "loading" ? (
-                    <p role="status">{t("ui.spaces.ReportsSpace.lecture_du_catalogue_b72276")}</p>
+                    <p role="status" data-testid="reports-alert-lecture-du-catalogue">
+                      {t("ui.spaces.ReportsSpace.lecture_du_catalogue_b72276")}
+                    </p>
                   ) : automationsRead.state === "error" ? (
-                    <div role="alert" className="space-error-box">
+                    <div
+                      role="alert"
+                      className="space-error-box"
+                      data-testid="reports-alert-item-l1768"
+                    >
                       <span>
                         {t("ui.spaces.ReportsSpace.lecture_du_catalogue_impossi_105442")}{" "}
                         {repairTargets.length > 0
@@ -1777,6 +1814,7 @@ export function ReportsSpace({
                         onPress={() => {
                           setAutomationsAttempt((n) => n + 1);
                         }}
+                        data-testid="reports-btn-reessayer-le-catalogue"
                       >
                         {t(
                           "ui.components.workflows.AutomationDataTools.reessayer_le_catalogue_c4b0ac",
@@ -1792,11 +1830,15 @@ export function ReportsSpace({
                         {t("ui.spaces.ReportsSpace.la_version_cible_n_est_pas_e_0b8964")}{" "}
                       </p>
                     ) : selectedRepairAutomationKey !== null ? (
-                      <p role="alert">
+                      <p role="alert" data-testid="reports-alert-la-version-choisie-ne-figure">
                         {t("ui.spaces.ReportsSpace.la_version_choisie_ne_figure_ac5935")}{" "}
                       </p>
                     ) : (
-                      <p role="status" className="catalog-caption">
+                      <p
+                        role="status"
+                        className="catalog-caption"
+                        data-testid="reports-alert-choisissez-explicitement-l-a"
+                      >
                         {t("ui.spaces.ReportsSpace.choisissez_explicitement_l_a_735b63")}{" "}
                       </p>
                     )
@@ -1804,15 +1846,19 @@ export function ReportsSpace({
                     selectedRepairAutomationKey === null &&
                     !selectedRepairTarget &&
                     repairTargets.length > 0 ? (
-                    <p role="status" className="catalog-caption">
+                    <p
+                      role="status"
+                      className="catalog-caption"
+                      data-testid="reports-alert-choisissez-explicitement-l-a-2"
+                    >
                       {t("ui.spaces.ReportsSpace.choisissez_explicitement_l_a_735b63")}{" "}
                     </p>
                   ) : selectedRepairTarget && repairVersionRead.state === "loading" ? (
-                    <p role="status">
+                    <p role="status" data-testid="reports-alert-lecture-de-la-version-source">
                       {t("ui.spaces.ReportsSpace.lecture_de_la_version_source_f88c1d")}
                     </p>
                   ) : selectedRepairTarget && !repairAutomationVersionId ? (
-                    <p role="alert">
+                    <p role="alert" data-testid="reports-alert-version-source-indisponible">
                       {t("ui.spaces.ReportsSpace.version_source_indisponible__fae1e5")}
                     </p>
                   ) : null}
@@ -1840,6 +1886,7 @@ export function ReportsSpace({
                       onValueChange={(value) => {
                         setSelectedRepairAutomationKey(value || null);
                       }}
+                      testId="reports-field-automatisation-a-reparer"
                     />
                   ) : noPublishedAutomation ? (
                     <p className="catalog-caption">
@@ -1860,6 +1907,7 @@ export function ReportsSpace({
                             autoHops: autoPage?.autoHops ?? 0,
                           });
                         }}
+                        data-testid="reports-btn-charger-les-automatisations"
                       >
                         {t("ui.spaces.ReportsSpace.charger_les_automatisations__fcaf8c")}{" "}
                       </Button>
@@ -1885,6 +1933,7 @@ export function ReportsSpace({
                           },
                         });
                       }}
+                      data-testid="reports-btn-demander-une-reparation"
                     >
                       {t("ui.spaces.ReportsSpace.demander_une_reparation_b7695d")}{" "}
                     </Button>

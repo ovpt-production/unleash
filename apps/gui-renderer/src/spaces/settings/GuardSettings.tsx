@@ -1027,7 +1027,11 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
         <div>
           <h3 className="panel-title">Protections</h3>
         </div>
-        <Button className="control-button" onPress={refresh}>
+        <Button
+          className="control-button"
+          onPress={refresh}
+          data-testid="guard-settings-btn-actualiser-les-protections"
+        >
           {t("ui.spaces.settings.GuardSettings.actualiser_les_protections_1846bd")}{" "}
         </Button>
       </div>
@@ -1044,17 +1048,29 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             data-testid="approval-concurrent-notice"
           >
             <span>{approvalResolutionNotice}</span>
-            <Button className="control-button" onPress={refresh}>
+            <Button
+              className="control-button"
+              onPress={refresh}
+              data-testid="guard-settings-btn-relire-la-file"
+            >
               {t("ui.spaces.settings.GuardSettings.relire_la_file_7b86b5")}{" "}
             </Button>
           </div>
         ) : null}
         {projectsDir.projectsRead.state === "error" ? (
-          <div className="space-warning-box space-mb-2" role="status">
+          <div
+            className="space-warning-box space-mb-2"
+            role="status"
+            data-testid="guard-settings-alert-item-l1053"
+          >
             <span>
               {t("ui.spaces.settings.GuardSettings.catalogue_des_projets_indisp_ce71e8")}{" "}
             </span>
-            <Button className="control-button" onPress={refresh}>
+            <Button
+              className="control-button"
+              onPress={refresh}
+              data-testid="guard-settings-btn-reessayer-la-resolution-des"
+            >
               {t("ui.spaces.settings.GuardSettings.reessayer_la_resolution_des__eb0734")}{" "}
             </Button>
           </div>
@@ -1089,6 +1105,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 setExaminedApprovalId(null);
                 setApprovalReason("");
               }}
+              data-testid="guard-settings-btn-revenir-a-la-file"
             >
               {t("ui.spaces.settings.GuardSettings.revenir_a_la_file_1bff09")}{" "}
             </Button>
@@ -1103,6 +1120,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               : t("ui.spaces.settings.GuardSettings.aucune_action_en_attente_d_a_a07bb3")
           }
           onRetry={refresh}
+          testId="guard-settings-query-item-l1097"
         >
           {(page) => (
             <ul className="space-list">
@@ -1135,7 +1153,10 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                           data-testid="guard-approval-workspace-badge"
                           title={workspaceBadge.tooltip}
                         >
-                          <span className="badge">
+                          <span
+                            className="badge"
+                            data-testid="guard-settings-badge-espace-de-travail"
+                          >
                             {t("ui.spaces.settings.GuardSettings.espace_de_travail_7e18c9")}{" "}
                             {workspaceBadge.label}
                           </span>
@@ -1189,6 +1210,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                         );
                         setApprovalReason("");
                       }}
+                      data-testid="guard-settings-btn-hide"
                     >
                       {isExamined ? t("auth.hide") : t("ui.spaces.OverviewSignals.examiner_541a2e")}
                     </Button>
@@ -1219,6 +1241,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   setExaminedApprovalId(null);
                   setApprovalReason("");
                 }}
+                data-testid="guard-settings-btn-fermer-l-examen"
               >
                 {t("ui.spaces.settings.GuardSettings.fermer_l_examen_cbbe37")}{" "}
               </Button>
@@ -1289,7 +1312,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 >
                   <dt>{t("ui.spaces.KnowledgeSpace.espace_de_travail_24aa02")}</dt>
                   <dd>
-                    <span className="badge">{examinedWorkspaceBadge.label}</span>
+                    <span className="badge" data-testid="guard-settings-badge-item-l1292">
+                      {examinedWorkspaceBadge.label}
+                    </span>
                   </dd>
                 </div>
               ) : null}
@@ -1326,6 +1351,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 onChange={(e) => {
                   setApprovalReason(e.currentTarget.value);
                 }}
+                data-testid="guard-settings-input-item-l1320"
               />
             </label>
             <div className="space-actions space-mt-2">
@@ -1348,6 +1374,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     },
                   });
                 }}
+                data-testid="guard-settings-btn-approuver"
               >
                 {t("ui.spaces.settings.GuardSettings.approuver_3033e7")}{" "}
               </Button>
@@ -1370,6 +1397,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     },
                   });
                 }}
+                data-testid="guard-settings-btn-refuser"
               >
                 {t("ui.spaces.settings.GuardSettings.refuser_628971")}{" "}
               </Button>
@@ -1400,6 +1428,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             emptyCheck={() => false}
             emptyLabel={t("ui.spaces.settings.GuardSettings.aucune_configuration_de_gard_966047")}
             onRetry={refresh}
+            testId="guard-settings-query-item-l1398"
           >
             {(guard) => (
               <>
@@ -1418,6 +1447,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                               ? "badge badge-success"
                               : "badge badge-attention"
                           }
+                          data-testid="guard-settings-badge-item-l1415"
                         >
                           {formatEnumLabel(guard.healthStatus)}
                         </span>
@@ -1426,7 +1456,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   ) : null}
                 </dl>
                 <details className="local-disclosure">
-                  <summary>
+                  <summary data-testid="guard-settings-disclosure-details-techniques-de-la-gar">
                     {t("ui.spaces.settings.GuardSettings.details_techniques_de_la_gar_812afb")}
                   </summary>
                   <dl className="space-kv-list">
@@ -1455,6 +1485,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             emptyCheck={() => false}
             emptyLabel={t("ui.spaces.settings.GuardSettings.aucune_politique_332717")}
             onRetry={refresh}
+            testId="guard-settings-query-item-l1453"
           >
             {(policy) => (
               <dl className="space-kv-list">
@@ -1473,6 +1504,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                             ? "badge-attention"
                             : "badge-unknown"
                       }`}
+                      data-testid="guard-settings-badge-standard-code-execute-sans-c"
                     >
                       {policy.effectiveIsolationMode === "strict"
                         ? "Strict · confinement OS"
@@ -1546,6 +1578,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               onValueChange={(id) => {
                 projectsDir.setSelectedProjectId(id || null);
               }}
+              testId="guard-settings-field-projet-cible"
             />
             <label className="space-field">
               <span>{t("ui.spaces.settings.GuardSettings.portee_de_l_isolation_65e918")}</span>
@@ -1559,6 +1592,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     setTargetIsolation(null);
                   }
                 }}
+                data-testid="guard-settings-select-item-l1552"
               >
                 <option value="project">
                   {t("ui.spaces.settings.GuardSettings.projet_selectionne_5d5f5e")}
@@ -1579,6 +1613,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     setTargetIsolation({ scope: policyTarget, mode: v });
                   }
                 }}
+                data-testid="guard-settings-select-item-l1573"
               >
                 <option value="strict">
                   {t("ui.spaces.settings.GuardSettings.strict_confinement_os_3300c0")}
@@ -1625,6 +1660,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   });
                 }
               }}
+              data-testid="guard-settings-btn-appliquer-le-mode"
             >
               {t("ui.spaces.settings.GuardSettings.appliquer_le_mode_6f64f1")} {targetIsolation}
             </Button>
@@ -1640,7 +1676,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
           ) : null}
 
           <details className="space-subcard local-disclosure space-mt-3">
-            <summary>{t("ui.spaces.settings.GuardSettings.configuration_ai_guard_97dcb1")}</summary>
+            <summary data-testid="guard-settings-disclosure-configuration-ai-guard">
+              {t("ui.spaces.settings.GuardSettings.configuration_ai_guard_97dcb1")}
+            </summary>
             <div className="space-form-grid">
               <label className="space-field">
                 <span>{t("ui.spaces.settings.GuardSettings.mode_ai_guard_ecee51")}</span>
@@ -1655,6 +1693,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                       setGuardTransportEdit("https_tls");
                     }
                   }}
+                  data-testid="guard-settings-select-mode-ai-guard"
                 >
                   <option value="broker_only">
                     {t("ui.spaces.settings.GuardSettings.courtier_local_seul_55825c")}
@@ -1679,6 +1718,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   onChange={(e) => {
                     setGuardTransportEdit(normalizeGuardTransport(e.currentTarget.value));
                   }}
+                  data-testid="guard-settings-select-transport-ai-guard"
                 >
                   <option value="none">
                     {t("ui.spaces.settings.GuardSettings.aucun_transport_externe_a8e4d7")}
@@ -1694,7 +1734,11 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   </option>
                 </select>
                 {guardTransportError ? (
-                  <span role="alert" className="space-subtitle">
+                  <span
+                    role="alert"
+                    className="space-subtitle"
+                    data-testid="guard-settings-alert-item-l1697"
+                  >
                     {guardTransportError}
                   </span>
                 ) : null}
@@ -1717,6 +1761,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   onChange={(e) => {
                     setGuardMappingEdit(normalizeGuardMappingProfile(e.currentTarget.value));
                   }}
+                  data-testid="guard-settings-select-traitement-des-approbations"
                 >
                   <option value="none_accepted">
                     {t("ui.spaces.settings.GuardSettings.aucun_profil_externe_1d4617")}
@@ -1742,6 +1787,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   onChange={(e) => {
                     setGuardEndpointEdit(e.currentTarget.value);
                   }}
+                  data-testid="guard-settings-input-adresse-ai-guard"
                 />
                 {guardEndpointError ? (
                   <span role="alert" className="space-subtitle" data-testid="guard-endpoint-error">
@@ -1779,6 +1825,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     effectiveGuardMode === "broker_only" || secretRefsRead.state !== "ready"
                   }
                   onValueChange={setGuardSecretRefEdit}
+                  testId="guard-settings-field-item-l1753"
                 />
                 {secretRefsRead.state === "loading" ? (
                   <span
@@ -1802,6 +1849,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                       onPress={() => {
                         setSecretsAttempt((n) => n + 1);
                       }}
+                      data-testid="guard-settings-btn-reessayer-les-references"
                     >
                       {t("ui.spaces.settings.GuardSettings.reessayer_les_references_7d9bc2")}{" "}
                     </Button>
@@ -1825,6 +1873,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   ]}
                   placeholder={t("ui.spaces.settings.GuardSettings.choisir_le_repli_03e443")}
                   onValueChange={setGuardFallbackEdit}
+                  testId="guard-settings-field-politique-de-repli-ai-guard"
                 />
               ) : null}
               <label className="space-field">
@@ -1840,11 +1889,12 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   onChange={(e) => {
                     setGuardConfigReason(e.currentTarget.value);
                   }}
+                  data-testid="guard-settings-input-motif-configuration-ai-guard"
                 />
               </label>
             </div>
             <details className="local-disclosure space-mt-2">
-              <summary>
+              <summary data-testid="guard-settings-disclosure-delais-et-cache-ai-guard">
                 {t("ui.spaces.settings.GuardSettings.delais_et_cache_ai_guard_39a171")}
               </summary>
               <div className="space-form-grid space-mt-1">
@@ -1862,6 +1912,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     onChange={(e) => {
                       setGuardEvaluateTimeoutEdit(e.currentTarget.value);
                     }}
+                    data-testid="guard-settings-input-item-l1855"
                   />
                 </label>
                 <label className="space-field">
@@ -1878,6 +1929,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     onChange={(e) => {
                       setGuardHealthIntervalEdit(e.currentTarget.value);
                     }}
+                    data-testid="guard-settings-input-item-l1871"
                   />
                 </label>
                 <label className="space-field">
@@ -1894,11 +1946,16 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     onChange={(e) => {
                       setGuardCacheMaxAgeEdit(e.currentTarget.value);
                     }}
+                    data-testid="guard-settings-input-item-l1887"
                   />
                 </label>
               </div>
               {!guardTimeoutsValid ? (
-                <p role="alert" className="space-subtitle space-mt-1">
+                <p
+                  role="alert"
+                  className="space-subtitle space-mt-1"
+                  data-testid="guard-settings-alert-verifiez-les-bornes-des-dela"
+                >
                   {t("ui.spaces.settings.GuardSettings.verifiez_les_bornes_des_dela_cd91ba")}{" "}
                 </p>
               ) : null}
@@ -1952,6 +2009,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     },
                   });
                 }}
+                data-testid="guard-settings-btn-enregistrer-la-configuration"
               >
                 {t("ui.spaces.settings.GuardSettings.enregistrer_la_configuration_d8b4d6")}{" "}
               </Button>
@@ -2112,7 +2170,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             }
           }}
         >
-          <summary>{t("ui.spaces.settings.GuardSettings.suspension_d_un_sujet_ae06fb")}</summary>
+          <summary data-testid="guard-settings-disclosure-suspension-d-un-sujet">
+            {t("ui.spaces.settings.GuardSettings.suspension_d_un_sujet_ae06fb")}
+          </summary>
           {readOnlySession ? (
             <p
               className="space-warning-box space-mt-1"
@@ -2153,6 +2213,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     setConfirmSuspendOpen(false);
                   }
                 }}
+                data-testid="guard-settings-select-type-de-sujet-a-suspendre"
               >
                 <option value="agent">Agent</option>
                 <option value="actor">Acteur</option>
@@ -2197,6 +2258,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   setConfirmSuspendOpen(false);
                 }
               }}
+              testId="guard-settings-field-rechercher-un-sujet-par-nom"
             />
             <label className="space-field">
               <span>
@@ -2214,6 +2276,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   setSubjectId(event.currentTarget.value);
                   setConfirmSuspendOpen(false);
                 }}
+                data-testid="guard-settings-input-identifiant-du-sujet"
               />
             </label>
             <label className="space-field">
@@ -2226,6 +2289,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 onChange={(event) => {
                   setSuspendReason(event.currentTarget.value);
                 }}
+                data-testid="guard-settings-input-motif-de-suspension"
               />
             </label>
           </div>
@@ -2247,6 +2311,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
               }
               setConfirmSuspendOpen(true);
             }}
+            data-testid="guard-settings-btn-suspendre-le-sujet-portee-gl"
           >
             {t("ui.spaces.settings.GuardSettings.suspendre_le_sujet_portee_gl_09c5da")}{" "}
           </Button>

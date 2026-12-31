@@ -315,7 +315,10 @@ function LocalProviderProfileFormSession({
               {t("ui.components.CloudProviderProfileForm.fournisseurs_gouvernes_par_v_a108ab")}{" "}
             </h3>
           </div>
-          <span className="badge badge-success">
+          <span
+            className="badge badge-success"
+            data-testid="local-provider-profile-form-badge-environnement-confine"
+          >
             {t("ui.components.LocalProviderProfileForm.environnement_confine_88c7c9")}
           </span>
         </div>
@@ -329,6 +332,7 @@ function LocalProviderProfileFormSession({
               target="_blank"
               rel="noopener noreferrer"
               className="control-button control-button-primary"
+              data-testid="local-provider-profile-form-link-item-l327"
             >
               <span>
                 {t("ui.components.LocalProviderProfileForm.ouvrir_ai_guard_fournisseurs_331968")}
@@ -342,7 +346,12 @@ function LocalProviderProfileFormSession({
   }
 
   return (
-    <form className="provider-create" aria-labelledby={`${id}-title`} onSubmit={submit}>
+    <form
+      className="provider-create"
+      aria-labelledby={`${id}-title`}
+      onSubmit={submit}
+      data-testid="local-provider-profile-form-form-item-l345"
+    >
       <h3 id={`${id}-title`}>
         {t("ui.components.LocalProviderProfileForm.nouveau_profil_local_f774a5")}
       </h3>
@@ -361,6 +370,7 @@ function LocalProviderProfileFormSession({
                 setProvider(next);
               }
             }}
+            data-testid="local-provider-profile-form-select-item-l352"
           >
             {providers.map(({ kind, name }) => (
               <option key={kind} value={kind}>
@@ -381,6 +391,7 @@ function LocalProviderProfileFormSession({
             onChange={(event) => {
               setEndpoint(event.currentTarget.value);
             }}
+            data-testid="local-provider-profile-form-input-adresse-du-serveur"
           />
         </label>
         <SmartField
@@ -392,6 +403,7 @@ function LocalProviderProfileFormSession({
           required
           disabled={submission.state !== "editing"}
           onValueChange={setModel}
+          testId="local-provider-profile-form-field-modele"
         />
         <label>
           {t("overview.concurrentRunsTitle")}{" "}
@@ -405,6 +417,7 @@ function LocalProviderProfileFormSession({
             onChange={(event) => {
               setMaxInflightInput(event.currentTarget.value);
             }}
+            data-testid="local-provider-profile-form-input-concurrent-runs-title"
           />
         </label>
       </fieldset>

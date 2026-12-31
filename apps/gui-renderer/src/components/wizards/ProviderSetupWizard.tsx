@@ -788,6 +788,7 @@ function ProviderSetupWizardSession({
                 className="shell-icon-button ui-modal-close"
                 aria-label={t("shell.close")}
                 onPress={onClose}
+                data-testid="provider-setup-wizard-btn-close"
               >
                 <X size={16} strokeWidth={1.85} aria-hidden="true" />
               </Button>
@@ -803,7 +804,11 @@ function ProviderSetupWizardSession({
               </div>
             </div>
             <div className="ui-modal-footer">
-              <Button className="control-button" onPress={onClose}>
+              <Button
+                className="control-button"
+                onPress={onClose}
+                data-testid="provider-setup-wizard-btn-close-2"
+              >
                 {t("shell.close")}{" "}
               </Button>
               {aiGuardProvidersUrl ? (
@@ -1677,6 +1682,7 @@ function ProviderSetupWizardSession({
               onPress={() => {
                 void handleDismiss();
               }}
+              data-testid="provider-setup-wizard-btn-fermer-l-assistant-fournisse"
             >
               <X size={16} strokeWidth={1.85} aria-hidden="true" />
             </Button>
@@ -1687,21 +1693,38 @@ function ProviderSetupWizardSession({
             aria-label={t(
               "ui.components.wizards.ProviderSetupWizard.etapes_de_configuration_1a628a",
             )}
+            data-testid="provider-setup-wizard-nav-etapes-de-configuration"
           >
-            <span className="ui-wizard-step-pill" aria-current={step === 1 ? "step" : undefined}>
+            <span
+              className="ui-wizard-step-pill"
+              aria-current={step === 1 ? "step" : undefined}
+              data-testid="provider-setup-wizard-badge-1-fournisseur"
+            >
               {t("ui.components.wizards.ProviderSetupWizard.1_fournisseur_709577")}{" "}
             </span>
-            <span className="ui-wizard-step-pill" aria-current={step === 2 ? "step" : undefined}>
+            <span
+              className="ui-wizard-step-pill"
+              aria-current={step === 2 ? "step" : undefined}
+              data-testid="provider-setup-wizard-badge-2-connexion-detection"
+            >
               {t("ui.components.wizards.ProviderSetupWizard.2_connexion_detection_d8aea8")}{" "}
             </span>
-            <span className="ui-wizard-step-pill" aria-current={step === 3 ? "step" : undefined}>
+            <span
+              className="ui-wizard-step-pill"
+              aria-current={step === 3 ? "step" : undefined}
+              data-testid="provider-setup-wizard-badge-3-choix-du-modele"
+            >
               {t("ui.components.wizards.ProviderSetupWizard.3_choix_du_modele_1ae593")}{" "}
             </span>
           </nav>
 
           <div className="ui-modal-body space-stack">
             {cleaningUp ? (
-              <p role="status" className="space-muted">
+              <p
+                role="status"
+                className="space-muted"
+                data-testid="provider-setup-wizard-alert-nettoyage-du-profil-temporai"
+              >
                 {t(
                   "ui.components.wizards.ProviderSetupWizard.nettoyage_du_profil_temporai_e9aa34",
                 )}{" "}
@@ -1724,6 +1747,7 @@ function ProviderSetupWizardSession({
                     onPress={() => {
                       void handleDismiss();
                     }}
+                    data-testid="provider-setup-wizard-btn-reessayer-le-nettoyage"
                   >
                     {t(
                       "ui.components.wizards.ProviderSetupWizard.reessayer_le_nettoyage_c3f01a",
@@ -1735,6 +1759,7 @@ function ProviderSetupWizardSession({
                       setCleanupError(null);
                       onClose();
                     }}
+                    data-testid="provider-setup-wizard-btn-fermer-sans-confirmer-le-net"
                   >
                     {t(
                       "ui.components.wizards.ProviderSetupWizard.fermer_sans_confirmer_le_net_d76e8e",
@@ -1768,6 +1793,7 @@ function ProviderSetupWizardSession({
                         target="_blank"
                         rel="noopener noreferrer"
                         className="control-button"
+                        data-testid="provider-setup-wizard-link-ouvrir-ai-guard"
                       >
                         {t("ui.components.CloudProviderProfileForm.ouvrir_ai_guard_69a169")}{" "}
                       </a>
@@ -1831,6 +1857,7 @@ function ProviderSetupWizardSession({
                           choosePreset(nextVisible[0]);
                         }
                       }}
+                      data-testid="provider-setup-wizard-btn-item-l1815"
                     >
                       {familyFilter === id ? (
                         <Check
@@ -1931,7 +1958,11 @@ function ProviderSetupWizardSession({
                                   <Cloud size={17} strokeWidth={1.85} aria-hidden="true" />
                                 )}
                               </span>
-                              <span className="ui-placement-badge" data-tier={item.family}>
+                              <span
+                                className="ui-placement-badge"
+                                data-tier={item.family}
+                                data-testid="provider-setup-wizard-badge-local"
+                              >
                                 {item.family === "local"
                                   ? t("ui.components.ui.modelCatalog.local_dc99d5")
                                   : item.family === "self_hosted"
@@ -2067,6 +2098,7 @@ function ProviderSetupWizardSession({
                             },
                           ]),
                     ]}
+                    testIdPrefix="provider-setup-wizard-fselect-mode-de-placement"
                   />
                   <FilterableSelect
                     label="Authentification"
@@ -2094,6 +2126,7 @@ function ProviderSetupWizardSession({
                         disabled: placement === "local_loopback" || !hasNativeSecretChannel,
                       },
                     ]}
+                    testIdPrefix="provider-setup-wizard-fselect-authentification"
                   />
                 </div>
 
@@ -2122,6 +2155,7 @@ function ProviderSetupWizardSession({
                         target="_blank"
                         rel="noopener noreferrer"
                         className="control-button"
+                        data-testid="provider-setup-wizard-link-ouvrir-ai-guard-2"
                       >
                         {t("ui.components.CloudProviderProfileForm.ouvrir_ai_guard_69a169")}{" "}
                       </a>
@@ -2177,20 +2211,32 @@ function ProviderSetupWizardSession({
                   </div>
 
                   {probeFeedback.kind === "probing" ? (
-                    <p className="space-subtitle" role="status">
+                    <p
+                      className="space-subtitle"
+                      role="status"
+                      data-testid="provider-setup-wizard-alert-item-l2180"
+                    >
                       {probeFeedback.stage}
                     </p>
                   ) : null}
 
                   {probeFeedback.kind === "success" ? (
-                    <div className="ui-wizard-probe-ok" role="status">
+                    <div
+                      className="ui-wizard-probe-ok"
+                      role="status"
+                      data-testid="provider-setup-wizard-alert-item-l2186"
+                    >
                       <CheckCircle2 size={16} strokeWidth={2} aria-hidden="true" />
                       <span>{probeFeedback.message}</span>
                     </div>
                   ) : null}
 
                   {probeFeedback.kind === "error" ? (
-                    <div className="space-error-box space-stack" role="alert">
+                    <div
+                      className="space-error-box space-stack"
+                      role="alert"
+                      data-testid="provider-setup-wizard-alert-item-l2193"
+                    >
                       <span>{probeFeedback.message}</span>
                       <AiLogicAssistButton
                         transport={transport}
@@ -2216,7 +2262,7 @@ function ProviderSetupWizardSession({
                     setAdvancedOptionsOpen(event.currentTarget.open);
                   }}
                 >
-                  <summary>
+                  <summary data-testid="provider-setup-wizard-disclosure-options-avancees-certificats">
                     {placement !== "local_loopback" && !hideLocalHostPresets
                       ? t(
                           "ui.components.wizards.ProviderSetupWizard.options_avancees_certificats_32c602",
@@ -2252,6 +2298,7 @@ function ProviderSetupWizardSession({
                           setStep2Error(null);
                           setStep2ErrorField(null);
                         }}
+                        data-testid="provider-setup-wizard-input-item-l2239"
                       />
                     </label>
                     {placement !== "local_loopback" ? (
@@ -2272,6 +2319,7 @@ function ProviderSetupWizardSession({
                                 onChange={(event) => {
                                   setCaCertFile(event.currentTarget.value);
                                 }}
+                                data-testid="provider-setup-wizard-input-item-l2267"
                               />
                             </label>
                             <label className="space-field">
@@ -2288,6 +2336,7 @@ function ProviderSetupWizardSession({
                                 onChange={(event) => {
                                   setClientCertFile(event.currentTarget.value);
                                 }}
+                                data-testid="provider-setup-wizard-input-item-l2283"
                               />
                             </label>
                             <label className="space-field">
@@ -2304,6 +2353,7 @@ function ProviderSetupWizardSession({
                                 onChange={(event) => {
                                   setClientKeyFile(event.currentTarget.value);
                                 }}
+                                data-testid="provider-setup-wizard-input-item-l2299"
                               />
                             </label>
                           </>
@@ -2328,6 +2378,7 @@ function ProviderSetupWizardSession({
                             onChange={(event) => {
                               setExtraHeadersText(event.currentTarget.value);
                             }}
+                            data-testid="provider-setup-wizard-input-item-l2323"
                           />
                         </label>
                       </>
@@ -2362,7 +2413,11 @@ function ProviderSetupWizardSession({
                   </p>
                 ) : null}
                 {probeFeedback.kind === "success" ? (
-                  <div className="ui-wizard-probe-ok" role="status">
+                  <div
+                    className="ui-wizard-probe-ok"
+                    role="status"
+                    data-testid="provider-setup-wizard-alert-item-l2365"
+                  >
                     <CheckCircle2 size={16} strokeWidth={2} aria-hidden="true" />
                     <span>{probeFeedback.message}</span>
                   </div>
@@ -2409,7 +2464,11 @@ function ProviderSetupWizardSession({
                       .
                     </p>
                     {unknownModelPricingNotice ? (
-                      <p className="space-muted" role="status">
+                      <p
+                        className="space-muted"
+                        role="status"
+                        data-testid="provider-setup-wizard-alert-tarifs-inconnus-pour-ce-mode"
+                      >
                         {t(
                           "ui.components.wizards.ProviderSetupWizard.tarifs_inconnus_pour_ce_mode_82787b",
                         )}{" "}
@@ -2422,7 +2481,7 @@ function ProviderSetupWizardSession({
                         setPricingDisclosureOpen(event.currentTarget.open);
                       }}
                     >
-                      <summary>
+                      <summary data-testid="provider-setup-wizard-disclosure-tarifs-declares-obligatoires">
                         {t(
                           "ui.components.wizards.ProviderSetupWizard.tarifs_declares_obligatoires_fa6314",
                         )}
@@ -2444,6 +2503,7 @@ function ProviderSetupWizardSession({
                             onChange={(event) => {
                               setInputPrice(event.currentTarget.value);
                             }}
+                            data-testid="provider-setup-wizard-input-item-l2437"
                           />
                         </label>
                         <label className="space-field">
@@ -2462,6 +2522,7 @@ function ProviderSetupWizardSession({
                             onChange={(event) => {
                               setOutputPrice(event.currentTarget.value);
                             }}
+                            data-testid="provider-setup-wizard-input-item-l2455"
                           />
                         </label>
                         <label className="space-field">
@@ -2475,6 +2536,7 @@ function ProviderSetupWizardSession({
                             onChange={(event) => {
                               setValidUntil(event.currentTarget.value);
                             }}
+                            data-testid="provider-setup-wizard-input-item-l2471"
                           />
                         </label>
                       </div>
@@ -2496,7 +2558,11 @@ function ProviderSetupWizardSession({
                 </label>
 
                 {saveError ? (
-                  <div className="space-error-box space-stack" role="alert">
+                  <div
+                    className="space-error-box space-stack"
+                    role="alert"
+                    data-testid="provider-setup-wizard-alert-item-l2499"
+                  >
                     <span>{saveError}</span>
                     <AiLogicAssistButton
                       transport={transport}
@@ -2535,6 +2601,7 @@ function ProviderSetupWizardSession({
                 onPress={() => {
                   void handleDismiss();
                 }}
+                data-testid="provider-setup-wizard-btn-annuler"
               >
                 {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
               </Button>

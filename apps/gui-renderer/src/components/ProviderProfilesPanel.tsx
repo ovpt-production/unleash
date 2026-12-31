@@ -162,6 +162,7 @@ function InventoryModels({ models }: { models: InventoryModel[] }) {
             onPress={() => {
               setPage(page - 1);
             }}
+            data-testid="provider-profiles-btn-modeles-precedents"
           >
             {t("ui.components.ProviderProfilesPanel.modeles_precedents_033a99")}{" "}
           </Button>
@@ -171,10 +172,11 @@ function InventoryModels({ models }: { models: InventoryModel[] }) {
             onPress={() => {
               setPage(page + 1);
             }}
+            data-testid="provider-profiles-btn-modeles-suivants"
           >
             {t("ui.components.ProviderProfilesPanel.modeles_suivants_03af36")}{" "}
           </Button>
-          <span role="status">
+          <span role="status" data-testid="provider-profiles-alert-page-sur">
             {t("ui.components.ProviderProfilesPanel.page_fb0627")} {page + 1} sur {pageCount}
           </span>
         </div>
@@ -655,6 +657,7 @@ function TransportProbeControls({
           setGrantStatus({ kind: "idle" });
           setAttempt((value) => value + 1);
         }}
+        data-testid="provider-profiles-btn-actualiser-les-mandats"
       >
         {opened
           ? t("ui.components.ProviderProfilesPanel.actualiser_les_mandats_c5ed6f")
@@ -662,10 +665,12 @@ function TransportProbeControls({
         {labels.mandate}
       </Button>
       {opened && mandates.state === "loading" ? (
-        <p role="status">{t("ui.components.ProviderProfilesPanel.lecture_des_mandats_477cfd")}</p>
+        <p role="status" data-testid="provider-profiles-alert-lecture-des-mandats">
+          {t("ui.components.ProviderProfilesPanel.lecture_des_mandats_477cfd")}
+        </p>
       ) : null}
       {opened && mandates.state === "error" ? (
-        <p role="alert">
+        <p role="alert" data-testid="provider-profiles-alert-impossible-de-lire-les-manda">
           {t("ui.components.ProviderProfilesPanel.impossible_de_lire_les_manda_c9ead5")}{" "}
           {labels.mandate}.
         </p>
@@ -689,13 +694,18 @@ function TransportProbeControls({
               onPress={() => {
                 void issueShortMandate();
               }}
+              data-testid="provider-profiles-btn-item-l685"
             >
               {granting ? "Autorisation en cours…" : `Accorder un mandat ${labels.mandate}`}
             </Button>
           ) : null}
         </div>
       ) : null}
-      {grantFeedback ? <p role="status">{grantFeedback}</p> : null}
+      {grantFeedback ? (
+        <p role="status" data-testid="provider-profiles-alert-item-l698">
+          {grantFeedback}
+        </p>
+      ) : null}
       {opened && mandates.state === "ready" ? (
         <SmartField
           className="provider-mandate-choice"
@@ -714,6 +724,7 @@ function TransportProbeControls({
             actionBlocked || available.length === 0 || probe.checking || probe.needsRead || canRetry
           }
           onValueChange={setReference}
+          testId="provider-profiles-field-mandat-labels-mandate"
         />
       ) : null}
       {opened ? (
@@ -739,29 +750,46 @@ function TransportProbeControls({
                   }),
             );
           }}
+          data-testid="provider-profiles-btn-item-l720"
         >
           {probe.needsRead ? labels.readResult : canRetry ? labels.resume : labels.start}
         </Button>
       ) : null}
-      {probe.state === "submitting" ? <p role="status">{labels.pending}</p> : null}
-      {canRetry ? <p role="alert">{labels.unconfirmed}</p> : null}
+      {probe.state === "submitting" ? (
+        <p role="status" data-testid="provider-profiles-alert-item-l746">
+          {labels.pending}
+        </p>
+      ) : null}
+      {canRetry ? (
+        <p role="alert" data-testid="provider-profiles-alert-item-l747">
+          {labels.unconfirmed}
+        </p>
+      ) : null}
       {probe.state === "refused" || probe.terminalFailureOutcome?.outcome === "refused" ? (
-        <p role="alert">{labels.refused}</p>
+        <p role="alert" data-testid="provider-profiles-alert-item-l749">
+          {labels.refused}
+        </p>
       ) : null}
       {probe.terminalFailureOutcome?.outcome === "failed" ? (
-        <p role="alert">
+        <p role="alert" data-testid="provider-profiles-alert-sonde-terminee-en-echec-cons">
           {t("ui.components.ProviderProfilesPanel.sonde_terminee_en_echec_cons_e06d58")}
         </p>
       ) : null}
       {probe.terminalUnknownOutcome ? (
-        <p role="alert">
+        <p role="alert" data-testid="provider-profiles-alert-resultat-de-cette-sonde-inco">
           {t("ui.components.ProviderProfilesPanel.resultat_de_cette_sonde_inco_5f7260")}
         </p>
       ) : null}
       {probe.needsRead && !probe.checking && !probe.terminalUnknownOutcome ? (
-        <p role="alert">{labels.missing}</p>
+        <p role="alert" data-testid="provider-profiles-alert-item-l762">
+          {labels.missing}
+        </p>
       ) : null}
-      {probe.observed ? <p role="status">{labels.observed}</p> : null}
+      {probe.observed ? (
+        <p role="status" data-testid="provider-profiles-alert-item-l764">
+          {labels.observed}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -818,20 +846,30 @@ function SelectedProfile({
         </p>
       ) : null}
       {isSuspended && !isRevoked ? (
-        <p className="space-warning-box" role="status">
+        <p
+          className="space-warning-box"
+          role="status"
+          data-testid="provider-profiles-alert-ce-profil-est-suspendu-les-t"
+        >
           {t("ui.components.ProviderProfilesPanel.ce_profil_est_suspendu_les_t_8cebad")}{" "}
         </p>
       ) : null}
       {readOnly ? (
-        <p className="space-muted" role="status">
+        <p
+          className="space-muted"
+          role="status"
+          data-testid="provider-profiles-alert-session-en-lecture-seule-con"
+        >
           {t("ui.components.ProviderProfilesPanel.session_en_lecture_seule_con_79bfb0")}{" "}
         </p>
       ) : null}
       {read.state === "loading" ? (
-        <p role="status">{t("ui.components.ProviderProfilesPanel.lecture_du_detail_805c82")}</p>
+        <p role="status" data-testid="provider-profiles-alert-lecture-du-detail">
+          {t("ui.components.ProviderProfilesPanel.lecture_du_detail_805c82")}
+        </p>
       ) : null}
       {read.state === "error" && !needsRead ? (
-        <p role="alert">
+        <p role="alert" data-testid="provider-profiles-alert-impossible-de-lire-cette-ver">
           {t("ui.components.ProviderProfilesPanel.impossible_de_lire_cette_ver_100fe4")}
         </p>
       ) : null}
@@ -846,16 +884,22 @@ function SelectedProfile({
           </span>
           <span className="provider-badges">
             {isRevoked ? (
-              <span className="badge badge-danger">
+              <span className="badge badge-danger" data-testid="provider-profiles-badge-retire">
                 {t("ui.components.InspectorPanel.retire_37523b")}
               </span>
             ) : null}
             {isSuspended && !isRevoked ? (
-              <span className="badge badge-attention">Suspendu</span>
+              <span
+                className="badge badge-attention"
+                data-testid="provider-profiles-badge-suspendu"
+              >
+                Suspendu
+              </span>
             ) : null}
             <PlacementBadge
               placementClass={read.data.placementClass ?? profile.placementClass}
               dataLocality={read.data.dataLocality}
+              testId="provider-profiles-placement-item-l856"
             />
             <TlsSecurityBadge tls={read.data.tls ?? profile.tls} />
             <span className="provider-qualification" data-qualified={effectiveQualified}>
@@ -879,31 +923,38 @@ function SelectedProfile({
               }),
             );
           }}
+          data-testid="provider-profiles-btn-item-l868"
         >
           {actionLabel}
         </Button>
-        {verification.state === "submitting" ? <p role="status">{t("auth.verifying")}</p> : null}
+        {verification.state === "submitting" ? (
+          <p role="status" data-testid="provider-profiles-alert-verifying">
+            {t("auth.verifying")}
+          </p>
+        ) : null}
         {verification.state === "retryable" ? (
-          <p role="alert">
+          <p role="alert" data-testid="provider-profiles-alert-verification-non-confirmee">
             {t("ui.components.ProviderProfilesPanel.verification_non_confirmee_ee41fe")}
           </p>
         ) : null}
         {verification.state === "refused" ||
         verification.terminalFailureOutcome?.outcome === "refused" ? (
-          <p role="alert">{t("ui.components.ProviderProfilesPanel.verification_refusee_5827eb")}</p>
+          <p role="alert" data-testid="provider-profiles-alert-verification-refusee">
+            {t("ui.components.ProviderProfilesPanel.verification_refusee_5827eb")}
+          </p>
         ) : null}
         {verification.terminalFailureOutcome?.outcome === "failed" ? (
-          <p role="alert">
+          <p role="alert" data-testid="provider-profiles-alert-verification-terminee-en-ech">
             {t("ui.components.ProviderProfilesPanel.verification_terminee_en_ech_3410df")}
           </p>
         ) : null}
         {needsRead && !checking ? (
-          <p role="alert">
+          <p role="alert" data-testid="provider-profiles-alert-resultat-de-cette-verificati">
             {t("ui.components.ProviderProfilesPanel.resultat_de_cette_verificati_44f79e")}
           </p>
         ) : null}
         {observed ? (
-          <p role="status">
+          <p role="status" data-testid="provider-profiles-alert-verification-enregistree">
             {t("ui.components.ProviderProfilesPanel.verification_enregistree_c54f02")}
           </p>
         ) : null}
@@ -1233,7 +1284,12 @@ function ProfileRow({
     (read.state === "ready" ? read.data.maxInflight : null) ?? profile.maxInflight;
   return (
     <li className="provider-profile-item">
-      <Button className="provider-row" aria-pressed={selected} onPress={onSelect}>
+      <Button
+        className="provider-row"
+        aria-pressed={selected}
+        onPress={onSelect}
+        data-testid="provider-profiles-btn-item-l1236"
+      >
         <span className="provider-row-name">
           <strong>{displayName}</strong>
           <span>
@@ -1242,8 +1298,19 @@ function ProfileRow({
           </span>
         </span>
         <span className="provider-badges">
-          {isSuspended ? <span className="badge badge-attention">Suspendu</span> : null}
-          <PlacementBadge placementClass={effectivePlacement} dataLocality={effectiveLocality} />
+          {isSuspended ? (
+            <span
+              className="badge badge-attention"
+              data-testid="provider-profiles-badge-suspendu-2"
+            >
+              Suspendu
+            </span>
+          ) : null}
+          <PlacementBadge
+            placementClass={effectivePlacement}
+            dataLocality={effectiveLocality}
+            testId="provider-profiles-placement-item-l1246"
+          />
           <TlsSecurityBadge tls={effectiveTls} />
           <span className="provider-qualification" data-qualified={isQualified}>
             {qualificationLabel(effectiveQualification)}
@@ -1251,7 +1318,7 @@ function ProfileRow({
         </span>
       </Button>
       {isDefault ? (
-        <span className="badge">
+        <span className="badge" data-testid="provider-profiles-badge-par-defaut-pour-cette-portee">
           {t("ui.components.ProviderProfilesPanel.par_defaut_pour_cette_portee_db71c7")}
         </span>
       ) : null}
@@ -1294,6 +1361,7 @@ function ProfileRow({
             }
             void runTest();
           }}
+          data-testid="provider-profiles-btn-preparation-du-test"
         >
           {pendingTestAfterLoad
             ? t("ui.components.ProviderProfilesPanel.preparation_du_test_4ebeb6")
@@ -1316,6 +1384,7 @@ function ProfileRow({
               : {})}
             isDisabled={!canSetDefault || isSuspended}
             onPress={onSetDefault}
+            data-testid="provider-profiles-btn-definir-par-defaut"
           >
             {t("ui.components.ProviderProfilesPanel.definir_par_defaut_a8ce62")}{" "}
           </Button>
@@ -1373,24 +1442,28 @@ function ProfileRow({
           {defaultDisabledReason}
         </p>
       ) : null}
-      {notice ? <p role="status">{notice}</p> : null}
+      {notice ? (
+        <p role="status" data-testid="provider-profiles-alert-item-l1376">
+          {notice}
+        </p>
+      ) : null}
       {probe.state === "refused" || probe.terminalFailureOutcome?.outcome === "refused" ? (
-        <p role="alert">
+        <p role="alert" data-testid="provider-profiles-alert-test-refuse-consultez-le-res">
           {t("ui.components.ProviderProfilesPanel.test_refuse_consultez_le_res_cfb4e8")}
         </p>
       ) : null}
       {probe.terminalFailureOutcome?.outcome === "failed" ? (
-        <p role="alert">
+        <p role="alert" data-testid="provider-profiles-alert-test-termine-en-echec-consul">
           {t("ui.components.ProviderProfilesPanel.test_termine_en_echec_consul_e5a7b7")}
         </p>
       ) : null}
       {probe.observed ? (
-        <p role="status">
+        <p role="status" data-testid="provider-profiles-alert-test-observe-et-enregistre">
           {t("ui.components.ProviderProfilesPanel.test_observe_et_enregistre_36f41c")}
         </p>
       ) : null}
       {probe.needsRead && !probe.checking ? (
-        <p role="status">
+        <p role="status" data-testid="provider-profiles-alert-resultat-du-test-en-attente">
           {t("ui.components.ProviderProfilesPanel.resultat_du_test_en_attente__743d61")}
         </p>
       ) : null}
@@ -1982,7 +2055,11 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
       ) : null}
 
       {loading && catalog === null ? (
-        <p role="status" className="space-muted">
+        <p
+          role="status"
+          className="space-muted"
+          data-testid="provider-profiles-alert-decouverte-des-modeles-entre"
+        >
           {t("ui.components.ProviderProfilesPanel.decouverte_des_modeles_entre_d1ef60")}{" "}
         </p>
       ) : null}
@@ -2027,6 +2104,7 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
           icon={<Cpu size={20} strokeWidth={1.75} />}
           title={t("ui.components.ProviderProfilesPanel.aucun_modele_entreprise_acti_195dfa")}
           description={t("ui.components.ProviderProfilesPanel.verifiez_les_fournisseurs_ac_8f802a")}
+          testId="provider-profiles-empty-aucun-modele-entreprise-acti"
         />
       ) : null}
 
@@ -2069,13 +2147,20 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
                         )}{" "}
                       </span>
                     ) : (
-                      <span className="badge badge-success">
+                      <span
+                        className="badge badge-success"
+                        data-testid="provider-profiles-badge-par-defaut"
+                      >
                         {t("ui.components.ProviderProfilesPanel.par_defaut_4550c6")}
                       </span>
                     )
                   ) : null}
                   {capabilityLabels.map((label) => (
-                    <span key={label} className="badge">
+                    <span
+                      key={label}
+                      className="badge"
+                      data-testid="provider-profiles-badge-item-l2078"
+                    >
                       {label}
                     </span>
                   ))}
@@ -2261,10 +2346,11 @@ export function ProviderProfilesPanel({
               setProjectScope(true);
             }
           }}
+          testId="provider-profiles-field-portee"
         />
       </div>
       {projects.projectsRead.state === "error" ? (
-        <p role="alert">
+        <p role="alert" data-testid="provider-profiles-alert-impossible-de-lire-les-proje">
           {t("ui.components.ProviderProfilesPanel.impossible_de_lire_les_proje_70c832")}
         </p>
       ) : null}
@@ -2282,7 +2368,11 @@ export function ProviderProfilesPanel({
         </div>
       ) : null}
       {urlProjectPending ? (
-        <p role="status" className="space-muted">
+        <p
+          role="status"
+          className="space-muted"
+          data-testid="provider-profiles-alert-resolution-du-projet-demande"
+        >
           {t("ui.components.ProviderProfilesPanel.resolution_du_projet_demande_e8ae75")}{" "}
         </p>
       ) : missingUrlProjectId ? null : (
@@ -3045,6 +3135,7 @@ function ScopedProfiles({
                 onPress={() => {
                   setCreating(null);
                 }}
+                data-testid="provider-profiles-btn-fermer-l-ajout-cloud"
               >
                 {creating === "cloud"
                   ? t("ui.components.ProviderProfilesPanel.fermer_l_ajout_cloud_646d5e")
@@ -3092,13 +3183,21 @@ function ScopedProfiles({
             />
           </>
         ) : (
-          <Button className="control-button" onPress={reload}>
+          <Button
+            className="control-button"
+            onPress={reload}
+            data-testid="provider-profiles-btn-actualiser-les-profils"
+          >
             {t("ui.components.ProviderProfilesPanel.actualiser_les_profils_ae4214")}{" "}
           </Button>
         )}
       </div>
       {rowActionMessage ? (
-        <div className="space-actions" role="status">
+        <div
+          className="space-actions"
+          role="status"
+          data-testid="provider-profiles-alert-relire-les-profils"
+        >
           <p className="space-muted">{rowActionMessage}</p>
           {rowActionNeedsReconcile ? (
             <Button
@@ -3107,6 +3206,7 @@ function ScopedProfiles({
                 setRowActionNeedsReconcile(false);
                 reload();
               }}
+              data-testid="provider-profiles-btn-relire-les-profils"
             >
               {t("ui.components.ProviderProfilesPanel.relire_les_profils_3671a8")}{" "}
             </Button>
@@ -3245,7 +3345,7 @@ function ScopedProfiles({
       <div className="provider-layout">
         <div className="provider-list-region">
           {profiles.state === "loading" ? (
-            <p role="status">
+            <p role="status" data-testid="provider-profiles-alert-nouvelle-tentative-de-lectur">
               {isRetryingRead
                 ? t("ui.components.ProviderProfilesPanel.nouvelle_tentative_de_lectur_2d1922")
                 : t("ui.components.ProviderProfilesPanel.lecture_des_profils_c76ad9")}
@@ -3298,10 +3398,12 @@ function ScopedProfiles({
                             "ui.components.ProviderProfilesPanel.ajoutez_un_modele_local_olla_063ad4",
                           )
                 }
+                testId="provider-profiles-empty-aucun-profil-dans-cette-port"
               />
             ) : (
               <ul
                 className="provider-list"
+                data-testid="provider-profiles-list"
                 aria-label={t("ui.components.ProviderProfilesPanel.profils_configures_bba3db")}
               >
                 {activeProfiles.map((profile) => {
@@ -3352,7 +3454,7 @@ function ScopedProfiles({
               open
               data-testid="provider-suspended-profiles"
             >
-              <summary>
+              <summary data-testid="provider-profiles-disclosure-suspendus">
                 {t("ui.components.ProviderProfilesPanel.suspendus_fa0fdf")}
                 {String(suspendedProfiles.length)})
               </summary>
@@ -3365,7 +3467,12 @@ function ScopedProfiles({
                     <span>
                       {profileDisplayName(p)} · {providerLabel(p.provider)}
                     </span>
-                    <span className="badge badge-attention">Suspendu</span>
+                    <span
+                      className="badge badge-attention"
+                      data-testid="provider-profiles-badge-suspendu-3"
+                    >
+                      Suspendu
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -3373,7 +3480,7 @@ function ScopedProfiles({
           ) : null}
           {revokedProfiles.length > 0 ? (
             <details className="local-disclosure space-mt-2">
-              <summary>
+              <summary data-testid="provider-profiles-disclosure-profils-retires">
                 {t("ui.components.ProviderProfilesPanel.profils_retires_dc179e")}
                 {String(revokedProfiles.length)})
               </summary>
@@ -3383,7 +3490,9 @@ function ScopedProfiles({
                     <span>
                       {profileDisplayName(p)} · {providerLabel(p.provider)}
                     </span>
-                    <span className="badge">{t("ui.components.InspectorPanel.retire_37523b")}</span>
+                    <span className="badge" data-testid="provider-profiles-badge-retire-2">
+                      {t("ui.components.InspectorPanel.retire_37523b")}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -3396,6 +3505,7 @@ function ScopedProfiles({
                 onPress={() => {
                   moveToPage(null);
                 }}
+                data-testid="provider-profiles-btn-premiere-page"
               >
                 {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
               </Button>
@@ -3406,6 +3516,7 @@ function ScopedProfiles({
                 onPress={() => {
                   moveToPage(profiles.data.next);
                 }}
+                data-testid="provider-profiles-btn-profils-suivants"
               >
                 {t("ui.components.ProviderProfilesPanel.profils_suivants_8e6e44")}{" "}
               </Button>
@@ -3433,7 +3544,7 @@ function ScopedProfiles({
             setMobileAnalyticsOpen(event.currentTarget.open);
           }}
         >
-          <summary>
+          <summary data-testid="provider-profiles-disclosure-synthese-flotte-et-couts">
             {t("ui.components.ProviderProfilesPanel.synthese_flotte_et_couts_f37df7")}
             {qualifiedSummary})
           </summary>

@@ -186,33 +186,53 @@ export function ProfileCreationFeedback({
             type="submit"
             isPending={submission.state === "pending"}
             isDisabled={disabled}
+            data-testid="profile-creation-btn-item-l184"
           >
             {submitLabel}
           </Button>
           {submission.state === "editing" && submission.error ? (
-            <p ref={feedback} role="alert" tabIndex={-1}>
+            <p
+              ref={feedback}
+              role="alert"
+              tabIndex={-1}
+              data-testid="profile-creation-alert-item-l193"
+            >
               {submission.error}
             </p>
           ) : null}
           {submission.state === "pending" ? (
-            <p role="status">{t("ui.components.profileCreation.enregistrement_en_cours_6695f7")}</p>
+            <p role="status" data-testid="profile-creation-alert-enregistrement-en-cours">
+              {t("ui.components.profileCreation.enregistrement_en_cours_6695f7")}
+            </p>
           ) : null}
         </div>
       ) : null}
       {submission.state === "saved" ? (
         <div>
-          <p ref={feedback} role="status" tabIndex={-1}>
+          <p
+            ref={feedback}
+            role="status"
+            tabIndex={-1}
+            data-testid="profile-creation-alert-profil-enregistre"
+          >
             {t("ui.components.profileCreation.profil_enregistre_b915d6")}{" "}
           </p>
           <details className="local-disclosure">
-            <summary>{t("ui.components.profileCreation.reference_du_profil_3890fd")}</summary>
+            <summary data-testid="profile-creation-disclosure-reference-du-profil">
+              {t("ui.components.profileCreation.reference_du_profil_3890fd")}
+            </summary>
             <p className="mono">{submission.reference}</p>
           </details>
         </div>
       ) : null}
       {submission.state === "stale" ? (
         <div className="provider-create-actions">
-          <p ref={feedback} role="alert" tabIndex={-1}>
+          <p
+            ref={feedback}
+            role="alert"
+            tabIndex={-1}
+            data-testid="profile-creation-alert-le-service-unleash-hote-a-re"
+          >
             {isRemoteOrWeb
               ? t("ui.components.profileCreation.le_service_unleash_hote_a_re_84dc8b")
               : t("ui.components.profileCreation.le_service_local_unleash_a_r_5b1810")}
@@ -222,6 +242,7 @@ export function ProfileCreationFeedback({
             onPress={() => {
               creation.setSubmission({ state: "editing" });
             }}
+            data-testid="profile-creation-btn-reprendre-la-saisie"
           >
             {t("ui.components.profileCreation.reprendre_la_saisie_2649f7")}{" "}
           </Button>
@@ -229,7 +250,12 @@ export function ProfileCreationFeedback({
       ) : null}
       {submission.state === "unconfirmed" ? (
         <div className="provider-create-actions">
-          <p ref={feedback} role="alert" tabIndex={-1}>
+          <p
+            ref={feedback}
+            role="alert"
+            tabIndex={-1}
+            data-testid="profile-creation-alert-resultat-de-l-enregistrement"
+          >
             {t("ui.components.profileCreation.resultat_de_l_enregistrement_e9ddc6")}{" "}
           </p>
           <Button
@@ -237,6 +263,7 @@ export function ProfileCreationFeedback({
             onPress={() => {
               perform(() => readVersion(submission.request, submission.receiptId));
             }}
+            data-testid="profile-creation-btn-relire-le-profil"
           >
             {t("ui.components.profileCreation.relire_le_profil_403429")}{" "}
           </Button>
@@ -244,7 +271,12 @@ export function ProfileCreationFeedback({
       ) : null}
       {submission.state === "retryable" ? (
         <div className="provider-create-actions">
-          <p ref={feedback} role="alert" tabIndex={-1}>
+          <p
+            ref={feedback}
+            role="alert"
+            tabIndex={-1}
+            data-testid="profile-creation-alert-enregistrement-temporairemen"
+          >
             {t("ui.components.profileCreation.enregistrement_temporairemen_adcd73")}{" "}
           </p>
           <Button
@@ -252,6 +284,7 @@ export function ProfileCreationFeedback({
             onPress={() => {
               perform(() => send(submission.request));
             }}
+            data-testid="profile-creation-btn-reprendre-l-enregistrement"
           >
             {t("ui.components.profileCreation.reprendre_l_enregistrement_25e72c")}{" "}
           </Button>

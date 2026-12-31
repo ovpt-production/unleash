@@ -375,7 +375,10 @@ export function CommandPalette({
       isDismissable
     >
       <Modal className="palette-modal" data-theme={theme}>
-        <Dialog aria-label={t("ui.components.CommandPalette.palette_de_commandes_ovpt_un_93f139")}>
+        <Dialog
+          aria-label={t("ui.components.CommandPalette.palette_de_commandes_ovpt_un_93f139")}
+          data-testid="command-palette-dialog-palette-de-commandes-ovpt-un"
+        >
           <div
             data-theme={theme}
             className="palette-dialog panel-card ui-palette-2026"
@@ -437,12 +440,14 @@ export function CommandPalette({
                   setSelectedIndex(0);
                   setShowAllGroups(false);
                 }}
+                data-testid="command-palette-input-palette-search-input"
               />
               <Button
                 className="ui-palette-esc"
                 onPress={() => {
                   closePalette("cancel");
                 }}
+                data-testid="command-palette-btn-item-l441"
               >
                 <span>{t("shell.close")}</span>
                 <kbd>{t("ui.components.CommandPalette.echap_23e62a")}</kbd>
@@ -454,6 +459,7 @@ export function CommandPalette({
               role="listbox"
               aria-label={t("ui.components.CommandPalette.resultats_de_la_palette_de_c_5921b1")}
               className="ui-palette-body"
+              data-testid="command-palette-select-actions-rapides"
             >
               <h2 className="sr-only">
                 {t("ui.components.CommandPalette.palette_de_commandes_et_espa_d51e10")}
@@ -479,6 +485,7 @@ export function CommandPalette({
                           onMouseEnter={() => {
                             setSelectedIndex(idx);
                           }}
+                          data-testid="command-palette-select-action-label"
                         >
                           <button
                             type="button"
@@ -488,7 +495,7 @@ export function CommandPalette({
                                 ? "control-button ui-palette-dest ui-palette-dest-active"
                                 : "control-button ui-palette-dest"
                             }
-                            {...(action.testId ? { "data-testid": action.testId } : {})}
+                            data-testid={action.testId ?? `command-palette-action-${action.id}`}
                             onClick={action.run}
                           >
                             {action.icon === "cpu" ? (
@@ -535,6 +542,7 @@ export function CommandPalette({
                         onMouseEnter={() => {
                           setSelectedIndex(optionIndex);
                         }}
+                        data-testid="command-palette-select-label"
                       >
                         <button
                           type="button"
@@ -548,6 +556,7 @@ export function CommandPalette({
                             selectSpace(id);
                             closePalette("navigate");
                           }}
+                          data-testid="command-palette-btn-item-l539"
                         >
                           <ShellIcon name={id} />
                           <span>{label}</span>
@@ -567,7 +576,11 @@ export function CommandPalette({
                   </h3>
                 )}
                 {resultCount === 0 && (
-                  <p role="status" className="ui-palette-empty">
+                  <p
+                    role="status"
+                    className="ui-palette-empty"
+                    data-testid="command-palette-alert-aucune-commande-correspondan"
+                  >
                     {t("ui.components.CommandPalette.aucune_commande_correspondan_084245")}{" "}
                   </p>
                 )}
@@ -589,6 +602,7 @@ export function CommandPalette({
                           onMouseEnter={() => {
                             setSelectedIndex(optionIndex);
                           }}
+                          data-testid="command-palette-select-group-title"
                         >
                           <div className="ui-palette-command-info">
                             <strong>{group.title}</strong>
@@ -607,6 +621,7 @@ export function CommandPalette({
                             onClick={() => {
                               openGroup(group);
                             }}
+                            data-testid="command-palette-btn-item-l599"
                           >
                             <span>
                               {t("ui.components.CommandPalette.aller_a_90e837")}{" "}

@@ -289,6 +289,7 @@ export function OverviewResume({
               onPress={() => {
                 onOpenTarget({ kind: "run", id: run.id, projectId, nonce: Date.now() });
               }}
+              data-testid="overview-resume-btn-item-l287"
             >
               <ShellIcon name="workflows" />
               <span>
@@ -325,6 +326,7 @@ export function OverviewResume({
               onPress={() => {
                 onOpenTarget({ kind: "mission", id: mission.id, projectId, nonce: Date.now() });
               }}
+              data-testid="overview-resume-btn-item-l323"
             >
               <ShellIcon name="conversations" />
               <span>
@@ -338,7 +340,11 @@ export function OverviewResume({
       ) : null}
       {runsTruncated ? (
         <div className="space-actions space-mt-1">
-          <p className="space-muted" role="status">
+          <p
+            className="space-muted"
+            role="status"
+            data-testid="overview-resume-alert-aucune-execution-ouverte-tro"
+          >
             {t("ui.spaces.OverviewResume.aucune_execution_ouverte_tro_c05cb3")}{" "}
             {String(runs.data.scannedCount)}{" "}
             {t("ui.spaces.OverviewResume.plus_recentes_abff3a")}{" "}
@@ -348,15 +354,24 @@ export function OverviewResume({
             onPress={() => {
               onOpenTarget({ kind: "run", projectId, filter: "active", nonce: Date.now() });
             }}
+            data-testid="overview-resume-btn-parcourir-les-executions"
           >
             {t("ui.spaces.OverviewResume.parcourir_les_executions_3204be")}{" "}
           </Button>
         </div>
       ) : null}
       {hasError ? (
-        <div className="space-error-box space-mt-1" role="alert">
+        <div
+          className="space-error-box space-mt-1"
+          role="alert"
+          data-testid="overview-resume-alert-item-l357"
+        >
           <span>{errorMessage}</span>
-          <Button className="control-button" onPress={handleRetry}>
+          <Button
+            className="control-button"
+            onPress={handleRetry}
+            data-testid="overview-resume-btn-retry"
+          >
             {t("errorBoundary.retry")}{" "}
           </Button>
         </div>

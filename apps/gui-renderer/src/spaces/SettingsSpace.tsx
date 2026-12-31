@@ -522,15 +522,19 @@ export function SettingsSpace({
         }}
         className="settings-tabs"
       >
-        <TabList aria-label={t("ui.ipc.router.parametres_ef8f01")} className="settings-tablist">
+        <TabList
+          aria-label={t("ui.ipc.router.parametres_ef8f01")}
+          className="settings-tablist"
+          data-testid="settings-tab-parametres"
+        >
           {visibleCategories.map(({ id, label }) => (
-            <Tab key={id} id={id} className="settings-tab">
+            <Tab key={id} id={id} className="settings-tab" data-testid={`settings-tab-${id}`}>
               {label}
             </Tab>
           ))}
         </TabList>
 
-        <TabPanel id="models" className="settings-tabpanel">
+        <TabPanel id="models" className="settings-tabpanel" data-testid="settings-view-models">
           {enterpriseCapacityRoute ? (
             <div className="space-stack" data-testid="enterprise-capacity-route-view">
               <div className="space-actions">
@@ -557,7 +561,11 @@ export function SettingsSpace({
           )}
         </TabPanel>
 
-        <TabPanel id="security" className="settings-tabpanel">
+        <TabPanel
+          id="security"
+          className="settings-tabpanel"
+          data-testid="settings-view-brouillon-conserve-pour-la-s"
+        >
           {isEnterpriseMode ? (
             <GuardSettings transport={transport} />
           ) : (
@@ -597,6 +605,7 @@ export function SettingsSpace({
                           setConnectorsDraft("");
                           writeConnectorsDraft("");
                         }}
+                        data-testid="settings-btn-effacer-le-brouillon"
                       >
                         {t("ui.spaces.SettingsSpace.effacer_le_brouillon_f1f861")}{" "}
                       </Button>
@@ -624,12 +633,20 @@ export function SettingsSpace({
         </TabPanel>
 
         {!isEnterpriseMode ? (
-          <TabPanel id="capacity" className="settings-tabpanel">
+          <TabPanel
+            id="capacity"
+            className="settings-tabpanel"
+            data-testid="settings-view-item-l627"
+          >
             <BudgetSettings transport={transport} projectId={activeProject} />
           </TabPanel>
         ) : null}
 
-        <TabPanel id="system" className="settings-tabpanel space-stack">
+        <TabPanel
+          id="system"
+          className="settings-tabpanel space-stack"
+          data-testid="settings-view-system"
+        >
           {isEnterpriseMode ? (
             <DisplaySettings />
           ) : (
@@ -653,7 +670,7 @@ export function SettingsSpace({
                 className="ovpt-disclosure local-disclosure space-mt-3"
                 data-testid="remote-access-disclosure"
               >
-                <summary>
+                <summary data-testid="settings-disclosure-mode-demonstration-donnees-s">
                   {isDemoMode
                     ? t("ui.spaces.SettingsSpace.mode_demonstration_donnees_s_637220")
                     : t("ui.spaces.SettingsSpace.acces_distant_et_appairage_35fe9a")}
@@ -673,7 +690,10 @@ export function SettingsSpace({
                           {t("ui.spaces.SettingsSpace.apercu_local_simule_sans_con_5b1d22")}{" "}
                         </p>
                       </div>
-                      <span className="badge badge-attention">
+                      <span
+                        className="badge badge-attention"
+                        data-testid="settings-badge-mode-simule"
+                      >
                         {t("ui.spaces.SettingsSpace.mode_simule_7b6a78")}
                       </span>
                     </div>

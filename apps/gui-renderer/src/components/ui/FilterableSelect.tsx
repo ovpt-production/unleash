@@ -64,7 +64,7 @@ export function FilterableSelect({
   required = false,
   clearable = false,
   emptyMessage = t("ui.components.SmartField.aucun_choix_disponible_d6b990"),
-  testIdPrefix,
+  testIdPrefix = "filterable-select",
   renderOptionExtras,
 }: FilterableSelectProps) {
   useI18n();
@@ -115,13 +115,10 @@ export function FilterableSelect({
       isRequired={required}
       allowsEmptyCollection
       menuTrigger="focus"
-      {...(testIdPrefix ? { "data-testid": `${testIdPrefix}-root` } : {})}
+      data-testid={`${testIdPrefix}-root`}
     >
       <Label className={hideLabel ? "sr-only" : "ui-fselect-label"}>{label}</Label>
-      <Group
-        className="ui-fselect-control"
-        {...(testIdPrefix ? { "data-testid": `${testIdPrefix}-trigger` } : {})}
-      >
+      <Group className="ui-fselect-control" data-testid={`${testIdPrefix}-trigger`}>
         <Search
           size={14}
           strokeWidth={1.85}
@@ -135,7 +132,7 @@ export function FilterableSelect({
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
-          {...(testIdPrefix ? { "data-testid": `${testIdPrefix}-search` } : {})}
+          data-testid={`${testIdPrefix}-search`}
           onChange={(event) => {
             setDraft({ value, text: event.currentTarget.value });
           }}
@@ -144,6 +141,7 @@ export function FilterableSelect({
           <Button
             slot={null}
             className="ui-fselect-btn"
+            data-testid={`${testIdPrefix}-clear`}
             aria-label={t("ui.components.SmartField.effacer_p0_b09008", { p0: label })}
             isDisabled={disabled}
             onPress={() => {
@@ -157,6 +155,7 @@ export function FilterableSelect({
         ) : null}
         <Button
           className="ui-fselect-btn"
+          data-testid={`${testIdPrefix}-toggle`}
           aria-label={t("ui.components.ui.FilterableSelect.afficher_les_options_pour_p0_7e4c24", {
             p0: label,
           })}
@@ -171,12 +170,17 @@ export function FilterableSelect({
       ) : null}
       <FieldError className="ui-fselect-error" />
       {name && !disabled ? <input type="hidden" name={name} value={selected ? value : ""} /> : null}
-      <Popover className="ui-fselect-popover" placement="bottom start" offset={6}>
+      <Popover
+        className="ui-fselect-popover"
+        data-testid={`${testIdPrefix}-popover`}
+        placement="bottom start"
+        offset={6}
+      >
         <ListBox
           className="ui-fselect-listbox"
-          {...(testIdPrefix ? { "data-testid": `${testIdPrefix}-listbox` } : {})}
+          data-testid={`${testIdPrefix}-listbox`}
           renderEmptyState={() => (
-            <span className="ui-fselect-empty">
+            <span className="ui-fselect-empty" data-testid={`${testIdPrefix}-empty`}>
               {loading
                 ? "Chargement des choix…"
                 : options.length === 0
@@ -191,13 +195,9 @@ export function FilterableSelect({
               textValue={option.label}
               className="ui-fselect-option"
               isDisabled={option.disabled === true}
-              {...(testIdPrefix
-                ? {
-                    "data-testid": `${testIdPrefix}-option-${option.value
-                      .toLowerCase()
-                      .replace(/[^a-z0-9._:-]+/g, "-")}`,
-                  }
-                : {})}
+              data-testid={`${testIdPrefix}-option-${option.value
+                .toLowerCase()
+                .replace(/[^a-z0-9._:-]+/g, "-")}`}
             >
               {({ isSelected }) => (
                 <div className="ui-fselect-option-inner">

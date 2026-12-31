@@ -180,7 +180,11 @@ function renderInlineNodes(nodes: readonly MarkdownInlineNode[], keyPrefix: stri
         const safeHref = sanitizeHttpUrl(node.href);
         if (safeHref === null) {
           return (
-            <span key={key} className="badge badge-danger">
+            <span
+              key={key}
+              className="badge badge-danger"
+              data-testid="diff-and-report-badge-url-non-sure-neutralisee"
+            >
               {t("ui.components.DiffAndReportPanel.url_non_sure_neutralisee_54aa0e")}{" "}
               {renderInlineNodes(node.children, key)}
             </span>
@@ -193,6 +197,7 @@ function renderInlineNodes(nodes: readonly MarkdownInlineNode[], keyPrefix: stri
             title={node.title ?? undefined}
             rel="noopener noreferrer"
             target="_blank"
+            data-testid="diff-and-report-link-item-l190"
           >
             {renderInlineNodes(node.children, key)}
           </a>
@@ -572,7 +577,7 @@ export function DiffAndReportPanel({
                 <p className="space-subtitle">{diffSubtitle}</p>
               ) : null}
             </div>
-            <span className="badge">
+            <span className="badge" data-testid="diff-and-report-badge-connection-read-only">
               {diff
                 ? t("topbar.connectionReadOnly")
                 : diffErrorLabel
@@ -597,6 +602,7 @@ export function DiffAndReportPanel({
                       onPress={() => {
                         jumpToHunk(0);
                       }}
+                      data-testid="diff-and-report-btn-premier-changement"
                     >
                       {t("ui.components.DiffAndReportPanel.premier_changement_cc1e8c")}{" "}
                     </Button>
@@ -607,6 +613,7 @@ export function DiffAndReportPanel({
                     onPress={() => {
                       jumpToHunk(activeHunkIndex === null ? 0 : activeHunkIndex - 1);
                     }}
+                    data-testid="diff-and-report-btn-changement-precedent"
                   >
                     {t("ui.components.DiffAndReportPanel.changement_precedent_239a78")}{" "}
                   </Button>
@@ -616,6 +623,7 @@ export function DiffAndReportPanel({
                     onPress={() => {
                       jumpToHunk(activeHunkIndex === null ? 0 : activeHunkIndex + 1);
                     }}
+                    data-testid="diff-and-report-btn-changement-suivant"
                   >
                     {t("ui.components.DiffAndReportPanel.changement_suivant_63330b")}{" "}
                   </Button>
@@ -640,6 +648,7 @@ export function DiffAndReportPanel({
                       onPress={() => {
                         setWrapLines((prev) => !prev);
                       }}
+                      data-testid="diff-and-report-btn-sans-retour-a-la-ligne"
                     >
                       {wrapLines
                         ? t("ui.components.DiffAndReportPanel.sans_retour_a_la_ligne_bfc508")
@@ -784,12 +793,15 @@ export function DiffAndReportPanel({
               ) : null}
               {reportAst ? (
                 reportAst.truncated ? (
-                  <span className="badge badge-attention">
+                  <span
+                    className="badge badge-attention"
+                    data-testid="diff-and-report-badge-contenu-tronque-au-plafond"
+                  >
                     {t("ui.components.DiffAndReportPanel.contenu_tronque_au_plafond_8e33e9")}
                   </span>
                 ) : null
               ) : reportErrorLabel ? (
-                <span className="badge badge-danger">
+                <span className="badge badge-danger" data-testid="diff-and-report-badge-erreur">
                   {t("ui.components.DiffAndReportPanel.erreur_ab546c")}
                 </span>
               ) : null}

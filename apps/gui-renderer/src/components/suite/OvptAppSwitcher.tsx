@@ -178,6 +178,7 @@ export function OvptAppSwitcher({
                 role="menuitem"
                 href={ctx.portalUrl}
                 className="ovpt-suite-switcher-portal"
+                data-testid="ovpt-app-switcher-portal-link"
                 onClick={() => {
                   setOpen(false);
                 }}

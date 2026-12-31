@@ -2117,12 +2117,16 @@ export function AutomationsSpace({
     setupPreview.status !== "idle" || effectiveStep >= 4 ? (
       <div className="space-mt-3" data-testid="setup-preview-panel" aria-live="polite">
         {setupPreview.status === "loading" ? (
-          <p role="status" className="badge">
+          <p
+            role="status"
+            className="badge"
+            data-testid="automations-alert-lecture-de-l-apercu-avant-ap"
+          >
             {t("ui.spaces.AutomationsSpace.lecture_de_l_apercu_avant_ap_79f89e")}{" "}
           </p>
         ) : null}
         {setupPreview.status === "error" ? (
-          <p className="badge badge-danger" role="alert">
+          <p className="badge badge-danger" role="alert" data-testid="automations-alert-item-l2125">
             {setupPreview.message}
           </p>
         ) : null}
@@ -2174,34 +2178,48 @@ export function AutomationsSpace({
         setTechnicalDetailsOpen(event.currentTarget.open);
       }}
     >
-      <summary>{t("topbar.technicalDetails")}</summary>
+      <summary data-testid="automations-disclosure-technical-details">
+        {t("topbar.technicalDetails")}
+      </summary>
 
       <div className="header-meta space-mt-2" data-testid="guided-draft-status-strip">
-        <span className="badge mono">
+        <span className="badge mono" data-testid="automations-badge-brouillon-rev">
           {t("ui.spaces.AutomationsSpace.brouillon_e9ca93")} {draftId}{" "}
           {t("ui.spaces.AutomationsSpace.rev_f933de")} {String(setupDraftRevision)} (
           {formatEnumLabel(draftState)})
         </span>
         {hasUnsavedEdits ? (
-          <span className="badge badge-attention">
+          <span
+            className="badge badge-attention"
+            data-testid="automations-badge-modifications-non-enregistre"
+          >
             {t("ui.spaces.AutomationsSpace.modifications_non_enregistre_ca4fbc")}
           </span>
         ) : null}
         {validationQueryError ? (
-          <span className="badge badge-danger">
+          <span className="badge badge-danger" data-testid="automations-badge-validation-en-echec">
             {t("ui.spaces.AutomationsSpace.validation_en_echec_b1fd42")}
           </span>
         ) : validationId ? (
-          <span className={`badge mono ${isValidationPassing ? "badge-success" : "badge-danger"}`}>
+          <span
+            className={`badge mono ${isValidationPassing ? "badge-success" : "badge-danger"}`}
+            data-testid="automations-badge-validation-id"
+          >
             validation_id={validationId} ({validationReport?.status ?? "unknown"})
           </span>
         ) : (
-          <span className="badge">{t("ui.spaces.AutomationsSpace.validation_requise_230773")}</span>
+          <span className="badge" data-testid="automations-badge-validation-requise">
+            {t("ui.spaces.AutomationsSpace.validation_requise_230773")}
+          </span>
         )}
         {previewDigest ? (
-          <span className="badge badge-success mono">preview_digest={previewDigest}</span>
+          <span className="badge badge-success mono" data-testid="automations-badge-preview-digest">
+            preview_digest={previewDigest}
+          </span>
         ) : (
-          <span className="badge">{t("ui.spaces.AutomationsSpace.apercu_requis_a7b22b")}</span>
+          <span className="badge" data-testid="automations-badge-apercu-requis">
+            {t("ui.spaces.AutomationsSpace.apercu_requis_a7b22b")}
+          </span>
         )}
       </div>
 
@@ -2218,6 +2236,7 @@ export function AutomationsSpace({
               setParametersJson(e.currentTarget.value);
               invalidateValidationAndPreview(true);
             }}
+            data-testid="automations-input-item-l2211"
           />
         </label>
         <label className="space-field">
@@ -2232,6 +2251,7 @@ export function AutomationsSpace({
               setPolicyRefsText(e.currentTarget.value);
               invalidateValidationAndPreview(true);
             }}
+            data-testid="automations-input-item-l2225"
           />
         </label>
         <label className="space-field">
@@ -2246,6 +2266,7 @@ export function AutomationsSpace({
               setBudgetMicrosText(e.currentTarget.value);
               invalidateValidationAndPreview(true);
             }}
+            data-testid="automations-input-equivalent"
           />
           {budgetMicrosText.trim() && parsedBudget.ok && parsedBudget.value !== null ? (
             <span className="space-muted" data-testid="budget-usd-equivalent">
@@ -2280,7 +2301,11 @@ export function AutomationsSpace({
           >
             {t("ui.spaces.AutomationsSpace.preparer_une_automatisation_51238a")}{" "}
           </h2>
-          <p className="space-subtitle" aria-live="polite">
+          <p
+            className="space-subtitle"
+            aria-live="polite"
+            data-testid="automations-alert-preparation-appliquee"
+          >
             {draftName.trim() ? `${draftName.trim()} · ` : ""}
             {draftState === "applied"
               ? t("ui.components.hierarchyData.preparation_appliquee_0fa7b5")
@@ -2299,6 +2324,7 @@ export function AutomationsSpace({
               onPress={() => {
                 setConfirmReloadOpen(true);
               }}
+              data-testid="automations-btn-recharger-la-version-enregis"
             >
               {t("ui.spaces.AutomationsSpace.recharger_la_version_enregis_d496af")}{" "}
             </Button>
@@ -2309,6 +2335,7 @@ export function AutomationsSpace({
                 className="control-button"
                 isDisabled={readOnlySession || recovering || commandBusy}
                 onPress={handleDuplicateDraft}
+                data-testid="automations-btn-dupliquer-cette-preparation"
               >
                 {t("ui.spaces.AutomationsSpace.dupliquer_cette_preparation_22dd5a")}{" "}
               </Button>
@@ -2323,12 +2350,17 @@ export function AutomationsSpace({
                   }
                   handleResetNewDraft();
                 }}
+                data-testid="automations-btn-nouvelle-preparation"
               >
                 {t("ui.spaces.AutomationsSpace.nouvelle_preparation_ae928e")}{" "}
               </Button>
             </>
           ) : null}
-          <Button className="control-button" onPress={refresh}>
+          <Button
+            className="control-button"
+            onPress={refresh}
+            data-testid="automations-btn-actualiser-les-gabarits"
+          >
             {t("ui.spaces.AutomationsSpace.actualiser_les_gabarits_269e12")}{" "}
           </Button>
         </div>
@@ -2386,6 +2418,7 @@ export function AutomationsSpace({
                         if (saved) handleResetNewDraft();
                       });
                     }}
+                    data-testid="automations-btn-enregistrer-puis-nouvelle-pr"
                   >
                     {t("ui.spaces.AutomationsSpace.enregistrer_puis_nouvelle_pr_11ec06")}{" "}
                   </Button>
@@ -2396,6 +2429,7 @@ export function AutomationsSpace({
                     setConfirmNewDraftOpen(false);
                     handleResetNewDraft();
                   }}
+                  data-testid="automations-btn-abandonner-et-creer-une-nouv"
                 >
                   {t("ui.spaces.AutomationsSpace.abandonner_et_creer_une_nouv_98588d")}{" "}
                 </Button>
@@ -2404,6 +2438,7 @@ export function AutomationsSpace({
                   onPress={() => {
                     setConfirmNewDraftOpen(false);
                   }}
+                  data-testid="automations-btn-annuler"
                 >
                   {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
                 </Button>
@@ -2420,7 +2455,11 @@ export function AutomationsSpace({
           data-testid="guided-local-edits-undo"
         >
           <span>{t("ui.spaces.AutomationsSpace.version_enregistree_recharge_54dd2b")} </span>
-          <Button className="control-button" onPress={handleRestoreLocalEdits}>
+          <Button
+            className="control-button"
+            onPress={handleRestoreLocalEdits}
+            data-testid="automations-btn-retablir-mes-modifications-l"
+          >
             {t("ui.spaces.AutomationsSpace.retablir_mes_modifications_l_1b8cb2")}{" "}
           </Button>
         </div>
@@ -2475,6 +2514,7 @@ export function AutomationsSpace({
                   : { explicitRequest: true },
               );
             }}
+            data-testid="automations-btn-reessayer-la-lecture"
           >
             {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
           </Button>
@@ -2482,7 +2522,11 @@ export function AutomationsSpace({
       ) : null}
 
       {resumeNotice ? (
-        <p className="badge badge-attention space-mt-2" role="status">
+        <p
+          className="badge badge-attention space-mt-2"
+          role="status"
+          data-testid="automations-alert-item-l2485"
+        >
           {resumeNotice}
         </p>
       ) : null}
@@ -2528,6 +2572,7 @@ export function AutomationsSpace({
                   navigateToStep(stepNum);
                 }
               }}
+              data-testid="automations-btn-item-l2519"
             >
               {stepLabel}
             </button>
@@ -2577,6 +2622,7 @@ export function AutomationsSpace({
                     setDraftName(e.currentTarget.value);
                     invalidateValidationAndPreview(true);
                   }}
+                  data-testid="automations-input-item-l2570"
                 />
               </label>
               <label className="space-field">
@@ -2591,6 +2637,7 @@ export function AutomationsSpace({
                     setGoalText(e.currentTarget.value);
                     invalidateValidationAndPreview(true);
                   }}
+                  data-testid="automations-input-item-l2584"
                 />
               </label>
             </div>
@@ -2608,6 +2655,7 @@ export function AutomationsSpace({
                 onPress={() => {
                   void handleStepSaveAndContinue(2);
                 }}
+                data-testid="automations-btn-enregistrer-et-continuer"
               >
                 {t("ui.spaces.AutomationsSpace.enregistrer_et_continuer_652c6b")}{" "}
               </Button>
@@ -2636,7 +2684,11 @@ export function AutomationsSpace({
               </p>
             ) : null}
             {sourcesRequest !== null && projectSources.state === "loading" ? (
-              <p className="space-muted" role="status">
+              <p
+                className="space-muted"
+                role="status"
+                data-testid="automations-alert-chargement-des-sources-du-pr"
+              >
                 {t("ui.spaces.AutomationsSpace.chargement_des_sources_du_pr_925dff")}{" "}
               </p>
             ) : null}
@@ -2656,6 +2708,7 @@ export function AutomationsSpace({
                   onPress={() => {
                     setSourcesAttempt((n) => n + 1);
                   }}
+                  data-testid="automations-btn-retry"
                 >
                   {t("errorBoundary.retry")}{" "}
                 </Button>
@@ -2670,6 +2723,7 @@ export function AutomationsSpace({
                   disabled={readOnlySession}
                   onValueChange={setPickedSource}
                   clearable
+                  testId="automations-field-source-enregistree"
                 />
                 <Button
                   className="control-button"
@@ -2686,6 +2740,7 @@ export function AutomationsSpace({
                     setPickedSource("");
                     invalidateValidationAndPreview(true);
                   }}
+                  data-testid="automations-btn-ajouter-cette-source"
                 >
                   {t("ui.spaces.AutomationsSpace.ajouter_cette_source_15cd7c")}{" "}
                 </Button>
@@ -2771,6 +2826,7 @@ export function AutomationsSpace({
                     setSourcesText(e.currentTarget.value);
                     invalidateValidationAndPreview(true);
                   }}
+                  data-testid="automations-input-item-l2763"
                 />
               </label>
               <label className="space-field">
@@ -2785,6 +2841,7 @@ export function AutomationsSpace({
                     setCompletionCriteriaText(e.currentTarget.value);
                     invalidateValidationAndPreview(true);
                   }}
+                  data-testid="automations-input-item-l2778"
                 />
               </label>
             </div>
@@ -2797,6 +2854,7 @@ export function AutomationsSpace({
                 onPress={() => {
                   navigateToStep(1);
                 }}
+                data-testid="automations-btn-retour"
               >
                 {t("ui.components.wizards.ProviderSetupWizard.retour_e5befb")}{" "}
               </Button>
@@ -2806,6 +2864,7 @@ export function AutomationsSpace({
                 onPress={() => {
                   void handleStepSaveAndContinue(3);
                 }}
+                data-testid="automations-btn-enregistrer-et-continuer-2"
               >
                 {t("ui.spaces.AutomationsSpace.enregistrer_et_continuer_652c6b")}{" "}
               </Button>
@@ -2850,6 +2909,7 @@ export function AutomationsSpace({
                       invalidateValidationAndPreview(true);
                     }
                   }}
+                  data-testid="automations-select-item-l2824"
                 >
                   <option value="">
                     {t("ui.spaces.AutomationsSpace.defaut_du_modele_choisi_12e17b")}{" "}
@@ -2893,6 +2953,7 @@ export function AutomationsSpace({
                       setProfileClearedNotice(null);
                       invalidateValidationAndPreview(true);
                     }}
+                    testId="automations-field-profil-fournisseur"
                   />
                   {anyProfilesError ? (
                     <div
@@ -2917,6 +2978,7 @@ export function AutomationsSpace({
                         onPress={() => {
                           setProfilesAttempt((n) => n + 1);
                         }}
+                        data-testid="automations-btn-reessayer-la-lecture-des-pro"
                       >
                         {t("ui.spaces.AutomationsSpace.reessayer_la_lecture_des_pro_44e95f")}{" "}
                       </Button>
@@ -2940,6 +3002,7 @@ export function AutomationsSpace({
                           if (projectProfiles.truncated) projectProfiles.loadMore();
                           if (personalProfiles.truncated) personalProfiles.loadMore();
                         }}
+                        data-testid="automations-btn-charger-plus-de-profils"
                       >
                         {t("ui.spaces.AutomationsSpace.charger_plus_de_profils_031cf5")}{" "}
                       </Button>
@@ -2949,12 +3012,20 @@ export function AutomationsSpace({
               ) : null}
             </div>
             {profileClearedNotice ? (
-              <p className="space-muted space-mt-1" role="status">
+              <p
+                className="space-muted space-mt-1"
+                role="status"
+                data-testid="automations-alert-item-l2952"
+              >
                 {profileClearedNotice}
               </p>
             ) : null}
             {selectedProfileIneligible ? (
-              <p className="space-warning-box space-mt-2" role="alert">
+              <p
+                className="space-warning-box space-mt-2"
+                role="alert"
+                data-testid="automations-alert-le-profil-fournisseur-actuel"
+              >
                 {t("ui.spaces.AutomationsSpace.le_profil_fournisseur_actuel_f289fd")}{" "}
               </p>
             ) : null}
@@ -2965,6 +3036,7 @@ export function AutomationsSpace({
                 onPress={() => {
                   navigateToStep(2);
                 }}
+                data-testid="automations-btn-retour-2"
               >
                 {t("ui.components.wizards.ProviderSetupWizard.retour_e5befb")}{" "}
               </Button>
@@ -2974,6 +3046,7 @@ export function AutomationsSpace({
                   onPress={() => {
                     void handleSaveDraft();
                   }}
+                  data-testid="automations-btn-sauvegarder-le-brouillon"
                 >
                   {t("ui.spaces.AutomationsSpace.sauvegarder_le_brouillon_debe78")}{" "}
                 </Button>
@@ -2988,6 +3061,7 @@ export function AutomationsSpace({
                     }
                   });
                 }}
+                data-testid="automations-btn-valider"
               >
                 {t("ui.spaces.AutomationsSpace.valider_be4220")}{" "}
               </Button>
@@ -3026,6 +3100,7 @@ export function AutomationsSpace({
                     onPress={() => {
                       navigateToStep(3);
                     }}
+                    data-testid="automations-btn-aller-a-l-etape-3-verifier"
                   >
                     {t("ui.spaces.AutomationsSpace.aller_a_l_etape_3_verifier_9b4c10")}{" "}
                   </Button>
@@ -3046,6 +3121,7 @@ export function AutomationsSpace({
                       onPress={() => {
                         void handleSaveDraft();
                       }}
+                      data-testid="automations-btn-sauvegarder-le-brouillon-2"
                     >
                       {t("ui.spaces.AutomationsSpace.sauvegarder_le_brouillon_debe78")}{" "}
                     </Button>
@@ -3055,7 +3131,10 @@ export function AutomationsSpace({
             ) : null}
             {/* AUI-4587 : afficher un seul résumé détaillé (visiblePreviewPanel) à l’étape 4 pour éviter la double liste d’effets/incertitudes */}
             {!previewData ? (
-              <p className="space-empty-note">
+              <p
+                className="space-empty-note"
+                data-testid="automations-view-verifiez-les-effets-prevus-a"
+              >
                 {t("ui.spaces.AutomationsSpace.verifiez_les_effets_prevus_a_47c5f9")}{" "}
               </p>
             ) : null}
@@ -3066,6 +3145,7 @@ export function AutomationsSpace({
                 onPress={() => {
                   navigateToStep(3);
                 }}
+                data-testid="automations-btn-retour-3"
               >
                 {t("ui.components.wizards.ProviderSetupWizard.retour_e5befb")}{" "}
               </Button>
@@ -3086,6 +3166,7 @@ export function AutomationsSpace({
                     }
                   });
                 }}
+                data-testid="automations-btn-previsualiser"
               >
                 {t("ui.spaces.AutomationsSpace.previsualiser_537697")}{" "}
               </Button>
@@ -3136,6 +3217,7 @@ export function AutomationsSpace({
                 onPress={() => {
                   navigateToStep(4);
                 }}
+                data-testid="automations-btn-retour-4"
               >
                 {t("ui.components.wizards.ProviderSetupWizard.retour_e5befb")}{" "}
               </Button>
@@ -3161,6 +3243,7 @@ export function AutomationsSpace({
                     },
                   });
                 }}
+                data-testid="automations-btn-appliquer-la-preparation"
               >
                 {t("ui.spaces.AutomationsSpace.appliquer_la_preparation_d8d516")}{" "}
               </Button>
@@ -3180,7 +3263,11 @@ export function AutomationsSpace({
         ) : null}
 
         {formValidationError ? (
-          <p className="badge badge-danger space-mt-2" role="alert">
+          <p
+            className="badge badge-danger space-mt-2"
+            role="alert"
+            data-testid="automations-alert-item-l3183"
+          >
             {formValidationError}
           </p>
         ) : null}
@@ -3225,7 +3312,7 @@ export function AutomationsSpace({
                 </ul>
               ) : null}
               <details className="ovpt-disclosure q20-tech-details space-mt-1">
-                <summary>
+                <summary data-testid="automations-disclosure-references-techniques-de-val">
                   {t("ui.spaces.AutomationsSpace.references_techniques_de_val_d6c634")}
                 </summary>
                 <div className="mono space-muted">
@@ -3255,7 +3342,9 @@ export function AutomationsSpace({
               : {staleRecoveryError.message}
               {staleRecoveryError.code || staleRecoveryError.reasonCode ? (
                 <details className="ovpt-disclosure q20-tech-details space-mt-1">
-                  <summary>{t("ui.spaces.AutomationsSpace.references_techniques_b71cc5")}</summary>
+                  <summary data-testid="automations-disclosure-references-techniques">
+                    {t("ui.spaces.AutomationsSpace.references_techniques_b71cc5")}
+                  </summary>
                   <code className="mono">
                     {staleRecoveryError.code ?? "Refus"}
                     {staleRecoveryError.reasonCode ? `/${staleRecoveryError.reasonCode}` : ""}
@@ -3269,6 +3358,7 @@ export function AutomationsSpace({
               onPress={() => {
                 void handleRecoverStaleSetup();
               }}
+              data-testid="automations-btn-revalider-et-previsualiser"
             >
               {recovering
                 ? "Revalidation en cours…"
@@ -3290,7 +3380,7 @@ export function AutomationsSpace({
                 {formatEnumLabel(receiptRejection.state)})
               </strong>
               <details className="ovpt-disclosure q20-tech-details space-mt-1">
-                <summary>
+                <summary data-testid="automations-disclosure-references-techniques-du-rec">
                   {t("ui.spaces.AutomationsSpace.references_techniques_du_rec_7d6bb7")}
                 </summary>
                 <code className="mono">
@@ -3311,7 +3401,9 @@ export function AutomationsSpace({
             <div>
               <strong>{t("ui.spaces.AutomationsSpace.preparation_appliquee_le_run_2a08e3")}</strong>
               <details className="ovpt-disclosure q20-tech-details">
-                <summary>{t("ui.spaces.AutomationsSpace.recu_d_application_9e6d5a")}</summary>
+                <summary data-testid="automations-disclosure-recu-d-application">
+                  {t("ui.spaces.AutomationsSpace.recu_d_application_9e6d5a")}
+                </summary>
                 <code>
                   draft={draftId} {t("ui.spaces.AutomationsSpace.rev_d903c3")}
                   {String(appliedReceipt.new_revision)} ·{" "}
@@ -3323,6 +3415,7 @@ export function AutomationsSpace({
               <Button
                 className="control-button control-button-primary space-mt-2"
                 onPress={onNavigateWorkflows}
+                data-testid="automations-btn-aller-aux-executions"
               >
                 {t("ui.spaces.AutomationsSpace.aller_aux_executions_b23fc3")}{" "}
               </Button>
@@ -3344,6 +3437,7 @@ export function AutomationsSpace({
               setHasOpenedDataTools(true);
               setShowDataTools((open) => !open);
             }}
+            data-testid="automations-btn-preparer-les-donnees-csv-et"
           >
             {t("ui.spaces.AutomationsSpace.preparer_les_donnees_csv_et__09cd13")}{" "}
           </Button>

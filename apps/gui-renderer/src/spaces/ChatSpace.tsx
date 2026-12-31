@@ -1573,6 +1573,7 @@ function ScopedChatInner({
       <header
         className="chat-bar"
         {...(mobileDrawerOpen ? { inert: true, "aria-hidden": true } : {})}
+        data-testid="chat-nav-nouvelle-question-exporter-l"
       >
         <Button
           ref={historyToggleRef}
@@ -1583,6 +1584,7 @@ function ScopedChatInner({
           onPress={() => {
             setHistoryOpen((open) => !open);
           }}
+          data-testid={active ? "chat-btn-historique" : "chat-btn-historique-inactive"}
         >
           <PanelLeft size={16} strokeWidth={1.75} aria-hidden="true" />
           <span>{t("ui.spaces.ChatSpace.historique_34f3a0")}</span>
@@ -1596,6 +1598,7 @@ function ScopedChatInner({
               onPress={() => {
                 selectThread(null);
               }}
+              data-testid="chat-btn-nouvelle-question"
             >
               <Icon name="plus" /> {t("ui.spaces.ChatSpace.nouvelle_question_d06813")}{" "}
             </Button>
@@ -1609,7 +1612,7 @@ function ScopedChatInner({
         {hasExportableMessages ? (
           <Button
             className="chat-text-button"
-            {...(active ? { "data-testid": "chat-export-markdown" } : {})}
+            data-testid={active ? "chat-export-markdown" : "chat-export-markdown-inactive"}
             aria-label={
               exportingMarkdown
                 ? "Export de la conversation en cours"
@@ -1667,6 +1670,7 @@ function ScopedChatInner({
             onClick={() => {
               setHistoryOpen(false);
             }}
+            data-testid="chat-btn-fermer-l-historique"
           />
         </div>
       ) : historyOpen ? (
@@ -1719,7 +1723,11 @@ function ScopedChatInner({
                 </a>
               ) : null}
               {onDismissHectorHandoff ? (
-                <Button className="control-button" onPress={onDismissHectorHandoff}>
+                <Button
+                  className="control-button"
+                  onPress={onDismissHectorHandoff}
+                  data-testid="chat-btn-close"
+                >
                   {t("shell.close")}
                 </Button>
               ) : null}
@@ -1754,6 +1762,7 @@ function ScopedChatInner({
               onPress={() => {
                 void exportCurrentChatMarkdown();
               }}
+              data-testid="chat-btn-reessayer-l-export"
             >
               {t("ui.spaces.ChatSpace.reessayer_l_export_9efbb6")}{" "}
             </Button>
@@ -1799,6 +1808,7 @@ function ScopedChatInner({
                           onOpenJourney(intention.journey);
                         else if (!readOnlyThread) startWith(intention.body);
                       }}
+                      data-testid="chat-btn-item-l1789"
                     >
                       <span>{intention.label}</span>
                       <span className="chat-intention-scope" aria-hidden="true">
@@ -1820,7 +1830,11 @@ function ScopedChatInner({
             {enabled && selectedModel === null && !isEnterpriseMode ? (
               <div className="chat-welcome-model-tip">
                 <span>{t("ui.spaces.ChatSpace.selectionnez_ou_configurez_u_52473d")}</span>
-                <Button className="control-button" onPress={onConfigureModel}>
+                <Button
+                  className="control-button"
+                  onPress={onConfigureModel}
+                  data-testid="chat-btn-gerer-les-profils-de-modeles"
+                >
                   {t("ui.spaces.ChatSpace.gerer_les_profils_de_modeles_b6f34e")}{" "}
                 </Button>
               </div>
@@ -1901,11 +1915,16 @@ function ScopedChatInner({
                               onCreateProject();
                             }
                           }}
+                          data-testid="chat-btn-step1-cta-choose"
                         >
                           {t("chat.quickstart.step1CtaChoose")}
                         </Button>
                         {onCreateProject && !isK8sManagedWorkspace(runtime.remoteSession) ? (
-                          <Button className="control-button" onPress={onCreateProject}>
+                          <Button
+                            className="control-button"
+                            onPress={onCreateProject}
+                            data-testid="chat-btn-step1-cta-create"
+                          >
                             {t("chat.quickstart.step1CtaCreate")}
                           </Button>
                         ) : null}
@@ -1977,6 +1996,7 @@ function ScopedChatInner({
                           onPress={() => {
                             textbox.current?.focus();
                           }}
+                          data-testid="chat-btn-step2-cta"
                         >
                           {t("chat.quickstart.step2Cta")}
                         </Button>
@@ -2003,6 +2023,7 @@ function ScopedChatInner({
                             onPress={() => {
                               onOpenJourney("workflows");
                             }}
+                            data-testid="chat-btn-step3-cta-workflows"
                           >
                             {t("chat.quickstart.step3CtaWorkflows")}
                           </Button>
@@ -2077,7 +2098,11 @@ function ScopedChatInner({
                   </Button>
                 ) : null}
                 {enabled ? (
-                  <Button className="chat-text-button" onPress={refresh}>
+                  <Button
+                    className="chat-text-button"
+                    onPress={refresh}
+                    data-testid="chat-btn-actualiser"
+                  >
                     {t("ui.components.HierarchyPanel.actualiser_9d3b2a")}{" "}
                   </Button>
                 ) : null}
@@ -2142,6 +2167,7 @@ function ScopedChatInner({
                   loadingLabel={t("ui.spaces.ChatSpace.chargement_de_la_conversatio_aff798")}
                   errorLabel={t("ui.spaces.ChatSpace.impossible_de_charger_la_con_46fe45")}
                   onRetry={refresh}
+                  testId="chat-query-item-l2139"
                 >
                   {({ messages, turns }) => (
                     <>
@@ -2233,6 +2259,7 @@ function ScopedChatInner({
                                 setShownCount((count) => count + CHAT_PAGE_SIZE);
                               }
                             }}
+                            data-testid="chat-btn-chargement-des-messages-prec"
                           >
                             {loadingOlderPages
                               ? t("ui.spaces.ChatSpace.chargement_des_messages_prec_838d06")
@@ -2258,6 +2285,7 @@ function ScopedChatInner({
                                 }
                               });
                             }}
+                            data-testid="chat-btn-retry"
                           >
                             {t("errorBoundary.retry")}{" "}
                           </Button>
@@ -2273,6 +2301,7 @@ function ScopedChatInner({
                     emptyLabel=""
                     errorLabel={t("ui.spaces.ChatSpace.impossible_d_actualiser_la_c_374571")}
                     onRetry={refresh}
+                    testId="chat-query-item-l2271"
                   >
                     {() => null}
                   </QueryStateView>
@@ -2281,7 +2310,13 @@ function ScopedChatInner({
             ) : null}
           </div>
         )}
-        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        <div
+          className="sr-only"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          data-testid="chat-alert-item-l2285"
+        >
           {liveAnnouncement}
         </div>
         {trackedUnknownForThread ? (
@@ -2308,6 +2343,7 @@ function ScopedChatInner({
                   return next;
                 });
               }}
+              data-testid="chat-btn-masquer-ce-rappel"
             >
               {t("ui.spaces.ChatSpace.masquer_ce_rappel_c17f6d")}{" "}
             </Button>
@@ -2352,6 +2388,7 @@ function ScopedChatInner({
                         return next;
                       });
                     }}
+                    data-testid="chat-btn-hide"
                   >
                     {t("auth.hide")}{" "}
                   </Button>
@@ -2380,6 +2417,7 @@ function ScopedChatInner({
                   });
                   textbox.current?.focus();
                 }}
+                data-testid="chat-btn-remplacer-le-texte"
               >
                 {t("ui.spaces.ChatSpace.remplacer_le_texte_1dee91")}{" "}
               </Button>
@@ -2402,6 +2440,7 @@ function ScopedChatInner({
                   });
                   textbox.current?.focus();
                 }}
+                data-testid="chat-btn-ajouter-a-la-suite"
               >
                 {t("ui.spaces.ChatSpace.ajouter_a_la_suite_be1f96")}{" "}
               </Button>
@@ -2415,6 +2454,7 @@ function ScopedChatInner({
                   });
                   textbox.current?.focus();
                 }}
+                data-testid="chat-btn-annuler"
               >
                 {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
               </Button>
@@ -2422,7 +2462,7 @@ function ScopedChatInner({
           </div>
         ) : null}
         {previousDraftSnapshot !== null ? (
-          <div className="chat-inline" role="status">
+          <div className="chat-inline" role="status" data-testid="chat-alert-item-l2426">
             <span className="chat-muted">
               {t("ui.spaces.ChatSpace.brouillon_precedent_mis_de_c_b34938")}
             </span>
@@ -2437,6 +2477,7 @@ function ScopedChatInner({
                 });
                 textbox.current?.focus();
               }}
+              data-testid="chat-btn-restaurer-le-brouillon-prece"
             >
               {t("ui.spaces.ChatSpace.restaurer_le_brouillon_prece_6a879b")}{" "}
             </Button>
@@ -2465,6 +2506,7 @@ function ScopedChatInner({
                   onPress={() => {
                     setSkillRetryNonce((n) => n + 1);
                   }}
+                  data-testid="chat-btn-retry-2"
                 >
                   {t("errorBoundary.retry")}{" "}
                 </Button>
@@ -2478,6 +2520,7 @@ function ScopedChatInner({
                     });
                     clearUrlSkillParam();
                   }}
+                  data-testid="chat-btn-retirer"
                 >
                   {t("ui.components.workflows.AutomationDataTools.retirer_54ec24")}{" "}
                 </Button>
@@ -2506,6 +2549,7 @@ function ScopedChatInner({
                 onPress={() => {
                   removeSkillFromCurrentDraft(activeSkill.id);
                 }}
+                data-testid="chat-btn-retirer-2"
               >
                 {t("ui.components.workflows.AutomationDataTools.retirer_54ec24")}{" "}
               </Button>
@@ -2517,13 +2561,14 @@ function ScopedChatInner({
               event.preventDefault();
               send();
             }}
+            data-testid="chat-form-references-jointes"
           >
             <label htmlFor={titleId + "-question"} className="sr-only">
               {t("ui.spaces.ChatSpace.votre_question_4a7d3c")}{" "}
             </label>
             <textarea
               id={titleId + "-question"}
-              {...(active ? { "data-testid": "chat-composer-input" } : {})}
+              data-testid={active ? "chat-composer-input" : "chat-composer-input-inactive"}
               aria-describedby={noticeId}
               ref={textbox}
               placeholder={
@@ -2567,6 +2612,7 @@ function ScopedChatInner({
                           ),
                         }));
                       }}
+                      data-testid="chat-btn-retirer-p0"
                     >
                       <Icon name="close" />
                     </Button>
@@ -2607,6 +2653,7 @@ function ScopedChatInner({
                     atTriggerCaretRef.current = null;
                     setReferencesOpen(true);
                   }}
+                  data-testid="chat-btn-reference"
                 >
                   {t("ui.components.charts.ModelCostComparisonChart.reference_f8130b")}{" "}
                   <span aria-hidden="true">@</span>
@@ -2614,7 +2661,7 @@ function ScopedChatInner({
                 <Button
                   type="submit"
                   className="control-button control-button-primary"
-                  {...(active ? { "data-testid": "chat-composer-send" } : {})}
+                  data-testid={active ? "chat-composer-send" : "chat-composer-send-inactive"}
                   isDisabled={!canSend}
                 >
                   {t("ui.spaces.ChatSpace.envoyer_e9ce24")} <Icon name="arrow-up" />
@@ -2650,6 +2697,7 @@ function ScopedChatInner({
                     threadKey: threadId ?? "new",
                   }));
                 }}
+                data-testid="chat-btn-corriger-la-limite"
               >
                 {t("ui.spaces.ChatSpace.corriger_la_limite_bc4493")}{" "}
               </Button>
@@ -2663,6 +2711,7 @@ function ScopedChatInner({
                 onPress={() => {
                   setLocalModelOpenRequest((n) => n + 1);
                 }}
+                data-testid="chat-btn-ouvrir-les-modeles"
               >
                 {t("ui.spaces.ChatSpace.ouvrir_les_modeles_4085d7")}{" "}
               </Button>
