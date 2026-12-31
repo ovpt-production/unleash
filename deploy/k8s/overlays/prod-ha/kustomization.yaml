@@ -1,4 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
+# UNL-01 / HYP-UNL-009 : Overlay HA-Active NON QUALIFIÉ — PROMOTION BLOQUÉE.
+# unleashd refuse UNLEASH_HA_MODE=active_lease et UNLEASH_STORAGE_BACKEND=mysql au démarrage
+# (OPUS-105 / ha_leader.rs) : aucun Pod ne devient Ready tant que HYP-UNL-009 n'est pas livré.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -32,5 +35,5 @@ configMapGenerator:
 images:
   - name: ghcr.io/ovpt-production/unleash
     newName: docker.io/dolicorp/unleash
-    newTag: sha-2b4e4fa8
-    digest: sha256:d0ba74427ddd5830a61a0c12a06b9b189fa711ecdcfe3e72cc19064565fd9ef9
+    newTag: sha-e4502316
+    digest: sha256:68283b8d57af84d16a7e03ab40152b3664954dd77a21d841d3f02142b340bdd4

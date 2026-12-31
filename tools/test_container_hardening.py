@@ -1414,6 +1414,81 @@ class ContainerHardeningTests(unittest.TestCase):
                 self.assertIs(demo_headers.get("forceSTSHeader"), True)
                 self.assertIs(demo_headers.get("contentTypeNosniff"), True)
 
+    def test_m316_unl01_prod_ha_promotion_blocked_and_digest_aligned(self) -> None:
+        """M316 UNL-01: prod-ha overlay MUST stay aligned on the live QA digest (zero stale tag)
+        and enforce explicit multi-layer promotion-block guards (manifest annotations + runtime
+        fail-closed active_lease/mysql refusal + documentation) until HYP-UNL-009 is qualified."""
+        import shutil
+
+        prod_ha_dir = REPO_ROOT / "deploy" / "k8s" / "overlays" / "prod-ha"
+        prod_kust = (prod_ha_dir / "kustomization.yaml").read_text(encoding="utf-8")
+        qa_kust = QA_KUSTOMIZATION_PATH.read_text(encoding="utf-8")
+        dev_kust = DEV_KUSTOMIZATION_PATH.read_text(encoding="utf-8")
+
+        prod_tag = re.search(r"newTag:\s*(\S+)", prod_kust)
+        qa_tag = re.search(r"newTag:\s*(\S+)", qa_kust)
+        dev_tag = re.search(r"newTag:\s*(\S+)", dev_kust)
+        prod_dig = re.search(r"digest:\s*(sha256:[0-9a-f]{64})", prod_kust)
+        qa_dig = re.search(r"digest:\s*(sha256:[0-9a-f]{64})", qa_kust)
+        dev_dig = re.search(r"digest:\s*(sha256:[0-9a-f]{64})", dev_kust)
+        self.assertIsNotNone(prod_tag)
+        self.assertIsNotNone(qa_tag)
+        self.assertIsNotNone(dev_tag)
+        self.assertIsNotNone(prod_dig)
+        self.assertIsNotNone(qa_dig)
+        self.assertIsNotNone(dev_dig)
+        self.assertEqual(prod_tag.group(1), qa_tag.group(1), "prod-ha newTag drifted from qa")
+        self.assertEqual(prod_tag.group(1), dev_tag.group(1), "prod-ha newTag drifted from dev")
+        self.assertEqual(prod_dig.group(1), qa_dig.group(1), "prod-ha digest drifted from qa")
+        self.assertEqual(prod_dig.group(1), dev_dig.group(1), "prod-ha digest drifted from dev")
+        self.assertNotEqual(prod_tag.group(1), "sha-2b4e4fa8", "stale sha-2b4e4fa8 must not remain")
+
+        dep_raw = (prod_ha_dir / "deployment-web-ha.yaml").read_text(encoding="utf-8")
+        self.assertIn('ovpt.io/promotion-blocked: "true"', dep_raw)
+        self.assertIn('ovpt.io/ha-qualification-status: "unqualified-blocked"', dep_raw)
+        self.assertIn("UNL-01 / HYP-UNL-009", dep_raw)
+        if yaml is not None:
+            docs = [d for d in yaml.safe_load_all(dep_raw) if isinstance(d, dict)]
+            dep = next(d for d in docs if d.get("kind") == "Deployment")
+            for scope, ann in (
+                ("Deployment", dep["metadata"].get("annotations", {})),
+                ("PodTemplate", dep["spec"]["template"]["metadata"].get("annotations", {})),
+            ):
+                self.assertEqual(ann.get("ovpt.io/promotion-blocked"), "true", f"{scope} missing promotion-blocked")
+                self.assertEqual(
+                    ann.get("ovpt.io/ha-qualification-status"),
+                    "unqualified-blocked",
+                    f"{scope} missing unqualified-blocked",
+                )
+            unleashd_ctr = next(
+                c for c in dep["spec"]["template"]["spec"]["containers"] if c["name"] == "unleashd"
+            )
+            env_map = {e["name"]: e.get("value") for e in unleashd_ctr.get("env", [])}
+            self.assertEqual(env_map.get("UNLEASH_HA_MODE"), "active_lease")
+            self.assertEqual(env_map.get("UNLEASH_STORAGE_BACKEND"), "mysql")
+
+        ha_leader_rs = (REPO_ROOT / "crates" / "unleash-daemon" / "src" / "ha_leader.rs").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('Some("active_lease") => Err(', ha_leader_rs)
+        self.assertIn('"UNLEASH_STORAGE_BACKEND"', ha_leader_rs)
+
+        ha_doc = (REPO_ROOT / "docs" / "deployment-ha.md").read_text(encoding="utf-8")
+        self.assertIn("Production HA non qualifiée", ha_doc)
+        self.assertIn("HYP-UNL-009", ha_doc)
+
+        kubectl_bin = shutil.which("kubectl")
+        if kubectl_bin is not None:
+            res = subprocess.run(
+                [kubectl_bin, "kustomize", str(prod_ha_dir)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"kubectl kustomize failed for prod-ha: {res.stderr}")
+            self.assertIn(f"@{prod_dig.group(1)}", res.stdout)
+            self.assertIn('ovpt.io/promotion-blocked: "true"', res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
