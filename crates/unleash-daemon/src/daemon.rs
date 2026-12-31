@@ -707,8 +707,8 @@ impl StoreMountQualifier for PlatformStoreMountQualifier {
     }
 }
 
-#[cfg(all(test, feature = "mysql"))]
-fn resolve_paths_and_acquire_lock_blocking(
+#[cfg(feature = "mysql")]
+pub(crate) fn resolve_paths_and_acquire_lock_blocking(
     explicit_data_root: Option<PathBuf>,
     explicit_rdv_dir: Option<PathBuf>,
     runtime_root: Option<PathBuf>,
@@ -984,6 +984,9 @@ impl UnleashDaemon {
             recovery_row.daemon_instance_id,
             config.pinned_c14_relay_token_file.clone(),
         );
+        if let Some(ha_lease) = config.ha_lease.clone() {
+            crate::ha_leader::register_ha_lease(recovery_row.daemon_instance_id, ha_lease);
+        }
 
         let state = Arc::new(DaemonRuntimeState {
             rendezvous_dir: rdv_dir.clone(),
@@ -1217,6 +1220,7 @@ impl UnleashDaemon {
                 Err(err) => {
                     let _ = handle.shutdown_graceful("recovery_failed").await;
                     crate::guard_runtime::cleanup_daemon_state(recovery_row.daemon_instance_id);
+                    crate::ha_leader::cleanup_ha_lease(recovery_row.daemon_instance_id);
                     Err(err)
                 }
             }
@@ -1740,6 +1744,7 @@ struct DaemonGuardCleanupGuard(DaemonInstanceId);
 impl Drop for DaemonGuardCleanupGuard {
     fn drop(&mut self) {
         crate::guard_runtime::cleanup_daemon_state(self.0);
+        crate::ha_leader::cleanup_ha_lease(self.0);
     }
 }
 

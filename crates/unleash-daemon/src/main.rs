@@ -130,12 +130,15 @@ async fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    if let Err(error) =
-        unleash_daemon::ha_leader::validate_daemon_ha_environment(std::env::vars_os())
-    {
-        tracing::error!(error_code = "HA_COORDINATOR_UNAVAILABLE", %error, "Démarrage refusé");
-        return ExitCode::FAILURE;
-    }
+    let ha_runtime_cfg = match unleash_daemon::ha_leader::resolve_daemon_ha_environment(
+        std::env::vars_os(),
+    ) {
+        Ok(cfg) => cfg,
+        Err(error) => {
+            tracing::error!(error_code = "HA_COORDINATOR_UNAVAILABLE", %error, "Démarrage refusé");
+            return ExitCode::FAILURE;
+        }
+    };
     if let Err(error) =
         unleash_model_router::transport::enforce_airgap_zero_cloud_llm_env(std::env::vars(), false)
     {
@@ -332,6 +335,28 @@ async fn main() -> ExitCode {
         auto_skills_dir: unleash_daemon::workspace_bootstrap::resolve_auto_skills_dir(None),
         ..DaemonConfig::default()
     };
+
+    if let unleash_daemon::ha_leader::DaemonHaRuntimeConfig::ActiveLease(ha_cfg) = ha_runtime_cfg {
+        drop(persist_writer_lock);
+        #[cfg(feature = "mysql")]
+        {
+            return unleash_daemon::ha_runtime::run_active_lease_daemon(
+                cfg,
+                *ha_cfg,
+                args.ready_json,
+            )
+            .await;
+        }
+        #[cfg(not(feature = "mysql"))]
+        {
+            let _ = ha_cfg;
+            tracing::error!(
+                error_code = "HA_COORDINATOR_UNAVAILABLE",
+                "UNLEASH_HA_MODE=active_lease exige un binaire unleashd compilé avec la feature `mysql`"
+            );
+            return ExitCode::FAILURE;
+        }
+    }
 
     match UnleashDaemon::start(cfg).await {
         Ok(DaemonStartOutcome::AlreadyRunning { hello, socket_path }) => {

@@ -61,6 +61,10 @@ use crate::auth::{
 };
 use crate::config::{AuthMode, LoadedTlsMaterial, NormalizedOrigin, ValidatedConfig, WebConfig};
 use crate::error::{HttpApiError, WebError};
+use crate::ha_relay::{
+    HaDaemonStatus, HaRelayAuth, build_relay_http_client, forward_to_leader, has_relay_hop_header,
+    is_leader_relayed_api_path,
+};
 use crate::models_catalog::{ModelsCatalogConfig, ModelsCatalogService};
 use crate::problem::{
     HttpRequestProblemContext, attach_outbound_trace_headers, build_problem_response,
@@ -77,7 +81,8 @@ use crate::security::{
     session_cookie_name, validate_host_header_for_mode, validate_origin_and_fetch_site_for_mode,
 };
 use crate::session::{
-    MAX_ACTIVE_SESSIONS, SessionSnapshot, SessionStore, constant_time_eq_str,
+    MAX_ACTIVE_SESSIONS, SessionSnapshot, SessionStore, SharedSessionRegistryPort,
+    constant_time_eq_str, default_pending_revocations_path, default_unix_clock,
     generate_random_token_256, sha256_digest,
 };
 use crate::skills_sync::{SkillsSyncConfig, SkillsSyncService, spawn_periodic_skills_sync_task};
@@ -164,6 +169,12 @@ pub struct WebServerOptions {
     pub keyring: Option<Arc<dyn KeyringPort>>,
     /// Surcharges optionnelles du contexte workspace, modèles dynamiques et compétences AIFM.
     pub workspace_runtime: Option<WorkspaceRuntimeOptions>,
+    /// Certificat CA PEM optionnel utilisé par le client HTTP de relais Standby → Leader (`HYP-UNL-009`).
+    pub ha_relay_ca_pem: Option<Vec<u8>>,
+    /// Configuration `MySQL` 8.4 TLS optionnelle du registre partagé de sessions (`HYP-UNL-009`).
+    /// Lorsque omise et `session_revocation_backend = "mysql"`, résolue depuis `UNLEASH_MYSQL_*`.
+    #[cfg(feature = "mysql")]
+    pub mysql_session_config: Option<crate::session_mysql::MySqlWebSessionConfig>,
 }
 
 impl Default for WebServerOptions {
@@ -179,14 +190,17 @@ impl Default for WebServerOptions {
             auto_session_max_per_min_per_ip: DEFAULT_AUTO_SESSION_PER_MIN_PER_IP,
             keyring: None,
             workspace_runtime: None,
+            ha_relay_ca_pem: None,
+            #[cfg(feature = "mysql")]
+            mysql_session_config: None,
         }
     }
 }
 
 impl fmt::Debug for WebServerOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("WebServerOptions")
-            .field("heartbeat_interval", &self.heartbeat_interval)
+        let mut s = f.debug_struct("WebServerOptions");
+        s.field("heartbeat_interval", &self.heartbeat_interval)
             .field("rate_limit_max_failures", &self.rate_limit_max_failures)
             .field(
                 "rate_limit_base_lockout_secs",
@@ -208,7 +222,10 @@ impl fmt::Debug for WebServerOptions {
             )
             .field("custom_keyring", &self.keyring.is_some())
             .field("workspace_runtime", &self.workspace_runtime)
-            .finish()
+            .field("ha_relay_ca_configured", &self.ha_relay_ca_pem.is_some());
+        #[cfg(feature = "mysql")]
+        s.field("mysql_session_config", &self.mysql_session_config);
+        s.finish()
     }
 }
 
@@ -254,6 +271,10 @@ struct WebAppState {
     provisioned_workspaces:
         Arc<Mutex<HashMap<String, crate::suite::SuiteProvisionedWorkspaceRecord>>>,
     keyring: Arc<dyn KeyringPort>,
+    /// Authentificateur HMAC-SHA256 du relais interne Standby → Leader (`HYP-UNL-009`).
+    ha_relay_auth: Option<HaRelayAuth>,
+    /// Client HTTP borné dédié au relais Standby → Leader (`HYP-UNL-009`).
+    ha_relay_client: Option<reqwest::Client>,
     heartbeat_interval: Duration,
     body_read_timeout: Duration,
     max_concurrent_connections: usize,
@@ -334,6 +355,10 @@ impl WebServer {
     ///
     /// # Errors
     /// Retourne [`WebError`] si TLS, Auth ou le bind TCP échoue.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Initialisation TLS, Auth, SessionStore partagé (file/MySQL) et relais HA"
+    )]
     pub async fn bind_validated(
         validated: ValidatedConfig,
         client_config: ClientConfig,
@@ -358,12 +383,92 @@ impl WebServer {
             source,
         })?;
 
+        let shared_session_registry: Option<Arc<dyn SharedSessionRegistryPort>> = if validated
+            .config
+            .session_revocation_backend
+            .as_deref()
+            == Some("mysql")
+        {
+            #[cfg(feature = "mysql")]
+            {
+                let mysql_cfg = match options.mysql_session_config.clone() {
+                    Some(cfg) => cfg,
+                    None => crate::session_mysql::MySqlWebSessionConfig::from_env()?,
+                };
+                let registry =
+                    crate::session_mysql::MySqlSharedSessionRegistry::connect(mysql_cfg).await?;
+                Some(Arc::new(registry) as Arc<dyn SharedSessionRegistryPort>)
+            }
+            #[cfg(not(feature = "mysql"))]
+            {
+                return Err(WebError::Config(String::from(
+                    "session_revocation_backend='mysql' exige la feature `mysql` compilée dans unleash-web",
+                )));
+            }
+        } else {
+            None
+        };
+
+        let (ha_relay_auth, ha_relay_client) =
+            if let Some(ref signing_key) = validated.session_signing_key {
+                let relay_auth = HaRelayAuth::derive_from_signing_key(signing_key);
+                let ca_pem = options
+                    .ha_relay_ca_pem
+                    .as_deref()
+                    .or(validated.oidc_ca_pem.as_deref());
+                let relay_client = build_relay_http_client(ca_pem).map_err(WebError::Server)?;
+                (Some(relay_auth), Some(relay_client))
+            } else {
+                (None, None)
+            };
+
+        let ttl = Duration::from_secs(validated.config.session_ttl_secs);
+        let idle = Duration::from_secs(validated.config.session_idle_timeout_secs);
+        let max_sessions = options.max_active_sessions;
+        let signing_key_for_store = validated.session_signing_key.clone();
+        let revocation_file_for_store = validated.config.session_revocation_file.clone();
+        let sessions = tokio::task::spawn_blocking(move || {
+            if let Some(port) = shared_session_registry {
+                let pending_file = revocation_file_for_store.as_deref().map_or_else(
+                    || {
+                        std::env::temp_dir().join(format!(
+                            "unleash-web-mysql-revocations-{}.pending.json",
+                            std::process::id()
+                        ))
+                    },
+                    default_pending_revocations_path,
+                );
+                Arc::new(SessionStore::with_shared_registry(
+                    ttl,
+                    idle,
+                    max_sessions,
+                    signing_key_for_store,
+                    Some(port),
+                    Some(pending_file),
+                    default_unix_clock(),
+                ))
+            } else {
+                Arc::new(SessionStore::with_capacity_signing_and_revocation(
+                    ttl,
+                    idle,
+                    max_sessions,
+                    signing_key_for_store,
+                    revocation_file_for_store,
+                ))
+            }
+        })
+        .await
+        .map_err(|_| WebError::Server(String::from("initialisation SessionStore interrompue")))?;
+
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let state = build_web_app_state(
             validated,
             client_config,
             options,
             auth,
+            sessions,
+            ha_relay_auth,
+            ha_relay_client,
             is_native_tls,
             bound_addr,
             shutdown_rx,
@@ -952,6 +1057,10 @@ const fn http_status_error_code(status: u16) -> &'static str {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Pipeline d'entrée HTTP fail-closed : relais HA, Host, loopback, AI-Guard HMAC, HTTPS et CSRF"
+)]
 async fn handle_request_inner(
     req: Request<Incoming>,
     peer_addr: SocketAddr,
@@ -961,7 +1070,7 @@ async fn handle_request_inner(
         AuthRuntime::TrustedProxy(tp) => Some(tp.config()),
         _ => state.config.auth.trusted_proxy.as_ref(),
     };
-    let peer = resolve_peer_context(
+    let mut peer = resolve_peer_context(
         peer_addr,
         req.headers(),
         state.is_native_tls,
@@ -970,13 +1079,61 @@ async fn handle_request_inner(
     );
 
     let is_persistent_confined = matches!(state.auth, AuthRuntime::PersistentConfinedUi(_));
+    let method = req.method().clone();
+    let path = strip_configured_base_path(req.uri().path(), state.base_path.as_deref());
+    let path_and_query = req
+        .uri()
+        .path_and_query()
+        .map_or(req.uri().path(), http::uri::PathAndQuery::as_str)
+        .to_owned();
+
+    // 0. Relais interne authentifié Standby -> Leader (`HYP-UNL-009`) : toute requête portant
+    //    `X-Unleash-HA-Hop` doit présenter une signature HMAC-SHA256 valide dérivée de
+    //    `session_signing_key_file`, sinon rejet fail-closed immédiat `403`.
+    let verified_ha_relay_secure = if has_relay_hop_header(req.headers()) {
+        let Some(ref relay_auth) = state.ha_relay_auth else {
+            return build_error_response(
+                &HttpApiError::forbidden("Relais HA interne non configuré sur cette instance."),
+                peer.is_secure,
+            );
+        };
+        match relay_auth.verify_hop(
+            req.headers(),
+            &method,
+            &path_and_query,
+            chrono::Utc::now().timestamp(),
+        ) {
+            Ok(relay_is_secure) => {
+                if relay_is_secure {
+                    peer.is_secure = true;
+                }
+                Some(relay_is_secure)
+            }
+            Err(reason) => {
+                tracing::warn!(
+                    event = "ha_relay.signature_rejected",
+                    error_code = "HA_RELAY_SIGNATURE_REJECTED",
+                    client_ip = %peer.client_ip,
+                    path = %path,
+                    reason,
+                    "Requête portant X-Unleash-HA-Hop rejetée (signature HMAC invalide ou expirée)"
+                );
+                return build_error_response(
+                    &HttpApiError::forbidden("Signature de relais HA interne refusée."),
+                    peer.is_secure,
+                );
+            }
+        }
+    } else {
+        None
+    };
 
     // 1. Validation anti-DNS-rebinding (`Host`) avant toute authentification ou routage.
     if let Err(err) = validate_host_header_for_mode(
         req.headers(),
         state.public_origin.as_ref(),
         state.bound_addr,
-        is_persistent_confined,
+        is_persistent_confined || verified_ha_relay_secure.is_some(),
     ) {
         tracing::warn!(
             error_code = "HOST_HEADER_REJECTED",
@@ -1005,9 +1162,6 @@ async fn handle_request_inner(
         );
     }
 
-    let method = req.method().clone();
-    let path = strip_configured_base_path(req.uri().path(), state.base_path.as_deref());
-
     // 1c. En mode `persistent_confined_ui`, vérifier la signature cryptographique AI-Guard v3
     //     (méthode + cible filaire + SHA-256 du corps + génération + nonce unique anti-rejeu)
     //     UNE SEULE FOIS sur toute requête hors sondes de santé/prêteté (`/healthz`, `/readyz`,
@@ -1024,7 +1178,7 @@ async fn handle_request_inner(
         // /api/v1/healthz, /api/v1/readyz (ping daemon borné, `M310-07`)
         // et GET /api/v1/auth/status -> JSON sans Set-Cookie.
         if method == Method::GET && is_health_or_ready_probe_path(&path) {
-            return handle_healthz(&state, false).await;
+            return handle_healthz(&state, false, req.uri().query()).await;
         }
         if method == Method::GET && is_version_path(&path) {
             return handle_version(false);
@@ -1254,6 +1408,232 @@ async fn authenticate_persistent_confined_request(
     })
 }
 
+enum StandbyRelayOutcome {
+    Responded(Response<BoxBody<Bytes, std::io::Error>>),
+    DispatchLocally(Box<WebRequest>),
+}
+
+const STANDBY_RELAY_PROBE_TIMEOUT: Duration = Duration::from_millis(800);
+
+async fn maybe_relay_standby_request(
+    method: &Method,
+    path: &str,
+    req: WebRequest,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> StandbyRelayOutcome {
+    let (Some(relay_auth), Some(relay_client)) = (&state.ha_relay_auth, &state.ha_relay_client)
+    else {
+        return StandbyRelayOutcome::DispatchLocally(Box::new(req));
+    };
+
+    let Ok(status_val) = state
+        .core
+        .probe_daemon_status(STANDBY_RELAY_PROBE_TIMEOUT)
+        .await
+    else {
+        return StandbyRelayOutcome::DispatchLocally(Box::new(req));
+    };
+    let ha = HaDaemonStatus::from_daemon_status(&status_val);
+    if !ha.is_standby() {
+        return StandbyRelayOutcome::DispatchLocally(Box::new(req));
+    }
+
+    if let Err(resp) = enforce_standby_relay_auth_gate(method, path, &req, peer, state).await {
+        return StandbyRelayOutcome::Responded(resp);
+    }
+
+    let (parts, body_bytes, verified_aiguard) =
+        match buffer_standby_relay_body(method, path, req, peer, state).await {
+            Ok(buffered) => buffered,
+            Err(resp) => return StandbyRelayOutcome::Responded(resp),
+        };
+
+    relay_to_leader_with_retry(
+        method,
+        path,
+        parts,
+        body_bytes,
+        verified_aiguard,
+        ha,
+        relay_auth,
+        relay_client,
+        peer,
+        state,
+    )
+    .await
+}
+
+async fn enforce_standby_relay_auth_gate(
+    method: &Method,
+    path: &str,
+    req: &WebRequest,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Result<(), Response<BoxBody<Bytes, std::io::Error>>> {
+    let is_suite_bridge_call = path.starts_with("/api/v1/suite/")
+        && req
+            .headers()
+            .contains_key(crate::suite::SUITE_BRIDGE_TOKEN_HEADER);
+    if is_suite_bridge_call {
+        return Ok(());
+    }
+    let require_csrf = *method == Method::POST;
+    let require_workspace = !matches!(path, "/api/v1/operations" | "/api/v1/suite/pending-summary");
+    require_authenticated_session_with_workspace(
+        req.headers(),
+        req.verified_aiguard.as_ref(),
+        None,
+        peer,
+        state,
+        require_csrf,
+        require_workspace,
+    )
+    .await
+    .map(|_| ())
+    .map_err(|err| build_error_response(&err, peer.is_secure))
+}
+
+async fn buffer_standby_relay_body(
+    method: &Method,
+    path: &str,
+    req: WebRequest,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Result<
+    (
+        http::request::Parts,
+        Vec<u8>,
+        Option<crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
+    ),
+    Response<BoxBody<Bytes, std::io::Error>>,
+> {
+    let max_bytes = max_body_bytes_for_route(method, path);
+    let WebRequest {
+        parts,
+        body,
+        verified_aiguard,
+    } = req;
+    let body_bytes = match body {
+        RequestBody::Buffered(bytes) => {
+            if bytes.len() > max_bytes {
+                return Err(build_error_response(
+                    &HttpApiError::payload_too_large(max_bytes),
+                    peer.is_secure,
+                ));
+            }
+            bytes
+        }
+        RequestBody::Incoming(incoming) => {
+            read_bounded_incoming(&parts.headers, incoming, max_bytes, state.body_read_timeout)
+                .await
+                .map_err(|err| build_error_response(&err, peer.is_secure))?
+        }
+    };
+    Ok((parts, body_bytes, verified_aiguard))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Relais Standby -> Leader avec reprise bornée sur bascule active_lease"
+)]
+async fn relay_to_leader_with_retry(
+    method: &Method,
+    path: &str,
+    parts: http::request::Parts,
+    body_bytes: Vec<u8>,
+    verified_aiguard: Option<crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
+    mut ha: HaDaemonStatus,
+    relay_auth: &HaRelayAuth,
+    relay_client: &reqwest::Client,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> StandbyRelayOutcome {
+    const MAX_RELAY_ATTEMPTS: usize = 4;
+    const FAILOVER_RETRY_WAIT: Duration = Duration::from_millis(250);
+
+    let path_and_query = parts
+        .uri
+        .path_and_query()
+        .map_or(parts.uri.path(), http::uri::PathAndQuery::as_str)
+        .to_owned();
+    let public_origin = state.public_origin.as_ref().map(|o| o.serialized.as_str());
+
+    for attempt in 0..MAX_RELAY_ATTEMPTS {
+        if !ha.is_standby() {
+            return StandbyRelayOutcome::DispatchLocally(Box::new(WebRequest {
+                parts,
+                body: RequestBody::Buffered(body_bytes),
+                verified_aiguard,
+            }));
+        }
+        if ha.ha_leader_healthy
+            && let Some(ref leader_url) = ha.ha_leader_web_url
+        {
+            match forward_to_leader(
+                relay_client,
+                leader_url,
+                relay_auth,
+                method,
+                &path_and_query,
+                &parts.headers,
+                body_bytes.clone(),
+                public_origin,
+                peer.is_secure,
+            )
+            .await
+            {
+                Ok(relayed) if relayed.status != StatusCode::SERVICE_UNAVAILABLE => {
+                    let mut resp = relayed.into_http_response();
+                    apply_security_headers(resp.headers_mut(), peer.is_secure, false);
+                    return StandbyRelayOutcome::Responded(resp);
+                }
+                Ok(_) => {
+                    tracing::warn!(
+                        event = "ha_relay.failover_retry",
+                        attempt = attempt + 1,
+                        path = %path,
+                        "Leader relayé en bascule (503) : nouvelle sonde HA"
+                    );
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        event = "ha_relay.failover_retry",
+                        attempt = attempt + 1,
+                        path = %path,
+                        error = %err,
+                        "Échec relais Standby -> Leader : nouvelle sonde HA"
+                    );
+                }
+            }
+        }
+        if attempt + 1 < MAX_RELAY_ATTEMPTS {
+            tokio::time::sleep(FAILOVER_RETRY_WAIT).await;
+            if let Ok(fresh_val) = state
+                .core
+                .probe_daemon_status(STANDBY_RELAY_PROBE_TIMEOUT)
+                .await
+            {
+                ha = HaDaemonStatus::from_daemon_status(&fresh_val);
+            }
+        }
+    }
+
+    let mut resp = build_error_response(
+        &HttpApiError::service_unavailable(
+            "Bascule HA en cours : aucun leader actif joignable pour traiter la requête.",
+        ),
+        peer.is_secure,
+    );
+    resp.headers_mut()
+        .insert(RETRY_AFTER, HeaderValue::from_static("1"));
+    StandbyRelayOutcome::Responded(resp)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Table complète du routeur fermé unleash-web avec relais HA optionnel"
+)]
 async fn route_request(
     method: Method,
     path: &str,
@@ -1261,9 +1641,21 @@ async fn route_request(
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
+    let req = if !has_relay_hop_header(req.headers())
+        && is_leader_relayed_api_path(path)
+        && state.ha_relay_auth.is_some()
+    {
+        match maybe_relay_standby_request(&method, path, req, peer, state).await {
+            StandbyRelayOutcome::Responded(resp) => return resp,
+            StandbyRelayOutcome::DispatchLocally(next_req) => *next_req,
+        }
+    } else {
+        req
+    };
+
     match (method, path) {
         (Method::GET, p) if is_health_or_ready_probe_path(p) => {
-            handle_healthz(state, peer.is_secure).await
+            handle_healthz(state, peer.is_secure, req.uri().query()).await
         }
         (Method::GET, p) if is_version_path(p) => handle_version(peer.is_secure),
         (Method::GET, "/api/v1/auth/status") => {
@@ -1406,26 +1798,82 @@ fn handle_version(is_secure: bool) -> Response<BoxBody<Bytes, std::io::Error>> {
     build_json_response(StatusCode::OK, &info, is_secure, &[], false)
 }
 
+fn query_requests_leader_only(query: Option<&str>) -> bool {
+    query.is_some_and(|raw| {
+        url::form_urlencoded::parse(raw.as_bytes()).any(|(k, v)| {
+            k == "require_leader"
+                && matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")
+        })
+    })
+}
+
 async fn handle_healthz(
     state: &WebAppState,
     is_secure: bool,
+    query: Option<&str>,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
     const HEALTHZ_DAEMON_PROBE_TIMEOUT: Duration = Duration::from_millis(1_500);
     match state
         .core
-        .probe_daemon_health(HEALTHZ_DAEMON_PROBE_TIMEOUT)
+        .probe_daemon_status(HEALTHZ_DAEMON_PROBE_TIMEOUT)
         .await
     {
-        Ok(()) => build_json_response(
-            StatusCode::OK,
-            &serde_json::json!({
-                "status": "ok",
-                "daemon": "reachable",
-            }),
-            is_secure,
-            &[],
-            false,
-        ),
+        Ok(status_val) => {
+            let ha = HaDaemonStatus::from_daemon_status(&status_val);
+            if !ha.is_active_lease() {
+                return build_json_response(
+                    StatusCode::OK,
+                    &serde_json::json!({
+                        "status": "ok",
+                        "daemon": "reachable",
+                    }),
+                    is_secure,
+                    &[],
+                    false,
+                );
+            }
+            let require_leader = query_requests_leader_only(query);
+            let is_standby = ha.is_standby();
+            if !ha.ha_leader_healthy || (require_leader && is_standby) {
+                let status_label = if ha.ha_leader_healthy {
+                    "standby"
+                } else {
+                    "degraded"
+                };
+                return build_json_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    &serde_json::json!({
+                        "status": status_label,
+                        "daemon": "reachable",
+                        "ha_mode": "active_lease",
+                        "ha_role": ha.ha_role,
+                        "ha_leader_id": ha.ha_leader_id,
+                        "ha_fence": ha.ha_fence,
+                        "ha_leader_healthy": ha.ha_leader_healthy,
+                        "writable": false,
+                    }),
+                    is_secure,
+                    &[],
+                    false,
+                );
+            }
+            build_json_response(
+                StatusCode::OK,
+                &serde_json::json!({
+                    "status": "ok",
+                    "daemon": "reachable",
+                    "ha_mode": "active_lease",
+                    "ha_role": ha.ha_role,
+                    "ha_leader_id": ha.ha_leader_id,
+                    "ha_fence": ha.ha_fence,
+                    "ha_leader_healthy": ha.ha_leader_healthy,
+                    "writable": !is_standby,
+                }),
+                is_secure,
+                &[],
+                false,
+            )
+        }
         Err(err) => {
             tracing::warn!(
                 event = "probe.daemon_unavailable",
@@ -1504,11 +1952,18 @@ fn build_auth_status(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Assemble l'état WebAppState complet avec sessions partagées et relais HA"
+)]
 fn build_web_app_state(
     validated: ValidatedConfig,
     client_config: ClientConfig,
     options: WebServerOptions,
     auth: AuthRuntime,
+    sessions: Arc<SessionStore>,
+    ha_relay_auth: Option<HaRelayAuth>,
+    ha_relay_client: Option<reqwest::Client>,
     is_native_tls: bool,
     bound_addr: SocketAddr,
     shutdown_rx: watch::Receiver<bool>,
@@ -1521,13 +1976,6 @@ fn build_web_app_state(
         Some(client_config),
         CommandCorrelationQueue::in_memory(),
         stream_limits,
-    ));
-    let sessions = Arc::new(SessionStore::with_capacity_signing_and_revocation(
-        Duration::from_secs(validated.config.session_ttl_secs),
-        Duration::from_secs(validated.config.session_idle_timeout_secs),
-        options.max_active_sessions,
-        validated.session_signing_key,
-        validated.config.session_revocation_file.clone(),
     ));
     let assets = StaticAssets::new(validated.dist_dir.as_deref());
     let keyring = options
@@ -1594,6 +2042,8 @@ fn build_web_app_state(
         storage_usage_cache: Arc::new(tokio::sync::RwLock::new(None)),
         provisioned_workspaces: Arc::new(Mutex::new(HashMap::new())),
         keyring,
+        ha_relay_auth,
+        ha_relay_client,
         heartbeat_interval: options.heartbeat_interval,
         body_read_timeout: options.body_read_timeout.max(Duration::from_millis(50)),
         max_concurrent_connections: options.max_concurrent_connections.max(1),

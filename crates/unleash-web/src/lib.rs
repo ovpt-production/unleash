@@ -8,9 +8,10 @@
 //! - `#![forbid(unsafe_code)]` et `#![deny(missing_docs)]`.
 //! - **Mode strictement opt-in** : aucune dépendance vers `unleash-web` depuis `unleash-daemon`,
 //!   `unleash-client`, `unleash-tui`, `unleash-gui` ou `unleash-gui-core`.
-//! - **Zéro accès stockage** : aucune dépendance sur `rusqlite`, `sqlx`, `unleash-store`,
+//! - **Zéro accès au ledger métier** : aucune dépendance sur `rusqlite`, `unleash-store`,
 //!   `unleash-daemon` ou `tauri` ; toute opération métier passe par [`unleash_gui_core::PresentationCore`]
-//!   et `unleash-client` (socket Unix `0600`).
+//!   et `unleash-client` (socket Unix `0600`). L'adaptateur opt-in `feature = "mysql"` ne gère
+//!   exclusivement que la table partagée de révocations/activité de sessions (`unleash_ha_web_sessions`).
 //! - **Zéro lecture/écriture sous `.claude/`** (`INV-046`).
 //! - **Zéro secret dans les logs, erreurs ou `Debug`** (`secrecy` / `zeroize`, `INV-052`).
 //! - **Surface API fermée** : exactement les 200 opérations `PAR-*`, 5 profils d'authentification
@@ -24,12 +25,15 @@ pub mod assets;
 pub mod auth;
 pub mod config;
 pub mod error;
+pub mod ha_relay;
 pub mod models_catalog;
 pub mod problem;
 pub mod secrets;
 pub mod security;
 pub mod server;
 pub mod session;
+#[cfg(feature = "mysql")]
+pub mod session_mysql;
 pub mod skills_sync;
 pub mod sse;
 pub mod suite;

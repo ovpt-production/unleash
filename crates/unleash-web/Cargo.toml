@@ -12,6 +12,9 @@ description = "OVPT Unleash — Hôte Web distant opt-in (ADR-27) : 5 profils d'
 [lints]
 workspace = true
 
+[features]
+mysql = ["dep:sqlx"]
+
 [dependencies]
 unleash-domain.workspace = true
 unleash-protocol.workspace = true
@@ -46,6 +49,7 @@ tracing.workspace = true
 url.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 zeroize.workspace = true
+sqlx = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

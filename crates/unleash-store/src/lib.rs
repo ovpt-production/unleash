@@ -34,6 +34,8 @@ pub mod events;
 pub mod evidence_claims;
 pub mod fs_sync;
 pub mod guided_setup;
+#[cfg(feature = "mysql")]
+pub mod ha_mysql;
 mod initial_context;
 mod integration_candidates;
 mod integration_preparation;

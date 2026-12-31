@@ -658,10 +658,19 @@ async fn query_daemon_status(
     request_id: RequestId,
 ) -> Result<QueryResponse, IpcError> {
     if !session.capabilities.contains(&Capability::Administer) {
+        let mut result = json!({"mode": state.current_mode().to_string()});
+        if let Some(ha_lease) = state.ha_lease()
+            && let (Some(dst), Some(src)) =
+                (result.as_object_mut(), ha_lease.status_json().as_object())
+        {
+            for (k, v) in src {
+                let _ = dst.insert(k.clone(), v.clone());
+            }
+        }
         return Ok(QueryResponse {
             request_id,
             watermark: None,
-            result: json!({"mode": state.current_mode().to_string()}),
+            result,
         });
     }
     let store = Arc::clone(&state.store);
@@ -684,7 +693,7 @@ async fn query_daemon_status(
     .map_err(|e| internal_ipc_error(&format!("Join error GetDaemonStatus: {e}"), None))?
     .map_err(|e| store_error_to_ipc_error(&e, None))?;
 
-    let result = json!({
+    let mut result = json!({
         "mode": mode_mem.to_string(),
         "persisted_mode": daemon_row.mode.to_string(),
         "authority_generation": daemon_row.authority_generation,
@@ -699,6 +708,13 @@ async fn query_daemon_status(
         "dead_letter_count": dead_letters.len(),
         "watermark": watermark,
     });
+    if let Some(ha_lease) = state.ha_lease()
+        && let (Some(dst), Some(src)) = (result.as_object_mut(), ha_lease.status_json().as_object())
+    {
+        for (k, v) in src {
+            let _ = dst.insert(k.clone(), v.clone());
+        }
+    }
     Ok(QueryResponse {
         request_id,
         watermark: Some(watermark),

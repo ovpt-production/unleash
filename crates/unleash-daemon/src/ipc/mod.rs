@@ -675,6 +675,10 @@ impl DaemonRuntimeState {
         *self.mode.read().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub(crate) fn ha_lease(&self) -> Option<Arc<crate::ha_leader::HaLeaseGuard>> {
+        crate::ha_leader::lookup_ha_lease(self.daemon_instance_id)
+    }
+
     /// Applique un mode observé en mémoire.
     ///
     /// Le passage en `ready` clôt la reprise : il réveille le tour automatique,
@@ -2005,6 +2009,10 @@ fn log_ipc_command_ok(
 }
 
 /// Retourne `true` si le hook `PostCommitAction::DropConnection` demande de couper la connexion sans réponse.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Garde HA fencée, validation opérateur, corrélation idempotente et dispatch commande IPC"
+)]
 async fn handle_command_frame(
     stream: &mut UnixStream,
     state: &Arc<DaemonRuntimeState>,
@@ -2032,6 +2040,23 @@ async fn handle_command_frame(
         state.current_mode(),
         &cmd,
     ) {
+        log_ipc_command_error(&cmd.command_type, actor_type, started, ipc.code);
+        let _ = write_json_frame_timeout(stream, &ipc, RESPONSE_WRITE_TIMEOUT).await;
+        return false;
+    }
+
+    if cmd.command_type != "StopDaemon"
+        && let Some(ha_lease) = state.ha_lease()
+        && let Err(lease_err) = ha_lease.guard_local_write()
+    {
+        let ipc = IpcError::from_reason(
+            ReasonCode::StaleEpoch,
+            format!(
+                "Commande '{}' refusée (active_lease non détenu ou expiré : {lease_err})",
+                cmd.command_type
+            ),
+        )
+        .with_command_id(cmd.command_id);
         log_ipc_command_error(&cmd.command_type, actor_type, started, ipc.code);
         let _ = write_json_frame_timeout(stream, &ipc, RESPONSE_WRITE_TIMEOUT).await;
         return false;

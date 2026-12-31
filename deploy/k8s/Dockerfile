@@ -61,6 +61,7 @@ RUN set -eu; \
     fi; \
     if [ "${BUILDARCH:-}" = "${TARGETARCH:-}" ]; then \
       cargo build --release --locked \
+        --features unleash-daemon/mysql,unleash-cli/mysql \
         --bin unleash \
         --bin unleashd \
         --bin unleash-process-host \
@@ -73,6 +74,7 @@ RUN set -eu; \
       AR_x86_64_unknown_linux_gnu=x86_64-linux-gnu-ar \
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
       cargo build --release --locked --target x86_64-unknown-linux-gnu \
+        --features unleash-daemon/mysql,unleash-cli/mysql \
         --bin unleash \
         --bin unleashd \
         --bin unleash-process-host \
@@ -85,6 +87,7 @@ RUN set -eu; \
       AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar \
       CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
       cargo build --release --locked --target aarch64-unknown-linux-gnu \
+        --features unleash-daemon/mysql,unleash-cli/mysql \
         --bin unleash \
         --bin unleashd \
         --bin unleash-process-host \
