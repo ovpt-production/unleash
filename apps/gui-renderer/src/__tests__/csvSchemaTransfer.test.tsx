@@ -23,7 +23,7 @@ function accepted(req: GuiCommandInput): CommandReceipt {
     result_ref: "automation-data:" + revision,
   };
 }
-const save = () => screen.getByRole("button", { name: "Enregistrer révision CSV corrigée" });
+const save = () => screen.getByTestId("automation-data-tools-btn-enregistrer-revision-csv-cor");
 async function setup() {
   const bus = new FixtureTransport({
     queries: {
@@ -77,7 +77,7 @@ async function prepare(schema: unknown, limit: string) {
     target: { value: schema === null ? "" : JSON.stringify(schema) },
   });
   fireEvent.change(screen.getByLabelText("Nombre maximal de lignes"), { target: { value: limit } });
-  fireEvent.change(screen.getByLabelText("Contenu CSV à éditer"), {
+  fireEvent.change(screen.getByTestId("automation-data-tools-input-item-l2109"), {
     target: { value: "id,qty\nA,1\nB,2\n" },
   });
   return bus;
@@ -200,7 +200,7 @@ it("la colonne facultative note garde son type après modification de la premiè
   fireEvent.change(screen.getByLabelText(/Schéma JSON des colonnes/), {
     target: { value: JSON.stringify(schema) },
   });
-  fireEvent.change(screen.getByLabelText("Contenu CSV à éditer"), {
+  fireEvent.change(screen.getByTestId("automation-data-tools-input-item-l2109"), {
     target: { value: "id, note \nA,abc\n" },
   });
   expect(save()).toBeDisabled();
@@ -234,7 +234,7 @@ it("la première des deux contraintes reste active dans la grille", async () => 
   fireEvent.change(screen.getByLabelText(/Schéma JSON des colonnes/), {
     target: { value: JSON.stringify({ columns: [positive, free] }) },
   });
-  fireEvent.change(screen.getByLabelText("Contenu CSV à éditer"), {
+  fireEvent.change(screen.getByTestId("automation-data-tools-input-item-l2109"), {
     target: { value: "id,note\nA,abc\n" },
   });
   expect((save() as HTMLButtonElement).disabled, "chaque règle reste appliquée").toBe(true);

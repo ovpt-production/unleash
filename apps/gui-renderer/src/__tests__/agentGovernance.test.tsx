@@ -120,6 +120,6 @@ describe("T-F014 V2 — gouvernance des agents avec révision du sujet", () => {
       screen.getByRole("textbox", { name: "Motif de la modification d’accès" }),
       "Contrôle",
     );
-    expect(screen.getByRole("button", { name: "Suspendre cet agent" })).toBeDisabled();
+    expect(screen.getByTestId("agent-governance-actions-btn-suspendre-cet-agent")).toBeDisabled();
   });
 });

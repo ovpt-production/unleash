@@ -289,7 +289,7 @@ describe("M309v2 Shard F — SkillDraftEditor (AUI-3409, AUI-4487, AUI-4488, AUI
     );
     await user.click(screen.getByText("Nouvelle compétence", { selector: "summary" }));
     await user.click(screen.getByRole("button", { name: "Créer le brouillon" }));
-    await user.click(screen.getByRole("button", { name: "Vérifier le brouillon" }));
+    await user.click(screen.getByTestId("skill-draft-editor-btn-verifier-le-brouillon"));
 
     const receiptInput = screen.getByRole("combobox", { name: "Reçu de découverte" });
     expect(receiptInput).toHaveAttribute(
@@ -311,7 +311,7 @@ describe("M309v2 Shard F — SkillDraftEditor (AUI-3409, AUI-4487, AUI-4488, AUI
         /Reçu de découverte sélectionné et brouillon vérifié/i,
       );
     });
-    const publishSkillBtn = screen.getByRole("button", { name: "Publier la compétence" });
+    const publishSkillBtn = screen.getByTestId("skill-draft-editor-btn-publier-la-competence");
     await waitFor(() => {
       expect(publishSkillBtn).toBeEnabled();
     });
@@ -996,7 +996,7 @@ describe("M309v2 Shard F — StudioSpace AIFM & Atelier local", () => {
     // AUI-4492 & AUI-4890 : sans sélection le bouton est désactivé (aucun skill.default), les brouillons v0 sont exclus,
     // et une compétence devenue dépréciée bloque la création.
     await user.click(screen.getByText("Nouveau rôle", { selector: "summary" }));
-    const createRoleBtn = screen.getByRole("button", { name: "Créer le brouillon de rôle" });
+    const createRoleBtn = screen.getByTestId("studio-btn-creer-le-brouillon-de-role");
     expect(createRoleBtn).toBeDisabled();
     expect(screen.getByTestId("role-skill-required-notice")).toBeVisible();
 
@@ -1009,7 +1009,7 @@ describe("M309v2 Shard F — StudioSpace AIFM & Atelier local", () => {
     expect(createRoleBtn).toBeEnabled();
 
     pubSkillStatus = "deprecated";
-    await user.click(screen.getByRole("button", { name: "Actualiser le registre" }));
+    await user.click(screen.getByTestId("studio-btn-actualiser-le-registre"));
     expect(await screen.findByTestId("role-skill-ineligible-notice")).toBeVisible();
     expect(createRoleBtn).toBeDisabled();
 
@@ -1685,7 +1685,7 @@ describe("M309v2 Shard F — ConnectorsSpace, ConnectorSetup & catalogPresentati
     // AUI-4673 : Actualiser les comptes ne recharge pas ListAssignments.
     const assignCallsBefore = transport.queries("ListAssignments").length;
     const accountCallsBefore = transport.queries("ListConnectorAccounts").length;
-    await user.click(screen.getByRole("button", { name: "Actualiser les comptes" }));
+    await user.click(screen.getByTestId("connectors-btn-actualiser-les-comptes"));
     await waitFor(() => {
       expect(transport.queries("ListConnectorAccounts")).toHaveLength(accountCallsBefore + 1);
     });

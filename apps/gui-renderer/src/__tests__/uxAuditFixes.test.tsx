@@ -330,7 +330,7 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
 
     // Coupure ultérieure de GetOverview : conserve les compteurs précédents comme périmés sans remplacer par 0
     overviewMode = "error";
-    await user.click(screen.getByRole("button", { name: /Actualiser la vue/i }));
+    await user.click(screen.getByTestId("overview-btn-actualiser-la-vue"));
     await waitFor(() => {
       expect(homeSummary()).toHaveTextContent(/Compteurs indisponibles/i);
     });
@@ -341,7 +341,7 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     // Rétablissement GetOverview puis coupure post-succès de ListProjects : affiche (périmé) + Compteurs indisponibles
     overviewMode = "ok";
     projectsMode = "error";
-    await user.click(screen.getByRole("button", { name: /Actualiser la vue/i }));
+    await user.click(screen.getByTestId("overview-btn-actualiser-la-vue"));
     await waitFor(() => {
       expect(homeSummary()).toHaveTextContent(/Compteurs indisponibles/i);
     });
@@ -832,7 +832,7 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     const { container } = render(<App demoMode />);
 
     expect(screen.queryByRole("tablist", { name: "Navigation" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Menu de navigation" }));
+    fireEvent.click(screen.getByTestId("topbar-nav-menu-btn"));
     expect(screen.getByRole("tablist", { name: "Navigation" })).toHaveAttribute(
       "aria-orientation",
       "vertical",
@@ -1055,7 +1055,7 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     await waitFor(() => {
       expect(screen.getByLabelText(/Nom du brouillon/i)).toHaveValue("Brouillon Beta");
     });
-    expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveValue("");
+    expect(screen.getByTestId("automations-input-item-l2584")).toHaveValue("");
     await user.click(screen.getByRole("button", { name: /Étape 2/i }));
     expect(screen.getByRole("textbox", { name: "Sources (une par ligne)" })).toHaveValue("");
     expect(screen.getByTestId("guided-draft-status-strip")).toHaveTextContent(
@@ -1333,7 +1333,7 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
     });
 
     render(<SettingsSpace transport={transport} />);
-    await user.click(screen.getByRole("tab", { name: "Sécurité & Garde" }));
+    await user.click(screen.getByTestId("settings-tab-security"));
 
     // File d'approbations S-02
     const approvalRegion = screen.getByRole("region", { name: /File d'approbations/i });
@@ -1564,7 +1564,7 @@ describe("Correctifs Audit UX GUI (V1-00..V1-09, S-01..S-03)", () => {
 
     // SettingsSpace -> BeginSecretImport preset connecteur (namespace=connectors, purpose=connector_auth, target_kind=connector)
     render(<SettingsSpace transport={transport} />);
-    await user.click(screen.getByRole("tab", { name: "Sécurité & Garde" }));
+    await user.click(screen.getByTestId("settings-tab-security"));
     await user.click(screen.getByRole("button", { name: "Coffre de secrets" }));
     const secretTypeCombo = screen.getByRole("combobox", { name: "Type de secret" });
     await user.clear(secretTypeCombo);

@@ -94,7 +94,7 @@ it.each([1, 3, 7])(
   async (version) => {
     const { bus, initial, edit } = await mount();
     edit({ ...initial, version });
-    fireEvent.click(screen.getByRole("button", { name: "Continuer vers la vérification" }));
+    fireEvent.click(screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"));
     fireEvent.click(await screen.findByRole("button", { name: "Valider brouillon" }));
     const submit = screen.getByRole("button", { name: "Publier version" });
     await waitFor(() => {

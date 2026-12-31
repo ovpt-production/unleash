@@ -23,7 +23,7 @@ function accepted(req: GuiCommandInput): CommandReceipt {
     result_ref: "automation-data:" + revision,
   };
 }
-const save = () => screen.getByRole("button", { name: "Enregistrer révision CSV corrigée" });
+const save = () => screen.getByTestId("automation-data-tools-btn-enregistrer-revision-csv-cor");
 async function setup() {
   const bus = new FixtureTransport({
     queries: {
@@ -198,7 +198,7 @@ it.each(["\r\n", "\n"] as const)(
     const left = "id,qty,note" + end + 'article,2,"A';
     const right = 'Z"' + end + 'suivant,4,"G\rH"' + end;
     await readFile(left + "\rM\n" + right);
-    const field = screen.getByLabelText<HTMLTextAreaElement>("Contenu CSV à éditer");
+    const field = screen.getByTestId<HTMLTextAreaElement>("automation-data-tools-input-item-l2109");
     const user = userEvent.setup();
     await user.click(field);
     const offset = field.value.indexOf("M");

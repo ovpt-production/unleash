@@ -199,7 +199,7 @@ describe("M309 Shard-02 — AiLogicAssistModal (AUI-0739, AUI-0741, AUI-0742, AU
     const fallback = await screen.findByTestId("ai-logic-assist-fallback");
     expect(fallback).toBeVisible();
     expect(screen.queryByText(/Modèle autorisé prêt/i)).toBeNull();
-    expect(screen.queryByRole("button", { name: /Analyser avec l’IA/i })).toBeNull();
+    expect(screen.queryByTestId("ai-logic-assist-btn-item-l1298")).toBeNull();
     expect(fallback).toHaveTextContent(/qualifi|retiré/i);
   });
 
@@ -240,7 +240,7 @@ describe("M309 Shard-02 — AiLogicAssistModal (AUI-0739, AUI-0741, AUI-0742, AU
           onApplyProposal={vi.fn()}
         />,
       );
-      fireEvent.click(await screen.findByRole("button", { name: /Analyser avec l’IA/i }));
+      fireEvent.click(await screen.findByTestId("ai-logic-assist-btn-item-l1298"));
       await waitFor(() => {
         expect(screen.getByText(/bloqué l’appel au modèle/i)).toBeVisible();
       });
@@ -276,12 +276,12 @@ describe("M309 Shard-02 — AiLogicAssistModal (AUI-0739, AUI-0741, AUI-0742, AU
           onApplyProposal={vi.fn()}
         />,
       );
-      fireEvent.click(await screen.findByRole("button", { name: /Analyser avec l’IA/i }));
+      fireEvent.click(await screen.findByTestId("ai-logic-assist-btn-item-l1298"));
       await waitFor(() => {
         expect(transport.queries("GetConversation")).toHaveLength(1);
       });
       await waitFor(() => {
-        expect(screen.getByRole("button", { name: /Analyser avec l’IA/i })).toBeEnabled();
+        expect(screen.getByTestId("ai-logic-assist-btn-item-l1298")).toBeEnabled();
       });
       expect(screen.getByTestId("ai-logic-assist-explanation-badge")).toHaveTextContent(
         "Diagnostic hors-ligne",
@@ -341,7 +341,7 @@ describe("M309 Shard-02 — AiLogicAssistModal (AUI-0739, AUI-0741, AUI-0742, AU
           onApplyProposal={vi.fn()}
         />,
       );
-      fireEvent.click(await screen.findByRole("button", { name: /Analyser avec l’IA/i }));
+      fireEvent.click(await screen.findByTestId("ai-logic-assist-btn-item-l1298"));
       expect(await screen.findByText(/quota_exceeded/i)).toBeVisible();
       expect(screen.getByTestId("ai-logic-assist-explanation-badge")).toHaveTextContent(
         "Diagnostic hors-ligne",
@@ -401,7 +401,7 @@ describe("M309 Shard-02 — AiLogicAssistModal (AUI-0739, AUI-0741, AUI-0742, AU
       await act(async () => {
         await Promise.resolve();
       });
-      fireEvent.click(screen.getByRole("button", { name: /Analyser avec l’IA/i }));
+      fireEvent.click(screen.getByTestId("ai-logic-assist-btn-item-l1298"));
       await act(async () => {
         await vi.advanceTimersByTimeAsync(20_000);
       });
@@ -471,7 +471,7 @@ describe("M309 Shard-02 — AiLogicAssistModal (AUI-0739, AUI-0741, AUI-0742, AU
           onApplyProposal={onApply}
         />,
       );
-      fireEvent.click(await screen.findByRole("button", { name: /Analyser avec l’IA/i }));
+      fireEvent.click(await screen.findByTestId("ai-logic-assist-btn-item-l1298"));
       expect(await screen.findByText(/Conseil IA différent/i)).toBeVisible();
       expect(screen.getByTestId("ai-logic-assist-explanation-badge")).toHaveTextContent(
         "Explication IA",
@@ -563,7 +563,7 @@ describe("M309 Shard-02 — AiLogicAssistModal (AUI-0739, AUI-0741, AUI-0742, AU
           onApplyProposal={onApply}
         />,
       );
-      fireEvent.click(await screen.findByRole("button", { name: /Analyser avec l’IA/i }));
+      fireEvent.click(await screen.findByTestId("ai-logic-assist-btn-item-l1298"));
       await waitFor(() => {
         expect(screen.getByTestId("ai-logic-assist-patch-source")).toHaveTextContent(
           /Proposition structurée du modèle/i,
@@ -693,7 +693,7 @@ describe("M309 Shard-02 — AiLogicAssistModal (AUI-0739, AUI-0741, AUI-0742, AU
       </RuntimeContext.Provider>,
     );
     expect(await screen.findByText(/session lecture seule/i)).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Analyser avec l’IA/i })).toBeNull();
+    expect(screen.queryByTestId("ai-logic-assist-btn-item-l1298")).toBeNull();
     expect(screen.queryByTestId("ai-logic-assist-apply")).toBeNull();
     expect(transport.commands("SendHumanMessage")).toHaveLength(0);
   });
@@ -1025,7 +1025,9 @@ describe("M309 Shard-02 — Simulation sans auto-save silencieux & distinctions 
       />,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "Continuer vers la vérification" }));
+    fireEvent.click(
+      await screen.findByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
+    );
     fireEvent.click(await screen.findByRole("button", { name: "Valider brouillon" }));
     const simBtn = screen.getByRole("button", { name: "Simuler (fixtures)" });
     await waitFor(() => {
@@ -1687,7 +1689,7 @@ describe("M309 Shard-02 — WorkflowDraftsSection intégrité, conflits, exécut
       await act(async () => {
         await Promise.resolve();
       });
-      fireEvent.click(screen.getByRole("button", { name: /Analyser avec l’IA/i }));
+      fireEvent.click(screen.getByTestId("ai-logic-assist-btn-item-l1298"));
       await act(async () => {
         await Promise.resolve();
       });
@@ -1904,7 +1906,7 @@ describe("M309 Shard-02 — WorkflowDraftsSection intégrité, conflits, exécut
         />,
       );
       fireEvent.click(
-        await screen.findByRole("button", { name: "Continuer vers la vérification" }),
+        await screen.findByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
       );
       fireEvent.click(await screen.findByRole("button", { name: "Valider brouillon" }));
       const publishBtn = screen.getByRole("button", { name: "Publier version" });
@@ -1945,12 +1947,16 @@ describe("M309 Shard-02 — WorkflowDraftsSection intégrité, conflits, exécut
       await waitFor(() => {
         expect(transport.commands("CreateWorkflowDraft")).toHaveLength(1);
       });
-      fireEvent.click(screen.getByRole("button", { name: "Continuer vers la vérification" }));
+      fireEvent.click(
+        screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
+      );
       await waitFor(() => {
         expect(transport.commands("CreateWorkflowDraft")).toHaveLength(2);
       });
       // Still on graph stage because creation did not succeed — never opens empty review!
-      expect(screen.getByRole("button", { name: "Continuer vers la vérification" })).toBeVisible();
+      expect(
+        screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
+      ).toBeVisible();
       unmount();
     }
 

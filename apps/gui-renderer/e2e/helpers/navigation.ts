@@ -36,29 +36,20 @@ export const ALL_TWELVE_SPACES: readonly SpaceTabId[] = [
  * on narrow viewports and waiting on the target panel since mobile drawers auto-close on selection).
  */
 export async function navigateToSpace(page: Page, spaceId: SpaceTabId): Promise<void> {
-  const panel = page.locator(`#space-panel-${spaceId}`);
-  if (await panel.isVisible().catch(() => false)) {
+  const panel = page.getByTestId(`space-panel-${spaceId}`);
+  if ((await panel.count()) > 0 && (await panel.isVisible())) {
     return;
   }
 
-  const tab = page.locator(`#space-tab-${spaceId}`);
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (!(await tab.isVisible().catch(() => false))) {
-      const menuButton = page.getByRole("button", { name: "Menu de navigation" });
-      await menuButton.waitFor({ state: "visible", timeout: 15_000 });
-      await menuButton.click();
-    }
-    try {
-      await tab.waitFor({ state: "visible", timeout: 5_000 });
-      await tab.click({ timeout: 5_000 });
-      await expect(panel).toBeVisible({ timeout: 15_000 });
-      return;
-    } catch {
-      if (attempt === 2) {
-        throw new Error(`Impossible d'ouvrir l'espace #space-tab-${spaceId}`);
-      }
-    }
+  const tab = page.getByTestId(`shell-nav-tab-${spaceId}`);
+  if ((await tab.count()) === 0 || !(await tab.isVisible())) {
+    const menuButton = page.getByTestId("topbar-nav-menu-btn");
+    await expect(menuButton).toBeVisible({ timeout: 15_000 });
+    await menuButton.click();
   }
+  await expect(tab).toBeVisible({ timeout: 15_000 });
+  await tab.click();
+  await expect(panel).toBeVisible({ timeout: 15_000 });
 }
 
 /**
@@ -70,21 +61,29 @@ export async function ensureE2eProjectExists(
   projectName = "E2E Qualification Workspace",
 ): Promise<void> {
   await navigateToSpace(page, "overview");
-  const createTrigger = page.getByRole("button", { name: "Nouveau projet" }).first();
-  const projectInput = page.getByRole("combobox", { name: "Projet actif" });
+  const contextTrigger = page.getByTestId("shell-context-trigger");
+  await expect(contextTrigger).toBeVisible({ timeout: 15_000 });
+  await contextTrigger.click();
+  await expect(page.getByTestId("shell-context-popover")).toBeVisible({ timeout: 10_000 });
 
-  await projectInput.waitFor({ state: "visible", timeout: 15_000 });
+  const createTrigger = page.getByTestId("topbar-new-project-trigger");
+  const projectInput = page.getByTestId("top-bar-field-active-project-input");
+
+  await expect(projectInput).toBeVisible({ timeout: 15_000 });
   const currentValue = (await projectInput.inputValue()).trim();
   if (currentValue.length > 0) {
+    await page.keyboard.press("Escape");
     return;
   }
 
+  await expect(createTrigger).toBeVisible({ timeout: 10_000 });
   await createTrigger.click();
-  const nameField = page.getByLabel(/Nom du projet/i).first();
-  await nameField.waitFor({ state: "visible", timeout: 10_000 });
+  const nameField = page.getByTestId("overview-project-controls-input-item-l886");
+  await expect(nameField).toBeVisible({ timeout: 10_000 });
   await nameField.fill(projectName);
 
-  const submitBtn = page.getByRole("button", { name: /Créer le projet/i }).first();
+  const submitBtn = page.getByTestId("overview-project-controls-btn-creer-le-projet");
+  await expect(submitBtn).toBeVisible({ timeout: 10_000 });
   await submitBtn.click();
 
   await expect

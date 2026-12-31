@@ -23,7 +23,7 @@ function accepted(req: GuiCommandInput): CommandReceipt {
     result_ref: "automation-data:" + revision,
   };
 }
-const save = () => screen.getByRole("button", { name: "Enregistrer révision CSV corrigée" });
+const save = () => screen.getByTestId("automation-data-tools-btn-enregistrer-revision-csv-cor");
 async function setup() {
   const bus = new FixtureTransport({
     queries: {
@@ -60,11 +60,13 @@ it.each([",", ";"] as const)("signale les vrais noms répétés avec séparateur
   for (const headers of ["id,qty,qty", 'id,"qty",qty', "id,qty,id"]) {
     for (const row of ["", "A,1,2\n"]) {
       const text = (headers + "\n" + row).replaceAll(",", sep);
-      fireEvent.change(screen.getByLabelText("Contenu CSV à éditer"), { target: { value: text } });
-      const status = screen.queryByTestId("csv-validation-issues")?.textContent ?? "";
-      const submit = screen.queryByRole<HTMLButtonElement>("button", {
-        name: "Enregistrer révision CSV corrigée",
+      fireEvent.change(screen.getByTestId("automation-data-tools-input-item-l2109"), {
+        target: { value: text },
       });
+      const status = screen.queryByTestId("csv-validation-issues")?.textContent ?? "";
+      const submit = screen.queryByTestId<HTMLButtonElement>(
+        "automation-data-tools-btn-enregistrer-revision-csv-cor",
+      );
       if (submit)
         await act(async () => {
           fireEvent.click(submit);
@@ -77,7 +79,7 @@ it.each([",", ";"] as const)("signale les vrais noms répétés avec séparateur
     { results, calls: bus.commands("ImportAutomationData").length },
     "des en-têtes distincts avant l’enregistrement",
   ).toEqual({ results: Array.from({ length: 6 }, () => [true, false]), calls: 0 });
-  fireEvent.change(screen.getByLabelText("Contenu CSV à éditer"), {
+  fireEvent.change(screen.getByTestId("automation-data-tools-input-item-l2109"), {
     target: { value: "id,qty,note\nA,1,2\n".replaceAll(",", sep) },
   });
   expect(save()).toBeEnabled();

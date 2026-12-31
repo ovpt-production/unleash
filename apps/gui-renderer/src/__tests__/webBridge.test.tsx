@@ -1212,7 +1212,7 @@ describe("Lot 4 — Intégration App.tsx & TopBar.tsx (sélection auto, auth gat
     expect(await screen.findByTestId("remote-actor-badge")).toBeInTheDocument();
 
     expireNextQuery = true;
-    await user.click(screen.getByRole("tab", { name: "Workflows" }));
+    await user.click(screen.getByTestId("shell-nav-tab-workflows"));
     expect(await screen.findByTestId("remote-auth-gate")).toBeInTheDocument();
   });
 

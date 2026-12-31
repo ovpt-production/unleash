@@ -164,7 +164,7 @@ describe("M306 Vague 2B — Routeur UX-30, Shell OVPT v2 & AuthGate OIDC silenci
     );
 
     // Navigation vers Paramètres -> pousse /settings/models et met à jour document.title
-    await user.click(screen.getByRole("tab", { name: "Paramètres" }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     expect(window.location.pathname).toBe("/settings/models");
     expect(document.title).toBe("OVPT · Unleash — Paramètres");
 
@@ -256,7 +256,7 @@ describe("M306 Vague 2B — Routeur UX-30, Shell OVPT v2 & AuthGate OIDC silenci
       "href",
       `${BASE_PREFIX}/skills`,
     );
-    expect(within(primary).getByRole("tab", { name: "Workflows" })).toHaveAttribute(
+    expect(within(primary).getByTestId("shell-nav-tab-workflows")).toHaveAttribute(
       "href",
       `${BASE_PREFIX}/workflows`,
     );
@@ -293,11 +293,11 @@ describe("M306 Vague 2B — Routeur UX-30, Shell OVPT v2 & AuthGate OIDC silenci
     const nav = screen.getByRole("navigation", { name: "Espaces principaux OVPT · Unleash" });
     expect(nav).toBeInTheDocument();
     expect(screen.getByTestId("nav-advanced-toggle")).toHaveAttribute("aria-expanded", "true");
-    const agentsTab = screen.getByRole("tab", { name: "Agents" });
+    const agentsTab = screen.getByTestId("shell-nav-tab-agents");
     expect(agentsTab).toHaveAttribute("aria-current", "page");
     expect(agentsTab).toHaveAttribute("id", "space-tab-agents");
     expect(agentsTab).toHaveAttribute("href", "/agents");
-    const settingsTab = screen.getByRole("tab", { name: "Paramètres" });
+    const settingsTab = screen.getByTestId("shell-nav-tab-settings");
     expect(settingsTab).toHaveAttribute("href", "/settings");
   });
 

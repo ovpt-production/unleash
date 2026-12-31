@@ -23,7 +23,7 @@ function accepted(req: GuiCommandInput): CommandReceipt {
     result_ref: "automation-data:" + revision,
   };
 }
-const save = () => screen.getByRole("button", { name: "Enregistrer révision CSV corrigée" });
+const save = () => screen.getByTestId("automation-data-tools-btn-enregistrer-revision-csv-cor");
 async function setup() {
   const bus = new FixtureTransport({
     queries: {
@@ -71,7 +71,9 @@ it.each(samples)("contrôle %s pour la cellule présente %j", async (kind, value
   fireEvent.change(screen.getByLabelText(/Schéma JSON des colonnes/), {
     target: { value: JSON.stringify(schema) },
   });
-  fireEvent.change(screen.getByLabelText("Contenu CSV à éditer"), { target: { value: csv } });
+  fireEvent.change(screen.getByTestId("automation-data-tools-input-item-l2109"), {
+    target: { value: csv },
+  });
   const flagged = screen.getByLabelText("Cellule L1 amount").getAttribute("aria-invalid");
   const button = save() as HTMLButtonElement;
   const status = screen.queryByText(/Tableau CSV conforme/) !== null;
@@ -96,7 +98,7 @@ it.each(samples)("contrôle %s pour la cellule présente %j", async (kind, value
 });
 it("une colonne absente, une devise vide et une correction ont trois lectures distinctes", async () => {
   const bus = await setup();
-  const text = screen.getByLabelText("Contenu CSV à éditer");
+  const text = screen.getByTestId("automation-data-tools-input-item-l2109");
   fireEvent.change(text, { target: { value: "id,qty\nA,1\n" } });
   expect(save()).toBeEnabled();
   fireEvent.change(text, { target: { value: "id,qty,currency\nA,1,\n" } });

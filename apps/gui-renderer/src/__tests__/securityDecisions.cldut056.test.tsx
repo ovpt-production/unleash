@@ -624,10 +624,10 @@ describe("CLDUT-056 — IPC, décisions de gouvernance, rédaction et rendu de s
       );
       expect(screen.getByText(/restriction globale/i)).toBeInTheDocument();
       expect(screen.getByText(/locale uniquement/i)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Suspendre cet agent" })).toBeDisabled();
+      expect(screen.getByTestId("agent-governance-actions-btn-suspendre-cet-agent")).toBeDisabled();
       const input = screen.getByLabelText(/Motif de la modification/);
       fireEvent.change(input, { target: { value: "   " } });
-      expect(screen.getByRole("button", { name: "Suspendre cet agent" })).toBeDisabled();
+      expect(screen.getByTestId("agent-governance-actions-btn-suspendre-cet-agent")).toBeDisabled();
 
       // Données périmées (fresh=false) -> bouton désactivé même avec motif
       fireEvent.change(input, { target: { value: "  Comportement anormal  " } });
@@ -640,7 +640,7 @@ describe("CLDUT-056 — IPC, décisions de gouvernance, rédaction et rendu de s
           fresh={false}
         />,
       );
-      expect(screen.getByRole("button", { name: "Suspendre cet agent" })).toBeDisabled();
+      expect(screen.getByTestId("agent-governance-actions-btn-suspendre-cet-agent")).toBeDisabled();
 
       // Commande déjà en cours (submitting) -> double-clic bloqué même avec fresh=true et motif
       const lockedCmd = fakeCommand({
@@ -655,8 +655,8 @@ describe("CLDUT-056 — IPC, décisions de gouvernance, rédaction et rendu de s
           fresh={true}
         />,
       );
-      expect(screen.getByRole("button", { name: "Suspendre cet agent" })).toBeDisabled();
-      fireEvent.click(screen.getByRole("button", { name: "Suspendre cet agent" }));
+      expect(screen.getByTestId("agent-governance-actions-btn-suspendre-cet-agent")).toBeDisabled();
+      fireEvent.click(screen.getByTestId("agent-governance-actions-btn-suspendre-cet-agent"));
       expect(lockedCmd.submit).not.toHaveBeenCalled();
 
       // Données fraîches -> envoie SuspendSubject ciblé sur agent-alpha, révision 7, projet proj-42
@@ -669,7 +669,7 @@ describe("CLDUT-056 — IPC, décisions de gouvernance, rédaction et rendu de s
           fresh={true}
         />,
       );
-      fireEvent.click(screen.getByRole("button", { name: "Suspendre cet agent" }));
+      fireEvent.click(screen.getByTestId("agent-governance-actions-btn-suspendre-cet-agent"));
       expect(submit).toHaveBeenCalledTimes(1);
       expect(submit).toHaveBeenCalledWith("SuspendSubject", {
         projectId: "proj-42",

@@ -32,7 +32,7 @@ it("actualise une sortie spontanée et cesse toute lecture après la fermeture",
       max_bytes: 4096,
     });
   });
-  expect(screen.getByRole("button", { name: "Arrêter le processus" })).toBeEnabled();
+  expect(screen.getByTestId("terminals-btn-arreter-le-processus")).toBeEnabled();
   expect(screen.getByRole("button", { name: "Libérer le contrôle" })).toBeEnabled();
   text = "sortie spontanée";
   await waitFor(
@@ -45,7 +45,7 @@ it("actualise une sortie spontanée et cesse toute lecture après la fermeture",
   );
   state = "exited";
   await new Promise((resolve) => setTimeout(resolve, 1300));
-  expect(screen.getByRole("button", { name: "Arrêter le processus" })).toBeDisabled();
+  expect(screen.getByTestId("terminals-btn-arreter-le-processus")).toBeDisabled();
   expect(screen.getByRole("button", { name: "Libérer le contrôle" })).toBeDisabled();
   expect(screen.getByTestId("terminals-pty-input")).toBeDisabled();
   expect(screen.getByRole("status", { name: "État de la session" })).toHaveTextContent("Terminé");

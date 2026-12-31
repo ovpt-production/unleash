@@ -70,7 +70,7 @@ it("retrouve les durées du bon traitement au fil des sélections", async () => 
   const details = [];
   for (const button of buttons) {
     await user.click(button);
-    details.push(screen.getByRole("complementary", { name: "Détail du graphe" }).textContent);
+    details.push(screen.getByTestId("workflow-graph-inspector").textContent);
   }
   for (const [index, text] of ["0 ms", "21 ms", "Durée non observée", "507 ms", "3 ms"].entries()) {
     expect(details[index]).toContain(

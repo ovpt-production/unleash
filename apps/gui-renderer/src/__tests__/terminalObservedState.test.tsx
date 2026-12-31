@@ -48,7 +48,7 @@ it("présente l’état et l’heure exacte observés du processus sélectionné
     expect(status.querySelector("time")).toHaveAttribute("datetime", "2026-12-05T12:18:12.889Z");
     expect(status.querySelector("time")).toHaveTextContent("2026-12-05 12:18:12.889 UTC");
   });
-  expect(screen.getByRole("button", { name: "Arrêter le processus" })).toBeEnabled();
+  expect(screen.getByTestId("terminals-btn-arreter-le-processus")).toBeEnabled();
   expect(transport.calls.filter((call) => call.method === "submitCommand")).toHaveLength(0);
 
   rerender(
@@ -60,7 +60,7 @@ it("présente l’état et l’heure exacte observés du processus sélectionné
     expect(status.querySelector("time")).toHaveAttribute("datetime", "2026-12-05T12:18:13.071Z");
     expect(status).not.toHaveTextContent("Contrôle terminal : bail référencé");
   });
-  expect(screen.getByRole("button", { name: "Arrêter le processus" })).toBeDisabled();
+  expect(screen.getByTestId("terminals-btn-arreter-le-processus")).toBeDisabled();
   expect(transport.calls.filter((call) => call.method === "submitCommand")).toHaveLength(0);
 });
 

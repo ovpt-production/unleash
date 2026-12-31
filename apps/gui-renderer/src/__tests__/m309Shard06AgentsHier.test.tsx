@@ -270,7 +270,7 @@ describe("M309 Shard 06 — AgentGovernanceActions (AUI-0851, AUI-0852, AUI-3069
     );
     expect(screen.getByText(/Actif · Ce projet/)).toBeVisible();
     expect(screen.getByLabelText("Motif de la modification d’accès")).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Suspendre cet agent" })).toBeDisabled();
+    expect(screen.getByTestId("agent-governance-actions-btn-suspendre-cet-agent")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Révoquer l’accès de cet agent" })).toBeDisabled();
     expect(screen.getByText(/Session en lecture seule/)).toBeVisible();
   });

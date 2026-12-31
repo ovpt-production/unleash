@@ -16,10 +16,9 @@ test.describe("05 — Utilisateur maladroit, résilience SSE, Back/Forward et re
     await navigateToSpace(page, "overview");
     const themeToggle = page.getByTestId("theme-toggle");
     await themeToggle.dblclick();
-    const refreshBtn = page.getByRole("button", { name: /Actualiser la vue/i });
-    if (await refreshBtn.isVisible()) {
-      await refreshBtn.dblclick();
-    }
+    const refreshBtn = page.getByTestId("overview-btn-actualiser-la-vue");
+    await expect(refreshBtn).toBeVisible({ timeout: 10_000 });
+    await refreshBtn.dblclick();
 
     // 2) Validation formulaire vide et URL fournisseur invalide dans Provider Setup Wizard.
     await navigateToSpace(page, "settings");
@@ -123,9 +122,7 @@ test.describe("05 — Utilisateur maladroit, résilience SSE, Back/Forward et re
     // Restaure Desktop 1440×900 et vérifie l'absence totale de chevauchement dans la TopBar et d'erreurs.
     await page.setViewportSize({ width: 1440, height: 900 });
     await navigateToSpace(page, "overview");
-    const workspaceBox = await page
-      .getByRole("combobox", { name: "Espace de travail" })
-      .boundingBox();
+    const workspaceBox = await page.getByTestId("shell-context-trigger").boundingBox();
     const healthPillBox = await page.getByTestId("global-health-pill").boundingBox();
     if (workspaceBox && healthPillBox) {
       const sameRow =

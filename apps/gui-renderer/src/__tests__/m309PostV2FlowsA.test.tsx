@@ -302,7 +302,7 @@ describe("M309 Post-V2 Flows A (AUI-5207, AUI-5209, AUI-5208, AUI-5211, AUI-5210
       );
 
       // 1re analyse
-      await user.click(await screen.findByRole("button", { name: /Analyser avec l’IA/i }));
+      await user.click(await screen.findByTestId("ai-logic-assist-btn-item-l1298"));
       await waitFor(() => {
         expect(screen.getByTestId("ai-logic-assist-patch-source")).toHaveTextContent(
           /Proposition structurée du modèle/i,
@@ -311,7 +311,7 @@ describe("M309 Post-V2 Flows A (AUI-5207, AUI-5209, AUI-5208, AUI-5211, AUI-5210
       expect(screen.getByTestId("ai-logic-assist-apply")).toBeEnabled();
 
       // Relance maintenue en attente : bouton Appliquer désactivé, clic ignoré
-      await user.click(screen.getByRole("button", { name: /Analyser avec l’IA/i }));
+      await user.click(screen.getByTestId("ai-logic-assist-btn-item-l1298"));
       const recalculatingNotice = await screen.findByTestId("ai-logic-assist-recalculating");
       expect(recalculatingNotice).toHaveAttribute("aria-live", "polite");
       const applyBtn = screen.getByTestId("ai-logic-assist-apply");
@@ -383,14 +383,14 @@ describe("M309 Post-V2 Flows A (AUI-5207, AUI-5209, AUI-5208, AUI-5211, AUI-5210
         />,
       );
 
-      await user.click(await screen.findByRole("button", { name: /Analyser avec l’IA/i }));
+      await user.click(await screen.findByTestId("ai-logic-assist-btn-item-l1298"));
       await waitFor(() => {
         expect(screen.getByTestId("ai-logic-assist-patch-source")).toHaveTextContent(
           /Proposition structurée du modèle/i,
         );
       });
 
-      await user.click(screen.getByRole("button", { name: /Analyser avec l’IA/i }));
+      await user.click(screen.getByTestId("ai-logic-assist-btn-item-l1298"));
       expect(await screen.findByTestId("ai-logic-assist-apply")).toBeDisabled();
 
       await act(async () => {
@@ -451,14 +451,14 @@ describe("M309 Post-V2 Flows A (AUI-5207, AUI-5209, AUI-5208, AUI-5211, AUI-5210
         />,
       );
 
-      await user.click(await screen.findByRole("button", { name: /Analyser avec l’IA/i }));
+      await user.click(await screen.findByTestId("ai-logic-assist-btn-item-l1298"));
       await waitFor(() => {
         expect(screen.getByTestId("ai-logic-assist-patch-source")).toHaveTextContent(
           /Proposition structurée du modèle/i,
         );
       });
 
-      await user.click(screen.getByRole("button", { name: /Analyser avec l’IA/i }));
+      await user.click(screen.getByTestId("ai-logic-assist-btn-item-l1298"));
       expect(await screen.findByTestId("ai-logic-assist-apply")).toBeDisabled();
 
       await user.click(screen.getByTestId("ai-logic-assist-cancel"));

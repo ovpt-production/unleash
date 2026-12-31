@@ -22,7 +22,8 @@ const source = (nom: string) =>
 const reply = (result: unknown) => ({ request_id: project, result, watermark: null });
 const title = () => screen.getByLabelText<HTMLInputElement>("Titre du workflow");
 const sourceField = () => screen.getByLabelText<HTMLTextAreaElement>(/^Définition du workflow/);
-const proceed = () => screen.getByRole("button", { name: "Continuer vers la vérification" });
+const proceed = () =>
+  screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati");
 async function prepare(failure = false) {
   const records = new Map([
     [nord, { text: source("Nord"), revision: 1 }],
