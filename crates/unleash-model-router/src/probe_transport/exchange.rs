@@ -180,7 +180,7 @@ pub(super) async fn exchange(
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(body.to_vec());
     let request = apply_probe_auth(
-        request,
+        crate::attach_outbound_trace_headers(request, false),
         url,
         dialect,
         credential,

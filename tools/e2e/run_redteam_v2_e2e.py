@@ -190,7 +190,7 @@ def test_rt01_access_matrix_and_boundaries(handoff: dict, ssl_ctx: ssl.SSLContex
         if expect_html:
             assert "text/html" in ct and b"OVPT Unleash" in cb_body and b"403" in cb_body, (ct, cb_body[:200])
         else:
-            assert "application/json" in ct, ct
+            assert "application/problem+json" in ct, ct
 
     # 3. unleash-operator valid PKCE S256 login
     op_user = handoff["demo_users"]["operator"]

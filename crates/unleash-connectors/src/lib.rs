@@ -22,6 +22,7 @@ mod http;
 pub mod oauth;
 pub mod policy;
 pub mod providers;
+pub mod trace;
 pub mod transit_kms;
 pub mod types;
 
@@ -52,6 +53,7 @@ pub use providers::{
     OvptDamConnector, OvptDamEndpointPolicy, SystemConnectorClock, verify_mcp_account_probe,
     verify_no_storage_credentials,
 };
+pub use trace::{ConnectorTraceHeaders, current_connector_trace, scope_connector_trace};
 pub use transit_kms::{
     DEFAULT_K8S_SA_TOKEN_PATH, OPENBAO_TRANSIT_CIPHERTEXT_PREFIX,
     OPENBAO_TRANSIT_MAX_PLAINTEXT_BYTES, OPENBAO_TRANSIT_MAX_RESPONSE_BYTES, OpenBaoTransitClient,

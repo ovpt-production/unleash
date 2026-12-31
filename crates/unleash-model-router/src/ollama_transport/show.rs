@@ -129,13 +129,16 @@ pub async fn verify_local_ollama_show(
         .map_err(|_| OllamaShowError::InvalidTarget)?;
 
     let body = tokio::time::timeout(timeout, async {
-        let mut response = client
-            .post(url.clone())
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(req_body)
-            .send()
-            .await
-            .map_err(|_| OllamaShowError::RequestFailed)?;
+        let mut response = crate::attach_outbound_trace_headers(
+            client
+                .post(url.clone())
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(req_body),
+            true,
+        )
+        .send()
+        .await
+        .map_err(|_| OllamaShowError::RequestFailed)?;
         if response.status().is_redirection() {
             return Err(OllamaShowError::RedirectRejected);
         }

@@ -232,7 +232,7 @@ pub(crate) async fn execute_validated(
 )]
 pub(crate) async fn execute_validated_tagged(
     client: &reqwest::Client,
-    request: reqwest::Request,
+    mut request: reqwest::Request,
     mode: RequestMode,
     provider: Option<ConnectorProvider>,
     provider_label: &str,
@@ -241,6 +241,17 @@ pub(crate) async fn execute_validated_tagged(
     max_response_bytes: usize,
     now_ms: TimestampMs,
 ) -> Result<(Vec<u8>, Sha256Digest, HeaderMap), ConnectorError> {
+    if !request
+        .headers()
+        .contains_key(crate::trace::HEADER_REQUEST_ID)
+    {
+        let (request_id, _traceparent) = crate::trace::outbound_trace_headers();
+        if let Ok(val) = reqwest::header::HeaderValue::from_str(&request_id) {
+            request
+                .headers_mut()
+                .insert(crate::trace::HEADER_REQUEST_ID, val);
+        }
+    }
     tracing::debug!(
         provider = provider_label,
         mode = ?mode,

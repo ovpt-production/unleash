@@ -21,8 +21,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use bytes::Bytes;
 use http::header::{
-    ACCEPT, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
-    HeaderName, HeaderValue, LOCATION, RETRY_AFTER, SET_COOKIE, USER_AGENT,
+    ACCEPT, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderName,
+    HeaderValue, LOCATION, RETRY_AFTER, SET_COOKIE, USER_AGENT,
 };
 use http::{HeaderMap, Method, Request, Response, StatusCode};
 use http_body_util::combinators::BoxBody;
@@ -47,7 +47,9 @@ use unleash_gui_core::{
 };
 use unleash_platform::KeyringPort;
 use unleash_platform::keyring::OsNativeKeyring;
-use unleash_platform::logging::{TraceContext, scope_trace_context, strip_query_string};
+use unleash_platform::logging::{
+    TraceContext, generate_request_id, scope_trace_context, strip_query_string,
+};
 use unleash_protocol::{OperationKind, OperationName};
 use url::Url;
 use zeroize::Zeroizing;
@@ -60,6 +62,10 @@ use crate::auth::{
 use crate::config::{AuthMode, LoadedTlsMaterial, NormalizedOrigin, ValidatedConfig, WebConfig};
 use crate::error::{HttpApiError, WebError};
 use crate::models_catalog::{ModelsCatalogConfig, ModelsCatalogService};
+use crate::problem::{
+    HttpRequestProblemContext, attach_outbound_trace_headers, build_problem_response,
+    catch_unwind_http, scope_problem_context,
+};
 use crate::secrets::{
     WebSecretImportRegistry, WebSecretImportRequest, execute_write_only_secret_import,
 };
@@ -633,9 +639,20 @@ async fn serve_single_connection(
 ) {
     let _ = tcp.set_nodelay(true);
     let shutdown = state.shutdown_rx.clone();
+    let is_tls = tls_acceptor.is_some();
     let svc = service_fn(move |req: Request<Incoming>| {
         let st = Arc::clone(&state);
-        async move { Ok::<_, std::convert::Infallible>(handle_request(req, peer_addr, st).await) }
+        async move {
+            let fallback_id = generate_request_id();
+            let resp = Box::pin(catch_unwind_http(
+                handle_request(req, peer_addr, st),
+                &fallback_id,
+                None,
+                is_tls,
+            ))
+            .await;
+            Ok::<_, std::convert::Infallible>(resp)
+        }
     });
 
     if let Some(acceptor) = tls_acceptor {
@@ -741,37 +758,33 @@ async fn handle_request(
         && incoming_req_id.is_none()
         && incoming_traceparent.is_none();
 
-    let span = tracing::info_span!(
-        "http.request",
-        request_id = trace_ctx.request_id.as_str(),
-        trace_id = trace_ctx.trace_id.as_str(),
-        span_id = trace_ctx.span_id.as_str(),
-        parent_span_id = tracing::field::Empty,
-        tenant_id = tracing::field::Empty,
-        workspace_id = tracing::field::Empty,
-    );
-    if let Some(ref parent_span) = trace_ctx.parent_span_id {
-        span.record("parent_span_id", parent_span.as_str());
-    }
-    if let Some(ref tenant_id) = trace_ctx.tenant_id {
-        span.record("tenant_id", tenant_id.as_str());
-    }
-    if let Some(ref workspace_id) = trace_ctx.workspace_id {
-        span.record("workspace_id", workspace_id.as_str());
-    }
-
-    let mut response = if is_untraced_kube_probe_healthz {
-        handle_request_inner(req, peer_addr, state)
-            .instrument(span.clone())
-            .await
-    } else {
-        scope_trace_context(
-            trace_ctx.clone(),
-            handle_request_inner(req, peer_addr, state),
-        )
-        .instrument(span.clone())
-        .await
+    let span = build_http_request_span(&trace_ctx);
+    let is_tls_hint = state.config.tls.is_some();
+    let problem_ctx = HttpRequestProblemContext {
+        request_id: trace_ctx.request_id.clone(),
+        instance: clean_path.clone(),
     };
+    let mut response = Box::pin(scope_problem_context(
+        problem_ctx,
+        catch_unwind_http(
+            async {
+                if is_untraced_kube_probe_healthz {
+                    handle_request_inner(req, peer_addr, state).await
+                } else {
+                    scope_trace_context(
+                        trace_ctx.clone(),
+                        handle_request_inner(req, peer_addr, state),
+                    )
+                    .await
+                }
+            },
+            &trace_ctx.request_id,
+            Some(&clean_path),
+            is_tls_hint,
+        )
+        .instrument(span.clone()),
+    ))
+    .await;
 
     if let Ok(val) = HeaderValue::from_str(&trace_ctx.request_id) {
         response.headers_mut().insert(HEADER_X_REQUEST_ID, val);
@@ -796,6 +809,44 @@ async fn handle_request(
     response
 }
 
+fn build_http_request_span(trace_ctx: &TraceContext) -> tracing::Span {
+    let span = tracing::info_span!(
+        "http.request",
+        request_id = trace_ctx.request_id.as_str(),
+        trace_id = trace_ctx.trace_id.as_str(),
+        span_id = trace_ctx.span_id.as_str(),
+        parent_span_id = tracing::field::Empty,
+        tenant_id = tracing::field::Empty,
+        workspace_id = tracing::field::Empty,
+    );
+    if let Some(ref parent_span) = trace_ctx.parent_span_id {
+        span.record("parent_span_id", parent_span.as_str());
+    }
+    if let Some(ref tenant_id) = trace_ctx.tenant_id {
+        span.record("tenant_id", tenant_id.as_str());
+    }
+    if let Some(ref workspace_id) = trace_ctx.workspace_id {
+        span.record("workspace_id", workspace_id.as_str());
+    }
+    span
+}
+
+fn parse_json_body<T: serde::de::DeserializeOwned>(
+    body: &[u8],
+    payload_kind: &'static str,
+) -> Result<T, HttpApiError> {
+    serde_json::from_slice(body).map_err(|err| {
+        tracing::warn!(
+            event = "http.json.invalid",
+            error_code = "HTTP_BAD_REQUEST",
+            payload_kind,
+            reason = %err,
+            "Charge utile JSON invalide"
+        );
+        HttpApiError::bad_request("Charge utile JSON invalide.")
+    })
+}
+
 fn emit_http_request_completed_log(
     http_method: &str,
     http_path: &str,
@@ -806,6 +857,7 @@ fn emit_http_request_completed_log(
 ) {
     if http_status >= 500 {
         tracing::error!(
+            event = "http.request.completed",
             http_method,
             http_path,
             http_status,
@@ -816,6 +868,7 @@ fn emit_http_request_completed_log(
         );
     } else if http_status >= 400 {
         tracing::warn!(
+            event = "http.request.completed",
             http_method,
             http_path,
             http_status,
@@ -826,6 +879,7 @@ fn emit_http_request_completed_log(
         );
     } else if is_untraced_kube_probe_healthz {
         tracing::debug!(
+            event = "http.request.completed",
             http_method,
             http_path,
             http_status,
@@ -835,6 +889,7 @@ fn emit_http_request_completed_log(
         );
     } else {
         tracing::info!(
+            event = "http.request.completed",
             http_method,
             http_path,
             http_status,
@@ -884,7 +939,10 @@ const fn http_status_error_code(status: u16) -> &'static str {
         408 => "HTTP_REQUEST_TIMEOUT",
         409 => "HTTP_CONFLICT",
         413 => "HTTP_PAYLOAD_TOO_LARGE",
+        421 => "HTTP_MISDIRECTED_REQUEST",
+        422 => "HTTP_UNPROCESSABLE_ENTITY",
         426 => "HTTP_UPGRADE_REQUIRED",
+        428 => "HTTP_PRECONDITION_REQUIRED",
         429 => "HTTP_TOO_MANY_REQUESTS",
         502 => "HTTP_BAD_GATEWAY",
         503 => "HTTP_SERVICE_UNAVAILABLE",
@@ -1013,7 +1071,7 @@ fn enforce_csrf_origin_gate(
     state: &WebAppState,
 ) -> Option<Response<BoxBody<Bytes, std::io::Error>>> {
     let require_origin = if *method == Method::POST {
-        !is_health_or_ready_probe_path(path)
+        !is_health_or_ready_probe_path(path) && !is_version_path(path)
     } else if *method == Method::GET && path == "/api/v1/events" {
         false
     } else {
@@ -1279,19 +1337,23 @@ async fn route_request(
             handle_command_operation(op, req, peer, state).await
         }
         (_, p) if p.starts_with("/api/") => {
-            let err = if is_known_api_path(p) {
-                HttpApiError::method_not_allowed()
+            let err = if let Some(allow) = allowed_methods_for_path(p) {
+                HttpApiError::method_not_allowed_with_allow(allow)
             } else {
                 HttpApiError::not_found("Route API introuvable.")
             };
             build_error_response(&err, peer.is_secure)
         }
-        (_, p) if is_health_or_ready_probe_path(p) => {
-            build_error_response(&HttpApiError::method_not_allowed(), peer.is_secure)
-        }
+        (_, p) if is_health_or_ready_probe_path(p) || is_version_path(p) => build_error_response(
+            &HttpApiError::method_not_allowed_with_allow("GET"),
+            peer.is_secure,
+        ),
         (Method::GET, p) => handle_static_asset(p.to_owned(), peer.is_secure, state, false).await,
         (Method::HEAD, p) => handle_static_asset(p.to_owned(), peer.is_secure, state, true).await,
-        _ => build_error_response(&HttpApiError::method_not_allowed(), peer.is_secure),
+        _ => build_error_response(
+            &HttpApiError::method_not_allowed_with_allow("GET, HEAD"),
+            peer.is_secure,
+        ),
     }
 }
 
@@ -1303,34 +1365,40 @@ fn is_health_or_ready_probe_path(path: &str) -> bool {
 }
 
 fn is_version_path(path: &str) -> bool {
-    matches!(path, "/api/version" | "/api/v1/version" | "/version.json")
-}
-
-fn is_known_api_path(path: &str) -> bool {
     matches!(
         path,
-        "/api/version"
-            | "/api/v1/version"
-            | "/version.json"
-            | "/api/v1/healthz"
-            | "/api/v1/readyz"
-            | "/api/v1/auth/status"
-            | "/api/v1/auth/login"
-            | "/api/v1/auth/oidc/login"
-            | "/api/v1/auth/oidc/callback"
-            | "/api/v1/auth/logout"
-            | "/api/v1/models"
-            | "/api/v1/skills/synced"
-            | "/api/v1/skills/sync"
-            | "/api/v1/operations"
-            | "/api/v1/suite/pending-summary"
-            | "/api/v1/suite/emergency-revoke"
-            | "/api/v1/suite/workspaces/provision"
-            | "/api/v1/markdown"
-            | "/api/v1/events"
-            | "/api/v1/secrets/import-write-only"
-    ) || path.starts_with("/api/v1/query/")
-        || path.starts_with("/api/v1/command/")
+        "/version" | "/api/version" | "/api/v1/version" | "/version.json"
+    )
+}
+
+fn allowed_methods_for_path(path: &str) -> Option<&'static str> {
+    match path {
+        "/version"
+        | "/api/version"
+        | "/api/v1/version"
+        | "/version.json"
+        | "/healthz"
+        | "/readyz"
+        | "/api/v1/healthz"
+        | "/api/v1/readyz"
+        | "/api/v1/auth/status"
+        | "/api/v1/auth/oidc/login"
+        | "/api/v1/auth/oidc/callback"
+        | "/api/v1/models"
+        | "/api/v1/skills/synced"
+        | "/api/v1/operations"
+        | "/api/v1/suite/pending-summary"
+        | "/api/v1/events" => Some("GET"),
+        "/api/v1/auth/login"
+        | "/api/v1/auth/logout"
+        | "/api/v1/skills/sync"
+        | "/api/v1/suite/emergency-revoke"
+        | "/api/v1/suite/workspaces/provision"
+        | "/api/v1/markdown"
+        | "/api/v1/secrets/import-write-only" => Some("POST"),
+        p if p.starts_with("/api/v1/query/") || p.starts_with("/api/v1/command/") => Some("POST"),
+        _ => None,
+    }
 }
 
 fn handle_version(is_secure: bool) -> Response<BoxBody<Bytes, std::io::Error>> {
@@ -1360,20 +1428,12 @@ async fn handle_healthz(
         ),
         Err(err) => {
             tracing::warn!(
+                event = "probe.daemon_unavailable",
                 error_code = "DAEMON_HEALTHZ_UNAVAILABLE",
                 error = %err,
                 "Sonde /api/v1/healthz en échec : daemon injoignable ou figé"
             );
-            build_json_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                &serde_json::json!({
-                    "status": "degraded",
-                    "daemon": "unavailable",
-                }),
-                is_secure,
-                &[],
-                false,
-            )
+            build_error_response(&HttpApiError::probe_daemon_unavailable(), is_secure)
         }
     }
 }
@@ -3953,17 +4013,12 @@ async fn authorize_emergency_revoke_actor(
         .map(str::trim)
         .is_some_and(|v| !v.is_empty());
     if !has_step_up {
-        let body = serde_json::json!({
-            "error": "mfa_step_up_required",
-            "message": "Preuve MFA Step-Up requise (X-AIGuard-Step-Up) pour la révocation d'urgence."
-        });
-        return Err(build_json_response(
-            StatusCode::PRECONDITION_REQUIRED,
-            &body,
-            peer.is_secure,
-            &[],
-            false,
-        ));
+        let err = HttpApiError::precondition_required(
+            "mfa_step_up_required",
+            "MFA_STEP_UP_REQUIRED",
+            "Preuve MFA Step-Up requise (X-AIGuard-Step-Up) pour la révocation d'urgence.",
+        );
+        return Err(build_error_response(&err, peer.is_secure));
     }
     Ok(session.actor_label)
 }
@@ -3982,15 +4037,11 @@ async fn handle_suite_emergency_revoke(
         Ok(b) => b,
         Err(err) => return build_error_response(&err, peer.is_secure),
     };
-    let payload: crate::suite::SuiteEmergencyRevokeRequest = match serde_json::from_slice(&body) {
-        Ok(p) => p,
-        Err(err) => {
-            return build_error_response(
-                &HttpApiError::bad_request(format!("SuiteEmergencyRevoke invalide : {err}")),
-                peer.is_secure,
-            );
-        }
-    };
+    let payload: crate::suite::SuiteEmergencyRevokeRequest =
+        match parse_json_body(&body, "SuiteEmergencyRevoke") {
+            Ok(p) => p,
+            Err(err) => return build_error_response(&err, peer.is_secure),
+        };
     let (subject, reason, revocation_receipt_id, correlation_id) =
         match crate::suite::validate_emergency_revoke_request(&payload) {
             Ok(v) => v,
@@ -4091,16 +4142,11 @@ async fn handle_suite_provision_workspace(
         Ok(b) => b,
         Err(err) => return build_error_response(&err, peer.is_secure),
     };
-    let payload: crate::suite::SuiteProvisionWorkspaceRequest = match serde_json::from_slice(&body)
-    {
-        Ok(p) => p,
-        Err(err) => {
-            return build_error_response(
-                &HttpApiError::bad_request(format!("SuiteProvisionWorkspace invalide : {err}")),
-                peer.is_secure,
-            );
-        }
-    };
+    let payload: crate::suite::SuiteProvisionWorkspaceRequest =
+        match parse_json_body(&body, "SuiteProvisionWorkspace") {
+            Ok(p) => p,
+            Err(err) => return build_error_response(&err, peer.is_secure),
+        };
     let validated = match crate::suite::validate_provision_workspace_request(&payload) {
         Ok(v) => v,
         Err(err) => return build_error_response(&err, peer.is_secure),
@@ -4205,6 +4251,8 @@ async fn post_suite_bridge_json(
         return Ok(None);
     };
     let Ok(client) = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(2))
+        .read_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
@@ -4212,17 +4260,17 @@ async fn post_suite_bridge_json(
     else {
         return Ok(None);
     };
-    let Ok(resp) = client
-        .post(target_url)
-        .header(CONTENT_TYPE, "application/json")
-        .header(crate::suite::SUITE_BRIDGE_TOKEN_HEADER, &bridge_token)
-        .header(crate::suite::SUITE_ACTOR_SUB_HEADER, actor_label)
-        .header("X-OVPT-Correlation-Id", correlation_id)
-        .header("X-OVPT-Source-App", "unleash")
-        .body(serialized_body)
-        .send()
-        .await
-    else {
+    let req_builder = attach_outbound_trace_headers(
+        client
+            .post(target_url)
+            .header(CONTENT_TYPE, "application/json")
+            .header(crate::suite::SUITE_BRIDGE_TOKEN_HEADER, &bridge_token)
+            .header(crate::suite::SUITE_ACTOR_SUB_HEADER, actor_label)
+            .header("X-OVPT-Correlation-Id", correlation_id)
+            .header("X-OVPT-Source-App", "unleash")
+            .body(serialized_body),
+    );
+    let Ok(resp) = req_builder.send().await else {
         return Ok(None);
     };
     if !resp.status().is_success() {
@@ -4266,15 +4314,11 @@ async fn handle_publish_artifact_to_dam(
         Ok(b) => b,
         Err(err) => return build_error_response(&err, peer.is_secure),
     };
-    let payload: crate::suite::PublishArtifactToDamRequest = match serde_json::from_slice(&body) {
-        Ok(p) => p,
-        Err(err) => {
-            return build_error_response(
-                &HttpApiError::bad_request(format!("PublishArtifactToDam invalide : {err}")),
-                peer.is_secure,
-            );
-        }
-    };
+    let payload: crate::suite::PublishArtifactToDamRequest =
+        match parse_json_body(&body, "PublishArtifactToDam") {
+            Ok(p) => p,
+            Err(err) => return build_error_response(&err, peer.is_secure),
+        };
     if let Err(err) = crate::suite::validate_publish_artifact_request(&payload) {
         return build_error_response(&err, peer.is_secure);
     }
@@ -4374,15 +4418,11 @@ async fn handle_promote_skill_to_aifm(
         Ok(b) => b,
         Err(err) => return build_error_response(&err, peer.is_secure),
     };
-    let payload: crate::suite::PromoteSkillToAifmRequest = match serde_json::from_slice(&body) {
-        Ok(p) => p,
-        Err(err) => {
-            return build_error_response(
-                &HttpApiError::bad_request(format!("PromoteSkillToAifm invalide : {err}")),
-                peer.is_secure,
-            );
-        }
-    };
+    let payload: crate::suite::PromoteSkillToAifmRequest =
+        match parse_json_body(&body, "PromoteSkillToAifm") {
+            Ok(p) => p,
+            Err(err) => return build_error_response(&err, peer.is_secure),
+        };
     let contract = match crate::suite::validate_promote_skill_request(&payload) {
         Ok(c) => c,
         Err(err) => return build_error_response(&err, peer.is_secure),
@@ -4460,15 +4500,11 @@ async fn handle_send_artifact_to_hector(
         Ok(b) => b,
         Err(err) => return build_error_response(&err, peer.is_secure),
     };
-    let payload: crate::suite::SendArtifactToHectorRequest = match serde_json::from_slice(&body) {
-        Ok(p) => p,
-        Err(err) => {
-            return build_error_response(
-                &HttpApiError::bad_request(format!("SendArtifactToHector invalide : {err}")),
-                peer.is_secure,
-            );
-        }
-    };
+    let payload: crate::suite::SendArtifactToHectorRequest =
+        match parse_json_body(&body, "SendArtifactToHector") {
+            Ok(p) => p,
+            Err(err) => return build_error_response(&err, peer.is_secure),
+        };
     if let Err(err) = crate::suite::validate_send_artifact_to_hector_request(&payload) {
         return build_error_response(&err, peer.is_secure);
     }
@@ -4815,14 +4851,9 @@ async fn handle_query_operation(
         Ok(b) => b,
         Err(err) => return build_error_response(&err, peer.is_secure),
     };
-    let input: GuiQueryInput = match serde_json::from_slice(&body) {
+    let input: GuiQueryInput = match parse_json_body(&body, "GuiQueryInput") {
         Ok(i) => i,
-        Err(err) => {
-            return build_error_response(
-                &HttpApiError::bad_request(format!("GuiQueryInput invalide : {err}")),
-                peer.is_secure,
-            );
-        }
+        Err(err) => return build_error_response(&err, peer.is_secure),
     };
     let allowed_payload_workspaces = active_ws.as_ref().map_or(
         session.authorized_workspaces.as_slice(),
@@ -4937,10 +4968,6 @@ async fn record_command_post_effects(
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exécution complète d'une commande IPC avec contrôles CSRF/RBAC/workspace/post-effets"
-)]
 async fn handle_command_operation(
     op_name: String,
     req: WebRequest,
@@ -4981,14 +5008,9 @@ async fn handle_command_operation(
         Ok(b) => b,
         Err(err) => return build_error_response(&err, peer.is_secure),
     };
-    let mut input: GuiCommandInput = match serde_json::from_slice(&body) {
+    let mut input: GuiCommandInput = match parse_json_body(&body, "GuiCommandInput") {
         Ok(i) => i,
-        Err(err) => {
-            return build_error_response(
-                &HttpApiError::bad_request(format!("GuiCommandInput invalide : {err}")),
-                peer.is_secure,
-            );
-        }
+        Err(err) => return build_error_response(&err, peer.is_secure),
     };
     let allowed_payload_workspaces = active_ws.as_ref().map_or(
         session.authorized_workspaces.as_slice(),
@@ -5068,14 +5090,9 @@ async fn handle_markdown(
         Ok(b) => b,
         Err(err) => return build_error_response(&err, peer.is_secure),
     };
-    let input: GuiMarkdownInput = match serde_json::from_slice(&body) {
+    let input: GuiMarkdownInput = match parse_json_body(&body, "GuiMarkdownInput") {
         Ok(i) => i,
-        Err(err) => {
-            return build_error_response(
-                &HttpApiError::bad_request(format!("GuiMarkdownInput invalide : {err}")),
-                peer.is_secure,
-            );
-        }
+        Err(err) => return build_error_response(&err, peer.is_secure),
     };
     match parse_markdown_ast(&input.markdown) {
         Ok(ast) => build_json_response(StatusCode::OK, &ast, peer.is_secure, &[], false),
@@ -5315,9 +5332,7 @@ fn resolve_web_operation(
     expected_kind: OperationKind,
 ) -> Result<OperationName, HttpApiError> {
     let Ok(op) = raw_name.parse::<OperationName>() else {
-        return Err(HttpApiError::not_found(format!(
-            "Opération inconnue : {raw_name}"
-        )));
+        return Err(HttpApiError::not_found("Opération inconnue."));
     };
     if !op.is_exposed_to_gui() || FORBIDDEN_GUI_OPERATIONS.contains(&op) {
         return Err(HttpApiError::forbidden(format!(
@@ -5441,17 +5456,7 @@ fn build_error_response_with_cookies(
     is_secure: bool,
     set_cookies: &[String],
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    let mut resp = build_json_response(err.status, &err.payload, is_secure, set_cookies, false);
-    if let Some(secs) = err.retry_after_secs
-        && let Ok(val) = HeaderValue::from_str(&secs.to_string())
-    {
-        resp.headers_mut().insert(RETRY_AFTER, val);
-    }
-    if err.status == StatusCode::REQUEST_TIMEOUT || err.status == StatusCode::PAYLOAD_TOO_LARGE {
-        resp.headers_mut()
-            .insert(CONNECTION, HeaderValue::from_static("close"));
-    }
-    resp
+    build_problem_response(err, is_secure, set_cookies)
 }
 
 const OIDC_ERROR_PAGE_CSS: &str = "\
@@ -5496,7 +5501,10 @@ fn accept_prefers_html(headers: &HeaderMap) -> bool {
             }
             if media.eq_ignore_ascii_case("text/html") && q > html_q {
                 html_q = q;
-            } else if media.eq_ignore_ascii_case("application/json") && q > json_q {
+            } else if (media.eq_ignore_ascii_case("application/json")
+                || media.eq_ignore_ascii_case("application/problem+json"))
+                && q > json_q
+            {
                 json_q = q;
             }
         }
@@ -6088,6 +6096,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)]
     async fn m310_07_readyz_and_healthz_probes_return_json_and_never_spa_fallback() {
         let (_daemon_sandbox, socket_path, daemon_handle) = spawn_minimal_health_daemon();
         let dist = unleash_testkit::local_test_dir("web-m310-07-dist").expect("dist");
@@ -6148,8 +6157,14 @@ mod tests {
                     .unwrap_or("")
                     .to_owned();
                 assert!(
-                    ct.starts_with("application/json"),
-                    "POST {probe_path} doit renvoyer application/json, reçu {ct}"
+                    ct.starts_with("application/problem+json"),
+                    "POST {probe_path} doit renvoyer application/problem+json, reçu {ct}"
+                );
+                assert_eq!(
+                    resp.headers()
+                        .get(reqwest::header::ALLOW)
+                        .and_then(|v| v.to_str().ok()),
+                    Some("GET")
                 );
                 assert!(
                     !resp
@@ -6179,7 +6194,14 @@ mod tests {
                 .get(reqwest::header::CONTENT_TYPE)
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("");
-            assert!(ct.starts_with("application/json"));
+            assert!(ct.starts_with("application/problem+json"));
+            assert_eq!(
+                head_resp
+                    .headers()
+                    .get(reqwest::header::ALLOW)
+                    .and_then(|v| v.to_str().ok()),
+                Some("GET")
+            );
         }
 
         // Une route SPA ordinaire continue de renvoyer index.html.
@@ -6409,17 +6431,32 @@ mod tests {
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("")
                 .to_owned();
-            assert!(ct.starts_with("application/json"));
+            assert!(ct.starts_with("application/problem+json"));
+            let req_id_hdr = resp
+                .headers()
+                .get("x-request-id")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+                .expect("x-request-id header on 503");
             let body = resp.text().await.expect("down body");
             assert!(!body.contains("SPA-SENTINEL"));
             let json: serde_json::Value = serde_json::from_str(&body).expect("json 503");
             assert_eq!(
-                json.get("status").and_then(serde_json::Value::as_str),
+                json.get("status").and_then(serde_json::Value::as_u64),
+                Some(503)
+            );
+            assert_eq!(
+                json.get("health_status")
+                    .and_then(serde_json::Value::as_str),
                 Some("degraded")
             );
             assert_eq!(
                 json.get("daemon").and_then(serde_json::Value::as_str),
                 Some("unavailable")
+            );
+            assert_eq!(
+                json.get("request_id").and_then(serde_json::Value::as_str),
+                Some(req_id_hdr.as_str())
             );
         }
 
@@ -6522,9 +6559,11 @@ mod tests {
             .expect("http client");
 
         for path in [
+            String::from("/version"),
             String::from("/api/version"),
             String::from("/api/v1/version"),
             String::from("/version.json"),
+            format!("{base_path}/version"),
             format!("{base_path}/api/version"),
             format!("{base_path}/api/v1/version"),
             format!("{base_path}/version.json"),
@@ -6532,14 +6571,36 @@ mod tests {
             assert_version_200_json(&http, &format!("http://{addr}{path}")).await;
         }
 
-        // POST /api/version doit être refusé en 405 (route API connue en lecture seule).
-        let post_resp = http
-            .post(format!("http://{addr}/api/version"))
-            .header("Origin", format!("http://{addr}"))
-            .send()
-            .await
-            .expect("POST /api/version");
-        assert_eq!(post_resp.status().as_u16(), 405);
+        // POST/HEAD /version et /api/version doivent être refusés en 405 + Allow: GET (jamais SPA).
+        for path in ["/version", "/api/version", "/version.json"] {
+            let post_resp = http
+                .post(format!("http://{addr}{path}"))
+                .header("Origin", format!("http://{addr}"))
+                .send()
+                .await
+                .expect("POST version");
+            assert_eq!(post_resp.status().as_u16(), 405);
+            assert_eq!(
+                post_resp
+                    .headers()
+                    .get(reqwest::header::ALLOW)
+                    .and_then(|v| v.to_str().ok()),
+                Some("GET")
+            );
+            let head_resp = http
+                .head(format!("http://{addr}{path}"))
+                .send()
+                .await
+                .expect("HEAD version");
+            assert_eq!(head_resp.status().as_u16(), 405);
+            assert_eq!(
+                head_resp
+                    .headers()
+                    .get(reqwest::header::ALLOW)
+                    .and_then(|v| v.to_str().ok()),
+                Some("GET")
+            );
+        }
 
         let _ = stop_tx.send(());
         let _ = srv_task.await;

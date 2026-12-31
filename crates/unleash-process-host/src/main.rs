@@ -22,12 +22,26 @@ use unleash_process_host::{
 use zeroize::Zeroizing;
 
 fn main() -> ExitCode {
+    unleash_platform::logging::init_service_tracing(
+        "unleash-process-host",
+        unleash_platform::logging::LogLevel::Info,
+        false,
+    );
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            let msg = format!("unleash-process-host error: {err}\n");
-            let _ = std::io::stderr().write_all(msg.as_bytes());
-            let _ = std::io::stderr().flush();
+            if unleash_platform::logging::is_json_log_format_env() {
+                tracing::error!(
+                    event = "process_host.fatal",
+                    error_code = "PROCESS_HOST_ERROR",
+                    error = %err,
+                    "unleash-process-host failed"
+                );
+            } else {
+                let msg = format!("unleash-process-host error: {err}\n");
+                let _ = std::io::stderr().write_all(msg.as_bytes());
+                let _ = std::io::stderr().flush();
+            }
             ExitCode::FAILURE
         }
     }

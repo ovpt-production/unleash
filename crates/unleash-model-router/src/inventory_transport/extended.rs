@@ -716,10 +716,13 @@ impl ExtendedInventoryExecutor {
                 .ok_or(InventoryError::DeadlineExpired)?;
             let mut next = self.request.url.clone();
             next.query_pairs_mut().append_pair("pageToken", &tok);
-            let req = client
-                .get(next)
-                .header(ACCEPT, "application/json")
-                .header(ACCEPT_ENCODING, "identity");
+            let req = crate::attach_outbound_trace_headers(
+                client
+                    .get(next)
+                    .header(ACCEPT, "application/json")
+                    .header(ACCEPT_ENCODING, "identity"),
+                false,
+            );
             let resp = self
                 .attach_auth_header(req, secrets)?
                 .send()
@@ -748,10 +751,13 @@ impl ExtendedInventoryExecutor {
             return Err(InventoryAttemptError::from(InventoryError::DeadlineExpired));
         }
 
-        let req = client
-            .get(self.request.url.clone())
-            .header(ACCEPT, "application/json")
-            .header(ACCEPT_ENCODING, "identity");
+        let req = crate::attach_outbound_trace_headers(
+            client
+                .get(self.request.url.clone())
+                .header(ACCEPT, "application/json")
+                .header(ACCEPT_ENCODING, "identity"),
+            false,
+        );
         let req = self.attach_auth_header(req, secrets)?;
 
         let resp = req.send().await.map_err(|err| {

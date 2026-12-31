@@ -554,25 +554,43 @@ async fn exchange_pairing_claim(
     let body_bytes = encode_bounded_request_with_limit(&claim_req, MAX_REQUEST_BYTES)?;
     let content_len = body_bytes.len();
 
-    let mut response = client
+    let mut req_builder = client
         .post(claim_url)
         .header(CONTENT_TYPE, "application/json")
-        .header(CONTENT_LENGTH, content_len)
-        .body(body_bytes)
-        .send()
-        .await
-        .map_err(|err| BootstrapError::HttpTransport {
-            operation: "pair/claim",
-            timed_out: err.is_timeout(),
-            reason: format!(
-                "échec d'appel HTTPS sortant vers {audit_endpoint} ({})",
-                if err.is_connect() {
-                    "connexion impossible"
-                } else {
-                    "réseau/expiration"
-                }
-            ),
-        })?;
+        .header(CONTENT_LENGTH, content_len);
+    if let Some(trace_ctx) = unleash_platform::logging::current_trace_context() {
+        req_builder = req_builder
+            .header(
+                unleash_platform::logging::HEADER_REQUEST_ID,
+                trace_ctx.request_id.as_str(),
+            )
+            .header(
+                unleash_platform::logging::HEADER_TRACEPARENT,
+                trace_ctx.traceparent(),
+            );
+    } else {
+        req_builder = req_builder.header(
+            unleash_platform::logging::HEADER_REQUEST_ID,
+            unleash_platform::logging::generate_request_id(),
+        );
+    }
+    let mut response =
+        req_builder
+            .body(body_bytes)
+            .send()
+            .await
+            .map_err(|err| BootstrapError::HttpTransport {
+                operation: "pair/claim",
+                timed_out: err.is_timeout(),
+                reason: format!(
+                    "échec d'appel HTTPS sortant vers {audit_endpoint} ({})",
+                    if err.is_connect() {
+                        "connexion impossible"
+                    } else {
+                        "réseau/expiration"
+                    }
+                ),
+            })?;
 
     let status = response.status();
     if status != StatusCode::OK {

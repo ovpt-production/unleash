@@ -118,6 +118,7 @@ impl StaticAssets {
             && trimmed != "api"
             && trimmed != "healthz"
             && trimmed != "readyz"
+            && trimmed != "version"
             && (!has_file_extension(trimmed) || is_known_spa_app_route(trimmed))
         {
             let mut resp = read_confined_asset(root, Path::new("index.html"), false)?;
@@ -391,6 +392,7 @@ mod tests {
         assert!(assets.resolve("/api/v1/unknown").is_err());
         assert!(assets.resolve("/healthz").is_err());
         assert!(assets.resolve("/readyz").is_err());
+        assert!(assets.resolve("/version").is_err());
         assert!(assets.resolve("/api/v1/healthz").is_err());
         assert!(assets.resolve("/api/v1/readyz").is_err());
 

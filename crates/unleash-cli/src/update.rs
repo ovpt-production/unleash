@@ -304,8 +304,13 @@ async fn fetch_signed_manifest(
         .build()
         .map_err(|err| CliError::Update(UpdateError::Transport(err.to_string())))?;
 
+    let req_id = unleash_platform::logging::current_trace_context()
+        .map_or_else(unleash_platform::logging::generate_request_id, |c| {
+            c.request_id
+        });
     let mut response = client
         .get(parsed_url)
+        .header(unleash_platform::logging::HEADER_REQUEST_ID, req_id)
         .send()
         .await
         .map_err(|err| CliError::Update(UpdateError::Transport(err.to_string())))?;
