@@ -186,11 +186,11 @@ describe("Exploration et configuration guidées", () => {
     expect(screen.getByLabelText("Consignes")).not.toBeVisible();
     await user.click(editor);
     await user.click(screen.getByRole("button", { name: "Créer le brouillon" }));
-    await user.click(screen.getByRole("button", { name: "Vérifier le brouillon" }));
+    await user.click(screen.getByTestId("skill-draft-editor-btn-verifier-le-brouillon"));
     await user.click(screen.getByRole("combobox", { name: "Reçu de découverte" }));
     await user.keyboard("{ArrowDown}");
     await user.click(await screen.findByRole("option", { name: "Création consignée" }));
-    const publishBtn = screen.getByRole("button", { name: "Publier la compétence" });
+    const publishBtn = screen.getByTestId("skill-draft-editor-btn-publier-la-competence");
     await waitFor(() => {
       expect(publishBtn).toBeEnabled();
     });
@@ -233,7 +233,7 @@ describe("Exploration et configuration guidées", () => {
     await user.keyboard("{Escape}");
     expect(await screen.findByText("Aucune compétence correspondante.")).toBeVisible();
     expect(roleSkill).toHaveValue("skill.relecture");
-    await user.click(screen.getByRole("button", { name: "Créer le brouillon de rôle" }));
+    await user.click(screen.getByTestId("studio-btn-creer-le-brouillon-de-role"));
     const rolePayload = transport.commands("CreateRoleDraft")[0]?.request.payload as Record<
       string,
       unknown
@@ -284,7 +284,7 @@ describe("Exploration et configuration guidées", () => {
     await user.click(skillCombo);
     await user.keyboard("{ArrowDown}");
     await user.click(await screen.findByRole("option", { name: "skill.asterive.dora" }));
-    await user.click(screen.getByRole("button", { name: "Créer le brouillon de rôle" }));
+    await user.click(screen.getByTestId("studio-btn-creer-le-brouillon-de-role"));
     const payload = transport.commands("CreateRoleDraft")[0]?.request.payload as Record<
       string,
       unknown

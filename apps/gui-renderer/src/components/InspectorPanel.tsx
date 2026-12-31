@@ -17,7 +17,7 @@ type InspectorPanelProps = {
 function renderAgentStatus(agent: AgentNode) {
   if (agent.blockedReason) {
     return (
-      <span className="badge badge-danger">
+      <span className="badge badge-danger" data-testid="inspector-badge-blocage">
         {t("ui.components.InspectorPanel.blocage_afde6a")} {formatEnumLabel(agent.blockedReason)}
       </span>
     );
@@ -27,18 +27,28 @@ function renderAgentStatus(agent: AgentNode) {
       return "Opérationnel";
     case "error":
       return (
-        <span className="badge badge-danger">
+        <span
+          className="badge badge-danger"
+          data-testid="inspector-badge-en-erreur-aucun-motif-de-blo"
+        >
           {t("ui.components.InspectorPanel.en_erreur_aucun_motif_de_blo_9c1bc7")}
         </span>
       );
     case "blocked":
       return (
-        <span className="badge badge-danger">
+        <span
+          className="badge badge-danger"
+          data-testid="inspector-badge-bloque-aucun-motif-de-blocag"
+        >
           {t("ui.components.InspectorPanel.bloque_aucun_motif_de_blocag_e711c4")}
         </span>
       );
     case "retired":
-      return <span className="badge">{t("ui.components.InspectorPanel.retire_37523b")}</span>;
+      return (
+        <span className="badge" data-testid="inspector-badge-retire">
+          {t("ui.components.InspectorPanel.retire_37523b")}
+        </span>
+      );
     default:
       return formatEnumLabel(agent.logicalState);
   }
@@ -60,7 +70,11 @@ function resolveEventTypeLabel(item: TimelineEventItem): string {
 export function InspectorPanel({ selectedAgent, selectedEvent }: InspectorPanelProps) {
   useI18n();
   return (
-    <aside className="inspector-card" aria-labelledby="inspector-title">
+    <aside
+      className="inspector-card"
+      aria-labelledby="inspector-title"
+      data-testid="inspector-nav-agent-selectionne-evenement"
+    >
       <h2 id="inspector-title" className="panel-title">
         {t("ui.components.InspectorPanel.inspecteur_de_detail_2a9183")}{" "}
       </h2>
@@ -174,6 +188,7 @@ export function InspectorPanel({ selectedAgent, selectedEvent }: InspectorPanelP
               ? t("ui.components.InspectorPanel.selectionnez_un_evenement_da_5bfdd5")
               : t("ui.components.InspectorPanel.selectionnez_un_agent_ou_un__c8e55d")
           }
+          testId="inspector-empty-aucun-evenement-selectionne"
         />
       )}
     </aside>

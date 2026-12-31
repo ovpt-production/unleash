@@ -544,7 +544,10 @@ export function ChatReferencePicker({
       }}
     >
       <Modal className="chat-dialog-shell">
-        <Dialog className="chat-dialog">
+        <Dialog
+          className="chat-dialog"
+          data-testid="chat-reference-picker-dialog-connaissances-couverture-ou"
+        >
           <Heading slot="title">{t("ui.spaces.ChatSpace.ajouter_une_reference_ccaa72")}</Heading>
           <div
             className="space-actions"
@@ -610,6 +613,7 @@ export function ChatReferencePicker({
               const reference = options.get(value);
               if (reference) onSelect(reference);
             }}
+            testId="chat-reference-picker-field-rechercher-une-reference"
           />
           {filteredItems.length > 0 ? (
             <ul
@@ -669,13 +673,21 @@ export function ChatReferencePicker({
             </ul>
           ) : null}
           {knowledgeWarnings.length > 0 ? (
-            <p className="chat-muted" role="status">
+            <p
+              className="chat-muted"
+              role="status"
+              data-testid="chat-reference-picker-alert-connaissances-couverture-ou"
+            >
               {t("ui.spaces.chat.ChatReferencePicker.connaissances_couverture_ou__45b0fb")}{" "}
               {knowledgeWarnings.join(" · ")}.
             </p>
           ) : null}
           {failedSources.length > 0 ? (
-            <div className="chat-inline" role="alert">
+            <div
+              className="chat-inline"
+              role="alert"
+              data-testid="chat-reference-picker-alert-item-l678"
+            >
               <p className="chat-muted">
                 {allFailed
                   ? t("ui.spaces.chat.ChatReferencePicker.impossible_de_lire_les_refer_f55719", {
@@ -703,6 +715,7 @@ export function ChatReferencePicker({
                       : prev.knowledge,
                   }));
                 }}
+                data-testid="chat-reference-picker-btn-reessayer-les-sources-en-ech"
               >
                 {t("ui.spaces.chat.ChatReferencePicker.reessayer_les_sources_en_ech_9a37ce")}{" "}
               </Button>
@@ -717,6 +730,7 @@ export function ChatReferencePicker({
                   onPress={() => {
                     void loadMoreWorkflows();
                   }}
+                  data-testid="chat-reference-picker-btn-charger-plus-de-workflows"
                 >
                   {extraWorkflows.loading
                     ? "Chargement…"
@@ -730,6 +744,7 @@ export function ChatReferencePicker({
                   onPress={() => {
                     void loadMoreSkills();
                   }}
+                  data-testid="chat-reference-picker-btn-charger-plus-de-competences"
                 >
                   {extraSkills.loading
                     ? "Chargement…"
@@ -743,6 +758,7 @@ export function ChatReferencePicker({
                   onPress={() => {
                     void loadMoreKnowledge();
                   }}
+                  data-testid="chat-reference-picker-btn-charger-plus-de-connaissance"
                 >
                   {extraKnowledge.loading
                     ? "Chargement…"
@@ -752,7 +768,11 @@ export function ChatReferencePicker({
             </div>
           ) : null}
           {extraWorkflows.error || extraSkills.error || extraKnowledge.error ? (
-            <p className="chat-muted" role="alert">
+            <p
+              className="chat-muted"
+              role="alert"
+              data-testid="chat-reference-picker-alert-impossible-de-charger-la-pag"
+            >
               {t("ui.spaces.chat.ChatReferencePicker.impossible_de_charger_la_pag_85f3f9")}{" "}
             </p>
           ) : null}
@@ -766,7 +786,11 @@ export function ChatReferencePicker({
                 {t("m321.chat.refAttachCount", { count: String(selectedKeys.size) })}
               </Button>
             ) : null}
-            <Button className="control-button" onPress={onClose}>
+            <Button
+              className="control-button"
+              onPress={onClose}
+              data-testid="chat-reference-picker-btn-close"
+            >
               {t("shell.close")}{" "}
             </Button>
           </div>

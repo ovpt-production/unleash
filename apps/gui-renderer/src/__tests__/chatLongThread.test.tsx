@@ -194,7 +194,7 @@ describe("Historique long de Poser une question", () => {
       />,
     );
     const retry = await screen.findByRole("button", { name: "Reprendre cette question" });
-    const composer = screen.getByRole("textbox", { name: "Votre question" });
+    const composer = screen.getByTestId("chat-composer-input");
     await user.type(composer, "Un autre brouillon @");
     const picker = await screen.findByRole("dialog", { name: "Ajouter une référence" });
     const search = within(picker).getByRole("combobox", { name: "Rechercher une référence" });

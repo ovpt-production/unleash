@@ -54,7 +54,9 @@ export function HomeDiagnostics(props: DiagnosticsProps) {
         if (nextOpen) setOpened(true);
       }}
     >
-      <summary>{t("ui.components.HomeDiagnostics.etat_du_systeme_et_activite__6af861")}</summary>
+      <summary data-testid="home-diagnostics-disclosure-etat-du-systeme-et-activite">
+        {t("ui.components.HomeDiagnostics.etat_du_systeme_et_activite__6af861")}
+      </summary>
       {opened ? (
         <SpaceErrorBoundary
           spaceLabel={t("ui.components.HomeDiagnostics.le_diagnostic_systeme_cef1ec")}

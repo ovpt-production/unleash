@@ -177,7 +177,7 @@ export function HomeConnectionNotice({
         />
       ) : status === "disconnected" ? (
         <div className="space-stack">
-          <div role="alert">
+          <div role="alert" data-testid="home-connection-notice-alert-item-l180">
             <h2 id={headingId} className="mission-title">
               {t("ui.components.HomeConnectionNotice.service_unleash_deconnecte_fc803c")}{" "}
             </h2>
@@ -207,13 +207,17 @@ export function HomeConnectionNotice({
             )}
           </div>
           <div className="space-actions">
-            <Button className="control-button control-button-primary" onPress={onRefresh}>
+            <Button
+              className="control-button control-button-primary"
+              onPress={onRefresh}
+              data-testid="home-connection-notice-btn-retry"
+            >
               {t("auth.probe.retry")}{" "}
             </Button>
           </div>
         </div>
       ) : (
-        <div role="status">
+        <div role="status" data-testid="home-connection-notice-alert-technical-details">
           <h2 id={headingId} className="mission-title">
             {status === "connecting"
               ? t("ui.components.HomeConnectionNotice.connexion_au_service_unleash_e9ba43")
@@ -307,7 +311,7 @@ function RecoveryNotice({
 
   return (
     <div data-testid="read-only-recovery-card">
-      <div role="status">
+      <div role="status" data-testid="home-connection-notice-alert-verification-de-l-etat-de-re">
         <h2 id={headingId} className="mission-title">
           {t("ui.components.HomeConnectionNotice.reprise_en_lecture_seule_24c156")}{" "}
         </h2>
@@ -358,7 +362,10 @@ function RecoveryNotice({
           </p>
         ) : null}
         {data && data.frozenScopesCount > 0 ? (
-          <p className="badge badge-attention">
+          <p
+            className="badge badge-attention"
+            data-testid="home-connection-notice-badge-perimetres-geles"
+          >
             {t("ui.components.HomeConnectionNotice.perimetres_geles_3ee340")}{" "}
             {data.frozenScopesCount}
           </p>
@@ -376,10 +383,18 @@ function RecoveryNotice({
         </div>
       ) : null}
       <div className="space-actions">
-        <Button className="control-button" onPress={onOpenActivity}>
+        <Button
+          className="control-button"
+          onPress={onOpenActivity}
+          data-testid="home-connection-notice-btn-ouvrir-activite-et-sauvegard"
+        >
           {t("ui.components.HomeConnectionNotice.ouvrir_activite_et_sauvegard_d8d879")}{" "}
         </Button>
-        <Button className="control-button" onPress={onRefresh}>
+        <Button
+          className="control-button"
+          onPress={onRefresh}
+          data-testid="home-connection-notice-btn-actualiser-l-etat"
+        >
           {t("ui.components.HomeConnectionNotice.actualiser_l_etat_28244a")}{" "}
         </Button>
       </div>

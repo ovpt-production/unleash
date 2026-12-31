@@ -728,6 +728,7 @@ export function OverviewProjectControls({
                   onPress={() => {
                     projectsDir.setSelectedProjectId(project.id);
                   }}
+                  data-testid="overview-project-controls-btn-item-l725"
                 >
                   <strong>{project.name}</strong>
                   {project.description ? (
@@ -758,6 +759,7 @@ export function OverviewProjectControls({
                 onChange={(event) => {
                   setActiveGoalsOnly(event.currentTarget.checked);
                 }}
+                data-testid="overview-project-controls-toggle-objectifs-actifs-uniquement"
               />
               {t("ui.spaces.OverviewProjectControls.objectifs_actifs_uniquement_bbff76")}{" "}
             </label>
@@ -772,26 +774,38 @@ export function OverviewProjectControls({
                       nonce: target?.nonce ?? null,
                     });
                   }}
+                  data-testid="overview-project-controls-toggle-tous-les-projets"
                 />
                 {t("ui.components.AgentGovernanceActions.tous_les_projets_92b88c")}{" "}
               </label>
             ) : null}
           </div>
           {goalsRead.state === "loading" ? (
-            <p role="status">
+            <p role="status" data-testid="overview-project-controls-alert-chargement-des-objectifs">
               {t("ui.spaces.OverviewProjectControls.chargement_des_objectifs_344bbb")}
             </p>
           ) : goalsRead.state === "error" ? (
-            <div className="space-error-box" role="alert">
+            <div
+              className="space-error-box"
+              role="alert"
+              data-testid="overview-project-controls-alert-item-l785"
+            >
               <span>
                 {t("ui.spaces.OverviewProjectControls.impossible_de_charger_les_ob_25bf8a")}
               </span>
-              <Button className="control-button" onPress={refresh}>
+              <Button
+                className="control-button"
+                onPress={refresh}
+                data-testid="overview-project-controls-btn-retry"
+              >
                 {t("errorBoundary.retry")}{" "}
               </Button>
             </div>
           ) : displayedDirectoryGoals.length === 0 ? (
-            <p className="space-empty-note">
+            <p
+              className="space-empty-note"
+              data-testid="overview-project-controls-view-aucun-objectif"
+            >
               {t("ui.spaces.OverviewProjectControls.aucun_objectif_6765b6")}{" "}
               {activeGoalsOnly ? "actif " : ""}
               {allProjectsGoals ? "dans vos projets." : "dans ce projet."}
@@ -814,10 +828,16 @@ export function OverviewProjectControls({
                         selectGoalPreservingDraft(goal.goalId);
                         setShowInlineRevise(true);
                       }}
+                      data-testid="overview-project-controls-btn-item-l807"
                     >
                       <strong>{goal.title}</strong>
                       {projLabel ? <span className="catalog-caption">{projLabel}</span> : null}
-                      <span className="badge">{formatEnumLabel(goal.state)}</span>
+                      <span
+                        className="badge"
+                        data-testid="overview-project-controls-badge-item-l820"
+                      >
+                        {formatEnumLabel(goal.state)}
+                      </span>
                     </Button>
                   </li>
                 );
@@ -833,11 +853,16 @@ export function OverviewProjectControls({
                 onPress={() => {
                   void loadMoreGoals();
                 }}
+                data-testid="overview-project-controls-btn-charger-plus-d-objectifs"
               >
                 {t("ui.spaces.OverviewProjectControls.charger_plus_d_objectifs_350820")}{" "}
               </Button>
               {scopedExtraGoals?.error ? (
-                <span role="alert" className="space-muted">
+                <span
+                  role="alert"
+                  className="space-muted"
+                  data-testid="overview-project-controls-alert-impossible-de-charger-les-ob"
+                >
                   {t("ui.spaces.OverviewProjectControls.impossible_de_charger_les_ob_fa4f99")}{" "}
                 </span>
               ) : null}
@@ -853,6 +878,7 @@ export function OverviewProjectControls({
             onPress={() => {
               setCreateOpened((open) => !open);
             }}
+            data-testid="overview-project-controls-btn-fermer-la-creation-de-projet"
           >
             {showProjectForm
               ? t("ui.spaces.OverviewProjectControls.fermer_la_creation_de_projet_bb0d4e")
@@ -864,6 +890,7 @@ export function OverviewProjectControls({
             onPress={() => {
               setGoalOpened((open) => !open);
             }}
+            data-testid="overview-project-controls-btn-fermer-la-creation-d-objecti"
           >
             {showGoalForm
               ? t("ui.spaces.OverviewProjectControls.fermer_la_creation_d_objecti_0ccba2")
@@ -880,6 +907,7 @@ export function OverviewProjectControls({
               event.preventDefault();
               void handleCreateProject();
             }}
+            data-testid="overview-project-controls-form-creation-de-projet"
           >
             <label className="space-field">
               <span>{t("ui.spaces.OverviewProjectControls.nom_du_projet_12dd0c")}</span>
@@ -892,6 +920,7 @@ export function OverviewProjectControls({
                   creationEdits.current.project++;
                   setProjectName(e.currentTarget.value);
                 }}
+                data-testid="overview-project-controls-input-item-l886"
               />
             </label>
             <Button
@@ -899,6 +928,7 @@ export function OverviewProjectControls({
               className="control-button control-button-primary"
               isPending={cmd.state.kind === "submitting"}
               isDisabled={readOnlySession || cmd.state.kind === "submitting" || !projectName.trim()}
+              data-testid="overview-project-controls-btn-creer-le-projet"
             >
               {t("ui.spaces.OverviewProjectControls.creer_le_projet_c75443")}{" "}
             </Button>
@@ -913,6 +943,7 @@ export function OverviewProjectControls({
               event.preventDefault();
               void handleCreateGoal();
             }}
+            data-testid="overview-project-controls-form-projet-de-l-objectif"
           >
             {!projectsDir.isGlobal ? (
               <SmartField
@@ -925,6 +956,7 @@ export function OverviewProjectControls({
                 onValueChange={(id) => {
                   projectsDir.setSelectedProjectId(id || null);
                 }}
+                testId="overview-project-controls-field-projet-de-l-objectif"
               />
             ) : null}
             <label className="space-field">
@@ -937,6 +969,7 @@ export function OverviewProjectControls({
                   creationEdits.current.goal++;
                   setGoalTitle(e.currentTarget.value);
                 }}
+                data-testid="overview-project-controls-input-item-l932"
               />
             </label>
             <Button
@@ -949,6 +982,7 @@ export function OverviewProjectControls({
                 !projectsDir.selectedProjectId ||
                 !goalTitle.trim()
               }
+              data-testid="overview-project-controls-btn-creer-l-objectif"
             >
               {t("ui.spaces.OverviewProjectControls.creer_l_objectif_cdbe88")}{" "}
             </Button>
@@ -967,18 +1001,31 @@ export function OverviewProjectControls({
               {/* AUI-0801 : distingue chargement, erreur, cible introuvable et absence réelle d’objectif. */}
               <div className="space-muted">
                 {goalsRead.state === "loading" && goals.length === 0 ? (
-                  <span role="status">
+                  <span
+                    role="status"
+                    data-testid="overview-project-controls-alert-chargement-des-objectifs-2"
+                  >
                     {t("ui.spaces.OverviewProjectControls.chargement_des_objectifs_344bbb")}
                   </span>
                 ) : goalsRead.state === "error" && goals.length === 0 ? (
-                  <span role="alert">
+                  <span
+                    role="alert"
+                    data-testid="overview-project-controls-alert-impossible-de-charger-les-ob-2"
+                  >
                     {t("ui.spaces.OverviewProjectControls.impossible_de_charger_les_ob_25bf8a")}{" "}
-                    <Button className="control-button" onPress={refresh}>
+                    <Button
+                      className="control-button"
+                      onPress={refresh}
+                      data-testid="overview-project-controls-btn-retry-2"
+                    >
                       {t("errorBoundary.retry")}{" "}
                     </Button>
                   </span>
                 ) : needsDirectGoalLookup && directGoalRead.state === "loading" ? (
-                  <span role="status">
+                  <span
+                    role="status"
+                    data-testid="overview-project-controls-alert-recherche-de-l-objectif-dema"
+                  >
                     {t("ui.spaces.OverviewProjectControls.recherche_de_l_objectif_dema_fb3bfd")}
                   </span>
                 ) : directGoalReadFailed ? (
@@ -1012,6 +1059,7 @@ export function OverviewProjectControls({
                   openInlineRevise();
                 }
               }}
+              data-testid="overview-project-controls-btn-fermer-l-apercu"
             >
               {readOnlySession
                 ? showInlineRevise
@@ -1044,6 +1092,7 @@ export function OverviewProjectControls({
                   onPress={() => {
                     setDirectGoalRetry((n) => n + 1);
                   }}
+                  data-testid="overview-project-controls-btn-reessayer-la-lecture"
                 >
                   {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
                 </Button>
@@ -1053,6 +1102,7 @@ export function OverviewProjectControls({
                     onPress={() => {
                       setSelectedGoalId(null);
                     }}
+                    data-testid="overview-project-controls-btn-selectionner-un-objectif-dis"
                   >
                     {t(
                       "ui.spaces.OverviewProjectControls.selectionner_un_objectif_dis_3bee67",
@@ -1078,13 +1128,18 @@ export function OverviewProjectControls({
                   onPress={() => {
                     setSelectedGoalId(null);
                   }}
+                  data-testid="overview-project-controls-btn-selectionner-un-objectif-dis-2"
                 >
                   {t("ui.spaces.OverviewProjectControls.selectionner_un_objectif_dis_3bee67")}{" "}
                 </Button>
               ) : null}
             </div>
           ) : missingRequestedGoal ? (
-            <div className="space-error-box space-mt-2" role="alert">
+            <div
+              className="space-error-box space-mt-2"
+              role="alert"
+              data-testid="overview-project-controls-alert-item-l1087"
+            >
               <span>
                 {t("ui.spaces.OverviewProjectControls.l_objectif_demande_8110e7")}
                 <code className="mono">{selectedGoalId}</code>
@@ -1096,6 +1151,7 @@ export function OverviewProjectControls({
                   onPress={() => {
                     setDirectGoalRetry((n) => n + 1);
                   }}
+                  data-testid="overview-project-controls-btn-reessayer-la-lecture-2"
                 >
                   {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
                 </Button>
@@ -1105,6 +1161,7 @@ export function OverviewProjectControls({
                     onPress={() => {
                       setSelectedGoalId(null);
                     }}
+                    data-testid="overview-project-controls-btn-selectionner-un-objectif-dis-3"
                   >
                     {t(
                       "ui.spaces.OverviewProjectControls.selectionner_un_objectif_dis_3bee67",
@@ -1158,7 +1215,11 @@ export function OverviewProjectControls({
           {showInlineRevise && !readOnlySession ? (
             <div className="space-mt-2" data-testid="inline-revise-panel">
               {remoteProjectNotice ? (
-                <p className="badge badge-attention space-mb-2" role="status">
+                <p
+                  className="badge badge-attention space-mb-2"
+                  role="status"
+                  data-testid="overview-project-controls-alert-item-l1161"
+                >
                   {remoteProjectNotice}
                 </p>
               ) : null}
@@ -1174,6 +1235,7 @@ export function OverviewProjectControls({
                       setDirtyProjectFields((prev) => ({ ...prev, name: Symbol() }));
                       setEditProjectName(e.currentTarget.value);
                     }}
+                    data-testid="overview-project-controls-input-item-l1170"
                   />
                 </label>
                 <label className="space-field">
@@ -1185,6 +1247,7 @@ export function OverviewProjectControls({
                       setDirtyProjectFields((prev) => ({ ...prev, description: Symbol() }));
                       setEditProjectDesc(e.currentTarget.value);
                     }}
+                    data-testid="overview-project-controls-input-item-l1181"
                   />
                 </label>
                 <label className="space-field">
@@ -1201,11 +1264,16 @@ export function OverviewProjectControls({
                       setDirtyProjectFields((prev) => ({ ...prev, weight: Symbol() }));
                       setEditProjectWeightText(e.currentTarget.value);
                     }}
+                    data-testid="overview-project-controls-input-item-l1192"
                   />
                 </label>
               </div>
               {projectWeightInvalid ? (
-                <p className="space-error-box space-mt-1" role="alert">
+                <p
+                  className="space-error-box space-mt-1"
+                  role="alert"
+                  data-testid="overview-project-controls-alert-le-poids-doit-etre-un-entier"
+                >
                   {t("ui.spaces.OverviewProjectControls.le_poids_doit_etre_un_entier_5647ec")}{" "}
                 </p>
               ) : null}
@@ -1245,6 +1313,7 @@ export function OverviewProjectControls({
                       },
                     });
                   }}
+                  data-testid="overview-project-controls-btn-enregistrer-projet"
                 >
                   {t("ui.spaces.OverviewProjectControls.enregistrer_projet_d4e0b7")}{" "}
                 </Button>
@@ -1256,6 +1325,7 @@ export function OverviewProjectControls({
                       syncGoalFormFields(selectedGoal, { discardDraft: true });
                       setConflictTarget(null);
                     }}
+                    data-testid="overview-project-controls-btn-abandonner-les-modifications"
                   >
                     {t(
                       "ui.spaces.OverviewProjectControls.abandonner_les_modifications_bc4dc9",
@@ -1269,6 +1339,7 @@ export function OverviewProjectControls({
                       onPress={() => {
                         refresh();
                       }}
+                      data-testid="overview-project-controls-btn-comparer-a-la-revision-relue"
                     >
                       {t(
                         "ui.spaces.OverviewProjectControls.comparer_a_la_revision_relue_663aad",
@@ -1280,6 +1351,7 @@ export function OverviewProjectControls({
                         syncProjectFormFields(selectedProject);
                         setConflictTarget(null);
                       }}
+                      data-testid="overview-project-controls-btn-adopter-la-revision-serveur"
                     >
                       {t(
                         "ui.spaces.OverviewProjectControls.adopter_la_revision_serveur_5615f8",
@@ -1312,7 +1384,11 @@ export function OverviewProjectControls({
               ) : null}
 
               {remoteGoalNotice ? (
-                <p className="badge badge-attention space-mt-2" role="status">
+                <p
+                  className="badge badge-attention space-mt-2"
+                  role="status"
+                  data-testid="overview-project-controls-alert-item-l1315"
+                >
                   {remoteGoalNotice}
                 </p>
               ) : null}
@@ -1329,6 +1405,7 @@ export function OverviewProjectControls({
                         syncGoalFormFields(goals.find((goal) => goal.goalId === id) ?? null);
                         setConflictTarget((previous) => (previous === "goal" ? null : previous));
                       }}
+                      testId="overview-project-controls-field-objectif-selectionne"
                     />
                     {goalsNextCursor ? (
                       <div className="space-actions">
@@ -1346,7 +1423,11 @@ export function OverviewProjectControls({
                           )}{" "}
                         </Button>
                         {scopedExtraGoals?.error ? (
-                          <span role="alert" className="space-muted">
+                          <span
+                            role="alert"
+                            className="space-muted"
+                            data-testid="overview-project-controls-alert-impossible-de-charger-les-ob-3"
+                          >
                             {t(
                               "ui.spaces.OverviewProjectControls.impossible_de_charger_les_ob_fa4f99",
                             )}{" "}
@@ -1356,7 +1437,7 @@ export function OverviewProjectControls({
                     ) : null}
                   </div>
                   <details className="ovpt-disclosure space-muted">
-                    <summary>
+                    <summary data-testid="overview-project-controls-disclosure-reference-technique-de-l-obj">
                       {t("ui.spaces.OverviewProjectControls.reference_technique_de_l_obj_01a791")}
                     </summary>
                     <label className="space-field">
@@ -1371,6 +1452,7 @@ export function OverviewProjectControls({
                           setDirtyGoalFields((prev) => ({ ...prev, definitionRef: Symbol() }));
                           setEditGoalDefRef(e.currentTarget.value);
                         }}
+                        data-testid="overview-project-controls-input-item-l1366"
                       />
                     </label>
                   </details>
@@ -1388,6 +1470,7 @@ export function OverviewProjectControls({
                           setEditGoalPolicy(val);
                         }
                       }}
+                      data-testid="overview-project-controls-select-item-l1381"
                     >
                       <option value="human">
                         {t("ui.spaces.OverviewProjectControls.validation_humaine_cb22f5")}
@@ -1415,6 +1498,7 @@ export function OverviewProjectControls({
                           return next;
                         });
                       }}
+                      data-testid="overview-project-controls-input-item-l1407"
                     />
                   </label>
                 </div>
@@ -1432,7 +1516,11 @@ export function OverviewProjectControls({
                     {t("ui.spaces.OverviewProjectControls.charger_plus_d_objectifs_350820")}{" "}
                   </Button>
                   {scopedExtraGoals?.error ? (
-                    <span role="alert" className="space-muted">
+                    <span
+                      role="alert"
+                      className="space-muted"
+                      data-testid="overview-project-controls-alert-impossible-de-charger-les-ob-4"
+                    >
                       {t(
                         "ui.spaces.OverviewProjectControls.impossible_de_charger_les_ob_fa4f99",
                       )}{" "}
@@ -1442,7 +1530,11 @@ export function OverviewProjectControls({
               ) : null}
 
               {goalDefRefClearedError ? (
-                <p className="space-error-box space-mt-2" role="alert">
+                <p
+                  className="space-error-box space-mt-2"
+                  role="alert"
+                  data-testid="overview-project-controls-alert-la-reference-de-l-objectif-n"
+                >
                   {t("ui.spaces.OverviewProjectControls.la_reference_de_l_objectif_n_3e5509")}{" "}
                 </p>
               ) : null}
@@ -1474,6 +1566,7 @@ export function OverviewProjectControls({
                         },
                       });
                     }}
+                    data-testid="overview-project-controls-btn-enregistrer-l-objectif"
                   >
                     {t("ui.spaces.KnowledgeDiscovery.enregistrer_l_objectif_54634c")}{" "}
                   </Button>
@@ -1491,6 +1584,7 @@ export function OverviewProjectControls({
                         onPress={() => {
                           refresh();
                         }}
+                        data-testid="overview-project-controls-btn-comparer-a-la-revision-relue-2"
                       >
                         {t(
                           "ui.spaces.OverviewProjectControls.comparer_a_la_revision_relue_663aad",
@@ -1502,6 +1596,7 @@ export function OverviewProjectControls({
                           syncGoalFormFields(selectedGoal, { discardDraft: true });
                           setConflictTarget(null);
                         }}
+                        data-testid="overview-project-controls-btn-adopter-la-revision-serveur-2"
                       >
                         {t(
                           "ui.spaces.OverviewProjectControls.adopter_la_revision_serveur_5615f8",

@@ -204,12 +204,12 @@ describe("M313 Phase 1 — Chat, Terminals, CSS, A11y, Identity & Router (16 ano
     expect(screen.queryByTestId("chat-history-mobile-drawer")).toBeNull();
 
     // 3. Ouverture manuelle puis fermeture par scrim et par Escape
-    await user.click(screen.getByRole("button", { name: "Historique" }));
+    await user.click(screen.getByTestId("chat-btn-historique"));
     expect(screen.getByTestId("chat-history-mobile-drawer")).toBeVisible();
     await user.click(document.querySelector(".chat-history-mobile-scrim") as HTMLButtonElement);
     expect(screen.queryByTestId("chat-history-mobile-drawer")).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Historique" }));
+    await user.click(screen.getByTestId("chat-btn-historique"));
     expect(screen.getByTestId("chat-history-mobile-drawer")).toBeVisible();
     await user.keyboard("{Escape}");
     expect(screen.queryByTestId("chat-history-mobile-drawer")).toBeNull();

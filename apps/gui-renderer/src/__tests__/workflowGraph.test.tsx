@@ -869,7 +869,9 @@ describe("T-F014-004 — graphe de workflow et inspecteur", () => {
     ]);
     expect(transport.commands("ValidateWorkflowDraft")).toHaveLength(0);
     expect(transport.commands("StartRun")).toHaveLength(0);
-    await user.click(screen.getByRole("button", { name: "Continuer vers la vérification" }));
+    await user.click(
+      screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
+    );
     await user.click(screen.getByRole("button", { name: "Valider brouillon" }));
     expect(await screen.findByTestId("workflow-validation-report")).toHaveTextContent("Valide");
     expect(transport.commands("ValidateWorkflowDraft")[0]?.request.payload).toMatchObject({
@@ -1009,7 +1011,9 @@ describe("T-F014-004 — graphe de workflow et inspecteur", () => {
       "Le brouillon relu ne correspond pas à la révision demandée.",
     );
     expect(mismatchAlert).toHaveAttribute("role", "alert");
-    expect(screen.queryByRole("button", { name: "Continuer vers la vérification" })).toBeNull();
+    expect(
+      screen.queryByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
+    ).toBeNull();
     expect(transport.commands("DraftWorkflowFromIntent")).toHaveLength(1);
   });
 });

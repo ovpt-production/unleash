@@ -211,7 +211,7 @@ describe("T-F012-013 / T-F012-018 — test de connexion depuis Settings", () => 
       }
     });
 
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     await chooseAtlas(user);
     await user.click(await screen.findByRole("button", { name: /^lm-studio-fixture/ }));
@@ -333,7 +333,7 @@ describe("T-F012-018 — création d’un profil local", () => {
         }
       });
 
-      await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+      await user.click(screen.getByTestId("shell-nav-tab-settings"));
       await screen.findByRole("region", { name: "Profils de modèles" });
       await chooseAtlas(user);
       await user.click(screen.getByRole("button", { name: "Plus d’actions profils" }));
@@ -428,7 +428,7 @@ describe("T-F012-018 — création d’un profil local", () => {
           throw new Error(`Appel inattendu à ${operation}`);
       }
     });
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     await user.click(screen.getByRole("button", { name: "Plus d’actions profils" }));
     await user.click(await screen.findByRole("menuitem", { name: "Ajouter un profil local" }));
@@ -479,7 +479,7 @@ describe("T-F012-018 — création d’un profil local", () => {
           throw new Error(`Appel inattendu à ${operation}`);
       }
     });
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     await user.click(screen.getByRole("button", { name: "Plus d’actions profils" }));
     await user.click(await screen.findByRole("menuitem", { name: "Ajouter un profil local" }));
@@ -535,7 +535,7 @@ describe("T-F012-018 — vérification explicite de la configuration", () => {
       }
     });
 
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     await chooseAtlas(user);
     await user.click(await screen.findByRole("button", { name: /^first-v2/ }));
@@ -637,7 +637,7 @@ describe("T-F012-018 — vérification explicite de la configuration", () => {
       }
     });
 
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     await user.click(await screen.findByRole("button", { name: /^first-v2/ }));
     await screen.findByText("Aucune observation enregistrée pour cette version.");
@@ -677,7 +677,7 @@ describe("T-F012-018 — vérification explicite de la configuration", () => {
       }
     });
 
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     await user.click(await screen.findByRole("button", { name: /^first-v2/ }));
     await screen.findByText("Aucune observation enregistrée pour cette version.");
@@ -715,7 +715,7 @@ describe("T-F012-018 — vérification explicite de la configuration", () => {
       }
     });
 
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     await user.click(await screen.findByRole("button", { name: /^first-v2/ }));
     await screen.findByText("Aucune observation enregistrée pour cette version.");
@@ -755,7 +755,7 @@ describe("T-F012-018 — lecture des profils dans Settings", () => {
     expect(withoutBackgroundStatusPolls(invoke.mock.calls)).toEqual([
       ["op_get_daemon_status", { input: { project_id: null, payload: {} } }],
     ]);
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     const profile = await screen.findByRole("button", { name: /^first-v2/ });
     expect(invoke).toHaveBeenCalledWith("op_list_provider_profiles", {
@@ -824,7 +824,7 @@ describe("T-F012-018 — lecture des profils dans Settings", () => {
       }
       throw new Error(`Appel inattendu à ${command}`);
     });
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     await user.click(await screen.findByRole("button", { name: /^first-v2/ }));
     expect(await screen.findByText("Lecture du détail…")).toBeVisible();
@@ -870,7 +870,7 @@ describe("T-F012-018 — lecture des profils dans Settings", () => {
       }
       throw new Error(`Appel inattendu à ${command}`);
     });
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     expect(await profileSettings().findByRole("alert")).toHaveTextContent(
       "Impossible de lire les profils.",
@@ -942,7 +942,7 @@ describe("T-F012-018 — lecture de l’inventaire observé", () => {
         (name) => inventoryModel(name),
       ),
     );
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     await chooseAtlas(user);
     await user.click(await screen.findByRole("button", { name: /^first-v2/ }));
@@ -988,7 +988,7 @@ describe("T-F012-018 — lecture de l’inventaire observé", () => {
       }),
       inventoryModel("modèle-sans-métadonnées"),
     ]);
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     await user.click(await screen.findByRole("button", { name: /^first-v2/ }));
     const models = await screen.findByRole("list", { name: "Modèles observés" });
@@ -1015,7 +1015,7 @@ describe("T-F012-018 — lecture de l’inventaire observé", () => {
 
   it("affiche une liste vide constatée par le daemon", async () => {
     const { user } = settingsInventory([]);
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     await user.click(await screen.findByRole("button", { name: /^first-v2/ }));
     expect(await screen.findByText("Aucun modèle dans cet inventaire.")).toBeVisible();
@@ -1108,7 +1108,7 @@ describe("T-F012-018 — lecture de l’inventaire observé", () => {
       }
     });
 
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     await chooseAtlas(user);
     await user.click(await screen.findByRole("button", { name: /^first-v2/ }));
@@ -1174,7 +1174,7 @@ describe("T-F012-018 — lecture de l’inventaire observé", () => {
         variant === "illisible"
           ? settingsInventory(null)
           : settingsInventory([inventoryModel(model)], ollamaProfile.profile_version + 1);
-      await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+      await user.click(screen.getByTestId("shell-nav-tab-settings"));
       await screen.findByRole("region", { name: "Profils de modèles" });
       await user.click(await screen.findByRole("button", { name: /^first-v2/ }));
       expect(await profileSettings().findByRole("alert")).toHaveTextContent(
@@ -1225,7 +1225,7 @@ describe("T-F012-018 — lecture de l’inventaire observé", () => {
       }
     });
 
-    await user.click(screen.getByRole("tab", { name: /Paramètres/ }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     await screen.findByRole("region", { name: "Profils de modèles" });
     await user.click(await screen.findByRole("button", { name: /^smollm2:135m/ }));
     expect(await screen.findByText(/Dernière sonde/i)).toBeVisible();

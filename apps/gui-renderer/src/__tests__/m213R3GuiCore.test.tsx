@@ -794,15 +794,11 @@ describe("Mandat M213 (Astra 185-R3) — Correctifs GUI cœur", () => {
     if (!firstBtn || !secondBtn) throw new Error("Boutons de boucle attendus");
 
     await clickNode(firstBtn);
-    const firstInspector = screen.getByRole("complementary", {
-      name: "Détail du graphe",
-    }).textContent;
+    const firstInspector = screen.getByTestId("workflow-graph-inspector").textContent;
     expect(firstInspector).toMatch(/Traitées3Total3/);
 
     await clickNode(secondBtn);
-    const secondInspector = screen.getByRole("complementary", {
-      name: "Détail du graphe",
-    }).textContent;
+    const secondInspector = screen.getByTestId("workflow-graph-inspector").textContent;
     expect(secondInspector).toContain("Traitées1Total7");
   });
 
@@ -1054,7 +1050,7 @@ describe("Mandat M213 (Astra 185-R3) — Correctifs GUI cœur", () => {
     const details: string[] = [];
     for (const node of nodes) {
       await clickNode(node);
-      details.push(screen.getByRole("complementary", { name: "Détail du graphe" }).textContent);
+      details.push(screen.getByTestId("workflow-graph-inspector").textContent);
     }
 
     expect(details).toHaveLength(3);

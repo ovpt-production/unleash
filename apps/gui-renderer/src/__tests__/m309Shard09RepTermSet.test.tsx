@@ -339,7 +339,7 @@ describe("M309 Shard-09 — SettingsSpace & DisplaySettings (AUI-0811, AUI-0958)
     });
     render(<SettingsSpace transport={transport} />);
 
-    await user.click(screen.getByRole("tab", { name: "Système & Sauvegardes" }));
+    await user.click(screen.getByTestId("settings-tab-system"));
     expect(window.location.pathname).toBe("/settings/system");
 
     await user.click(screen.getByRole("button", { name: "Maintenance" }));
@@ -350,10 +350,7 @@ describe("M309 Shard-09 — SettingsSpace & DisplaySettings (AUI-0811, AUI-0958)
       window.dispatchEvent(new PopStateEvent("popstate"));
       await Promise.resolve();
     });
-    expect(screen.getByRole("tab", { name: "Modèles IA" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(screen.getByTestId("settings-tab-models")).toHaveAttribute("aria-selected", "true");
   });
 
   it("AUI-0958: applique thème, échelle et raccourcis en mémoire et signale l’échec de stockage", async () => {
@@ -813,14 +810,14 @@ describe("M309 Shard-09 — TerminalsSpace (AUI-0931..0939, AUI-3087..3089, AUI-
     });
 
     render(<TerminalsSpace transport={transport} />);
-    await user.click(await screen.findByRole("button", { name: "Arrêter le processus" }));
+    await user.click(await screen.findByTestId("terminals-btn-arreter-le-processus"));
     const dialog = await screen.findByTestId("stop-process-confirm-dialog");
     expect(dialog).toHaveTextContent(PROC_A);
 
     await user.click(within(dialog).getByRole("button", { name: "Annuler" }));
     expect(transport.commands("StopProcess")).toHaveLength(0);
 
-    await user.click(screen.getByRole("button", { name: "Arrêter le processus" }));
+    await user.click(screen.getByTestId("terminals-btn-arreter-le-processus"));
     const dialog2 = await screen.findByTestId("stop-process-confirm-dialog");
     await user.click(
       within(dialog2).getByRole("button", { name: "Confirmer l’arrêt du processus" }),
@@ -856,12 +853,12 @@ describe("M309 Shard-09 — TerminalsSpace (AUI-0931..0939, AUI-3087..3089, AUI-
     const { unmount } = render(<TerminalsSpace transport={transport} />);
     const missingBanner = await screen.findByTestId("terminal-url-target-missing");
     expect(missingBanner).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Arrêter le processus" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("terminals-btn-arreter-le-processus")).not.toBeInTheDocument();
 
     await user.click(
       within(missingBanner).getByRole("button", { name: "Afficher les sessions disponibles" }),
     );
-    expect(await screen.findByRole("button", { name: "Arrêter le processus" })).toBeVisible();
+    expect(await screen.findByTestId("terminals-btn-arreter-le-processus")).toBeVisible();
     unmount();
 
     // AUI-0929: cible externe trouvée sur page 2 via next_cursor.
@@ -949,13 +946,13 @@ describe("M309 Shard-09 — TerminalsSpace (AUI-0931..0939, AUI-3087..3089, AUI-
 
     const lockBanner = await screen.findByTestId("terminal-command-lock-banner");
     expect(lockBanner).toBeVisible();
-    expect(screen.getByRole("button", { name: "Arrêter le processus" })).toBeDisabled();
+    expect(screen.getByTestId("terminals-btn-arreter-le-processus")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Libérer le contrôle" })).toBeDisabled();
 
     await user.click(
       within(lockBanner).getByRole("button", { name: "Abandonner le suivi et déverrouiller" }),
     );
-    expect(screen.getByRole("button", { name: "Arrêter le processus" })).toBeEnabled();
+    expect(screen.getByTestId("terminals-btn-arreter-le-processus")).toBeEnabled();
   });
 
   it("AUI-0931 (P1), AUI-0938 (P1), AUI-0939 (P1), AUI-0937, AUI-3089: réinitialisation sur filtre, preuve requise/vérifiée, liaison projet+action, troncature et statut soumission", async () => {

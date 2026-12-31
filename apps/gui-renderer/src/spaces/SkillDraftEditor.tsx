@@ -929,7 +929,12 @@ export function SkillDraftEditor({
           {aifmSkillsUrl ? (
             <>
               {" "}
-              <a href={aifmSkillsUrl} target="_blank" rel="noopener noreferrer">
+              <a
+                href={aifmSkillsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="skill-draft-editor-link-ouvrir-l-atelier-competences"
+              >
                 {t("ui.spaces.SkillDraftEditor.ouvrir_l_atelier_competences_79bdf2")}{" "}
               </a>
             </>
@@ -953,7 +958,7 @@ export function SkillDraftEditor({
         setEditorOpen(event.currentTarget.open);
       }}
     >
-      <summary>{summaryTitle}</summary>
+      <summary data-testid="skill-draft-editor-disclosure-item-l956">{summaryTitle}</summary>
       <div className="catalog-details-body">
         {resumedDraft ? (
           <div className="space-actions">
@@ -966,6 +971,7 @@ export function SkillDraftEditor({
                 className="control-button"
                 isDisabled={busy || commandBlocked}
                 onPress={onResetNewDraft}
+                data-testid="skill-draft-editor-btn-nouveau-brouillon"
               >
                 {t("ui.spaces.SkillDraftEditor.nouveau_brouillon_e5cde1")}{" "}
               </Button>
@@ -1065,6 +1071,7 @@ export function SkillDraftEditor({
             }
           }}
           disabled={isReadOnly || busy || commandBlocked || draftBlockedByRead}
+          testId="skill-draft-editor-field-nom-de-la-competence"
         />
         <label className="space-field">
           <span>Consignes</span>
@@ -1080,6 +1087,7 @@ export function SkillDraftEditor({
                 setContent(nextContent);
               }
             }}
+            data-testid="skill-draft-editor-input-item-l1071"
           />
         </label>
         <div className="space-actions">
@@ -1118,6 +1126,7 @@ export function SkillDraftEditor({
                 payload: { skill_id: trimmedName, content: payloadContent },
               });
             }}
+            data-testid="skill-draft-editor-btn-enregistrer-les-modification"
           >
             {revision > 0
               ? t("ui.spaces.SkillDraftEditor.enregistrer_les_modification_2a9459")
@@ -1136,6 +1145,7 @@ export function SkillDraftEditor({
                   payload: {},
                 });
               }}
+              data-testid="skill-draft-editor-btn-verifier-le-brouillon"
             >
               {t("ui.spaces.SkillDraftEditor.verifier_le_brouillon_6b3c95")}{" "}
             </Button>
@@ -1179,6 +1189,7 @@ export function SkillDraftEditor({
                         validationVerdictState.revision,
                       );
                     }}
+                    data-testid="skill-draft-editor-btn-relire-le-rapport-de-validat"
                   >
                     {t("ui.spaces.SkillDraftEditor.relire_le_rapport_de_validat_ca1f23")}{" "}
                   </Button>
@@ -1202,6 +1213,7 @@ export function SkillDraftEditor({
                   value={effectiveReceiptProjectId ?? ""}
                   onValueChange={setSelectedReceiptProjectId}
                   description={t("ui.spaces.SkillDraftEditor.les_recus_de_decouverte_sont_0c8062")}
+                  testId="skill-draft-editor-field-projet-source-des-recus-de-d"
                 />
               ) : (
                 <p
@@ -1242,9 +1254,14 @@ export function SkillDraftEditor({
                     },
                   }
                 : {})}
+              testId="skill-draft-editor-field-recu-de-decouverte"
             />
             {discoveries.state === "error" && effectiveReceiptProjectId !== null ? (
-              <div className="space-actions" role="alert">
+              <div
+                className="space-actions"
+                role="alert"
+                data-testid="skill-draft-editor-alert-item-l1247"
+              >
                 <span className="catalog-caption">
                   {t("ui.spaces.SkillDraftEditor.erreur_lors_du_chargement_de_5ecb0e")}{" "}
                 </span>
@@ -1254,6 +1271,7 @@ export function SkillDraftEditor({
                     setReceiptCursor(null);
                     setReceiptAttempt((value) => value + 1);
                   }}
+                  data-testid="skill-draft-editor-btn-reessayer-la-lecture-des-rec"
                 >
                   {t("ui.spaces.SkillDraftEditor.reessayer_la_lecture_des_rec_8c6ddd")}{" "}
                 </Button>
@@ -1267,6 +1285,7 @@ export function SkillDraftEditor({
                   onPress={() => {
                     setReceiptCursor(nextReceiptCursor);
                   }}
+                  data-testid="skill-draft-editor-btn-charger-plus-de-recus"
                 >
                   {t("ui.spaces.SkillDraftEditor.charger_plus_de_recus_f9ca3d")}{" "}
                 </Button>
@@ -1400,6 +1419,7 @@ export function SkillDraftEditor({
                       : {},
                   });
                 }}
+                data-testid="skill-draft-editor-btn-publier-la-competence"
               >
                 {t("ui.spaces.SkillDraftEditor.publier_la_competence_d29ee3")}{" "}
               </Button>

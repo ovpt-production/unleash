@@ -781,7 +781,11 @@ export function OverviewSpace({
         <h1 id={headingId} className="panel-title">
           {t("ui.spaces.OverviewSpace.vue_d_ensemble_de0d96")}{" "}
         </h1>
-        <Button className="control-button" onPress={refresh}>
+        <Button
+          className="control-button"
+          onPress={refresh}
+          data-testid="overview-btn-actualiser-la-vue"
+        >
           {isLoaded
             ? t("ui.spaces.OverviewSpace.actualiser_la_vue_011f62")
             : daemonDisconnected
@@ -809,13 +813,20 @@ export function OverviewSpace({
                 <p>{modelStepMessage}</p>
               </div>
               {enterpriseManaged ? (
-                <span className="badge badge-success">
+                <span
+                  className="badge badge-success"
+                  data-testid="overview-badge-gouverne-par-l-entreprise"
+                >
                   {t("ui.spaces.OverviewSpace.gouverne_par_l_entreprise_82e413")}
                 </span>
               ) : (
                 <div className="space-actions">
                   {modelVerificationUnknown ? (
-                    <Button className="control-button" onPress={refresh}>
+                    <Button
+                      className="control-button"
+                      onPress={refresh}
+                      data-testid="overview-btn-reverifier-les-modeles"
+                    >
                       {t("ui.spaces.OverviewSpace.reverifier_les_modeles_1c0dad")}{" "}
                     </Button>
                   ) : null}
@@ -832,6 +843,7 @@ export function OverviewSpace({
                         onNavigateSpace("settings");
                       }
                     }}
+                    data-testid="overview-btn-configurer-un-modele-ia"
                   >
                     {t("ui.components.ui.AiLogicAssistModal.configurer_un_modele_ia_8092bf")}{" "}
                   </Button>
@@ -866,6 +878,7 @@ export function OverviewSpace({
                         onNavigateSpace("workspaces");
                       }
                     }}
+                    data-testid="overview-btn-consulter-le-projet-actif"
                   >
                     {t("ui.spaces.OverviewSpace.consulter_le_projet_actif_78af71")}{" "}
                   </Button>
@@ -875,6 +888,7 @@ export function OverviewSpace({
                       onPress={() => {
                         setInternalFocusReq({ target: "create_project", nonce: Date.now() });
                       }}
+                      data-testid="overview-btn-creer-un-autre-projet"
                     >
                       {t("ui.spaces.OverviewSpace.creer_un_autre_projet_744d9d")}{" "}
                     </Button>
@@ -893,6 +907,7 @@ export function OverviewSpace({
                       setInternalFocusReq({ target: "create_project", nonce: Date.now() });
                     }
                   }}
+                  data-testid="overview-btn-step1-cta-create"
                 >
                   {t("chat.quickstart.step1CtaCreate")}{" "}
                 </Button>
@@ -918,6 +933,7 @@ export function OverviewSpace({
                   onPress={() => {
                     onNavigateSpace("chat");
                   }}
+                  data-testid="overview-btn-chat"
                 >
                   {t("nav.dest.chat")}{" "}
                 </Button>
@@ -925,6 +941,7 @@ export function OverviewSpace({
                   className="control-button"
                   aria-expanded={showGuidedSetup}
                   onPress={handleToggleGuidedSetup}
+                  data-testid="overview-btn-fermer-la-preparation"
                 >
                   {showGuidedSetup
                     ? t("ui.spaces.OverviewSpace.fermer_la_preparation_b0aa66")
@@ -941,12 +958,17 @@ export function OverviewSpace({
                   onPress={() => {
                     onNavigateSpace("workspaces");
                   }}
+                  data-testid="overview-btn-choisir-un-espace-git"
                 >
                   {hasGitRepo
                     ? "Diff Git"
                     : t("ui.spaces.OverviewSpace.choisir_un_espace_git_758271")}
                 </Button>
-                <Button className="control-button" onPress={openTerminal}>
+                <Button
+                  className="control-button"
+                  onPress={openTerminal}
+                  data-testid="overview-btn-terminal"
+                >
                   Terminal
                 </Button>
               </div>
@@ -961,6 +983,7 @@ export function OverviewSpace({
               onPress={() => {
                 onNavigateSpace("chat");
               }}
+              data-testid="overview-btn-chat-2"
             >
               {t("nav.dest.chat")}{" "}
             </Button>
@@ -968,6 +991,7 @@ export function OverviewSpace({
               className="control-button"
               aria-expanded={showGuidedSetup}
               onPress={handleToggleGuidedSetup}
+              data-testid="overview-btn-fermer-la-preparation-2"
             >
               {showGuidedSetup
                 ? t("ui.spaces.OverviewSpace.fermer_la_preparation_b0aa66")
@@ -984,19 +1008,32 @@ export function OverviewSpace({
               onPress={() => {
                 onNavigateSpace("workspaces");
               }}
+              data-testid="overview-btn-choisir-un-espace-git-2"
             >
               {hasGitRepo ? "Diff Git" : t("ui.spaces.OverviewSpace.choisir_un_espace_git_758271")}
             </Button>
-            <Button className="control-button" onPress={openTerminal}>
+            <Button
+              className="control-button"
+              onPress={openTerminal}
+              data-testid="overview-btn-terminal-2"
+            >
               Terminal
             </Button>
           </div>
           {isLoaded && !enterpriseManaged && anyProfileReadError && !hasVerifiedQualifiedModel ? (
-            <div className="space-actions space-mt-2" role="status">
+            <div
+              className="space-actions space-mt-2"
+              role="status"
+              data-testid="overview-alert-item-l995"
+            >
               <span className="space-muted">
                 {t("ui.spaces.OverviewSpace.verification_des_modeles_inc_1849ef")}{" "}
               </span>
-              <Button className="control-button" onPress={refresh}>
+              <Button
+                className="control-button"
+                onPress={refresh}
+                data-testid="overview-btn-reessayer-la-verification"
+              >
                 {t("ui.spaces.OverviewSpace.reessayer_la_verification_4836a5")}{" "}
               </Button>
             </div>
@@ -1078,6 +1115,7 @@ export function OverviewSpace({
                                   : "overview",
                             );
                         }}
+                        data-testid="overview-btn-voir-p0-p1"
                       >
                         {item.value}
                       </button>
@@ -1086,7 +1124,11 @@ export function OverviewSpace({
                 ))}
               </dl>
               {countersStale ? (
-                <p className="space-muted" role="status">
+                <p
+                  className="space-muted"
+                  role="status"
+                  data-testid="overview-alert-derniers-compteurs-lus-perim"
+                >
                   {t("ui.spaces.OverviewSpace.derniers_compteurs_lus_perim_a8ff88")}{" "}
                 </p>
               ) : null}
@@ -1198,9 +1240,9 @@ export function OverviewSpace({
             />
           ) : null}
           {counterError ? (
-            <div className="space-error-box" role="alert">
+            <div className="space-error-box" role="alert" data-testid="overview-alert-item-l1201">
               <span>{t("ui.spaces.OverviewSpace.compteurs_indisponibles_133558")}</span>
-              <Button className="control-button" onPress={refresh}>
+              <Button className="control-button" onPress={refresh} data-testid="overview-btn-retry">
                 {t("errorBoundary.retry")}{" "}
               </Button>
             </div>

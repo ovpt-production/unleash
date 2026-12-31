@@ -701,6 +701,7 @@ export function MissionsSpace({
               setShowExchanges(next);
               pushMissionHistoryParams({ missionExchanges: next ? "1" : "0" });
             }}
+            data-testid="missions-btn-fermer-les-echanges"
           >
             {showExchanges
               ? t("ui.spaces.MissionsSpace.fermer_les_echanges_2b2b5c")
@@ -715,6 +716,7 @@ export function MissionsSpace({
               setShowDecisions(next);
               pushMissionHistoryParams({ missionDecisions: next ? "1" : null });
             }}
+            data-testid="missions-btn-fermer-les-decisions"
           >
             {showDecisions
               ? t("ui.spaces.MissionsSpace.fermer_les_decisions_588daf")
@@ -741,6 +743,7 @@ export function MissionsSpace({
                   });
                   pushMissionHistoryParams({ missionActive: nextActive ? "1" : null });
                 }}
+                data-testid="missions-toggle-item-l733"
               />
               <span>{t("ui.spaces.MissionsSpace.missions_actives_uniquement_9c3a43")}</span>
             </label>
@@ -758,6 +761,7 @@ export function MissionsSpace({
                   });
                   pushMissionHistoryParams({ missionAllProjects: nextAll ? "1" : null });
                 }}
+                data-testid="missions-toggle-item-l750"
               />
               <span>{t("ui.spaces.MissionsSpace.missions_de_tous_les_projets_72b199")}</span>
             </label>
@@ -787,16 +791,25 @@ export function MissionsSpace({
             }
             errorLabel={t("ui.spaces.MissionsSpace.impossible_de_charger_les_mi_a189cc")}
             onRetry={refresh}
+            testId="missions-query-item-l778"
           >
             {() => (
               <div className="space-stack">
                 {needsDirectMissionLookup && directMissionRead.state === "loading" ? (
-                  <p role="status" className="space-muted">
+                  <p
+                    role="status"
+                    className="space-muted"
+                    data-testid="missions-alert-recherche-de-la-mission-dema"
+                  >
                     {t("ui.spaces.MissionsSpace.recherche_de_la_mission_dema_d5547e")}{" "}
                   </p>
                 ) : null}
                 {fetchedMissionFilteredOut ? (
-                  <div className="space-warning-box" role="alert">
+                  <div
+                    className="space-warning-box"
+                    role="alert"
+                    data-testid="missions-alert-item-l799"
+                  >
                     <span>
                       {t("ui.spaces.AgentsSpace.la_mission_demandee_720025")}
                       <code className="mono">{selectedMissionId}</code>
@@ -807,13 +820,18 @@ export function MissionsSpace({
                       onPress={() => {
                         setFilterOverride({ active: false, nonce: missionTarget?.nonce ?? null });
                       }}
+                      data-testid="missions-btn-afficher-toutes-les-missions"
                     >
                       {t("ui.spaces.MissionsSpace.afficher_toutes_les_missions_5f3aa8")}{" "}
                     </Button>
                   </div>
                 ) : null}
                 {explicitMissionMissing ? (
-                  <div className="space-error-box" role="alert">
+                  <div
+                    className="space-error-box"
+                    role="alert"
+                    data-testid="missions-alert-afficher-les-missions-dispon"
+                  >
                     <span>
                       {t("ui.spaces.AgentsSpace.la_mission_demandee_720025")}
                       <code className="mono">{selectedMissionId}</code>
@@ -825,6 +843,7 @@ export function MissionsSpace({
                         onPress={() => {
                           chooseMission("");
                         }}
+                        data-testid="missions-btn-afficher-les-missions-dispon"
                       >
                         {t("ui.spaces.MissionsSpace.afficher_les_missions_dispon_c07a0d")}{" "}
                       </Button>
@@ -852,6 +871,7 @@ export function MissionsSpace({
                       onValueChange={(id) => {
                         chooseMission(id);
                       }}
+                      testId="missions-field-mission"
                     />
                   ) : mission ? (
                     <h3>{mission.title}</h3>
@@ -866,11 +886,16 @@ export function MissionsSpace({
                       onPress={() => {
                         void loadMoreMissions();
                       }}
+                      data-testid="missions-btn-charger-plus-de-missions"
                     >
                       {t("ui.spaces.MissionsSpace.charger_plus_de_missions_4d9c4e")}{" "}
                     </Button>
                     {scopedExtraMissions?.error ? (
-                      <span role="alert" className="space-muted">
+                      <span
+                        role="alert"
+                        className="space-muted"
+                        data-testid="missions-alert-impossible-de-charger-les-mi"
+                      >
                         {t(
                           "ui.components.AgentReassignmentForm.impossible_de_charger_les_mi_09cf2b",
                         )}{" "}
@@ -888,7 +913,7 @@ export function MissionsSpace({
             )}
           </QueryStateView>
         ) : (
-          <p className="space-empty-note">
+          <p className="space-empty-note" data-testid="missions-view-choisissez-un-projet-pour-vo">
             {t("ui.spaces.MissionsSpace.choisissez_un_projet_pour_vo_0eace4")}
           </p>
         )}
@@ -912,6 +937,7 @@ export function MissionsSpace({
                   onPress={() => {
                     onNavigateSpace("agents");
                   }}
+                  data-testid="missions-btn-preparer-dans-agents"
                 >
                   {t("ui.spaces.MissionsSpace.preparer_dans_agents_69cfca")}{" "}
                 </Button>
@@ -920,6 +946,7 @@ export function MissionsSpace({
                   onPress={() => {
                     onNavigateSpace("overview");
                   }}
+                  data-testid="missions-btn-ouvrir-la-vue-d-ensemble"
                 >
                   {t("ui.spaces.MissionsSpace.ouvrir_la_vue_d_ensemble_4268eb")}{" "}
                 </Button>
@@ -929,9 +956,13 @@ export function MissionsSpace({
         ) : null}
         {mission ? (
           <div className="space-actions">
-            <span className="badge">{formatEnumLabel(mission.state)}</span>
+            <span className="badge" data-testid="missions-badge-item-l932">
+              {formatEnumLabel(mission.state)}
+            </span>
             <details className="space-muted">
-              <summary>{t("ui.spaces.MissionsSpace.details_techniques_de_la_mis_1046c9")}</summary>
+              <summary data-testid="missions-disclosure-details-techniques-de-la-mis">
+                {t("ui.spaces.MissionsSpace.details_techniques_de_la_mis_1046c9")}
+              </summary>
               <dl className="space-kv-list">
                 <div>
                   <dt>{t("auth.username")}</dt>
@@ -1021,6 +1052,7 @@ export function MissionsSpace({
             emptyCheck={(page) => page.items.length === 0}
             emptyLabel={t("ui.spaces.MissionsSpace.aucune_decision_enregistree__79bb17")}
             onRetry={refresh}
+            testId="missions-query-item-l1019"
           >
             {(page) => (
               <>
@@ -1031,12 +1063,18 @@ export function MissionsSpace({
                         <strong>{item.title}</strong>
                         {item.reason ? <p className="space-subtitle">{item.reason}</p> : null}
                       </div>
-                      <span className="badge">{formatEnumLabel(item.status)}</span>
+                      <span className="badge" data-testid="missions-badge-item-l1034">
+                        {formatEnumLabel(item.status)}
+                      </span>
                     </li>
                   ))}
                 </ul>
                 {page.nextCursor ? (
-                  <p className="space-muted space-mt-1" role="status">
+                  <p
+                    className="space-muted space-mt-1"
+                    role="status"
+                    data-testid="missions-alert-d-autres-decisions-sont-disp"
+                  >
                     {t("ui.spaces.MissionsSpace.d_autres_decisions_sont_disp_ae811c")}{" "}
                   </p>
                 ) : null}
@@ -1054,6 +1092,7 @@ export function MissionsSpace({
                     cursors: activeDecisionCursors.slice(0, -1),
                   });
                 }}
+                data-testid="missions-btn-decisions-precedentes"
               >
                 {t("ui.spaces.MissionsSpace.decisions_precedentes_7e69e8")}{" "}
               </Button>
@@ -1067,6 +1106,7 @@ export function MissionsSpace({
                     cursors: [...activeDecisionCursors, decisionsNextCursor],
                   });
                 }}
+                data-testid="missions-btn-decisions-suivantes"
               >
                 {t("ui.spaces.MissionsSpace.decisions_suivantes_c1d61e")}{" "}
               </Button>
@@ -1091,6 +1131,7 @@ export function MissionsSpace({
                       if (next) setVerdict(next.value);
                       setConfirmed(null);
                     }}
+                    data-testid="missions-select-item-l1084"
                   >
                     {VERDICTS.map((item) => (
                       <option key={item.value} value={item.value}>
@@ -1108,6 +1149,7 @@ export function MissionsSpace({
                       setReasonDraft({ id: mission.id, value: event.currentTarget.value });
                       setConfirmed(null);
                     }}
+                    data-testid="missions-input-item-l1104"
                   />
                 </label>
               </div>
@@ -1122,6 +1164,7 @@ export function MissionsSpace({
                         : null,
                     );
                   }}
+                  data-testid="missions-toggle-item-l1115"
                 />
                 <span>
                   {t("ui.spaces.MissionsSpace.confirmer_la_decision_explic_f71914")} {mission.title}
@@ -1155,6 +1198,7 @@ export function MissionsSpace({
                         if (applied) setConfirmed(null);
                       });
                   }}
+                  data-testid="missions-btn-confirmer-decision-mission"
                 >
                   {t("ui.spaces.MissionsSpace.confirmer_decision_mission_8f0cac")}{" "}
                 </Button>
@@ -1171,6 +1215,7 @@ export function MissionsSpace({
                       payload: { reason: reason.trim() },
                     });
                   }}
+                  data-testid="missions-btn-proposer-une-revision"
                 >
                   {t("ui.spaces.MissionsSpace.proposer_une_revision_eb0438")}{" "}
                 </Button>
@@ -1198,6 +1243,7 @@ export function MissionsSpace({
                   setShowResolvedAlerts(event.currentTarget.checked);
                   setAlertPages({ scopeKey: "", cursors: [] });
                 }}
+                data-testid="missions-toggle-item-l1194"
               />
               <span>{t("ui.spaces.MissionsSpace.inclure_les_alertes_resolues_9b1967")}</span>
             </label>
@@ -1211,6 +1257,7 @@ export function MissionsSpace({
                 : t("ui.spaces.MissionsSpace.aucune_alerte_active_51f506")
             }
             onRetry={refresh}
+            testId="missions-query-item-l1205"
           >
             {(page) => (
               <>
@@ -1222,7 +1269,10 @@ export function MissionsSpace({
                         <span>{alert.message}</span>
                         <div className="space-actions">
                           {alert.state !== "active" ? (
-                            <span className="badge badge-unknown">
+                            <span
+                              className="badge badge-unknown"
+                              data-testid="missions-badge-item-l1225"
+                            >
                               {alertStateLabel(alert.state)}
                             </span>
                           ) : null}
@@ -1233,7 +1283,11 @@ export function MissionsSpace({
                   })}
                 </ul>
                 {page.nextCursor ? (
-                  <p className="space-muted space-mt-1" role="status">
+                  <p
+                    className="space-muted space-mt-1"
+                    role="status"
+                    data-testid="missions-alert-d-autres-alertes-sont-dispon"
+                  >
                     {t("ui.spaces.MissionsSpace.d_autres_alertes_sont_dispon_1ffb69")}{" "}
                   </p>
                 ) : null}
@@ -1251,6 +1305,7 @@ export function MissionsSpace({
                     cursors: activeAlertCursors.slice(0, -1),
                   });
                 }}
+                data-testid="missions-btn-alertes-precedentes"
               >
                 {t("ui.spaces.MissionsSpace.alertes_precedentes_9d5ea8")}{" "}
               </Button>
@@ -1264,6 +1319,7 @@ export function MissionsSpace({
                     cursors: [...activeAlertCursors, alertsNextCursor],
                   });
                 }}
+                data-testid="missions-btn-alertes-suivantes"
               >
                 {t("ui.spaces.MissionsSpace.alertes_suivantes_59f08d")}{" "}
               </Button>
@@ -1272,7 +1328,7 @@ export function MissionsSpace({
         </section>
       ) : (
         <details className="orchestration-disclosure">
-          <summary>
+          <summary data-testid="missions-disclosure-etat-des-alertes-aucun-proje">
             {!projectId
               ? t("ui.spaces.MissionsSpace.etat_des_alertes_aucun_proje_26c38b")
               : alerts.state === "loading"
@@ -1289,6 +1345,7 @@ export function MissionsSpace({
                     setShowResolvedAlerts(event.currentTarget.checked);
                     setAlertPages({ scopeKey: "", cursors: [] });
                   }}
+                  data-testid="missions-toggle-item-l1285"
                 />
                 <span>{t("ui.spaces.MissionsSpace.inclure_les_alertes_resolues_9b1967")}</span>
               </label>
@@ -1297,12 +1354,13 @@ export function MissionsSpace({
                 emptyCheck={(page) => page.items.length === 0}
                 emptyLabel={t("ui.spaces.MissionsSpace.aucune_alerte_active_51f506")}
                 onRetry={refresh}
+                testId="missions-query-item-l1295"
               >
                 {() => null}
               </QueryStateView>
             </div>
           ) : (
-            <p className="space-empty-note">
+            <p className="space-empty-note" data-testid="missions-view-aucun-projet-selectionne">
               {t("ui.spaces.MissionsSpace.aucun_projet_selectionne_30ecd1")}
             </p>
           )}

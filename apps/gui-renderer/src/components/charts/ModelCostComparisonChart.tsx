@@ -167,7 +167,10 @@ export function ModelCostComparisonChart({
             </span>
           </div>
         </div>
-        <span className="ui-chart-pill">
+        <span
+          className="ui-chart-pill"
+          data-testid="model-cost-comparison-chart-badge-entree-vs-sortie"
+        >
           {t("ui.components.charts.ModelCostComparisonChart.entree_vs_sortie_540102")}
         </span>
         {profileRows.length > rows.length - (withReferences ? CLOUD_REFERENCE_BARS.length : 0) ? (

@@ -171,7 +171,7 @@ describe("UXP6-01 — Garde read_only cohérente sur Workflows, Export publié, 
     expect(screen.getByRole("button", { name: "Sauvegarder brouillon" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Normaliser le brouillon" })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Continuer vers la vérification" }));
+    fireEvent.click(screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"));
     expect(await screen.findByRole("button", { name: "Valider brouillon" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Publier version" })).toBeDisabled();
   });
@@ -314,7 +314,7 @@ describe("UXP6-01 — Garde read_only cohérente sur Workflows, Export publié, 
     expect(screen.getAllByRole("button", { name: "Révoquer la version" })[0]).toBeDisabled();
 
     fireEvent.click(screen.getByText("Nouveau rôle"));
-    expect(screen.getByRole("button", { name: "Créer le brouillon de rôle" })).toBeDisabled();
+    expect(screen.getByTestId("studio-btn-creer-le-brouillon-de-role")).toBeDisabled();
 
     fireEvent.click(screen.getByText("Nouvelle compétence"));
     expect(screen.getByRole("button", { name: "Créer le brouillon" })).toBeDisabled();
@@ -394,49 +394,31 @@ describe("UXP6-04 — Synchronisation dynamique de initialSubView dans SettingsS
     const { rerender } = render(
       <SettingsSpace transport={transport} initialSubView="profiles" subViewRequest={0} />,
     );
-    expect(screen.getByRole("tab", { name: "Modèles IA" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(screen.getByTestId("settings-tab-models")).toHaveAttribute("aria-selected", "true");
 
     rerender(
       <SettingsSpace transport={transport} initialSubView="guard_isolation" subViewRequest={1} />,
     );
     await waitFor(() => {
-      expect(screen.getByRole("tab", { name: "Sécurité & Garde" })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      expect(screen.getByTestId("settings-tab-security")).toHaveAttribute("aria-selected", "true");
     });
 
     rerender(<SettingsSpace transport={transport} initialSubView="backups" subViewRequest={2} />);
     await waitFor(() => {
-      expect(screen.getByRole("tab", { name: "Système & Sauvegardes" })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      expect(screen.getByTestId("settings-tab-system")).toHaveAttribute("aria-selected", "true");
     });
 
     rerender(<SettingsSpace transport={transport} initialSubView="budgets" subViewRequest={3} />);
     await waitFor(() => {
-      expect(screen.getByRole("tab", { name: "Budgets & Capacité" })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      expect(screen.getByTestId("settings-tab-capacity")).toHaveAttribute("aria-selected", "true");
     });
 
     // Bascule manuelle vers Sécurité puis nouveau déclenchement sur la même vue initiale "budgets"
-    await user.click(screen.getByRole("tab", { name: "Sécurité & Garde" }));
-    expect(screen.getByRole("tab", { name: "Sécurité & Garde" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await user.click(screen.getByTestId("settings-tab-security"));
+    expect(screen.getByTestId("settings-tab-security")).toHaveAttribute("aria-selected", "true");
     rerender(<SettingsSpace transport={transport} initialSubView="budgets" subViewRequest={4} />);
     await waitFor(() => {
-      expect(screen.getByRole("tab", { name: "Budgets & Capacité" })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      expect(screen.getByTestId("settings-tab-capacity")).toHaveAttribute("aria-selected", "true");
     });
   });
 
@@ -482,19 +464,16 @@ describe("UXP6-04 — Synchronisation dynamique de initialSubView dans SettingsS
     });
 
     render(<App transport={transport} />);
-    await user.click(screen.getByRole("tab", { name: "Paramètres" }));
-    expect(await screen.findByRole("tab", { name: "Modèles IA" })).toHaveAttribute(
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
+    expect(await screen.findByTestId("settings-tab-models")).toHaveAttribute(
       "aria-selected",
       "true",
     );
 
-    await user.click(screen.getByRole("button", { name: /Palette de commandes/i }));
+    await user.click(screen.getByTestId("topbar-command-palette-btn"));
     await user.click(await screen.findByRole("button", { name: /Sécurité & approbations/i }));
     await waitFor(() => {
-      expect(screen.getByRole("tab", { name: "Sécurité & Garde" })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      expect(screen.getByTestId("settings-tab-security")).toHaveAttribute("aria-selected", "true");
     });
   });
 });
@@ -923,7 +902,9 @@ describe("UXP6-09 & RBH-015 & RBH-016 & RBH-017 — WorkflowDraftsSection fiabil
         onNavigateRuns={vi.fn()}
       />,
     );
-    await user.click(screen.getByRole("button", { name: "Continuer vers la vérification" }));
+    await user.click(
+      screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
+    );
 
     await waitFor(() => {
       expect(transport.commands("CreateWorkflowDraft")).toHaveLength(1);

@@ -403,6 +403,7 @@ export function AgentCreationForm({
           },
         });
       }}
+      data-testid="agent-creation-form-form-catalogue-des-taches-indispo"
     >
       <h3>{t("ui.spaces.AgentCreationForm.choisir_la_tache_de_l_agent_910034")}</h3>
       {tasksError ? (
@@ -419,6 +420,7 @@ export function AgentCreationForm({
             onPress={() => {
               setLocalRetry((n) => n + 1);
             }}
+            data-testid="agent-creation-form-btn-reessayer-le-chargement"
           >
             {t("ui.spaces.AgentCreationForm.reessayer_le_chargement_c7cdd2")}{" "}
           </Button>
@@ -458,6 +460,7 @@ export function AgentCreationForm({
               },
             }
           : {})}
+        testId="agent-creation-form-field-tache"
       />
       {missionTasksNextCursor ? (
         <div className="space-actions">
@@ -465,6 +468,7 @@ export function AgentCreationForm({
             className="control-button"
             isDisabled={activeExtra?.loading === true}
             onPress={loadMoreMissionTasks}
+            data-testid="agent-creation-form-btn-chargement-des-taches-suivan"
           >
             {activeExtra?.loading === true
               ? t("ui.spaces.AgentCreationForm.chargement_des_taches_suivan_9989d8")
@@ -478,16 +482,24 @@ export function AgentCreationForm({
         </div>
       ) : null}
       {activeExtra?.error ? (
-        <p className="space-muted" role="alert">
+        <p className="space-muted" role="alert" data-testid="agent-creation-form-alert-item-l481">
           {activeExtra.error}
         </p>
       ) : null}
       {isResolvingRevision ? (
-        <p className="space-muted" role="status">
+        <p
+          className="space-muted"
+          role="status"
+          data-testid="agent-creation-form-alert-recuperation-automatique-de"
+        >
           {t("ui.spaces.AgentCreationForm.recuperation_automatique_de__7dc709")}{" "}
         </p>
       ) : revisionReadFailed || revisionUnavailableAfterRead ? (
-        <div className="space-error-box" role="alert">
+        <div
+          className="space-error-box"
+          role="alert"
+          data-testid="agent-creation-form-alert-item-l490"
+        >
           <span>
             {revisionReadFailed
               ? t("ui.spaces.AgentCreationForm.impossible_de_lire_automatiq_8fdcf2")
@@ -499,6 +511,7 @@ export function AgentCreationForm({
               setLocalRetry((n) => n + 1);
               setRevisionRetry((n) => n + 1);
             }}
+            data-testid="agent-creation-form-btn-reessayer-la-lecture-de-la-r"
           >
             {t("ui.spaces.AgentCreationForm.reessayer_la_lecture_de_la_r_2375d0")}{" "}
           </Button>
@@ -510,7 +523,9 @@ export function AgentCreationForm({
         </p>
       ) : null}
       <details className="ovpt-disclosure space-muted">
-        <summary>{t("ui.spaces.AgentCreationForm.details_techniques_de_la_tac_3168d9")}</summary>
+        <summary data-testid="agent-creation-form-disclosure-details-techniques-de-la-tac">
+          {t("ui.spaces.AgentCreationForm.details_techniques_de_la_tac_3168d9")}
+        </summary>
         <div className="space-form-grid">
           <label className="space-field">
             <span>{t("ui.spaces.AgentCreationForm.tache_associee_identifiant_t_b50f9e")}</span>
@@ -524,6 +539,7 @@ export function AgentCreationForm({
                   technicalRevision: null,
                 });
               }}
+              data-testid="agent-creation-form-input-item-l517"
             />
           </label>
           {technicalTaskId.trim().length > 0 ? (
@@ -537,6 +553,7 @@ export function AgentCreationForm({
                 onChange={(event) => {
                   updateDraft({ technicalRevision: event.currentTarget.value });
                 }}
+                data-testid="agent-creation-form-input-item-l532"
               />
             </label>
           ) : null}
@@ -562,6 +579,7 @@ export function AgentCreationForm({
           type="submit"
           className="control-button control-button-primary"
           isDisabled={!canCreate || isOrchestrationCommandLocked(command.state)}
+          data-testid="agent-creation-form-btn-creer-agent"
         >
           {t("ui.spaces.AgentCreationForm.creer_agent_b6d6fd")}{" "}
         </Button>

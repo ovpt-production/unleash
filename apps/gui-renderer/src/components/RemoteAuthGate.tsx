@@ -506,7 +506,7 @@ export function RemoteAuthGate({
       data-ovpt-auth-gate={visualState}
     >
       <div className="ovpt-auth-gate__container">
-        <header className="remote-auth-topbar">
+        <header className="remote-auth-topbar" data-testid="remote-auth-header">
           <div className="ovpt-auth-gate__brand">
             <BrandLogo theme={theme} size="md" />
           </div>
@@ -527,7 +527,11 @@ export function RemoteAuthGate({
           </div>
         </header>
 
-        <main className="ovpt-auth-gate__card" aria-labelledby="remote-auth-heading">
+        <main
+          className="ovpt-auth-gate__card"
+          aria-labelledby="remote-auth-heading"
+          data-testid="remote-auth-main"
+        >
           <div className="ovpt-auth-gate__body">
             <div className="remote-auth-header">
               <h1 id="remote-auth-heading" className="ovpt-auth-gate__title">
@@ -645,6 +649,7 @@ export function RemoteAuthGate({
                     name="username"
                     type="text"
                     className="remote-auth-input"
+                    data-testid="remote-auth-username-input"
                     autoComplete="username"
                     spellCheck={false}
                     autoCapitalize="none"
@@ -675,6 +680,7 @@ export function RemoteAuthGate({
                       name="password"
                       type={showPassword ? "text" : "password"}
                       className="remote-auth-input"
+                      data-testid="remote-auth-password-input"
                       autoComplete="current-password"
                       spellCheck={false}
                       autoCapitalize="none"
@@ -749,6 +755,7 @@ export function RemoteAuthGate({
                     type="text"
                     inputMode="text"
                     className="remote-auth-input remote-auth-otp-input"
+                    data-testid="remote-auth-otp-input"
                     autoComplete="one-time-code"
                     spellCheck={false}
                     autoCapitalize="none"

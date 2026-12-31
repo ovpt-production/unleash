@@ -139,6 +139,7 @@ export function ChatHistory({
       id={id}
       className="chat-history"
       aria-label={t("ui.spaces.ChatSpace.conversations_recentes_52d3a7")}
+      data-testid="chat-history-nav-creation-desactivee-en-sessi"
     >
       <div className="chat-history-header-actions">
         <Button
@@ -146,6 +147,7 @@ export function ChatHistory({
           isDisabled={selectionLocked || !canCreate}
           {...(!canCreate ? { "aria-describedby": readOnlyHintId } : {})}
           onPress={onNew}
+          data-testid="chat-history-btn-nouvelle-question"
         >
           <Icon name="plus" /> {t("ui.spaces.ChatSpace.nouvelle_question_d06813")}{" "}
         </Button>
@@ -155,6 +157,7 @@ export function ChatHistory({
             className="chat-text-button chat-history-close"
             aria-label={t("ui.spaces.ChatSpace.fermer_l_historique_19966f")}
             onPress={onClose}
+            data-testid="chat-history-btn-fermer-l-historique"
           >
             <Icon name="close" />
           </Button>
@@ -182,6 +185,7 @@ export function ChatHistory({
         onChange={(event) => {
           updateSearch({ input: event.currentTarget.value, page: null });
         }}
+        data-testid="chat-history-input-creation-desactivee-en-sessi"
       />
       {enabled ? (
         <label className="space-checkbox chat-history-all-projects">
@@ -200,7 +204,11 @@ export function ChatHistory({
       ) : null}
       <h2>{t("ui.spaces.ChatSpace.conversations_recentes_52d3a7")}</h2>
       {isUpdating ? (
-        <p className="chat-muted" role="status">
+        <p
+          className="chat-muted"
+          role="status"
+          data-testid="chat-history-alert-actualisation-de-la-liste"
+        >
           {t("ui.spaces.chat.ChatHistory.actualisation_de_la_liste_293740")}{" "}
         </p>
       ) : null}
@@ -224,6 +232,7 @@ export function ChatHistory({
             onRetry={() => {
               setAttempt((next) => next + 1);
             }}
+            testId="chat-history-query-item-l209"
           >
             {({ rows }) => {
               const visibleRows = allProjectsMode
@@ -256,6 +265,7 @@ export function ChatHistory({
                           }
                           onSelect(row.id);
                         }}
+                        data-testid="chat-history-btn-history-project-badge"
                       >
                         <span>{conversationLabel(row)}</span>
                         {allProjectsMode && row.projectId ? (
@@ -301,6 +311,7 @@ export function ChatHistory({
                       });
                     }
                   }}
+                  data-testid="chat-history-btn-page-precedente"
                 >
                   {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                 </Button>
@@ -311,6 +322,7 @@ export function ChatHistory({
                   onPress={() => {
                     updateSearch({ input, page: null });
                   }}
+                  data-testid="chat-history-btn-debut"
                 >
                   {t("ui.components.workflows.workflowGraphModel.debut_f09553")}{" "}
                 </Button>
@@ -324,6 +336,7 @@ export function ChatHistory({
                       page: { term, cursor: nextCursor, stack: [...cursorStack, cursor] },
                     });
                   }}
+                  data-testid="chat-history-btn-conversations-suivantes"
                 >
                   {t("ui.spaces.chat.ChatHistory.conversations_suivantes_dd878e")}{" "}
                 </Button>

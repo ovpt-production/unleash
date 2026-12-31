@@ -606,7 +606,7 @@ export function GlobalHealthPill({
           aria-label={t("ui.components.ui.GlobalHealthPill.diagnostic_de_sante_global_835db7")}
           data-testid="global-health-popover"
         >
-          <header className="ui-health-header">
+          <header className="ui-health-header" data-testid="global-health-pill-nav-item-l609">
             <div className="ui-health-popover-head">
               <h2 className="ui-health-title">
                 {t("ui.components.ui.GlobalHealthPill.sante_de_votre_environnement_9a4b45")}
@@ -765,6 +765,7 @@ export function GlobalHealthPill({
                   setOpen(false);
                   runtime.openSecurityGuard();
                 }}
+                data-testid="global-health-pill-btn-ouvrir-garde-de-securite"
               >
                 <span>{t("ui.components.HierarchyPanel.ouvrir_42c077")}</span>
                 <ArrowRight size={13} strokeWidth={2} aria-hidden="true" />
@@ -828,6 +829,7 @@ export function GlobalHealthPill({
                       setOpen(false);
                       runtime.openProviderSettings?.();
                     }}
+                    data-testid="global-health-pill-btn-item-l824"
                   >
                     <span>{t("ui.components.ui.GlobalHealthPill.consulter_48eb49")}</span>
                     <ArrowRight size={13} strokeWidth={2} aria-hidden="true" />
@@ -855,6 +857,7 @@ export function GlobalHealthPill({
                       runtime.openProviderWizard();
                     }
                   }}
+                  data-testid="global-health-pill-btn-item-l837"
                 >
                   <span>
                     {summary.totalProfiles > 0

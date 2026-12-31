@@ -112,7 +112,10 @@ export function ProviderFleetChart({
             </span>
           </div>
         </div>
-        <span className="ui-chart-pill tabular-nums">
+        <span
+          className="ui-chart-pill tabular-nums"
+          data-testid="provider-fleet-chart-badge-local-auto-heberge"
+        >
           {sovereignPct}
           {t("ui.components.charts.ProviderFleetChart.local_auto_heberge_a4c7cf")}
         </span>

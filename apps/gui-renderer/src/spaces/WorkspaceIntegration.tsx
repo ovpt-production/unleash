@@ -379,6 +379,7 @@ export function WorkspaceIntegration({
             onPress={() => {
               setLocalReadAttempt((value) => value + 1);
             }}
+            data-testid="workspace-integration-btn-reessayer-la-lecture"
           >
             {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
           </Button>
@@ -401,6 +402,7 @@ export function WorkspaceIntegration({
                 ? t("ui.spaces.WorkspaceIntegration.lecture_des_executions_en_ec_08e1fb")
                 : t("ui.spaces.WorkspaceIntegration.aucune_execution_operationne_b50976")
             }
+            testId="workspace-integration-field-execution-du-workflow"
           />
         ) : null}
         {/* AUI-3418 : bascule explicite entre sélection dans la liste et saisie manuelle, indépendante de targetOid. */}
@@ -419,6 +421,7 @@ export function WorkspaceIntegration({
                   return next;
                 });
               }}
+              data-testid="workspace-integration-btn-choisir-dans-la-liste-des-ex"
             >
               {manualRunMode
                 ? t("ui.spaces.WorkspaceIntegration.choisir_dans_la_liste_des_ex_106232")
@@ -433,12 +436,14 @@ export function WorkspaceIntegration({
           value={target}
           onValueChange={setTargetEntry}
           allowCustomValue
+          testId="workspace-integration-field-branche-cible"
         />
         <SmartField
           label={t("ui.spaces.WorkspaceIntegration.strategie_d_integration_c51b1f")}
           options={strategies}
           value={strategy}
           onValueChange={setStrategy}
+          testId="workspace-integration-field-strategie-d-integration"
         />
         {targetRef && !targetOid ? (
           <label className="space-field">
@@ -454,6 +459,7 @@ export function WorkspaceIntegration({
               onChange={(event) => {
                 setManualTarget({ ref: targetRef, hex: event.currentTarget.value });
               }}
+              data-testid="workspace-integration-input-invalide"
             />
             {hexInvalid ? (
               <span className="space-error-box" role="alert" data-testid="integration-oid-error">
@@ -474,11 +480,16 @@ export function WorkspaceIntegration({
               onChange={(event) => {
                 setAdvancedRunId(event.currentTarget.value);
               }}
+              data-testid="workspace-integration-input-item-l470"
             />
           </label>
         ) : null}
         {!selectedRun && manualRunRequest && manualRunRead.state === "loading" ? (
-          <p className="catalog-caption" role="status">
+          <p
+            className="catalog-caption"
+            role="status"
+            data-testid="workspace-integration-alert-recherche-de-la-mission-asso"
+          >
             {t("ui.spaces.WorkspaceIntegration.recherche_de_la_mission_asso_b120c3")}{" "}
           </p>
         ) : null}
@@ -496,6 +507,7 @@ export function WorkspaceIntegration({
             onValueChange={(value) => {
               setAdvancedMissionId(value || null);
             }}
+            testId="workspace-integration-field-mission-de-l-execution"
           />
         ) : null}
         {/* AUI-3421 : lorsque aucune mission n’est chargée et que GetRun n’en a pas résolu, proposer un champ explicite. */}
@@ -511,10 +523,15 @@ export function WorkspaceIntegration({
                 onChange={(event) => {
                   setManualMissionId(event.currentTarget.value);
                 }}
+                data-testid="workspace-integration-input-item-l506"
               />
             </label>
             {manualMissionInvalid ? (
-              <p className="space-error-box" role="alert">
+              <p
+                className="space-error-box"
+                role="alert"
+                data-testid="workspace-integration-alert-identifiant-de-mission-inval"
+              >
                 {t("ui.spaces.WorkspaceIntegration.identifiant_de_mission_inval_8b1dfc")}{" "}
               </p>
             ) : (
@@ -534,6 +551,7 @@ export function WorkspaceIntegration({
               onChange={(event) => {
                 setManualPolicy(event.currentTarget.value);
               }}
+              data-testid="workspace-integration-input-item-l530"
             />
           </label>
         ) : null}
@@ -558,6 +576,7 @@ export function WorkspaceIntegration({
                 onChange={(event) => {
                   setManualTarget({ ref: targetRef, hex: event.currentTarget.value });
                 }}
+                data-testid="workspace-integration-input-invalide-2"
               />
               {hexInvalid ? (
                 <span className="space-error-box" role="alert" data-testid="integration-oid-error">
@@ -667,6 +686,7 @@ export function WorkspaceIntegration({
               },
             });
           }}
+          data-testid="workspace-integration-btn-preparer-l-integration"
         >
           {t("ui.spaces.WorkspaceIntegration.preparer_l_integration_4b8d48")}{" "}
         </Button>
@@ -683,6 +703,7 @@ export function WorkspaceIntegration({
                 payload: { target_ref: prepared.target },
               });
             }}
+            data-testid="workspace-integration-btn-publier-l-integration"
           >
             {t("ui.spaces.WorkspaceIntegration.publier_l_integration_580ee9")}{" "}
           </Button>

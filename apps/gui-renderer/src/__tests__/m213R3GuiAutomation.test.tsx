@@ -81,7 +81,9 @@ describe("Mandat M213 (Astra 185-R3) — Outils d’automatisation et éditeur C
       await Promise.resolve();
     });
 
-    const editor = screen.getByLabelText<HTMLTextAreaElement>("Contenu CSV à éditer");
+    const editor = screen.getByTestId<HTMLTextAreaElement>(
+      "automation-data-tools-input-item-l2109",
+    );
     const original = "id,qty\nF17,1\n";
     const delayed = "id,qty\nF20,99\n";
     fireEvent.change(editor, { target: { value: original } });
@@ -213,7 +215,7 @@ describe("Mandat M213 (Astra 185-R3) — Outils d’automatisation et éditeur C
       await Promise.resolve();
     });
 
-    const csv = screen.getByLabelText("Contenu CSV à éditer");
+    const csv = screen.getByTestId("automation-data-tools-input-item-l2109");
     const saveCsv = async (text: string) => {
       fireEvent.change(csv, { target: { value: text } });
       await clickNode("Enregistrer révision CSV corrigée");
@@ -361,7 +363,7 @@ describe("Mandat M213 (Astra 185-R3) — Outils d’automatisation et éditeur C
     await user.keyboard("{Enter}");
     await screen.findByText("Auto csv · Version 1");
 
-    fireEvent.change(screen.getByLabelText("Contenu CSV à éditer"), {
+    fireEvent.change(screen.getByTestId("automation-data-tools-input-item-l2109"), {
       target: { value: "id,qty\nF17,1\n" },
     });
     await clickNode("Enregistrer révision CSV corrigée");
@@ -430,7 +432,7 @@ describe("Mandat M213 (Astra 185-R3) — Outils d’automatisation et éditeur C
       await Promise.resolve();
     });
 
-    const csv = screen.getByLabelText("Contenu CSV à éditer");
+    const csv = screen.getByTestId("automation-data-tools-input-item-l2109");
     const schemaField = screen.getByLabelText("Schéma JSON des colonnes (schema_ref)");
     const details = schemaField.closest("details");
     if (details) details.open = true;
@@ -450,9 +452,9 @@ describe("Mandat M213 (Astra 185-R3) — Outils d’automatisation et éditeur C
         },
       });
       fireEvent.change(csv, { target: { value: `n\n${raw}\n` } });
-      const submit = screen.getByRole<HTMLButtonElement>("button", {
-        name: "Enregistrer révision CSV corrigée",
-      });
+      const submit = screen.getByTestId<HTMLButtonElement>(
+        "automation-data-tools-btn-enregistrer-revision-csv-cor",
+      );
       expect(!submit.disabled).toBe(expectedEnabled);
       if (!expectedEnabled && !submit.disabled) {
         await clickNode(submit);
@@ -507,13 +509,13 @@ describe("Mandat M213 (Astra 185-R3) — Outils d’automatisation et éditeur C
     if (details) details.open = true;
     fireEvent.change(schemaField, { target: { value: JSON.stringify(schema) } });
 
-    const csvField = screen.getByLabelText("Contenu CSV à éditer");
+    const csvField = screen.getByTestId("automation-data-tools-input-item-l2109");
     const enabledStates: boolean[] = [];
     for (const [index, sample] of samples.entries()) {
       fireEvent.change(csvField, { target: { value: sample } });
-      const btn = screen.getByRole<HTMLButtonElement>("button", {
-        name: "Enregistrer révision CSV corrigée",
-      });
+      const btn = screen.getByTestId<HTMLButtonElement>(
+        "automation-data-tools-btn-enregistrer-revision-csv-cor",
+      );
       enabledStates.push(!btn.disabled);
       if (index > 0) {
         await clickNode(btn);

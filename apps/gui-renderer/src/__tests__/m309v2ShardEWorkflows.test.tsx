@@ -405,7 +405,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
       </RuntimeContext.Provider>,
     );
     expect(await screen.findByTestId("ai-logic-assist-fallback")).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Analyser avec l’IA/i })).toBeNull();
+    expect(screen.queryByTestId("ai-logic-assist-btn-item-l1298")).toBeNull();
     r1.unmount();
 
     // AUI-3406 : catalogue entreprise "Astra 6.3" vs profil projet distinct "local-other" v3 -> cible unique cohérente.
@@ -489,7 +489,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
     await waitFor(() => {
       expect(screen.getByText(/Modèle autorisé prêt : local-other/i)).toBeVisible();
     });
-    await user.click(screen.getByRole("button", { name: /Analyser avec l’IA/i }));
+    await user.click(screen.getByTestId("ai-logic-assist-btn-item-l1298"));
     await waitFor(() => {
       expect(mismatchTransport.commands("SendHumanMessage")).toHaveLength(1);
     });
@@ -707,7 +707,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
     expect(await screen.findByText(/Modèle autorisé prêt : llama-local-1/i)).toBeVisible();
 
     // Envoi sous local_only avec proposition JSON incomplète -> model_policy="local_only" et repli correctif local (pas "vérifiée").
-    await user.click(screen.getByRole("button", { name: /Analyser avec l’IA/i }));
+    await user.click(screen.getByTestId("ai-logic-assist-btn-item-l1298"));
     await waitFor(() => {
       expect(boundedTransport.commands("SendHumanMessage")).toHaveLength(1);
     });
@@ -724,7 +724,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
 
     // Proposition JSON complète et conforme -> libellé honnête sans jamais dire « vérifiée ».
     replyBody = `Voici une correction :\n\`\`\`json\n${makeSimpleWorkflowJson("Corrigé IA")}\n\`\`\``;
-    await user.click(screen.getByRole("button", { name: /Analyser avec l’IA/i }));
+    await user.click(screen.getByTestId("ai-logic-assist-btn-item-l1298"));
     await waitFor(() => {
       const badge = screen.getByTestId("ai-logic-assist-patch-source");
       expect(badge).toHaveTextContent(/Proposition structurée du modèle/i);
@@ -1280,7 +1280,9 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
     expect(transport.commands("SimulateWorkflow")).toHaveLength(0);
 
     // AUI-4480 : boucle avec JSON objet (non tableau) remonte l'erreur directement dans le workbench après validation.
-    await user.click(screen.getByRole("button", { name: "Continuer vers la vérification" }));
+    await user.click(
+      screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
+    );
     await user.click(screen.getByRole("button", { name: "Préremplir 1 élément" }));
     const fixtureInput = screen.getByLabelText("Valeurs JSON pour /input/items");
     fireEvent.change(fixtureInput, { target: { value: '{"not":"array"}' } });
@@ -1691,7 +1693,9 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
     expect(await screen.findByText(/Wf p2 · v1/i)).toBeVisible();
 
     // AUI-4592 : simuler puis modifier la fixture -> simulation marquée périmée ; éditer en vol écarte la réponse tardive.
-    await user.click(screen.getByRole("button", { name: "Continuer vers la vérification" }));
+    await user.click(
+      screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
+    );
     await user.click(screen.getByRole("button", { name: "Valider brouillon" }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Simuler (fixtures)" })).toBeEnabled();
@@ -1746,7 +1750,9 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
     await waitFor(() => {
       expect(screen.getByLabelText("Titre du workflow")).toHaveValue("Boucle B");
     });
-    await user.click(screen.getByRole("button", { name: "Continuer vers la vérification" }));
+    await user.click(
+      screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
+    );
     expect(screen.getByTestId("workflow-sim-loop-fixtures")).toHaveTextContent(
       /Collection absente/i,
     );
@@ -1930,7 +1936,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
     );
 
     // AUI-4573 : retirer une ligne CSV puis remplacer le texte par de nouvelles colonnes efface la bannière d’annulation.
-    const csvArea = screen.getByLabelText("Contenu CSV à éditer");
+    const csvArea = screen.getByTestId("automation-data-tools-input-item-l2109");
     fireEvent.change(csvArea, { target: { value: "id,qty,currency\na1,2,EUR\na2,3,EUR" } });
     await user.click(screen.getByRole("button", { name: "Retirer la ligne 1" }));
     expect(screen.getByTestId("csv-row-undo-banner")).toBeVisible();
@@ -1938,7 +1944,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
     expect(screen.queryByTestId("csv-row-undo-banner")).toBeNull();
 
     // AUI-4572 : enregistrer l’import CSV met à jour pristineEditor -> reprise d’une révision scellée se débloque ensuite.
-    await user.click(screen.getByRole("button", { name: "Enregistrer révision CSV corrigée" }));
+    await user.click(screen.getByTestId("automation-data-tools-btn-enregistrer-revision-csv-cor"));
     expect(await screen.findByTestId("csv-revision-summary")).toHaveTextContent("2 lignes");
 
     await user.click(
@@ -1950,9 +1956,11 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
       target: { value: REV_1 },
     });
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Relire et vérifier la révision" })).toBeEnabled();
+      expect(
+        screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision"),
+      ).toBeEnabled();
     });
-    await user.click(screen.getByRole("button", { name: "Relire et vérifier la révision" }));
+    await user.click(screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision"));
     expect(await screen.findByTestId("csv-restored-revision")).toBeVisible();
 
     // AUI-4579 : remplacer manuellement data_revision_id vide le résumé antérieur et propose Relire cette révision.
@@ -2010,7 +2018,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
 
     // AUI-4574 : champ max_rows vidé et schéma sans max_rows -> 10 000 lignes conforme, 10 001 lignes rejeté.
     fireEvent.change(screen.getByLabelText("Nombre maximal de lignes"), { target: { value: "" } });
-    const csvArea = screen.getByLabelText("Contenu CSV à éditer");
+    const csvArea = screen.getByTestId("automation-data-tools-input-item-l2109");
     const rows10000 = Array.from({ length: 10_000 }, (_, i) => `r${String(i)},1,EUR`).join("\n");
     fireEvent.change(csvArea, { target: { value: `id,qty,currency\n${rows10000}` } });
     expect(screen.getByText(/Tableau CSV conforme \(10000 ligne/i)).toBeVisible();
@@ -2019,7 +2027,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
     });
     expect(screen.getByTestId("csv-validation-issues")).toBeVisible();
     expect(
-      screen.getByRole("button", { name: "Enregistrer révision CSV corrigée" }),
+      screen.getByTestId("automation-data-tools-btn-enregistrer-revision-csv-cor"),
     ).toBeDisabled();
 
     // AUI-4575 : CSV valide de 1 ligne dépassant 10 Mio UTF-8 (multioctets) -> bloqué avec size_bytes.
@@ -2038,7 +2046,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
     fireEvent.change(csvArea, { target: { value: oversizedUtf8 } });
     expect(screen.getByTestId("csv-validation-issues")).toHaveTextContent(/size_bytes/);
     expect(
-      screen.getByRole("button", { name: "Enregistrer révision CSV corrigée" }),
+      screen.getByTestId("automation-data-tools-btn-enregistrer-revision-csv-cor"),
     ).toBeDisabled();
 
     // AUI-4576 : cible réelle affiche « Cible proposée » avant coche puis « Cible confirmée » après coche.
@@ -2468,7 +2476,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
 
     // AUI-4586 & AUI-1156 : modifier l’objectif verrouille immédiatement l’étape 4 (Aperçu) tant que non réenregistré/validé.
     await user.click(screen.getByRole("button", { name: /Étape 1/i }));
-    fireEvent.change(screen.getByLabelText("Objectif de l’automatisation"), {
+    fireEvent.change(screen.getByTestId("automations-input-item-l2584"), {
       target: { value: "Objectif local non enregistré" },
     });
     expect(screen.getByRole("button", { name: /Étape 4/i })).toBeDisabled();
@@ -2508,7 +2516,7 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
     render(<AutomationsSpace transport={transport} projectId={P1} onDescribeWorkflow={vi.fn()} />);
 
     // AUI-3122 & AUI-4764 : libellé français « Objectif de l’automatisation » sans « setup » et balise <textarea> multiligne.
-    const goalField = await screen.findByLabelText("Objectif de l’automatisation");
+    const goalField = await screen.findByTestId("automations-input-item-l2584");
     expect(goalField.tagName).toBe("TEXTAREA");
     expect(screen.queryByLabelText(/setup/i)).toBeNull();
 

@@ -470,7 +470,9 @@ describe("Mission C — Galerie 4 paliers, outils grande échelle (26 étapes) &
         previous + 1,
       );
 
-      await user.click(screen.getByRole("button", { name: "Continuer vers la vérification" }));
+      await user.click(
+        screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
+      );
       await user.click(screen.getByRole("button", { name: "Valider brouillon" }));
       await waitFor(() => {
         expect(screen.getByTestId("workflow-validation-report")).toHaveTextContent(/Valide/i);
@@ -524,7 +526,7 @@ describe("Mission B — Non-régression GuardSettings (zéro UUID façade) & Ove
     });
 
     render(<SettingsSpace transport={transport} />);
-    await user.click(screen.getByRole("tab", { name: "Sécurité & Garde" }));
+    await user.click(screen.getByTestId("settings-tab-security"));
 
     const approvalRegion = screen.getByRole("region", { name: /File d'approbations/i });
     expect(await within(approvalRegion).findByText("Validation humaine requise")).toBeVisible();

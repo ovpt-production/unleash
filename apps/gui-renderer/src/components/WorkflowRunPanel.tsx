@@ -408,7 +408,9 @@ function ObservedCsvReports({ snapshot }: { snapshot: Record<string, unknown> })
           })
         : null}
       <details className="workflow-run-expert">
-        <summary>{t("ui.components.WorkflowRunPanel.references_du_rapport_observ_11f65e")}</summary>
+        <summary data-testid="workflow-run-disclosure-references-du-rapport-observ">
+          {t("ui.components.WorkflowRunPanel.references_du_rapport_observ_11f65e")}
+        </summary>
         <dl>
           {[
             [t("ui.components.WorkflowRunPanel.revision_des_donnees_6c71ef"), "data_revision_id"],
@@ -810,6 +812,7 @@ function RunDetail({
               onChange={(event) => {
                 setBatchKey(event.currentTarget.value);
               }}
+              data-testid="workflow-run-select-item-l806"
             >
               <option value="">
                 {automatic
@@ -876,7 +879,9 @@ function RunDetail({
             {detail.liveSteps.slice(-6).map((step) => (
               <li key={step.id} className="space-list-row">
                 <span>{step.label}</span>
-                <span className="badge">{formatEnumLabel(step.state)}</span>
+                <span className="badge" data-testid="workflow-run-badge-item-l879">
+                  {formatEnumLabel(step.state)}
+                </span>
               </li>
             ))}
           </ul>
@@ -884,7 +889,7 @@ function RunDetail({
       ) : null}
       {detail === null ? null : (
         <details className="ovpt-disclosure workflow-run-expert">
-          <summary>
+          <summary data-testid="workflow-run-disclosure-informations-techniques-de-l">
             {t("ui.components.WorkflowRunPanel.informations_techniques_de_l_005f67")}
           </summary>
           <dl>
@@ -978,7 +983,7 @@ function RunDetail({
                 </dl>
                 {versionOpaque || revisionOpaque ? (
                   <details className="workflow-run-expert">
-                    <summary>
+                    <summary data-testid="workflow-run-disclosure-empreintes-techniques-de-sce">
                       {t("ui.components.WorkflowRunPanel.empreintes_techniques_de_sce_db0c94")}
                     </summary>
                     <dl>
@@ -1011,7 +1016,9 @@ function RunDetail({
       detail.snapshot.plan !== null &&
       !Array.isArray(detail.snapshot.plan) ? (
         <details className="workflow-run-expert">
-          <summary>{t("ui.components.WorkflowRunPanel.plan_engage_relu_4cc6c3")}</summary>
+          <summary data-testid="workflow-run-disclosure-plan-engage-relu">
+            {t("ui.components.WorkflowRunPanel.plan_engage_relu_4cc6c3")}
+          </summary>
           <div data-testid="run-committed-plan">
             <StructuredDataView compact includeIdentifiers data={detail.snapshot.plan} />
           </div>
@@ -1036,6 +1043,7 @@ function RunDetail({
                 refresh();
               }
             }}
+            data-testid="workflow-run-btn-item-l1027"
           >
             {label}
           </Button>
@@ -1060,6 +1068,7 @@ function RunDetail({
                 onPress={() => {
                   void sendRunControl("PauseRun");
                 }}
+                data-testid="workflow-run-btn-mettre-en-pause"
               >
                 {t("ui.components.WorkflowRunPanel.mettre_en_pause_4515da")}{" "}
               </Button>
@@ -1070,6 +1079,7 @@ function RunDetail({
                 onPress={() => {
                   void sendRunControl("ResumeRun");
                 }}
+                data-testid="workflow-run-btn-reprendre-l-execution"
               >
                 {t("ui.components.WorkflowRunPanel.reprendre_l_execution_32c618")}{" "}
               </Button>
@@ -1081,6 +1091,7 @@ function RunDetail({
                 setCancelDialogNotice(null);
                 setConfirmCancelOpen(true);
               }}
+              data-testid="workflow-run-btn-annuler-l-execution"
             >
               {t("ui.components.WorkflowRunPanel.annuler_l_execution_6bb017")}{" "}
             </Button>
@@ -1098,7 +1109,11 @@ function RunDetail({
           </p>
         ) : null}
         {cancelDialogNotice ? (
-          <p className="space-muted space-mt-1" role="status">
+          <p
+            className="space-muted space-mt-1"
+            role="status"
+            data-testid="workflow-run-alert-item-l1101"
+          >
             {cancelDialogNotice}
           </p>
         ) : null}
@@ -1184,6 +1199,7 @@ function RunDetail({
                 }
                 refresh();
               }}
+              data-testid="workflow-run-btn-reactualiser-et-deverrouille"
             >
               {t("ui.components.WorkflowRunPanel.reactualiser_et_deverrouille_83fc4b")}{" "}
             </Button>
@@ -1200,25 +1216,27 @@ function RunDetail({
         </p>
       ) : null}
       {submitting ? (
-        <p role="status">
+        <p role="status" data-testid="workflow-run-alert-demande-de-demarrage-en-cour">
           {t("ui.components.WorkflowRunPanel.demande_de_demarrage_en_cour_070373")}
         </p>
       ) : null}
       {waiting && read.state !== "loading" ? (
-        <p role="alert">{t("ui.components.WorkflowRunPanel.demarrage_non_confirme_2abfb4")}</p>
+        <p role="alert" data-testid="workflow-run-alert-demarrage-non-confirme">
+          {t("ui.components.WorkflowRunPanel.demarrage_non_confirme_2abfb4")}
+        </p>
       ) : null}
       {feedback?.kind === "stale" ? (
-        <p role="alert">
+        <p role="alert" data-testid="workflow-run-alert-l-apercu-prepare-de-l-execut">
           {t("ui.components.WorkflowRunPanel.l_apercu_prepare_de_l_execut_104458")}{" "}
         </p>
       ) : null}
       {feedback?.kind === "conflict" ? (
-        <p role="alert">
+        <p role="alert" data-testid="workflow-run-alert-les-donnees-de-l-execution-o">
           {t("ui.components.WorkflowRunPanel.les_donnees_de_l_execution_o_b71e9a")}{" "}
         </p>
       ) : null}
       {feedback?.kind === "refused" ? (
-        <p role="alert">
+        <p role="alert" data-testid="workflow-run-alert-demarrage-refuse">
           {t("ui.components.WorkflowRunPanel.demarrage_refuse_db0c56")} {feedback.explanation}
         </p>
       ) : null}
@@ -1229,7 +1247,7 @@ function RunDetail({
         </p>
       ) : null}
       {retry !== null ? (
-        <p role="alert">
+        <p role="alert" data-testid="workflow-run-alert-demarrage-temporairement-ind">
           {t("ui.components.WorkflowRunPanel.demarrage_temporairement_ind_feaaab")}
         </p>
       ) : null}
@@ -1258,6 +1276,7 @@ function RunDetail({
                     controls.current?.focus();
                     controls.current?.scrollIntoView({ block: "nearest" });
                   }}
+                  data-testid="workflow-run-btn-afficher-les-commandes-de-l"
                 >
                   {t("ui.components.WorkflowRunPanel.afficher_les_commandes_de_l__64d195")}{" "}
                 </Button>
@@ -1449,17 +1468,23 @@ function WorkflowRunList({
       aria-label={t("ui.components.WorkflowRunPanel.executions_du_projet_d2a4fc")}
     >
       {read.state === "loading" ? (
-        <p role="status">{t("ui.components.WorkflowRunPanel.lecture_des_executions_cb9d22")}</p>
+        <p role="status" data-testid="workflow-run-alert-lecture-des-executions">
+          {t("ui.components.WorkflowRunPanel.lecture_des_executions_cb9d22")}
+        </p>
       ) : null}
       {read.state === "error" ? (
         <div>
-          <p role="alert">
+          <p role="alert" data-testid="workflow-run-alert-la-liste-des-executions-doit">
             {expired
               ? t("ui.components.WorkflowRunPanel.la_liste_des_executions_doit_515e97")
               : t("ui.components.WorkflowRunPanel.impossible_de_lire_les_execu_18b3cf")}
           </p>
           {expired ? null : (
-            <Button className="control-button" onPress={refresh}>
+            <Button
+              className="control-button"
+              onPress={refresh}
+              data-testid="workflow-run-btn-relire-la-page"
+            >
               {t("ui.components.WorkflowRunPanel.relire_la_page_4d4b7a")}{" "}
             </Button>
           )}
@@ -1475,6 +1500,7 @@ function WorkflowRunList({
               onChange={(event) => {
                 setShowActive(event.target.checked);
               }}
+              data-testid="workflow-run-toggle-executions-non-terminees"
             />{" "}
             {t("ui.components.WorkflowRunPanel.executions_non_terminees_39ce33")}{" "}
           </label>
@@ -1489,6 +1515,7 @@ function WorkflowRunList({
               onChange={(event) => {
                 setNameFilter(event.currentTarget.value);
               }}
+              data-testid="workflow-run-input-item-l1483"
             />
           </label>
         </div>
@@ -1525,10 +1552,12 @@ function WorkflowRunList({
                   setNameFilter("");
                   if (showActive) setShowActive(false);
                 }}
+                data-testid="workflow-run-btn-effacer-les-filtres"
               >
                 {t("ui.components.WorkflowRunPanel.effacer_les_filtres_2e0dbb")}{" "}
               </Button>
             }
+            testId="workflow-run-empty-aucune-execution-ne-correspo"
           />
         ) : totalOnPage > 0 && showActive ? (
           <EmptyState
@@ -1542,10 +1571,12 @@ function WorkflowRunList({
                 onPress={() => {
                   setShowActive(false);
                 }}
+                data-testid="workflow-run-btn-afficher-toutes-les-executio"
               >
                 {t("ui.components.WorkflowRunPanel.afficher_toutes_les_executio_3484cc")}{" "}
               </Button>
             }
+            testId="workflow-run-empty-aucune-execution-active-sur"
           />
         ) : (
           <EmptyState
@@ -1565,12 +1596,17 @@ function WorkflowRunList({
                         <Button
                           className="control-button control-button-primary"
                           onPress={onDescribeWorkflow}
+                          data-testid="workflow-run-btn-decrire-un-workflow"
                         >
                           {t("ui.components.WorkflowRunPanel.decrire_un_workflow_7879c0")}{" "}
                         </Button>
                       ) : null}
                       {onCreateWorkflow ? (
-                        <Button className="control-button" onPress={onCreateWorkflow}>
+                        <Button
+                          className="control-button"
+                          onPress={onCreateWorkflow}
+                          data-testid="workflow-run-btn-creer-depuis-un-modele"
+                        >
                           {t("ui.components.WorkflowRunPanel.creer_depuis_un_modele_e0f524")}{" "}
                         </Button>
                       ) : null}
@@ -1578,6 +1614,7 @@ function WorkflowRunList({
                   ),
                 }
               : {})}
+            testId="workflow-run-empty-aucune-execution-active-sur-2"
           />
         )
       ) : null}
@@ -1589,7 +1626,7 @@ function WorkflowRunList({
               <div className="workflow-run-row">
                 <div className="workflow-run-row-text">
                   <details className="ovpt-disclosure workflow-run-identity">
-                    <summary>
+                    <summary data-testid="workflow-run-disclosure-item-l1592">
                       <span className="workflow-run-identity-marker" aria-hidden="true" />
                       <strong>{run.displayName}</strong>
                     </summary>
@@ -1621,6 +1658,7 @@ function WorkflowRunList({
                   onPress={() => {
                     onOpen(run.id);
                   }}
+                  data-testid="workflow-run-btn-ouvrir"
                 >
                   {t("ui.components.HierarchyPanel.ouvrir_42c077")}{" "}
                 </Button>
@@ -1642,6 +1680,7 @@ function WorkflowRunList({
             onPress={() => {
               setCursor(null);
             }}
+            data-testid="workflow-run-btn-premiere-page"
           >
             {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
           </Button>
@@ -1652,6 +1691,7 @@ function WorkflowRunList({
             onPress={() => {
               setCursor(nextCursor);
             }}
+            data-testid="workflow-run-btn-page-suivante"
           >
             {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
           </Button>
@@ -1819,33 +1859,45 @@ function AllProjectsWorkflowRunList({
       aria-label={t("ui.components.WorkflowRunPanel.executions_de_tous_les_proje_3f8e78")}
     >
       <div className="space-actions" data-testid="workflow-run-scope-banner">
-        <span className="badge">
+        <span className="badge" data-testid="workflow-run-badge-portee-tous-les-projets">
           {t("ui.components.WorkflowRunPanel.portee_tous_les_projets_d65789")}
           {String(projects.length)})
         </span>
         {hasActiveProject ? (
-          <Button className="control-button" onPress={onLimitToCurrentProject}>
+          <Button
+            className="control-button"
+            onPress={onLimitToCurrentProject}
+            data-testid="workflow-run-btn-limiter-au-projet-actif"
+          >
             {t("ui.components.WorkflowRunPanel.limiter_au_projet_actif_c6ebed")}{" "}
           </Button>
         ) : null}
       </div>
       {state.status === "loading" ? (
-        <p role="status">
+        <p role="status" data-testid="workflow-run-alert-lecture-des-executions-sur-t">
           {t("ui.components.WorkflowRunPanel.lecture_des_executions_sur_t_e6c729")}
         </p>
       ) : null}
       {state.status === "error" ? (
         <div>
-          <p role="alert">
+          <p role="alert" data-testid="workflow-run-alert-impossible-de-lire-les-execu">
             {t("ui.components.WorkflowRunPanel.impossible_de_lire_les_execu_7cf93a")}
           </p>
-          <Button className="control-button" onPress={refresh}>
+          <Button
+            className="control-button"
+            onPress={refresh}
+            data-testid="workflow-run-btn-relire-la-page-2"
+          >
             {t("ui.components.WorkflowRunPanel.relire_la_page_4d4b7a")}{" "}
           </Button>
         </div>
       ) : null}
       {state.partialFailure ? (
-        <p className="space-muted" role="status">
+        <p
+          className="space-muted"
+          role="status"
+          data-testid="workflow-run-alert-certains-projets-n-ont-pas-p"
+        >
           {t("ui.components.WorkflowRunPanel.certains_projets_n_ont_pas_p_03779a")}{" "}
         </p>
       ) : null}
@@ -1859,6 +1911,7 @@ function AllProjectsWorkflowRunList({
               onChange={(event) => {
                 setShowActive(event.target.checked);
               }}
+              data-testid="workflow-run-toggle-executions-non-terminees-2"
             />{" "}
             {t("ui.components.WorkflowRunPanel.executions_non_terminees_39ce33")}{" "}
           </label>
@@ -1873,6 +1926,7 @@ function AllProjectsWorkflowRunList({
               onChange={(event) => {
                 setNameFilter(event.currentTarget.value);
               }}
+              data-testid="workflow-run-input-item-l1867"
             />
           </label>
         </div>
@@ -1897,6 +1951,7 @@ function AllProjectsWorkflowRunList({
                         onPress={() => {
                           setShowActive(false);
                         }}
+                        data-testid="workflow-run-btn-afficher-toutes-les-executio-2"
                       >
                         {t(
                           "ui.components.WorkflowRunPanel.afficher_toutes_les_executio_3484cc",
@@ -1907,6 +1962,7 @@ function AllProjectsWorkflowRunList({
                       <Button
                         className="control-button control-button-primary"
                         onPress={onDescribeWorkflow}
+                        data-testid="workflow-run-btn-decrire-un-workflow-2"
                       >
                         {t("ui.components.WorkflowRunPanel.decrire_un_workflow_7879c0")}{" "}
                       </Button>
@@ -1915,6 +1971,7 @@ function AllProjectsWorkflowRunList({
                 ),
               }
             : {})}
+          testId="workflow-run-empty-aucune-execution-active-sur-3"
         />
       ) : null}
       {state.status === "ready" && rows.length > 0 ? (
@@ -1925,7 +1982,7 @@ function AllProjectsWorkflowRunList({
               <div className="workflow-run-row">
                 <div className="workflow-run-row-text">
                   <details className="ovpt-disclosure workflow-run-identity">
-                    <summary>
+                    <summary data-testid="workflow-run-disclosure-item-l1928">
                       <span className="workflow-run-identity-marker" aria-hidden="true" />
                       <strong>{run.displayName}</strong>
                     </summary>
@@ -1945,7 +2002,9 @@ function AllProjectsWorkflowRunList({
                     </dl>
                   </details>
                   <span className="space-muted">
-                    <span className="badge">{run.projectName}</span>{" "}
+                    <span className="badge" data-testid="workflow-run-badge-item-l1948">
+                      {run.projectName}
+                    </span>{" "}
                     {t("ui.components.WorkflowRunPanel.execution_516010")} {String(run.rowNumber)} ·{" "}
                     <span>{run.state}</span>
                   </span>
@@ -1961,6 +2020,7 @@ function AllProjectsWorkflowRunList({
                   onPress={() => {
                     onOpen(run.projectId, run.id);
                   }}
+                  data-testid="workflow-run-btn-ouvrir-2"
                 >
                   {t("ui.components.HierarchyPanel.ouvrir_42c077")}{" "}
                 </Button>
@@ -2223,11 +2283,13 @@ export function WorkflowRunPanel({
         </h3>
       </div>
       {useLocalContext && projectsRead.state === "loading" ? (
-        <p role="status">{t("ui.components.WorkflowRunPanel.lecture_des_projets_6419b0")}</p>
+        <p role="status" data-testid="workflow-run-alert-lecture-des-projets">
+          {t("ui.components.WorkflowRunPanel.lecture_des_projets_6419b0")}
+        </p>
       ) : null}
       {useLocalContext && projectsRead.state === "error" ? (
         <div>
-          <p role="alert">
+          <p role="alert" data-testid="workflow-run-alert-impossible-de-lire-les-proje">
             {t("ui.components.ProviderProfilesPanel.impossible_de_lire_les_proje_70c832")}
           </p>
           <Button
@@ -2235,6 +2297,7 @@ export function WorkflowRunPanel({
             onPress={() => {
               setProjectsAttempt((attempt) => attempt + 1);
             }}
+            data-testid="workflow-run-btn-relire-les-projets"
           >
             {t("ui.components.WorkflowRunPanel.relire_les_projets_e22a9b")}{" "}
           </Button>
@@ -2256,6 +2319,7 @@ export function WorkflowRunPanel({
             setSelectedProjectId(id);
             setTarget(null);
           }}
+          testId="workflow-run-field-projet"
         />
       ) : null}
       {hasProject ? (
@@ -2277,10 +2341,14 @@ export function WorkflowRunPanel({
                 className="ovpt-disclosure workflow-run-expert"
                 data-testid="workflow-run-open-by-id"
               >
-                <summary>
+                <summary data-testid="workflow-run-disclosure-ouvrir-par-identifiant">
                   {t("ui.components.WorkflowRunPanel.ouvrir_par_identifiant_c640fb")}
                 </summary>
-                <form className="workflow-run-form" onSubmit={submit}>
+                <form
+                  className="workflow-run-form"
+                  onSubmit={submit}
+                  data-testid="workflow-run-form-item-l2283"
+                >
                   <label className="workflow-run-field" htmlFor={`${formId}-run`}>
                     {t("ui.components.WorkflowRunPanel.identifiant_de_l_execution_392cc6")}{" "}
                     <input
@@ -2292,9 +2360,15 @@ export function WorkflowRunPanel({
                       spellCheck={false}
                       pattern={UUID_PATTERN}
                       required
+                      data-testid="workflow-run-input-run-id"
                     />
                   </label>
-                  <Button className="control-button" type="submit" isPending={readingRun}>
+                  <Button
+                    className="control-button"
+                    type="submit"
+                    isPending={readingRun}
+                    data-testid="workflow-run-btn-consulter-l-execution"
+                  >
                     {t("ui.components.WorkflowRunPanel.consulter_l_execution_afc3c3")}{" "}
                   </Button>
                 </form>
@@ -2318,6 +2392,7 @@ export function WorkflowRunPanel({
               {t("empty.chooseProjectCta")}
             </Button>
           }
+          testId="workflow-run-empty-no-project-title"
         />
       )}
       <div
@@ -2329,7 +2404,9 @@ export function WorkflowRunPanel({
         tabIndex={-1}
       >
         {initialRunLoading ? (
-          <p role="status">{t("ui.components.WorkflowRunPanel.lecture_de_l_execution_8c5f58")}</p>
+          <p role="status" data-testid="workflow-run-alert-lecture-de-l-execution">
+            {t("ui.components.WorkflowRunPanel.lecture_de_l_execution_8c5f58")}
+          </p>
         ) : null}
         {target !== null ? (
           <RunDetail
@@ -2349,13 +2426,21 @@ export function WorkflowRunPanel({
           />
         ) : null}
         {target !== null && read.state === "error" ? (
-          <div className="space-error-box space-actions" role="alert">
+          <div
+            className="space-error-box space-actions"
+            role="alert"
+            data-testid="workflow-run-alert-item-l2352"
+          >
             <span>
               {read.code === "NotFoundOrHidden" || read.code === "ScopeDenied"
                 ? t("ui.components.WorkflowRunPanel.execution_introuvable_ou_ina_83a41a")
                 : t("ui.components.WorkflowRunPanel.impossible_de_lire_cette_exe_0e1d4e")}
             </span>
-            <Button className="control-button" onPress={refreshDetail}>
+            <Button
+              className="control-button"
+              onPress={refreshDetail}
+              data-testid="workflow-run-btn-relire-l-execution"
+            >
               {t("ui.components.WorkflowRunPanel.relire_l_execution_e6f319")}{" "}
             </Button>
           </div>
@@ -2443,7 +2528,9 @@ export function WorkflowRunViewer({
   return (
     <>
       {read.state === "loading" && !read.previousData ? (
-        <p role="status">{t("ui.components.WorkflowRunPanel.lecture_de_l_execution_8c5f58")}</p>
+        <p role="status" data-testid="workflow-run-alert-lecture-de-l-execution-2">
+          {t("ui.components.WorkflowRunPanel.lecture_de_l_execution_8c5f58")}
+        </p>
       ) : null}
       <RunDetail
         headingId={heading}
@@ -2456,11 +2543,15 @@ export function WorkflowRunViewer({
       />
       {read.state === "error" ? (
         <div>
-          <p role="alert">
+          <p role="alert" data-testid="workflow-run-alert-impossible-de-lire-cette-exe">
             {read.message ??
               t("ui.components.WorkflowRunPanel.impossible_de_lire_cette_exe_0e1d4e")}
           </p>
-          <Button className="control-button" onPress={refresh}>
+          <Button
+            className="control-button"
+            onPress={refresh}
+            data-testid="workflow-run-btn-relire-l-execution-2"
+          >
             {t("ui.components.WorkflowRunPanel.relire_l_execution_e6f319")}{" "}
           </Button>
         </div>

@@ -457,7 +457,12 @@ export function HierarchyInspector({
     >
       <div className="hierarchy-inspector-header">
         <h4>{detailTitle}</h4>
-        <Button ref={closeRef} className="control-button" onPress={onClose}>
+        <Button
+          ref={closeRef}
+          className="control-button"
+          onPress={onClose}
+          data-testid="hierarchy-inspector-btn-fermer-le-detail"
+        >
           {t("ui.components.HierarchyInspector.fermer_le_detail_37e25c")}{" "}
         </Button>
       </div>
@@ -564,6 +569,7 @@ export function HierarchyInspector({
             loadingLabel={t("ui.components.HierarchyInspector.chargement_des_executions_084bc1")}
             errorLabel={t("ui.components.HierarchyInspector.executions_indisponibles_d93ab6")}
             onRetry={onRefresh}
+            testId="hierarchy-inspector-query-item-l560"
           >
             {() => (
               <>
@@ -582,6 +588,7 @@ export function HierarchyInspector({
                           onPress={() => {
                             if (item.runId) onOpenRun(item.runId);
                           }}
+                          data-testid="hierarchy-inspector-btn-ouvrir-le-run-lie"
                         >
                           {t("ui.components.HierarchyInspector.ouvrir_le_run_lie_9e50f5")}{" "}
                         </Button>
@@ -600,6 +607,7 @@ export function HierarchyInspector({
                                 return;
                               setPendingInterrupt(item);
                             }}
+                            data-testid="hierarchy-inspector-btn-interrompre"
                           >
                             {t("ui.components.HierarchyInspector.interrompre_f36bd2")}{" "}
                           </Button>
@@ -618,6 +626,7 @@ export function HierarchyInspector({
                       className="control-button"
                       isDisabled={activeExtraInv?.loading === true}
                       onPress={loadMoreInvocations}
+                      data-testid="hierarchy-inspector-btn-chargement-des-executions"
                     >
                       {activeExtraInv?.loading === true
                         ? t("ui.components.HierarchyInspector.chargement_des_executions_084bc1")
@@ -630,7 +639,11 @@ export function HierarchyInspector({
                       )}{" "}
                     </span>
                     {onOpenActivity ? (
-                      <Button className="control-button" onPress={onOpenActivity}>
+                      <Button
+                        className="control-button"
+                        onPress={onOpenActivity}
+                        data-testid="hierarchy-inspector-btn-voir-l-historique-complet"
+                      >
                         {t(
                           "ui.components.HierarchyInspector.voir_l_historique_complet_f0d0fd",
                         )}{" "}
@@ -639,7 +652,11 @@ export function HierarchyInspector({
                   </div>
                 ) : null}
                 {activeExtraInv?.error ? (
-                  <p className="space-muted" role="alert">
+                  <p
+                    className="space-muted"
+                    role="alert"
+                    data-testid="hierarchy-inspector-alert-item-l642"
+                  >
                     {activeExtraInv.error}
                   </p>
                 ) : null}
@@ -700,6 +717,7 @@ export function HierarchyInspector({
             loadingLabel={t("ui.components.HierarchyInspector.chargement_des_terminaux_lie_a99d8e")}
             errorLabel={t("ui.components.HierarchyInspector.terminaux_lies_indisponibles_1a3ec4")}
             onRetry={onRefresh}
+            testId="hierarchy-inspector-query-item-l696"
           >
             {() => (
               <>
@@ -722,6 +740,7 @@ export function HierarchyInspector({
                           onPress={() => {
                             onOpenTerminal(terminal.id);
                           }}
+                          data-testid="hierarchy-inspector-btn-ouvrir-ce-terminal"
                         >
                           {t("ui.components.HierarchyInspector.ouvrir_ce_terminal_9576db")}{" "}
                         </Button>
@@ -735,6 +754,7 @@ export function HierarchyInspector({
                       className="control-button"
                       isDisabled={activeExtraTerm?.loading === true}
                       onPress={loadMoreTerminals}
+                      data-testid="hierarchy-inspector-btn-charger-plus-de-terminaux"
                     >
                       {activeExtraTerm?.loading === true
                         ? "Chargement des terminaux…"
@@ -749,12 +769,20 @@ export function HierarchyInspector({
                   </div>
                 ) : null}
                 {activeExtraTerm?.error ? (
-                  <p className="space-muted" role="alert">
+                  <p
+                    className="space-muted"
+                    role="alert"
+                    data-testid="hierarchy-inspector-alert-item-l752"
+                  >
                     {activeExtraTerm.error}
                   </p>
                 ) : null}
                 {onOpenActivity && !onOpenTerminal ? (
-                  <Button className="control-button" onPress={onOpenActivity}>
+                  <Button
+                    className="control-button"
+                    onPress={onOpenActivity}
+                    data-testid="hierarchy-inspector-btn-ouvrir-les-terminaux"
+                  >
                     {t("ui.components.CommandPalette.ouvrir_les_terminaux_fa66e1")}{" "}
                   </Button>
                 ) : null}
@@ -776,6 +804,7 @@ export function HierarchyInspector({
                   onClick={() => {
                     onSelectEvent(item);
                   }}
+                  data-testid="hierarchy-inspector-btn-item-l773"
                 >
                   {eventLabel(item)}
                 </button>
@@ -827,6 +856,7 @@ export function HierarchyInspector({
                     },
                   });
                 }}
+                data-testid="hierarchy-inspector-btn-reprendre-la-mission"
               >
                 {operation === "PauseMission"
                   ? "Mettre la mission en pause"
@@ -834,7 +864,11 @@ export function HierarchyInspector({
               </Button>
             ))}
             {onOpenDecision ? (
-              <Button className="control-button" onPress={onOpenDecision}>
+              <Button
+                className="control-button"
+                onPress={onOpenDecision}
+                data-testid="hierarchy-inspector-btn-examiner-les-decisions"
+              >
                 {t("ui.components.HierarchyInspector.examiner_les_decisions_297b91")}{" "}
               </Button>
             ) : null}

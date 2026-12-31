@@ -429,10 +429,10 @@ describe("M241 185-R6 — Synchronie des formulaires et registre (FIAB-1326..133
       await user.keyboard("{ArrowDown}");
       await user.click(await screen.findByRole("option", { name: "skill.relecture" }));
       version = targetVersion;
-      await user.click(screen.getByRole("button", { name: "Actualiser le registre" }));
+      await user.click(screen.getByTestId("studio-btn-actualiser-le-registre"));
       await screen.findByText(new RegExp(`Version ${String(targetVersion)} ·`));
       // AUI-0822 : le rechargement du registre ne change jamais silencieusement la version sélectionnée.
-      await user.click(screen.getByRole("button", { name: "Créer le brouillon de rôle" }));
+      await user.click(screen.getByTestId("studio-btn-creer-le-brouillon-de-role"));
       const payload = transport.commands("CreateRoleDraft")[0]?.request.payload;
       if (!payload) throw new Error("Commande de création manquante");
       expect(payload.skills).toEqual([`skill:${kind}:${owner}:skill.relecture@1`]);

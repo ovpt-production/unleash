@@ -199,6 +199,7 @@ export function AgentReassignmentForm({
             if (isReadOnly) return;
             setExpanded((prev) => !prev);
           }}
+          data-testid="agent-reassignment-form-btn-preparer-une-reaffectation"
         >
           {t("ui.components.AgentReassignmentForm.preparer_une_reaffectation_c98134")}{" "}
         </Button>
@@ -220,11 +221,16 @@ export function AgentReassignmentForm({
               "ui.components.AgentReassignmentForm.impossible_de_charger_les_mi_0020ff",
             )}
             onRetry={refresh}
+            testId="agent-reassignment-form-query-item-l213"
           >
             {() => null}
           </QueryStateView>
           {read.state === "error" && missions.length > 0 ? (
-            <p className="space-muted" role="status">
+            <p
+              className="space-muted"
+              role="status"
+              data-testid="agent-reassignment-form-alert-liste-precedente-conservee-a"
+            >
               {t("ui.components.AgentReassignmentForm.liste_precedente_conservee_a_2bf96b")}{" "}
             </p>
           ) : null}
@@ -243,6 +249,7 @@ export function AgentReassignmentForm({
                   description: formatEnumLabel(mission.state),
                   keywords: [mission.id],
                 }))}
+                testId="agent-reassignment-form-field-mission-de-destination"
               />
               {effectiveNextCursor ? (
                 <div className="space-actions">
@@ -250,6 +257,7 @@ export function AgentReassignmentForm({
                     className="control-button"
                     isDisabled={activeExtra?.loading === true || read.state !== "ready"}
                     onPress={loadMoreMissions}
+                    data-testid="agent-reassignment-form-btn-charger-les-missions-suivant"
                   >
                     {activeExtra?.loading === true
                       ? "Chargement des missions suivantes…"
@@ -266,7 +274,11 @@ export function AgentReassignmentForm({
                 </div>
               ) : null}
               {activeExtra?.error ? (
-                <p className="space-muted" role="alert">
+                <p
+                  className="space-muted"
+                  role="alert"
+                  data-testid="agent-reassignment-form-alert-item-l269"
+                >
                   {activeExtra.error}
                 </p>
               ) : null}
@@ -286,6 +298,7 @@ export function AgentReassignmentForm({
                     },
                   });
                 }}
+                data-testid="agent-reassignment-form-btn-reaffecter-au-point-sur"
               >
                 {t("ui.components.AgentReassignmentForm.reaffecter_au_point_sur_7ccc20")}{" "}
               </Button>

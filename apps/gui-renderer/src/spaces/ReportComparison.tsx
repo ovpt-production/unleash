@@ -255,7 +255,9 @@ export function ReportComparison({
           setDetailsOpen(event.currentTarget.open);
         }}
       >
-        <summary>{t("ui.spaces.ReportComparison.comparer_avec_un_autre_rappo_cca251")}</summary>
+        <summary data-testid="report-comparison-disclosure-comparer-avec-un-autre-rappo">
+          {t("ui.spaces.ReportComparison.comparer_avec_un_autre_rappo_cca251")}
+        </summary>
         <div className="catalog-details-body">
           <SmartField
             label={t("ui.spaces.ReportComparison.rapport_de_comparaison_59d49c")}
@@ -290,6 +292,7 @@ export function ReportComparison({
             onValueChange={(id) => {
               setSelection({ rightId: id, cursor: null, cursorHistory: [] });
             }}
+            testId="report-comparison-field-rapport-de-comparaison"
           />
           {request ? (
             <QueryStateView
@@ -301,6 +304,7 @@ export function ReportComparison({
               onRetry={() => {
                 setRetry((number) => number + 1);
               }}
+              testId="report-comparison-query-item-l295"
             >
               {(page) => (
                 <section
@@ -330,14 +334,14 @@ export function ReportComparison({
                     )
                   </p>
                   {page.missing.length > 0 ? (
-                    <p role="status">
+                    <p role="status" data-testid="report-comparison-alert-item-l333">
                       {page.missing.length === 1
                         ? "Une source indisponible pour la comparaison."
                         : `${String(page.missing.length)} sources indisponibles pour la comparaison.`}
                     </p>
                   ) : null}
                   {page.truncated ? (
-                    <p role="status">
+                    <p role="status" data-testid="report-comparison-alert-comparaison-partielle">
                       {t("ui.spaces.ReportComparison.comparaison_partielle_1c29b6")}
                     </p>
                   ) : null}
@@ -356,12 +360,16 @@ export function ReportComparison({
                           onPress={() => {
                             setSnapshotRetry((number) => number + 1);
                           }}
+                          data-testid="report-comparison-btn-reessayer-les-mesures-du-sec"
                         >
                           {t("ui.spaces.ReportComparison.reessayer_les_mesures_du_sec_f1f4c7")}{" "}
                         </Button>
                       </div>
                     ) : (
-                      <p role="status">
+                      <p
+                        role="status"
+                        data-testid="report-comparison-alert-lecture-des-mesures-du-secon"
+                      >
                         {t("ui.spaces.ReportComparison.lecture_des_mesures_du_secon_e7650d")}
                       </p>
                     )
@@ -444,6 +452,7 @@ export function ReportComparison({
                           onPress={() => {
                             setSelection({ rightId, cursor: null, cursorHistory: [] });
                           }}
+                          data-testid="report-comparison-btn-premiere-page"
                         >
                           {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                         </Button>
@@ -459,6 +468,7 @@ export function ReportComparison({
                               cursorHistory: cursorHistory.slice(0, -1),
                             });
                           }}
+                          data-testid="report-comparison-btn-page-precedente"
                         >
                           {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                         </Button>
@@ -473,6 +483,7 @@ export function ReportComparison({
                               cursorHistory: [...cursorHistory, cursor],
                             });
                           }}
+                          data-testid="report-comparison-btn-page-suivante"
                         >
                           {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                         </Button>
@@ -521,6 +532,7 @@ export function ReportComparison({
                   onPress={() => {
                     setSelection({ rightId, cursor: null, cursorHistory: [] });
                   }}
+                  data-testid="report-comparison-btn-premiere-page-2"
                 >
                   {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                 </Button>
@@ -536,6 +548,7 @@ export function ReportComparison({
                       cursorHistory: cursorHistory.slice(0, -1),
                     });
                   }}
+                  data-testid="report-comparison-btn-page-precedente-2"
                 >
                   {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                 </Button>

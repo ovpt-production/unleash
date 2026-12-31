@@ -461,9 +461,16 @@ export function VisualWorkflowEditor({
 
   if (!document || !graph)
     return (
-      <p className="space-empty-note">
+      <p
+        className="space-empty-note"
+        data-testid="visual-workflow-editor-view-la-definition-est-incomplete"
+      >
         {t("ui.components.workflows.VisualWorkflowEditor.la_definition_est_incomplete_20ca38")}{" "}
-        <Button className="control-button" onPress={() => onOpenAdvanced?.()}>
+        <Button
+          className="control-button"
+          onPress={() => onOpenAdvanced?.()}
+          data-testid="visual-workflow-editor-btn-ouvrir-l-edition-json-avance"
+        >
           {t(
             "ui.components.workflows.VisualWorkflowEditor.ouvrir_l_edition_json_avance_a8e3bf",
           )}{" "}
@@ -577,13 +584,18 @@ export function VisualWorkflowEditor({
               else openPicker(target);
             }}
             aria-expanded={adding}
+            data-testid="visual-workflow-editor-btn-item-l572"
           >
             {isPlaceholder ? "Définir l’étape sélectionnée" : "Ajouter une étape"}
           </Button>
         }
       />
       {notice ? (
-        <p className="space-muted" role="status">
+        <p
+          className="space-muted"
+          role="status"
+          data-testid="visual-workflow-editor-alert-item-l586"
+        >
           {notice}
         </p>
       ) : null}
@@ -596,7 +608,11 @@ export function VisualWorkflowEditor({
         >
           <div className="visual-workflow-head">
             <h4>{t("ui.components.workflows.VisualWorkflowEditor.quelle_etape_ajouter_092b29")}</h4>
-            <Button className="control-button" onPress={closePicker}>
+            <Button
+              className="control-button"
+              onPress={closePicker}
+              data-testid="visual-workflow-editor-btn-fermer-les-types-d-etapes"
+            >
               {t(
                 "ui.components.workflows.VisualWorkflowEditor.fermer_les_types_d_etapes_3437a3",
               )}{" "}
@@ -621,6 +637,7 @@ export function VisualWorkflowEditor({
                   onPress={() => {
                     add(kind);
                   }}
+                  data-testid="visual-workflow-editor-btn-indisponible-au-format-v1"
                 >
                   <strong>{label}</strong>
                   <span>{description}</span>
@@ -645,6 +662,7 @@ export function VisualWorkflowEditor({
           aria-label={t("ui.components.workflows.VisualWorkflowEditor.configurer_l_etape_fb5ab6")}
           tabIndex={-1}
           ref={panel}
+          data-testid="visual-workflow-editor-dialog-deplacer-avant"
         >
           <div className="visual-workflow-head">
             <div>
@@ -659,6 +677,7 @@ export function VisualWorkflowEditor({
                 setSelectedPath(null);
                 restoreNodeFocus();
               }}
+              data-testid="visual-workflow-editor-btn-fermer-la-configuration"
             >
               {t(
                 "ui.components.workflows.VisualWorkflowEditor.fermer_la_configuration_083472",
@@ -728,6 +747,7 @@ export function VisualWorkflowEditor({
                   emptyMessage={t(
                     "ui.components.workflows.VisualWorkflowEditor.aucune_operation_trouvee_dan_d86ec0",
                   )}
+                  testId="visual-workflow-editor-field-operation-de-l-action"
                 />
                 {selectedOperation?.unavailableReason ? (
                   <p className="space-muted">{selectedOperation.unavailableReason}</p>
@@ -852,9 +872,14 @@ export function VisualWorkflowEditor({
                           "ui.components.workflows.VisualWorkflowEditor.aucun_role_publie_disponible_34d52b",
                         )
                   }
+                  testId="visual-workflow-editor-field-role-de-l-etape"
                 />
                 {rolesRead.state === "error" ? (
-                  <div className="space-error-box space-actions" role="alert">
+                  <div
+                    className="space-error-box space-actions"
+                    role="alert"
+                    data-testid="visual-workflow-editor-alert-item-l857"
+                  >
                     <span>
                       {t(
                         "ui.components.workflows.VisualWorkflowEditor.impossible_de_charger_la_lis_193e71",
@@ -865,6 +890,7 @@ export function VisualWorkflowEditor({
                       onPress={() => {
                         setRolesAttempt((n) => n + 1);
                       }}
+                      data-testid="visual-workflow-editor-btn-relire-les-roles"
                     >
                       {t(
                         "ui.components.workflows.VisualWorkflowEditor.relire_les_roles_43d159",
@@ -880,6 +906,7 @@ export function VisualWorkflowEditor({
                         onPress={() => {
                           setRoleCursors((prev) => prev.slice(0, -1));
                         }}
+                        data-testid="visual-workflow-editor-btn-page-precedente-roles"
                       >
                         {t(
                           "ui.components.workflows.VisualWorkflowEditor.page_precedente_roles_864bc1",
@@ -892,6 +919,7 @@ export function VisualWorkflowEditor({
                         onPress={() => {
                           setRoleCursors((prev) => [...prev, nextRoleCursor]);
                         }}
+                        data-testid="visual-workflow-editor-btn-page-suivante-roles"
                       >
                         {t(
                           "ui.components.workflows.VisualWorkflowEditor.page_suivante_roles_d6282c",
@@ -961,6 +989,7 @@ export function VisualWorkflowEditor({
                     onChange={(event) => {
                       edit({ task_type: event.currentTarget.value });
                     }}
+                    data-testid="visual-workflow-editor-select-item-l958"
                   >
                     <option value="execute_skill">
                       {t(
@@ -1060,6 +1089,7 @@ export function VisualWorkflowEditor({
                       ],
                     });
                   }}
+                  data-testid="visual-workflow-editor-btn-ajouter-une-condition"
                 >
                   {t(
                     "ui.components.workflows.VisualWorkflowEditor.ajouter_une_condition_cbf842",
@@ -1102,6 +1132,7 @@ export function VisualWorkflowEditor({
                   onValueChange={(path) => {
                     edit({ items: { ...asOptionalRecord(node.items), source: "path", path } });
                   }}
+                  testId="visual-workflow-editor-field-liste-a-parcourir"
                 />
                 <div className="visual-workflow-pair">
                   <WorkflowTextField
@@ -1150,6 +1181,7 @@ export function VisualWorkflowEditor({
                       }),
                     );
                   }}
+                  data-testid="visual-workflow-editor-select-item-l1139"
                 >
                   <option value="all">
                     {t("ui.components.workflows.VisualWorkflowEditor.toutes_reussissent_b52faf")}
@@ -1192,6 +1224,7 @@ export function VisualWorkflowEditor({
                     ],
                   });
                 }}
+                data-testid="visual-workflow-editor-btn-ajouter-une-branche-parallel"
               >
                 {t(
                   "ui.components.workflows.VisualWorkflowEditor.ajouter_une_branche_parallel_a49a18",
@@ -1209,6 +1242,7 @@ export function VisualWorkflowEditor({
                     ),
                   });
                 }}
+                data-testid="visual-workflow-editor-btn-ajouter-une-etape-apres-chaq"
               >
                 {t(
                   "ui.components.workflows.VisualWorkflowEditor.ajouter_une_etape_apres_chaq_048087",
@@ -1234,6 +1268,7 @@ export function VisualWorkflowEditor({
                     panel.current?.focus({ preventScroll: true });
                   }
                 }}
+                data-testid="visual-workflow-editor-btn-deplacer-avant"
               >
                 {t("ui.components.workflows.VisualWorkflowEditor.deplacer_avant_6b9dce")}{" "}
               </Button>
@@ -1253,6 +1288,7 @@ export function VisualWorkflowEditor({
                     panel.current?.focus({ preventScroll: true });
                   }
                 }}
+                data-testid="visual-workflow-editor-btn-deplacer-apres"
               >
                 {t("ui.components.workflows.VisualWorkflowEditor.deplacer_apres_891439")}{" "}
               </Button>
@@ -1262,6 +1298,7 @@ export function VisualWorkflowEditor({
                 onPress={() => {
                   setConfirmRemoveTarget({ path: selectedPath, nodeId: currentNodeId });
                 }}
+                data-testid="visual-workflow-editor-btn-supprimer-l-etape"
               >
                 {t("ui.components.workflows.VisualWorkflowEditor.supprimer_l_etape_d2bbb3")}{" "}
               </Button>
@@ -1306,6 +1343,7 @@ export function VisualWorkflowEditor({
             onPress={({ target }) => {
               openPicker(target);
             }}
+            data-testid="visual-workflow-editor-btn-definir-cette-etape"
           >
             {isPlaceholder
               ? t("ui.components.workflows.VisualWorkflowEditor.definir_cette_etape_bce00b")
@@ -1318,7 +1356,7 @@ export function VisualWorkflowEditor({
         </div>
       ) : null}
       <details className="ovpt-disclosure visual-workflow-settings">
-        <summary>
+        <summary data-testid="visual-workflow-editor-disclosure-resultat-attendu-et-politiqu">
           {t("ui.components.workflows.VisualWorkflowEditor.resultat_attendu_et_politiqu_541c5e")}
         </summary>
         <fieldset disabled={disabled} className="visual-workflow-fields">
@@ -1333,6 +1371,7 @@ export function VisualWorkflowEditor({
               onChange={(event) => {
                 write({ ...definition, model_policy: event.currentTarget.value });
               }}
+              data-testid="visual-workflow-editor-select-politique-indisponible-en-v1"
             >
               {versionOne ? (
                 <option value="">

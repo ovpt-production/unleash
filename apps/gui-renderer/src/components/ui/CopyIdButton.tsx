@@ -10,11 +10,13 @@ export function CopyIdButton({
   label = t("ui.components.ui.CopyIdButton.copier_l_id_428bf5"),
   ariaLabel,
   compact = false,
+  testId = "copy-id-btn",
 }: {
   readonly value: string;
   readonly label?: string;
   readonly ariaLabel?: string;
   readonly compact?: boolean;
+  readonly testId?: string;
 }) {
   useI18n();
   const [copied, setCopied] = useState(false);
@@ -100,6 +102,7 @@ export function CopyIdButton({
       type="button"
       className={compact ? "ui-copy-btn ui-copy-btn-compact" : "ui-copy-btn"}
       aria-label={accessibleLabel}
+      data-testid={testId}
       onClick={() => {
         void handleCopy();
       }}

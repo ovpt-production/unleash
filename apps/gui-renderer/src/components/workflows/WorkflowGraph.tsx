@@ -270,7 +270,9 @@ function ObservedActionOutputs({
   }
   return (
     <details className="q20-tech-details">
-      <summary>{t("ui.components.workflows.WorkflowGraph.sorties_observees_b8f73a")}</summary>
+      <summary data-testid="workflow-graph-disclosure-sorties-observees">
+        {t("ui.components.workflows.WorkflowGraph.sorties_observees_b8f73a")}
+      </summary>
       <NodeValues values={outputs} formatValue={observedValueLabel} />
     </details>
   );
@@ -818,7 +820,11 @@ export function WorkflowGraph({
         ) : null}
       </div>
       {fitLimit ? (
-        <p className="space-muted" role="status">
+        <p
+          className="space-muted"
+          role="status"
+          data-testid="workflow-graph-alert-vue-partielle-a-20-centree-s"
+        >
           {t("ui.components.workflows.WorkflowGraph.vue_partielle_a_20_centree_s_70f9c7")}{" "}
           {fitLimit}
           {t("ui.components.workflows.WorkflowGraph.le_graphe_est_trop_etendu_po_b50dcf")}{" "}
@@ -952,6 +958,7 @@ export function WorkflowGraph({
                             event.preventDefault();
                             selectEdge(edge, event.currentTarget);
                           }}
+                          data-testid="workflow-graph-btn-from-label-to-label-edge-lab"
                         >
                           <path
                             className="workflow-graph-link-line"
@@ -1020,6 +1027,7 @@ export function WorkflowGraph({
                       onKeyDown={(event) => {
                         if (focusNeighbour(node, event.key)) event.preventDefault();
                       }}
+                      data-testid="workflow-graph-btn-node-label-workflow-node-kin"
                     >
                       <span className="workflow-graph-node-icon" data-kind={node.kind}>
                         <WorkflowIcon kind={node.kind} />
@@ -1063,6 +1071,7 @@ export function WorkflowGraph({
                 setFitLimit(null);
                 setZoom((level) => stepZoom(level, -ZOOM_STEP));
               }}
+              data-testid="workflow-graph-btn-item-l1058"
             >
               −
             </Button>
@@ -1080,6 +1089,7 @@ export function WorkflowGraph({
                   scroller.current.scrollTop = 0;
                 }
               }}
+              data-testid="workflow-graph-btn-p0-reinitialiser-la-vue-du-g"
             >
               {zoomPercentText}
             </Button>
@@ -1091,6 +1101,7 @@ export function WorkflowGraph({
                 setFitLimit(null);
                 setZoom((level) => stepZoom(level, ZOOM_STEP));
               }}
+              data-testid="workflow-graph-btn-item-l1086"
             >
               +
             </Button>
@@ -1131,6 +1142,7 @@ export function WorkflowGraph({
                     : 0,
                 });
               }}
+              data-testid="workflow-graph-btn-ajuster-a-la-vue"
             >
               {t("ui.components.workflows.WorkflowGraph.ajuster_a_la_vue_7612be")}{" "}
             </Button>
@@ -1170,6 +1182,7 @@ export function WorkflowGraph({
                   "ui.components.workflows.WorkflowGraph.fermer_le_detail_du_graphe_1151a2",
                 )}
                 onPress={closeInspector}
+                data-testid="workflow-graph-btn-close"
               >
                 {t("shell.close")}{" "}
               </Button>
@@ -1206,7 +1219,9 @@ export function WorkflowGraph({
                 {actionsForNode?.(selectedNode)}
                 {selectedNode.technical ? (
                   <details className="q20-tech-details">
-                    <summary>{t("topbar.technicalDetails")}</summary>
+                    <summary data-testid="workflow-graph-disclosure-technical-details">
+                      {t("topbar.technicalDetails")}
+                    </summary>
                     <StructuredDataView
                       compact
                       fields={[
@@ -1248,7 +1263,7 @@ export function WorkflowGraph({
       </div>
       {graph.nodes.length > 0 ? (
         <details className="ovpt-disclosure workflow-graph-accessible-list">
-          <summary>
+          <summary data-testid="workflow-graph-disclosure-liste-accessible-des-etapes">
             {t("ui.components.workflows.WorkflowGraph.liste_accessible_des_etapes_f8851a")}
             {String(graph.nodes.length)})
           </summary>
@@ -1262,6 +1277,7 @@ export function WorkflowGraph({
                   onClick={(event) => {
                     selectNode(node, event.currentTarget);
                   }}
+                  data-testid="workflow-graph-btn-item-l1258"
                 >
                   <span>{node.label}</span>
                   <span className="space-muted">

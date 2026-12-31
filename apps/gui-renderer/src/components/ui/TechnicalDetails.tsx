@@ -39,7 +39,10 @@ export function TechnicalDetails({
       className={className ? `ui-tech-details ${className}` : "ui-tech-details"}
       data-testid={testId}
     >
-      <summary className="ui-tech-details-summary">
+      <summary
+        className="ui-tech-details-summary"
+        data-testid="technical-details-disclosure-item-l42"
+      >
         <ChevronRight size={14} strokeWidth={2} className="ui-tech-chevron" aria-hidden="true" />
         {title}
       </summary>
@@ -63,6 +66,7 @@ export function TechnicalDetails({
                         label={t("ui.components.ui.CopyIdButton.copier_l_id_428bf5")}
                         ariaLabel={`Copier ${entry.label}`}
                         compact
+                        testId="technical-details-copy-btn-copier-l-id"
                       />
                     ) : null}
                   </div>

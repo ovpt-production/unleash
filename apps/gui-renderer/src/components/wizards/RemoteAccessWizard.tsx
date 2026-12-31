@@ -165,7 +165,10 @@ export function RemoteAccessWizard() {
               : t("ui.components.wizards.RemoteAccessWizard.configurez_un_acces_web_chif_da481e")}
           </p>
         </div>
-        <span className="badge badge-success">
+        <span
+          className="badge badge-success"
+          data-testid="remote-access-wizard-badge-mode-web-distant"
+        >
           {isWeb
             ? session?.remote_mode
               ? t("ui.components.wizards.RemoteAccessWizard.mode_web_distant_e19b31")
@@ -180,6 +183,7 @@ export function RemoteAccessWizard() {
           aria-label={t(
             "ui.components.wizards.RemoteAccessWizard.etapes_de_l_assistant_d_acce_7d7b27",
           )}
+          data-testid="remote-access-wizard-nav-etapes-de-l-assistant-d-acce"
         >
           <button
             type="button"
@@ -192,6 +196,7 @@ export function RemoteAccessWizard() {
             onClick={() => {
               setStep(1);
             }}
+            data-testid="remote-access-wizard-btn-etat-de-la-connexion"
           >
             {activeStep === 1 ? <Check size={13} strokeWidth={2.4} aria-hidden="true" /> : null}
             <span>1</span>
@@ -208,6 +213,7 @@ export function RemoteAccessWizard() {
             onClick={() => {
               setStep(2);
             }}
+            data-testid="remote-access-wizard-btn-guide-d-appairage"
           >
             {activeStep === 2 ? <Check size={13} strokeWidth={2.4} aria-hidden="true" /> : null}
             <span>2</span>
@@ -360,6 +366,7 @@ export function RemoteAccessWizard() {
               aria-label={t(
                 "ui.components.wizards.RemoteAccessWizard.copier_la_commande_d_appaira_e96224",
               )}
+              data-testid="remote-access-wizard-btn-copier-la-commande-d-appaira"
             >
               {copiedCmd ? (
                 <Check size={14} strokeWidth={2} aria-hidden="true" />

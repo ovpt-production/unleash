@@ -1158,7 +1158,7 @@ describe("M309v2 Shard H — SettingsSpace & Settings Panels", () => {
     );
 
     // Switch to Système & Sauvegardes -> AUI-3397 preserves demo=1
-    await user.click(screen.getByRole("tab", { name: "Système & Sauvegardes" }));
+    await user.click(screen.getByTestId("settings-tab-system"));
     expect(window.location.search).toContain("demo=1");
 
     // AUI-3118: demo card explicitly says "Démonstration avec données synthétiques" (not desktop app)
@@ -1173,8 +1173,8 @@ describe("M309v2 Shard H — SettingsSpace & Settings Panels", () => {
     expect(window.location.search).toContain("demo=1");
 
     // AUI-3395: switching away and back to Système publishes canonical /settings/system/display
-    await user.click(screen.getByRole("tab", { name: "Modèles IA" }));
-    await user.click(screen.getByRole("tab", { name: "Système & Sauvegardes" }));
+    await user.click(screen.getByTestId("settings-tab-models"));
+    await user.click(screen.getByTestId("settings-tab-system"));
     expect(window.location.pathname).toBe("/settings/system/display");
     expect(window.location.search).toContain("demo=1");
 
@@ -1184,10 +1184,7 @@ describe("M309v2 Shard H — SettingsSpace & Settings Panels", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     await waitFor(() => {
-      expect(screen.getByRole("tab", { name: "Modèles IA" })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      expect(screen.getByTestId("settings-tab-models")).toHaveAttribute("aria-selected", "true");
     });
   });
 

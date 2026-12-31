@@ -285,6 +285,7 @@ export function DisplaySettings() {
                 }
               }
             }}
+            data-testid="display-settings-select-theme-de-l-interface"
           >
             <option value="light">
               {t("ui.spaces.settings.DisplaySettings.clair_par_defaut_cd28e2")}
@@ -316,6 +317,7 @@ export function DisplaySettings() {
                 }
               }
             }}
+            data-testid="display-settings-select-taille-du-texte-de-l-interfa"
           >
             <option value="100">
               {t("ui.spaces.settings.DisplaySettings.100_taille_par_defaut_5289d3")}
@@ -346,6 +348,7 @@ export function DisplaySettings() {
                 }
               }
             }}
+            data-testid="display-settings-select-raccourcis-clavier-des-espac"
           >
             <option value="single_key">
               {t("ui.spaces.settings.DisplaySettings.touches_1_a_0_2a2cf3")}

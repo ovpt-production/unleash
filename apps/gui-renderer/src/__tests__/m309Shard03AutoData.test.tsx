@@ -231,7 +231,7 @@ describe("M309 shard-03-auto-data — P1 regressions", () => {
       expect(transport.commands("CreateGuidedSetupDraft")).toHaveLength(1);
     });
     await user.click(screen.getByRole("button", { name: /Étape 1/i }));
-    const goalInput = screen.getByLabelText(/Objectif de l’automatisation/i);
+    const goalInput = screen.getByTestId("automations-input-item-l2584");
     await user.clear(goalInput);
     await user.type(goalInput, "Modification locale précieuse");
 
@@ -311,7 +311,7 @@ describe("M309 shard-03-auto-data — P1 regressions", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("guided-resume-error")).not.toBeInTheDocument();
     });
-    expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveValue("Objectif confirmé");
+    expect(screen.getByTestId("automations-input-item-l2584")).toHaveValue("Objectif confirmé");
     expect(screen.getByRole("button", { name: "Enregistrer et continuer" })).toBeEnabled();
   });
 
@@ -366,14 +366,16 @@ describe("M309 shard-03-auto-data — P1 regressions", () => {
     await waitFor(() => {
       expect(transport.queries("SearchAutomations").length).toBeGreaterThanOrEqual(1);
     });
-    const csvField = screen.getByLabelText("Contenu CSV à éditer");
+    const csvField = screen.getByTestId("automation-data-tools-input-item-l2109");
     fireEvent.change(csvField, { target: { value: "id,qty\nrow-1,9\n" } });
     expect(csvField).toHaveValue("id,qty\nrow-1,9\n");
 
     // Replier puis rouvrir -> contenu local préservé (AUI-3104)
     await user.click(toggleBtn);
     await user.click(toggleBtn);
-    expect(screen.getByLabelText("Contenu CSV à éditer")).toHaveValue("id,qty\nrow-1,9\n");
+    expect(screen.getByTestId("automation-data-tools-input-item-l2109")).toHaveValue(
+      "id,qty\nrow-1,9\n",
+    );
   });
 
   it("AUI-3108: indique l'exigence de découverte avant publication et propose d'associer un reçu via un nouveau brouillon", async () => {
@@ -564,14 +566,14 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationDataTools)", () 
     // AUI-2951: 65 colonnes -> bloqué ; 64 colonnes -> conforme
     const headers65 = Array.from({ length: 65 }, (_, i) => `c${String(i + 1)}`).join(",");
     const row65 = Array.from({ length: 65 }, (_, i) => `v${String(i + 1)}`).join(",");
-    const csvArea = screen.getByLabelText("Contenu CSV à éditer");
+    const csvArea = screen.getByTestId("automation-data-tools-input-item-l2109");
     await user.click(screen.getByText(/Options avancées schéma/i));
     const schemaArea = screen.getByLabelText(/Schéma JSON des colonnes/i);
     fireEvent.change(schemaArea, { target: { value: "" } });
     fireEvent.change(csvArea, { target: { value: `${headers65}\n${row65}\n` } });
     expect(screen.getByTestId("csv-validation-issues")).toHaveTextContent(/64/);
     expect(
-      screen.getByRole("button", { name: "Enregistrer révision CSV corrigée" }),
+      screen.getByTestId("automation-data-tools-btn-enregistrer-revision-csv-cor"),
     ).toBeDisabled();
 
     // AUI-2947: en-têtes distingués par espaces -> noms accessibles distincts avec numéro de colonne
@@ -866,7 +868,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationDataTools)", () 
         target: { value: DATA_REV_A },
       },
     );
-    await user.click(screen.getByRole("button", { name: "Relire et vérifier la révision" }));
+    await user.click(screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision"));
     expect(await screen.findByTestId("csv-restored-revision")).toHaveTextContent(
       /consultation seule/i,
     );
@@ -905,10 +907,12 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationDataTools)", () 
 
     // AUI-2952 + AUI-1194: fichier local en cours de lecture bloque l'import de l'ancien contenu,
     // puis son chargement réinitialise dataRevisionId et désactive Valider
-    fireEvent.change(screen.getByLabelText("Contenu CSV à éditer"), {
+    fireEvent.change(screen.getByTestId("automation-data-tools-input-item-l2109"), {
       target: { value: "id,qty\na1,2\n" },
     });
-    expect(screen.getByRole("button", { name: "Enregistrer révision CSV corrigée" })).toBeEnabled();
+    expect(
+      screen.getByTestId("automation-data-tools-btn-enregistrer-revision-csv-cor"),
+    ).toBeEnabled();
 
     let resolveFileText: ((text: string) => void) | null = null;
     const mockFile = new File(["id,qty\nb1,5\n"], "nouveau.csv", { type: "text/csv" });
@@ -922,13 +926,15 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationDataTools)", () 
     fireEvent.change(fileInput, { target: { files: [mockFile] } });
 
     expect(
-      screen.getByRole("button", { name: "Enregistrer révision CSV corrigée" }),
+      screen.getByTestId("automation-data-tools-btn-enregistrer-revision-csv-cor"),
     ).toBeDisabled();
     await act(async () => {
       resolveFileText?.("id,qty\nb1,5\n");
       await Promise.resolve();
     });
-    expect(screen.getByLabelText("Contenu CSV à éditer")).toHaveValue("id,qty\nb1,5\n");
+    expect(screen.getByTestId("automation-data-tools-input-item-l2109")).toHaveValue(
+      "id,qty\nb1,5\n",
+    );
     expect(screen.getByRole("button", { name: "Valider données CSV" })).toBeDisabled();
   });
 });
@@ -946,7 +952,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationsSpace)", () => 
     // AUI-3105: pas de "Prêt à appliquer" sans brouillon valide
     expect(screen.queryByText(/Prêt à appliquer/i)).not.toBeInTheDocument();
     // AUI-3106: objectif ne reprend pas le texte CSV par défaut
-    expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveValue("");
+    expect(screen.getByTestId("automations-input-item-l2584")).toHaveValue("");
     // AUI-1157: aucune pastille intitulée "Lancer"
     expect(screen.queryByRole("button", { name: /Lancer/i })).not.toBeInTheDocument();
     // AUI-1156: étapes 3, 4, 5 désactivées tant qu'aucun brouillon n'est créé
@@ -1008,7 +1014,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationsSpace)", () => 
 
     render(<AutomationsSpace transport={transport} projectId={PROJECT_A} />);
     await screen.findByText("Rapprocher deux fichiers CSV");
-    const goalInput = screen.getByLabelText(/Objectif de l’automatisation/i);
+    const goalInput = screen.getByTestId("automations-input-item-l2584");
     await user.clear(goalInput);
     await user.type(goalInput, "Mon objectif personnalisé");
 
@@ -1050,7 +1056,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationsSpace)", () => 
 
     // AUI-1159: Nouvelle préparation vide l'objectif personnalisé (contrairement à Dupliquer)
     await user.click(screen.getByRole("button", { name: "Nouvelle préparation" }));
-    expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveValue(
+    expect(screen.getByTestId("automations-input-item-l2584")).toHaveValue(
       "Rapprocher deux fichiers CSV sans appel modèle",
     );
   });
@@ -1094,7 +1100,7 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationsSpace)", () => 
       />,
     );
     await waitFor(() => {
-      expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveValue("Synthèse Q4");
+      expect(screen.getByTestId("automations-input-item-l2584")).toHaveValue("Synthèse Q4");
     });
     await user.click(screen.getByRole("button", { name: /Étape 3/i }));
     await user.click(
@@ -1114,10 +1120,10 @@ describe("M309 shard-03-auto-data — P2 regressions (AutomationsSpace)", () => 
       </RuntimeContext.Provider>,
     );
     await waitFor(() => {
-      expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveValue("Synthèse Q4");
+      expect(screen.getByTestId("automations-input-item-l2584")).toHaveValue("Synthèse Q4");
     });
     expect(screen.getByTestId("guided-readonly-banner")).toBeVisible();
-    expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveAttribute("readonly");
+    expect(screen.getByTestId("automations-input-item-l2584")).toHaveAttribute("readonly");
     await user.click(screen.getByText("Détails techniques"));
     expect(screen.getByTestId("guided-draft-status-strip")).toHaveTextContent(DIGEST_A);
   });

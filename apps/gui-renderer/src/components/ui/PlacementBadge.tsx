@@ -26,16 +26,18 @@ export function resolveSovereigntyTier(
 export function PlacementBadge({
   placementClass,
   dataLocality,
+  testId = "placement-badge",
 }: {
   readonly placementClass: ProviderPlacementClass | null;
   readonly dataLocality: ProviderDataLocality | null;
+  readonly testId?: string;
 }) {
   const label = placementBadgeLabel(placementClass, dataLocality);
   const tier = resolveSovereigntyTier(placementClass, dataLocality);
   if (!label || !tier) return null;
 
   return (
-    <span className="ui-placement-badge" data-tier={tier}>
+    <span className="ui-placement-badge" data-tier={tier} data-testid={`${testId}-${tier}`}>
       {tier === "local" ? (
         <HardDrive size={12} strokeWidth={2} aria-hidden="true" />
       ) : tier === "self_hosted" ? (
@@ -48,11 +50,17 @@ export function PlacementBadge({
   );
 }
 
-export function TlsSecurityBadge({ tls }: { readonly tls: ProviderTlsSummary | null }) {
+export function TlsSecurityBadge({
+  tls,
+  testId = "tls-security-badge",
+}: {
+  readonly tls: ProviderTlsSummary | null;
+  readonly testId?: string;
+}) {
   const label = tlsBadgeLabel(tls);
   if (!label) return null;
   return (
-    <span className="ui-tls-badge">
+    <span className="ui-tls-badge" data-testid={testId}>
       <ShieldCheck size={12} strokeWidth={2} aria-hidden="true" />
       <span>{label}</span>
     </span>

@@ -50,7 +50,7 @@ describe("REQ-UI-001 — contexte partagé entre destinations", () => {
     await waitFor(() => {
       expect(transport.queries("ListMissions").at(-1)?.request.project_id).toBe(beta);
     });
-    await user.click(screen.getByRole("tab", { name: "Rapports" }));
+    await user.click(screen.getByTestId("shell-nav-tab-reports"));
     await waitFor(() => {
       expect(transport.queries("ListReports").at(-1)?.request.project_id).toBe(beta);
     });
@@ -70,7 +70,7 @@ describe("REQ-UI-001 — contexte partagé entre destinations", () => {
     });
     const user = userEvent.setup();
     render(<App transport={transport} />);
-    await user.click(screen.getByRole("tab", { name: "Paramètres" }));
+    await user.click(screen.getByTestId("shell-nav-tab-settings"));
     const scope = await screen.findByRole("combobox", { name: "Portée" });
     await user.click(scope);
     await user.keyboard("{ArrowDown}");
@@ -94,7 +94,7 @@ describe("REQ-UI-001 — contexte partagé entre destinations", () => {
     const user = userEvent.setup();
     render(<App transport={transport} />);
     await user.click(await screen.findByRole("button", { name: "Poser une question" }));
-    const question = await screen.findByRole("textbox", { name: "Votre question" });
+    const question = await screen.findByTestId("chat-composer-input");
     await waitFor(() => {
       expect(question).toHaveFocus();
     });

@@ -104,13 +104,13 @@ async function chooseProject(user: ReturnType<typeof userEvent.setup>, name: str
 }
 
 async function browseRuns(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
+  await user.click(screen.getByTestId("shell-nav-tab-workflows"));
   await chooseProject(user, "Atlas");
   return within(await screen.findByRole("region", { name: "Exécutions du projet" }));
 }
 
 async function consultRun(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
+  await user.click(screen.getByTestId("shell-nav-tab-workflows"));
   await chooseProject(user, "Atlas");
   await user.click(await screen.findByText("Ouvrir par identifiant", { exact: true }));
   await user.type(screen.getByRole("textbox", { name: "Identifiant de l’exécution" }), runId);
@@ -287,7 +287,7 @@ it("T-F005-001 (renderer) — prépare une version publiée et relit le run cré
   const user = userEvent.setup();
   render(<App agentCount={4} eventTotalCount={12} diffLineCount={20} />);
 
-  await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
+  await user.click(screen.getByTestId("shell-nav-tab-workflows"));
   await chooseProject(user, "Atlas");
   await fillRunPreparation(user);
   await user.click(screen.getByRole("button", { name: "Préparer l’exécution" }));
@@ -352,7 +352,7 @@ it("T-F005-009 (renderer) — isole une préparation incertaine et relit le mêm
   const user = userEvent.setup();
   render(<App agentCount={4} eventTotalCount={12} diffLineCount={20} />);
 
-  await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
+  await user.click(screen.getByTestId("shell-nav-tab-workflows"));
   await chooseProject(user, "Atlas");
   await fillRunPreparation(user);
   await user.click(screen.getByRole("button", { name: "Préparer l’exécution" }));
@@ -414,7 +414,7 @@ it("T-F005-008 (renderer) — transmet le prédécesseur et rend le refus explic
   const user = userEvent.setup();
   render(<App agentCount={4} eventTotalCount={12} diffLineCount={20} />);
 
-  await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
+  await user.click(screen.getByTestId("shell-nav-tab-workflows"));
   await chooseProject(user, "Atlas");
   await fillRunPreparation(user);
   const predecessor = screen.getByRole("textbox", { name: "Exécution précédente (facultatif)" });
@@ -465,7 +465,7 @@ it("T-F005-001 (renderer) — lit la version engagée et l’état du run demand
   const user = userEvent.setup();
   render(<App agentCount={4} eventTotalCount={12} diffLineCount={20} />);
 
-  await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
+  await user.click(screen.getByTestId("shell-nav-tab-workflows"));
   expect(invoke.mock.calls.some(([command]) => command === "op_get_run")).toBe(false);
   await chooseProject(user, "Atlas");
   await user.click(await screen.findByText("Ouvrir par identifiant", { exact: true }));
@@ -539,7 +539,7 @@ it("T-F005-001 (renderer) — ignore la réponse tardive après le changement de
   const user = userEvent.setup();
   render(<App agentCount={4} eventTotalCount={12} diffLineCount={20} />);
 
-  await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
+  await user.click(screen.getByTestId("shell-nav-tab-workflows"));
   await chooseProject(user, "Atlas");
   await user.click(await screen.findByText("Ouvrir par identifiant", { exact: true }));
   await user.type(screen.getByRole("textbox", { name: "Identifiant de l’exécution" }), runId);

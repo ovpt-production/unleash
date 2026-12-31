@@ -184,7 +184,7 @@ describe("Qualification concurrence Q20", () => {
     expect(applyBtn).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: /Étape 1/i }));
-    expect(screen.getByLabelText(/Objectif de l’automatisation/i)).toHaveValue(
+    expect(screen.getByTestId("automations-input-item-l2584")).toHaveValue(
       "Objectif modifié par un autre client",
     );
   });
@@ -322,7 +322,7 @@ describe("Qualification concurrence Q20", () => {
     expect(applyBtn).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: /Étape 1/i }));
-    const goal = screen.getByLabelText(/Objectif de l’automatisation/i);
+    const goal = screen.getByTestId("automations-input-item-l2584");
     const original = (goal as HTMLInputElement).value;
     delayNextRead = true;
     await user.click(
@@ -453,7 +453,7 @@ describe("Qualification concurrence Q20", () => {
     await screen.findByText(/^Rapprocher deux fichiers CSV$/);
     await user.click(screen.getByRole("button", { name: /Enregistrer et continuer/i }));
     await user.click(screen.getByRole("button", { name: /Étape 1/i }));
-    const goal = screen.getByLabelText(/Objectif de l’automatisation/i);
+    const goal = screen.getByTestId("automations-input-item-l2584");
     await user.clear(goal);
     await user.type(goal, "Modification locale à conserver");
     await user.click(screen.getByRole("button", { name: /Enregistrer et continuer/i }));
@@ -583,7 +583,7 @@ describe("Qualification concurrence Q20", () => {
     await screen.findByText(/^Rapprocher deux fichiers CSV$/);
     await user.click(screen.getByRole("button", { name: /Enregistrer et continuer/i }));
     await user.click(screen.getByRole("button", { name: /Étape 1/i }));
-    const goal = screen.getByLabelText(/Objectif de l’automatisation/i);
+    const goal = screen.getByTestId("automations-input-item-l2584");
     await user.clear(goal);
     await user.type(goal, "Objectif sauvé au recovery");
     await user.click(screen.getByRole("button", { name: /Enregistrer et continuer/i }));
@@ -685,7 +685,7 @@ describe("Qualification concurrence Q20", () => {
     await screen.findByText(/^Rapprocher deux fichiers CSV$/);
     await user.click(screen.getByRole("button", { name: /Enregistrer et continuer/i }));
     await user.click(screen.getByRole("button", { name: /Étape 1/i }));
-    const goal = screen.getByLabelText(/Objectif de l’automatisation/i);
+    const goal = screen.getByTestId("automations-input-item-l2584");
     await user.clear(goal);
     await user.type(goal, "Édition à sauvegarder");
     await user.click(screen.getByRole("button", { name: /Enregistrer et continuer/i }));

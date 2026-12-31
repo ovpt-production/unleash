@@ -271,6 +271,7 @@ function MissionMessageList({
         emptyLabel={t("ui.spaces.MissionExchanges.ce_fil_ne_contient_encore_au_e30858")}
         errorLabel={t("ui.spaces.MissionExchanges.impossible_de_charger_ce_fil_cbf53b")}
         onRetry={refresh}
+        testId="mission-exchanges-query-item-l268"
       >
         {(data) => (
           <ul className="mission-message-list">
@@ -280,7 +281,7 @@ function MissionMessageList({
                 <p>{message.body}</p>
                 {message.attachments.length > 0 ? (
                   <details className="ovpt-disclosure space-muted">
-                    <summary>
+                    <summary data-testid="mission-exchanges-disclosure-references-du-message">
                       {t("ui.spaces.MissionExchanges.references_du_message_8c26bc")}
                     </summary>
                     <ul>
@@ -294,7 +295,7 @@ function MissionMessageList({
                 ) : null}
                 {message.visibleToN2 !== null || message.technicalAuthor ? (
                   <details className="ovpt-disclosure space-muted">
-                    <summary>
+                    <summary data-testid="mission-exchanges-disclosure-details-du-message">
                       {message.technicalAuthor
                         ? t("ui.spaces.MissionExchanges.details_du_message_0581ab")
                         : t("ui.spaces.MissionExchanges.visibilite_du_message_ee13ff")}
@@ -330,6 +331,7 @@ function MissionMessageList({
               setPages(nextPages);
               pushUrlParamsState({ msgCursor: nextPages.at(-1) ?? null });
             }}
+            data-testid="mission-exchanges-btn-page-precedente"
           >
             {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
           </Button>
@@ -344,6 +346,7 @@ function MissionMessageList({
               setPages(nextPages);
               pushUrlParamsState({ msgCursor: nextCursor });
             }}
+            data-testid="mission-exchanges-btn-page-suivante"
           >
             {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
           </Button>
@@ -779,13 +782,19 @@ export function MissionExchanges({
               pushUrlParamsState({ conversation: null, msgCursor: null });
               setSelection(newConversation ? null : { missionId, conversationId: null });
             }}
+            data-testid="mission-exchanges-btn-choisir-un-fil-existant"
           >
             {newConversation
               ? t("ui.spaces.MissionExchanges.choisir_un_fil_existant_f21b26")
               : "Commencer un fil"}
           </Button>
         ) : (
-          <span className="badge badge-unknown">{t("topbar.connectionReadOnly")}</span>
+          <span
+            className="badge badge-unknown"
+            data-testid="mission-exchanges-badge-connection-read-only"
+          >
+            {t("topbar.connectionReadOnly")}
+          </span>
         )}
       </div>
       {daemonReady ? (
@@ -801,6 +810,7 @@ export function MissionExchanges({
           }
           errorLabel={t("ui.spaces.MissionExchanges.impossible_de_lire_les_conve_61de40")}
           onRetry={refresh}
+          testId="mission-exchanges-query-item-l792"
         >
           {() =>
             newConversation ? null : (
@@ -822,6 +832,7 @@ export function MissionExchanges({
                         onPress={() => {
                           setDirectConvRetry((n) => n + 1);
                         }}
+                        data-testid="mission-exchanges-btn-reessayer-la-lecture"
                       >
                         {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
                       </Button>
@@ -831,6 +842,7 @@ export function MissionExchanges({
                           pushUrlParamsState({ conversation: null, msgCursor: null });
                           setSelection(null);
                         }}
+                        data-testid="mission-exchanges-btn-ouvrir-un-autre-fil"
                       >
                         {t("ui.spaces.MissionExchanges.ouvrir_un_autre_fil_33d626")}{" "}
                       </Button>
@@ -853,12 +865,17 @@ export function MissionExchanges({
                         pushUrlParamsState({ conversation: null, msgCursor: null });
                         setSelection(null);
                       }}
+                      data-testid="mission-exchanges-btn-ouvrir-un-autre-fil-2"
                     >
                       {t("ui.spaces.MissionExchanges.ouvrir_un_autre_fil_33d626")}{" "}
                     </Button>
                   </div>
                 ) : missingRequestedConversation ? (
-                  <div className="space-error-box" role="alert">
+                  <div
+                    className="space-error-box"
+                    role="alert"
+                    data-testid="mission-exchanges-alert-item-l861"
+                  >
                     <span>
                       {t("ui.spaces.MissionExchanges.le_fil_demande_7a7992")}
                       <code className="mono">{requestedConversationId}</code>
@@ -870,13 +887,18 @@ export function MissionExchanges({
                         pushUrlParamsState({ conversation: null, msgCursor: null });
                         setSelection(null);
                       }}
+                      data-testid="mission-exchanges-btn-ouvrir-un-autre-fil-3"
                     >
                       {t("ui.spaces.MissionExchanges.ouvrir_un_autre_fil_33d626")}{" "}
                     </Button>
                   </div>
                 ) : null}
                 {needsDirectLookup && directConvRead.state === "loading" ? (
-                  <p role="status" className="space-muted">
+                  <p
+                    role="status"
+                    className="space-muted"
+                    data-testid="mission-exchanges-alert-recherche-du-fil-demande"
+                  >
                     {t("ui.spaces.MissionExchanges.recherche_du_fil_demande_78eed9")}{" "}
                   </p>
                 ) : null}
@@ -905,6 +927,7 @@ export function MissionExchanges({
                       pushUrlParamsState({ conversation: id || null, msgCursor: null });
                       setSelection(id ? { missionId, conversationId: id } : null);
                     }}
+                    testId="mission-exchanges-field-conversation"
                   />
                 ) : null}
                 {conversationsNextCursor ? (
@@ -916,11 +939,16 @@ export function MissionExchanges({
                       onPress={() => {
                         void loadMoreConversations();
                       }}
+                      data-testid="mission-exchanges-btn-charger-plus-de-fils"
                     >
                       {t("ui.spaces.MissionExchanges.charger_plus_de_fils_b1bce8")}{" "}
                     </Button>
                     {scopedExtraConvs?.error ? (
-                      <span role="alert" className="space-muted">
+                      <span
+                        role="alert"
+                        className="space-muted"
+                        data-testid="mission-exchanges-alert-impossible-de-charger-les-fi"
+                      >
                         {t("ui.spaces.MissionExchanges.impossible_de_charger_les_fi_37807d")}{" "}
                       </span>
                     ) : (
@@ -937,7 +965,10 @@ export function MissionExchanges({
           }
         </QueryStateView>
       ) : (
-        <p className="space-empty-note">
+        <p
+          className="space-empty-note"
+          data-testid="mission-exchanges-view-connectez-le-service-pour-co"
+        >
           {t("ui.spaces.MissionExchanges.connectez_le_service_pour_co_cac7d7")}
         </p>
       )}
@@ -952,7 +983,11 @@ export function MissionExchanges({
         />
       ) : null}
       {isArchived ? (
-        <div className="space-warning-box" role="status">
+        <div
+          className="space-warning-box"
+          role="status"
+          data-testid="mission-exchanges-alert-commencer-un-nouveau-fil"
+        >
           <span>{t("ui.spaces.MissionExchanges.ce_fil_est_archive_et_ne_peu_de912c")}</span>
           {!readOnlySession && projectId && mission ? (
             <Button
@@ -961,6 +996,7 @@ export function MissionExchanges({
                 pushUrlParamsState({ conversation: null, msgCursor: null });
                 setSelection({ missionId, conversationId: null });
               }}
+              data-testid="mission-exchanges-btn-commencer-un-nouveau-fil"
             >
               {t("ui.spaces.MissionExchanges.commencer_un_nouveau_fil_7df9b2")}{" "}
             </Button>
@@ -979,6 +1015,7 @@ export function MissionExchanges({
             event.preventDefault();
             sendMessage();
           }}
+          data-testid="mission-exchanges-form-item-l976"
         >
           <label className="space-field">
             <span>{t("ui.spaces.MissionExchanges.message_68f414")}</span>
@@ -995,6 +1032,7 @@ export function MissionExchanges({
                   return next;
                 });
               }}
+              data-testid="mission-exchanges-input-message-humain"
             />
           </label>
           <details
@@ -1003,20 +1041,31 @@ export function MissionExchanges({
               setShowReferences(event.currentTarget.open);
             }}
           >
-            <summary>{t("ui.spaces.ChatSpace.ajouter_une_reference_ccaa72")}</summary>
+            <summary data-testid="mission-exchanges-disclosure-ajouter-une-reference">
+              {t("ui.spaces.ChatSpace.ajouter_une_reference_ccaa72")}
+            </summary>
             {references.state === "loading" ? (
-              <p role="status" className="space-muted">
+              <p
+                role="status"
+                className="space-muted"
+                data-testid="mission-exchanges-alert-recherche-des-references-en"
+              >
                 {t("ui.spaces.MissionExchanges.recherche_des_references_en__7b8848")}{" "}
               </p>
             ) : null}
             {references.state === "error" ? (
-              <div className="space-error-box space-mb-2" role="alert">
+              <div
+                className="space-error-box space-mb-2"
+                role="alert"
+                data-testid="mission-exchanges-alert-item-l1013"
+              >
                 <span>{t("ui.spaces.MissionExchanges.impossible_de_charger_les_re_b87621")}</span>
                 <Button
                   className="control-button"
                   onPress={() => {
                     setReferencesAttempt((n) => n + 1);
                   }}
+                  data-testid="mission-exchanges-btn-retry"
                 >
                   {t("errorBoundary.retry")}{" "}
                 </Button>
@@ -1026,7 +1075,11 @@ export function MissionExchanges({
             ((references.data.coverageStatus && references.data.coverageStatus !== "complete") ||
               references.data.limitations.length > 0 ||
               referencesNextCursor !== null) ? (
-              <p className="space-muted" role="status">
+              <p
+                className="space-muted"
+                role="status"
+                data-testid="mission-exchanges-alert-couverture-des-references-pa"
+              >
                 {t("ui.spaces.MissionExchanges.couverture_des_references_pa_d81696")}{" "}
                 {references.data.limitations.length > 0
                   ? ` : ${references.data.limitations.join(" · ")}`
@@ -1045,6 +1098,7 @@ export function MissionExchanges({
                   return next;
                 });
               }}
+              testId="mission-exchanges-field-reference-citee"
             />
             {referencesNextCursor ? (
               <div className="space-actions space-mt-1">
@@ -1055,11 +1109,15 @@ export function MissionExchanges({
                   onPress={() => {
                     void loadMoreReferences();
                   }}
+                  data-testid="mission-exchanges-btn-charger-plus-de-references"
                 >
                   {t("ui.spaces.MissionExchanges.charger_plus_de_references_df6f5e")}{" "}
                 </Button>
                 {scopedExtraRefs?.error ? (
-                  <span role="alert">
+                  <span
+                    role="alert"
+                    data-testid="mission-exchanges-alert-echec-du-chargement-des-refe"
+                  >
                     {t("ui.spaces.MissionExchanges.echec_du_chargement_des_refe_4b1fa5")}
                   </span>
                 ) : null}
@@ -1071,6 +1129,7 @@ export function MissionExchanges({
               className="control-button control-button-primary"
               type="submit"
               isDisabled={!canSend}
+              data-testid="mission-exchanges-btn-envoyer-le-message"
             >
               {t("ui.spaces.MissionExchanges.envoyer_le_message_649908")}{" "}
             </Button>

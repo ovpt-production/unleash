@@ -18,7 +18,7 @@ export function CatalogHeader({
 }) {
   useI18n();
   return (
-    <header className="catalog-header">
+    <header className="catalog-header" data-testid="catalog-presentation-nav-item-l21">
       <div>
         <h1 id={id}>{title}</h1>
         <p>{description}</p>
@@ -40,7 +40,7 @@ export function CatalogDetails({
   useI18n();
   return (
     <details className={action ? "catalog-details catalog-action" : "catalog-details"}>
-      <summary>{title}</summary>
+      <summary data-testid="catalog-presentation-disclosure-item-l43">{title}</summary>
       <div className="catalog-details-body">{children}</div>
     </details>
   );

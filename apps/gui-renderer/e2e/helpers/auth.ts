@@ -171,13 +171,10 @@ export async function loginViaOidc(
   await page.goto(`${baseUrl}/`, { waitUntil: "domcontentloaded" });
 
   // If already authenticated as operator (current context or valid in-memory cookie), skip SSO redirect.
-  const navTab = page.locator("#space-tab-overview");
+  const navTab = page.getByTestId("shell-nav-tab-overview");
   const oidcButton = page.getByTestId("remote-auth-oidc-button");
 
-  await Promise.race([
-    navTab.waitFor({ state: "visible", timeout: 15_000 }).catch(() => undefined),
-    oidcButton.waitFor({ state: "visible", timeout: 15_000 }).catch(() => undefined),
-  ]);
+  await navTab.or(oidcButton).waitFor({ state: "visible", timeout: 15_000 });
 
   if (!forceFresh && (await navTab.isVisible())) {
     await waitForDaemonConnected(page);

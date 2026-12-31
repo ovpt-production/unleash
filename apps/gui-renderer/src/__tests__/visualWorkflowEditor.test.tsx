@@ -686,10 +686,14 @@ describe("REQ-UI-007 éditeur visuel de workflow", () => {
     await user.clear(title);
     await user.type(title, "Mes factures locales");
     revision = 2;
-    await user.click(screen.getByRole("button", { name: "Continuer vers la vérification" }));
+    await user.click(
+      screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
+    );
     expect(await screen.findByText(/Le brouillon a changé depuis votre ouverture/)).toBeVisible();
     expect(transport.queries("GetWorkflowDraft")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Continuer vers la vérification" })).toBeDisabled();
+    expect(
+      screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
+    ).toBeDisabled();
     expect(transport.commands("SaveWorkflowDraft")[0]?.request.expected_revision).toBe(1);
     await user.click(screen.getByRole("button", { name: "Relire la version enregistrée" }));
     expect(await screen.findByRole("textbox", { name: "Titre du workflow" })).toHaveValue(

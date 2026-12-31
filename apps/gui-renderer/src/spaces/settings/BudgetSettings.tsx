@@ -256,7 +256,10 @@ export function BudgetSettings({
               {t("ui.spaces.settings.BudgetSettings.capacite_et_quotas_entrepris_045ed0")}
             </h3>
           </div>
-          <span className="badge badge-success">
+          <span
+            className="badge badge-success"
+            data-testid="budget-settings-badge-gouverne-par-ai-guard"
+          >
             {t("ui.spaces.settings.BudgetSettings.gouverne_par_ai_guard_0271ad")}
           </span>
         </div>
@@ -271,6 +274,7 @@ export function BudgetSettings({
               target="_blank"
               rel="noopener noreferrer"
               className="control-button"
+              data-testid="budget-settings-link-item-l269"
             >
               <span>
                 {t("ui.spaces.settings.BudgetSettings.consulter_les_quotas_dans_ai_4d9d29")}
@@ -304,6 +308,7 @@ export function BudgetSettings({
           loadingLabel={t("ui.spaces.settings.BudgetSettings.lecture_de_la_capacite_135eaf")}
           errorLabel={t("ui.spaces.settings.BudgetSettings.impossible_de_lire_la_capaci_07f33c")}
           onRetry={refresh}
+          testId="budget-settings-query-item-l300"
         >
           {(loaded) => (
             <div className="ui-budget-layout">
@@ -352,6 +357,7 @@ export function BudgetSettings({
                       onChange={(event) => {
                         setPoolText(event.currentTarget.value);
                       }}
+                      data-testid="budget-settings-input-item-l343"
                     />
                   </label>
                   <Button
@@ -382,6 +388,7 @@ export function BudgetSettings({
                         },
                       });
                     }}
+                    data-testid="budget-settings-btn-enregistrer-la-capacite"
                   >
                     {t("ui.spaces.settings.BudgetSettings.enregistrer_la_capacite_e3396b")}{" "}
                   </Button>
@@ -420,7 +427,11 @@ export function BudgetSettings({
                   >
                     <span>{authorityUnavailableMessage}</span>
                     {daemon.state !== "loading" ? (
-                      <Button className="control-button" onPress={refresh}>
+                      <Button
+                        className="control-button"
+                        onPress={refresh}
+                        data-testid="budget-settings-btn-actualiser-l-etat-du-service"
+                      >
                         {t(
                           "ui.spaces.settings.BudgetSettings.actualiser_l_etat_du_service_c2a338",
                         )}{" "}
@@ -535,7 +546,11 @@ export function BudgetSettings({
           ) : null}
           <div className="space-mt-1" data-testid="model-policy-versions-status">
             {policiesReadHasError ? (
-              <div role="alert" className="space-error-box">
+              <div
+                role="alert"
+                className="space-error-box"
+                data-testid="budget-settings-alert-item-l538"
+              >
                 <span>
                   {t("ui.spaces.settings.BudgetSettings.decompte_des_versions_de_pol_003e2a")}{" "}
                   {userPolicyVersionsCount !== null
@@ -550,7 +565,11 @@ export function BudgetSettings({
                     : ""}
                   .
                 </span>
-                <Button className="control-button" onPress={refresh}>
+                <Button
+                  className="control-button"
+                  onPress={refresh}
+                  data-testid="budget-settings-btn-reessayer-la-lecture-des-pol"
+                >
                   {t("ui.spaces.settings.BudgetSettings.reessayer_la_lecture_des_pol_2abd45")}{" "}
                 </Button>
               </div>
@@ -570,7 +589,11 @@ export function BudgetSettings({
                 ]}
               />
             ) : (
-              <p role="status" className="space-muted">
+              <p
+                role="status"
+                className="space-muted"
+                data-testid="budget-settings-alert-lecture-des-versions-de-poli"
+              >
                 {t("ui.spaces.settings.BudgetSettings.lecture_des_versions_de_poli_6f0ff3")}{" "}
               </p>
             )}
@@ -618,6 +641,7 @@ export function BudgetSettings({
                   onChange={(event) => {
                     setBudgetText(event.currentTarget.value);
                   }}
+                  data-testid="budget-settings-input-item-l613"
                 />
               </label>
               <Button
@@ -658,6 +682,7 @@ export function BudgetSettings({
                     },
                   });
                 }}
+                data-testid="budget-settings-btn-enregistrer-le-budget"
               >
                 {t("ui.spaces.settings.BudgetSettings.enregistrer_le_budget_6002b2")}{" "}
               </Button>
@@ -711,7 +736,11 @@ export function BudgetSettings({
               ) : null}
             </div>
             {budgetText.trim() && budgetMicros === null ? (
-              <p role="status" className="space-subtitle">
+              <p
+                role="status"
+                className="space-subtitle"
+                data-testid="budget-settings-alert-saisissez-un-montant-positif"
+              >
                 {t("ui.spaces.settings.BudgetSettings.saisissez_un_montant_positif_9279d3")}{" "}
               </p>
             ) : readOnlySession ? (
@@ -728,7 +757,11 @@ export function BudgetSettings({
               >
                 <span>{authorityUnavailableMessage}</span>
                 {daemon.state !== "loading" ? (
-                  <Button className="control-button" onPress={refresh}>
+                  <Button
+                    className="control-button"
+                    onPress={refresh}
+                    data-testid="budget-settings-btn-actualiser-l-etat-du-service-2"
+                  >
                     {t(
                       "ui.spaces.settings.BudgetSettings.actualiser_l_etat_du_service_c2a338",
                     )}{" "}
@@ -736,14 +769,22 @@ export function BudgetSettings({
                 ) : null}
               </div>
             ) : !settings ? (
-              <div role="status" className="space-subtitle space-mt-1">
+              <div
+                role="status"
+                className="space-subtitle space-mt-1"
+                data-testid="budget-settings-alert-reessayer-la-lecture"
+              >
                 <span>
                   {settingsRead.state === "error"
                     ? t("ui.spaces.settings.BudgetSettings.lecture_des_reglages_requise_d56efe")
                     : t("ui.spaces.settings.BudgetSettings.lecture_des_reglages_en_cour_01644c")}
                 </span>
                 {settingsRead.state === "error" ? (
-                  <Button className="control-button" onPress={refresh}>
+                  <Button
+                    className="control-button"
+                    onPress={refresh}
+                    data-testid="budget-settings-btn-reessayer-la-lecture"
+                  >
                     {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
                   </Button>
                 ) : null}
@@ -764,6 +805,7 @@ export function BudgetSettings({
                 onPress={() => {
                   setProfilesAttempt((n) => n + 1);
                 }}
+                data-testid="budget-settings-btn-reessayer-les-profils"
               >
                 {t("ui.spaces.settings.BudgetSettings.reessayer_les_profils_7769ca")}{" "}
               </Button>

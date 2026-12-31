@@ -334,6 +334,7 @@ function RegistryPublishedPreview({
                 },
               });
             }}
+            data-testid="registry-preview-btn-charger-l-apercu"
           >
             {t("ui.spaces.RegistryPreview.charger_l_apercu_91c4ea")}{" "}
           </Button>
@@ -345,18 +346,23 @@ function RegistryPublishedPreview({
         </div>
       ) : null}
       {reference && !current ? (
-        <p role="status">
+        <p role="status" data-testid="registry-preview-alert-lecture-du-document">
           {t("ui.components.workflows.WorkflowRoleContract.lecture_du_document_f74989")}
         </p>
       ) : null}
       {current && "error" in current ? (
-        <div className="space-error-box" role="alert">
+        <div
+          className="space-error-box"
+          role="alert"
+          data-testid="registry-preview-alert-item-l353"
+        >
           <p>{current.error}</p>
           <Button
             className="control-button"
             onPress={() => {
               setReadAttempt((value) => value + 1);
             }}
+            data-testid="registry-preview-btn-relire-cet-export"
           >
             {t("ui.spaces.RegistryPreview.relire_cet_export_0e4b45")}{" "}
           </Button>
@@ -419,10 +425,13 @@ export function RegistryPreview({
         emptyLabel=""
         errorLabel={t("ui.spaces.RegistryPreview.le_brouillon_est_indisponibl_3db715")}
         loadingLabel={t("ui.spaces.RegistryPreview.lecture_des_consignes_27ec3d")}
+        testId="registry-preview-query-item-l416"
       >
         {(data) =>
           data.draftId !== aggregateId ? (
-            <p role="alert">{t("ui.spaces.RegistryPreview.le_brouillon_relu_ne_corresp_2588ec")}</p>
+            <p role="alert" data-testid="registry-preview-alert-le-brouillon-relu-ne-corresp">
+              {t("ui.spaces.RegistryPreview.le_brouillon_relu_ne_corresp_2588ec")}
+            </p>
           ) : data.document ? (
             <RegistryDocumentPreview document={data.document} />
           ) : (
@@ -440,6 +449,7 @@ export function RegistryPreview({
       emptyLabel=""
       errorLabel={t("ui.spaces.RegistryPreview.la_version_est_indisponible_db4d90")}
       loadingLabel={t("ui.spaces.RegistryPreview.lecture_de_la_version_812fbe")}
+      testId="registry-preview-query-item-l437"
     >
       {(version) => {
         // AUI-3411 : vérifier l'identité et le type de la version avant de choisir la source du document.
@@ -447,7 +457,7 @@ export function RegistryPreview({
         if (!identityMatches) {
           return (
             <div className="exploration-contract">
-              <p role="alert">
+              <p role="alert" data-testid="registry-preview-alert-la-version-relue-ne-correspo">
                 {t("ui.spaces.RegistryPreview.la_version_relue_ne_correspo_84256f")}
               </p>
             </div>
@@ -500,7 +510,7 @@ export function RegistryPreview({
                 readOnlySession={readOnlySession}
               />
             ) : (
-              <p role="alert">
+              <p role="alert" data-testid="registry-preview-alert-la-version-relue-ne-correspo-2">
                 {t("ui.spaces.RegistryPreview.la_version_relue_ne_correspo_84256f")}
               </p>
             )}

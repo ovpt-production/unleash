@@ -43,6 +43,7 @@ export function KnowledgeIndexAction({
             },
           });
         }}
+        data-testid="knowledge-index-action-btn-construire-l-index"
       >
         {busy
           ? "Reconstruction en cours…"

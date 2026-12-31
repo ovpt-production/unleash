@@ -108,7 +108,7 @@ describe("REQ-UI-001 — contexte explicite et navigation V2", () => {
     expect(ctxTrigger).toHaveTextContent("workspace-documents");
 
     await user.tab();
-    expect(screen.getByRole("button", { name: "Menu de navigation" })).toHaveFocus();
+    expect(screen.getByTestId("topbar-nav-menu-btn")).toHaveFocus();
     await user.tab();
     expect(ctxTrigger).toHaveFocus();
     await user.keyboard("{Enter}");
@@ -168,7 +168,7 @@ describe("REQ-UI-001 — contexte explicite et navigation V2", () => {
     );
     const nav = screen.getByRole("navigation");
     expect(within(nav).queryByRole("tab", { name: "Automatisations" })).not.toBeInTheDocument();
-    expect(within(nav).getByRole("tab", { name: "Workflows" })).toHaveAttribute(
+    expect(within(nav).getByTestId("shell-nav-tab-workflows")).toHaveAttribute(
       "aria-selected",
       "true",
     );

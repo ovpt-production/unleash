@@ -600,6 +600,7 @@ const ShellInspectorDrawer = memo(function ShellInspectorDrawer({
       className="shell-inspection inspector-disclosure"
       aria-label={t("ui.App.inspecter_la_selection_c12adf")}
       data-open={open ? "true" : "false"}
+      data-testid="app-nav-inspecter-la-selection"
     >
       <button
         ref={triggerRef}
@@ -638,6 +639,7 @@ const ShellInspectorDrawer = memo(function ShellInspectorDrawer({
               className="control-button"
               aria-label={t("ui.App.fermer_l_inspecteur_8405e9")}
               onClick={closeAndRestoreFocus}
+              data-testid="app-btn-close"
             >
               {t("shell.close")}{" "}
             </button>
@@ -2739,7 +2741,11 @@ export function App({
               </button>
             </div>
           </div>
-          <main className="ovpt-auth-gate__card" aria-labelledby="web-auth-probe-heading">
+          <main
+            className="ovpt-auth-gate__card"
+            aria-labelledby="web-auth-probe-heading"
+            data-testid="app-nav-item-l2742"
+          >
             <div className="ovpt-auth-gate__body">
               <div className="remote-auth-header">
                 <h1 id="web-auth-probe-heading" className="ovpt-auth-gate__title">
@@ -2754,13 +2760,22 @@ export function App({
                 </p>
               </div>
               {isWebAuthPending ? (
-                <div className="ovpt-auth-gate__loading" role="status" aria-live="polite">
+                <div
+                  className="ovpt-auth-gate__loading"
+                  role="status"
+                  aria-live="polite"
+                  data-testid="app-alert-item-l2757"
+                >
                   <span className="ovpt-auth-gate__spinner" aria-hidden="true" />
                   <span>{t("auth.probe.checking")}</span>
                 </div>
               ) : (
                 <>
-                  <div className="ovpt-auth-gate__alert ovpt-auth-gate__alert--danger" role="alert">
+                  <div
+                    className="ovpt-auth-gate__alert ovpt-auth-gate__alert--danger"
+                    role="alert"
+                    data-testid="app-alert-item-l2763"
+                  >
                     <Icon name="alert" />
                     <span>{t("auth.probe.unreachableAlert")}</span>
                   </div>
@@ -2769,6 +2784,7 @@ export function App({
                       type="button"
                       className="ovpt-auth-gate__cta"
                       onClick={refreshConnectedHome}
+                      data-testid="app-btn-retry"
                     >
                       {t("auth.probe.retry")}
                     </button>
@@ -2880,6 +2896,7 @@ export function App({
             handleTopBarSelect(value, null);
           }
         }}
+        testId="app-field-active-project"
       />
       <div data-testid="mobile-drawer-git-folder">
         <SmartField
@@ -2915,6 +2932,7 @@ export function App({
               if (next) handleTopBarSelect(selectedProjectId, next);
             }
           }}
+          testId="app-field-git-folder-label"
         />
       </div>
       {!isReadOnlySession && !isK8sManaged ? (
@@ -2955,6 +2973,7 @@ export function App({
             onChange={(event) => {
               handleSelectDataWorkspace(event.currentTarget.value);
             }}
+            data-testid="app-select-mobile-scope-aria"
           >
             {webAuthStatus.data_workspace_scope.authorized_workspaces.map((slug) => (
               <option key={slug} value={slug}>
@@ -3078,6 +3097,7 @@ export function App({
                           onPress={() => {
                             void handleRefreshAstFromHost();
                           }}
+                          data-testid="app-btn-refresh-render"
                         >
                           {t("shell.refreshRender")}
                         </Button>
@@ -3115,6 +3135,7 @@ export function App({
                     onPress={() => {
                       setLogoutError(null);
                     }}
+                    data-testid="app-btn-close-2"
                   >
                     {t("shell.close")}
                   </Button>
@@ -3179,6 +3200,7 @@ export function App({
                       onPress={() => {
                         setAiguardResolvedBanner(null);
                       }}
+                      data-testid="app-btn-close-3"
                     >
                       {t("shell.close")}
                     </Button>
@@ -3207,6 +3229,7 @@ export function App({
                       onPress={() => {
                         setSuiteInbound(null);
                       }}
+                      data-testid="app-btn-close-4"
                     >
                       {t("shell.close")}
                     </Button>
@@ -3224,7 +3247,10 @@ export function App({
                   }}
                 >
                   <Modal className="chat-dialog-shell" data-testid="topbar-workspace-add-modal">
-                    <Dialog aria-label={t("m321.topbar.workspaceModalTitle")}>
+                    <Dialog
+                      aria-label={t("m321.topbar.workspaceModalTitle")}
+                      data-testid="app-dialog-workspace-modal-title"
+                    >
                       <Heading slot="title">{t("m321.topbar.workspaceModalTitle")}</Heading>
                       <WorkspaceAddForm
                         transport={transport}
@@ -3302,6 +3328,7 @@ export function App({
                   tabIndex={-1}
                   className="main-column"
                   aria-label={t("shell.spaceAria", { space: destinationLabel(activeSpace) })}
+                  data-testid="app-nav-main-content"
                 >
                   {restoredContextNotice !== null ? (
                     <div
@@ -3315,6 +3342,7 @@ export function App({
                         onPress={() => {
                           setRestoredContextNotice(null);
                         }}
+                        data-testid="app-btn-close-5"
                       >
                         {t("shell.close")}
                       </Button>
@@ -3337,6 +3365,7 @@ export function App({
                           onPress={() => {
                             selectSpace(isEnterpriseMode ? "chat" : "overview");
                           }}
+                          data-testid="app-btn-open-chat"
                         >
                           {isEnterpriseMode ? t("shell.openChat") : t("shell.backToOverview")}
                         </Button>
@@ -3345,6 +3374,7 @@ export function App({
                           onPress={() => {
                             setUnknownRoutePath(null);
                           }}
+                          data-testid="app-btn-close-6"
                         >
                           {t("shell.close")}
                         </Button>
@@ -3388,6 +3418,7 @@ export function App({
                         }
                         id={`space-panel-${id}`}
                         role="tabpanel"
+                        data-testid={`space-panel-${id}`}
                         aria-labelledby={tabIsMounted ? `space-tab-${tabId}` : undefined}
                         aria-label={tabIsMounted ? undefined : destinationLabel(id)}
                         hidden={!isActive}

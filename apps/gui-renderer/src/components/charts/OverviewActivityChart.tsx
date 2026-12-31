@@ -86,7 +86,11 @@ export function OverviewActivityChart({
             </span>
           </div>
         </div>
-        <span className="ui-chart-pill" data-models-status={effectiveModelsStatus}>
+        <span
+          className="ui-chart-pill"
+          data-models-status={effectiveModelsStatus}
+          data-testid="overview-activity-chart-badge-item-l89"
+        >
           <span>{modelsPillLabel}</span>
           {modelsScopeLabel ? (
             <span className="space-muted" data-testid="overview-models-scope">

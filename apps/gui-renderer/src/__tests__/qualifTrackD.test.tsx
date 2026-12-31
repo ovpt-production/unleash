@@ -517,7 +517,7 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
       daemonOnline = false;
       triggerNextOverviewDrop = true;
       act(() => {
-        screen.getByRole("button", { name: /Actualiser la vue/i }).click();
+        screen.getByTestId("overview-btn-actualiser-la-vue").click();
       });
 
       expect(await banner.findByText(/Connexion locale · déconnecté/i)).toBeInTheDocument();
@@ -1151,7 +1151,7 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
     // Sous-onglet Affichage & Raccourcis : échelle 200 % + désactivation raccourcis 1..0
     render(<App demoMode agentCount={2} eventTotalCount={5} diffLineCount={5} />);
     await user.click(screen.getByRole("tab", { name: /^Paramètres/u }));
-    await user.click(await screen.findByRole("tab", { name: "Système & Sauvegardes" }));
+    await user.click(await screen.findByTestId("settings-tab-system"));
     await user.click(screen.getByRole("button", { name: "Affichage & raccourcis" }));
 
     await user.selectOptions(screen.getByLabelText(/Taille du texte de l'interface/i), "200");
@@ -1163,7 +1163,7 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
 
     fireEvent.keyDown(window, { key: "2" });
     expect(screen.getByRole("tabpanel", { name: "Paramètres" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Menu de navigation" }));
+    await user.click(screen.getByTestId("topbar-nav-menu-btn"));
     expect(screen.getByRole("tab", { name: /^Paramètres/u })).toHaveAttribute(
       "aria-selected",
       "true",

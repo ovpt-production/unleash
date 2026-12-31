@@ -39,49 +39,46 @@ test.describe("04 — Couverture des 12 espaces, Global Health Pill, Graphiques,
 
       if (spaceId === "agents") {
         const filter = page.getByTestId("agent-filter-input");
-        if (await filter.isVisible().catch(() => false)) {
-          await filter.fill("test-filter");
-          await filter.fill("");
-        }
+        await expect(filter).toBeVisible({ timeout: 10_000 });
+        await filter.fill("test-filter");
+        await filter.fill("");
       } else if (spaceId === "workflows") {
-        for (const subName of [/Exécutions/i, /Brouillons/i, /Automatisations/i, /Journal/i]) {
-          const tab = page.getByRole("tab", { name: subName }).first();
-          if (await tab.isVisible().catch(() => false)) {
-            await tab.click();
+        for (const subId of ["runs", "drafts", "timeline"] as const) {
+          const tab = page.getByTestId(`workflows-subnav-views-item-${subId}`);
+          await expect(tab).toBeVisible({ timeout: 10_000 });
+          await tab.click();
+          if (subId === "drafts") {
+            const autoModeBtn = page.getByTestId("workflow-mode-automations");
+            await expect(autoModeBtn).toBeVisible({ timeout: 10_000 });
+            await autoModeBtn.click();
           }
         }
       } else if (spaceId === "knowledge") {
-        const refreshKnowledge = page.getByRole("button", { name: /Actualiser les résultats/i });
-        if (await refreshKnowledge.isVisible().catch(() => false)) {
-          await refreshKnowledge.click();
-        }
+        const refreshKnowledge = page.getByTestId("knowledge-refresh-results");
+        await expect(refreshKnowledge).toBeVisible({ timeout: 10_000 });
+        await refreshKnowledge.click();
       } else if (spaceId === "reports") {
-        const refreshReports = page.getByRole("button", { name: /Actualiser/i }).first();
-        if (await refreshReports.isVisible().catch(() => false)) {
-          await refreshReports.click();
-        }
+        const refreshReports = page.getByTestId("reports-btn-actualiser");
+        await expect(refreshReports).toBeVisible({ timeout: 10_000 });
+        await refreshReports.click();
       } else if (spaceId === "skills") {
-        const refreshStudio = page.getByRole("button", { name: /Actualiser le registre/i });
-        if (await refreshStudio.isVisible().catch(() => false)) {
-          await refreshStudio.click();
-        }
+        const refreshStudio = page.getByTestId("studio-btn-actualiser-le-registre");
+        await expect(refreshStudio).toBeVisible({ timeout: 10_000 });
+        await refreshStudio.click();
       } else if (spaceId === "connectors") {
-        const refreshConnectors = page.getByRole("button", { name: /Actualiser les comptes/i });
-        if (await refreshConnectors.isVisible().catch(() => false)) {
-          await refreshConnectors.click();
-        }
+        const refreshConnectors = page.getByTestId("connectors-btn-actualiser-les-comptes");
+        await expect(refreshConnectors).toBeVisible({ timeout: 10_000 });
+        await refreshConnectors.click();
       } else if (spaceId === "settings") {
-        for (const tabName of [/Modèles IA/i, /Sécurité/i, /Budgets/i, /Système/i]) {
-          const settingsTab = page.getByRole("tab", { name: tabName }).first();
-          if (await settingsTab.isVisible().catch(() => false)) {
-            await settingsTab.click();
-          }
+        for (const tabId of ["models", "security", "capacity", "system"] as const) {
+          const settingsTab = page.getByTestId(`settings-tab-${tabId}`);
+          await expect(settingsTab).toBeVisible({ timeout: 10_000 });
+          await settingsTab.click();
         }
         // Revient sur Modèles IA pour vérifier le graphique de coûts.
-        const modelsTab = page.getByRole("tab", { name: /Modèles IA/i }).first();
-        if (await modelsTab.isVisible().catch(() => false)) {
-          await modelsTab.click();
-        }
+        const modelsTab = page.getByTestId("settings-tab-models");
+        await expect(modelsTab).toBeVisible({ timeout: 10_000 });
+        await modelsTab.click();
       }
 
       await strictGuard.assertSurfaceClean({
@@ -101,10 +98,9 @@ test.describe("04 — Couverture des 12 espaces, Global Health Pill, Graphiques,
     expect(overviewBox?.height ?? 0).toBeGreaterThan(60);
 
     const capacityChart = page.getByTestId("capacity-gauge-chart");
-    if (await capacityChart.isVisible().catch(() => false)) {
-      const capBox = await capacityChart.boundingBox();
-      expect(capBox?.width ?? 0).toBeGreaterThan(80);
-    }
+    await expect(capacityChart).toBeVisible({ timeout: 15_000 });
+    const capBox = await capacityChart.boundingBox();
+    expect(capBox?.width ?? 0).toBeGreaterThan(80);
 
     await navigateToSpace(page, "settings");
     const costChart = page.getByTestId("model-cost-chart");
@@ -114,25 +110,21 @@ test.describe("04 — Couverture des 12 espaces, Global Health Pill, Graphiques,
     expect(costBox?.height ?? 0).toBeGreaterThan(60);
 
     // Vérifie Budgets & Capacité (graphique + formulaire) et Système (Sauvegardes, Affichage, Maintenance).
-    const capacityTab = page.getByRole("tab", { name: /Budgets/i }).first();
-    if (await capacityTab.isVisible().catch(() => false)) {
-      await capacityTab.click();
-      const budgetChart = page.getByTestId("budget-allocation-chart");
-      if (await budgetChart.isVisible().catch(() => false)) {
-        const budgetBox = await budgetChart.boundingBox();
-        expect(budgetBox?.width ?? 0).toBeGreaterThan(80);
-      }
-    }
+    const capacityTab = page.getByTestId("settings-tab-capacity");
+    await expect(capacityTab).toBeVisible({ timeout: 10_000 });
+    await capacityTab.click();
+    const budgetChart = page.getByTestId("budget-allocation-chart");
+    await expect(budgetChart).toBeVisible({ timeout: 15_000 });
+    const budgetBox = await budgetChart.boundingBox();
+    expect(budgetBox?.width ?? 0).toBeGreaterThan(80);
 
-    const systemTab = page.getByRole("tab", { name: /Système/i }).first();
-    if (await systemTab.isVisible().catch(() => false)) {
-      await systemTab.click();
-      for (const subLabel of [/Sauvegardes/i, /Affichage/i, /Maintenance/i]) {
-        const subBtn = page.getByRole("tab", { name: subLabel }).first();
-        if (await subBtn.isVisible().catch(() => false)) {
-          await subBtn.click();
-        }
-      }
+    const systemTab = page.getByTestId("settings-tab-system");
+    await expect(systemTab).toBeVisible({ timeout: 10_000 });
+    await systemTab.click();
+    for (const subId of ["backups", "accessibility", "maintenance"] as const) {
+      const subBtn = page.getByTestId(`settings-flat-item-${subId}`);
+      await expect(subBtn).toBeVisible({ timeout: 10_000 });
+      await subBtn.click();
     }
 
     // Bascule Dark Mode puis restauration Light Mode.
@@ -156,16 +148,14 @@ test.describe("04 — Couverture des 12 espaces, Global Health Pill, Graphiques,
 
     // 1) Espace Activité et terminaux.
     await navigateToSpace(page, "activity");
-    const refreshSessions = page.getByRole("button", { name: /Actualiser les sessions/i });
-    if (await refreshSessions.isVisible()) {
-      await refreshSessions.click();
-    }
+    const refreshSessions = page.getByTestId("terminals-btn-actualiser-les-sessions");
+    await expect(refreshSessions).toBeVisible({ timeout: 10_000 });
+    await refreshSessions.click();
 
-    const timelineFilter = page.getByTestId("timeline-filter-input");
-    if (await timelineFilter.isVisible()) {
-      await timelineFilter.fill("project");
-      await timelineFilter.fill("");
-    }
+    const timelineFilter = page.getByTestId("timeline-filter-input").first();
+    await expect(timelineFilter).toBeVisible({ timeout: 10_000 });
+    await timelineFilter.fill("project");
+    await timelineFilter.fill("");
 
     // Persistance F5 sur l'espace Activité et terminaux.
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -180,10 +170,9 @@ test.describe("04 — Couverture des 12 espaces, Global Health Pill, Graphiques,
 
     // 2) Espace Espaces de travail (CodeMirror diff / copies Git).
     await navigateToSpace(page, "workspaces");
-    const refreshWorkspaces = page.getByRole("button", { name: /Actualiser les espaces/i });
-    if (await refreshWorkspaces.isVisible()) {
-      await refreshWorkspaces.click();
-    }
+    const refreshWorkspaces = page.getByTestId("workspaces-btn-actualiser-les-espaces");
+    await expect(refreshWorkspaces).toBeVisible({ timeout: 10_000 });
+    await refreshWorkspaces.click();
     await strictGuard.assertSurfaceClean({
       forbiddenSub: user.id,
       checkUuids: true,
@@ -193,11 +182,10 @@ test.describe("04 — Couverture des 12 espaces, Global Health Pill, Graphiques,
 
     // 3) Paramètres > Sécurité & Garde + Coffre de secrets adaptatif en mode Web.
     await navigateToSpace(page, "settings");
-    await page.getByRole("tab", { name: /Sécurité/i }).click();
-    const refreshGuard = page.getByRole("button", { name: /Actualiser les protections/i });
-    if (await refreshGuard.isVisible()) {
-      await refreshGuard.click();
-    }
+    await page.getByTestId("settings-tab-security").click();
+    const refreshGuard = page.getByTestId("guard-settings-btn-actualiser-les-protections");
+    await expect(refreshGuard).toBeVisible({ timeout: 10_000 });
+    await refreshGuard.click();
 
     await strictGuard.assertSurfaceClean({
       forbiddenSub: user.id,
@@ -206,16 +194,15 @@ test.describe("04 — Couverture des 12 espaces, Global Health Pill, Graphiques,
       checkOverflow: true,
     });
 
-    const secretsTab = page.getByRole("tab", { name: /Coffre de secrets/i });
-    if (await secretsTab.isVisible()) {
-      await secretsTab.click();
-      await strictGuard.assertSurfaceClean({
-        forbiddenSub: user.id,
-        checkUuids: true,
-        checkJargon: true,
-        checkOverflow: true,
-      });
-    }
+    const secretsTab = page.getByTestId("settings-flat-item-secrets");
+    await expect(secretsTab).toBeVisible({ timeout: 10_000 });
+    await secretsTab.click();
+    await strictGuard.assertSurfaceClean({
+      forbiddenSub: user.id,
+      checkUuids: true,
+      checkJargon: true,
+      checkOverflow: true,
+    });
   });
 
   test("Opt-In AI Logic Assist : repli gracieux hors-ligne, rédaction Zero-Secret et zéro auto-application silencieuse", async ({
@@ -252,14 +239,10 @@ test.describe("04 — Couverture des 12 espaces, Global Health Pill, Graphiques,
     await expect(assistModal).not.toContainText(syntheticToken);
 
     const fallback = page.getByTestId("ai-logic-assist-fallback");
+    const applyBtn = page.getByTestId("ai-logic-assist-apply");
     const diff = page.getByTestId("ai-logic-assist-diff");
     await expect(diff).toBeVisible();
-    const hasFallback = await fallback.isVisible().catch(() => false);
-    const hasApply = await page
-      .getByTestId("ai-logic-assist-apply")
-      .isVisible()
-      .catch(() => false);
-    expect(hasFallback || hasApply).toBe(true);
+    await expect(fallback.or(applyBtn)).toBeVisible({ timeout: 10_000 });
 
     // Annule explicitement sans auto-application silencieuse.
     await page.getByTestId("ai-logic-assist-cancel").click();
@@ -270,7 +253,7 @@ test.describe("04 — Couverture des 12 espaces, Global Health Pill, Graphiques,
     );
 
     // Ferme le wizard sans sauvegarder via le bouton explicite de fermeture.
-    await page.getByRole("button", { name: "Fermer l’assistant fournisseur" }).click();
+    await page.getByTestId("provider-setup-wizard-btn-fermer-l-assistant-fournisse").click();
     await expect(page.getByTestId("provider-wizard-modal")).toBeHidden({ timeout: 10_000 });
 
     await strictGuard.assertZeroSecretsInBrowser([user.password]);

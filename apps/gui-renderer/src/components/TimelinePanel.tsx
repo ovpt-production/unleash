@@ -384,7 +384,9 @@ function TimelineEventCaption({
             {t("ui.components.TimelinePanel.cible_d_inspection_e2c87c")}{" "}
           </span>
         ) : null}
-        <span className={`badge ${badgeClass}`}>{formatEnumLabel(item.envelope.sensitivity)}</span>
+        <span className={`badge ${badgeClass}`} data-testid="timeline-badge-item-l387">
+          {formatEnumLabel(item.envelope.sensitivity)}
+        </span>
       </>
     );
   }
@@ -534,16 +536,18 @@ function DemoTimelinePanel({
           <div className="header-meta panel-meta-offset">
             {compact ? (
               <details className="ovpt-disclosure workflow-timeline-details">
-                <summary>{t("ui.components.TimelinePanel.etat_du_journal_b37082")}</summary>
-                <span className="badge mono">
+                <summary data-testid="timeline-disclosure-etat-du-journal">
+                  {t("ui.components.TimelinePanel.etat_du_journal_b37082")}
+                </summary>
+                <span className="badge mono" data-testid="timeline-badge-curseur-sequence">
                   {t("ui.components.TimelinePanel.curseur_sequence_21dbe4")} {page.cursor.sequence}
                 </span>
-                <span className="badge">
+                <span className="badge" data-testid="timeline-badge-fenetre">
                   {t("ui.components.TimelinePanel.fenetre_8def68")}{" "}
                   {totalEvents ? pageOffset + 1 : 0}..
                   {Math.min(totalEvents, pageOffset + pageSize)}
                 </span>
-                <span className="badge">
+                <span className="badge" data-testid="timeline-badge-retard-simule-p0-en-attente">
                   {laggingCount !== null && laggingCount > 0
                     ? t("ui.components.TimelinePanel.retard_simule_p0_en_attente_8e9d9f", {
                         p0: String(laggingCount),
@@ -553,10 +557,10 @@ function DemoTimelinePanel({
               </details>
             ) : (
               <>
-                <span className="badge mono">
+                <span className="badge mono" data-testid="timeline-badge-curseur-sequence-2">
                   {t("ui.components.TimelinePanel.curseur_sequence_21dbe4")} {page.cursor.sequence}
                 </span>
-                <span className="badge">
+                <span className="badge" data-testid="timeline-badge-fenetre-2">
                   {t("ui.components.TimelinePanel.fenetre_8def68")}{" "}
                   {totalEvents ? pageOffset + 1 : 0}..
                   {Math.min(totalEvents, pageOffset + pageSize)}
@@ -596,6 +600,7 @@ function DemoTimelinePanel({
                 setPageOffset(0);
               }
             }}
+            data-testid="timeline-input-filtrer-les-evenements-du-jo"
           >
             <Label className="filter-label">
               {t("ui.components.TimelinePanel.filtrer_a7a02e")}
@@ -622,6 +627,7 @@ function DemoTimelinePanel({
                 setCommittedFilter("");
                 setPageOffset(0);
               }}
+              data-testid="timeline-btn-effacer"
             >
               {t("ui.components.AgentTreePanel.effacer_fe23de")}{" "}
             </Button>
@@ -656,12 +662,14 @@ function DemoTimelinePanel({
                         setCommittedFilter("");
                         setPageOffset(0);
                       }}
+                      data-testid="timeline-btn-effacer-le-filtre"
                     >
                       {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                     </Button>
                   ),
                 }
               : {})}
+            testId="timeline-empty-aucun-evenement-ne-correspon"
           />
         </div>
       ) : (
@@ -735,6 +743,7 @@ function DemoTimelinePanel({
             onPress={() => {
               setPageOffset(Math.max(0, pageOffset - pageSize));
             }}
+            data-testid="timeline-btn-page-precedente"
           >
             {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
           </Button>
@@ -744,6 +753,7 @@ function DemoTimelinePanel({
             onPress={() => {
               setPageOffset(Math.min(lastOffset, pageOffset + pageSize));
             }}
+            data-testid="timeline-btn-page-suivante"
           >
             {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
           </Button>
@@ -752,6 +762,7 @@ function DemoTimelinePanel({
             onPress={() => {
               setPageOffset(lastOffset);
             }}
+            data-testid="timeline-btn-fin"
           >
             {t("ui.components.TimelinePanel.fin_968079")}
             {formatLocalizedNumber(totalEvents).replace(/[\u202f\u00a0]/g, " ")})
@@ -1326,12 +1337,12 @@ function ConnectedTimelinePanel({
 
   const metadata = (
     <>
-      <span className="badge mono">
+      <span className="badge mono" data-testid="timeline-badge-curseur-sequence-3">
         {t("ui.components.TimelinePanel.curseur_sequence_21dbe4")}{" "}
         {connectionStatus === "connected" ? String(watermarkSeq) : "—"}
       </span>
       {activityRead.state === "ready" ? (
-        <span className="badge mono">
+        <span className="badge mono" data-testid="timeline-badge-executions-terminaux-issues">
           {t("ui.components.TimelinePanel.executions_7655e3")}{" "}
           {String(activityRead.data.activeRuns)} {t("ui.components.TimelinePanel.terminaux_fcd996")}{" "}
           {String(activityRead.data.activeTerminals)}{" "}
@@ -1359,39 +1370,58 @@ function ConnectedTimelinePanel({
           <div className="header-meta panel-meta-offset">
             {compact ? (
               <details className="ovpt-disclosure workflow-timeline-details">
-                <summary>{t("ui.components.TimelinePanel.etat_du_journal_b37082")}</summary>
-                <span className="badge">{compactEventCountLabel}</span>
+                <summary data-testid="timeline-disclosure-etat-du-journal-2">
+                  {t("ui.components.TimelinePanel.etat_du_journal_b37082")}
+                </summary>
+                <span className="badge" data-testid="timeline-badge-item-l1363">
+                  {compactEventCountLabel}
+                </span>
                 {metadata}
               </details>
             ) : (
               metadata
             )}
             {connectionStatus === "disconnected" || activeStreamStatus === "disconnected" ? (
-              <span className="badge badge-danger" role="status">
+              <span
+                className="badge badge-danger"
+                role="status"
+                data-testid="timeline-alert-flux-interrompu-service-deco"
+              >
                 {t("ui.components.TimelinePanel.flux_interrompu_147257")}{" "}
                 {activeDisconnectReason
                   ? ` : ${activeDisconnectReason}`
                   : t("ui.components.TimelinePanel.service_deconnecte_583cfe")}
               </span>
             ) : connectionStatus === "connected" && activeStreamStatus === "unavailable" ? (
-              <span className="badge badge-attention" role="status">
+              <span
+                className="badge badge-attention"
+                role="status"
+                data-testid="timeline-alert-flux-temps-reel-indisponible"
+              >
                 {t("ui.components.TimelinePanel.flux_temps_reel_indisponible_8cfe75")}{" "}
               </span>
             ) : laggingCount !== null && laggingCount > 0 ? (
-              <span className="badge badge-attention" role="status">
+              <span
+                className="badge badge-attention"
+                role="status"
+                data-testid="timeline-alert-flux-retarde-en-attente"
+              >
                 {t("ui.components.TimelinePanel.flux_retarde_289006")} {laggingCount}{" "}
                 {t("ui.components.TimelinePanel.en_attente_5fba9c")}{" "}
               </span>
             ) : connectionStatus === "connected" && activeStreamStatus === "live" ? (
-              <span className="badge badge-success">
+              <span
+                className="badge badge-success"
+                data-testid="timeline-badge-flux-temps-reel-actif"
+              >
                 {t("ui.components.TimelinePanel.flux_temps_reel_actif_d95308")}
               </span>
             ) : connectionStatus === "connected" ? (
-              <span className="badge" role="status">
+              <span className="badge" role="status" data-testid="timeline-alert-connexion-au-flux">
                 {t("ui.components.TimelinePanel.connexion_au_flux_935ecb")}{" "}
               </span>
             ) : (
-              <span className="badge">
+              <span className="badge" data-testid="timeline-badge-service-en-demarrage">
                 {connectionStatus === "connecting"
                   ? "Connexion…"
                   : t("ui.components.TimelinePanel.service_en_demarrage_7208c4")}
@@ -1412,6 +1442,7 @@ function ConnectedTimelinePanel({
                 setCursorHistory([]);
               }
             }}
+            data-testid="timeline-input-filtrer-les-evenements-du-jo-2"
           >
             <Label className="filter-label">
               {t("ui.components.TimelinePanel.filtrer_a7a02e")}
@@ -1447,6 +1478,7 @@ function ConnectedTimelinePanel({
                 setActiveCursor(null);
                 setCursorHistory([]);
               }}
+              data-testid="timeline-btn-effacer-2"
             >
               {t("ui.components.AgentTreePanel.effacer_fe23de")}{" "}
             </Button>
@@ -1457,7 +1489,11 @@ function ConnectedTimelinePanel({
             </span>
           ) : null}
           {shouldRead ? (
-            <Button className="control-button" onPress={handleRetry}>
+            <Button
+              className="control-button"
+              onPress={handleRetry}
+              data-testid="timeline-btn-actualiser"
+            >
               {t("ui.components.HierarchyPanel.actualiser_9d3b2a")}{" "}
             </Button>
           ) : null}
@@ -1476,7 +1512,11 @@ function ConnectedTimelinePanel({
               {t("timeline.viewDetailBtn", { sequence: activeInspectableItem.envelope.sequence })}
             </Button>
           ) : effectiveSelectedEventId && items.length > 0 ? (
-            <span className="space-muted" role="status">
+            <span
+              className="space-muted"
+              role="status"
+              data-testid="timeline-alert-evenement-selectionne-hors-d"
+            >
               {t("ui.components.TimelinePanel.evenement_selectionne_hors_d_dc58df")}{" "}
             </span>
           ) : null}
@@ -1486,7 +1526,11 @@ function ConnectedTimelinePanel({
       {degradedRecent ? (
         <div className="space-error-box" role="status" data-testid="timeline-degraded-recent">
           <span>{t("ui.components.TimelinePanel.recherche_complete_indisponi_314167")} </span>
-          <Button className="control-button" onPress={handleRetry}>
+          <Button
+            className="control-button"
+            onPress={handleRetry}
+            data-testid="timeline-btn-reessayer-la-recherche-compl"
+          >
             {t("ui.components.TimelinePanel.reessayer_la_recherche_compl_ff97ef")}{" "}
           </Button>
         </div>
@@ -1511,7 +1555,11 @@ function ConnectedTimelinePanel({
       ) : hasError ? (
         <div className="space-error-box" role="alert" data-testid="timeline-error">
           <span>{t("ui.components.TimelinePanel.journal_indisponible_impossi_171c76")}</span>
-          <Button className="control-button" onPress={handleRetry}>
+          <Button
+            className="control-button"
+            onPress={handleRetry}
+            data-testid="timeline-btn-reessayer-la-lecture"
+          >
             {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
           </Button>
         </div>
@@ -1532,6 +1580,7 @@ function ConnectedTimelinePanel({
                 ? t("ui.components.TimelinePanel.essayez_un_autre_mot_cle_ou__7cbbe6")
                 : t("ui.components.TimelinePanel.les_actions_et_executions_du_e317d8")
             }
+            testId="timeline-empty-aucun-evenement-ne-correspon-2"
           />
         </div>
       ) : (
@@ -1649,6 +1698,7 @@ function ConnectedTimelinePanel({
               setCursorHistory((hist) => hist.slice(0, -1));
               setActiveCursor(prevCursor);
             }}
+            data-testid="timeline-btn-page-precedente-2"
           >
             {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
           </Button>
@@ -1678,6 +1728,7 @@ function ConnectedTimelinePanel({
                   : undefined);
               setActiveCursor({ cursor: nextCursor, beforeSequence });
             }}
+            data-testid="timeline-btn-page-suivante-2"
           >
             {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
           </Button>
@@ -1716,7 +1767,11 @@ function ConnectedTimelinePanel({
             <code className="mono">{inspectedEventId}</code>
             {t("ui.components.TimelinePanel.est_introuvable_sur_cette_pa_2edde3")}{" "}
           </span>
-          <Button className="control-button" onPress={closeInspector}>
+          <Button
+            className="control-button"
+            onPress={closeInspector}
+            data-testid="timeline-btn-close"
+          >
             {t("shell.close")}{" "}
           </Button>
         </div>
@@ -1803,7 +1858,9 @@ export function TimelinePanel({
 
   if (!enabled && connectionStatus === "connected") {
     return (
-      <p role="status">{t("ui.components.TimelinePanel.lecture_du_journal_en_attent_6e83df")}</p>
+      <p role="status" data-testid="timeline-alert-lecture-du-journal-en-attent">
+        {t("ui.components.TimelinePanel.lecture_du_journal_en_attent_6e83df")}
+      </p>
     );
   }
 

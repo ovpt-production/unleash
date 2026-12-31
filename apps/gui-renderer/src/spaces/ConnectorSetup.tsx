@@ -451,6 +451,7 @@ export function ConnectorSetup({
             className="control-button control-button-primary"
             isDisabled={!canRenewOAuth}
             onPress={renewSelectedOAuth}
+            data-testid="connector-setup-btn-renouveler-l-autorisation"
           >
             {t("ui.spaces.ConnectorSetup.renouveler_l_autorisation_51ec08")}{" "}
           </Button>
@@ -491,6 +492,7 @@ export function ConnectorSetup({
               }
             }}
             disabled={busy || commandBlocked}
+            testId="connector-setup-field-fournisseur-documentaire"
           />
           {provider === "notion" ? (
             <SmartField
@@ -502,6 +504,7 @@ export function ConnectorSetup({
                 setNotionAuthMode(nextMode);
               }}
               disabled={busy || commandBlocked}
+              testId="connector-setup-field-connexion-notion"
             />
           ) : null}
           {secretFlow ? (
@@ -522,6 +525,7 @@ export function ConnectorSetup({
                   ? t("ui.spaces.ConnectorSetup.lecture_des_references_en_ec_bf3796")
                   : t("ui.spaces.ConnectorSetup.aucune_reference_de_connecte_419da7")
               }
+              testId="connector-setup-field-item-l508"
             />
           ) : null}
           {!secretFlow ? (
@@ -536,6 +540,7 @@ export function ConnectorSetup({
                 }
               }}
               disabled={busy || commandBlocked}
+              testId="connector-setup-field-profil-client"
             />
           ) : null}
           {!secretFlow && profile === "bring_your_own" ? (
@@ -546,6 +551,7 @@ export function ConnectorSetup({
               onValueChange={setCustomProfile}
               allowCustomValue
               disabled={busy || commandBlocked}
+              testId="connector-setup-field-reference-du-profil-personna"
             />
           ) : null}
         </div>
@@ -568,7 +574,11 @@ export function ConnectorSetup({
           <div className="space-error-box" role="alert" data-testid="connector-refs-error">
             <span>{t("ui.spaces.ConnectorSetup.impossible_de_lire_les_refer_0bf473")}</span>
             {onRetryRefs ? (
-              <Button className="control-button" onPress={onRetryRefs}>
+              <Button
+                className="control-button"
+                onPress={onRetryRefs}
+                data-testid="connector-setup-btn-reessayer-la-lecture-des-ref"
+              >
                 {t("ui.spaces.ConnectorSetup.reessayer_la_lecture_des_ref_864891")}{" "}
               </Button>
             ) : null}
@@ -582,7 +592,12 @@ export function ConnectorSetup({
                   {aiGuardProvidersUrl ? (
                     <>
                       {" "}
-                      <a href={aiGuardProvidersUrl} target="_blank" rel="noopener noreferrer">
+                      <a
+                        href={aiGuardProvidersUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="connector-setup-link-ouvrir-ai-guard"
+                      >
                         {t("ui.components.CloudProviderProfileForm.ouvrir_ai_guard_69a169")}{" "}
                       </a>
                     </>
@@ -606,6 +621,7 @@ export function ConnectorSetup({
                   onPress={() => {
                     setNotionAuthMode("oauth_pkce");
                   }}
+                  data-testid="connector-setup-btn-passer-a-l-autorisation-dans"
                 >
                   {t("ui.spaces.ConnectorSetup.passer_a_l_autorisation_dans_2f529d")}{" "}
                 </Button>
@@ -614,7 +630,9 @@ export function ConnectorSetup({
           </div>
         ) : null}
         <details className="ovpt-disclosure">
-          <summary>{t("ui.spaces.ConnectorSetup.options_d_authentification_b85879")}</summary>
+          <summary data-testid="connector-setup-disclosure-options-d-authentification">
+            {t("ui.spaces.ConnectorSetup.options_d_authentification_b85879")}
+          </summary>
           <div className="ovpt-disclosure__body space-stack">
             {knownScopes.length > 0 ? (
               <SmartField
@@ -633,6 +651,7 @@ export function ConnectorSetup({
                   }
                 }}
                 disabled={busy || commandBlocked}
+                testId="connector-setup-field-ajouter-une-autorisation-con"
               />
             ) : null}
             {scopes.length > 0 ? (
@@ -654,6 +673,7 @@ export function ConnectorSetup({
                           if (scope === lastScope) setLastScope("");
                         }}
                         isDisabled={busy || commandBlocked}
+                        data-testid="connector-setup-btn-retirer"
                       >
                         {t("ui.components.workflows.AutomationDataTools.retirer_54ec24")}{" "}
                       </Button>
@@ -680,6 +700,7 @@ export function ConnectorSetup({
                 }}
                 placeholder={t("ui.spaces.ConnectorSetup.separez_les_valeurs_par_des__17f64b")}
                 disabled={busy || commandBlocked}
+                data-testid="connector-setup-input-item-l675"
               />
             </label>
           </div>
@@ -689,6 +710,7 @@ export function ConnectorSetup({
             className="control-button control-button-primary"
             isDisabled={!canConnect}
             onPress={connect}
+            data-testid="connector-setup-btn-connecter-avec-la-reference"
           >
             {secretFlow
               ? t("ui.spaces.ConnectorSetup.connecter_avec_la_reference_db9dc6")

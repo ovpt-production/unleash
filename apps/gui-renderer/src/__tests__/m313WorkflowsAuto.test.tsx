@@ -325,7 +325,7 @@ describe("M313 — AutomationsSpace, AutomationDataTools & Workflows", () => {
       />,
     );
 
-    const textarea = screen.getByLabelText("Contenu CSV à éditer");
+    const textarea = screen.getByTestId("automation-data-tools-input-item-l2109");
     fireEvent.change(textarea, { target: { value: largeCsv } });
 
     const firstQtyInput = await screen.findByLabelText("Cellule L1 qty");
@@ -667,7 +667,9 @@ describe("M313 — AutomationsSpace, AutomationDataTools & Workflows", () => {
     expect(screen.queryByTestId("workflow-validation-report")).not.toBeInTheDocument();
 
     // Revient sur la vérification sans aucune modification du brouillon
-    await user.click(screen.getByRole("button", { name: "Continuer vers la vérification" }));
+    await user.click(
+      screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
+    );
     const publishBtnAfter = screen.getByRole("button", { name: "Publier version" });
     expect(publishBtnAfter).toBeDisabled();
 

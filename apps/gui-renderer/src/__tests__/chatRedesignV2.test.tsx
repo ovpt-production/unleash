@@ -222,7 +222,7 @@ describe("T-F014-004 · conversation IA réelle projetée", () => {
       onOpenJourney,
     };
     const first = render(<ChatSpace {...props} />);
-    await user.type(screen.getByRole("textbox", { name: "Votre question" }), "Une vraie question");
+    await user.type(screen.getByTestId("chat-composer-input"), "Une vraie question");
     await user.click(screen.getByRole("button", { name: "Envoyer" }));
     await screen.findByText("Message enregistré.");
     expect(transport.commands("SendHumanMessage")[0]?.request.payload).toMatchObject({
@@ -336,7 +336,7 @@ describe("T-F014-004 · conversation IA réelle projetée", () => {
       },
     });
     render(<ChatSpace transport={transport} projectId={project} onConfigureModel={vi.fn()} />);
-    const composer = screen.getByRole("textbox", { name: "Votre question" });
+    const composer = screen.getByTestId("chat-composer-input");
     await user.type(composer, "Question refusée");
     await user.click(screen.getByRole("button", { name: "Envoyer" }));
     expect(await screen.findByText("Le message a été refusé.")).toBeVisible();
@@ -574,10 +574,7 @@ describe("T-F014-004 · conversation IA réelle projetée", () => {
       project_id: project,
       payload: { scope_kind: "project", scope_id: project },
     });
-    await user.type(
-      screen.getByRole("textbox", { name: "Votre question" }),
-      "Avec mon modèle choisi",
-    );
+    await user.type(screen.getByTestId("chat-composer-input"), "Avec mon modèle choisi");
     await user.click(screen.getByRole("button", { name: "Envoyer" }));
     await waitFor(() => {
       expect(transport.commands("SendHumanMessage")).toHaveLength(1);
@@ -604,7 +601,7 @@ describe("T-F014-004 · conversation IA réelle projetée", () => {
       },
     });
     render(<ChatSpace transport={transport} projectId={project} onConfigureModel={vi.fn()} />);
-    await user.type(screen.getByRole("textbox", { name: "Votre question" }), "Quelle version ?");
+    await user.type(screen.getByTestId("chat-composer-input"), "Quelle version ?");
     expect(screen.getByRole("button", { name: "Envoyer" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Choisir un modèle" }));
     expect(
@@ -654,10 +651,7 @@ describe("T-F014-004 · conversation IA réelle projetée", () => {
     });
     render(<ChatSpace transport={transport} projectId={project} onConfigureModel={vi.fn()} />);
     await screen.findByRole("button", { name: /Choisir un modèle, local-test-version-3/ });
-    await user.type(
-      screen.getByRole("textbox", { name: "Votre question" }),
-      "La suite sur la même version",
-    );
+    await user.type(screen.getByTestId("chat-composer-input"), "La suite sur la même version");
     await user.click(screen.getByRole("button", { name: "Envoyer" }));
     await waitFor(() => {
       expect(transport.commands("SendHumanMessage")).toHaveLength(1);
@@ -686,7 +680,7 @@ describe("T-F014-004 · conversation IA réelle projetée", () => {
       commands: { SendHumanMessage: receipt },
     });
     render(<ChatSpace transport={transport} projectId={project} onConfigureModel={vi.fn()} />);
-    const composer = screen.getByRole("textbox", { name: "Votre question" });
+    const composer = screen.getByTestId("chat-composer-input");
     await user.type(composer, "Une réponse longue");
     await user.click(await screen.findByRole("button", { name: /Choisir un modèle, local-test/ }));
     await user.click(screen.getByText("Options de réponse"));

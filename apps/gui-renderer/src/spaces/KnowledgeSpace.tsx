@@ -822,7 +822,7 @@ export function KnowledgeSpace({
             ))}
           </ul>
         ) : (
-          <p className="catalog-empty">
+          <p className="catalog-empty" data-testid="knowledge-view-la-recherche-sera-disponible">
             {data.freshness === "unavailable" || data.coverage === "unavailable"
               ? t("ui.spaces.KnowledgeSpace.la_recherche_sera_disponible_a5f029")
               : data.coverage === "partial" ||
@@ -864,6 +864,7 @@ export function KnowledgeSpace({
                     };
                   });
                 }}
+                data-testid="knowledge-btn-page-precedente"
               >
                 {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
               </Button>
@@ -881,6 +882,7 @@ export function KnowledgeSpace({
                     cursorProjectId: activeProject,
                   }));
                 }}
+                data-testid="knowledge-btn-premiere-page"
               >
                 {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
               </Button>
@@ -899,6 +901,7 @@ export function KnowledgeSpace({
                     cursorProjectId: activeProject,
                   }));
                 }}
+                data-testid="knowledge-btn-page-suivante"
               >
                 {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
               </Button>
@@ -929,7 +932,7 @@ export function KnowledgeSpace({
         }
       />
       {!activeProject ? (
-        <div className="catalog-empty">
+        <div className="catalog-empty" data-testid="knowledge-view-selectionnez-un-projet-pour">
           {t("ui.spaces.KnowledgeSpace.selectionnez_un_projet_pour__81d2b5")}{" "}
         </div>
       ) : (
@@ -966,6 +969,7 @@ export function KnowledgeSpace({
                     };
                   });
                 }}
+                testId="knowledge-field-rechercher-dans-la-connaissa"
               />
               <SmartField
                 label={t("ui.spaces.KnowledgeSpace.type_de_resultat_f37ed3")}
@@ -980,6 +984,7 @@ export function KnowledgeSpace({
                     cursorProjectId: activeProject,
                   }));
                 }}
+                testId="knowledge-field-type-de-resultat"
               />
             </div>
             <div className="space-actions">
@@ -997,7 +1002,11 @@ export function KnowledgeSpace({
               ) : null}
             </div>
             {knowledgeRefreshing ? (
-              <p role="status" className="catalog-caption">
+              <p
+                role="status"
+                className="catalog-caption"
+                data-testid="knowledge-alert-actualisation-des-resultats"
+              >
                 {t("ui.spaces.KnowledgeSpace.actualisation_des_resultats_7834fd")}{" "}
               </p>
             ) : null}
@@ -1011,6 +1020,7 @@ export function KnowledgeSpace({
                   emptyLabel=""
                   loadingLabel={t("ui.spaces.KnowledgeSpace.recherche_en_cours_a16747")}
                   errorLabel={t("ui.spaces.KnowledgeSpace.impossible_de_charger_l_inde_1969f7")}
+                  testId="knowledge-query-item-l1008"
                 >
                   {(data) => renderKnowledgeResults(data)}
                 </QueryStateView>
@@ -1042,6 +1052,7 @@ export function KnowledgeSpace({
                         cursorProjectId: activeProject,
                       }));
                     }}
+                    data-testid="knowledge-btn-page-precedente-2"
                   >
                     {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                   </Button>
@@ -1056,6 +1067,7 @@ export function KnowledgeSpace({
                       cursorProjectId: activeProject,
                     }));
                   }}
+                  data-testid="knowledge-btn-revenir-a-la-premiere-page"
                 >
                   {t("ui.spaces.KnowledgeSpace.revenir_a_la_premiere_page_4118aa")}{" "}
                 </Button>
@@ -1066,6 +1078,7 @@ export function KnowledgeSpace({
           <aside
             className="catalog-pane"
             aria-label={t("ui.spaces.KnowledgeSpace.sources_du_projet_072a92")}
+            data-testid="knowledge-nav-reauth-title-depot-git-et-co"
           >
             <h3>{t("ui.spaces.KnowledgeSpace.sources_du_projet_072a92")}</h3>
             {expiredAccounts.length > 0 ? (
@@ -1138,7 +1151,9 @@ export function KnowledgeSpace({
                 setResourcesOpen(event.currentTarget.open);
               }}
             >
-              <summary>{t("ui.spaces.KnowledgeSpace.documents_connectes_93a13d")}</summary>
+              <summary data-testid="knowledge-disclosure-documents-connectes">
+                {t("ui.spaces.KnowledgeSpace.documents_connectes_93a13d")}
+              </summary>
               {activeAccounts.length > 1 ? (
                 <SmartField
                   label={t("ui.spaces.KnowledgeSpace.compte_connecteur_2bed56")}
@@ -1155,6 +1170,7 @@ export function KnowledgeSpace({
                       setSelectedConnectorAccountId(id);
                     }
                   }}
+                  testId="knowledge-field-compte-connecteur"
                 />
               ) : null}
               {noActiveConnectorAccounts ? (
@@ -1182,6 +1198,7 @@ export function KnowledgeSpace({
                     emptyLabel={t("ui.spaces.KnowledgeSpace.aucun_document_connecte_a_ce_0ddf78")}
                     errorLabel={t("ui.spaces.KnowledgeSpace.impossible_de_consulter_les__b7ee32")}
                     onRetry={refreshResources}
+                    testId="knowledge-query-item-l1179"
                   >
                     {(page) => (
                       <>
@@ -1214,6 +1231,7 @@ export function KnowledgeSpace({
                                     history: prev.history.slice(0, -1),
                                   }));
                                 }}
+                                data-testid="knowledge-btn-page-precedente-3"
                               >
                                 {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                               </Button>
@@ -1224,6 +1242,7 @@ export function KnowledgeSpace({
                                 onPress={() => {
                                   setResourcesPagination({ cursor: null, history: [] });
                                 }}
+                                data-testid="knowledge-btn-premiere-page-2"
                               >
                                 {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                               </Button>
@@ -1238,6 +1257,7 @@ export function KnowledgeSpace({
                                     history: [...prev.history, prev.cursor],
                                   }));
                                 }}
+                                data-testid="knowledge-btn-page-suivante-2"
                               >
                                 {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                               </Button>
@@ -1254,6 +1274,7 @@ export function KnowledgeSpace({
                         onPress={() => {
                           setResourcesPagination({ cursor: null, history: [] });
                         }}
+                        data-testid="knowledge-btn-revenir-a-la-premiere-page-d"
                       >
                         {t("ui.spaces.ConnectorsSpace.revenir_a_la_premiere_page_d_7cf170")}{" "}
                       </Button>
@@ -1272,6 +1293,7 @@ export function KnowledgeSpace({
                   emptyLabel={t("ui.spaces.KnowledgeSpace.aucune_copie_git_observee_b2ff6f")}
                   errorLabel={t("ui.spaces.KnowledgeSpace.impossible_d_observer_le_dep_b3863d")}
                   onRetry={refreshGit}
+                  testId="knowledge-query-item-l1269"
                 >
                   {(items) => (
                     <ul className="catalog-list">

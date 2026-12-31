@@ -736,7 +736,10 @@ export function CloudProviderProfileForm({
               {t("ui.components.CloudProviderProfileForm.fournisseurs_gouvernes_par_v_a108ab")}{" "}
             </h3>
           </div>
-          <span className="badge badge-success">
+          <span
+            className="badge badge-success"
+            data-testid="cloud-provider-profile-form-badge-politique-entreprise-active"
+          >
             {t("ui.components.CloudProviderProfileForm.politique_entreprise_active_418128")}
           </span>
         </div>
@@ -771,7 +774,13 @@ export function CloudProviderProfileForm({
     : t("ui.components.CloudProviderProfileForm.enregistrer_le_profil_f563d0");
 
   return (
-    <form className="provider-create" aria-labelledby={titleId} onSubmit={submit} noValidate>
+    <form
+      className="provider-create"
+      aria-labelledby={titleId}
+      onSubmit={submit}
+      noValidate
+      data-testid="cloud-provider-profile-form-form-mode-web-sans-canal-de-cle-n"
+    >
       <h3 id={titleId}>
         {hideCloudWithoutNativeChannel
           ? t("ui.components.CloudProviderProfileForm.nouveau_profil_auto_heberge__21a2ec")
@@ -794,6 +803,7 @@ export function CloudProviderProfileForm({
               target="_blank"
               rel="noopener noreferrer"
               className="control-button"
+              data-testid="cloud-provider-profile-form-link-ouvrir-ai-guard"
             >
               {t("ui.components.CloudProviderProfileForm.ouvrir_ai_guard_69a169")}{" "}
             </a>
@@ -811,6 +821,7 @@ export function CloudProviderProfileForm({
               const next = visibleProviders.find(({ kind }) => kind === event.currentTarget.value);
               if (next) selectProvider(next);
             }}
+            data-testid="cloud-provider-profile-form-select-item-l806"
           >
             {visibleProviders.map(({ kind, name }) => (
               <option key={kind} value={kind}>
@@ -842,9 +853,14 @@ export function CloudProviderProfileForm({
                   setVertexProjectId(nextProject);
                   setEndpoint(buildVertexEndpoint(nextProject, vertexRegion));
                 }}
+                data-testid="cloud-provider-profile-form-input-item-l828"
               />
               {fieldErrors.vertexProject ? (
-                <small id={`${titleId}-vertex-err`} role="alert">
+                <small
+                  id={`${titleId}-vertex-err`}
+                  role="alert"
+                  data-testid="cloud-provider-profile-form-alert-item-l847"
+                >
                   {fieldErrors.vertexProject}
                 </small>
               ) : null}
@@ -862,6 +878,7 @@ export function CloudProviderProfileForm({
                   setVertexRegion(nextRegion);
                   setEndpoint(buildVertexEndpoint(vertexProjectId, nextRegion));
                 }}
+                data-testid="cloud-provider-profile-form-input-region-vertex-ai"
               />
             </label>
           </>
@@ -883,9 +900,14 @@ export function CloudProviderProfileForm({
             onChange={(event) => {
               setEndpoint(event.currentTarget.value);
             }}
+            data-testid="cloud-provider-profile-form-input-item-l873"
           />
           {fieldErrors.endpoint ? (
-            <small id={`${titleId}-endpoint-err`} role="alert">
+            <small
+              id={`${titleId}-endpoint-err`}
+              role="alert"
+              data-testid="cloud-provider-profile-form-alert-item-l888"
+            >
               {fieldErrors.endpoint}
             </small>
           ) : null}
@@ -898,6 +920,7 @@ export function CloudProviderProfileForm({
           required
           disabled={submission.state !== "editing"}
           onValueChange={setModel}
+          testId="cloud-provider-profile-form-field-modele"
         />
         {baseSuggestedModels.length > 0 ? (
           <div
@@ -913,6 +936,7 @@ export function CloudProviderProfileForm({
                 onPress={() => {
                   setModel(suggested);
                 }}
+                data-testid="cloud-provider-profile-form-btn-item-l909"
               >
                 {suggested}
               </Button>
@@ -938,6 +962,7 @@ export function CloudProviderProfileForm({
                   setInputPrice(event.currentTarget.value);
                 }}
                 required
+                data-testid="cloud-provider-profile-form-input-item-l928"
               />
               <small id={`${titleId}-input-price-hint`} className="space-muted">
                 {t(
@@ -945,7 +970,11 @@ export function CloudProviderProfileForm({
                 )}{" "}
               </small>
               {fieldErrors.inputPrice ? (
-                <small id={`${titleId}-input-price-err`} role="alert">
+                <small
+                  id={`${titleId}-input-price-err`}
+                  role="alert"
+                  data-testid="cloud-provider-profile-form-alert-item-l948"
+                >
                   {fieldErrors.inputPrice}
                 </small>
               ) : null}
@@ -967,6 +996,7 @@ export function CloudProviderProfileForm({
                   setOutputPrice(event.currentTarget.value);
                 }}
                 required
+                data-testid="cloud-provider-profile-form-input-item-l957"
               />
               <small id={`${titleId}-output-price-hint`} className="space-muted">
                 {t(
@@ -974,7 +1004,11 @@ export function CloudProviderProfileForm({
                 )}{" "}
               </small>
               {fieldErrors.outputPrice ? (
-                <small id={`${titleId}-output-price-err`} role="alert">
+                <small
+                  id={`${titleId}-output-price-err`}
+                  role="alert"
+                  data-testid="cloud-provider-profile-form-alert-item-l977"
+                >
                   {fieldErrors.outputPrice}
                 </small>
               ) : null}
@@ -995,9 +1029,14 @@ export function CloudProviderProfileForm({
                   setValidUntil(event.currentTarget.value);
                 }}
                 required
+                data-testid="cloud-provider-profile-form-input-item-l986"
               />
               {fieldErrors.validUntil ? (
-                <small id={`${titleId}-valid-until-err`} role="alert">
+                <small
+                  id={`${titleId}-valid-until-err`}
+                  role="alert"
+                  data-testid="cloud-provider-profile-form-alert-item-l1000"
+                >
                   {fieldErrors.validUntil}
                 </small>
               ) : null}
@@ -1006,7 +1045,7 @@ export function CloudProviderProfileForm({
         ) : null}
       </fieldset>
       <details className="local-disclosure provider-tls-section">
-        <summary>
+        <summary data-testid="cloud-provider-profile-form-disclosure-securite-reseau-tls-prive-ca">
           {t("ui.components.CloudProviderProfileForm.securite_reseau_tls_prive_ca_92c03c")}
         </summary>
         <fieldset className="provider-create-fields" disabled={submission.state !== "editing"}>
@@ -1021,6 +1060,7 @@ export function CloudProviderProfileForm({
                   changePlacement(value);
                 }
               }}
+              data-testid="cloud-provider-profile-form-select-item-l1015"
             >
               <option value="external_cloud" disabled={!hasNativeSecretChannel}>
                 {t("ui.components.CloudProviderProfileForm.cloud_externe_public_https_57d65b")}{" "}
@@ -1043,6 +1083,7 @@ export function CloudProviderProfileForm({
                   setAuthMode(value);
                 }
               }}
+              data-testid="cloud-provider-profile-form-select-item-l1037"
             >
               <option value="secret_ref" disabled={!hasNativeSecretChannel}>
                 {t("ui.components.CloudProviderProfileForm.cle_api_coffre_securise_a64f22")}{" "}
@@ -1065,6 +1106,7 @@ export function CloudProviderProfileForm({
                   setPricingMode(value);
                 }
               }}
+              data-testid="cloud-provider-profile-form-select-item-l1059"
             >
               <option value="user_declared">
                 {t("ui.components.CloudProviderProfileForm.tarifs_declares_usd_1m_jeton_9c45fb")}
@@ -1090,6 +1132,7 @@ export function CloudProviderProfileForm({
               onChange={(event) => {
                 setMaxInflightInput(event.currentTarget.value);
               }}
+              data-testid="cloud-provider-profile-form-input-concurrent-runs-title"
             />
           </label>
           {!isRemoteWebSession ? (
@@ -1105,6 +1148,7 @@ export function CloudProviderProfileForm({
                   onChange={(event) => {
                     setCaCertFile(event.currentTarget.value);
                   }}
+                  data-testid="cloud-provider-profile-form-input-certificat-d-autorite-privee"
                 />
               </label>
               <label>
@@ -1118,6 +1162,7 @@ export function CloudProviderProfileForm({
                   onChange={(event) => {
                     setClientCertFile(event.currentTarget.value);
                   }}
+                  data-testid="cloud-provider-profile-form-input-certificat-client-tls-mutuel"
                 />
               </label>
               <label>
@@ -1131,6 +1176,7 @@ export function CloudProviderProfileForm({
                   onChange={(event) => {
                     setClientKeyFile(event.currentTarget.value);
                   }}
+                  data-testid="cloud-provider-profile-form-input-cle-privee-client-tls-mutuel"
                 />
               </label>
             </>
@@ -1145,6 +1191,7 @@ export function CloudProviderProfileForm({
               onChange={(event) => {
                 setExtraHeadersText(event.currentTarget.value);
               }}
+              data-testid="cloud-provider-profile-form-input-en-tetes-http-personnalises"
             />
           </label>
         </fieldset>

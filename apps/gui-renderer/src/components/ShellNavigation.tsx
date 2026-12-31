@@ -247,6 +247,7 @@ export const ShellNavigation = memo(function ShellNavigation({
       <a
         key={id}
         id={"space-tab-" + id}
+        data-testid={`shell-nav-tab-${id}`}
         ref={(el) => {
           if (el) {
             tabs.current.set(id, el);
@@ -293,6 +294,7 @@ export const ShellNavigation = memo(function ShellNavigation({
       id="shell-navigation"
       className="sidebar-nav"
       aria-label={t("nav.mainAria")}
+      data-testid="shell-nav"
       data-enterprise-mode={isUnifiedNav ? "true" : undefined}
     >
       <span id={skillsDescId} className="sr-only">
@@ -301,7 +303,12 @@ export const ShellNavigation = memo(function ShellNavigation({
       {narrow && (
         <div className="drawer-header" data-testid="mobile-drawer-brand">
           <BrandLogo theme={theme} size="sm" />
-          <button className="drawer-close" type="button" onClick={onClose}>
+          <button
+            className="drawer-close"
+            type="button"
+            data-testid="shell-nav-close-btn"
+            onClick={onClose}
+          >
             {t("nav.closeMenu")}
           </button>
         </div>
@@ -381,6 +388,7 @@ export const ShellNavigation = memo(function ShellNavigation({
           aria-label={t("nav.navigationAria")}
           aria-orientation="vertical"
           className="nav-list"
+          data-testid="shell-nav-tablist"
         >
           {sectionDefs.map((section) => (
             <div key={section.titleKey} className="nav-section" role="presentation">
@@ -466,7 +474,9 @@ export const ShellNavigation = memo(function ShellNavigation({
       }}
     >
       <Modal className="navigation-modal">
-        <Dialog aria-label={t("nav.drawerDialogAria")}>{nav}</Dialog>
+        <Dialog aria-label={t("nav.drawerDialogAria")} data-testid="shell-nav-drawer-dialog">
+          {nav}
+        </Dialog>
       </Modal>
     </ModalOverlay>
   );

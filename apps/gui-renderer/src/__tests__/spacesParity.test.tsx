@@ -204,7 +204,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     fireEvent.keyDown(tabs[2] as HTMLElement, { key: "End" });
     expect(tabs[11]).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("app-live-status")).toHaveTextContent(/Espace actif : Paramètres/i);
-    await screen.findByRole("tab", { name: "Sécurité & Garde" });
+    await screen.findByTestId("settings-tab-security");
 
     fireEvent.keyDown(tabs[11] as HTMLElement, { key: "Home" });
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");
@@ -938,13 +938,13 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     await user.click(screen.getByRole("button", { name: "Créer le brouillon" }));
     expect(transport.commands("CreateSkillDraft")).toHaveLength(1);
 
-    await user.click(screen.getByRole("button", { name: "Vérifier le brouillon" }));
+    await user.click(screen.getByTestId("skill-draft-editor-btn-verifier-le-brouillon"));
     expect(transport.commands("ValidateSkill")).toHaveLength(1);
 
     await user.click(screen.getByRole("combobox", { name: "Reçu de découverte" }));
     await user.keyboard("{ArrowDown}");
     await user.click(await screen.findByRole("option", { name: "Création consignée" }));
-    const publishSkillBtn = screen.getByRole("button", { name: "Publier la compétence" });
+    const publishSkillBtn = screen.getByTestId("skill-draft-editor-btn-publier-la-competence");
     await waitFor(() => {
       expect(publishSkillBtn).toBeEnabled();
     });
@@ -1540,7 +1540,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     expect(await screen.findByRole("heading", { name: "Profils de modèles" })).toBeInTheDocument();
     expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
 
-    await user.click(screen.getByRole("tab", { name: "Sécurité & Garde" }));
+    await user.click(screen.getByTestId("settings-tab-security"));
     const isolation = screen.getByRole("region", { name: "Mode d’isolation" });
     expect(await within(isolation).findByText("Strict · confinement OS")).toBeVisible();
     expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
@@ -1560,7 +1560,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
     expect(screen.getByRole("button", { name: "Appliquer le mode standard" })).toBeVisible();
 
     // SetSettings user/default doit envoyer aggregate_id = authority_generation et revision lue
-    await user.click(screen.getByRole("tab", { name: "Budgets & Capacité" }));
+    await user.click(screen.getByTestId("settings-tab-capacity"));
     const capacity = screen.getByRole("region", { name: "Capacité des exécutions" });
     expect(await within(capacity).findByText("5 / 50")).toBeVisible();
     await user.click(within(capacity).getByRole("button", { name: "Enregistrer la capacité" }));
@@ -1585,7 +1585,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
       },
     });
 
-    await user.click(screen.getByRole("tab", { name: "Sécurité & Garde" }));
+    await user.click(screen.getByTestId("settings-tab-security"));
     await user.click(screen.getByRole("button", { name: "Coffre de secrets" }));
     expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: "Importer un secret" }));
@@ -1620,7 +1620,7 @@ describe("F014 — Accessibilité WAI-ARIA, palette modale, aria-live permanent 
 
     // Test dans SettingsSpace (Maintenance) : tiroir structuré masqué par défaut (M321 LEV-11) puis activé via Mode diagnostic IPC
     const firstRender = render(<SettingsSpace transport={transport} />);
-    await user.click(screen.getByRole("tab", { name: "Système & Sauvegardes" }));
+    await user.click(screen.getByTestId("settings-tab-system"));
     await user.click(screen.getByRole("button", { name: "Maintenance" }));
     expect(screen.queryByText("Commandes avancées", { selector: "summary" })).toBeNull();
 

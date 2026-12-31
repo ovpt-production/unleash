@@ -118,7 +118,9 @@ async function review(
       createdDraft={{ id: draft, source, nonce: 1 }}
     />,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Continuer vers la vérification" }));
+  fireEvent.click(
+    await screen.findByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"),
+  );
   fireEvent.click(await screen.findByRole("button", { name: "Valider brouillon" }));
   const simulate = screen.getByRole("button", { name: "Simuler (fixtures)" });
   await waitFor(() => {

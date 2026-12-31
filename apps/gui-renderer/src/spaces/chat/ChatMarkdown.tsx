@@ -36,10 +36,15 @@ export function CopyText({
         onPress={() => {
           void copy();
         }}
+        data-testid="chat-markdown-btn-item-l34"
       >
         {label}
       </Button>
-      {feedback ? <span role="status">{feedback}</span> : null}
+      {feedback ? (
+        <span role="status" data-testid="chat-markdown-alert-item-l42">
+          {feedback}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -94,6 +99,7 @@ function InlineContent({
             aria-describedby={newTabHintId}
             target="_blank"
             rel="noopener noreferrer"
+            data-testid="chat-markdown-link-item-l86"
           >
             <InlineContent nodes={node.children} newTabHintId={newTabHintId} />
           </a>
@@ -273,7 +279,11 @@ export function ChatMarkdown({ body, transport }: { body: string; transport: Tra
       </span>
       <Blocks blocks={parsed.ast.blocks} newTabHintId={newTabHintId} />
       {parsed.ast.truncated ? (
-        <p role="status" className="chat-muted">
+        <p
+          role="status"
+          className="chat-muted"
+          data-testid="chat-markdown-alert-mise-en-forme-limitee-a-la-t"
+        >
           {t("ui.spaces.chat.ChatMarkdown.mise_en_forme_limitee_a_la_t_739257")}{" "}
         </p>
       ) : null}

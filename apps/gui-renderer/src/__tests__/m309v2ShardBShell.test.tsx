@@ -1178,7 +1178,7 @@ describe("M309 v2 Shard B — Core Shell, Routing, TopBar, Auth, Palette, Health
     expect(inspectorBtn).toHaveFocus();
 
     // AUI-4672 : choix dans la palette déplace le focus hors de la TopBar vers la destination
-    const paletteTrigger = screen.getByRole("button", { name: /Palette de commandes/i });
+    const paletteTrigger = screen.getByTestId("topbar-command-palette-btn");
     await user.click(paletteTrigger);
     const paletteSearch = await screen.findByRole("combobox");
     await user.type(paletteSearch, "Automatisations");
@@ -1211,7 +1211,7 @@ describe("M309 v2 Shard B — Core Shell, Routing, TopBar, Auth, Palette, Health
       return list;
     });
     render(<App demoMode />);
-    await user.click(screen.getByRole("button", { name: "Menu de navigation" }));
+    await user.click(screen.getByTestId("topbar-nav-menu-btn"));
     expect(await screen.findByRole("button", { name: "Fermer le menu" })).toBeVisible();
     fireEvent.keyDown(window, { key: "2", code: "Digit2" });
     await waitFor(() => {
