@@ -244,13 +244,13 @@ function decodeTopBarWorktrees(value: unknown) {
 function formatHeaderConnectionLabel(state: ConnectionNoticeState): string {
   switch (state) {
     case "connected":
-      return "connecté";
+      return t("connection.connected");
     case "daemon non prêt":
-      return "service en transition";
+      return t("connection.transitioning");
     case "disconnected":
-      return "déconnecté";
+      return t("connection.disconnected");
     case "connecting":
-      return "connexion…";
+      return t("connection.connecting");
   }
 }
 

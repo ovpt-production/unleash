@@ -133,6 +133,7 @@ const KNOWN_APP_PREFIXES: readonly string[] = [
   "scribe-dam-standalone",
   "dam-standalone",
   "scribe-standalone",
+  "ws-ai-guard-airgap",
   "ai-guard-airgap",
   "unleash-airgap",
   "aifm-airgap",
@@ -143,6 +144,7 @@ const KNOWN_APP_PREFIXES: readonly string[] = [
   "insights-hector",
   "app-hector",
   "ops-console",
+  "ws-ai-guard",
   "ai-guard",
   "unleash",
   "aifm",
@@ -230,7 +232,15 @@ export function resolveOvptSuiteContext(options: {
   const overrides = options.overrides ?? {};
 
   const local = isIpOrLocalhost(hostname);
-  const parts = hostname.split(".").filter(Boolean);
+  const rawParts = hostname.split(".").filter(Boolean);
+  // Strip optional per-workspace subdomain prefix `w-<hex>.` (e.g. `w-a1b2c3d4.ws-ai-guard.*`)
+  const parts =
+    rawParts.length >= 4 &&
+    /^w-[0-9a-f]+$/i.test(rawParts[0] ?? "") &&
+    rawParts[1] !== undefined &&
+    (KNOWN_APP_PREFIXES.includes(rawParts[1]) || rawParts[1].startsWith("ws-ai-guard"))
+      ? rawParts.slice(1)
+      : rawParts;
   const first = parts[0];
   const second = parts[1];
 

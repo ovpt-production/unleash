@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { resolveOvptSuiteContext } from "../components/suite/ovptSuiteContext";
 import { t } from "../i18n";
 import { formatLocalizedNumber, getDateTimeFormatter } from "../i18n/formatters";
 import {
@@ -250,10 +251,47 @@ export function resolveAiGuardConsoleUrl(
   return null;
 }
 
-/** Résout de manière sûre l'URL publique de l'Atelier Compétences AIFM (`/skills`). */
+function isAiGuardHostUrl(rawUrl: string): boolean {
+  try {
+    const hostname = new URL(rawUrl).hostname.toLowerCase();
+    const labels = hostname.split(".").filter(Boolean);
+    return labels.some(
+      (label) =>
+        label === "ai-guard" ||
+        label === "ws-ai-guard" ||
+        label.startsWith("ai-guard-") ||
+        label.startsWith("ws-ai-guard-"),
+    );
+  } catch {
+    return true;
+  }
+}
+
+function normalizeAifmSkillsEndpoint(baseOrSkillsUrl: string): string | null {
+  const safe = sanitizeScribePublicUrl(baseOrSkillsUrl);
+  if (safe === null || isAiGuardHostUrl(safe)) {
+    return null;
+  }
+  return safe.endsWith("/skills") ? safe : `${safe}/skills`;
+}
+
+/**
+ * Résout de manière sûre l'URL publique de l'Atelier Compétences AIFM (`/skills`).
+ *
+ * Priorité stricte (`M322 FB-02`) :
+ * 1. Override runtime explicite (`catalog.aifm_skills_url`, `remoteSession.aifm_skills_url`,
+ *    `skills_sync_status.aifm_skills_url`), en rejetant toute URL pointant vers `ai-guard` ou
+ *    `ws-ai-guard`.
+ * 2. Dérivation dynamique depuis la localisation courante via `resolveOvptSuiteContext`
+ *    (`ws-ai-guard.<env>` → `https://aifm.<env>/skills`, `ws-ai-guard-airgap.<env>` → `https://aifm-airgap.<env>/skills`).
+ * 3. En dernier recours (ex. localhost en test), résolution de suite depuis `return_url` via
+ *    `resolveOvptSuiteContext` (uniquement vers `byId.aifm`, jamais `${return_url.origin}/skills`
+ *    sur un hôte `ai-guard`).
+ */
 export function resolveAifmSkillsUrl(
   remoteSession: WebAuthStatus | null | undefined,
   catalog?: SyncedSkillsCatalog | null,
+  locationOverride?: Pick<Location, "protocol" | "hostname" | "port">,
 ): string | null {
   const candidates = [
     catalog?.aifm_skills_url,
@@ -263,11 +301,46 @@ export function resolveAifmSkillsUrl(
   for (const candidate of candidates) {
     if (typeof candidate === "string") {
       const safe = sanitizeScribePublicUrl(candidate);
-      if (safe !== null) {
+      if (safe !== null && !isAiGuardHostUrl(safe)) {
         return safe;
       }
     }
   }
+
+  const suiteCtx = resolveOvptSuiteContext({
+    currentApp: "unleash",
+    ...(locationOverride ? { location: locationOverride } : {}),
+  });
+  if (suiteCtx.byId.aifm) {
+    const derived = normalizeAifmSkillsEndpoint(suiteCtx.byId.aifm);
+    if (derived !== null) {
+      return derived;
+    }
+  }
+
+  const rawReturn = remoteSession?.persistent_workspace?.return_url;
+  if (typeof rawReturn === "string") {
+    const safeReturn = sanitizeHttpsUrl(rawReturn);
+    if (safeReturn !== null) {
+      try {
+        const parsed = new URL(safeReturn);
+        const returnSuite = resolveOvptSuiteContext({
+          currentApp: "unleash",
+          location: {
+            protocol: parsed.protocol,
+            hostname: parsed.hostname,
+            port: parsed.port,
+          },
+        });
+        if (returnSuite.byId.aifm) {
+          return normalizeAifmSkillsEndpoint(returnSuite.byId.aifm);
+        }
+      } catch {
+        return null;
+      }
+    }
+  }
+
   return null;
 }
 

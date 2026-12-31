@@ -257,6 +257,13 @@ impl GuardAdapterConfigBuilder {
         self
     }
 
+    /// Indique si le builder opte pour `approval_v1` avec préférence `unleash.guard.v1.1`.
+    #[must_use]
+    pub fn is_approval_v1_preferred(&self) -> bool {
+        self.allow_approval_v1
+            && self.preferred_contract_version.as_deref() == Some(CONTRACT_VERSION_V1_1)
+    }
+
     /// Configure le profil de mapping des obligations.
     #[must_use]
     pub fn mapping_profile(mut self, profile: GuardMappingProfile) -> Self {

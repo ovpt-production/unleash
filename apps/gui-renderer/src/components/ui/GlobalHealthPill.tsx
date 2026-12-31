@@ -606,60 +606,72 @@ export function GlobalHealthPill({
           aria-label={t("ui.components.ui.GlobalHealthPill.diagnostic_de_sante_global_835db7")}
           data-testid="global-health-popover"
         >
-          <div className="ui-health-popover-head">
-            <strong>
-              {t("ui.components.ui.GlobalHealthPill.sante_de_votre_environnement_9a4b45")}
-            </strong>
-            <span className="ui-health-overall-badge" data-tone={summary.overallTone}>
-              {summary.overallTone === "ok"
-                ? t("health.overallOk")
-                : summary.overallTone === "warn"
-                  ? t("health.overallWarn")
-                  : t("health.overallError")}
-            </span>
-          </div>
-          <div
-            className="ui-health-popover-head"
-            data-testid="global-health-freshness"
-            data-stale={summary.hasProbeError ? "true" : undefined}
-          >
-            <span className="space-muted" role={summary.hasProbeError ? "status" : undefined}>
-              {summary.hasProbeError ? (
-                lastCheckedAtMs !== null ? (
-                  <>
-                    {t("ui.components.ui.GlobalHealthPill.lecture_en_erreur_fraicheur__bf4bdf")}{" "}
-                    <HumanTime value={lastCheckedAtMs} />)
-                  </>
-                ) : (
-                  t("ui.components.ui.GlobalHealthPill.lecture_en_erreur_fraicheur__515690")
-                )
-              ) : lastCheckedAtMs !== null ? (
-                <>
-                  {t("ui.components.ui.GlobalHealthPill.derniere_verification_1f1732")}{" "}
-                  <HumanTime value={lastCheckedAtMs} />
-                </>
-              ) : enabled ? (
-                t("auth.verifying")
-              ) : (
-                t("ui.components.ui.GlobalHealthPill.diagnostic_en_veille_a50502")
-              )}
-            </span>
-            {enabled ? (
-              <Button
-                className="control-button ui-health-jump"
-                data-testid="global-health-refresh"
-                aria-label={t(
-                  "ui.components.ui.GlobalHealthPill.actualiser_le_diagnostic_glo_1060d9",
-                )}
-                onPress={() => {
-                  setLocalRefresh((n) => n + 1);
-                }}
+          <header className="ui-health-header">
+            <div className="ui-health-popover-head">
+              <h2 className="ui-health-title">
+                {t("ui.components.ui.GlobalHealthPill.sante_de_votre_environnement_9a4b45")}
+              </h2>
+              <span className="ui-health-overall-badge" data-tone={summary.overallTone}>
+                <span
+                  className="ui-health-dot"
+                  data-tone={summary.overallTone}
+                  aria-hidden="true"
+                />
+                <span>
+                  {summary.overallTone === "ok"
+                    ? t("health.overallOk")
+                    : summary.overallTone === "warn"
+                      ? t("health.overallWarn")
+                      : t("health.overallError")}
+                </span>
+              </span>
+            </div>
+            <div
+              className="ui-health-meta"
+              data-testid="global-health-freshness"
+              data-stale={summary.hasProbeError ? "true" : undefined}
+            >
+              <span
+                className="ui-health-freshness-text"
+                role={summary.hasProbeError ? "status" : undefined}
               >
-                <RefreshCw size={12} strokeWidth={2} aria-hidden="true" />
-                <span>{t("ui.components.HierarchyPanel.actualiser_9d3b2a")}</span>
-              </Button>
-            ) : null}
-          </div>
+                {summary.hasProbeError ? (
+                  lastCheckedAtMs !== null ? (
+                    <>
+                      {t("ui.components.ui.GlobalHealthPill.lecture_en_erreur_fraicheur__bf4bdf")}{" "}
+                      <HumanTime value={lastCheckedAtMs} />)
+                    </>
+                  ) : (
+                    t("ui.components.ui.GlobalHealthPill.lecture_en_erreur_fraicheur__515690")
+                  )
+                ) : lastCheckedAtMs !== null ? (
+                  <>
+                    {t("ui.components.ui.GlobalHealthPill.derniere_verification_1f1732")}{" "}
+                    <HumanTime value={lastCheckedAtMs} />
+                  </>
+                ) : enabled ? (
+                  t("auth.verifying")
+                ) : (
+                  t("ui.components.ui.GlobalHealthPill.diagnostic_en_veille_a50502")
+                )}
+              </span>
+              {enabled ? (
+                <Button
+                  className="ui-health-refresh-btn"
+                  data-testid="global-health-refresh"
+                  aria-label={t(
+                    "ui.components.ui.GlobalHealthPill.actualiser_le_diagnostic_glo_1060d9",
+                  )}
+                  onPress={() => {
+                    setLocalRefresh((n) => n + 1);
+                  }}
+                >
+                  <RefreshCw size={13} strokeWidth={2} aria-hidden="true" />
+                  <span>{t("ui.components.HierarchyPanel.actualiser_9d3b2a")}</span>
+                </Button>
+              ) : null}
+            </div>
+          </header>
 
           <ul className="ui-health-list">
             <li
@@ -667,10 +679,18 @@ export function GlobalHealthPill({
               data-testid="global-health-status-unleash"
               data-tone={summary.unleashTone}
             >
-              <Activity size={15} strokeWidth={1.85} aria-hidden="true" />
+              <span
+                className="ui-health-row-icon"
+                data-tone={summary.unleashTone}
+                aria-hidden="true"
+              >
+                <Activity size={16} strokeWidth={1.85} />
+              </span>
               <div className="ui-health-row-body">
                 <div className="ui-health-row-head">
-                  <strong id={unleashTitleId}>{t("shell.serviceUnleash")}</strong>
+                  <strong id={unleashTitleId} className="ui-health-row-title">
+                    {t("shell.serviceUnleash")}
+                  </strong>
                   <span
                     className="ui-health-row-tone"
                     data-tone={summary.unleashTone}
@@ -684,7 +704,7 @@ export function GlobalHealthPill({
                     <span>{formatLocalToneLabel(summary.unleashTone)}</span>
                   </span>
                 </div>
-                <span>{summary.unleashLabel}</span>
+                <span className="ui-health-row-desc">{summary.unleashLabel}</span>
               </div>
               {connectionState === "disconnected" || summary.unleashTone === "error" ? (
                 <Button
@@ -714,10 +734,12 @@ export function GlobalHealthPill({
               data-testid="global-health-status-guard"
               data-tone={summary.guardTone}
             >
-              <ShieldCheck size={15} strokeWidth={1.85} aria-hidden="true" />
+              <span className="ui-health-row-icon" data-tone={summary.guardTone} aria-hidden="true">
+                <ShieldCheck size={16} strokeWidth={1.85} />
+              </span>
               <div className="ui-health-row-body">
                 <div className="ui-health-row-head">
-                  <strong id={guardTitleId}>
+                  <strong id={guardTitleId} className="ui-health-row-title">
                     {t("ui.components.ui.GlobalHealthPill.garde_de_securite_794648")}
                   </strong>
                   <span
@@ -733,7 +755,7 @@ export function GlobalHealthPill({
                     <span>{formatLocalToneLabel(summary.guardTone)}</span>
                   </span>
                 </div>
-                <span>{summary.guardLabel}</span>
+                <span className="ui-health-row-desc">{summary.guardLabel}</span>
               </div>
               <Button
                 className="control-button ui-health-jump"
@@ -745,7 +767,7 @@ export function GlobalHealthPill({
                 }}
               >
                 <span>{t("ui.components.HierarchyPanel.ouvrir_42c077")}</span>
-                <ArrowRight size={12} strokeWidth={2} aria-hidden="true" />
+                <ArrowRight size={13} strokeWidth={2} aria-hidden="true" />
               </Button>
             </li>
 
@@ -754,10 +776,16 @@ export function GlobalHealthPill({
               data-testid="global-health-status-models"
               data-tone={summary.modelsTone}
             >
-              <Cpu size={15} strokeWidth={1.85} aria-hidden="true" />
+              <span
+                className="ui-health-row-icon"
+                data-tone={summary.modelsTone}
+                aria-hidden="true"
+              >
+                <Cpu size={16} strokeWidth={1.85} />
+              </span>
               <div className="ui-health-row-body">
                 <div className="ui-health-row-head">
-                  <strong id={modelsTitleId}>
+                  <strong id={modelsTitleId} className="ui-health-row-title">
                     {t("ui.components.ui.GlobalHealthPill.modeles_ia_efc4e1")}
                   </strong>
                   <span
@@ -773,7 +801,7 @@ export function GlobalHealthPill({
                     <span>{formatLocalToneLabel(summary.modelsTone)}</span>
                   </span>
                 </div>
-                <span>{summary.modelsLabel}</span>
+                <span className="ui-health-row-desc">{summary.modelsLabel}</span>
               </div>
               {enterpriseManaged ? (
                 aiGuardProvidersUrl ? (
@@ -790,7 +818,7 @@ export function GlobalHealthPill({
                     }}
                   >
                     <span>AI-Guard</span>
-                    <ArrowRight size={12} strokeWidth={2} aria-hidden="true" />
+                    <ArrowRight size={13} strokeWidth={2} aria-hidden="true" />
                   </a>
                 ) : (
                   <Button
@@ -802,7 +830,7 @@ export function GlobalHealthPill({
                     }}
                   >
                     <span>{t("ui.components.ui.GlobalHealthPill.consulter_48eb49")}</span>
-                    <ArrowRight size={12} strokeWidth={2} aria-hidden="true" />
+                    <ArrowRight size={13} strokeWidth={2} aria-hidden="true" />
                   </Button>
                 )
               ) : (
@@ -833,18 +861,18 @@ export function GlobalHealthPill({
                       ? t("ui.components.ui.GlobalHealthPill.gerer_c6fe5d")
                       : t("ui.components.ui.GlobalHealthPill.ajouter_87c57e")}
                   </span>
-                  <ArrowRight size={12} strokeWidth={2} aria-hidden="true" />
+                  <ArrowRight size={13} strokeWidth={2} aria-hidden="true" />
                 </Button>
               )}
             </li>
           </ul>
 
           {enterpriseManaged ? (
-            <div className="ui-health-connection-section" data-testid="enterprise-quota-summary">
+            <div className="ui-health-quota-card" data-testid="enterprise-quota-summary">
               <strong className="ui-health-connection-heading">
                 {t("m321.budgets.enterpriseQuotaTitle")}
               </strong>
-              <p className="space-muted">{t("m321.budgets.enterpriseQuotaHint")}</p>
+              <p className="ui-health-quota-hint">{t("m321.budgets.enterpriseQuotaHint")}</p>
               <AiGuardBlockCta kind="quota" compact />
             </div>
           ) : null}
@@ -856,8 +884,13 @@ export function GlobalHealthPill({
               data-tone={runtime.sseConnected ? "ok" : "warn"}
               data-unauthenticated-warning={unauthenticatedRemote ? "true" : undefined}
             >
-              <Wifi size={13} strokeWidth={2} aria-hidden="true" />
-              <span>
+              <Wifi
+                size={14}
+                strokeWidth={2}
+                className="ui-health-web-footer-icon"
+                aria-hidden="true"
+              />
+              <span className="ui-health-web-footer-text">
                 {webAccessLabel} {t("ui.components.ui.GlobalHealthPill.flux_temps_reel_a70d09")}{" "}
                 {runtime.sseConnected
                   ? t("ui.components.ui.GlobalHealthPill.synchronise_7b168d")

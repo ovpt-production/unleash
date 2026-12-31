@@ -445,16 +445,48 @@ impl HttpGuardAdapter {
     pub async fn probe_health_wire(&self) -> Result<GuardHealthResponse, GuardAdapterError> {
         let request_id = self.next_request_id()?;
         let url = self.endpoint_url("health")?;
-        let req_builder = self.client.get(url);
+        let mut active_contract = self.active_eval_contract_version();
 
         tracing::debug!(
             request_id = %request_id,
-            contract_version = %self.config.contract_version(),
+            contract_version = %active_contract,
             "sonde santé AI-Guard HTTP"
         );
 
-        let (text, hmac_key_id) = self.send_and_read_bounded(req_builder, &request_id).await?;
-        if self.config.contract_version() == CONTRACT_VERSION_V1_1 {
+        let mut reply = self
+            .send_and_read_bounded_reply_with_contract(
+                self.client.get(url.clone()),
+                &request_id,
+                &active_contract,
+            )
+            .await?;
+
+        if active_contract == DEFAULT_CONTRACT_VERSION
+            && self.config.preferred_contract_version() == Some(CONTRACT_VERSION_V1_1)
+            && is_strict_v1_1_contract_rejection(&reply)
+        {
+            let retry_request_id = self.next_request_id()?;
+            active_contract = String::from(CONTRACT_VERSION_V1_1);
+            tracing::debug!(
+                request_id = %retry_request_id,
+                contract_version = %active_contract,
+                "sonde santé AI-Guard HTTP : bascule immédiate sur contrat v1.1 (pair v1.1 strict)"
+            );
+            reply = self
+                .send_and_read_bounded_reply_with_contract(
+                    self.client.get(url),
+                    &retry_request_id,
+                    &active_contract,
+                )
+                .await?;
+        }
+
+        if reply.status != StatusCode::OK {
+            return Err(map_http_error_status(&reply, &active_contract));
+        }
+
+        let (text, hmac_key_id) = (reply.body, reply.hmac_key_id);
+        if active_contract == CONTRACT_VERSION_V1_1 {
             let parsed = GuardHealthResponseV1_1::parse_strict(&text)?;
             self.verify_response_hmac(hmac_key_id.as_deref(), |key| parsed.verify_hmac(key))?;
             if parsed.schema_version != CONTRACT_VERSION_V1_1 {
@@ -493,15 +525,15 @@ impl HttpGuardAdapter {
 
         self.verify_response_hmac(hmac_key_id.as_deref(), |key| parsed.verify_hmac(key))?;
 
-        if parsed.schema_version != self.config.contract_version() {
+        if parsed.schema_version != active_contract {
             return Err(GuardAdapterError::IncompatibleProtocol {
-                expected: self.config.contract_version().to_owned(),
+                expected: active_contract.clone(),
                 observed: sanitize_observed_version(&parsed.schema_version),
             });
         }
-        if parsed.contract_version != self.config.contract_version() {
+        if parsed.contract_version != active_contract {
             return Err(GuardAdapterError::IncompatibleProtocol {
-                expected: self.config.contract_version().to_owned(),
+                expected: active_contract,
                 observed: sanitize_observed_version(&parsed.contract_version),
             });
         }
@@ -649,19 +681,6 @@ impl HttpGuardAdapter {
         Ok(())
     }
 
-    async fn send_and_read_bounded_reply(
-        &self,
-        req_builder: reqwest::RequestBuilder,
-        request_id: &str,
-    ) -> Result<BoundedHttpReply, GuardAdapterError> {
-        self.send_and_read_bounded_reply_with_contract(
-            req_builder,
-            request_id,
-            self.config.contract_version(),
-        )
-        .await
-    }
-
     async fn send_and_read_bounded_reply_with_contract(
         &self,
         mut req_builder: reqwest::RequestBuilder,
@@ -690,17 +709,30 @@ impl HttpGuardAdapter {
         }
         let max_bytes = self.config.max_response_bytes();
 
+        let endpoint_host = self.config.endpoint().host_str().unwrap_or("unknown");
         let fut = async {
             let mut response = req_builder.send().await.map_err(|err| {
                 if err.is_timeout() {
+                    tracing::warn!(
+                        request_id = %request_id,
+                        contract_version = %contract_version,
+                        endpoint_host = %endpoint_host,
+                        transport_error_kind = "timeout",
+                        timeout_ms,
+                        "échec transport AI-Guard : délai expiré"
+                    );
                     GuardAdapterError::Timeout { timeout_ms }
-                } else if err.is_connect() {
-                    GuardAdapterError::Transport {
-                        detail: String::from("endpoint AI-Guard injoignable ou connexion refusée"),
-                    }
                 } else {
+                    let (kind, detail) = classify_transport_error(&err);
+                    tracing::warn!(
+                        request_id = %request_id,
+                        contract_version = %contract_version,
+                        endpoint_host = %endpoint_host,
+                        transport_error_kind = %kind,
+                        "{detail}"
+                    );
                     GuardAdapterError::Transport {
-                        detail: String::from("erreur transport HTTP/TLS AI-Guard"),
+                        detail: String::from(detail),
                     }
                 }
             })?;
@@ -976,6 +1008,51 @@ impl HttpGuardAdapter {
         })
     }
 
+    async fn fetch_capabilities_reply(
+        &self,
+        url: Url,
+    ) -> Result<(BoundedHttpReply, &str, bool), GuardPortError> {
+        let request_id = self
+            .next_request_id()
+            .map_err(GuardAdapterError::into_guard_port_error)?;
+        let mut negotiated_contract = self.config.contract_version();
+        let mut retried_v1_1 = false;
+        let mut reply = self
+            .send_and_read_bounded_reply_with_contract(
+                self.client.get(url.clone()),
+                &request_id,
+                negotiated_contract,
+            )
+            .await
+            .map_err(GuardAdapterError::into_guard_port_error)?;
+
+        if negotiated_contract == DEFAULT_CONTRACT_VERSION
+            && self.config.preferred_contract_version() == Some(CONTRACT_VERSION_V1_1)
+            && is_strict_v1_1_contract_rejection(&reply)
+        {
+            let retry_request_id = self
+                .next_request_id()
+                .map_err(GuardAdapterError::into_guard_port_error)?;
+            negotiated_contract = CONTRACT_VERSION_V1_1;
+            retried_v1_1 = true;
+            tracing::debug!(
+                request_id = %retry_request_id,
+                contract_version = %negotiated_contract,
+                "GET /v1/capabilities : nouvelle tentative sur contrat v1.1 (pair v1.1 strict)"
+            );
+            reply = self
+                .send_and_read_bounded_reply_with_contract(
+                    self.client.get(url),
+                    &retry_request_id,
+                    CONTRACT_VERSION_V1_1,
+                )
+                .await
+                .map_err(GuardAdapterError::into_guard_port_error)?;
+        }
+
+        Ok((reply, negotiated_contract, retried_v1_1))
+    }
+
     async fn negotiate_capabilities_inner(
         &self,
         request: NegotiateCapabilitiesRequest,
@@ -1002,16 +1079,10 @@ impl HttpGuardAdapter {
             });
         }
 
-        let request_id = self
-            .next_request_id()
-            .map_err(GuardAdapterError::into_guard_port_error)?;
         let url = self
             .endpoint_segments(&["capabilities"])
             .map_err(GuardAdapterError::into_guard_port_error)?;
-        let reply = self
-            .send_and_read_bounded_reply(self.client.get(url), &request_id)
-            .await
-            .map_err(GuardAdapterError::into_guard_port_error)?;
+        let (reply, negotiated_contract, retried_v1_1) = self.fetch_capabilities_reply(url).await?;
 
         if reply.status == StatusCode::NOT_FOUND {
             if matches!(
@@ -1042,19 +1113,22 @@ impl HttpGuardAdapter {
         }
 
         if reply.status != StatusCode::OK {
-            return Err(
-                map_http_error_status(&reply, self.config.contract_version())
-                    .into_guard_port_error(),
-            );
+            return Err(map_http_error_status(&reply, negotiated_contract).into_guard_port_error());
         }
 
         let parsed = WireCapabilitiesResponse::parse_strict(&reply.body)
             .map_err(GuardAdapterError::into_guard_port_error)?;
         self.verify_response_hmac(reply.hmac_key_id.as_deref(), |key| parsed.verify_hmac(key))
             .map_err(GuardAdapterError::into_guard_port_error)?;
+        if retried_v1_1 && parsed.schema_version != CONTRACT_VERSION_V1_1 {
+            return Err(GuardPortError::IncompatibleProtocol {
+                expected: String::from(CONTRACT_VERSION_V1_1),
+                observed: sanitize_observed_version(&parsed.schema_version),
+            });
+        }
         let caps = validate_capabilities_response(
             &parsed,
-            self.config.contract_version(),
+            negotiated_contract,
             &request.requested_mapping_profile,
             request.requested_executor,
             &self.config,
@@ -1071,7 +1145,9 @@ impl HttpGuardAdapter {
                 .iter()
                 .any(|p| p == APPROVAL_V1_PROFILE_ID)
             && parsed.supports_remote_approval;
-        let next_contract = if v1_1_opted_in && server_supports_v1_1_approval {
+        let next_contract = if negotiated_contract == CONTRACT_VERSION_V1_1
+            || (v1_1_opted_in && server_supports_v1_1_approval)
+        {
             CONTRACT_VERSION_V1_1
         } else {
             self.config.contract_version()
@@ -1152,6 +1228,113 @@ async fn read_bounded_utf8_body(
         });
     }
     Ok(text)
+}
+
+fn classify_transport_error(err: &reqwest::Error) -> (&'static str, &'static str) {
+    let mut is_tls = false;
+    let mut is_tcp_refused = false;
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = cur {
+        let lower = e.to_string().to_ascii_lowercase();
+        if lower.contains("tls")
+            || lower.contains("ssl")
+            || lower.contains("cert")
+            || lower.contains("x509")
+            || lower.contains("unknownissuer")
+            || lower.contains("unknown issuer")
+            || lower.contains("handshake")
+            || lower.contains("webpki")
+            || lower.contains("rustls")
+        {
+            is_tls = true;
+        }
+        if lower.contains("connection refused") || lower.contains("econnrefused") {
+            is_tcp_refused = true;
+        }
+        if let Some(io_err) = e.downcast_ref::<std::io::Error>() {
+            match io_err.kind() {
+                std::io::ErrorKind::ConnectionRefused => is_tcp_refused = true,
+                std::io::ErrorKind::InvalidData
+                    if lower.contains("invalid")
+                        || lower.contains("certificate")
+                        || lower.contains("alert") =>
+                {
+                    is_tls = true;
+                }
+                _ => {}
+            }
+        }
+        cur = e.source();
+    }
+    if is_tls {
+        (
+            "tls_certificate_error",
+            "échec handshake TLS / certificat AI-Guard",
+        )
+    } else if is_tcp_refused {
+        (
+            "tcp_connection_refused",
+            "endpoint AI-Guard injoignable ou connexion refusée",
+        )
+    } else if err.is_connect() {
+        (
+            "tcp_connect_error",
+            "endpoint AI-Guard injoignable ou connexion refusée",
+        )
+    } else {
+        ("http_transport_error", "erreur transport HTTP/TLS AI-Guard")
+    }
+}
+
+fn is_strict_v1_1_contract_rejection(reply: &BoundedHttpReply) -> bool {
+    if reply.status != StatusCode::BAD_REQUEST {
+        return false;
+    }
+    let matches_code = |code: &str| {
+        code.eq_ignore_ascii_case("UNSUPPORTED_CONTRACT_VERSION")
+            || code.eq_ignore_ascii_case("incompatible_protocol")
+    };
+    let matches_msg = |msg: &str| {
+        let lower = msg.to_ascii_lowercase();
+        lower.contains("unsupported_contract_version")
+            || lower.contains("incompatible_protocol")
+            || lower.contains("unleash.guard.v1.1")
+    };
+    if let Some(code) = closed_error_code(reply.parsed_error.as_ref())
+        && matches_code(code)
+    {
+        return true;
+    }
+    if reply
+        .parsed_error
+        .as_ref()
+        .is_some_and(|e| matches_msg(&e.error.message))
+    {
+        return true;
+    }
+    if !reply.body.is_empty()
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&reply.body)
+    {
+        for ptr in ["/error/code", "/code"] {
+            if val
+                .pointer(ptr)
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(matches_code)
+            {
+                return true;
+            }
+        }
+        for ptr in ["/error/message", "/message"] {
+            if val
+                .pointer(ptr)
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(matches_msg)
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn closed_error_code(err: Option<&WireGuardErrorResponse>) -> Option<&str> {
@@ -2089,8 +2272,7 @@ impl GuardPort for HttpGuardAdapter {
                     let detail = sanitize_diagnostic_detail(
                         &format!(
                             "contract={} policy_version={}",
-                            self.config.contract_version(),
-                            resp.policy_version
+                            resp.contract_version, resp.policy_version
                         ),
                         &self.config,
                     );
@@ -2107,7 +2289,7 @@ impl GuardPort for HttpGuardAdapter {
                     let detail = sanitize_diagnostic_detail(&err.to_string(), &self.config);
                     Ok(GuardHealthReport {
                         status: GuardHealthStatus::Unavailable,
-                        protocol_version: self.config.contract_version().to_owned(),
+                        protocol_version: self.active_eval_contract_version(),
                         policy_revision: None,
                         checked_at_ms: self.clock.now_ms(),
                         detail: Some(detail),
@@ -2356,5 +2538,175 @@ mod tests {
         )
         .expect("M314-W3: data_workspace_id and data_workspace_slug must be accepted");
         assert_eq!(parsed.approval_request_id, "apr-m314-w3-1");
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)]
+    async fn m322_fb01_v1_1_strict_server_negotiates_and_probes_health_healthy() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        use tokio::net::TcpListener;
+
+        let hmac_key = b"m322-fb01-test-hmac-key-32-bytes!";
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let key_srv = hmac_key.to_vec();
+
+        let srv = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let key = key_srv.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0_u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let head = String::from_utf8_lossy(buf.get(..n).unwrap_or(&[]));
+                    let path = head
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("");
+                    let contract = head
+                        .lines()
+                        .find_map(|line| {
+                            let (k, v) = line.split_once(':')?;
+                            k.eq_ignore_ascii_case(HEADER_CONTRACT_VERSION)
+                                .then(|| v.trim())
+                        })
+                        .unwrap_or("");
+
+                    let (status, body) = if contract != CONTRACT_VERSION_V1_1 {
+                        (
+                            "400 Bad Request",
+                            serde_json::json!({
+                                "error": {
+                                    "code": "UNSUPPORTED_CONTRACT_VERSION",
+                                    "message": "workspace token requires unleash.guard.v1.1"
+                                }
+                            })
+                            .to_string(),
+                        )
+                    } else if path == "/v1/capabilities" {
+                        let mut caps = WireCapabilitiesResponse {
+                            schema_version: String::from(CONTRACT_VERSION_V1_1),
+                            protocol_version: String::from(GUARD_PORT_PROTOCOL_VERSION),
+                            contract_versions: vec![String::from(CONTRACT_VERSION_V1_1)],
+                            mapping_profiles: vec![String::from(APPROVAL_V1_PROFILE_ID)],
+                            default_mapping_profile: String::from(APPROVAL_V1_PROFILE_ID),
+                            supports_revocation: true,
+                            supports_suspend_resume: false,
+                            supports_execute_authorized_action: false,
+                            supports_remote_approval: true,
+                            supports_remote_policy_write: false,
+                            supports_policy_summary: true,
+                            supports_audit_reference: true,
+                            supported_obligations: Vec::new(),
+                            supported_effect_classes: vec![String::from("local_write")],
+                            max_timeout_ms: 60_000,
+                            recommended_timeout_ms: 5_000,
+                            checked_at_ms: 1_767_225_600_000,
+                            signature_sha256: None,
+                        };
+                        caps.sign_hmac(&key).unwrap();
+                        ("200 OK", serde_json::to_string(&caps).unwrap())
+                    } else if path == "/v1/health" {
+                        let mut health = GuardHealthResponseV1_1 {
+                            schema_version: String::from(CONTRACT_VERSION_V1_1),
+                            status: WireHealthStatus::Healthy,
+                            contract_version: String::from(CONTRACT_VERSION_V1_1),
+                            policy_version: String::from("1"),
+                            policy_revision: 1,
+                            policy_digest: format!("sha256:{}", "a".repeat(64)),
+                            capabilities: crate::wire::GuardCapabilitiesBodyV1 {
+                                protocol_version: String::from(GUARD_PORT_PROTOCOL_VERSION),
+                                contract_versions: vec![String::from(CONTRACT_VERSION_V1_1)],
+                                mapping_profiles: vec![String::from(APPROVAL_V1_PROFILE_ID)],
+                                default_mapping_profile: String::from(APPROVAL_V1_PROFILE_ID),
+                                supports_revocation: true,
+                                supports_suspend_resume: false,
+                                supports_execute_authorized_action: false,
+                                supports_remote_approval: true,
+                                supports_remote_policy_write: false,
+                                supports_policy_summary: true,
+                                supports_audit_reference: true,
+                                supported_obligations: Vec::new(),
+                                supported_effect_classes: vec![String::from("local_write")],
+                                max_timeout_ms: 60_000,
+                                recommended_timeout_ms: 5_000,
+                            },
+                            checked_at_ms: 1_767_225_600_000,
+                            signature_sha256: None,
+                        };
+                        health.sign_hmac(&key).unwrap();
+                        ("200 OK", serde_json::to_string(&health).unwrap())
+                    } else {
+                        ("404 Not Found", String::from("{}"))
+                    };
+
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        let profile = GuardMappingProfile::Qualified {
+            profile_id: String::from(APPROVAL_V1_PROFILE_ID),
+            version: 1,
+            supported_obligations: BTreeSet::new(),
+            supports_remote_approval: true,
+        };
+        let cfg = GuardAdapterConfig::builder(format!("http://{addr}"))
+            .allow_loopback_http(true)
+            .allow_approval_v1(true)
+            .preferred_contract_version(CONTRACT_VERSION_V1_1)
+            .mapping_profile(profile.clone())
+            .hmac_key_bytes(hmac_key.to_vec())
+            .build()
+            .unwrap();
+        let adapter = HttpGuardAdapter::new(cfg).unwrap();
+
+        // 1. negotiate_capabilities retries on v1.1 after 400 UNSUPPORTED_CONTRACT_VERSION
+        let caps = adapter
+            .negotiate_capabilities(NegotiateCapabilitiesRequest {
+                supported_protocol_versions: vec![String::from(GUARD_PORT_PROTOCOL_VERSION)],
+                requested_mapping_profile: profile.clone(),
+                requested_executor: ExecutorKind::Unleash,
+            })
+            .await
+            .expect("v1.1-strict server must negotiate capabilities");
+        assert!(caps.supports_remote_approval);
+        assert_eq!(
+            adapter.active_eval_contract_version(),
+            CONTRACT_VERSION_V1_1
+        );
+
+        // 2. check_health sends active v1.1 contract and parses GuardHealthResponseV1_1 -> Healthy
+        let report = adapter.check_health().await.expect("check_health");
+        assert_eq!(report.status, GuardHealthStatus::Healthy);
+        assert_eq!(report.protocol_version, CONTRACT_VERSION_V1_1);
+
+        // 3. Even if check_health is called BEFORE negotiate_capabilities on a fresh adapter,
+        //    preferred v1.1 fallback succeeds cleanly (inspect_live_guard_health order).
+        let cfg2 = GuardAdapterConfig::builder(format!("http://{addr}"))
+            .allow_loopback_http(true)
+            .allow_approval_v1(true)
+            .preferred_contract_version(CONTRACT_VERSION_V1_1)
+            .mapping_profile(profile)
+            .hmac_key_bytes(hmac_key.to_vec())
+            .build()
+            .unwrap();
+        let adapter2 = HttpGuardAdapter::new(cfg2).unwrap();
+        let report2 = adapter2
+            .check_health()
+            .await
+            .expect("check_health before negotiate");
+        assert_eq!(report2.status, GuardHealthStatus::Healthy);
+        assert_eq!(report2.protocol_version, CONTRACT_VERSION_V1_1);
+
+        srv.abort();
     }
 }
