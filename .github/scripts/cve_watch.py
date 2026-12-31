@@ -59,9 +59,9 @@ PINNED_TOOLS: dict[str, dict[str, str]] = {
         "member_basename": "cargo-audit",
     },
     "pnpm": {
-        "version": "10.34.9",
-        "url": "https://github.com/pnpm/pnpm/releases/download/v10.34.9/pnpm-linux-x64",
-        "sha256": "3ec79240658f0ee4e8977f21ee2c598c7a8b8d06b86dc564f2ec6cb099fd8ac2",
+        "version": "10.34.10",
+        "url": "https://github.com/pnpm/pnpm/releases/download/v10.34.10/pnpm-linux-x64",
+        "sha256": "fceb713618a4251feabbdf397d0ff941a098096f04e4f83df244d8745d74b62c",
         "archive": "raw",
         "member_basename": "pnpm",
     },
@@ -1243,7 +1243,7 @@ def check_pinned_binaries(
 ) -> tuple[list[Finding], list[dict[str, Any]]]:
     findings: list[Finding] = []
     checks: list[dict[str, Any]] = []
-    release_cache: dict[tuple[str, str], str | None] = {}
+    release_cache: dict[tuple[str, str, int | None], str | None] = {}
     hdrs: dict[str, str] = {"Accept": "application/vnd.github+json"}
     if github_token:
         hdrs["Authorization"] = f"Bearer {github_token}"
@@ -1254,25 +1254,43 @@ def check_pinned_binaries(
         rel_file = str(entry.get("file") or "").strip()
         source_repo = str(entry.get("source_repo") or "").strip()
         tag_prefix = str(entry.get("tag_prefix") or "").strip()
+        raw_major = entry.get("major_version")
+        major_version: int | None = None
+        if raw_major is not None and str(raw_major).strip() != "":
+            major_version = int(raw_major)
         file_path = repo_root / rel_file
         in_file = False
         if file_path.is_file():
             content = file_path.read_text(errors="replace")
             in_file = (version in content) or (version.lstrip("v") in content)
 
-        cache_key = (source_repo, tag_prefix)
+        cache_key = (source_repo, tag_prefix, major_version)
         if cache_key not in release_cache:
             latest = None
-            if tag_prefix:
-                st, body, _ = http_json(f"https://api.github.com/repos/{source_repo}/releases?per_page=30", headers=hdrs)
+            if tag_prefix or major_version is not None:
+                st, body, _ = http_json(f"https://api.github.com/repos/{source_repo}/releases?per_page=100", headers=hdrs)
                 if st == 200 and isinstance(body, list):
+                    best_sv: tuple[int, int, int] | None = None
                     for rel in body:
                         if not isinstance(rel, dict) or rel.get("prerelease") or rel.get("draft"):
                             continue
                         tn = str(rel.get("tag_name") or "")
-                        if tn.startswith(tag_prefix):
-                            latest = tn[len(tag_prefix):]
-                            break
+                        if tag_prefix:
+                            if not tn.startswith(tag_prefix):
+                                continue
+                            cand = tn[len(tag_prefix):]
+                        else:
+                            cand = tn
+                        cand_sv = parse_semver(cand)
+                        if major_version is not None:
+                            if cand_sv is None or cand_sv[0] != major_version:
+                                continue
+                        if cand_sv is not None:
+                            if best_sv is None or cand_sv > best_sv:
+                                best_sv = cand_sv
+                                latest = cand
+                        elif latest is None:
+                            latest = cand
             else:
                 st, body, _ = http_json(f"https://api.github.com/repos/{source_repo}/releases/latest", headers=hdrs)
                 if st == 200 and isinstance(body, dict) and body.get("tag_name"):

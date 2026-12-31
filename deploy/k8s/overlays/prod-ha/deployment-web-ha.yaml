@@ -14,6 +14,9 @@ metadata:
     app.kubernetes.io/component: remote-web-ui
   annotations:
     ovpt.io/ha-tier: "HA-Stateless"
+    ovpt.io/promotion-blocked: "true"
+    ovpt.io/ha-qualification-status: "unqualified-blocked"
+    ovpt.io/promotion-block-reason: "UNL-01 / HYP-UNL-009: active_lease and shared authority backend not yet qualified; unleashd fails closed at startup."
 spec:
   replicas: 3
   strategy:
@@ -33,6 +36,9 @@ spec:
         app.kubernetes.io/component: remote-web-ui
       annotations:
         ovpt.io/ha-tier: "HA-Stateless"
+        ovpt.io/promotion-blocked: "true"
+        ovpt.io/ha-qualification-status: "unqualified-blocked"
+        ovpt.io/promotion-block-reason: "UNL-01 / HYP-UNL-009: active_lease and shared authority backend not yet qualified; unleashd fails closed at startup."
     spec:
       runtimeClassName: gvisor
       serviceAccountName: unleash-web
