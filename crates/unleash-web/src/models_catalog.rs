@@ -125,7 +125,8 @@ impl ModelsCatalogConfig {
         override_policy_locked: Option<bool>,
         is_persistent_confined: bool,
     ) -> Self {
-        let catalog_url = override_catalog_url
+        let has_explicit_override = override_catalog_url.is_some();
+        let raw_catalog_url = override_catalog_url
             .or_else(|| read_env_non_empty("UNLEASH_MODELS_CATALOG_URL"))
             .or_else(|| read_env_non_empty("UNLEASH_C14_RELAY_URL"));
         let mtls_dir = override_mtls_dir
@@ -163,6 +164,17 @@ impl ModelsCatalogConfig {
             });
         let policy_locked =
             override_policy_locked.unwrap_or(env_policy_locked || is_persistent_confined);
+        let catalog_url = if is_persistent_confined
+            && !has_explicit_override
+            && bearer_token_file.is_none()
+            && raw_catalog_url
+                .as_deref()
+                .is_some_and(|u| u.contains("/internal/v1/"))
+        {
+            None
+        } else {
+            raw_catalog_url
+        };
 
         Self {
             catalog_url,

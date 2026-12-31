@@ -2502,9 +2502,22 @@ fn persist_workspace_project_to_file(path: &Path, project_id: ProjectId, ws: &st
     }
 }
 
+fn confined_default_workspace_owner(state: &WebAppState) -> Option<String> {
+    match &state.auth {
+        AuthRuntime::PersistentConfinedUi(proxy_auth) => {
+            persistent_confined_workspace_key(proxy_auth.config())
+        }
+        _ => None,
+    }
+}
+
 fn extract_workspace_owners_from_list_projects(
     value: &serde_json::Value,
+    default_confined_owner: Option<&str>,
 ) -> (Vec<(ProjectId, String)>, bool) {
+    let default_owner = default_confined_owner
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
     let mut out = Vec::new();
     let mut has_untagged = false;
     let mut collect_slice = |items: &[serde_json::Value]| {
@@ -2533,6 +2546,11 @@ fn extract_workspace_owners_from_list_projects(
                 .filter(|s| !s.is_empty());
             if let Some(ws) = ws_opt {
                 out.push((pid, ws));
+            } else if let Some(ref confined_ws) = default_owner {
+                // Single-workspace `PersistentConfinedUi` pods auto-adopt `/workspace/work`
+                // on boot before any user session attaches; bind that local PVC project to
+                // the pod's pinned data-workspace scope while still enforcing explicit foreign tags.
+                out.push((pid, confined_ws.clone()));
             } else {
                 has_untagged = true;
             }
@@ -2584,7 +2602,9 @@ async fn sync_workspace_projects(state: &WebAppState, force_refresh: bool) {
         .execute_query_as_operator(OperationName::ListProjects, query_input, None)
         .await
     {
-        let (owners, has_untagged) = extract_workspace_owners_from_list_projects(&resp.result);
+        let confined_owner = confined_default_workspace_owner(state);
+        let (owners, has_untagged) =
+            extract_workspace_owners_from_list_projects(&resp.result, confined_owner.as_deref());
         merge_workspace_owners(state, owners);
         state
             .has_untagged_projects
@@ -4616,7 +4636,9 @@ fn filter_query_response_for_workspace(
     result: &mut serde_json::Value,
 ) -> Result<(), HttpApiError> {
     if op == OperationName::ListProjects {
-        let (owners, has_untagged) = extract_workspace_owners_from_list_projects(result);
+        let confined_owner = confined_default_workspace_owner(state);
+        let (owners, has_untagged) =
+            extract_workspace_owners_from_list_projects(result, confined_owner.as_deref());
         merge_workspace_owners(state, owners);
         state
             .has_untagged_projects
@@ -6522,6 +6544,53 @@ mod tests {
         let _ = stop_tx.send(());
         let _ = srv_task.await;
         daemon_handle.abort();
+    }
+
+    #[test]
+    fn persistent_confined_ui_adopts_untagged_local_project_without_weakening_foreign_isolation() {
+        let adopted_id = uuid::Uuid::new_v4();
+        let foreign_id = uuid::Uuid::new_v4();
+        let list_payload = serde_json::json!([
+            {
+                "project_id": adopted_id.to_string(),
+                "name": "workspace",
+                "settings_json": {}
+            },
+            {
+                "project_id": foreign_id.to_string(),
+                "name": "other-ws-project",
+                "settings_json": { "workspace_slug": "other-workspace" }
+            }
+        ]);
+
+        // 1. Multi-workspace mode (no default confined owner): untagged project stays rejected (RBH-002)
+        let (multi_owners, multi_untagged) =
+            extract_workspace_owners_from_list_projects(&list_payload, None);
+        assert!(multi_untagged);
+        assert_eq!(
+            multi_owners,
+            vec![(
+                ProjectId::from_uuid(foreign_id),
+                String::from("other-workspace")
+            )]
+        );
+
+        // 2. Single-workspace PersistentConfinedUi pod: untagged adopted project binds to pod scope,
+        // while an explicitly tagged foreign project NEVER gets reassigned to the confined workspace.
+        let confined_ws = "38071bd0-d509-4968-a847-9c1255da5489";
+        let (confined_owners, confined_untagged) =
+            extract_workspace_owners_from_list_projects(&list_payload, Some(confined_ws));
+        assert!(!confined_untagged);
+        assert_eq!(
+            confined_owners,
+            vec![
+                (ProjectId::from_uuid(adopted_id), String::from(confined_ws)),
+                (
+                    ProjectId::from_uuid(foreign_id),
+                    String::from("other-workspace")
+                ),
+            ]
+        );
     }
 }
 
