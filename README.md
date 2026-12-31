@@ -5,7 +5,7 @@
 **OVPT Unleash** est un orchestrateur local open-source (licence **Apache-2.0**) composé d'un daemon Rust par utilisateur (`unleashd`), d'un ledger SQLite durable, d'un moteur de workflows bornés (`unleash.workflow.v1.2`), d'automatisations déterministes sans appel modèle (`F019`), d'une passerelle d'exécution multi-fournisseurs (`ADR-28` cloud, locaux et auto-hébergés mTLS), d'une interface complète en **parité CLI / TUI / GUI / Web distante (`unleash-web`)** et d'un port de contrôle sécurité **AI-Guard (`GuardPort v1.1`)**.
 
 > [!NOTE]
-> Les documents historiques de conception restent archivés dans [`LIRE-MOI.md`](LIRE-MOI.md), [`SYNTHESE.md`](SYNTHESE.md) et `.claude/` (jamais lus ni modifiés à l'exécution par le produit). Pour démarrer et exploiter Unleash V1 aujourd'hui, suivez ce README et [`docs/`](docs/README.md).
+> Pour démarrer et exploiter Unleash aujourd'hui, suivez ce README et [`docs/`](docs/README.md). L'archive historique pré-M326 est conservée hors dépôt public.
 
 ---
 
@@ -80,7 +80,7 @@ flowchart LR
 Après `make build`, lancer `make seed` avec une racine de développement dédiée.
 La commande appelle `unleash dev seed --data-root <chemin-absolu>` pour créer
 le jeu de données et conserve une base déjà initialisée. Le chemin par défaut
-est `$HOME/.unleash-dev`. Voir [ADR-23](.claude/architecture/adr/ADR-23-current-database-schema.md).
+est `$HOME/.unleash-dev` (schéma consolidé `ADR-23`).
 
 ## Ouvrir l’interface graphique sur macOS
 
@@ -93,20 +93,22 @@ pnpm --dir apps/gui-renderer build
 cargo run --locked -p unleash-gui -- --socket "${DATA_ROOT:-$HOME/.unleash-dev}/runtime/rdv/daemon.sock"
 ```
 
-## Quel mode lancer ?
+## Quel mode lancer ? (Quick Start OSS → `Makefile`)
 
-| Mode souhaité | Commande `make` | Cas d'usage & frontière technique V1 |
-| --- | --- | --- |
-| **Développement local Web + Daemon** | `make up` | `unleashd` + `unleash web serve` sur `127.0.0.1:7432` (`auth_mode = none` + jeton de lancement `0600`) avec données sous `$(HOME)/.unleash-dev` |
-| **Terminal TUI interactif** | `make up-tui` | Ouvre `unleash-tui` en parité fonctionnelle complète avec la GUI |
-| **Docker Compose autonome (SQLite)** | `make up-web-docker` | Pile conteneurisée [`deploy/web/compose.local.yaml`](deploy/web/compose.local.yaml) (`unleashd` `network_mode: none`, Web sur `127.0.0.1:17433`) |
-| **Docker + SSO OIDC Keycloak** | `make up-oidc` | Pile [`deploy/web/compose.ovtp-ops.yaml`](deploy/web/compose.ovtp-ops.yaml) raccordée au réseau `ovtp-identity` (`https://unleash.ovpt.localhost:17432`) |
-| **Validation barrière MySQL (`ADR-21`)** | `make up-mysql` | En V1, SQLite est l'unique moteur actif ; `StorageBackend::MySql` échoue fail-closed (`StorageBackendUnavailable`). Lance `t_f001_006_startup_barrier` |
-| **Temps réel SSE & Contrat `ADR-26`** | `make up-nats` | Zéro dépendance NATS dans Unleash (`INV-032`). Valide `/api/v1/events` SSE et qualifie `worker_missions_v2_batch` |
-| **Supervision AI-Guard (`GuardPort v1.1`)** | `make up-guard` | Démontre `https_mtls` + HMAC + `allow` / `deny` / `require_approval` (`approval_v1`) + kill-switch |
-| **Kubernetes DEV / QA** | `make k8s-dry-run` / `make up-k8s-dev` | Image distroless `cc-debian13:nonroot` (zéro shell, `unleash runtime`), `CiliumNetworkPolicy` L7 `toFQDNs`, VAP `ovpt-pod-runtime-hardening` (`0` warning), overlays [`dev`](deploy/k8s/overlays/dev/kustomization.yaml), [`qa`](deploy/k8s/overlays/qa/kustomization.yaml), [`dev-gvisor`](deploy/k8s/overlays/dev-gvisor/kustomization.yaml) & OpenBao + ESO ([`deploy/k8s/README.md`](deploy/k8s/README.md)) |
-| **Kubernetes Airgap B2B (Stack 2)** | `kubectl apply -k deploy/k8s/overlays/homelab-dev-airgap` | Overlays isolés [`homelab-dev-airgap`](deploy/k8s/overlays/homelab-dev-airgap/kustomization.yaml) & [`homelab-qa-airgap`](deploy/k8s/overlays/homelab-qa-airgap/kustomization.yaml) (`unleash-airgap`, zéro egress Internet, `NVIDIA-Nemotron-3.5-Bolt-E2B-2GB` mTLS — voir [`deploy/k8s/README.md`](deploy/k8s/README.md)) |
-| **Kubernetes QA Démo Publique** | `kubectl --context qa apply --dry-run=server -k deploy/k8s/overlays/qa-demo` | Overlays additifs [`qa-demo`](deploy/k8s/overlays/qa-demo/kustomization.yaml) (`unleash.cloud.demo.ovpt.ai`) & [`homelab-qa-airgap-demo`](deploy/k8s/overlays/homelab-qa-airgap-demo/kustomization.yaml) (`unleash.airgap.demo.ovpt.ai`, voir [`deploy/k8s/README.md`](deploy/k8s/README.md)) |
+Consultez `make help` pour la liste complète des cibles. Le profil par défaut se trouve dans [`.env.example`](.env.example) et chaque mode dispose d'un modèle dédié sous `examples/env/` (`0` secret) :
+
+| Mode souhaité | Commande `make` | Profil `.env` exemple | Cas d'usage & frontière technique |
+| --- | --- | --- | --- |
+| **Local SQLite (Démarrage 5 min)** | `make quickstart` / `make up` | [`.env.example`](.env.example) · [`examples/env/local-sqlite.env.example`](examples/env/local-sqlite.env.example) | `unleashd` + `unleash web serve` sur `127.0.0.1:7432` (`auth_mode = none` + jeton de lancement `0600`) avec données sous `$(HOME)/.unleash-dev` |
+| **Terminal TUI interactif (Local SQLite)** | `make up-tui` | [`examples/env/local-sqlite.env.example`](examples/env/local-sqlite.env.example) | Ouvre `unleash-tui` en parité fonctionnelle complète avec la GUI |
+| **Local MySQL (`ADR-21` / HA)** | `make up-mysql` | [`examples/env/local-mysql.env.example`](examples/env/local-mysql.env.example) | Valide la barrière MySQL (`t_f001_006_startup_barrier`) et documente la baseline `crates/unleash-store/src/mysql/schema.sql` (`10` tables InnoDB) |
+| **Docker Compose autonome (SQLite)** | `make up-web-docker` | [`examples/env/docker-compose.env.example`](examples/env/docker-compose.env.example) | Pile conteneurisée [`deploy/web/compose.local.yaml`](deploy/web/compose.local.yaml) (`unleashd` `network_mode: none`, Web sur `127.0.0.1:17433`) |
+| **Docker Compose + SSO OIDC Keycloak** | `make up-oidc` | [`examples/env/docker-compose.env.example`](examples/env/docker-compose.env.example) | Pile [`deploy/web/compose.ovtp-ops.yaml`](deploy/web/compose.ovtp-ops.yaml) raccordée au réseau `ovtp-identity` (`https://unleash.ovpt.localhost:17432`) |
+| **Temps réel SSE & Contrat `ADR-26`** | `make up-nats` | [`examples/env/local-sqlite.env.example`](examples/env/local-sqlite.env.example) | Zéro dépendance NATS dans Unleash (`INV-032`). Valide `/api/v1/events` SSE et qualifie `worker_missions_v2_batch` |
+| **Supervision AI-Guard (`GuardPort v1.1`)** | `make up-guard` | [`examples/env/docker-compose.env.example`](examples/env/docker-compose.env.example) | Démontre `https_mtls` + HMAC + `allow` / `deny` / `require_approval` (`approval_v1`) + kill-switch |
+| **Kubernetes DEV / QA** | `make k8s-dry-run` / `make up-k8s-dev` | [`examples/env/k8s-sso.env.example`](examples/env/k8s-sso.env.example) | Image distroless `cc-debian13:nonroot` (zéro shell, `unleash runtime`), `CiliumNetworkPolicy` L7 `toFQDNs`, VAP `ovpt-pod-runtime-hardening` (`0` warning), overlays [`dev`](deploy/k8s/overlays/dev/kustomization.yaml), [`qa`](deploy/k8s/overlays/qa/kustomization.yaml), [`dev-gvisor`](deploy/k8s/overlays/dev-gvisor/kustomization.yaml) & OpenBao + ESO ([`deploy/k8s/README.md`](deploy/k8s/README.md)) |
+| **Kubernetes Airgap B2B (Stack 2)** | `kubectl apply -k deploy/k8s/overlays/homelab-dev-airgap` | [`examples/env/k8s-sso.env.example`](examples/env/k8s-sso.env.example) | Overlays isolés [`homelab-dev-airgap`](deploy/k8s/overlays/homelab-dev-airgap/kustomization.yaml) & [`homelab-qa-airgap`](deploy/k8s/overlays/homelab-qa-airgap/kustomization.yaml) (`unleash-airgap`, zéro egress Internet, `NVIDIA-Nemotron-3.5-Bolt-E2B-2GB` mTLS — voir [`deploy/k8s/README.md`](deploy/k8s/README.md)) |
+| **Kubernetes QA Démo Publique** | `kubectl --context qa apply --dry-run=server -k deploy/k8s/overlays/qa-demo` | [`examples/env/k8s-sso.env.example`](examples/env/k8s-sso.env.example) | Overlays additifs [`qa-demo`](deploy/k8s/overlays/qa-demo/kustomization.yaml) (`unleash.cloud.demo.ovpt.ai`) & [`homelab-qa-airgap-demo`](deploy/k8s/overlays/homelab-qa-airgap-demo/kustomization.yaml) (`unleash.airgap.demo.ovpt.ai`, voir [`deploy/k8s/README.md`](deploy/k8s/README.md)) |
 
 ---
 
@@ -114,9 +116,6 @@ cargo run --locked -p unleash-gui -- --socket "${DATA_ROOT:-$HOME/.unleash-dev}/
 
 - **Documentation complète** : [`docs/README.md`](docs/README.md)
   - [`docs/quickstart.md`](docs/quickstart.md) — Du `git clone` au premier workflow exécuté
-  - [`docs/QUICK_TEST_V1.md`](docs/QUICK_TEST_V1.md) — Guide de Recette Express V1 (« 10 minutes chrono » : URLs live Local/DEV/QA, comptes/rôles sans secret & 5 parcours navigateur)
-  - [`docs/V1-SIGN-OFF-REPORT.md`](docs/V1-SIGN-OFF-REPORT.md) — Rapport Exécutif V1 Sign-Off (verdict composant vs écosystème, audits `0 P0 / 0 P1`, supply chain OCI & Top 3 vidéos 1080p)
-  - [`docs/audit-closure-matrix.md`](docs/audit-closure-matrix.md) — Matrice de clôture croisée Audits Opus 5.5 (`31/31`) + Astra 6.3 (`32/32`)
   - [`docs/workflows.md`](docs/workflows.md) — Conception, validation RFC 8785, simulation et exécution (`sequence`, `choice`, `parallel`, `for_each`)
   - [`docs/providers.md`](docs/providers.md) — OpenAI, Anthropic, Google Gemini (`x-goog-api-key`), Ollama, LM Studio, `llama.cpp`, MLX, vLLM & endpoints mTLS
   - [`docs/automations-and-agents.md`](docs/automations-and-agents.md) — Automatisations F019 déterministes, hiérarchie `N+2`/`N+1`/`N`, PTY & frontière Q-21

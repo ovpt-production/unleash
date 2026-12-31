@@ -285,9 +285,9 @@ EXTENSION_SUITES: tuple[ExtensionSuite, ...] = (
     ),
     ExtensionSuite(
         slug="ext-packaging-k8s-supplychain",
-        title="Packaging, K8s Hardening, SBOM SPDX & Dossier de Conception (`validate.py` + `unittest`)",
-        category="Supply Chain, K8s & Gouvernance Dossier",
-        scope="tools/, deploy/k8s/, .claude/",
+        title="Packaging, K8s Hardening & SBOM SPDX (`unittest`)",
+        category="Supply Chain & K8s",
+        scope="tools/, deploy/k8s/",
         cargo_args=(),
         runner="python",
         custom_cmd=(
@@ -298,7 +298,6 @@ EXTENSION_SUITES: tuple[ExtensionSuite, ...] = (
             "tools/test_container_hardening.py",
             "tools/test_k8s_persistence.py",
             "tools/test_sbom.py",
-            "tools/test_demo_suite_safety.py",
             "tools/test_extensions_runner.py",
         ),
     ),
@@ -405,9 +404,9 @@ EXTENSION_SUITES: tuple[ExtensionSuite, ...] = (
     ),
     ExtensionSuite(
         slug="ext-docs-examples-and-contracts",
-        title="Dossier Design-Package Unittest, `current_state.py --check` & Exemples Canoniques (`examples-check`)",
+        title="Hygiène Documentation & Exemples Canoniques (`examples-check`)",
         category="Contrats Documentaires & Exemples Canoniques",
-        scope="tools/design-package/, examples/, .claude/state/",
+        scope="docs/, examples/, Makefile",
         cargo_args=(),
         runner="python",
         custom_cmd=(
@@ -415,9 +414,7 @@ EXTENSION_SUITES: tuple[ExtensionSuite, ...] = (
             "-B",
             "-m",
             "unittest",
-            "discover",
-            "-s",
-            "tools/design-package",
+            "tools/test_docs_and_examples.py",
         ),
     ),
     ExtensionSuite(
@@ -751,11 +748,9 @@ def run_extension_suite(
         if proc.returncode == 0 and suite.slug == "ext-packaging-k8s-supplychain":
             extra_cmds = [
                 ["python3", "-B", "tools/generate_sbom.py", "--root", ".", "--check-spdx", "--check"],
-                ["python3", "-B", "tools/design-package/validate.py", "."],
             ]
         elif proc.returncode == 0 and suite.slug == "ext-docs-examples-and-contracts":
             extra_cmds = [
-                ["python3", "-B", "tools/design-package/current_state.py", "--check", "."],
                 ["make", "examples-check"],
             ]
         for extra in extra_cmds:

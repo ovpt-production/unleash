@@ -616,34 +616,6 @@ class SbomGeneratorTests(unittest.TestCase):
         self.assertIn("--skip t_lot5_aiguard_bin_", ci_text)
         self.assertIn("--skip t_lot5_aiguard_bin_", gates_text)
 
-    def test_gen_m2_evidence_never_promotes_passed_without_full_clauses(self):
-        gen_path = TOOLS_DIR / "qualification" / "gen_m2_evidence.py"
-        spec = importlib.util.spec_from_file_location("gen_m2_evidence", gen_path)
-        assert spec is not None and spec.loader is not None
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-
-        records = {
-            ("crate::target", "t_f003_001_demo"): {
-                "statuses": {"bench/campaign": ({"status": "ok", "reason": ""}, {})}
-            }
-        }
-        status, ok, failed, ignored = mod.status_of(records)
-        self.assertEqual(status, "partial")
-        self.assertEqual(len(ok), 1)
-        self.assertFalse(failed)
-        self.assertFalse(ignored)
-
-        note_partial = {"full_clauses_verified": False, "gaps": []}
-        self.assertEqual(mod.status_of(records, note_partial, notes_match_sha=True)[0], "partial")
-
-        note_full = {"full_clauses_verified": True, "gaps": []}
-        self.assertEqual(mod.status_of(records, note_full, notes_match_sha=False)[0], "partial")
-        self.assertEqual(mod.status_of(records, note_full, notes_match_sha=True)[0], "passed")
-
-        note_ext = {"full_clauses_verified": True, "gaps": [], "external_gates": ["EXT-OS"]}
-        self.assertEqual(mod.status_of(records, note_ext, notes_match_sha=True)[0], "partial")
-
 
 if __name__ == "__main__":
     unittest.main()

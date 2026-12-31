@@ -13,8 +13,7 @@
     "test": "vitest run",
     "test:ci-hermetic": "vitest run tests/ci-e2e-mocked",
     "test:coverage": "vitest run --coverage --exclude src/__tests__/load.test.tsx",
-    "test:e2e": "playwright test",
-    "test:demos": "playwright test -c playwright.demos.config.ts"
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@codemirror/merge": "^6.7.3",

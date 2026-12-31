@@ -104,39 +104,10 @@ class TestM287SecurityHardening(unittest.TestCase):
                 f"must neutralize {bad!r}",
             )
 
-    def test_run_demo_suite_confines_tmp_keychain_path(self) -> None:
-        """M287 (#239, #240): _resolve_confined_tmp_keychain_path rejects traversal and non-tmp paths."""
-        demo = _load_module("m287_run_demo_suite", "tools/e2e/run_demo_suite.py")
-
-        with tempfile.TemporaryDirectory(dir="/tmp", prefix="m287-kc-") as td:
-            valid_kc = Path(td) / "isolated.keychain-db"
-            valid_kc.write_bytes(b"fixture")
-            resolved = demo._resolve_confined_tmp_keychain_path(str(valid_kc))
-            self.assertEqual(resolved, valid_kc.resolve())
-
-            # Traversal, wrong extension, null byte, outside /tmp must all be rejected.
-            for bad in (
-                f"{td}/../etc/passwd",
-                f"{td}/../../etc/passwd.keychain-db",
-                "/etc/passwd.keychain-db",
-                f"{td}/not-a-keychain.txt",
-                f"{td}/bad\x00.keychain-db",
-                "",
-            ):
-                with self.assertRaises(ValueError, msg=f"must reject {bad!r}"):
-                    demo._resolve_confined_tmp_keychain_path(bad)
-
-            # Symlink escaping /tmp must also be rejected.
-            escape_link = Path(td) / "escape.keychain-db"
-            escape_link.symlink_to("/etc/hosts")
-            with self.assertRaises(ValueError):
-                demo._resolve_confined_tmp_keychain_path(str(escape_link))
-
     def test_e2e_scripts_enforce_tls_1_2_minimum_and_no_plaintext_secret_copy(self) -> None:
         """M287 (#232..#238, #246): E2E harnesses enforce TLSv1_2 minimum and avoid copying OIDC secrets."""
         tls_scripts = (
             "tools/e2e/run_deployments_matrix.py",
-            "tools/e2e/run_demo_suite.py",
             "tools/e2e/run_redteam_v2_e2e.py",
             "tools/e2e/verify_k8s_unleash.py",
         )
@@ -182,18 +153,6 @@ class TestM287SecurityHardening(unittest.TestCase):
             self.assertEqual(ctx.minimum_version, ssl.TLSVersion.TLSv1_2)
             self.assertTrue(ctx.check_hostname)
             self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
-
-    def test_audit_pass4_inventory_never_prints_secret_canaries(self) -> None:
-        """M287 (#308): audit_pass4_inventory leak counting never prints raw canary values."""
-        p4 = _load_module("m287_audit_pass4", "tools/e2e/audit_pass4_inventory.py")
-        canary = "M287_TOP_SECRET_CANARY_987654321"
-        has_rx, canary_hits = p4._count_leak_indicators(f"clean text {canary}", [canary])
-        self.assertFalse(has_rx)
-        self.assertEqual(canary_hits, 1)
-
-        has_rx2, canary_hits2 = p4._count_leak_indicators("clean text without secrets", [canary])
-        self.assertFalse(has_rx2)
-        self.assertEqual(canary_hits2, 0)
 
     def test_codeql_config_excludes_tests_only_not_production(self) -> None:
         """M287 Lot C: .github/codeql/codeql-config.yml excludes test paths and keeps prod covered."""
