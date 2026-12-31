@@ -18,3 +18,4 @@ export {
   type OvptTableRowAction,
 } from "./OvptTable";
 export { OvptToast, type OvptToastProps } from "./OvptToast";
+export type { OvptUiContractWitness } from "./ovpt-ui.contract";

@@ -121,4 +121,6 @@ export function assertOvptUiRequiredTestIdContract() {
 
   return { valid, missingTestIdMustFailCompile };
 }
+
+export type OvptUiContractWitness = ReturnType<typeof assertOvptUiRequiredTestIdContract>;
 /* v8 ignore stop */

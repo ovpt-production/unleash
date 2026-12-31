@@ -1,5 +1,10 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { ovptCx, type OvptRequiredTestIdProps, type OvptSize } from "./types";
+import {
+  OvptOverlayCloseButton,
+  OvptOverlayScrim,
+  useOvptOverlayDialog,
+} from "./useOvptOverlayDialog";
 
 export interface OvptDrawerProps extends OvptRequiredTestIdProps {
   readonly open: boolean;
@@ -35,30 +40,7 @@ export function OvptDrawer({
 }: OvptDrawerProps) {
   const titleId = useId();
   const subtitleId = useId();
-  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    closeBtnRef.current?.focus();
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && closeOnEscape) {
-        event.preventDefault();
-        onClose();
-      }
-    }
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      previousFocusRef.current?.focus();
-    };
-  }, [open, closeOnEscape, onClose]);
+  const closeBtnRef = useOvptOverlayDialog({ open, closeOnEscape, onClose });
 
   if (!open) {
     return null;
@@ -72,17 +54,11 @@ export function OvptDrawer({
       )}
       data-testid={`${testId}-overlay`}
     >
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-label={closeLabel}
-        data-testid={`${testId}-backdrop`}
-        className="ovpt-ui-scrim"
-        onClick={() => {
-          if (closeOnBackdrop) {
-            onClose();
-          }
-        }}
+      <OvptOverlayScrim
+        testId={testId}
+        closeLabel={closeLabel}
+        closeOnBackdrop={closeOnBackdrop}
+        onClose={onClose}
       />
       <div
         role="dialog"
@@ -110,23 +86,12 @@ export function OvptDrawer({
           </div>
           <div className="ovpt-ui-dialog-header-actions">
             {headerActions}
-            <button
-              ref={closeBtnRef}
-              type="button"
-              data-testid={`${testId}-close`}
-              className="ovpt-ui-icon-btn"
-              aria-label={closeLabel}
-              onClick={onClose}
-            >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path
-                  d="M4 4L12 12M12 4L4 12"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </button>
+            <OvptOverlayCloseButton
+              testId={testId}
+              closeBtnRef={closeBtnRef}
+              closeLabel={closeLabel}
+              onClose={onClose}
+            />
           </div>
         </div>
         <div className="ovpt-ui-dialog-body" data-testid={`${testId}-body`}>
