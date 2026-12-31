@@ -48,7 +48,7 @@
 .action-inbox-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(8, 12, 20, 0.45);
+  background: var(--ovpt-backdrop);
   z-index: 1200;
   display: flex;
   justify-content: flex-end;
