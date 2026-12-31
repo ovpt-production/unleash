@@ -363,9 +363,8 @@ where
             Some(format!("{clean}/skills"))
         };
     }
-    read_env("UNLEASH_WEB_PUBLIC_ORIGIN").and_then(|origin| {
-        derive_aifm_skills_url_from_web_origin(&origin)
-    })
+    read_env("UNLEASH_WEB_PUBLIC_ORIGIN")
+        .and_then(|origin| derive_aifm_skills_url_from_web_origin(&origin))
 }
 
 /// Dérive dynamiquement l'URL publique de l'Atelier Compétences AIFM (`/skills`) depuis
@@ -388,7 +387,10 @@ fn derive_aifm_skills_url_from_web_origin(raw_origin: &str) -> Option<String> {
     {
         return None;
     }
-    let host = parsed.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    let host = parsed
+        .host_str()?
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     let bare_host = host.trim_start_matches('[').trim_end_matches(']');
     if bare_host.is_empty()
         || bare_host == "localhost"

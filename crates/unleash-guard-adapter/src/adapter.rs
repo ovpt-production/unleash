@@ -1082,8 +1082,7 @@ impl HttpGuardAdapter {
         let url = self
             .endpoint_segments(&["capabilities"])
             .map_err(GuardAdapterError::into_guard_port_error)?;
-        let (reply, negotiated_contract, retried_v1_1) =
-            self.fetch_capabilities_reply(url).await?;
+        let (reply, negotiated_contract, retried_v1_1) = self.fetch_capabilities_reply(url).await?;
 
         if reply.status == StatusCode::NOT_FOUND {
             if matches!(
@@ -1114,9 +1113,7 @@ impl HttpGuardAdapter {
         }
 
         if reply.status != StatusCode::OK {
-            return Err(
-                map_http_error_status(&reply, negotiated_contract).into_guard_port_error(),
-            );
+            return Err(map_http_error_status(&reply, negotiated_contract).into_guard_port_error());
         }
 
         let parsed = WireCapabilitiesResponse::parse_strict(&reply.body)
@@ -1285,10 +1282,7 @@ fn classify_transport_error(err: &reqwest::Error) -> (&'static str, &'static str
             "endpoint AI-Guard injoignable ou connexion refusée",
         )
     } else {
-        (
-            "http_transport_error",
-            "erreur transport HTTP/TLS AI-Guard",
-        )
+        ("http_transport_error", "erreur transport HTTP/TLS AI-Guard")
     }
 }
 
@@ -2685,7 +2679,10 @@ mod tests {
             .await
             .expect("v1.1-strict server must negotiate capabilities");
         assert!(caps.supports_remote_approval);
-        assert_eq!(adapter.active_eval_contract_version(), CONTRACT_VERSION_V1_1);
+        assert_eq!(
+            adapter.active_eval_contract_version(),
+            CONTRACT_VERSION_V1_1
+        );
 
         // 2. check_health sends active v1.1 contract and parses GuardHealthResponseV1_1 -> Healthy
         let report = adapter.check_health().await.expect("check_health");
@@ -2703,7 +2700,10 @@ mod tests {
             .build()
             .unwrap();
         let adapter2 = HttpGuardAdapter::new(cfg2).unwrap();
-        let report2 = adapter2.check_health().await.expect("check_health before negotiate");
+        let report2 = adapter2
+            .check_health()
+            .await
+            .expect("check_health before negotiate");
         assert_eq!(report2.status, GuardHealthStatus::Healthy);
         assert_eq!(report2.protocol_version, CONTRACT_VERSION_V1_1);
 

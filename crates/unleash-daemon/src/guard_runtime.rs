@@ -2632,17 +2632,35 @@ mod tests {
         .unwrap();
 
         for name in ["ca1", "ca2", "client"] {
-            run_openssl(&format!("ecparam -name prime256v1 -genkey -noout -out {name}.ec"));
-            run_openssl(&format!("pkcs8 -topk8 -nocrypt -in {name}.ec -out {name}.key"));
+            run_openssl(&format!(
+                "ecparam -name prime256v1 -genkey -noout -out {name}.ec"
+            ));
+            run_openssl(&format!(
+                "pkcs8 -topk8 -nocrypt -in {name}.ec -out {name}.key"
+            ));
         }
-        run_openssl("req -new -x509 -days 1 -key ca1.key -out ca1.crt -subj /CN=aifm-internal-ca -config ext.cnf -extensions ca");
-        run_openssl("req -new -x509 -days 1 -key ca2.key -out ca2.crt -subj /CN=homelab-qa-ca -config ext.cnf -extensions ca");
+        run_openssl(
+            "req -new -x509 -days 1 -key ca1.key -out ca1.crt -subj /CN=aifm-internal-ca -config ext.cnf -extensions ca",
+        );
+        run_openssl(
+            "req -new -x509 -days 1 -key ca2.key -out ca2.crt -subj /CN=homelab-qa-ca -config ext.cnf -extensions ca",
+        );
         run_openssl("req -new -key client.key -out client.csr -subj /CN=worker -config ext.cnf");
-        run_openssl("x509 -req -days 1 -sha256 -in client.csr -CA ca1.crt -CAkey ca1.key -CAcreateserial -out client.crt -extfile ext.cnf -extensions client");
+        run_openssl(
+            "x509 -req -days 1 -sha256 -in client.csr -CA ca1.crt -CAkey ca1.key -CAcreateserial -out client.crt -extfile ext.cnf -extensions client",
+        );
 
         let mounted = tempfile::tempdir().expect("mounted mtls dir");
-        std::fs::copy(pki.path().join("client.crt"), mounted.path().join("tls.crt")).unwrap();
-        std::fs::copy(pki.path().join("client.key"), mounted.path().join("tls.key")).unwrap();
+        std::fs::copy(
+            pki.path().join("client.crt"),
+            mounted.path().join("tls.crt"),
+        )
+        .unwrap();
+        std::fs::copy(
+            pki.path().join("client.key"),
+            mounted.path().join("tls.key"),
+        )
+        .unwrap();
         std::fs::copy(pki.path().join("ca1.crt"), mounted.path().join("ca.crt")).unwrap();
         // Put ca1 (duplicate) + ca2 inside guard-ca.crt to verify multi-CA merge & deduplication!
         let ca1_pem = std::fs::read_to_string(pki.path().join("ca1.crt")).unwrap();
@@ -2676,12 +2694,12 @@ mod tests {
         let extra_ca = pki.path().join("ca3.crt");
         run_openssl("ecparam -name prime256v1 -genkey -noout -out ca3.ec");
         run_openssl("pkcs8 -topk8 -nocrypt -in ca3.ec -out ca3.key");
-        run_openssl("req -new -x509 -days 1 -key ca3.key -out ca3.crt -subj /CN=ovtp-pki-ca -config ext.cnf -extensions ca");
-        let creds_extra = load_pinned_guard_mtls_credentials_with_extra_ca_paths(
-            mounted.path(),
-            &[extra_ca],
-        )
-        .expect("load multi-ca with extra path");
+        run_openssl(
+            "req -new -x509 -days 1 -key ca3.key -out ca3.crt -subj /CN=ovtp-pki-ca -config ext.cnf -extensions ca",
+        );
+        let creds_extra =
+            load_pinned_guard_mtls_credentials_with_extra_ca_paths(mounted.path(), &[extra_ca])
+                .expect("load multi-ca with extra path");
         let ca_extra_bytes = creds_extra.tls_root_certs_pem.expect("merged 3-ca bundle");
         let ca_extra_text = std::str::from_utf8(&ca_extra_bytes).expect("utf8 3-ca");
         assert_eq!(
@@ -2707,7 +2725,7 @@ mod tests {
             unleash_guard_adapter::CONTRACT_VERSION_V1_1,
             "aigw1.* workspace credentials with approval_v1 must pin v1.1 contract"
         );
-        let _adapter = HttpGuardAdapter::new(adapter_cfg)
-            .expect("build_http_client succeeds with multi-CA");
+        let _adapter =
+            HttpGuardAdapter::new(adapter_cfg).expect("build_http_client succeeds with multi-CA");
     }
 }
