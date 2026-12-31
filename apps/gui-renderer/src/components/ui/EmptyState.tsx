@@ -8,15 +8,20 @@ export function EmptyState({
   description,
   action,
   compact = false,
+  testId = "empty-state",
 }: {
   readonly icon?: ReactNode;
   readonly title: string;
   readonly description?: string;
   readonly action?: ReactNode;
   readonly compact?: boolean;
+  readonly testId?: string;
 }) {
   return (
-    <div className={compact ? "ui-empty-state ui-empty-state-compact" : "ui-empty-state"}>
+    <div
+      className={compact ? "ui-empty-state ui-empty-state-compact" : "ui-empty-state"}
+      data-testid={testId}
+    >
       {icon ? (
         <span className="ui-empty-state-icon" aria-hidden="true">
           {icon}

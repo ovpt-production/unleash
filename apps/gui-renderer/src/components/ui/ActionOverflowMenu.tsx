@@ -43,7 +43,12 @@ export function ActionOverflowMenu({
         <MoreHorizontal size={15} strokeWidth={1.85} aria-hidden="true" />
         {triggerLabel ? <span>{triggerLabel}</span> : null}
       </Button>
-      <Popover className="ui-overflow-popover" placement="bottom end" offset={6}>
+      <Popover
+        className="ui-overflow-popover"
+        placement="bottom end"
+        offset={6}
+        data-testid="action-overflow-menu-dialog-item-l46"
+      >
         <Menu
           className="ui-overflow-menu"
           aria-label={label}
@@ -54,6 +59,7 @@ export function ActionOverflowMenu({
               matched.onAction();
             }
           }}
+          data-testid="action-overflow-menu-menu-label"
         >
           {items.flatMap((item, index) => {
             const nodes: ReactNode[] = [];

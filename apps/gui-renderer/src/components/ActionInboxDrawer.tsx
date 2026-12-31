@@ -294,6 +294,7 @@ export function ActionInboxDrawer({
                   onClick={() => {
                     setOpen(false);
                   }}
+                  data-testid="action-inbox-drawer-btn-close"
                 />
                 <section
                   role="dialog"
@@ -302,7 +303,10 @@ export function ActionInboxDrawer({
                   className="action-inbox-drawer"
                   data-testid="action-inbox-drawer"
                 >
-                  <header className="action-inbox-header">
+                  <header
+                    className="action-inbox-header"
+                    data-testid="action-inbox-drawer-nav-item-l305"
+                  >
                     <div>
                       <h2>{t("m321.inbox.title")}</h2>
                       <p className="action-inbox-subtitle">{t("m321.inbox.subtitle")}</p>
@@ -315,6 +319,7 @@ export function ActionInboxDrawer({
                         onClick={() => {
                           setLocalRefresh((n) => n + 1);
                         }}
+                        data-testid="action-inbox-drawer-btn-refresh"
                       >
                         <RefreshCw size={14} strokeWidth={1.9} aria-hidden="true" />
                       </button>
@@ -409,7 +414,10 @@ export function ActionInboxDrawer({
                             >
                               <div className="action-inbox-card-head">
                                 <strong>{item.reason ?? item.classification}</strong>
-                                <span className="badge badge-danger">
+                                <span
+                                  className="badge badge-danger"
+                                  data-testid="action-inbox-drawer-badge-tab-approvals"
+                                >
                                   {t("m321.inbox.tabApprovals", { count: "1" })}
                                 </span>
                               </div>
@@ -423,6 +431,7 @@ export function ActionInboxDrawer({
                                     onClick={() => {
                                       setItemReason(item.id, chip);
                                     }}
+                                    data-testid="action-inbox-drawer-btn-item-l418"
                                   >
                                     {chip}
                                   </button>
@@ -438,6 +447,7 @@ export function ActionInboxDrawer({
                                 onChange={(e) => {
                                   setItemReason(item.id, e.currentTarget.value);
                                 }}
+                                data-testid="action-inbox-drawer-input-reason-placeholder"
                               />
                               <div className="space-actions">
                                 <button
@@ -504,7 +514,10 @@ export function ActionInboxDrawer({
                             >
                               <div className="action-inbox-card-head">
                                 <strong>{item.reason ?? item.classification}</strong>
-                                <span className="badge badge-attention">
+                                <span
+                                  className="badge badge-attention"
+                                  data-testid="action-inbox-drawer-badge-reconcile-title"
+                                >
                                   {t("m321.inbox.reconcileTitle")}
                                 </span>
                               </div>
@@ -528,6 +541,7 @@ export function ActionInboxDrawer({
                                 onChange={(e) => {
                                   setItemReason(item.id, e.currentTarget.value);
                                 }}
+                                data-testid="action-inbox-drawer-input-suggested-proof"
                               />
                               <div className="space-actions">
                                 <button
@@ -605,6 +619,7 @@ export function ActionInboxDrawer({
                                 className={
                                   alert.blocking ? "badge badge-danger" : "badge badge-attention"
                                 }
+                                data-testid="action-inbox-drawer-badge-item-l604"
                               >
                                 {alert.severity}
                               </span>
@@ -618,6 +633,7 @@ export function ActionInboxDrawer({
                                     setOpen(false);
                                     onNavigateSpace("overview");
                                   }}
+                                  data-testid="action-inbox-drawer-btn-open-space"
                                 >
                                   {t("m321.inbox.openSpace")}
                                 </button>
@@ -639,7 +655,12 @@ export function ActionInboxDrawer({
                             >
                               <div className="action-inbox-card-head">
                                 <strong>{mission.title}</strong>
-                                <span className="badge badge-attention">{mission.state}</span>
+                                <span
+                                  className="badge badge-attention"
+                                  data-testid="action-inbox-drawer-badge-item-l642"
+                                >
+                                  {mission.state}
+                                </span>
                               </div>
                               <input
                                 type="text"
@@ -651,6 +672,7 @@ export function ActionInboxDrawer({
                                 onChange={(e) => {
                                   setItemReason(mission.id, e.currentTarget.value);
                                 }}
+                                data-testid="action-inbox-drawer-input-mission-verdict-placeholder"
                               />
                               <div className="space-actions">
                                 <button
@@ -682,6 +704,7 @@ export function ActionInboxDrawer({
                                       setOpen(false);
                                       onNavigateSpace("conversations");
                                     }}
+                                    data-testid="action-inbox-drawer-btn-open-space-2"
                                   >
                                     {t("m321.inbox.openSpace")}
                                   </button>

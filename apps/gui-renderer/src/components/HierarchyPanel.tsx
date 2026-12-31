@@ -699,6 +699,7 @@ function ScopedHierarchyPanel({
                 description: `${node.level} · ${LEVEL_ROLE[node.level]}`,
                 keywords: [node.id, formatEnumLabel(node.logicalState)],
               }))}
+              testId="hierarchy-field-rechercher-un-agent"
             />
             {isPaginatedProject && !activeSearchCache?.complete ? (
               <div className="space-actions">
@@ -706,6 +707,7 @@ function ScopedHierarchyPanel({
                   className="control-button"
                   isDisabled={activeSearchCache?.loading === true}
                   onPress={loadAllProjectAgentsForSearch}
+                  data-testid="hierarchy-btn-rechercher-sur-tout-le-proje"
                 >
                   {activeSearchCache?.loading === true
                     ? "Chargement des autres pages…"
@@ -727,7 +729,7 @@ function ScopedHierarchyPanel({
               </p>
             ) : null}
             {activeSearchCache?.error ? (
-              <p className="space-muted" role="alert">
+              <p className="space-muted" role="alert" data-testid="hierarchy-alert-item-l730">
                 {activeSearchCache.error}
               </p>
             ) : null}
@@ -747,9 +749,13 @@ function ScopedHierarchyPanel({
           onCreateAgent={effectiveOnCreateAgent}
         />
         {ancestorsRead.state === "error" || activeExtraAncestors?.error ? (
-          <div className="space-error-box" role="alert">
+          <div className="space-error-box" role="alert" data-testid="hierarchy-alert-item-l750">
             <span>{t("ui.components.HierarchyPanel.certains_agents_parents_exte_7a04fb")}</span>
-            <Button className="control-button" onPress={onRefresh}>
+            <Button
+              className="control-button"
+              onPress={onRefresh}
+              data-testid="hierarchy-btn-retry"
+            >
               {t("errorBoundary.retry")}{" "}
             </Button>
           </div>
@@ -768,7 +774,11 @@ function ScopedHierarchyPanel({
                 })}
           </p>
         ) : unresolvedParentsCount > 0 ? (
-          <p className="space-muted" role="status">
+          <p
+            className="space-muted"
+            role="status"
+            data-testid="hierarchy-alert-1-rattachement-ancetre-exter"
+          >
             {unresolvedParentsCount === 1
               ? t("ui.components.HierarchyPanel.1_rattachement_ancetre_exter_93d226")
               : t("ui.components.HierarchyPanel.p0_rattachements_ancetres_ex_af9ac2", {
@@ -795,6 +805,7 @@ function ScopedHierarchyPanel({
                 onPress={() => {
                   setShowAllAgents(true);
                 }}
+                data-testid="hierarchy-btn-developper-cette-page"
               >
                 {isPaginatedProject
                   ? t("ui.components.HierarchyPanel.developper_cette_page_91e2c1")
@@ -806,6 +817,7 @@ function ScopedHierarchyPanel({
                 onPress={() => {
                   setShowAllAgents(false);
                 }}
+                data-testid="hierarchy-btn-vue-condensee"
               >
                 {t("ui.components.HierarchyPanel.vue_condensee_d51cdc")}{" "}
               </Button>
@@ -818,6 +830,7 @@ function ScopedHierarchyPanel({
                   setSelection(null);
                   setPendingEventUrlId(null);
                 }}
+                data-testid="hierarchy-btn-revoir-l-organisation"
               >
                 {t("ui.components.HierarchyPanel.revoir_l_organisation_a40e98")}{" "}
               </Button>
@@ -837,7 +850,10 @@ function ScopedHierarchyPanel({
           setOrganizationOpen(event.currentTarget.open);
         }}
       >
-        <summary className="hierarchy-summary-group">
+        <summary
+          className="hierarchy-summary-group"
+          data-testid="hierarchy-disclosure-agent-charge-n-2-n-1-n"
+        >
           {allAgents.length}{" "}
           {allAgents.length === 1
             ? t("ui.components.HierarchyPanel.agent_charge_c9327c")
@@ -872,7 +888,11 @@ function ScopedHierarchyPanel({
       <div className="hierarchy-heading">
         <h3 id={titleId}>{t("ui.components.HierarchyPanel.organisation_des_agents_261f75")}</h3>
         {enabled && showRefresh ? (
-          <Button className="control-button" onPress={onRefresh}>
+          <Button
+            className="control-button"
+            onPress={onRefresh}
+            data-testid="hierarchy-btn-actualiser"
+          >
             {t("ui.components.HierarchyPanel.actualiser_9d3b2a")}{" "}
           </Button>
         ) : null}
@@ -882,7 +902,10 @@ function ScopedHierarchyPanel({
           {demo ? (
             organizationGraph
           ) : !enabled ? (
-            <p className="space-empty-note">
+            <p
+              className="space-empty-note"
+              data-testid="hierarchy-view-connectez-le-service-pour-vo"
+            >
               {t("ui.components.HierarchyPanel.connectez_le_service_pour_vo_7dd053")}
             </p>
           ) : (
@@ -897,6 +920,7 @@ function ScopedHierarchyPanel({
               errorLabel={t("ui.components.HierarchyPanel.impossible_de_charger_les_ag_01ad77")}
               loadingLabel={t("ui.components.HierarchyPanel.chargement_des_agents_c086f5")}
               onRetry={onRefresh}
+              testId="hierarchy-query-item-l889"
             >
               {() => null}
             </QueryStateView>
@@ -919,7 +943,11 @@ function ScopedHierarchyPanel({
                 <code className="mono">{directAgentTargetId}</code>
                 {t("ui.components.HierarchyPanel.est_introuvable_ou_hors_de_c_87eacf")}{" "}
               </span>
-              <Button className="control-button" onPress={closeInspector}>
+              <Button
+                className="control-button"
+                onPress={closeInspector}
+                data-testid="hierarchy-btn-fermer-la-selection"
+              >
                 {t("ui.components.HierarchyPanel.fermer_la_selection_17cd34")}{" "}
               </Button>
             </div>
@@ -939,16 +967,20 @@ function ScopedHierarchyPanel({
                     onPress={() => {
                       effectiveOnCreateAgent("N+2");
                     }}
+                    data-testid="hierarchy-btn-ajouter-un-agent"
                   >
                     {t("ui.components.HierarchyDiagram.ajouter_un_agent_f503c2")}{" "}
                   </Button>
                 </div>
               ) : null}
               <details className="ovpt-disclosure space-muted">
-                <summary>
+                <summary data-testid="hierarchy-disclosure-comprendre-les-niveaux-n-2-n">
                   {t("ui.components.HierarchyPanel.comprendre_les_niveaux_n_2_n_008833")}
                 </summary>
-                <div className="hierarchy-empty-organization">
+                <div
+                  className="hierarchy-empty-organization"
+                  data-testid="hierarchy-view-definir-l-objectif-et-l-orga"
+                >
                   {HIERARCHY_LEVELS.map((level) => (
                     <div key={level}>
                       <span className="hierarchy-tier-mark">{level}</span>
@@ -971,7 +1003,10 @@ function ScopedHierarchyPanel({
           agentsRead.state === "ready" &&
           allAgents.length === 0 &&
           (!compactEmpty || mission !== null) ? (
-            <div className="hierarchy-empty-organization">
+            <div
+              className="hierarchy-empty-organization"
+              data-testid="hierarchy-view-definir-l-objectif-et-l-orga-2"
+            >
               {HIERARCHY_LEVELS.map((level) => (
                 <div key={level}>
                   <span className="hierarchy-tier-mark">{level}</span>
@@ -989,6 +1024,7 @@ function ScopedHierarchyPanel({
                       onPress={() => {
                         effectiveOnCreateAgent(level);
                       }}
+                      data-testid="hierarchy-btn-ajouter-un-agent-2"
                     >
                       {t("ui.components.HierarchyPanel.ajouter_un_agent_52da06")} {level}
                     </Button>
@@ -1005,6 +1041,7 @@ function ScopedHierarchyPanel({
                 onPress={() => {
                   setPage((history) => history.slice(0, -1));
                 }}
+                data-testid="hierarchy-btn-agents-precedents"
               >
                 {t("ui.components.HierarchyPanel.agents_precedents_ebbbc1")}{" "}
               </Button>
@@ -1014,6 +1051,7 @@ function ScopedHierarchyPanel({
                 onPress={() => {
                   if (page?.nextCursor) setPage((history) => [...history, page.nextCursor]);
                 }}
+                data-testid="hierarchy-btn-agents-suivants"
               >
                 {t("ui.components.HierarchyPanel.agents_suivants_081165")}{" "}
               </Button>
@@ -1057,7 +1095,11 @@ function ScopedHierarchyPanel({
               {t("ui.components.HierarchyPanel.activite_recente_524eaf")}
             </h4>
             {onOpenActivity ? (
-              <Button className="control-button" onPress={onOpenActivity}>
+              <Button
+                className="control-button"
+                onPress={onOpenActivity}
+                data-testid="hierarchy-btn-voir-le-journal"
+              >
                 {t("ui.components.HierarchyPanel.voir_le_journal_2d6bf0")}{" "}
               </Button>
             ) : null}
@@ -1113,6 +1155,7 @@ function ScopedHierarchyPanel({
                           onClick={() => {
                             activate({ kind: "event", item, resetCount: activity.resetCount });
                           }}
+                          data-testid="hierarchy-btn-item-l1104"
                         >
                           <svg
                             aria-hidden="true"
@@ -1162,6 +1205,7 @@ function ScopedHierarchyPanel({
                                       ? "badge badge-danger"
                                       : "badge badge-attention"
                                   }
+                                  data-testid="hierarchy-badge-item-l1159"
                                 >
                                   {severityText}
                                 </span>
@@ -1177,7 +1221,7 @@ function ScopedHierarchyPanel({
                         </button>
                         {isGenericTitle ? (
                           <details className="space-muted hierarchy-event-type">
-                            <summary>
+                            <summary data-testid="hierarchy-disclosure-type-de-l-evenement">
                               {t("ui.components.HierarchyPanel.type_de_l_evenement_012c79")}
                             </summary>
                             <code>{envelope.event_type}</code>
@@ -1192,6 +1236,7 @@ function ScopedHierarchyPanel({
                           onClick={() => {
                             onOpenRelated(item);
                           }}
+                          data-testid="hierarchy-btn-ouvrir"
                         >
                           {t("ui.components.HierarchyPanel.ouvrir_42c077")}{" "}
                           <Icon name="arrow-up-right" />
@@ -1203,7 +1248,11 @@ function ScopedHierarchyPanel({
               })()}
             </ol>
           ) : (
-            <p className="space-empty-note" role="status">
+            <p
+              className="space-empty-note"
+              role="status"
+              data-testid="hierarchy-alert-activite-indisponible"
+            >
               {activity.state === "error" || activity.state === "idle"
                 ? t("ui.components.HierarchyPanel.activite_indisponible_10214b")
                 : activity.state === "loading"
@@ -1212,7 +1261,11 @@ function ScopedHierarchyPanel({
             </p>
           )}
           {activity.disconnected && activity.events.length > 0 ? (
-            <p className="space-muted" role="status">
+            <p
+              className="space-muted"
+              role="status"
+              data-testid="hierarchy-alert-suivi-en-direct-interrompu-d"
+            >
               {t("ui.components.HierarchyPanel.suivi_en_direct_interrompu_d_a4fd9e")}{" "}
             </p>
           ) : null}

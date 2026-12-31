@@ -84,7 +84,7 @@ function inspect(name: RegExp) {
   if (!graph) throw new Error("Un graphe est attendu.");
   render(<WorkflowGraph graph={graph} title="Version 7" />);
   fireEvent.click(screen.getByRole("button", { name }));
-  const inspector = within(screen.getByRole("complementary", { name: "Détail du graphe" }));
+  const inspector = within(screen.getByTestId("workflow-graph-inspector"));
   const inputs = inspector.getByText("Entrées déclarées").parentElement;
   if (!inputs) throw new Error("Entrées déclarées attendues.");
   return {

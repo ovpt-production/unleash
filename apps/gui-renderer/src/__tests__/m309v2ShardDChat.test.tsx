@@ -1010,7 +1010,7 @@ describe("M309 v2 Shard D — Chat Space & Model Picker", () => {
 
     // AUI-3186 : sur mobile <= 768px, l'historique est fermé au départ et s'ouvre en volet superposé refermable
     expect(screen.queryByTestId("chat-history-mobile-drawer")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Historique" }));
+    await user.click(screen.getByTestId("chat-btn-historique"));
     const drawer = await screen.findByTestId("chat-history-mobile-drawer");
     expect(drawer).toHaveAttribute("role", "dialog");
     expect(drawer).toHaveAttribute("aria-modal", "true");
@@ -1237,9 +1237,9 @@ describe("M309 v2 Shard D — Chat Space & Model Picker", () => {
     await screen.findByRole("button", { name: /Résultat audit/ });
     await user.click(screen.getByRole("button", { name: "Conversations suivantes" }));
     // Refermer puis rouvrir l'historique
-    await user.click(screen.getByRole("button", { name: "Historique" }));
+    await user.click(screen.getByTestId("chat-btn-historique"));
     expect(screen.queryByRole("searchbox", { name: "Rechercher une conversation" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Historique" }));
+    await user.click(screen.getByTestId("chat-btn-historique"));
     expect(screen.getByRole("searchbox", { name: "Rechercher une conversation" })).toHaveValue(
       "audit",
     );
@@ -1271,7 +1271,7 @@ describe("M309 v2 Shard D — Chat Space & Model Picker", () => {
     expect(newBtnInHistory).toBeDisabled();
     expect(newBtnInHistory).toHaveAccessibleDescription(/lecture seule/i);
     // Fermer l'historique -> bouton d'en-tête également désactivé avec explication
-    await user.click(screen.getByRole("button", { name: "Historique" }));
+    await user.click(screen.getByTestId("chat-btn-historique"));
     const newBtnInHeader = screen.getByRole("button", { name: "Nouvelle question" });
     expect(newBtnInHeader).toBeDisabled();
     expect(newBtnInHeader).toHaveAccessibleDescription(/lecture seule/i);

@@ -76,6 +76,7 @@ export function GuidedTemplatePicker({
               onChange={(event) => {
                 onSearch(event.currentTarget.value);
               }}
+              data-testid="guided-template-picker-input-item-l72"
             />
           </label>
           {templateSearch.length > 0 ? (
@@ -84,6 +85,7 @@ export function GuidedTemplatePicker({
               onPress={() => {
                 onSearch("");
               }}
+              data-testid="guided-template-picker-btn-effacer-la-recherche"
             >
               {t("ui.components.workflows.GuidedTemplatePicker.effacer_la_recherche_189351")}{" "}
             </Button>
@@ -97,6 +99,7 @@ export function GuidedTemplatePicker({
           "ui.components.workflows.GuidedTemplatePicker.aucun_gabarit_disponible_58b932",
         )}
         onRetry={onRetry}
+        testId="guided-template-picker-query-item-l93"
       >
         {(templates) => {
           const query = normalizeSearchText(templateSearch);
@@ -133,6 +136,7 @@ export function GuidedTemplatePicker({
                     onPress={() => {
                       onSearch("");
                     }}
+                    data-testid="guided-template-picker-btn-effacer-le-filtre"
                   >
                     {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                   </Button>
@@ -143,6 +147,7 @@ export function GuidedTemplatePicker({
                       onPress={() => {
                         if (!readOnly) onSelect(firstMatch.id);
                       }}
+                      data-testid="guided-template-picker-btn-choisir"
                     >
                       {t("ui.components.workflows.GuidedTemplatePicker.choisir_98b9ad")}{" "}
                       {firstMatch.label} »
@@ -154,6 +159,7 @@ export function GuidedTemplatePicker({
                     onPress={() => {
                       if (!readOnly) onSelect("");
                     }}
+                    data-testid="guided-template-picker-btn-retirer-la-selection-hors-fi"
                   >
                     {t(
                       "ui.components.workflows.GuidedTemplatePicker.retirer_la_selection_hors_fi_ff1ecc",
@@ -161,7 +167,11 @@ export function GuidedTemplatePicker({
                   </Button>
                 </div>
                 {readOnly ? (
-                  <p className="space-muted" role="status">
+                  <p
+                    className="space-muted"
+                    role="status"
+                    data-testid="guided-template-picker-alert-session-lecture-seule-seul-l"
+                  >
                     {t(
                       "ui.components.workflows.GuidedTemplatePicker.session_lecture_seule_seul_l_b23058",
                     )}{" "}
@@ -174,7 +184,10 @@ export function GuidedTemplatePicker({
             return (
               <div className="space-stack">
                 {hiddenSelectionNotice}
-                <p className="space-empty-note">
+                <p
+                  className="space-empty-note"
+                  data-testid="guided-template-picker-view-aucun-gabarit-correspondant"
+                >
                   {t(
                     "ui.components.workflows.GuidedTemplatePicker.aucun_gabarit_correspondant_bebc5e",
                   )}
@@ -185,6 +198,7 @@ export function GuidedTemplatePicker({
                     onPress={() => {
                       onSearch("");
                     }}
+                    data-testid="guided-template-picker-btn-effacer-le-filtre-2"
                   >
                     {t("ui.components.AgentTreePanel.effacer_le_filtre_46f23a")}{" "}
                   </Button>
@@ -220,7 +234,12 @@ export function GuidedTemplatePicker({
                   ) : null}
                 </div>
                 <div className="header-meta">
-                  <span className={badge.className}>{badge.label}</span>
+                  <span
+                    className={badge.className}
+                    data-testid="guided-template-picker-badge-item-l223"
+                  >
+                    {badge.label}
+                  </span>
                   <Button
                     className="control-button"
                     aria-pressed={isSelected}
@@ -229,6 +248,7 @@ export function GuidedTemplatePicker({
                     onPress={() => {
                       if (!readOnly) onSelect(tpl.id);
                     }}
+                    data-testid="guided-template-picker-btn-visible-action-tpl-label"
                   >
                     {visibleAction}
                   </Button>

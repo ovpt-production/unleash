@@ -65,7 +65,11 @@ export type ModelComboboxProps = {
 function SovereigntyChip({ tier }: { readonly tier: SovereigntyTier }) {
   useI18n();
   return (
-    <span className="ui-placement-badge ui-mc-tier" data-tier={tier}>
+    <span
+      className="ui-placement-badge ui-mc-tier"
+      data-tier={tier}
+      data-testid="model-combobox-badge-item-l68"
+    >
       {tier === "local" ? (
         <HardDrive size={11} strokeWidth={2} aria-hidden="true" />
       ) : tier === "self_hosted" ? (
@@ -200,6 +204,7 @@ export function ModelCombobox({
         isRequired={required && !customOpen}
         allowsEmptyCollection
         menuTrigger="focus"
+        data-testid="model-combobox-select-item-l181"
       >
         <div className="ui-mc-label-row">
           <Label className="ui-fselect-label">{label}</Label>
@@ -234,6 +239,7 @@ export function ModelCombobox({
           <Button
             className="ui-fselect-btn"
             aria-label={t("ui.components.ui.ModelCombobox.afficher_la_liste_des_modele_31868b")}
+            data-testid="model-combobox-btn-afficher-la-liste-des-modele"
           >
             <ChevronDown size={15} strokeWidth={1.85} aria-hidden="true" />
           </Button>
@@ -243,12 +249,17 @@ export function ModelCombobox({
             {description}
           </Text>
         ) : null}
-        <Popover className="ui-fselect-popover ui-mc-popover" placement="bottom start" offset={6}>
+        <Popover
+          className="ui-fselect-popover ui-mc-popover"
+          placement="bottom start"
+          offset={6}
+          data-testid="model-combobox-dialog-item-l246"
+        >
           <ListBox
             className="ui-fselect-listbox"
             data-testid="model-combobox-listbox"
             renderEmptyState={() => (
-              <span className="ui-fselect-empty">
+              <span className="ui-fselect-empty" data-testid="model-combobox-view-item-l251">
                 {loading
                   ? "Détection des modèles en cours…"
                   : "Aucun modèle correspondant dans la liste."}

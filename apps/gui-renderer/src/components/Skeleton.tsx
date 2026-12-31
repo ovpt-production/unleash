@@ -26,15 +26,15 @@ export function Skeleton({
       role="status"
       aria-busy="true"
       className={groupClass}
-      {...(testId ? { "data-testid": testId } : {})}
+      data-testid={testId ?? "skeleton-loading"}
     >
       <span className="sr-only">{label}</span>
       {variant === "space" ? (
         <>
           <span aria-hidden="true" className="skeleton-line skeleton-line-title" />
           <span aria-hidden="true" className="skeleton-line skeleton-line-medium" />
-          <span aria-hidden="true" className="skeleton-card" />
-          <span aria-hidden="true" className="skeleton-card" />
+          <span aria-hidden="true" className="skeleton-card" data-testid="skeleton-view-item-l36" />
+          <span aria-hidden="true" className="skeleton-card" data-testid="skeleton-view-item-l37" />
         </>
       ) : variant === "inline" ? (
         <>

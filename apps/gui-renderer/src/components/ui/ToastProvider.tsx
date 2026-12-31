@@ -253,6 +253,7 @@ export function ToastProvider({ children }: { readonly children: ReactNode }) {
             className="ui-toast"
             data-tone={item.tone}
             role={item.tone === "danger" ? "alert" : "status"}
+            data-testid={`toast-item-${String(item.id)}`}
             onMouseEnter={() => {
               pauseToast(item.id, "hover");
             }}
@@ -290,6 +291,7 @@ export function ToastProvider({ children }: { readonly children: ReactNode }) {
               type="button"
               className="ui-toast-close"
               aria-label={t("ui.components.ui.ToastProvider.fermer_la_notification_2877c2")}
+              data-testid={`toast-close-${String(item.id)}`}
               onClick={() => {
                 dismiss(item.id);
               }}

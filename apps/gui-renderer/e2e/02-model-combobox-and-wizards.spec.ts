@@ -182,20 +182,17 @@ test.describe("02 — Wizards guidés, ModelCombobox live, Duplication, Export M
 
     await openCardActions(profileCard);
     const inspectItem = page.locator('[data-testid^="structured-detail-open-provider-"]').first();
-    if (await inspectItem.isVisible().catch(() => false)) {
-      await inspectItem.click();
-      const detailModal = page.getByTestId("structured-detail-modal");
-      await expect(detailModal).toBeVisible();
-      await strictGuard.assertSurfaceClean({
-        forbiddenSub: user.id,
-        checkUuids: true,
-        checkJargon: true,
-      });
-      await page.getByTestId("structured-detail-close").click();
-      await expect(detailModal).toBeHidden();
-    } else {
-      await page.keyboard.press("Escape");
-    }
+    await expect(inspectItem).toBeVisible({ timeout: 10_000 });
+    await inspectItem.click();
+    const detailModal = page.getByTestId("structured-detail-modal");
+    await expect(detailModal).toBeVisible();
+    await strictGuard.assertSurfaceClean({
+      forbiddenSub: user.id,
+      checkUuids: true,
+      checkJargon: true,
+    });
+    await page.getByTestId("structured-detail-close").click();
+    await expect(detailModal).toBeHidden();
 
     // Duplication via menu d'actions sur ce profil précis.
     await openCardActions(profileCard);
@@ -212,7 +209,7 @@ test.describe("02 — Wizards guidés, ModelCombobox live, Duplication, Export M
     await expect(page.getByText(copyLabel).first()).toBeVisible({ timeout: 15_000 });
 
     // Retrait persistant des deux profils créés pendant le test.
-    const profilesList = page.getByRole("list", { name: "Profils configurés" });
+    const profilesList = page.getByTestId("provider-profiles-list");
     for (const targetLabel of [copyLabel, profileLabel]) {
       const card = profilesList.locator("li").filter({ hasText: targetLabel }).first();
       await openCardActions(card);
@@ -282,10 +279,9 @@ test.describe("02 — Wizards guidés, ModelCombobox live, Duplication, Export M
     await page.reload({ waitUntil: "domcontentloaded" });
     await waitForDaemonConnected(page);
     await navigateToSpace(page, "workflows");
-    const draftsSubTab = page.getByRole("tab", { name: /Brouillons/i }).first();
-    if (await draftsSubTab.isVisible()) {
-      await draftsSubTab.click();
-    }
+    const draftsSubTab = page.getByTestId("workflows-subnav-views-item-drafts");
+    await expect(draftsSubTab).toBeVisible({ timeout: 10_000 });
+    await draftsSubTab.click();
 
     await strictGuard.assertSurfaceClean({
       forbiddenSub: user.id,
@@ -302,7 +298,7 @@ test.describe("02 — Wizards guidés, ModelCombobox live, Duplication, Export M
     const { user } = await loginViaOidc(page, "unleash-operator");
     await navigateToSpace(page, "settings");
 
-    const systemTab = page.getByRole("tab", { name: /Système/i });
+    const systemTab = page.getByTestId("settings-tab-system");
     await expect(systemTab).toBeVisible();
     await systemTab.click();
 

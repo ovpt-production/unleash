@@ -17,21 +17,24 @@ test.describe("03 — Chat, changement rapide de modèle (1–2 clics & ⌘K), e
     await expect(quickModelTrigger).toBeVisible({ timeout: 15_000 });
     await quickModelTrigger.click();
 
-    const modelDialog = page.getByRole("dialog", { name: "Choisir un modèle" });
+    const modelDialog = page
+      .getByTestId("chat-model-picker-dialog-preference-de-modele-indispo")
+      .or(page.getByTestId("chat-model-picker-dialog-actualisation-echouee-la-lis"));
     await expect(modelDialog).toBeVisible({ timeout: 10_000 });
     const comboboxOption = modelDialog.locator('[data-testid^="model-combobox-option-"]').first();
-    if (await comboboxOption.isVisible({ timeout: 2_000 }).catch(() => false)) {
+    if ((await comboboxOption.count()) > 0) {
+      await expect(comboboxOption).toBeVisible({ timeout: 5_000 });
       await comboboxOption.click();
     } else {
       await page.keyboard.press("Escape");
     }
-    if (await modelDialog.isVisible().catch(() => false)) {
+    if (await modelDialog.isVisible()) {
       await page.keyboard.press("Escape");
     }
     await expect(modelDialog).toBeHidden({ timeout: 10_000 });
 
     // 2) Palette de commandes (⌘K / bouton palette) avec entrée rapide "Changer de modèle".
-    const paletteTrigger = page.getByRole("button", { name: /Palette de commandes/i });
+    const paletteTrigger = page.getByTestId("topbar-command-palette-btn");
     await expect(paletteTrigger).toBeVisible();
     await paletteTrigger.click();
 
@@ -44,22 +47,18 @@ test.describe("03 — Chat, changement rapide de modèle (1–2 clics & ⌘K), e
     await expect(paletteDialog).toBeHidden({ timeout: 10_000 });
 
     // Ferme le sélecteur de modèle ouvert par l'action ⌘K ("Changer de modèle").
-    const dialogAppeared = await modelDialog
-      .waitFor({ state: "visible", timeout: 4_000 })
-      .then(() => true)
-      .catch(() => false);
-    if (dialogAppeared) {
-      const quickOption = modelDialog.locator('[data-testid^="model-combobox-option-"]').first();
-      if (await quickOption.isVisible().catch(() => false)) {
-        await quickOption.click();
-      } else {
-        await page.keyboard.press("Escape");
-      }
-      if (await modelDialog.isVisible().catch(() => false)) {
-        await page.keyboard.press("Escape");
-      }
-      await expect(modelDialog).toBeHidden({ timeout: 10_000 });
+    await expect(modelDialog).toBeVisible({ timeout: 10_000 });
+    const quickOption = modelDialog.locator('[data-testid^="model-combobox-option-"]').first();
+    if ((await quickOption.count()) > 0) {
+      await expect(quickOption).toBeVisible({ timeout: 5_000 });
+      await quickOption.click();
+    } else {
+      await page.keyboard.press("Escape");
     }
+    if (await modelDialog.isVisible()) {
+      await page.keyboard.press("Escape");
+    }
+    await expect(modelDialog).toBeHidden({ timeout: 10_000 });
 
     // 3) Interaction composer + export Markdown (.md).
     await navigateToSpace(page, "chat");
@@ -98,7 +97,7 @@ test.describe("03 — Chat, changement rapide de modèle (1–2 clics & ⌘K), e
 
     // Ouvre la fiche structurée garantie dans Paramètres > Sécurité & Garde.
     await navigateToSpace(page, "settings");
-    await page.getByRole("tab", { name: /Sécurité/i }).click();
+    await page.getByTestId("settings-tab-security").click();
 
     const guardDetailBtn = page.getByTestId("structured-detail-open-guard");
     await expect(guardDetailBtn).toBeVisible({ timeout: 15_000 });

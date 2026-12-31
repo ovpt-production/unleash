@@ -148,11 +148,11 @@ describe("M309 Shard 08 — StudioSpace, SkillDraftEditor & RegistryPreview", ()
     });
 
     // AUI-0816 : la publication est désactivée tant que ValidateSkill n'a pas réussi sur la révision courante.
-    const publishBtn = screen.getByRole("button", { name: "Publier la compétence" });
+    const publishBtn = screen.getByTestId("skill-draft-editor-btn-publier-la-competence");
     expect(publishBtn).toBeDisabled();
     expect(screen.getByTestId("skill-validation-required-notice")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Vérifier le brouillon" }));
+    await user.click(screen.getByTestId("skill-draft-editor-btn-verifier-le-brouillon"));
     await waitFor(() => {
       expect(publishBtn).toBeEnabled();
     });
@@ -168,7 +168,7 @@ describe("M309 Shard 08 — StudioSpace, SkillDraftEditor & RegistryPreview", ()
     });
     expect(publishBtn).toBeDisabled();
 
-    await user.click(screen.getByRole("button", { name: "Vérifier le brouillon" }));
+    await user.click(screen.getByTestId("skill-draft-editor-btn-verifier-le-brouillon"));
     await waitFor(() => {
       expect(publishBtn).toBeEnabled();
     });
@@ -228,7 +228,7 @@ describe("M309 Shard 08 — StudioSpace, SkillDraftEditor & RegistryPreview", ()
 
     await user.click(screen.getByText("Nouvelle compétence", { selector: "summary" }));
     await user.click(screen.getByRole("button", { name: "Créer le brouillon" }));
-    await user.click(screen.getByRole("button", { name: "Vérifier le brouillon" }));
+    await user.click(screen.getByTestId("skill-draft-editor-btn-verifier-le-brouillon"));
 
     // AUI-0813 : aucune requête SearchKnowledge avec project_id=null n'est envoyée.
     expect(
@@ -260,7 +260,7 @@ describe("M309 Shard 08 — StudioSpace, SkillDraftEditor & RegistryPreview", ()
     await user.click(receiptSelect);
     await user.keyboard("{ArrowDown}");
     await user.click(await screen.findByRole("option", { name: "Réutilisation consignée" }));
-    const publishSkillBtn = screen.getByRole("button", { name: "Publier la compétence" });
+    const publishSkillBtn = screen.getByTestId("skill-draft-editor-btn-publier-la-competence");
     await waitFor(() => {
       expect(publishSkillBtn).toBeEnabled();
     });
@@ -314,7 +314,7 @@ describe("M309 Shard 08 — StudioSpace, SkillDraftEditor & RegistryPreview", ()
     );
     await user.click(screen.getByText("Nouvelle compétence", { selector: "summary" }));
     await user.click(screen.getByRole("button", { name: "Créer le brouillon" }));
-    await user.click(screen.getByRole("button", { name: "Vérifier le brouillon" }));
+    await user.click(screen.getByTestId("skill-draft-editor-btn-verifier-le-brouillon"));
     await user.click(screen.getByTestId("skill-open-discovery-btn"));
 
     expect(window.location.pathname).toBe("/knowledge");
@@ -536,7 +536,7 @@ describe("M309 Shard 08 — StudioSpace, SkillDraftEditor & RegistryPreview", ()
     // Temporisation : une saisie de 11 caractères ne doit pas déclencher 11 appels immédiats.
     expect(transport.queries("SearchSkills").length - callsBefore).toBeLessThan(5);
 
-    await user.click(screen.getByRole("button", { name: "Créer le brouillon de rôle" }));
+    await user.click(screen.getByTestId("studio-btn-creer-le-brouillon-de-role"));
     const payload = transport.commands("CreateRoleDraft")[0]?.request.payload as Record<
       string,
       unknown

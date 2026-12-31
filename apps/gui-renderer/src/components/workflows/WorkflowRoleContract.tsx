@@ -157,7 +157,11 @@ function RegistryContractExcerpt({
     <div className="space-stack">
       {!reference ? (
         readOnlySession ? (
-          <p className="space-muted" role="status">
+          <p
+            className="space-muted"
+            role="status"
+            data-testid="workflow-role-contract-alert-la-consultation-detaillee-ne"
+          >
             {t(
               "ui.components.workflows.WorkflowRoleContract.la_consultation_detaillee_ne_b73ae0",
             )}{" "}
@@ -179,6 +183,7 @@ function RegistryContractExcerpt({
                     },
                   });
                 }}
+                data-testid="workflow-role-contract-btn-item-l169"
               >
                 {label}
               </Button>
@@ -186,19 +191,24 @@ function RegistryContractExcerpt({
           </>
         )
       ) : current ? (
-        <div className="space-error-box space-actions" role="alert">
+        <div
+          className="space-error-box space-actions"
+          role="alert"
+          data-testid="workflow-role-contract-alert-item-l189"
+        >
           <span>{current.error}</span>
           <Button
             className="control-button"
             onPress={() => {
               setReadAttempt((value) => value + 1);
             }}
+            data-testid="workflow-role-contract-btn-relire-l-export"
           >
             {t("ui.components.workflows.PublishedWorkflowGraph.relire_l_export_ffa4cd")}{" "}
           </Button>
         </div>
       ) : (
-        <p role="status">
+        <p role="status" data-testid="workflow-role-contract-alert-lecture-du-document">
           {t("ui.components.workflows.WorkflowRoleContract.lecture_du_document_f74989")}
         </p>
       )}
@@ -395,7 +405,11 @@ function WorkflowSkillContract({
           }}
         </RegistryContractExcerpt>
       ) : readError ? (
-        <div className="space-error-box space-actions" role="alert">
+        <div
+          className="space-error-box space-actions"
+          role="alert"
+          data-testid="workflow-role-contract-alert-item-l398"
+        >
           <span>
             {t("ui.components.workflows.WorkflowRoleContract.erreur_lors_de_la_lecture_de_9a481d")}
             {readError.message}).
@@ -405,6 +419,7 @@ function WorkflowSkillContract({
             onPress={() => {
               setRetryAttempt((n) => n + 1);
             }}
+            data-testid="workflow-role-contract-btn-retry"
           >
             {t("errorBoundary.retry")}{" "}
           </Button>
@@ -412,12 +427,16 @@ function WorkflowSkillContract({
       ) : candidates.state === "loading" ||
         shouldAutoAdvance ||
         (matchedVersionId && reading.state === "loading") ? (
-        <p role="status">
+        <p role="status" data-testid="workflow-role-contract-alert-recherche-de-la-competence">
           {t("ui.components.workflows.WorkflowRoleContract.recherche_de_la_competence_88a1bc")}
         </p>
       ) : !matchedVersionId && nextCursor !== null ? (
         <div className="space-actions">
-          <p className="space-muted" role="status">
+          <p
+            className="space-muted"
+            role="status"
+            data-testid="workflow-role-contract-alert-liste-partielle-la-competenc"
+          >
             {t(
               "ui.components.workflows.WorkflowRoleContract.liste_partielle_la_competenc_b06ab0",
             )}{" "}
@@ -428,6 +447,7 @@ function WorkflowSkillContract({
               setCursor(nextCursor);
               setPagesLoaded((count) => count + 1);
             }}
+            data-testid="workflow-role-contract-btn-poursuivre-la-recherche"
           >
             {t("ui.components.workflows.WorkflowRoleContract.poursuivre_la_recherche_409a8c")}{" "}
           </Button>
@@ -464,7 +484,7 @@ export function WorkflowRoleContract({
   const reading = useIpcRead(transport, "GetRoleVersion", request, asRecord, roleRetryAttempt);
   if (reading.state === "loading")
     return (
-      <p role="status">
+      <p role="status" data-testid="workflow-role-contract-alert-lecture-du-role-publie">
         {t("ui.components.workflows.WorkflowRoleContract.lecture_du_role_publie_52ec37")}
       </p>
     );
@@ -487,6 +507,7 @@ export function WorkflowRoleContract({
             onPress={() => {
               setRoleRetryAttempt((n) => n + 1);
             }}
+            data-testid="workflow-role-contract-btn-relire-le-role"
           >
             {t("ui.components.workflows.WorkflowRoleContract.relire_le_role_bd0428")}{" "}
           </Button>
@@ -508,6 +529,7 @@ export function WorkflowRoleContract({
           onPress={() => {
             setRoleRetryAttempt((n) => n + 1);
           }}
+          data-testid="workflow-role-contract-btn-retry-2"
         >
           {t("errorBoundary.retry")}{" "}
         </Button>

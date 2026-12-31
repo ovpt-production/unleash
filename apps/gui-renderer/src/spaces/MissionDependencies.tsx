@@ -368,30 +368,40 @@ export function MissionDependencies({
         setOpened(event.currentTarget.open);
       }}
     >
-      <summary>{t("ui.spaces.MissionDependencies.dependances_de_la_mission_82022a")}</summary>
+      <summary data-testid="mission-dependencies-disclosure-dependances-de-la-mission">
+        {t("ui.spaces.MissionDependencies.dependances_de_la_mission_82022a")}
+      </summary>
       {opened ? (
         <section
           className="space-stack space-mt-2"
           aria-label={t("ui.spaces.MissionDependencies.dependances_entre_missions_acfb6b")}
         >
           {loading ? (
-            <p role="status">
+            <p role="status" data-testid="mission-dependencies-alert-chargement-des-dependances">
               {t("ui.spaces.MissionDependencies.chargement_des_dependances_6278c2")}
             </p>
           ) : null}
           {failed ? (
             <div className="space-actions">
-              <p role="alert">
+              <p role="alert" data-testid="mission-dependencies-alert-la-lecture-des-dependances-e">
                 {t("ui.spaces.MissionDependencies.la_lecture_des_dependances_e_8c4aca")}
               </p>
-              <Button className="control-button" onPress={refresh}>
+              <Button
+                className="control-button"
+                onPress={refresh}
+                data-testid="mission-dependencies-btn-retry"
+              >
                 {t("errorBoundary.retry")}{" "}
               </Button>
             </div>
           ) : null}
           {unresolvedVisibleCount > 0 ? (
             <div className="space-actions" data-testid="dependency-peers-error">
-              <p role="status" className="space-muted">
+              <p
+                role="status"
+                className="space-muted"
+                data-testid="mission-dependencies-alert-le-nom-d-une-mission-liee-n"
+              >
                 {unresolvedVisibleCount === 1
                   ? t("ui.spaces.MissionDependencies.le_nom_d_une_mission_liee_n__e5a119")
                   : t("ui.spaces.MissionDependencies.le_nom_de_p0_missions_liees__bab300", {
@@ -403,6 +413,7 @@ export function MissionDependencies({
                 onPress={() => {
                   setFailedPeers(new Set());
                 }}
+                data-testid="mission-dependencies-btn-relancer-la-lecture-des-noms"
               >
                 {t("ui.spaces.MissionDependencies.relancer_la_lecture_des_noms_5f1486")}{" "}
               </Button>
@@ -428,6 +439,7 @@ export function MissionDependencies({
                       setSelectedId(nextId);
                       pushDependencyHistoryParam(nextId || null);
                     }}
+                    data-testid="mission-dependencies-btn-dependance-de-p0-a-p1"
                   >
                     <svg width="26" height="16" viewBox="0 0 26 16" aria-hidden="true">
                       <path
@@ -469,6 +481,7 @@ export function MissionDependencies({
                   setSelectedId("");
                   pushDependencyHistoryParam(null);
                 }}
+                data-testid="mission-dependencies-btn-close"
               >
                 {t("shell.close")}{" "}
               </Button>
@@ -491,13 +504,14 @@ export function MissionDependencies({
                   onPress={() => {
                     onSelectMission(otherMissionId);
                   }}
+                  data-testid="mission-dependencies-btn-voir-la-mission-liee"
                 >
                   {t("ui.spaces.MissionDependencies.voir_8a754f")}{" "}
                   {otherTitle ?? t("ui.spaces.MissionDependencies.la_mission_liee_9c9c65")}
                 </Button>
               ) : null}
               <details className="space-muted">
-                <summary>
+                <summary data-testid="mission-dependencies-disclosure-details-techniques-de-la-dep">
                   {t("ui.spaces.MissionDependencies.details_techniques_de_la_dep_41189d")}
                 </summary>
                 <dl className="space-kv-list">
@@ -539,6 +553,7 @@ export function MissionDependencies({
                       setSelectedId("");
                       setCursorHistory([{ from: null, to: null }]);
                     }}
+                    data-testid="mission-dependencies-btn-premiere-page"
                   >
                     {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                   </Button>
@@ -550,6 +565,7 @@ export function MissionDependencies({
                         previous.length > 1 ? previous.slice(0, -1) : previous,
                       );
                     }}
+                    data-testid="mission-dependencies-btn-page-precedente"
                   >
                     {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                   </Button>
@@ -568,6 +584,7 @@ export function MissionDependencies({
                     },
                   ]);
                 }}
+                data-testid="mission-dependencies-btn-dependances-suivantes"
               >
                 {t("ui.spaces.MissionDependencies.dependances_suivantes_cc7096")}{" "}
               </Button>

@@ -63,26 +63,30 @@ describe("@ci-hermetic E2E 01 — Auth modes, RBAC viewer, CSRF, launch token & 
     );
 
     // Reject empty credentials client-side without network call
-    await user.click(screen.getByRole("button", { name: /Se connecter/i }));
-    expect(screen.getByRole("alert")).toHaveTextContent(/Saisissez votre identifiant/i);
+    await user.click(screen.getByTestId("remote-auth-submit"));
+    expect(screen.getByTestId("remote-auth-error")).toHaveTextContent(
+      /Saisissez votre identifiant/i,
+    );
 
-    await user.type(screen.getByLabelText(/Identifiant/i), "operator");
-    await user.click(screen.getByRole("button", { name: /Se connecter/i }));
-    expect(screen.getByRole("alert")).toHaveTextContent(/Saisissez votre mot de passe/i);
+    await user.type(screen.getByTestId("remote-auth-username-input"), "operator");
+    await user.click(screen.getByTestId("remote-auth-submit"));
+    expect(screen.getByTestId("remote-auth-error")).toHaveTextContent(
+      /Saisissez votre mot de passe/i,
+    );
 
     // Reject wrong password via HTTP 401 without looping onAuthRequired
-    await user.type(screen.getByLabelText(/^Mot de passe$/i), "wrong-pass");
-    await user.click(screen.getByRole("button", { name: /Se connecter/i }));
+    await user.type(screen.getByTestId("remote-auth-password-input"), "wrong-pass");
+    await user.click(screen.getByTestId("remote-auth-submit"));
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(/Identifiants refusés/i);
+      expect(screen.getByTestId("remote-auth-error")).toHaveTextContent(/Identifiants refusés/i);
     });
     expect(onAuthRequired).not.toHaveBeenCalled();
 
     // Succeed with valid password
-    const pwdInput = screen.getByLabelText(/^Mot de passe$/i);
+    const pwdInput = screen.getByTestId("remote-auth-password-input");
     await user.clear(pwdInput);
     await user.type(pwdInput, "correct-horse-battery");
-    await user.click(screen.getByRole("button", { name: /Se connecter/i }));
+    await user.click(screen.getByTestId("remote-auth-submit"));
     await waitFor(() => {
       expect(onAuthenticated).toHaveBeenCalledTimes(1);
     });
@@ -127,21 +131,25 @@ describe("@ci-hermetic E2E 01 — Auth modes, RBAC viewer, CSRF, launch token & 
         postLogoutEndSessionUrl="https://sso.ci-hermetic.invalid/out"
       />,
     );
-    expect(screen.getByText(/propagation vers les autres réplicas/i)).toBeInTheDocument();
+    expect(screen.getByTestId("logout-propagation-notice")).toHaveTextContent(
+      /propagation vers les autres réplicas/i,
+    );
     // Empty OTP rejected client-side
-    await user.click(screen.getByRole("button", { name: /Valider le code/i }));
-    expect(screen.getByText(/Saisissez ou collez le code à usage unique/i)).toBeInTheDocument();
+    await user.click(screen.getByTestId("remote-auth-submit"));
+    expect(screen.getByTestId("remote-auth-error")).toHaveTextContent(
+      /Saisissez ou collez le code à usage unique/i,
+    );
     // Invalid OTP rejected by backend 401
-    await user.type(screen.getByLabelText(/Code à usage unique/i), "000000");
-    await user.click(screen.getByRole("button", { name: /Valider le code/i }));
+    await user.type(screen.getByTestId("remote-auth-otp-input"), "000000");
+    await user.click(screen.getByTestId("remote-auth-submit"));
     await waitFor(() => {
-      expect(screen.getByText(/Code unique invalide/i)).toBeInTheDocument();
+      expect(screen.getByTestId("remote-auth-error")).toHaveTextContent(/Code unique invalide/i);
     });
     // Valid OTP succeeds
-    const otpInput = screen.getByLabelText(/Code à usage unique/i);
+    const otpInput = screen.getByTestId("remote-auth-otp-input");
     await user.clear(otpInput);
     await user.type(otpInput, "987654");
-    await user.click(screen.getByRole("button", { name: /Valider le code/i }));
+    await user.click(screen.getByTestId("remote-auth-submit"));
     await waitFor(() => {
       expect(onAuthenticated).toHaveBeenCalledTimes(1);
     });

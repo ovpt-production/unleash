@@ -181,7 +181,12 @@ const StepWorkbenchRow = memo(function StepWorkbenchRow({
             <strong>{step.label}</strong>
             <small>{step.summary}</small>
           </span>
-          <span className="badge wf-workbench-kind-badge">{kindLabel}</span>
+          <span
+            className="badge wf-workbench-kind-badge"
+            data-testid="workflow-scale-workbench-badge-item-l184"
+          >
+            {kindLabel}
+          </span>
         </button>
         <div
           className="wf-workbench-step-actions"
@@ -263,6 +268,7 @@ const StepWorkbenchRow = memo(function StepWorkbenchRow({
               onPress={() => {
                 onSelectOnGraph(step.path);
               }}
+              data-testid="workflow-scale-workbench-btn-selectionner-sur-le-graphe"
             >
               {t(
                 "ui.components.workflows.WorkflowScaleWorkbench.selectionner_sur_le_graphe_fc0491",
@@ -674,7 +680,11 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               </Button>
             ) : null}
             {onDismissSaveConsent ? (
-              <Button className="control-button" onPress={onDismissSaveConsent}>
+              <Button
+                className="control-button"
+                onPress={onDismissSaveConsent}
+                data-testid="workflow-scale-workbench-btn-annuler"
+              >
                 {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
               </Button>
             ) : null}
@@ -697,7 +707,11 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           <span>{loopFixtureError}</span>
           {onOpenLoopFixtures ? (
             <div className="space-actions">
-              <Button className="control-button" onPress={onOpenLoopFixtures}>
+              <Button
+                className="control-button"
+                onPress={onOpenLoopFixtures}
+                data-testid="workflow-scale-workbench-btn-corriger-les-donnees-de-bouc"
+              >
                 {t(
                   "ui.components.workflows.WorkflowScaleWorkbench.corriger_les_donnees_de_bouc_a6e2aa",
                 )}{" "}
@@ -785,6 +799,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                     },
                   );
                 }}
+                data-testid="workflow-scale-workbench-input-item-l744"
               />
             </label>
             <Button
@@ -805,12 +820,13 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                 setImportOpen(false);
                 setImportError(null);
               }}
+              data-testid="workflow-scale-workbench-btn-annuler-2"
             >
               {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </Button>
           </div>
           {fileRead === "loading" ? (
-            <p role="status">
+            <p role="status" data-testid="workflow-scale-workbench-alert-lecture-du-fichier">
               {t("ui.components.workflows.WorkflowScaleWorkbench.lecture_du_fichier_5e8482")}
             </p>
           ) : null}
@@ -839,6 +855,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                 setFailedFileName(null);
                 setImportError(null);
               }}
+              data-testid="workflow-scale-workbench-btn-utiliser-le-texte-affiche"
             >
               {t(
                 "ui.components.workflows.WorkflowScaleWorkbench.utiliser_le_texte_affiche_8a7a0f",
@@ -882,7 +899,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                       )
                     : "Correctifs requis avant validation"}
                 </strong>
-                <span className="badge">
+                <span className="badge" data-testid="workflow-scale-workbench-badge-invalide">
                   {dryRunReport.status === "valid"
                     ? "Valide"
                     : t("ui.components.workflows.WorkflowScaleWorkbench.invalide_1a7c6c")}
@@ -1169,6 +1186,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                   onPress={() => {
                     setVisibleLimit((n) => n + STEP_PAGE_SIZE);
                   }}
+                  data-testid="workflow-scale-workbench-btn-show-etape-suivante"
                 >
                   {t("auth.show")}{" "}
                   {pluralizeFr(
@@ -1182,6 +1200,7 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                   onPress={() => {
                     setVisibleLimit(filteredSteps.length);
                   }}
+                  data-testid="workflow-scale-workbench-btn-afficher-toutes-les-etapes"
                 >
                   {t(
                     "ui.components.workflows.WorkflowScaleWorkbench.afficher_toutes_les_etapes_2888de",

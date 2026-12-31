@@ -270,7 +270,7 @@ describe("profil du fil Chat restauré", () => {
       render(<ChatSpace transport={transport} projectId={projectId} onConfigureModel={vi.fn()} />);
 
       await screen.findByRole("button", { name: "Choisir un modèle, local-test-version-3" });
-      await user.type(screen.getByRole("textbox", { name: "Votre question" }), "La suite du fil");
+      await user.type(screen.getByTestId("chat-composer-input"), "La suite du fil");
       await waitFor(() => {
         expect(screen.getByRole("button", { name: "Envoyer" })).toBeEnabled();
       });

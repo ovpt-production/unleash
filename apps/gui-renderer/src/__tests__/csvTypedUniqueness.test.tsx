@@ -23,7 +23,7 @@ function accepted(req: GuiCommandInput): CommandReceipt {
     result_ref: "automation-data:" + revision,
   };
 }
-const save = () => screen.getByRole("button", { name: "Enregistrer révision CSV corrigée" });
+const save = () => screen.getByTestId("automation-data-tools-btn-enregistrer-revision-csv-cor");
 async function setup() {
   const bus = new FixtureTransport({
     queries: {
@@ -76,7 +76,9 @@ it.each(samples)(
     fireEvent.change(screen.getByLabelText(/Schéma JSON des colonnes/), {
       target: { value: JSON.stringify(schema) },
     });
-    fireEvent.change(screen.getByLabelText("Contenu CSV à éditer"), { target: { value: csv } });
+    fireEvent.change(screen.getByTestId("automation-data-tools-input-item-l2109"), {
+      target: { value: csv },
+    });
     const flagged = screen.getByLabelText("Cellule L2 value").getAttribute("aria-invalid");
     const button = save() as HTMLButtonElement;
     expect(

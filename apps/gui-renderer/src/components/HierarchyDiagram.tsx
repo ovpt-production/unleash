@@ -243,7 +243,7 @@ export function HierarchyDiagram({
               className="hierarchy-tier-column"
               aria-label={`${level} · ${LEVEL_ROLE[level]}`}
             >
-              <header>
+              <header data-testid="hierarchy-diagram-nav-item-l246">
                 <span className="hierarchy-tier-mark">{level}</span>
                 <h4>{LEVEL_ROLE[level]}</h4>
                 <span
@@ -336,6 +336,7 @@ export function HierarchyDiagram({
                           onKeyDown={(event) => {
                             navigate(event, node.id);
                           }}
+                          data-testid="hierarchy-diagram-btn-modele-aucun-evenement-recen"
                         >
                           <span className="hierarchy-node-top">
                             <span className="hierarchy-node-symbol" aria-hidden="true">
@@ -423,6 +424,7 @@ export function HierarchyDiagram({
                             onClick={() => {
                               onSelect({ kind: "link", id: node.id, parentId: parent.node.id });
                             }}
+                            data-testid="hierarchy-diagram-btn-evenements-recents-qui-conce"
                           >
                             <Icon name="corner-down-right" /> {parent.name}
                             {linkActivityLabel ? (
@@ -441,7 +443,10 @@ export function HierarchyDiagram({
                     );
                   })}
                 {agents.every(({ node }) => node.level !== level) ? (
-                  <div className="hierarchy-empty-tier">
+                  <div
+                    className="hierarchy-empty-tier"
+                    data-testid="hierarchy-diagram-view-ajouter-un-agent"
+                  >
                     <p>{t("ui.components.HierarchyDiagram.aucun_agent_affiche_de2e1b")}</p>
                     {onCreateAgent ? (
                       <button
@@ -450,6 +455,7 @@ export function HierarchyDiagram({
                         onClick={() => {
                           onCreateAgent(level);
                         }}
+                        data-testid="hierarchy-diagram-btn-ajouter-un-agent"
                       >
                         {t("ui.components.HierarchyDiagram.ajouter_un_agent_f503c2")} {level}
                       </button>

@@ -299,6 +299,7 @@ function WorkflowExportGraph({
                   },
                 });
               }}
+              data-testid="published-workflow-graph-btn-creer-un-export-local-et-aff"
             >
               {t(
                 "ui.components.workflows.PublishedWorkflowGraph.creer_un_export_local_et_aff_f3ca87",
@@ -310,18 +311,21 @@ function WorkflowExportGraph({
       {reference ? (
         current && "error" in current.result ? (
           <div className="space-actions">
-            <p role="alert">{current.result.error}</p>
+            <p role="alert" data-testid="published-workflow-graph-alert-item-l313">
+              {current.result.error}
+            </p>
             <Button
               className="control-button"
               onPress={() => {
                 setAttempt((value) => value + 1);
               }}
+              data-testid="published-workflow-graph-btn-relire-l-export"
             >
               {t("ui.components.workflows.PublishedWorkflowGraph.relire_l_export_ffa4cd")}{" "}
             </Button>
           </div>
         ) : (
-          <p role="status">
+          <p role="status" data-testid="published-workflow-graph-alert-lecture-de-l-export">
             {t("ui.components.workflows.PublishedWorkflowGraph.lecture_de_l_export_328686")}
           </p>
         )
@@ -339,7 +343,7 @@ function WorkflowExportGraph({
       )}
       {incompleteCompletedReceipt ? (
         <div className="space-stack">
-          <p role="alert">
+          <p role="alert" data-testid="published-workflow-graph-alert-le-recu-de-l-export-est-inco">
             {currentReceiptCheck?.message ??
               t(
                 "ui.components.workflows.PublishedWorkflowGraph.le_recu_de_l_export_est_inco_3fe30e",
@@ -352,6 +356,7 @@ function WorkflowExportGraph({
               onPress={() => {
                 void verifyIncompleteReceipt();
               }}
+              data-testid="published-workflow-graph-btn-verifier-le-recu-existant"
             >
               {t(
                 "ui.components.workflows.PublishedWorkflowGraph.verifier_le_recu_existant_fa33e3",
@@ -373,6 +378,7 @@ function WorkflowExportGraph({
                     },
                   });
                 }}
+                data-testid="published-workflow-graph-btn-demander-un-nouvel-export"
               >
                 {t(
                   "ui.components.workflows.PublishedWorkflowGraph.demander_un_nouvel_export_b1451e",
@@ -520,7 +526,11 @@ export function PublishedWorkflowGraph({
           {...(runSnapshot ? { runSnapshot } : {})}
           actionsForNode={actionsForNode}
         />
-        <p className="space-muted" role="status">
+        <p
+          className="space-muted"
+          role="status"
+          data-testid="published-workflow-graph-alert-lecture-de-la-definition"
+        >
           {t("ui.components.workflows.PublishedWorkflowGraph.lecture_de_la_definition_1c432f")}{" "}
         </p>
       </>
@@ -546,7 +556,11 @@ export function PublishedWorkflowGraph({
           {...(runSnapshot ? { runSnapshot } : {})}
           actionsForNode={actionsForNode}
         />
-        <div className="space-error-box space-actions" role={runSnapshot ? "status" : "alert"}>
+        <div
+          className="space-error-box space-actions"
+          role={runSnapshot ? "status" : "alert"}
+          data-testid="published-workflow-graph-alert-item-l549"
+        >
           <span>
             {t(
               "ui.components.workflows.PublishedWorkflowGraph.incident_temporaire_lors_de__2c8ed1",
@@ -561,6 +575,7 @@ export function PublishedWorkflowGraph({
             onPress={() => {
               setRetryAttempt((n) => n + 1);
             }}
+            data-testid="published-workflow-graph-btn-retry"
           >
             {t("errorBoundary.retry")}{" "}
           </Button>
@@ -591,7 +606,11 @@ export function PublishedWorkflowGraph({
         {...(runSnapshot ? { runSnapshot } : {})}
         actionsForNode={actionsForNode}
       />
-      <p className="space-empty-note" role="status">
+      <p
+        className="space-empty-note"
+        role="status"
+        data-testid="published-workflow-graph-alert-la-source-de-la-revision-val"
+      >
         {t(
           "ui.components.workflows.PublishedWorkflowGraph.la_source_de_la_revision_val_7cd3d5",
         )}{" "}

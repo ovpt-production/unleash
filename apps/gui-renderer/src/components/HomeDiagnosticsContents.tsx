@@ -180,7 +180,11 @@ export function HomeDiagnosticsContents({
             {t("ui.components.HomeDiagnosticsContents.impossible_de_charger_la_lis_3be895")}{" "}
             {reports.code ? ` (${reports.code})` : ""}.
           </span>
-          <Button className="control-button" onPress={onRefresh}>
+          <Button
+            className="control-button"
+            onPress={onRefresh}
+            data-testid="home-diagnostics-contents-btn-actualiser-les-rapports"
+          >
             {t("ui.components.HomeDiagnosticsContents.actualiser_les_rapports_2c934c")}{" "}
           </Button>
         </div>
@@ -195,7 +199,11 @@ export function HomeDiagnosticsContents({
             {snapshot.code ? ` (${snapshot.code})` : ""}{" "}
             {t("ui.components.HomeDiagnosticsContents.seul_le_resume_du_rapport_es_5ff33a")}{" "}
           </span>
-          <Button className="control-button" onPress={onRefresh}>
+          <Button
+            className="control-button"
+            onPress={onRefresh}
+            data-testid="home-diagnostics-contents-btn-actualiser-les-rapports-2"
+          >
             {t("ui.components.HomeDiagnosticsContents.actualiser_les_rapports_2c934c")}{" "}
           </Button>
         </div>
@@ -246,7 +254,11 @@ export function HomeDiagnosticsContents({
             {t("ui.components.HomeDiagnosticsContents.impossible_de_charger_les_pr_d68d06")}{" "}
             {terminals.code ? ` (${terminals.code})` : ""}.
           </span>
-          <Button className="control-button" onPress={onRefresh}>
+          <Button
+            className="control-button"
+            onPress={onRefresh}
+            data-testid="home-diagnostics-contents-btn-actualiser-les-terminaux"
+          >
             {t("ui.components.HomeDiagnosticsContents.actualiser_les_terminaux_8dcb26")}{" "}
           </Button>
         </div>
@@ -283,12 +295,25 @@ function DemoMissionSummary() {
       </h2>
       <p className="mission-objective">{objective}</p>
       <div className="status-strip">
-        <span className="badge">
+        <span className="badge" data-testid="home-diagnostics-contents-badge-responsable">
           {t("ui.components.HomeDiagnosticsContents.responsable_362554")} {ownerLabel}
         </span>
-        <span className="badge badge-danger">{blockedIntegrationNote}</span>
-        <span className="badge badge-attention">{staleDocumentNote}</span>
-        <span className="badge badge-unknown">
+        <span
+          className="badge badge-danger"
+          data-testid="home-diagnostics-contents-badge-item-l289"
+        >
+          {blockedIntegrationNote}
+        </span>
+        <span
+          className="badge badge-attention"
+          data-testid="home-diagnostics-contents-badge-item-l290"
+        >
+          {staleDocumentNote}
+        </span>
+        <span
+          className="badge badge-unknown"
+          data-testid="home-diagnostics-contents-badge-cout-usd-estime-engage-confi"
+        >
           {t("ui.components.HomeDiagnosticsContents.cout_usd_estime_e3fb96")} {cost.estimatedUsd} /
           engagé {cost.committedUsd} / confirmé {cost.confirmedUsd}
           {cost.hasUnknownUsage ? " (+ usage inconnu)" : ""}
@@ -381,7 +406,10 @@ function ConnectedMissionSummary({
       ) : null}
       <div className="status-strip">
         {stats ? (
-          <span className="badge">
+          <span
+            className="badge"
+            data-testid="home-diagnostics-contents-badge-projets-objectifs-missions-e"
+          >
             {t("ui.components.HomeDiagnosticsContents.projets_db603a")} {stats.projectsCount}{" "}
             {t("ui.components.HomeDiagnosticsContents.objectifs_d48434")} {stats.activeGoalsCount}{" "}
             {t("ui.components.HomeDiagnosticsContents.missions_8ff3a9")} {stats.activeMissionsCount}{" "}
@@ -389,40 +417,69 @@ function ConnectedMissionSummary({
             {countersUnavailable ? t("ui.components.HomeDiagnosticsContents.perime_bb9274") : ""}
           </span>
         ) : !countersUnavailable ? (
-          <span className="badge" role="status">
+          <span
+            className="badge"
+            role="status"
+            data-testid="home-diagnostics-contents-alert-chargement-des-compteurs"
+          >
             {t("ui.components.HomeDiagnosticsContents.chargement_des_compteurs_618107")}{" "}
           </span>
         ) : null}
         {countersUnavailable ? (
-          <span className="badge badge-danger" role="alert">
+          <span
+            className="badge badge-danger"
+            role="alert"
+            data-testid="home-diagnostics-contents-alert-item-l397"
+          >
             <span>
               {t("ui.components.HomeDiagnosticsContents.compteurs_indisponibles_7af961")}{" "}
             </span>
-            <Button className="control-button" onPress={onRefresh}>
+            <Button
+              className="control-button"
+              onPress={onRefresh}
+              data-testid="home-diagnostics-contents-btn-retry"
+            >
               {t("errorBoundary.retry")}{" "}
             </Button>
           </span>
         ) : null}
         {pool ? (
-          <span className="badge badge-attention">
+          <span
+            className="badge badge-attention"
+            data-testid="home-diagnostics-contents-badge-capacite-globale-max"
+          >
             {t("ui.components.HomeDiagnosticsContents.capacite_globale_ec1e60")} {pool.activeSlots}/
             {pool.configuredLimit} (max {pool.hardMaxLimit})
           </span>
         ) : (
-          <span className="badge">
+          <span
+            className="badge"
+            data-testid="home-diagnostics-contents-badge-capacite-globale-indisponibl"
+          >
             {t("ui.components.HomeDiagnosticsContents.capacite_globale_indisponibl_d971bd")}
           </span>
         )}
         {stats ? (
-          <span className={stats.alerts.length > 0 ? "badge badge-danger" : "badge"}>
+          <span
+            className={stats.alerts.length > 0 ? "badge badge-danger" : "badge"}
+            data-testid="home-diagnostics-contents-badge-alertes"
+          >
             {t("ui.components.HomeDiagnosticsContents.alertes_15e29f")} {stats.alerts.length}
           </span>
         ) : countersUnavailable ? (
-          <span className="badge">
+          <span
+            className="badge"
+            data-testid="home-diagnostics-contents-badge-alertes-indisponibles"
+          >
             {t("ui.components.HomeDiagnosticsContents.alertes_indisponibles_0d5ecf")}
           </span>
         ) : null}
-        <span className="badge badge-unknown">{costLabel}</span>
+        <span
+          className="badge badge-unknown"
+          data-testid="home-diagnostics-contents-badge-item-l425"
+        >
+          {costLabel}
+        </span>
       </div>
     </section>
   );

@@ -242,7 +242,11 @@ export function WorkflowRunCreateForm({
 
   if (readOnlySession) {
     return (
-      <p className="space-muted workflow-run-readonly-notice" role="status">
+      <p
+        className="space-muted workflow-run-readonly-notice"
+        role="status"
+        data-testid="workflow-run-create-form-alert-preparation-d-execution-indi"
+      >
         {t("ui.components.WorkflowRunCreateForm.preparation_d_execution_indi_046b09")}{" "}
       </p>
     );
@@ -255,7 +259,10 @@ export function WorkflowRunCreateForm({
         if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
       }}
     >
-      <summary ref={summary}>
+      <summary
+        ref={summary}
+        data-testid="workflow-run-create-form-disclosure-preparer-une-execution"
+      >
         {t("ui.components.WorkflowRunCreateForm.preparer_une_execution_3e9b0b")}
       </summary>
       <div
@@ -264,15 +271,16 @@ export function WorkflowRunCreateForm({
         role="group"
         aria-label={t("ui.components.WorkflowRunCreateForm.suivi_de_la_preparation_830cd5")}
         aria-live="polite"
+        data-testid="workflow-run-create-form-alert-preparation-refusee-preparat"
       >
         {submission?.state === "refused" ? (
-          <p role="alert">
+          <p role="alert" data-testid="workflow-run-create-form-alert-preparation-refusee">
             {t("ui.components.WorkflowRunCreateForm.preparation_refusee_950550")}{" "}
             {submission.message}
           </p>
         ) : null}
         {submission?.state === "blocked" ? (
-          <p role="alert">
+          <p role="alert" data-testid="workflow-run-create-form-alert-preparation-bloquee">
             {t("ui.components.WorkflowRunCreateForm.preparation_bloquee_43a6a2")}{" "}
             {submission.message}
           </p>
@@ -282,7 +290,10 @@ export function WorkflowRunCreateForm({
         ) : null}
         {target !== null && read.state === "error" ? (
           <div>
-            <p role="alert">
+            <p
+              role="alert"
+              data-testid="workflow-run-create-form-alert-preparation-non-confirmee-re"
+            >
               {t("ui.components.WorkflowRunCreateForm.preparation_non_confirmee_re_ec46a6")}{" "}
             </p>
             <div className="workflow-run-create-actions">
@@ -292,6 +303,7 @@ export function WorkflowRunCreateForm({
                   feedback.current?.focus();
                   setAttempt((value) => value + 1);
                 }}
+                data-testid="workflow-run-create-form-btn-relire-l-execution-demandee"
               >
                 {t("ui.components.WorkflowRunCreateForm.relire_l_execution_demandee_996156")}{" "}
               </Button>
@@ -302,6 +314,7 @@ export function WorkflowRunCreateForm({
                     summary.current?.focus();
                     recordSubmission(null);
                   }}
+                  data-testid="workflow-run-create-form-btn-revenir-au-formulaire"
                 >
                   {t("ui.components.WorkflowRunCreateForm.revenir_au_formulaire_8a2fd8")}{" "}
                 </Button>
@@ -334,6 +347,7 @@ export function WorkflowRunCreateForm({
                 onPress={() => {
                   onConsult(target.runId);
                 }}
+                data-testid="workflow-run-create-form-btn-consulter-l-execution-creee"
               >
                 {t("ui.components.WorkflowRunCreateForm.consulter_l_execution_creee_3528ad")}{" "}
               </Button>
@@ -344,6 +358,7 @@ export function WorkflowRunCreateForm({
                   summary.current?.focus();
                   recordSubmission(null);
                 }}
+                data-testid="workflow-run-create-form-btn-preparer-une-autre-execution"
               >
                 {t("ui.components.WorkflowRunCreateForm.preparer_une_autre_execution_997794")}{" "}
               </Button>

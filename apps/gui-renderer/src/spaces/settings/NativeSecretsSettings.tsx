@@ -195,7 +195,11 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                 : t("ui.spaces.settings.NativeSecretsSettings.les_imports_utilisateur_pass_acfa26")}
           </p>
         </div>
-        <Button className="control-button" onPress={refresh}>
+        <Button
+          className="control-button"
+          onPress={refresh}
+          data-testid="native-secrets-settings-btn-actualiser-les-references"
+        >
           {t("ui.spaces.settings.NativeSecretsSettings.actualiser_les_references_12f0c5")}{" "}
         </Button>
       </div>
@@ -209,6 +213,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
             : t("ui.spaces.settings.NativeSecretsSettings.aucune_reference_de_secret_e_acaf25")
         }
         onRetry={refresh}
+        testId="native-secrets-settings-query-item-l203"
       >
         {(page) => (
           <>
@@ -255,7 +260,9 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                       </p>
                     ) : null}
                     <details className="local-disclosure">
-                      <summary>{t("topbar.technicalDetails")}</summary>
+                      <summary data-testid="native-secrets-settings-disclosure-technical-details">
+                        {t("topbar.technicalDetails")}
+                      </summary>
                       <p className="mono">{item.refId}</p>
                       {item.scopeKind === "project" && item.scopeId ? (
                         <p className="mono">
@@ -267,7 +274,10 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                     </details>
                   </div>
                   <div className="header-meta">
-                    <span className={item.status === "active" ? "badge badge-success" : "badge"}>
+                    <span
+                      className={item.status === "active" ? "badge badge-success" : "badge"}
+                      data-testid="native-secrets-settings-badge-item-l270"
+                    >
                       {formatEnumLabel(item.status)}
                     </span>
                     <Button
@@ -277,6 +287,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                         setSelectedRefId(item.refId);
                         setConfirmRevokeTarget(null);
                       }}
+                      data-testid="native-secrets-settings-btn-selectionner"
                     >
                       {t("ui.spaces.TerminalsSpace.selectionner_ab31a3")}{" "}
                     </Button>
@@ -296,6 +307,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                     setSelectedRefId(null);
                     setConfirmRevokeTarget(null);
                   }}
+                  data-testid="native-secrets-settings-btn-page-precedente"
                 >
                   {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                 </Button>
@@ -309,6 +321,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                     setSelectedRefId(null);
                     setConfirmRevokeTarget(null);
                   }}
+                  data-testid="native-secrets-settings-btn-page-suivante"
                 >
                   {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                 </Button>
@@ -331,6 +344,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               setCursorHistory((hist) => hist.slice(0, -1));
               setCursor(prev);
             }}
+            data-testid="native-secrets-settings-btn-page-precedente-2"
           >
             {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
           </Button>
@@ -340,6 +354,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               setCursorHistory([]);
               setCursor(null);
             }}
+            data-testid="native-secrets-settings-btn-premiere-page"
           >
             {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
           </Button>
@@ -400,6 +415,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                   setPurpose("api_key");
                 }
               }}
+              testIdPrefix="native-secrets-settings-fselect-item-l383"
             />
             {targetPreset === "connector" ? (
               <SmartField
@@ -433,6 +449,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                   if (importControlsLocked) return;
                   setConnectorTargetId(id || null);
                 }}
+                testId="native-secrets-settings-field-compte-notion"
               />
             ) : null}
           </div>
@@ -463,6 +480,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                 onPress={() => {
                   setConnectorsAttempt((n) => n + 1);
                 }}
+                data-testid="native-secrets-settings-btn-reessayer-le-catalogue-notio"
               >
                 {t(
                   "ui.spaces.settings.NativeSecretsSettings.reessayer_le_catalogue_notio_ed1a6c",
@@ -471,7 +489,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
             </div>
           ) : null}
           <details className="local-disclosure">
-            <summary>
+            <summary data-testid="native-secrets-settings-disclosure-parametres-avances-de-l-impo">
               {t("ui.spaces.settings.NativeSecretsSettings.parametres_avances_de_l_impo_aa8b0b")}
             </summary>
             <div className="space-form-grid">
@@ -485,6 +503,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                   onChange={(e) => {
                     setNamespace(e.currentTarget.value);
                   }}
+                  data-testid="native-secrets-settings-input-espace-de-noms"
                 />
               </label>
               <label className="space-field">
@@ -497,6 +516,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                   onChange={(e) => {
                     setPurpose(e.currentTarget.value);
                   }}
+                  data-testid="native-secrets-settings-input-usage"
                 />
               </label>
               {targetPreset === "connector" ? (
@@ -510,6 +530,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                     onChange={(e) => {
                       setConnectorTargetId(e.currentTarget.value);
                     }}
+                    data-testid="native-secrets-settings-input-account-id"
                   />
                 </label>
               ) : null}
@@ -523,6 +544,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                   setNewConnectorId(newUuid());
                   setConnectorTargetId(null);
                 }}
+                data-testid="native-secrets-settings-btn-preparer-un-nouveau-compte"
               >
                 {t(
                   "ui.spaces.settings.NativeSecretsSettings.preparer_un_nouveau_compte_99557a",
@@ -679,6 +701,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                 }
               })();
             }}
+            data-testid="native-secrets-settings-btn-item-l538"
           >
             {t("ui.spaces.settings.NativeSecretsSettings.importer_un_secret_a19b59")}{" "}
           </Button>
@@ -708,6 +731,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               }
               setConfirmRevokeTarget(selectedRef);
             }}
+            data-testid="native-secrets-settings-btn-revoquer-la-reference"
           >
             {t("ui.spaces.settings.NativeSecretsSettings.revoquer_la_reference_44fda8")}{" "}
           </Button>

@@ -938,6 +938,7 @@ export function WorkflowCreationWizard({
                 "ui.components.wizards.WorkflowCreationWizard.fermer_l_assistant_workflow_c35627",
               )}
               onPress={handleCloseWizard}
+              data-testid="workflow-creation-wizard-btn-fermer-l-assistant-workflow"
             >
               <X size={16} strokeWidth={1.85} aria-hidden="true" />
             </Button>
@@ -948,13 +949,22 @@ export function WorkflowCreationWizard({
             aria-label={t(
               "ui.components.wizards.WorkflowCreationWizard.progression_de_creation_8b8238",
             )}
+            data-testid="workflow-creation-wizard-nav-progression-de-creation"
           >
-            <span className="ui-wizard-step-pill" aria-current={step === 1 ? "step" : undefined}>
+            <span
+              className="ui-wizard-step-pill"
+              aria-current={step === 1 ? "step" : undefined}
+              data-testid="workflow-creation-wizard-badge-1-choisir-un-modele-ou-canev"
+            >
               {t(
                 "ui.components.wizards.WorkflowCreationWizard.1_choisir_un_modele_ou_canev_2b5cbb",
               )}{" "}
             </span>
-            <span className="ui-wizard-step-pill" aria-current={step === 2 ? "step" : undefined}>
+            <span
+              className="ui-wizard-step-pill"
+              aria-current={step === 2 ? "step" : undefined}
+              data-testid="workflow-creation-wizard-badge-2-personnaliser-enregistrer"
+            >
               {t(
                 "ui.components.wizards.WorkflowCreationWizard.2_personnaliser_enregistrer_f6b991",
               )}{" "}
@@ -963,7 +973,11 @@ export function WorkflowCreationWizard({
 
           <div className="ui-modal-body space-stack">
             {readOnlySession ? (
-              <p className="space-warning-box" role="status">
+              <p
+                className="space-warning-box"
+                role="status"
+                data-testid="workflow-creation-wizard-alert-session-lecture-seule-la-cre"
+              >
                 {t(
                   "ui.components.wizards.WorkflowCreationWizard.session_lecture_seule_la_cre_9e6a11",
                 )}{" "}
@@ -971,7 +985,11 @@ export function WorkflowCreationWizard({
             ) : null}
 
             {saving ? (
-              <p className="space-muted" role="status">
+              <p
+                className="space-muted"
+                role="status"
+                data-testid="workflow-creation-wizard-alert-enregistrement-en-cours-ferm"
+              >
                 {t(
                   "ui.components.wizards.WorkflowCreationWizard.enregistrement_en_cours_ferm_79f6a9",
                 )}{" "}
@@ -979,7 +997,11 @@ export function WorkflowCreationWizard({
             ) : null}
 
             {savedNotice ? (
-              <p className="space-error-box" role="alert">
+              <p
+                className="space-error-box"
+                role="alert"
+                data-testid="workflow-creation-wizard-alert-item-l982"
+              >
                 {savedNotice}
               </p>
             ) : step === 1 ? (
@@ -1028,7 +1050,12 @@ export function WorkflowCreationWizard({
                     >
                       <div className="ui-preset-card-top">
                         <span className="ui-preset-icon">{templateIcon(item.id)}</span>
-                        <span className="badge">{item.badge}</span>
+                        <span
+                          className="badge"
+                          data-testid="workflow-creation-wizard-badge-item-l1031"
+                        >
+                          {item.badge}
+                        </span>
                       </div>
                       <strong>{item.title}</strong>
                       <p>{item.summary}</p>
@@ -1056,6 +1083,7 @@ export function WorkflowCreationWizard({
                         className="control-button"
                         isDisabled={saving}
                         onPress={resetCurrentTemplateToDefaults}
+                        data-testid="workflow-creation-wizard-btn-reinitialiser-aux-valeurs-du"
                       >
                         {t(
                           "ui.components.wizards.WorkflowCreationWizard.reinitialiser_aux_valeurs_du_90f139",
@@ -1089,6 +1117,7 @@ export function WorkflowCreationWizard({
                       setRestoredNoticeKind(null);
                       persistCurrentCustomization({ name: nextName, customSource: null });
                     }}
+                    data-testid="workflow-creation-wizard-input-item-l1081"
                   />
                 </label>
                 <label className="space-field">
@@ -1108,6 +1137,7 @@ export function WorkflowCreationWizard({
                         customSource: null,
                       });
                     }}
+                    data-testid="workflow-creation-wizard-input-item-l1096"
                   />
                 </label>
                 <div className="space-form-grid">
@@ -1144,6 +1174,7 @@ export function WorkflowCreationWizard({
                         badgeTone: runtime.localOnlyEnforced ? "local" : "cloud",
                       },
                     ]}
+                    testIdPrefix="workflow-creation-wizard-fselect-politique-ia"
                   />
                   <div className="space-stack">
                     <FilterableSelect
@@ -1169,9 +1200,14 @@ export function WorkflowCreationWizard({
                                 "ui.components.wizards.WorkflowCreationWizard.aucun_projet_disponible_cree_3937df",
                               )
                       }
+                      testIdPrefix="workflow-creation-wizard-fselect-projet-cible"
                     />
                     {projectLoading ? (
-                      <p className="space-muted" role="status">
+                      <p
+                        className="space-muted"
+                        role="status"
+                        data-testid="workflow-creation-wizard-alert-chargement-de-la-liste-des-p"
+                      >
                         {t(
                           "ui.components.wizards.WorkflowCreationWizard.chargement_de_la_liste_des_p_ff60ca",
                         )}{" "}
@@ -1194,6 +1230,7 @@ export function WorkflowCreationWizard({
                           onPress={() => {
                             setProjectAttempt((n) => n + 1);
                           }}
+                          data-testid="workflow-creation-wizard-btn-reessayer-la-lecture-des-pro"
                         >
                           {t(
                             "ui.components.wizards.WorkflowCreationWizard.reessayer_la_lecture_des_pro_401368",
@@ -1202,7 +1239,11 @@ export function WorkflowCreationWizard({
                       </div>
                     ) : null}
                     {activeProjectId && initialProjectId && activeProjectId !== initialProjectId ? (
-                      <p className="space-muted" role="status">
+                      <p
+                        className="space-muted"
+                        role="status"
+                        data-testid="workflow-creation-wizard-alert-l-ouverture-du-brouillon-bas"
+                      >
                         {t(
                           "ui.components.wizards.WorkflowCreationWizard.l_ouverture_du_brouillon_bas_58395c",
                         )}{" "}
@@ -1222,7 +1263,10 @@ export function WorkflowCreationWizard({
                             "ui.components.wizards.WorkflowCreationWizard.objectifs_du_modele_f264e1",
                           )}
                     </strong>
-                    <span className="badge">
+                    <span
+                      className="badge"
+                      data-testid="workflow-creation-wizard-badge-sans-appel-ia"
+                    >
                       {policy === "forbidden"
                         ? t("ui.components.wizards.WorkflowCreationWizard.sans_appel_ia_8d63d3")
                         : runtime.localOnlyEnforced
@@ -1381,7 +1425,9 @@ export function WorkflowCreationWizard({
                       <code>{uncertainOutcome.commandId}</code>
                     </p>
                     {uncertainOutcome.checkMessage ? (
-                      <p role="status">{uncertainOutcome.checkMessage}</p>
+                      <p role="status" data-testid="workflow-creation-wizard-alert-item-l1384">
+                        {uncertainOutcome.checkMessage}
+                      </p>
                     ) : null}
                     <div className="space-actions">
                       <Button
@@ -1424,7 +1470,11 @@ export function WorkflowCreationWizard({
                   </div>
                 ) : null}
                 {saveError ? (
-                  <div className="space-error-box space-stack" role="alert">
+                  <div
+                    className="space-error-box space-stack"
+                    role="alert"
+                    data-testid="workflow-creation-wizard-alert-item-l1427"
+                  >
                     <span>{saveError}</span>
                     <AiLogicAssistButton
                       transport={transport}
@@ -1447,7 +1497,11 @@ export function WorkflowCreationWizard({
 
           <div className="ui-modal-footer">
             {savedNotice ? (
-              <Button className="control-button control-button-primary" onPress={handleCloseWizard}>
+              <Button
+                className="control-button control-button-primary"
+                onPress={handleCloseWizard}
+                data-testid="workflow-creation-wizard-btn-ouvrir-le-brouillon-enregist"
+              >
                 {t(
                   "ui.components.wizards.WorkflowCreationWizard.ouvrir_le_brouillon_enregist_a083c2",
                 )}{" "}
@@ -1460,12 +1514,17 @@ export function WorkflowCreationWizard({
                   persistCurrentCustomization();
                   setStep(1);
                 }}
+                data-testid="workflow-creation-wizard-btn-item-l1456"
               >
                 <ArrowLeft size={14} strokeWidth={1.85} aria-hidden="true" />
                 <span>{t("ui.components.wizards.ProviderSetupWizard.retour_e5befb")}</span>
               </Button>
             ) : (
-              <Button className="control-button" onPress={handleCloseWizard}>
+              <Button
+                className="control-button"
+                onPress={handleCloseWizard}
+                data-testid="workflow-creation-wizard-btn-annuler"
+              >
                 {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
               </Button>
             )}

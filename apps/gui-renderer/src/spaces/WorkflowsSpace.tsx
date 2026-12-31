@@ -532,7 +532,9 @@ export function WorkflowsSpace({
                 setStartChoicesOpen(event.currentTarget.open);
               }}
             >
-              <summary>{t("ui.spaces.WorkflowsSpace.demarrer_un_nouveau_workflow_e59a0a")}</summary>
+              <summary data-testid="workflows-disclosure-demarrer-un-nouveau-workflow">
+                {t("ui.spaces.WorkflowsSpace.demarrer_un_nouveau_workflow_e59a0a")}
+              </summary>
               <WorkflowStartChoices
                 activeMode="neutral"
                 onIntent={describe}
@@ -625,6 +627,7 @@ export function WorkflowsSpace({
                         entry.name,
                       );
                     }}
+                    data-testid="workflows-btn-ouvrir-le-brouillon"
                   >
                     {t("ui.spaces.WorkflowsSpace.ouvrir_le_brouillon_12c0a3")}{" "}
                   </Button>
@@ -635,6 +638,7 @@ export function WorkflowsSpace({
                         prev.filter((item) => item.draftId !== entry.draftId),
                       );
                     }}
+                    data-testid="workflows-btn-close"
                   >
                     {t("shell.close")}{" "}
                   </Button>
@@ -663,6 +667,7 @@ export function WorkflowsSpace({
                       setDraftsRefreshSignal((n) => n + 1);
                       navigateSubView("drafts");
                     }}
+                    data-testid="workflows-btn-actualiser-les-brouillons"
                   >
                     {t("ui.spaces.WorkflowsSpace.actualiser_les_brouillons_c7091c")}{" "}
                   </Button>
@@ -673,6 +678,7 @@ export function WorkflowsSpace({
                         prev.filter((item) => item.draftId !== entry.draftId),
                       );
                     }}
+                    data-testid="workflows-btn-close-2"
                   >
                     {t("shell.close")}{" "}
                   </Button>
@@ -684,7 +690,11 @@ export function WorkflowsSpace({
       ) : null}
 
       {createdDraft && createdDraft.projectId !== selectedProjectId ? (
-        <div className="space-warning-box space-actions" role="status">
+        <div
+          className="space-warning-box space-actions"
+          role="status"
+          data-testid="workflows-alert-item-l687"
+        >
           <span>{t("ui.spaces.WorkflowsSpace.le_brouillon_cree_appartient_a2410b")} </span>
           <Button
             className="control-button"
@@ -692,6 +702,7 @@ export function WorkflowsSpace({
               setPreferredProjectId(createdDraft.projectId);
               setSelectedProjectId(createdDraft.projectId);
             }}
+            data-testid="workflows-btn-basculer-vers-le-projet-cibl"
           >
             {t("ui.spaces.WorkflowsSpace.basculer_vers_le_projet_cibl_908251")}{" "}
           </Button>
@@ -713,6 +724,7 @@ export function WorkflowsSpace({
 
       <div className="workflow-space-nav">
         <SpaceSubNav
+          testId="workflows-subnav-views"
           label={t("ui.spaces.WorkflowsSpace.sous_vues_de_workflows_525c5b")}
           activeId={subView === "automations" ? "drafts" : subView}
           onChange={(id) => {
@@ -816,6 +828,7 @@ export function WorkflowsSpace({
                 nonce: Date.now(),
               });
             }}
+            data-testid="workflows-btn-revenir-au-brouillon-local-p"
           >
             {t("ui.spaces.WorkflowsSpace.revenir_au_brouillon_local_p_91c053")}{" "}
           </Button>
@@ -828,6 +841,7 @@ export function WorkflowsSpace({
                 return next;
               });
             }}
+            data-testid="workflows-btn-close-3"
           >
             {t("shell.close")}{" "}
           </Button>

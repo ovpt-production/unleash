@@ -125,7 +125,7 @@ describe("Graphe de l’exécution engagée", () => {
     expect(within(decisionNode).queryByText("Approbation requise")).not.toBeInTheDocument();
 
     await user.click(approvalNode);
-    const inspector = screen.getByRole("complementary", { name: "Détail du graphe" });
+    const inspector = screen.getByTestId("workflow-graph-inspector");
     expect(within(inspector).getByText("Approbation requise")).toBeVisible();
   });
 
@@ -164,7 +164,7 @@ describe("Graphe de l’exécution engagée", () => {
       name: "Lire source · Étape agent · États multiples",
     });
     await user.click(source);
-    const inspector = screen.getByRole("complementary", { name: "Détail du graphe" });
+    const inspector = screen.getByTestId("workflow-graph-inspector");
     const attempts = within(inspector).getByRole("list", { name: "Tentatives observées" });
     const [first, second] = within(attempts).getAllByRole("listitem");
     if (!first || !second) throw new Error("Deux tentatives sont attendues");
@@ -202,7 +202,7 @@ describe("Graphe de l’exécution engagée", () => {
     });
     expect(action).toHaveAccessibleDescription(/513 ms/);
     await user.click(action);
-    const inspector = screen.getByRole("complementary", { name: "Détail du graphe" });
+    const inspector = screen.getByTestId("workflow-graph-inspector");
     expect(within(inspector).getByText(/513 ms/)).toBeVisible();
   });
 
@@ -232,7 +232,7 @@ describe("Graphe de l’exécution engagée", () => {
     });
 
     await user.click(await screen.findByRole("button", { name: /Publier rapport · Action/ }));
-    const inspector = within(screen.getByRole("complementary", { name: "Détail du graphe" }));
+    const inspector = within(screen.getByTestId("workflow-graph-inspector"));
     const summary = inspector.getByText("Sorties observées", { selector: "summary" });
     const action = summary.closest("li");
     if (!action) throw new Error("Résultat attendu sous l’action enregistrée");
@@ -263,7 +263,7 @@ describe("Graphe de l’exécution engagée", () => {
       });
 
       await user.click(await screen.findByRole("button", { name: /Publier rapport · Action/ }));
-      const inspector = within(screen.getByRole("complementary", { name: "Détail du graphe" }));
+      const inspector = within(screen.getByTestId("workflow-graph-inspector"));
       expect(inspector.getByText("Aucune sortie disponible dans cette observation.")).toBeVisible();
       expect(inspector.queryByText("Sorties observées")).not.toBeInTheDocument();
     },
@@ -278,7 +278,7 @@ describe("Graphe de l’exécution engagée", () => {
     });
 
     await user.click(await screen.findByRole("button", { name: /Lots · Boucle/ }));
-    const inspector = within(screen.getByRole("complementary", { name: "Détail du graphe" }));
+    const inspector = within(screen.getByTestId("workflow-graph-inspector"));
     const progress = inspector.getByRole("heading", { name: "Avancement observé" }).parentElement;
     if (!progress) throw new Error("Section d’avancement attendue");
     expect(within(progress).getByText("Éléments traités", { selector: "dt" })).toBeVisible();
@@ -311,7 +311,7 @@ describe("Graphe de l’exécution engagée", () => {
     const root = await screen.findByRole("button", { name: "Traitement · Séquence · Terminé" });
     expect(root).toHaveAttribute("data-state", "succeeded");
     await user.click(root);
-    const inspector = screen.getByRole("complementary", { name: "Détail du graphe" });
+    const inspector = screen.getByTestId("workflow-graph-inspector");
     expect(within(inspector).getByText("En erreur", { exact: true })).toBeVisible();
     expect(within(inspector).getByText("DONE_NOT_MET")).toBeVisible();
   });

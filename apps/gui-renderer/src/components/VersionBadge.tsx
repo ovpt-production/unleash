@@ -136,6 +136,7 @@ export const VersionBadge = memo(function VersionBadge({ version }: VersionBadge
             <button
               type="button"
               className="ovpt-version-popover-close"
+              data-testid="ovpt-version-close"
               aria-label={t("ui.components.VersionBadge.fermer_les_informations_de_v_e2126c")}
               onClick={() => {
                 closePopover(true);
@@ -184,7 +185,12 @@ export const VersionBadge = memo(function VersionBadge({ version }: VersionBadge
                     : t("ui.components.VersionBadge.copier_la_version_e20165")}
               </span>
             </button>
-            <span className="sr-only" role="status" aria-live="polite">
+            <span
+              className="sr-only"
+              role="status"
+              aria-live="polite"
+              data-testid="ovpt-version-copy-status"
+            >
               {copyState === "copied"
                 ? t("ui.components.VersionBadge.informations_de_version_copi_6c6282", {
                     p0: formatVersionClipboardText(version),

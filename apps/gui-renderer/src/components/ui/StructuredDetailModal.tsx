@@ -290,8 +290,13 @@ export function VisualDiffView({ diff }: { readonly diff: StructuredDiffBlock })
       aria-label={t("ui.components.ui.StructuredDetailModal.comparaison_avant_et_apres_8de2cf")}
     >
       <div className="ui-diff-header">
-        <span className="ui-diff-pill ui-diff-pill-remove">{diff.beforeLabel ?? "Avant"}</span>
-        <span className="ui-diff-pill ui-diff-pill-add">
+        <span
+          className="ui-diff-pill ui-diff-pill-remove"
+          data-testid="structured-detail-badge-item-l293"
+        >
+          {diff.beforeLabel ?? "Avant"}
+        </span>
+        <span className="ui-diff-pill ui-diff-pill-add" data-testid="structured-detail-badge-apres">
           {diff.afterLabel ?? t("ui.components.ui.StructuredDetailModal.apres_546e1c")}
         </span>
         <span className="sr-only">
@@ -493,6 +498,7 @@ export function StructuredDataView({
                             ? "badge-danger"
                             : ""
                     }`}
+                    data-testid="structured-detail-badge-item-l485"
                   >
                     {badge.label}
                   </span>

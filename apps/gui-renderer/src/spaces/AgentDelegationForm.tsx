@@ -566,6 +566,7 @@ export function AgentDelegationForm({
               },
         });
       }}
+      data-testid="agent-delegation-form-form-impossible-de-charger-le-cat"
     >
       <h3>
         {bootstrap
@@ -574,7 +575,11 @@ export function AgentDelegationForm({
       </h3>
       {rolesRead.state === "error" ||
       (!bootstrap && (agentsRead.state === "error" || referencesRead.state === "error")) ? (
-        <div className="space-error-box" role="alert">
+        <div
+          className="space-error-box"
+          role="alert"
+          data-testid="agent-delegation-form-alert-item-l577"
+        >
           <span>
             {rolesRead.state === "error"
               ? t("ui.spaces.AgentDelegationForm.impossible_de_charger_le_cat_a0840c")
@@ -582,7 +587,11 @@ export function AgentDelegationForm({
                 ? t("ui.spaces.AgentDelegationForm.impossible_de_charger_les_ag_de3675")
                 : t("ui.spaces.AgentDelegationForm.impossible_de_charger_les_pe_1edb05")}
           </span>
-          <Button className="control-button" onPress={retrySources}>
+          <Button
+            className="control-button"
+            onPress={retrySources}
+            data-testid="agent-delegation-form-btn-reessayer-le-chargement"
+          >
             {t("ui.spaces.AgentCreationForm.reessayer_le_chargement_c7cdd2")}{" "}
           </Button>
         </div>
@@ -597,6 +606,7 @@ export function AgentDelegationForm({
               const nextLevel = event.currentTarget.value as AgentNode["level"];
               updateDraft({ level: nextLevel, bootstrap: nextLevel === "N+2" });
             }}
+            data-testid="agent-delegation-form-select-item-l593"
           >
             {HIERARCHY_LEVELS.map((item) => (
               <option key={item} value={item}>
@@ -623,6 +633,7 @@ export function AgentDelegationForm({
             {...(agentsRead.state === "error"
               ? { emptyAction: { label: t("errorBoundary.retry"), onPress: retrySources } }
               : {})}
+            testId="agent-delegation-form-field-agent-de-rattachement"
           />
         ) : null}
         {!bootstrap ? (
@@ -643,6 +654,7 @@ export function AgentDelegationForm({
             {...(agentsRead.state === "error"
               ? { emptyAction: { label: t("errorBoundary.retry"), onPress: retrySources } }
               : {})}
+            testId="agent-delegation-form-field-responsable-de-mission"
           />
         ) : null}
         <SmartField
@@ -664,6 +676,7 @@ export function AgentDelegationForm({
           {...(rolesRead.state === "error"
             ? { emptyAction: { label: t("errorBoundary.retry"), onPress: retrySources } }
             : {})}
+          testId="agent-delegation-form-field-role-publie"
         />
       </div>
       {(!bootstrap && agentsNextCursor) || rolesNextCursor ? (
@@ -673,6 +686,7 @@ export function AgentDelegationForm({
               className="control-button"
               isDisabled={activeExtraAgents?.loading === true}
               onPress={loadMoreAgents}
+              data-testid="agent-delegation-form-btn-charger-plus-d-agents"
             >
               {activeExtraAgents?.loading === true
                 ? "Chargement des agents…"
@@ -684,6 +698,7 @@ export function AgentDelegationForm({
               className="control-button"
               isDisabled={activeExtraRoles?.loading === true}
               onPress={loadMoreRoles}
+              data-testid="agent-delegation-form-btn-chargement-des-roles"
             >
               {activeExtraRoles?.loading === true
                 ? t("ui.spaces.AgentDelegationForm.chargement_des_roles_a26c21")
@@ -696,12 +711,12 @@ export function AgentDelegationForm({
         </div>
       ) : null}
       {activeExtraAgents?.error ? (
-        <p className="space-muted" role="alert">
+        <p className="space-muted" role="alert" data-testid="agent-delegation-form-alert-item-l699">
           {activeExtraAgents.error}
         </p>
       ) : null}
       {activeExtraRoles?.error ? (
-        <p className="space-muted" role="alert">
+        <p className="space-muted" role="alert" data-testid="agent-delegation-form-alert-item-l704">
           {activeExtraRoles.error}
         </p>
       ) : null}
@@ -714,6 +729,7 @@ export function AgentDelegationForm({
               onChange={(event) => {
                 updateDraft({ bootstrap: event.currentTarget.checked });
               }}
+              data-testid="agent-delegation-form-toggle-creer-le-responsable-du-proj"
             />{" "}
             {t("ui.spaces.AgentDelegationForm.creer_le_responsable_du_proj_667f27")}{" "}
           </span>
@@ -729,6 +745,7 @@ export function AgentDelegationForm({
             updateDraft({ objective: event.currentTarget.value });
           }}
           rows={3}
+          data-testid="agent-delegation-form-input-item-l724"
         />
       </label>
       {!bootstrap ? (
@@ -752,6 +769,7 @@ export function AgentDelegationForm({
             {...(referencesRead.state === "error"
               ? { emptyAction: { label: t("errorBoundary.retry"), onPress: retrySources } }
               : {})}
+            testId="agent-delegation-form-field-perimetre-autorise"
           />
           {refsNextCursor ? (
             <div className="space-actions">
@@ -759,6 +777,7 @@ export function AgentDelegationForm({
                 className="control-button"
                 isDisabled={activeExtraRefs?.loading === true}
                 onPress={loadMoreScopes}
+                data-testid="agent-delegation-form-btn-chargement-des-perimetres"
               >
                 {activeExtraRefs?.loading === true
                   ? t("ui.spaces.AgentDelegationForm.chargement_des_perimetres_036c5d")
@@ -770,7 +789,11 @@ export function AgentDelegationForm({
             </div>
           ) : null}
           {activeExtraRefs?.error ? (
-            <p className="space-muted" role="alert">
+            <p
+              className="space-muted"
+              role="alert"
+              data-testid="agent-delegation-form-alert-item-l773"
+            >
               {activeExtraRefs.error}
             </p>
           ) : null}
@@ -791,6 +814,7 @@ export function AgentDelegationForm({
         type="submit"
         className="control-button control-button-primary"
         isDisabled={!complete || locked}
+        data-testid="agent-delegation-form-btn-creer-l-agent-de-niveau"
       >
         {t("ui.spaces.AgentDelegationForm.creer_l_agent_de_niveau_1b846d")} {level}
       </Button>

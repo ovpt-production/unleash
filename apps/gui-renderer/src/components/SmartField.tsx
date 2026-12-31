@@ -44,6 +44,7 @@ interface SmartFieldProps {
   readonly allowCustomValue?: boolean;
   readonly emptyMessage?: string;
   readonly emptyAction?: { readonly label: string; readonly onPress: () => void };
+  readonly testId?: string;
 }
 
 /**
@@ -69,6 +70,7 @@ export function SmartField({
   allowCustomValue = false,
   emptyMessage = t("ui.components.SmartField.aucun_choix_disponible_d6b990"),
   emptyAction,
+  testId = "smart-field",
 }: SmartFieldProps) {
   useI18n();
   const { contains } = useFilter({ sensitivity: "base" });
@@ -105,6 +107,7 @@ export function SmartField({
     <ComboBox
       {...(id ? { id } : {})}
       className={className ? `smart-field ${className}` : "smart-field"}
+      data-testid={testId}
       items={matches}
       inputValue={inputValue}
       value={selected?.value ?? null}
@@ -136,6 +139,7 @@ export function SmartField({
         <Input
           ref={inputRef}
           className="smart-field-input"
+          data-testid={`${testId}-input`}
           placeholder={placeholder ?? "Rechercher…"}
           onChange={(event) => {
             updateText(event.currentTarget.value);
@@ -145,6 +149,7 @@ export function SmartField({
           <Button
             slot={null}
             className="smart-field-button"
+            data-testid={`${testId}-clear`}
             aria-label={t("ui.components.SmartField.effacer_p0_b09008", { p0: label })}
             isDisabled={disabled}
             onPress={() => {
@@ -159,6 +164,7 @@ export function SmartField({
         <Button
           id={triggerButtonId}
           className="smart-field-button"
+          data-testid={`${testId}-toggle`}
           aria-label={t("ui.components.SmartField.afficher_les_choix_pour_p0_899d5e", {
             p0: label,
           })}
@@ -180,23 +186,37 @@ export function SmartField({
         <Button
           slot={null}
           className="smart-field-empty-action"
+          data-testid={`${testId}-empty-action`}
           isDisabled={disabled}
           onPress={emptyAction.onPress}
         >
           {emptyAction.label}
         </Button>
       ) : null}
-      <Popover className="smart-field-popover" placement="bottom start" offset={4}>
+      <Popover
+        className="smart-field-popover"
+        data-testid={`${testId}-popover`}
+        placement="bottom start"
+        offset={4}
+      >
         <ListBox
           className="smart-field-options"
+          data-testid={`${testId}-listbox`}
           renderEmptyState={() => (
-            <span className="smart-field-empty">
+            <span className="smart-field-empty" data-testid={`${testId}-empty`}>
               {loading ? "Chargement…" : options.length === 0 ? emptyMessage : "Aucun résultat."}
             </span>
           )}
         >
           {(option: SmartFieldOption) => (
-            <ListBoxItem className="smart-field-option" id={option.value} textValue={option.label}>
+            <ListBoxItem
+              className="smart-field-option"
+              id={option.value}
+              textValue={option.label}
+              data-testid={`${testId}-option-${option.value
+                .toLowerCase()
+                .replace(/[^a-z0-9._:-]+/g, "-")}`}
+            >
               <Text slot="label">{option.label}</Text>
               {option.description ? (
                 <Text slot="description" className="smart-field-option-description">

@@ -543,7 +543,9 @@ export function AgentsSpace({
           <strong>{t("ui.spaces.AgentsSpace.l_action_a_ete_refusee_par_l_d0aade")}</strong>
           <p>{t("ui.spaces.AgentsSpace.verifiez_les_parametres_choi_d6f13d")}</p>
           <details className="ovpt-disclosure space-muted">
-            <summary>{t("ui.spaces.AgentsSpace.details_du_refus_0bad8b")}</summary>
+            <summary data-testid="agents-disclosure-details-du-refus">
+              {t("ui.spaces.AgentsSpace.details_du_refus_0bad8b")}
+            </summary>
             <p>{command.state.message}</p>
             <p>
               {command.state.code} · {command.state.operation}
@@ -574,16 +576,16 @@ export function AgentsSpace({
     }
     if (missionsRead.state === "loading") {
       return (
-        <p className="space-muted" role="status">
+        <p className="space-muted" role="status" data-testid="agents-alert-chargement-des-missions">
           {t("ui.spaces.AgentsSpace.chargement_des_missions_3b04f5")}{" "}
         </p>
       );
     }
     if (missionsRead.state === "error") {
       return (
-        <div className="space-error-box" role="alert">
+        <div className="space-error-box" role="alert" data-testid="agents-alert-item-l584">
           <span>{t("ui.spaces.AgentsSpace.impossible_de_charger_les_mi_988f8f")}</span>
-          <Button className="control-button" onPress={refresh}>
+          <Button className="control-button" onPress={refresh} data-testid="agents-btn-retry">
             {t("errorBoundary.retry")}{" "}
           </Button>
         </div>
@@ -621,6 +623,7 @@ export function AgentsSpace({
                   className="control-button"
                   isDisabled={activeExtraMissions?.loading === true}
                   onPress={loadMoreMissions}
+                  data-testid="agents-btn-charger-les-missions-suivant"
                 >
                   {activeExtraMissions?.loading === true
                     ? "Chargement des missions…"
@@ -632,6 +635,7 @@ export function AgentsSpace({
                 onPress={() => {
                   setSelectedMissionId("");
                 }}
+                data-testid="agents-btn-effacer-la-selection"
               >
                 {t("ui.spaces.AgentsSpace.effacer_la_selection_d8753c")}{" "}
               </Button>
@@ -653,6 +657,7 @@ export function AgentsSpace({
               keywords: [item.id],
             }))}
             onValueChange={setSelectedMissionId}
+            testId="agents-field-field-label"
           />
         ) : mission ? (
           <p className="space-muted">
@@ -666,6 +671,7 @@ export function AgentsSpace({
               className="control-button"
               isDisabled={activeExtraMissions?.loading === true}
               onPress={loadMoreMissions}
+              data-testid="agents-btn-charger-les-missions-suivant-2"
             >
               {activeExtraMissions?.loading === true
                 ? "Chargement des missions…"
@@ -675,7 +681,7 @@ export function AgentsSpace({
           </div>
         ) : null}
         {activeExtraMissions?.error ? (
-          <p className="space-muted" role="alert">
+          <p className="space-muted" role="alert" data-testid="agents-alert-item-l678">
             {activeExtraMissions.error}
           </p>
         ) : null}
@@ -704,6 +710,7 @@ export function AgentsSpace({
                 overriddenSeq: requestSeq,
               }));
             }}
+            data-testid="agents-btn-fermer-la-creation"
           >
             {creationOpened
               ? t("ui.spaces.AgentsSpace.fermer_la_creation_5b47b4")
@@ -731,6 +738,7 @@ export function AgentsSpace({
                     overriddenSeq: requestSeq,
                   }));
                 }}
+                data-testid="agents-btn-depuis-une-tache"
               >
                 {t("ui.spaces.AgentsSpace.depuis_une_tache_423916")}{" "}
               </Button>
@@ -746,6 +754,7 @@ export function AgentsSpace({
                     overriddenSeq: requestSeq,
                   }));
                 }}
+                data-testid="agents-btn-deleguer-un-mandat"
               >
                 {t("ui.spaces.AgentsSpace.deleguer_un_mandat_11e914")}{" "}
               </Button>
@@ -832,6 +841,7 @@ export function AgentsSpace({
             onPress={() => {
               setInspectionOpen((open) => !open);
             }}
+            data-testid="agents-btn-executions-et-commandes-d-ag"
           >
             {t("ui.spaces.AgentsSpace.executions_et_commandes_d_ag_228a1a")}{" "}
           </Button>
@@ -841,6 +851,7 @@ export function AgentsSpace({
             onPress={() => {
               setShowDirectory((open) => !open);
             }}
+            data-testid="agents-btn-liste-et-details-techniques"
           >
             {t("ui.spaces.AgentsSpace.liste_et_details_techniques__8903c9")}{" "}
           </Button>
@@ -882,6 +893,7 @@ export function AgentsSpace({
                       payload: { reason: "Pause demandée depuis Agents" },
                     });
                   }}
+                  data-testid="agents-btn-pause-mission"
                 >
                   {t("ui.spaces.AgentsSpace.pause_mission_d231cc")}{" "}
                 </Button>
@@ -906,6 +918,7 @@ export function AgentsSpace({
                       payload: { reason: "Reprise demandée depuis Agents" },
                     });
                   }}
+                  data-testid="agents-btn-reprise-mission"
                 >
                   {t("ui.spaces.AgentsSpace.reprise_mission_edce04")}{" "}
                 </Button>
@@ -950,6 +963,7 @@ export function AgentsSpace({
                     "ui.components.WorkflowRunPanel.aucune_execution_enregistree_597cca",
                   )}
                   onRetry={refresh}
+                  testId="agents-query-item-l946"
                 >
                   {() => (
                     <div className="space-stack">
@@ -964,6 +978,7 @@ export function AgentsSpace({
                           keywords: [item.id, item.agentId],
                         }))}
                         onValueChange={setSelectedInvocationId}
+                        testId="agents-field-execution"
                       />
                       {invocationsNextCursor ? (
                         <div className="space-actions">
@@ -971,6 +986,7 @@ export function AgentsSpace({
                             className="control-button"
                             isDisabled={activeExtraInvocations?.loading === true}
                             onPress={loadMoreInvocations}
+                            data-testid="agents-btn-chargement-des-executions"
                           >
                             {activeExtraInvocations?.loading === true
                               ? t(
@@ -985,7 +1001,11 @@ export function AgentsSpace({
                         </div>
                       ) : null}
                       {activeExtraInvocations?.error ? (
-                        <p className="space-muted" role="alert">
+                        <p
+                          className="space-muted"
+                          role="alert"
+                          data-testid="agents-alert-item-l988"
+                        >
                           {activeExtraInvocations.error}
                         </p>
                       ) : null}
@@ -993,7 +1013,10 @@ export function AgentsSpace({
                   )}
                 </QueryStateView>
               ) : (
-                <p className="space-empty-note">
+                <p
+                  className="space-empty-note"
+                  data-testid="agents-view-choisissez-un-projet-pour-vo"
+                >
                   {t("ui.spaces.AgentsSpace.choisissez_un_projet_pour_vo_9fae26")}
                 </p>
               )}
@@ -1013,6 +1036,7 @@ export function AgentsSpace({
                     onPress={() => {
                       setSelectedInvocationId("");
                     }}
+                    data-testid="agents-btn-effacer-la-cible-introuvable"
                   >
                     {t("ui.spaces.AgentsSpace.effacer_la_cible_introuvable_ea5fb8")}{" "}
                   </Button>
@@ -1044,6 +1068,7 @@ export function AgentsSpace({
                     emptyLabel={t("ui.spaces.AgentsSpace.aucun_manifeste_de_contexte_010a99")}
                     errorLabel={t("ui.spaces.AgentsSpace.contexte_indisponible_pour_c_c99458")}
                     onRetry={refresh}
+                    testId="agents-query-item-l1041"
                   >
                     {(context) => (
                       <dl className="space-kv-list">
@@ -1094,6 +1119,7 @@ export function AgentsSpace({
                       payload: { target_kind: "invocation", reason: "Arrêt explicite opérateur" },
                     });
                   }}
+                  data-testid="agents-btn-interrompre-invocation"
                 >
                   {t("ui.spaces.AgentsSpace.interrompre_invocation_b7a80e")}{" "}
                 </Button>
@@ -1154,6 +1180,7 @@ export function AgentsSpace({
                 className="control-button"
                 isDisabled={activeExtraAgents?.loading === true}
                 onPress={loadMoreDirectoryAgents}
+                data-testid="agents-btn-charger-les-agents-suivants"
               >
                 {activeExtraAgents?.loading === true
                   ? "Chargement des agents suivants…"
@@ -1166,7 +1193,7 @@ export function AgentsSpace({
             </div>
           ) : null}
           {activeExtraAgents?.error ? (
-            <p className="space-muted" role="alert">
+            <p className="space-muted" role="alert" data-testid="agents-alert-item-l1169">
               {activeExtraAgents.error}
             </p>
           ) : null}

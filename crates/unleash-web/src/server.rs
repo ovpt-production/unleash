@@ -5539,12 +5539,12 @@ fn build_oidc_callback_error_response(
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <title>{title} — OVPT Unleash</title>\
          <style>{OIDC_ERROR_PAGE_CSS}</style></head>\
-         <body><main role=\"alert\">\
+         <body><main role=\"alert\" data-testid=\"oidc-error-page\">\
          <div class=\"brand\"><span class=\"dot\" aria-hidden=\"true\"></span><span>OVPT Unleash</span></div>\
-         <div class=\"badge\">{badge}</div>\
+         <div class=\"badge\" data-testid=\"oidc-error-badge\">{badge}</div>\
          <h1>{title}</h1>\
          <p>{detail}</p>\
-         <div class=\"actions\"><a class=\"btn\" href=\"{login_href}\">Retour à la connexion</a></div>\
+         <div class=\"actions\"><a class=\"btn\" href=\"{login_href}\" data-testid=\"oidc-error-return-link\">Retour à la connexion</a></div>\
          </main></body></html>"
     );
 

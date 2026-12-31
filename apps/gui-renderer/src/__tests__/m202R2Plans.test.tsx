@@ -153,7 +153,7 @@ async function publishDraftAndInspect(transport: FixtureTransport, state: DraftS
       expect(screen.getByTestId("workflow-scale-validation-status")).toHaveTextContent("Validé");
     });
   }
-  fireEvent.click(screen.getByRole("button", { name: "Continuer vers la vérification" }));
+  fireEvent.click(screen.getByTestId("workflow-drafts-section-btn-continuer-vers-la-verificati"));
   const publishBtn = screen.getByRole("button", { name: "Publier version" });
   expect(publishBtn).toBeEnabled();
   const beforeCount = transport.commands("PublishWorkflowVersion").length;

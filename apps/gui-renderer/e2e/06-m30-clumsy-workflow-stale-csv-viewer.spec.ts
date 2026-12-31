@@ -31,21 +31,18 @@ test.describe("06 — Mandat 30 : Harcèlement Zéro-Mock (STALE_EVIDENCE réel,
     await expect(wizard).toBeVisible();
     await page.getByTestId("workflow-template-code-review").click();
     await page.getByTestId("workflow-wizard-next").click();
-    const titleInput = wizard.getByLabel(/Nom du workflow|Titre/i).first();
-    if (await titleInput.isVisible().catch(() => false)) {
-      await titleInput.fill(unicodeTitle);
-    }
+    const titleInput = page.getByTestId("workflow-creation-wizard-input-item-l1071");
+    await expect(titleInput).toBeVisible({ timeout: 10_000 });
+    await titleInput.fill(unicodeTitle);
     const saveBtn = page.getByTestId("workflow-wizard-save");
     await expect(saveBtn).toBeEnabled({ timeout: 10_000 });
     await saveBtn.click();
     await expect(wizard).toBeHidden({ timeout: 20_000 });
 
     // 2. Sous-vue Exécutions : contrôle réel STALE_EVIDENCE côté unleashd (ZERO page.route mock!)
-    await page
-      .getByRole("tab", { name: /Exécutions/i })
-      .or(page.getByRole("button", { name: /Exécutions/i }))
-      .first()
-      .click();
+    const runsSubTab = page.getByTestId("workflows-subnav-views-item-runs");
+    await expect(runsSubTab).toBeVisible({ timeout: 10_000 });
+    await runsSubTab.click();
     await waitForDaemonConnected(page);
 
     // Récupère auth/CSRF réel + liste des runs réels depuis unleash-web
@@ -107,37 +104,29 @@ test.describe("06 — Mandat 30 : Harcèlement Zéro-Mock (STALE_EVIDENCE réel,
 
     // 3. Rafale de double-clic sur un bouton Démarrer réel (zéro mock : vérifie 0 crash et 0 double erreur)
     const startBtn = page.getByRole("button", { name: /Démarrer le workflow|Démarrer/i }).first();
-    if (await startBtn.isVisible().catch(() => false)) {
+    if ((await startBtn.count()) > 0 && (await startBtn.isVisible())) {
       await startBtn.dblclick();
       await page.waitForTimeout(600);
     }
 
     // 4. Changement rapide vers Automatisations : CSV vide (0 ligne) & CSV mal formé sans crash
-    const autoTab = page
-      .getByRole("tab", { name: /Automatisations/i })
-      .or(page.getByRole("button", { name: /Automatisations/i }))
-      .first();
-    if (await autoTab.isVisible().catch(() => false)) {
-      await autoTab.click();
-      const csvDetails = page
-        .locator("summary", { hasText: /Préparer les données CSV|données CSV/i })
-        .first();
-      if (await csvDetails.isVisible().catch(() => false)) {
-        const isOpen = await csvDetails.evaluate(
-          (el) => el.closest("details")?.hasAttribute("open") ?? false,
-        );
-        if (!isOpen) await csvDetails.click();
-        const csvBox = page.getByLabel("Contenu CSV à éditer").first();
-        if (await csvBox.isVisible().catch(() => false)) {
-          // CSV vide (en-tête seul, 0 ligne) puis mal formé
-          await csvBox.fill("id,label,amount\n");
-          await page.waitForTimeout(250);
-          await csvBox.fill("col_unique_sans_virgule\n\"guillemet_non_ferme");
-          await page.waitForTimeout(250);
-        }
-      }
-      await expect(page.locator("body")).not.toContainText("Unhandled");
-    }
+    const draftsTab = page.getByTestId("workflows-subnav-views-item-drafts");
+    await expect(draftsTab).toBeVisible({ timeout: 10_000 });
+    await draftsTab.click();
+    const autoModeBtn = page.getByTestId("workflow-mode-automations");
+    await expect(autoModeBtn).toBeVisible({ timeout: 10_000 });
+    await autoModeBtn.click();
+    const csvToggleBtn = page.getByTestId("automations-btn-preparer-les-donnees-csv-et");
+    await expect(csvToggleBtn).toBeVisible({ timeout: 10_000 });
+    await csvToggleBtn.click();
+    const csvBox = page.getByTestId("automation-data-tools-input-item-l2109");
+    await expect(csvBox).toBeVisible({ timeout: 10_000 });
+    // CSV vide (en-tête seul, 0 ligne) puis mal formé
+    await csvBox.fill("id,label,amount\n");
+    await page.waitForTimeout(250);
+    await csvBox.fill('col_unique_sans_virgule\n"guillemet_non_ferme');
+    await page.waitForTimeout(250);
+    await expect(page.locator("body")).not.toContainText("Unhandled");
 
     // 5. Persistance F5 et propreté surface (zéro UUID/jargon/overflow/erreur console)
     await page.reload({ waitUntil: "domcontentloaded" });

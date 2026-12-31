@@ -455,7 +455,11 @@ export function OvptGuidedTour({
         ) : null}
 
         {currentStep.hintKey ? (
-          <p className={`ovpt-tour-hint${reactiveDone ? " is-done" : ""}`} aria-live="polite">
+          <p
+            className={`ovpt-tour-hint${reactiveDone ? " is-done" : ""}`}
+            aria-live="polite"
+            data-testid="ovpt-tour-action-status"
+          >
             {reactiveDone ? t("tour.actionDetected") : t(currentStep.hintKey)}
           </p>
         ) : null}

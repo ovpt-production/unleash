@@ -760,17 +760,17 @@ describe("M313 Phase 1 Jalon 2 — Reports / Studio / Workspaces / Knowledge / C
 
     await user.click(screen.getByText("Nouvelle compétence"));
     await user.click(screen.getByRole("button", { name: "Créer le brouillon" }));
-    await screen.findByRole("button", { name: "Vérifier le brouillon" });
+    await screen.findByTestId("skill-draft-editor-btn-verifier-le-brouillon");
 
     // 1er ValidateSkill : receipt.state === "completed", MAIS rapport d'évaluation "failed".
-    await user.click(screen.getByRole("button", { name: "Vérifier le brouillon" }));
+    await user.click(screen.getByTestId("skill-draft-editor-btn-verifier-le-brouillon"));
     expect(await screen.findByTestId("skill-validation-failed-alert")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Publier la compétence" })).toBeDisabled();
+    expect(screen.getByTestId("skill-draft-editor-btn-publier-la-competence")).toBeDisabled();
 
     // 2e ValidateSkill : rapport d'évaluation "passed" -> publication autorisée.
-    await user.click(screen.getByRole("button", { name: "Vérifier le brouillon" }));
+    await user.click(screen.getByTestId("skill-draft-editor-btn-verifier-le-brouillon"));
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Publier la compétence" })).toBeEnabled();
+      expect(screen.getByTestId("skill-draft-editor-btn-publier-la-competence")).toBeEnabled();
     });
   });
 

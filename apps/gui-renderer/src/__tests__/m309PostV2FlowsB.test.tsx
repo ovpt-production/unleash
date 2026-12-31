@@ -305,7 +305,7 @@ describe("M309 Post-v2 Flows B — SkillDraftEditor (AUI-5212)", () => {
       expect(screen.getByText(/Reprise du brouillon \(révision 3\)/i)).toBeVisible();
     });
     expect(textarea1.value).toBe("## Consignes serveur + saisie en vol");
-    expect(screen.getByRole("button", { name: "Vérifier le brouillon" })).toBeDisabled();
+    expect(screen.getByTestId("skill-draft-editor-btn-verifier-le-brouillon")).toBeDisabled();
     expect(onDirtyIntact).toHaveBeenLastCalledWith(true);
     view1.unmount();
 
@@ -366,7 +366,7 @@ describe("M309 Post-v2 Flows B — SkillDraftEditor (AUI-5212)", () => {
     });
     expect(textarea2.value).toBe("## Brouillon avant départ + retouche pendant attente");
     expect(onDirtyModified).toHaveBeenLastCalledWith(true);
-    expect(screen.getByRole("button", { name: "Vérifier le brouillon" })).toBeDisabled();
+    expect(screen.getByTestId("skill-draft-editor-btn-verifier-le-brouillon")).toBeDisabled();
 
     // Le rétablissement explicite revient bien à la référence serveur actualisée.
     await user.click(screen.getByTestId("skill-draft-revert-server"));
@@ -470,7 +470,7 @@ describe("M309 Post-v2 Flows B — StudioSpace (AUI-0822, AUI-4890 & /skills vid
     expect(screen.getByTestId("role-selected-skill-summary")).toHaveTextContent(
       /v3, Tous les projets/,
     );
-    await user.click(screen.getByRole("button", { name: "Créer le brouillon de rôle" }));
+    await user.click(screen.getByTestId("studio-btn-creer-le-brouillon-de-role"));
     await waitFor(() => {
       expect(transport.commands("CreateRoleDraft")).toHaveLength(1);
     });
@@ -486,9 +486,9 @@ describe("M309 Post-v2 Flows B — StudioSpace (AUI-0822, AUI-4890 & /skills vid
 
     // Si v3 elle-même revient révoquée, exactMatch détecte le changement de statut et bloque
     catalogPhase = "v3_revoked";
-    await user.click(screen.getByRole("button", { name: "Actualiser le registre" }));
+    await user.click(screen.getByTestId("studio-btn-actualiser-le-registre"));
     expect(await screen.findByTestId("role-skill-ineligible-notice")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Créer le brouillon de rôle" })).toBeDisabled();
+    expect(screen.getByTestId("studio-btn-creer-le-brouillon-de-role")).toBeDisabled();
   });
 
   it("AUI-4890 : en portée globale ET projet, un choix vide n’introduit jamais skill.default ni aucune compétence implicite", async () => {
@@ -521,7 +521,7 @@ describe("M309 Post-v2 Flows B — StudioSpace (AUI-0822, AUI-4890 & /skills vid
     const globalView = render(<StudioSpace transport={transport} projectId={null} />);
     await screen.findByText("skill.globale", { selector: "strong" });
     await user.click(screen.getByText("Nouveau rôle", { selector: "summary" }));
-    const globalCreateBtn = screen.getByRole("button", { name: "Créer le brouillon de rôle" });
+    const globalCreateBtn = screen.getByTestId("studio-btn-creer-le-brouillon-de-role");
     expect(globalCreateBtn).toBeDisabled();
     expect(screen.getByTestId("role-skill-required-notice")).toBeVisible();
     expect(transport.commands("CreateRoleDraft")).toHaveLength(0);
@@ -557,7 +557,7 @@ describe("M309 Post-v2 Flows B — StudioSpace (AUI-0822, AUI-4890 & /skills vid
     render(<StudioSpace transport={transport} projectId={PROJECT_A} />);
     await screen.findByText("skill.projet", { selector: "strong" });
     await user.click(screen.getByText("Nouveau rôle", { selector: "summary" }));
-    const projectCreateBtn = screen.getByRole("button", { name: "Créer le brouillon de rôle" });
+    const projectCreateBtn = screen.getByTestId("studio-btn-creer-le-brouillon-de-role");
     expect(projectCreateBtn).toBeDisabled();
     expect(screen.getByTestId("role-skill-required-notice")).toBeVisible();
     expect(transport.commands("CreateRoleDraft")).toHaveLength(1);
@@ -1075,7 +1075,7 @@ describe("M309 Post-v2 Flows B — ChatSpace & ChatHistory (AUI-5218 & AUI-5217)
       </RuntimeContext.Provider>,
     );
 
-    const toggleBtn = screen.getByRole("button", { name: "Historique" });
+    const toggleBtn = screen.getByTestId("chat-btn-historique");
     const chatBar = container.querySelector(".chat-bar");
     const chatMain = container.querySelector(".chat-main");
     expect(chatBar).not.toBeNull();

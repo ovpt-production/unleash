@@ -77,7 +77,8 @@ function resolveBinaries(): { unleashBin: string; unleashdBin: string; distDir: 
     process.env.CARGO_TARGET_DIR?.trim() ||
     "/Volumes/Home/MacStudioData/Caches/unleash-cargo-target";
   const unleashBin = process.env.UNLEASH_BIN?.trim() || join(targetDir, "debug", "unleash");
-  const unleashdBin = process.env.UNLEASH_DAEMON_BIN?.trim() || join(targetDir, "debug", "unleashd");
+  const unleashdBin =
+    process.env.UNLEASH_DAEMON_BIN?.trim() || join(targetDir, "debug", "unleashd");
   const distDir = process.env.UNLEASH_WEB_DIST_DIR?.trim() || resolve(process.cwd(), "dist");
   if (!existsSync(unleashBin)) {
     throw new Error(`binaire unleash introuvable : ${unleashBin}`);
@@ -322,14 +323,14 @@ test.describe("Mandat 42 — Workspace Persistant Confiné sous préfixe /ui-pro
       expect(sseUrls.every((u) => u.includes(`${BASE_PATH}/api/v1/events`))).toBe(true);
 
       // 3. Ouvrir Paramètres → Profils de modèles : masquage clés API locales + profil C14 visible.
-      await page.getByRole("tab", { name: /Paramètres/i }).click();
+      await page.getByTestId("shell-nav-tab-settings").click();
       await expect(page.getByTestId("managed-models-aifm-notice")).toBeVisible();
       await expect(page.getByTestId("managed-models-aifm-notice")).toContainText(
         "Modèles gérés par votre organisation via AIFM",
       );
       await expect(page.getByTestId("provider-wizard-open")).toHaveCount(0);
       await expect(
-        page.getByRole("list", { name: "Profils configurés" }).getByText("sovereign-c14-mistral"),
+        page.getByTestId("provider-profiles-list").getByText("sovereign-c14-mistral"),
       ).toBeVisible();
 
       // 4. Créer un projet via API préfixée (avec CSRF stateless) puis pause SIGTERM → resume → vérification UI !

@@ -1151,13 +1151,18 @@ export function AiLogicAssistModal({
               className="shell-icon-button ui-modal-close"
               aria-label={t("ui.components.ui.AiLogicAssistModal.fermer_l_assistant_8e113f")}
               onPress={handleClose}
+              data-testid="ai-logic-assist-btn-fermer-l-assistant"
             >
               <X size={16} strokeWidth={1.85} aria-hidden="true" />
             </Button>
           </div>
 
           <div className="ui-modal-body space-stack">
-            <div className="ui-ai-shield-bar" role="status">
+            <div
+              className="ui-ai-shield-bar"
+              role="status"
+              data-testid="ai-logic-assist-alert-item-l1160"
+            >
               <ShieldCheck size={15} strokeWidth={2} aria-hidden="true" />
               <span>
                 {t("ui.components.ui.AiLogicAssistModal.protection_zero_secret_activ_9eb096")}{" "}
@@ -1259,6 +1264,7 @@ export function AiLogicAssistModal({
                         setProfileAttempt((n) => n + 1);
                         setEnterpriseCatalogAttempt((n) => n + 1);
                       }}
+                      data-testid="ai-logic-assist-btn-reessayer-la-lecture"
                     >
                       {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
                     </Button>
@@ -1274,6 +1280,7 @@ export function AiLogicAssistModal({
                         handleClose();
                         onConfigureModel();
                       }}
+                      data-testid="ai-logic-assist-btn-configurer-un-modele-ia"
                     >
                       {t("ui.components.ui.AiLogicAssistModal.configurer_un_modele_ia_8092bf")}{" "}
                     </Button>
@@ -1302,6 +1309,7 @@ export function AiLogicAssistModal({
                   onPress={() => {
                     void runOptInAiAnalysis();
                   }}
+                  data-testid="ai-logic-assist-btn-item-l1298"
                 >
                   <Sparkles size={14} strokeWidth={1.85} aria-hidden="true" />
                   <span>
@@ -1327,7 +1335,12 @@ export function AiLogicAssistModal({
             ) : null}
 
             {invokeNotice ? (
-              <p className="space-muted" role="status" aria-live="polite">
+              <p
+                className="space-muted"
+                role="status"
+                aria-live="polite"
+                data-testid="ai-logic-assist-alert-item-l1330"
+              >
                 {invokeNotice}
               </p>
             ) : null}

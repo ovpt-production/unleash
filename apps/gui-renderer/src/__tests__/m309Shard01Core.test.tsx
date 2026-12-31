@@ -764,8 +764,8 @@ describe("M309 Shard 01 Core — Correctifs P2 & P3", () => {
     await within(screen.getByRole("banner")).findByText("Connexion locale · connecté");
 
     // Naviguer vers Agents puis Rapports -> ListProjects partagé, jamais dupliqué à chaque espace
-    await user.click(screen.getByRole("tab", { name: "Agents" }));
-    await user.click(screen.getByRole("tab", { name: "Rapports" }));
+    await user.click(screen.getByTestId("shell-nav-tab-agents"));
+    await user.click(screen.getByTestId("shell-nav-tab-reports"));
     expect(transport.queries("ListProjects")).toHaveLength(1);
 
     // Ouvrir l'assistant de workflow via la palette, le fermer, aller sur Rapports puis revenir sur Workflows
@@ -777,8 +777,8 @@ describe("M309 Shard 01 Core — Correctifs P2 & P3", () => {
       expect(screen.queryByTestId("workflow-wizard-modal")).not.toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole("tab", { name: "Rapports" }));
-    await user.click(screen.getByRole("tab", { name: "Workflows" }));
+    await user.click(screen.getByTestId("shell-nav-tab-reports"));
+    await user.click(screen.getByTestId("shell-nav-tab-workflows"));
     // L'assistant ne doit PAS se rouvrir automatiquement après abandon
     expect(screen.queryByTestId("workflow-wizard-modal")).not.toBeInTheDocument();
   });

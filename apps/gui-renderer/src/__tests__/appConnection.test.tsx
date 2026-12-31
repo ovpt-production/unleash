@@ -64,7 +64,7 @@ it("distingue les statuts dégradés et garde le badge visible dans Workflows et
   await header.findByText("Connexion locale · service en transition");
   expect(header.getByTestId("connection-status-badge")).toHaveClass("badge", "badge-attention");
 
-  await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
+  await user.click(screen.getByTestId("shell-nav-tab-workflows"));
   expect(header.getByTestId("connection-status-badge")).toHaveTextContent(
     "Connexion locale · service en transition",
   );
@@ -96,7 +96,7 @@ it("distingue les statuts dégradés et garde le badge visible dans Workflows et
   const banner = within(screen.getByRole("banner"));
   await banner.findByText("Connexion locale · déconnecté");
   expect(banner.getByTestId("connection-status-badge")).toHaveClass("badge", "badge-danger");
-  await user.click(screen.getByRole("tab", { name: /^Workflows/u }));
+  await user.click(screen.getByTestId("shell-nav-tab-workflows"));
   expect(banner.getByTestId("connection-status-badge")).toHaveTextContent(
     "Connexion locale · déconnecté",
   );

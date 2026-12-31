@@ -92,12 +92,12 @@ describe("CLDB-284 ConnectorsSpace aligné sur ConnectorAccountState, AccountCon
     expect(within(connSection).queryByText("État non renseigné")).toBeNull();
 
     step = 1;
-    await user.click(screen.getByRole("button", { name: "Actualiser les comptes" }));
+    await user.click(screen.getByTestId("connectors-btn-actualiser-les-comptes"));
     expect(await within(connSection).findByText("Expiré")).toBeVisible();
     expect(within(connSection).queryByText("État non renseigné")).toBeNull();
 
     step = 2;
-    await user.click(screen.getByRole("button", { name: "Actualiser les comptes" }));
+    await user.click(screen.getByTestId("connectors-btn-actualiser-les-comptes"));
     expect(await within(connSection).findByText("Échec")).toBeVisible();
     expect(await within(connSection).findByText(/OAUTH_STATE_EXPIRED/)).toBeVisible();
     expect(within(connSection).getByText(/Relancez l’autorisation/i)).toBeVisible();

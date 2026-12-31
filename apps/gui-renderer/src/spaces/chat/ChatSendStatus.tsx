@@ -49,14 +49,18 @@ export function ChatSendStatus({
   if (state.kind === "idle") return null;
   if (state.kind === "pending")
     return (
-      <p role="status" className="chat-muted">
+      <p role="status" className="chat-muted" data-testid="chat-send-status-alert-envoi-en-cours">
         {t("ui.spaces.chat.ChatSendStatus.envoi_en_cours_2de800")}{" "}
       </p>
     );
   if (state.kind === "committed") {
     if (!showCommitted) return null;
     return (
-      <p role="status" className="chat-send-success">
+      <p
+        role="status"
+        className="chat-send-success"
+        data-testid="chat-send-status-alert-message-enregistre"
+      >
         {t("ui.spaces.chat.ChatSendStatus.message_enregistre_afab7c")}{" "}
       </p>
     );
@@ -69,11 +73,13 @@ export function ChatSendStatus({
         : t("ui.spaces.chat.ChatSendStatus.cet_envoi_a_ete_rejete_par_l_5b0626")
       : state.details;
     return (
-      <div className="chat-feedback" role="alert">
+      <div className="chat-feedback" role="alert" data-testid="chat-send-status-alert-item-l72">
         <strong>{t("ui.spaces.chat.ChatSendStatus.le_message_a_ete_refuse_ead16b")}</strong>
         <p>{humanReason}</p>
         <details className="chat-technical">
-          <summary>{t("topbar.technicalDetails")}</summary>
+          <summary data-testid="chat-send-status-disclosure-technical-details">
+            {t("topbar.technicalDetails")}
+          </summary>
           <p>{state.code}</p>
           {state.reason ? <p>{state.reason}</p> : null}
           {isReceiptStateRefusal ? <code>{state.details}</code> : null}
@@ -83,7 +89,7 @@ export function ChatSendStatus({
   }
   if (state.kind === "retryable") {
     return (
-      <div className="chat-feedback" role="alert">
+      <div className="chat-feedback" role="alert" data-testid="chat-send-status-alert-item-l86">
         <strong>{t("ui.spaces.chat.ChatSendStatus.service_temporairement_indis_7146d3")}</strong>
         <Button
           className="control-button"
@@ -91,11 +97,14 @@ export function ChatSendStatus({
           onPress={() => {
             sender.retry();
           }}
+          data-testid="chat-send-status-btn-reessayer-cet-envoi"
         >
           {t("ui.spaces.chat.ChatSendStatus.reessayer_cet_envoi_a7bf7f")}{" "}
         </Button>
         <details className="chat-technical">
-          <summary>{t("topbar.technicalDetails")}</summary>
+          <summary data-testid="chat-send-status-disclosure-technical-details-2">
+            {t("topbar.technicalDetails")}
+          </summary>
           <p>{state.details}</p>
         </details>
       </div>
@@ -104,20 +113,29 @@ export function ChatSendStatus({
   const isTerminalCheck = state.check === "expired" || state.check === "historical";
   const checkMessage = state.check ? CHECK_MESSAGES.get(state.check) : undefined;
   return (
-    <div className="chat-feedback" role="alert">
+    <div
+      className="chat-feedback"
+      role="alert"
+      data-testid="chat-send-status-alert-cet-ancien-recu-provient-d-u"
+    >
       <strong>{t("ui.spaces.chat.ChatSendStatus.envoi_a_verifier_4dd494")}</strong>
       <div className="chat-inline">
         <Button
           className="control-button"
           isDisabled={checking || !active}
           onPress={() => void sender.verify()}
+          data-testid="chat-send-status-btn-verifying"
         >
           {checking
             ? t("auth.verifying")
             : t("ui.spaces.chat.ChatSendStatus.verifier_l_envoi_e0987a")}
         </Button>
         {isTerminalCheck && onIsolateUnknown ? (
-          <Button className="control-button" onPress={onIsolateUnknown}>
+          <Button
+            className="control-button"
+            onPress={onIsolateUnknown}
+            data-testid="chat-send-status-btn-conserver-le-suivi-et-ouvrir"
+          >
             {t("ui.spaces.chat.ChatSendStatus.conserver_le_suivi_et_ouvrir_94a14f")}{" "}
           </Button>
         ) : null}
@@ -134,7 +152,9 @@ export function ChatSendStatus({
         </p>
       ) : null}
       <details className="chat-technical">
-        <summary>{t("topbar.technicalDetails")}</summary>
+        <summary data-testid="chat-send-status-disclosure-technical-details-3">
+          {t("topbar.technicalDetails")}
+        </summary>
         <p>{state.details}</p>
         <code>{state.command.command_id}</code>
       </details>

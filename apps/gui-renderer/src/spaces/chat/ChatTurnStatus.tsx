@@ -169,7 +169,11 @@ export function ChatTurnStatus({
       data-state={turn.state}
       aria-label={t("ui.spaces.chat.ChatTurnStatus.etat_de_la_reponse_ia_dee1f0")}
     >
-      <div className="chat-turn-caption" role="status">
+      <div
+        className="chat-turn-caption"
+        role="status"
+        data-testid="chat-turn-status-alert-item-l172"
+      >
         {active ? <span className="chat-generation-indicator" aria-hidden="true" /> : null}
         <strong>
           {TURN_LABELS.get(turn.state) ??
@@ -185,13 +189,15 @@ export function ChatTurnStatus({
                 : t("ui.spaces.chat.ChatTurnStatus.le_service_local_n_a_pas_ter_290a82"))}
           </p>
           <details className="chat-technical">
-            <summary>{t("ui.components.ProviderProbeOutcome.motif_technique_aaa96b")}</summary>
+            <summary data-testid="chat-turn-status-disclosure-motif-technique">
+              {t("ui.components.ProviderProbeOutcome.motif_technique_aaa96b")}
+            </summary>
             <code>{turn.reason}</code>
           </details>
         </>
       ) : null}
       {requested && active ? (
-        <p role="status">
+        <p role="status" data-testid="chat-turn-status-alert-arret-demande-en-attente-de">
           {isRemote
             ? t("ui.spaces.chat.ChatTurnStatus.arret_demande_en_attente_de__360655")
             : t("ui.spaces.chat.ChatTurnStatus.arret_demande_en_attente_de__71577f")}
@@ -202,7 +208,12 @@ export function ChatTurnStatus({
       ) : null}
       <div className="chat-inline">
         {active && allowStop ? (
-          <Button className="control-button" isDisabled={locked} onPress={() => void stop()}>
+          <Button
+            className="control-button"
+            isDisabled={locked}
+            onPress={() => void stop()}
+            data-testid="chat-turn-status-btn-lecture-de-la-generation"
+          >
             {reading
               ? t("ui.spaces.chat.ChatTurnStatus.lecture_de_la_generation_e2cc20")
               : requested
@@ -212,7 +223,11 @@ export function ChatTurnStatus({
         ) : null}
         {(turn.state === "failed" || turn.state === "cancelled") && allowRetry ? (
           <>
-            <Button className="control-button" onPress={onRetry}>
+            <Button
+              className="control-button"
+              onPress={onRetry}
+              data-testid="chat-turn-status-btn-reprendre-cette-question"
+            >
               {t("ui.spaces.ChatSpace.reprendre_cette_question_239972")}{" "}
             </Button>
             {onDirectRetry ? (
@@ -244,7 +259,11 @@ export function ChatTurnStatus({
           ) : null;
         })()}
         {!active || error ? (
-          <Button className="chat-text-button" onPress={onRefresh}>
+          <Button
+            className="chat-text-button"
+            onPress={onRefresh}
+            data-testid="chat-turn-status-btn-actualiser-le-fil"
+          >
             {t("ui.spaces.chat.ChatTurnStatus.actualiser_le_fil_4e8f73")}{" "}
           </Button>
         ) : null}
@@ -257,7 +276,11 @@ export function ChatTurnStatus({
               : t("ui.spaces.chat.ChatTurnStatus.reprise_indisponible_dans_l__2f0cf4"))}
         </p>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? (
+        <p role="alert" data-testid="chat-turn-status-alert-item-l260">
+          {error}
+        </p>
+      ) : null}
       <CommandFeedbackBox
         state={command.state}
         testId="chat-stop-feedback"

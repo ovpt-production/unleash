@@ -91,7 +91,7 @@ it("T-F019-CSV — affiche la version CSV sélectionnée et actualise la relectu
   ]);
   const user = await open(t);
   const version = screen.getByRole("combobox", { name: "Version à examiner" });
-  const restore = screen.getByRole("button", { name: "Relire et vérifier la révision" });
+  const restore = screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision");
   expect(version).toHaveValue("Auto csv · v1");
   expect(screen.getByText("Auto csv · Version 1")).toBeVisible();
   await user.click(restore);
@@ -121,7 +121,7 @@ it("T-F019-CSV — affiche la version CSV sélectionnée et actualise la relectu
 it("T-F019-CSV — reprend après rechargement une révision scellée relue avec son rapport sans réimport ni revalidation", async () => {
   const t = fixture();
   const u = await open(t);
-  await u.click(screen.getByRole("button", { name: "Relire et vérifier la révision" }));
+  await u.click(screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision"));
   expect(await screen.findByTestId("csv-restored-revision")).toHaveTextContent(
     "Révision enregistrée vérifiée",
   );
@@ -133,7 +133,7 @@ it("T-F019-CSV — reprend après rechargement une révision scellée relue avec
   });
   expect(t.queries("GetEvaluationReport")).toHaveLength(0);
   expect(t.calls.filter((c) => c.method === "submitCommand")).toHaveLength(0);
-  expect(screen.getByLabelText("Contenu CSV à éditer")).toHaveValue("");
+  expect(screen.getByTestId("automation-data-tools-input-item-l2109")).toHaveValue("");
   expect(screen.queryByRole("textbox", { name: "Référence de la révision CSV" })).not.toBeVisible();
   await u.click(screen.getByText("Détails de la révision"));
   const reference = screen.getByRole<HTMLInputElement>("textbox", {
@@ -175,7 +175,7 @@ it.each([
 ])("T-F019-CSV — refuse le rapport divergent %j", async (overrides) => {
   const t = fixture(overrides);
   const u = await open(t);
-  await u.click(screen.getByRole("button", { name: "Relire et vérifier la révision" }));
+  await u.click(screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision"));
   expect(await screen.findByTestId("csv-restore-error")).toBeVisible();
   expect(
     screen.queryByText("Données corrigées épinglées à cette exécution."),
@@ -185,17 +185,19 @@ it.each([
 it("T-F019-CSV — conserve le brouillon modifié et invalide une reprise si le CSV change", async () => {
   const t = fixture();
   const u = await open(t);
-  await u.click(screen.getByRole("button", { name: "Relire et vérifier la révision" }));
+  await u.click(screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision"));
   expect(await screen.findByTestId("csv-restored-revision")).toBeVisible();
-  fireEvent.change(screen.getByLabelText("Contenu CSV à éditer"), {
+  fireEvent.change(screen.getByTestId("automation-data-tools-input-item-l2109"), {
     target: { value: "id,qty\nlocal,2" },
   });
   expect(
     screen.queryByText("Données corrigées épinglées à cette exécution."),
   ).not.toBeInTheDocument();
-  await u.click(screen.getByRole("button", { name: "Relire et vérifier la révision" }));
+  await u.click(screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision"));
   expect(await screen.findByTestId("csv-restore-error")).toHaveTextContent(/modifié/);
-  expect(screen.getByLabelText("Contenu CSV à éditer")).toHaveValue("id,qty\nlocal,2");
+  expect(screen.getByTestId("automation-data-tools-input-item-l2109")).toHaveValue(
+    "id,qty\nlocal,2",
+  );
   expect(t.queries("GetAutomationDataRevision")).toHaveLength(1);
 });
 
@@ -207,7 +209,7 @@ it.each([
 ])("T-F019-CSV — refuse la référence durable non vérifiable %j", async (overrides) => {
   const t = fixture({}, overrides);
   const u = await open(t);
-  await u.click(screen.getByRole("button", { name: "Relire et vérifier la révision" }));
+  await u.click(screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision"));
   expect(await screen.findByTestId("csv-restore-error")).toBeVisible();
   expect(screen.queryByText("Préparer une exécution")).not.toBeInTheDocument();
   expect(t.queries("GetEvaluationReport")).toHaveLength(0);
@@ -226,7 +228,7 @@ it.each([
     ? screen.getByLabelText("Profil d'analyse CSV")
     : screen.getByLabelText(label);
   fireEvent.change(control, { target: { value } });
-  await u.click(screen.getByRole("button", { name: "Relire et vérifier la révision" }));
+  await u.click(screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision"));
   expect(await screen.findByTestId("csv-restore-error")).toHaveTextContent(/modifié/);
   expect(t.queries("GetAutomationDataRevision")).toHaveLength(0);
 });
@@ -234,8 +236,8 @@ it("T-F019-CSV — écarte une réponse tardive après modification du brouillon
   const t = fixture();
   t.hold("GetAutomationDataRevision");
   const u = await open(t);
-  await u.click(screen.getByRole("button", { name: "Relire et vérifier la révision" }));
-  fireEvent.change(screen.getByLabelText("Contenu CSV à éditer"), {
+  await u.click(screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision"));
+  fireEvent.change(screen.getByTestId("automation-data-tools-input-item-l2109"), {
     target: { value: "id,qty\nlocal,2" },
   });
   await act(async () => {
@@ -245,7 +247,9 @@ it("T-F019-CSV — écarte une réponse tardive après modification du brouillon
     /contexte ou le brouillon a changé/,
   );
   expect(screen.queryByText("Préparer une exécution")).not.toBeInTheDocument();
-  expect(screen.getByLabelText("Contenu CSV à éditer")).toHaveValue("id,qty\nlocal,2");
+  expect(screen.getByTestId("automation-data-tools-input-item-l2109")).toHaveValue(
+    "id,qty\nlocal,2",
+  );
 });
 
 it("T-F019-CSV — affiche le refus daemon de portée sans fabriquer une validation", async () => {
@@ -257,7 +261,7 @@ it("T-F019-CSV — affiche le refus daemon de portée sans fabriquer une validat
       : original(operation, request),
   );
   const u = await open(t);
-  await u.click(screen.getByRole("button", { name: "Relire et vérifier la révision" }));
+  await u.click(screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision"));
   expect(await screen.findByTestId("csv-restore-error")).toHaveTextContent(
     "Révision inaccessible dans ce projet",
   );
@@ -269,7 +273,7 @@ it("T-F019-CSV — affiche le refus daemon de portée sans fabriquer une validat
 it("T-F019-CSV — reprend aussi le mode supervisé avec validation déterministe forbidden", async () => {
   const t = fixture({}, {}, "supervised");
   const u = await open(t);
-  await u.click(screen.getByRole("button", { name: "Relire et vérifier la révision" }));
+  await u.click(screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision"));
   expect(await screen.findByTestId("csv-restored-revision")).toBeVisible();
   expect(t.queries("GetEvaluationReport")).toHaveLength(0);
   expect(t.calls.filter((c) => c.method === "submitCommand")).toHaveLength(0);
@@ -299,7 +303,7 @@ it("T-F019-CSV — une importation B invalide A avant et après sa fin asynchron
       }),
   );
   const u = await open(t);
-  await u.click(screen.getByRole("button", { name: "Relire et vérifier la révision" }));
+  await u.click(screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision"));
   expect(await screen.findByTestId("csv-restored-revision")).toBeVisible();
   const path = screen.getByRole("combobox", { name: "Fichier CSV du projet" });
   fireEvent.change(path, { target: { value: "data/B.csv" } });
@@ -327,7 +331,7 @@ it("T-F019-CSV — une importation B invalide A avant et après sa fin asynchron
   );
   expect(screen.queryByText("Préparer une exécution")).not.toBeInTheDocument();
   expect(screen.queryByTestId("csv-restored-revision")).not.toBeInTheDocument();
-  expect(screen.getByLabelText("Contenu CSV à éditer")).toHaveValue("");
+  expect(screen.getByTestId("automation-data-tools-input-item-l2109")).toHaveValue("");
 });
 
 it("T-F019-CSV — valider une autre révision active libère la reprise A sans écraser le brouillon", async () => {
@@ -359,7 +363,7 @@ it("T-F019-CSV — valider une autre révision active libère la reprise A sans 
   fireEvent.change(screen.getByLabelText("Révision de données active (data_revision_id)"), {
     target: { value: dataB },
   });
-  await u.click(screen.getByRole("button", { name: "Relire et vérifier la révision" }));
+  await u.click(screen.getByTestId("automation-data-tools-btn-relecture-de-la-revision"));
   expect(await screen.findByTestId("csv-restored-revision")).toBeVisible();
   await u.click(screen.getByRole("button", { name: "Valider données CSV" }));
   expect(submit.mock.calls[0]?.[0]).toBe("ValidateAutomationData");
@@ -386,5 +390,5 @@ it("T-F019-CSV — valider une autre révision active libère la reprise A sans 
   );
   expect(screen.queryByTestId("csv-restored-revision")).not.toBeInTheDocument();
   expect(screen.queryByText("Préparer une exécution")).not.toBeInTheDocument();
-  expect(screen.getByLabelText("Contenu CSV à éditer")).toHaveValue("");
+  expect(screen.getByTestId("automation-data-tools-input-item-l2109")).toHaveValue("");
 });

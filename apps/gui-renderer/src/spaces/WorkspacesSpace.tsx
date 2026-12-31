@@ -910,11 +910,16 @@ export function WorkspacesSpace({
                 onPress={() => {
                   setAdding(true);
                 }}
+                data-testid="workspaces-btn-ajouter-un-espace-de-travail"
               >
                 {t("ui.spaces.WorkspaceAddForm.ajouter_un_espace_de_travail_0932c1")}{" "}
               </Button>
             ) : null}
-            <Button className="control-button" onPress={refresh}>
+            <Button
+              className="control-button"
+              onPress={refresh}
+              data-testid="workspaces-btn-actualiser-les-espaces"
+            >
               {t("ui.spaces.WorkspacesSpace.actualiser_les_espaces_01ff89")}{" "}
             </Button>
           </>
@@ -934,6 +939,7 @@ export function WorkspacesSpace({
                 setNavTargetNotice(null);
                 setNavTargetRetry((n) => n + 1);
               }}
+              data-testid="workspaces-btn-reessayer-la-selection"
             >
               {t("ui.spaces.WorkspacesSpace.reessayer_la_selection_57ee11")}{" "}
             </Button>
@@ -977,6 +983,7 @@ export function WorkspacesSpace({
                 onPress={() => {
                   selectWorkspaceItem(persistentWorkspaceRow);
                 }}
+                data-testid="workspaces-btn-revenir-au-dossier-persistan"
               >
                 {t("ui.spaces.WorkspacesSpace.revenir_au_dossier_persistan_810b21")}{" "}
               </Button>
@@ -1041,13 +1048,18 @@ export function WorkspacesSpace({
                     onPress={() => {
                       void refreshPersistentStorage();
                     }}
+                    data-testid="workspaces-btn-actualiser-la-mesure"
                   >
                     {storageRefreshLoading
                       ? "Actualisation…"
                       : t("ui.spaces.WorkspacesSpace.actualiser_la_mesure_c4e4ee")}
                   </Button>
                   {storageRefreshError ? (
-                    <span className="catalog-caption" role="status">
+                    <span
+                      className="catalog-caption"
+                      role="status"
+                      data-testid="workspaces-alert-item-l1050"
+                    >
                       {storageRefreshError}
                     </span>
                   ) : null}
@@ -1062,6 +1074,7 @@ export function WorkspacesSpace({
                 onPress={() => {
                   setQuickGuideMode((current) => (current === "import" ? null : "import"));
                 }}
+                data-testid="workspaces-btn-item-l1060"
               >
                 <FolderUp size={15} strokeWidth={1.85} aria-hidden="true" />
                 <span>{t("ui.spaces.WorkspacesSpace.importer_des_fichiers_29d729")}</span>
@@ -1071,6 +1084,7 @@ export function WorkspacesSpace({
                 onPress={() => {
                   setQuickGuideMode((current) => (current === "clone" ? null : "clone"));
                 }}
+                data-testid="workspaces-btn-item-l1069"
               >
                 <GitBranch size={15} strokeWidth={1.85} aria-hidden="true" />
                 <span>{t("ui.spaces.WorkspacesSpace.cloner_un_depot_git_e400f2")}</span>
@@ -1113,6 +1127,7 @@ export function WorkspacesSpace({
                         window.dispatchEvent(new PopStateEvent("popstate"));
                       }
                     }}
+                    data-testid="workspaces-btn-ouvrir-le-chat-pour-deposer"
                   >
                     {t("ui.spaces.WorkspacesSpace.ouvrir_le_chat_pour_deposer__48df5f")}{" "}
                   </Button>
@@ -1280,6 +1295,7 @@ export function WorkspacesSpace({
                   {t("empty.chooseProjectCta")}
                 </Button>
               }
+              testId="workspaces-empty-no-project-title"
             />
           ) : (
             <>
@@ -1290,6 +1306,7 @@ export function WorkspacesSpace({
                 loadingLabel={t("ui.spaces.WorkspacesSpace.chargement_des_espaces_cad4f2")}
                 errorLabel={t("ui.spaces.WorkspacesSpace.impossible_de_charger_les_es_086118")}
                 onRetry={refresh}
+                testId="workspaces-query-item-l1286"
               >
                 {(page) =>
                   page.items.length === 0 ? (
@@ -1310,6 +1327,7 @@ export function WorkspacesSpace({
                           onPress={() => {
                             setAdding(true);
                           }}
+                          data-testid="workspaces-btn-ajouter-un-espace-de-travail-2"
                         >
                           {t("ui.spaces.WorkspaceAddForm.ajouter_un_espace_de_travail_0932c1")}{" "}
                         </Button>
@@ -1370,6 +1388,7 @@ export function WorkspacesSpace({
                                   onPress={() => {
                                     selectWorkspaceItem(item);
                                   }}
+                                  data-testid="workspaces-btn-item-l1368"
                                 >
                                   {isPersistentRow
                                     ? "Revenir au dossier persistant"
@@ -1404,6 +1423,7 @@ export function WorkspacesSpace({
                                   history: prev.history.slice(0, -1),
                                 }));
                               }}
+                              data-testid="workspaces-btn-page-precedente"
                             >
                               {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                             </Button>
@@ -1414,6 +1434,7 @@ export function WorkspacesSpace({
                               onPress={() => {
                                 setWorkspacesPagination({ cursor: null, history: [] });
                               }}
+                              data-testid="workspaces-btn-premiere-page"
                             >
                               {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                             </Button>
@@ -1428,6 +1449,7 @@ export function WorkspacesSpace({
                                   history: [...prev.history, prev.cursor],
                                 }));
                               }}
+                              data-testid="workspaces-btn-page-suivante"
                             >
                               {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                             </Button>
@@ -1445,6 +1467,7 @@ export function WorkspacesSpace({
                     onPress={() => {
                       setWorkspacesPagination({ cursor: null, history: [] });
                     }}
+                    data-testid="workspaces-btn-revenir-a-la-premiere-page-d"
                   >
                     {t("ui.spaces.WorkspacesSpace.revenir_a_la_premiere_page_d_157f48")}{" "}
                   </Button>
@@ -1475,6 +1498,7 @@ export function WorkspacesSpace({
               loadingLabel={t("ui.spaces.WorkspacesSpace.observation_du_depot_405426")}
               errorLabel={t("ui.spaces.WorkspacesSpace.impossible_d_observer_les_co_544f59")}
               onRetry={refresh}
+              testId="workspaces-query-item-l1471"
             >
               {(data) => (
                 <>
@@ -1493,6 +1517,7 @@ export function WorkspacesSpace({
                         path ? { path, repo: activeRepoId, workspace: workspaceId } : null,
                       );
                     }}
+                    testId="workspaces-field-copie-de-travail"
                   />
                   {preferredWorktree ? (
                     <div className="space-actions">
@@ -1547,6 +1572,7 @@ export function WorkspacesSpace({
                     onPress={() => {
                       setRequestedWorktreePath(null);
                     }}
+                    data-testid="workspaces-btn-choisir-une-autre-copie-disp"
                   >
                     {t("ui.spaces.WorkspacesSpace.choisir_une_autre_copie_disp_f1d52a")}{" "}
                   </Button>
@@ -1554,7 +1580,11 @@ export function WorkspacesSpace({
               </div>
             ) : null}
             {contextWorktreeId && !preferredWorktree && !missingRequestedWorktree ? (
-              <p role="status" className="catalog-caption">
+              <p
+                role="status"
+                className="catalog-caption"
+                data-testid="workspaces-alert-lecture-de-la-copie-selectio"
+              >
                 {detail.state === "loading"
                   ? t("ui.spaces.WorkspacesSpace.lecture_de_la_copie_selectio_7ec695")
                   : t("ui.spaces.WorkspacesSpace.la_copie_selectionnee_est_in_901649")}
@@ -1580,7 +1610,7 @@ export function WorkspacesSpace({
               <CatalogDetails title={t("ui.spaces.WorkspacesSpace.retirer_la_copie_geree_42a96b")}>
                 <p>{preferredWorktree?.path}</p>
                 {detail.state === "error" ? (
-                  <p role="alert">
+                  <p role="alert" data-testid="workspaces-alert-impossible-de-verifier-l-eta">
                     {t("ui.spaces.WorkspacesSpace.impossible_de_verifier_l_eta_a51cd9")}
                   </p>
                 ) : null}
@@ -1601,6 +1631,7 @@ export function WorkspacesSpace({
                         dirty: preferredWorktree?.dirty ?? "unknown",
                       });
                     }}
+                    data-testid="workspaces-btn-retirer-cette-copie"
                   >
                     {t("ui.spaces.WorkspacesSpace.retirer_cette_copie_094c2b")}{" "}
                   </Button>

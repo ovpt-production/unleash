@@ -263,29 +263,49 @@ function CatalogControls({
   return (
     <>
       {state === "loading" ? (
-        <p className="space-muted" role="status">
+        <p
+          className="space-muted"
+          role="status"
+          data-testid="workflow-run-preparation-fields-alert-recherche"
+        >
           {t("ui.components.WorkflowRunPreparationFields.recherche_91f340")} {label}…
         </p>
       ) : null}
       {state === "error" ? (
-        <p className="space-empty-note" role="alert">
+        <p
+          className="space-empty-note"
+          role="alert"
+          data-testid="workflow-run-preparation-fields-alert-lecture-impossible"
+        >
           {t("ui.components.WorkflowRunPreparationFields.lecture_impossible_a48765")} {label}.
         </p>
       ) : null}
       {state === "error" || previousPage || nextPage ? (
         <div className="space-actions">
           {state === "error" ? (
-            <Button className="control-button" onPress={retry}>
+            <Button
+              className="control-button"
+              onPress={retry}
+              data-testid="workflow-run-preparation-fields-btn-relire"
+            >
               {t("ui.components.WorkflowRunPreparationFields.relire_40676d")} {label}
             </Button>
           ) : null}
           {previousPage ? (
-            <Button className="control-button" onPress={previousPage}>
+            <Button
+              className="control-button"
+              onPress={previousPage}
+              data-testid="workflow-run-preparation-fields-btn-page-precedente"
+            >
               {t("ui.components.WorkflowRunPreparationFields.page_precedente_1a8273")} {label}
             </Button>
           ) : null}
           {nextPage ? (
-            <Button className="control-button" onPress={nextPage}>
+            <Button
+              className="control-button"
+              onPress={nextPage}
+              data-testid="workflow-run-preparation-fields-btn-page-suivante"
+            >
               {t("ui.components.WorkflowRunPreparationFields.page_suivante_a0a564")} {label}
             </Button>
           ) : null}
@@ -383,7 +403,7 @@ function ExpertFields({
 
   const parsed = parseRunInputs(inputsDraft);
   return (
-    <form onSubmit={prepare}>
+    <form onSubmit={prepare} data-testid="workflow-run-preparation-fields-form-item-l386">
       <fieldset className="workflow-run-form workflow-run-create-fields" disabled={readOnly}>
         <legend>
           {t("ui.components.WorkflowRunPreparationFields.references_de_l_execution_a6a651")}
@@ -402,6 +422,7 @@ function ExpertFields({
                 ? { type: "number", min: 1, max: MAX_VERSION, step: 1 }
                 : { pattern, autoComplete: "off", autoCapitalize: "none", spellCheck: false })}
               required={!optional}
+              data-testid="workflow-run-preparation-fields-input-item-l394"
             />
           </label>
         ))}
@@ -416,6 +437,7 @@ function ExpertFields({
             onChange={(event) => {
               onReasonChange(event.currentTarget.value);
             }}
+            data-testid="workflow-run-preparation-fields-input-reason"
           />
         </label>
         <label className="workflow-run-field">
@@ -426,13 +448,19 @@ function ExpertFields({
             onChange={(event) => {
               onInputsChange(event.currentTarget.value);
             }}
+            data-testid="workflow-run-preparation-fields-input-donnees-d-entree-json"
           />
         </label>
-        {"error" in parsed ? <p role="alert">{parsed.error}</p> : null}
+        {"error" in parsed ? (
+          <p role="alert" data-testid="workflow-run-preparation-fields-alert-item-l431">
+            {parsed.error}
+          </p>
+        ) : null}
         <Button
           className="control-button control-button-primary"
           type="submit"
           isDisabled={readOnly || "error" in parsed}
+          data-testid="workflow-run-preparation-fields-btn-preparer-l-execution"
         >
           {t("ui.components.WorkflowRunPreparationFields.preparer_l_execution_cbf565")}{" "}
         </Button>
@@ -617,9 +645,17 @@ export function WorkflowRunPreparationFields({
           submit={submit}
         />
       ) : (
-        <form className="space-form-stack" onSubmit={prepare}>
+        <form
+          className="space-form-stack"
+          onSubmit={prepare}
+          data-testid="workflow-run-preparation-fields-form-des-references-saisies-en-mo"
+        >
           {hasPreservedExpertDraft ? (
-            <p className="space-muted" role="status">
+            <p
+              className="space-muted"
+              role="status"
+              data-testid="workflow-run-preparation-fields-alert-des-references-saisies-en-mo"
+            >
               {t(
                 "ui.components.WorkflowRunPreparationFields.des_references_saisies_en_mo_a21e75",
               )}{" "}
@@ -661,6 +697,7 @@ export function WorkflowRunPreparationFields({
                     }}
                     loading={workflows.state === "loading"}
                     required
+                    testId="workflow-run-preparation-fields-field-version-publiee"
                   />
                   <CatalogControls
                     {...workflows}
@@ -668,13 +705,20 @@ export function WorkflowRunPreparationFields({
                   />
                   {workflows.complete && workflows.options.length === 0 ? (
                     <div>
-                      <p className="space-empty-note">
+                      <p
+                        className="space-empty-note"
+                        data-testid="workflow-run-preparation-fields-view-publiez-une-version-du-workf"
+                      >
                         {t(
                           "ui.components.WorkflowRunPreparationFields.publiez_une_version_du_workf_8e54ab",
                         )}{" "}
                       </p>
                       {onPublishWorkflow ? (
-                        <Button className="control-button" onPress={onPublishWorkflow}>
+                        <Button
+                          className="control-button"
+                          onPress={onPublishWorkflow}
+                          data-testid="workflow-run-preparation-fields-btn-ouvrir-les-brouillons"
+                        >
                           {t(
                             "ui.components.WorkflowRunPreparationFields.ouvrir_les_brouillons_24b3d4",
                           )}{" "}
@@ -703,12 +747,16 @@ export function WorkflowRunPreparationFields({
                 }}
                 loading={missions.state === "loading"}
                 required
+                testId="workflow-run-preparation-fields-field-mission"
               />
               <CatalogControls {...missions} label="missions" />
             </div>
           </div>
           {missions.complete && missions.options.length === 0 ? (
-            <p className="space-empty-note">
+            <p
+              className="space-empty-note"
+              data-testid="workflow-run-preparation-fields-view-affectez-une-mission-avec-un"
+            >
               {t(
                 "ui.components.WorkflowRunPreparationFields.affectez_une_mission_avec_un_506a08",
               )}{" "}
@@ -717,7 +765,10 @@ export function WorkflowRunPreparationFields({
           {mission ? (
             <div className="workflow-run-preparation-scope">
               {scopeRead.state === "loading" ? (
-                <p role="status">
+                <p
+                  role="status"
+                  data-testid="workflow-run-preparation-fields-alert-lecture-du-perimetre-de-la-m"
+                >
                   {t(
                     "ui.components.WorkflowRunPreparationFields.lecture_du_perimetre_de_la_m_48c47b",
                   )}
@@ -725,12 +776,19 @@ export function WorkflowRunPreparationFields({
               ) : null}
               {scopeRead.state === "error" ? (
                 <div>
-                  <p role="alert">
+                  <p
+                    role="alert"
+                    data-testid="workflow-run-preparation-fields-alert-le-perimetre-de-la-mission-e"
+                  >
                     {t(
                       "ui.components.WorkflowRunPreparationFields.le_perimetre_de_la_mission_e_64f211",
                     )}
                   </p>
-                  <Button className="control-button" onPress={retryScope}>
+                  <Button
+                    className="control-button"
+                    onPress={retryScope}
+                    data-testid="workflow-run-preparation-fields-btn-relire-le-perimetre"
+                  >
                     {t(
                       "ui.components.WorkflowRunPreparationFields.relire_le_perimetre_607ebb",
                     )}{" "}
@@ -738,14 +796,17 @@ export function WorkflowRunPreparationFields({
                 </div>
               ) : null}
               {scopeRead.state === "ready" && scope === null ? (
-                <p className="space-empty-note">
+                <p
+                  className="space-empty-note"
+                  data-testid="workflow-run-preparation-fields-view-affectez-une-mission-avec-un-2"
+                >
                   {t(
                     "ui.components.WorkflowRunPreparationFields.affectez_une_mission_avec_un_87ee7e",
                   )}{" "}
                 </p>
               ) : null}
               {scope !== null ? (
-                <p role="status">
+                <p role="status" data-testid="workflow-run-preparation-fields-alert-item-l748">
                   <strong>
                     {t(
                       "ui.components.WorkflowRunPreparationFields.perimetre_de_la_mission_repr_1df0b6",
@@ -764,7 +825,11 @@ export function WorkflowRunPreparationFields({
           ((missions.complete && missions.options.length === 0) ||
             (mission !== null && scopeRead.state === "ready" && scope === null)) ? (
             <div>
-              <Button className="control-button" onPress={onOpenMissions}>
+              <Button
+                className="control-button"
+                onPress={onOpenMissions}
+                data-testid="workflow-run-preparation-fields-btn-ouvrir-les-missions"
+              >
                 {t("ui.components.WorkflowRunPreparationFields.ouvrir_les_missions_56212b")}{" "}
               </Button>
             </div>
@@ -779,6 +844,7 @@ export function WorkflowRunPreparationFields({
                 setReasonDraft(event.target.value);
               }}
               required
+              data-testid="workflow-run-preparation-fields-input-motif-de-selection"
             />
           </label>
           {workflow ? (
@@ -788,7 +854,7 @@ export function WorkflowRunPreparationFields({
                 setShowGraph(event.currentTarget.open);
               }}
             >
-              <summary>
+              <summary data-testid="workflow-run-preparation-fields-disclosure-voir-les-etapes-et-leurs-ent">
                 {t(
                   "ui.components.WorkflowRunPreparationFields.voir_les_etapes_et_leurs_ent_abfba3",
                 )}
@@ -811,7 +877,7 @@ export function WorkflowRunPreparationFields({
                 setChoosePredecessor(event.currentTarget.open);
               }}
             >
-              <summary>
+              <summary data-testid="workflow-run-preparation-fields-disclosure-execution-precedente-p0">
                 {linkedRun
                   ? t("ui.components.WorkflowRunPreparationFields.execution_precedente_p0_2a9113", {
                       p0: linkedRun.label,
@@ -839,6 +905,7 @@ export function WorkflowRunPreparationFields({
                       "ui.components.WorkflowRunPreparationFields.aucune_execution_terminee_su_ead1ea",
                     )}
                     clearable
+                    testId="workflow-run-preparation-fields-field-execution-precedente"
                   />
                   <CatalogControls
                     {...runs}
@@ -859,7 +926,7 @@ export function WorkflowRunPreparationFields({
                 setShowInputs(event.currentTarget.open);
               }}
             >
-              <summary>
+              <summary data-testid="workflow-run-preparation-fields-disclosure-donnees-d-entree-facultatif">
                 {t("ui.components.WorkflowRunPreparationFields.donnees_d_entree_facultatif_354a34")}
               </summary>
               <label className="workflow-run-field">
@@ -876,11 +943,19 @@ export function WorkflowRunPreparationFields({
                   }}
                 />
               </label>
-              {inputsError ? <p role="alert">{inputsError}</p> : null}
+              {inputsError ? (
+                <p role="alert" data-testid="workflow-run-preparation-fields-alert-item-l879">
+                  {inputsError}
+                </p>
+              ) : null}
             </details>
           ) : null}
           {inputsError && !showInputs ? (
-            <p className="space-error-box" role="alert">
+            <p
+              className="space-error-box"
+              role="alert"
+              data-testid="workflow-run-preparation-fields-alert-item-l883"
+            >
               {inputsError}
             </p>
           ) : null}
@@ -910,6 +985,7 @@ export function WorkflowRunPreparationFields({
                 !reason.trim() ||
                 inputsError !== null
               }
+              data-testid="workflow-run-preparation-fields-btn-preparer-l-execution-2"
             >
               {t("ui.components.WorkflowRunPreparationFields.preparer_l_execution_cbf565")}{" "}
             </Button>
@@ -942,6 +1018,7 @@ export function WorkflowRunPreparationFields({
             }
             setExpert((value) => !value);
           }}
+          data-testid="workflow-run-preparation-fields-btn-retour-a-la-preparation-guid"
         >
           {expert
             ? t("ui.components.WorkflowRunPreparationFields.retour_a_la_preparation_guid_914715")

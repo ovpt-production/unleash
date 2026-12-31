@@ -1711,7 +1711,7 @@ describe("M309 v2 Shard G — Agents, Missions, Vue d’ensemble, Workspaces & G
     });
 
     // AUI-3527 : actualiser met à jour la jauge de 64 Mio -> 256 Mio
-    await user.click(screen.getByRole("button", { name: "Actualiser les espaces" }));
+    await user.click(screen.getByTestId("workspaces-btn-actualiser-les-espaces"));
     expect(await screen.findByTestId("persistent-workspace-storage-gauge")).toHaveTextContent(
       "256 Mio / 512 Mio",
     );

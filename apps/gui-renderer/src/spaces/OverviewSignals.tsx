@@ -220,6 +220,7 @@ export function OverviewActivity({
             loadingLabel={t("ui.spaces.OverviewSignals.chargement_des_approbations_00c60d")}
             errorLabel={t("ui.spaces.OverviewSignals.approbations_indisponibles_8d611e")}
             onRetry={refresh}
+            testId="overview-signals-query-item-l216"
           >
             {() => (
               <ul className="space-list">
@@ -233,7 +234,9 @@ export function OverviewActivity({
                         <strong>{item.reason ?? "Approbation requise"}</strong>
                         {projectName ? <div className="space-muted">{projectName}</div> : null}
                         <details className="ovpt-disclosure space-muted">
-                          <summary>{t("topbar.technicalDetails")}</summary>
+                          <summary data-testid="overview-signals-disclosure-technical-details">
+                            {t("topbar.technicalDetails")}
+                          </summary>
                           <div className="mono">
                             {item.classification} ·{" "}
                             {item.scope ??
@@ -247,6 +250,7 @@ export function OverviewActivity({
                         onPress={() => {
                           onReviewApprovals(item.id);
                         }}
+                        data-testid="overview-signals-btn-examiner"
                       >
                         {t("ui.spaces.OverviewSignals.examiner_541a2e")}{" "}
                       </Button>
@@ -265,7 +269,12 @@ export function OverviewActivity({
               {overview.pendingTasks.map((task) => (
                 <li key={task.id} className="space-list-row">
                   <span>{task.title}</span>
-                  <span className="badge badge-attention">{formatEnumLabel(task.state)}</span>
+                  <span
+                    className="badge badge-attention"
+                    data-testid="overview-signals-badge-item-l268"
+                  >
+                    {formatEnumLabel(task.state)}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -284,7 +293,9 @@ export function OverviewActivity({
                     </strong>
                     <div className="space-muted">{formatEnumLabel(draft.state)}</div>
                     <details className="space-muted">
-                      <summary>{t("topbar.technicalDetails")}</summary>
+                      <summary data-testid="overview-signals-disclosure-technical-details-2">
+                        {t("topbar.technicalDetails")}
+                      </summary>
                       <span className="mono">
                         {t("ui.components.VersionBadge.revision_d6cbfa")} {draft.revision} ·{" "}
                         {draft.templateVersionId || draft.draftId}
@@ -296,6 +307,7 @@ export function OverviewActivity({
                     onPress={() => {
                       onResumeDraft(draft);
                     }}
+                    data-testid="overview-signals-btn-reprendre"
                   >
                     {t("ui.spaces.OverviewResume.reprendre_1c5671")}{" "}
                   </Button>
@@ -318,6 +330,7 @@ export function OverviewActivity({
                   onChange={(event) => {
                     onToggleResolvedAlerts(event.currentTarget.checked);
                   }}
+                  data-testid="overview-signals-toggle-item-l315"
                 />
                 <span>{t("ui.spaces.OverviewSignals.inclure_l_historique_resolu_6e2529")}</span>
               </label>
@@ -329,7 +342,9 @@ export function OverviewActivity({
                 <strong>{t("ui.spaces.OverviewSignals.reprise_humaine_requise_fbdd40")}</strong>
                 <div>{formatRecoverySummary(blockedRuns.length, unknownActions.length)}</div>
                 <details className="ovpt-disclosure space-muted space-mt-1">
-                  <summary>{t("topbar.technicalDetails")}</summary>
+                  <summary data-testid="overview-signals-disclosure-technical-details-3">
+                    {t("topbar.technicalDetails")}
+                  </summary>
                   {blockedRuns.length > 0 ? <p className="mono">{blockedRuns.join(", ")}</p> : null}
                   <ul>
                     {unknownActions.map((item) => (
@@ -340,7 +355,11 @@ export function OverviewActivity({
                   </ul>
                 </details>
               </div>
-              <Button className="control-button" onPress={onOpenActivity}>
+              <Button
+                className="control-button"
+                onPress={onOpenActivity}
+                data-testid="overview-signals-btn-resoudre-dans-activite"
+              >
                 {t("ui.spaces.OverviewSignals.resoudre_dans_activite_34637a")}{" "}
               </Button>
             </div>
@@ -358,6 +377,7 @@ export function OverviewActivity({
             loadingLabel={t("ui.spaces.OverviewSignals.chargement_des_alertes_e2fea5")}
             errorLabel={t("ui.spaces.OverviewSignals.alertes_indisponibles_e5ffdc")}
             onRetry={refresh}
+            testId="overview-signals-query-item-l348"
           >
             {(page) => (
               <>
@@ -369,7 +389,10 @@ export function OverviewActivity({
                         <span>{alert.message}</span>
                         <div className="space-actions">
                           {alert.state !== "active" ? (
-                            <span className="badge badge-unknown">
+                            <span
+                              className="badge badge-unknown"
+                              data-testid="overview-signals-badge-item-l372"
+                            >
                               {alertStateLabel(alert.state)}
                             </span>
                           ) : null}
@@ -380,7 +403,11 @@ export function OverviewActivity({
                   })}
                 </ul>
                 {page.nextCursor ? (
-                  <p className="space-muted space-mt-1" role="status">
+                  <p
+                    className="space-muted space-mt-1"
+                    role="status"
+                    data-testid="overview-signals-alert-d-autres-alertes-sont-dispon"
+                  >
                     {t("ui.spaces.MissionsSpace.d_autres_alertes_sont_dispon_1ffb69")}{" "}
                   </p>
                 ) : null}
@@ -394,6 +421,7 @@ export function OverviewActivity({
                   className="control-button"
                   isDisabled={!hasPreviousAlertsPage}
                   onPress={onPreviousAlertsPage}
+                  data-testid="overview-signals-btn-alertes-precedentes"
                 >
                   {t("ui.spaces.MissionsSpace.alertes_precedentes_9d5ea8")}{" "}
                 </Button>
@@ -407,6 +435,7 @@ export function OverviewActivity({
                       onNextAlertsPage(alertsNextCursor);
                     }
                   }}
+                  data-testid="overview-signals-btn-alertes-suivantes"
                 >
                   {t("ui.spaces.MissionsSpace.alertes_suivantes_59f08d")}{" "}
                 </Button>
@@ -417,7 +446,9 @@ export function OverviewActivity({
       </div>
       {appliedConfigurations.length > 0 ? (
         <details className="ovpt-disclosure orchestration-disclosure">
-          <summary>{t("ui.spaces.OverviewSignals.configurations_appliquees_b9c8be")}</summary>
+          <summary data-testid="overview-signals-disclosure-configurations-appliquees">
+            {t("ui.spaces.OverviewSignals.configurations_appliquees_b9c8be")}
+          </summary>
           <p className="space-muted">
             {t("ui.spaces.OverviewSignals.ces_configurations_sont_deja_cb4bda")}{" "}
           </p>
@@ -441,6 +472,7 @@ export function OverviewActivity({
                   onPress={() => {
                     onResumeDraft(draft);
                   }}
+                  data-testid="overview-signals-btn-consulter"
                 >
                   {t("ui.components.ui.GlobalHealthPill.consulter_48eb49")}{" "}
                 </Button>
@@ -496,18 +528,22 @@ export function OverviewSystemDetails({
           emptyLabel=""
           errorLabel={statusErrorLabel}
           onRetry={refresh}
+          testId="overview-signals-query-item-l493"
         >
           {() => null}
         </QueryStateView>
       ) : (
         <details className="ovpt-disclosure orchestration-disclosure">
-          <summary>{t("ui.spaces.OverviewSignals.details_techniques_du_servic_2591ab")}</summary>
+          <summary data-testid="overview-signals-disclosure-details-techniques-du-servic">
+            {t("ui.spaces.OverviewSignals.details_techniques_du_servic_2591ab")}
+          </summary>
           <QueryStateView
             reading={daemon}
             emptyCheck={() => false}
             emptyLabel={t("ui.spaces.OverviewSignals.aucune_donnee_de_service_9c76d6")}
             errorLabel={statusErrorLabel}
             onRetry={refresh}
+            testId="overview-signals-query-item-l505"
           >
             {(status) => {
               const activeSlots = status.activeSlots ?? overview?.activeSlots;

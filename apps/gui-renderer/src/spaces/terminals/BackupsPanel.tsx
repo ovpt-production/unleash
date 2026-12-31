@@ -787,6 +787,7 @@ export function BackupsPanel({
             setRestoreConfirmTarget(null);
             setRestoreCancelNotice(null);
           }}
+          testId="backups-field-sauvegarde"
         />
       </div>
       {knownBackupsRead.state === "error" ? (
@@ -806,6 +807,7 @@ export function BackupsPanel({
             onPress={() => {
               setCatalogAttempt((n) => n + 1);
             }}
+            data-testid="backups-btn-reessayer-la-lecture"
           >
             {t("ui.components.ProviderProfilesPanel.reessayer_la_lecture_709fcc")}{" "}
           </Button>
@@ -822,13 +824,14 @@ export function BackupsPanel({
                 previous: knownBackups,
               });
             }}
+            data-testid="backups-btn-charger-les-sauvegardes-suiv"
           >
             {t("ui.spaces.terminals.BackupsPanel.charger_les_sauvegardes_suiv_3eee04")}{" "}
           </Button>
         </div>
       ) : null}
       <details className="ovpt-disclosure local-disclosure">
-        <summary>
+        <summary data-testid="backups-disclosure-choisir-une-sauvegarde-par-i">
           {t("ui.spaces.terminals.BackupsPanel.choisir_une_sauvegarde_par_i_3d7304")}
         </summary>
         <label className="space-field space-mt-2">
@@ -841,10 +844,15 @@ export function BackupsPanel({
               setRestoreConfirmTarget(null);
               setRestoreCancelNotice(null);
             }}
+            data-testid="backups-input-item-l836"
           />
         </label>
         {manualBackupInput.trim() && !isValidUuid(manualBackupInput.trim()) ? (
-          <p role="status" className="space-subtitle">
+          <p
+            role="status"
+            className="space-subtitle"
+            data-testid="backups-alert-verifiez-l-identifiant-de-sa"
+          >
             {t("ui.spaces.terminals.BackupsPanel.verifiez_l_identifiant_de_sa_cd1a95")}{" "}
           </p>
         ) : null}
@@ -868,11 +876,14 @@ export function BackupsPanel({
                 {t("ui.spaces.terminals.BackupsPanel.sauvegarde_selectionnee_629f5a")}
               </strong>
               {isSelectedBackupInvalid ? (
-                <span className="badge badge-danger">
+                <span className="badge badge-danger" data-testid="backups-badge-invalide">
                   {t("ui.components.workflows.WorkflowScaleWorkbench.invalide_1a7c6c")}
                 </span>
               ) : selectedBackupWarning ? (
-                <span className="badge badge-attention">
+                <span
+                  className="badge badge-attention"
+                  data-testid="backups-badge-verification-interrompue"
+                >
                   {selectedBackupWarning.kind === "outcome_unknown"
                     ? "Issue inconnue"
                     : selectedBackupWarning.kind === "transient"
@@ -880,7 +891,7 @@ export function BackupsPanel({
                       : t("ui.spaces.terminals.BackupsPanel.controle_refuse_f6b4b6")}
                 </span>
               ) : selectedBackupValidated && backupManifestRead.state !== "error" ? (
-                <span className="badge badge-success">
+                <span className="badge badge-success" data-testid="backups-badge-manifeste-valide">
                   {t("ui.spaces.terminals.BackupsPanel.manifeste_valide_d55da9")}
                   {selectedBackupValidated.checkedAt})
                 </span>
@@ -905,6 +916,7 @@ export function BackupsPanel({
                           ? "badge-success"
                           : "badge-attention"
                     }`}
+                    data-testid="backups-badge-en-cours-d-execution"
                   >
                     {backupManifestRead.data.state === "executing"
                       ? t("ui.spaces.terminals.BackupsPanel.en_cours_d_execution_09619a")
@@ -913,29 +925,43 @@ export function BackupsPanel({
                         : formatEnumLabel(backupManifestRead.data.state)}
                   </span>
                   {backupManifestRead.data.actionState === "approval_required" ? (
-                    <span className="badge badge-attention">
+                    <span
+                      className="badge badge-attention"
+                      data-testid="backups-badge-approbation-requise"
+                    >
                       {t("ui.components.workflows.workflowGraphModel.approbation_requise_0ce085")}
                     </span>
                   ) : null}
                 </>
               ) : backupManifestRead.state === "error" ? (
-                <span className="badge badge-danger">
+                <span
+                  className="badge badge-danger"
+                  data-testid="backups-badge-manifeste-indisponible"
+                >
                   {t("ui.spaces.terminals.BackupsPanel.manifeste_indisponible_e2ace0")}
                 </span>
               ) : (
-                <span className="badge">
+                <span className="badge" data-testid="backups-badge-lecture-manifeste">
                   {t("ui.spaces.terminals.BackupsPanel.lecture_manifeste_42514d")}
                 </span>
               )}
             </div>
             {backupManifestRead.state === "ready" &&
             backupManifestRead.data.actionState === "approval_required" ? (
-              <div className="space-muted space-mt-1" role="status">
+              <div
+                className="space-muted space-mt-1"
+                role="status"
+                data-testid="backups-alert-approbation-humaine-securise"
+              >
                 {t("ui.spaces.terminals.BackupsPanel.approbation_humaine_securise_4e6bf9")}{" "}
               </div>
             ) : null}
             {selectedBackupInvalidReason ? (
-              <div className="space-error-box space-mt-1" role="alert">
+              <div
+                className="space-error-box space-mt-1"
+                role="alert"
+                data-testid="backups-alert-item-l938"
+              >
                 <span>
                   {t("ui.spaces.terminals.BackupsPanel.dernier_controle_37c0cf")}
                   {selectedBackupInvalidReason.checkedAt}) : {selectedBackupInvalidReason.reason}{" "}
@@ -975,7 +1001,7 @@ export function BackupsPanel({
               </span>
             ) : null}
             <details className="ovpt-disclosure local-disclosure">
-              <summary>
+              <summary data-testid="backups-disclosure-details-techniques-de-la-sau">
                 {t("ui.spaces.terminals.BackupsPanel.details_techniques_de_la_sau_bffa79")}
               </summary>
               <div className="mono">
@@ -1002,18 +1028,26 @@ export function BackupsPanel({
               ) : null}
             </details>
             {currentManifest?.blockedReason ? (
-              <div className="badge badge-danger space-mt-1">
+              <div className="badge badge-danger space-mt-1" data-testid="backups-badge-blocage">
                 {t("ui.spaces.terminals.BackupsPanel.blocage_261a7a")}{" "}
                 {sanitizeBackupCheckError(currentManifest.blockedReason)}
               </div>
             ) : null}
           </>
         ) : knownBackupsRead.state === "loading" ? (
-          <span className="space-muted" role="status">
+          <span
+            className="space-muted"
+            role="status"
+            data-testid="backups-alert-chargement-de-la-liste-des-s"
+          >
             {t("ui.spaces.terminals.BackupsPanel.chargement_de_la_liste_des_s_f410d8")}{" "}
           </span>
         ) : knownBackupsRead.state === "error" ? (
-          <span className="space-muted" role="alert">
+          <span
+            className="space-muted"
+            role="alert"
+            data-testid="backups-alert-liste-des-sauvegardes-indisp"
+          >
             {t("ui.spaces.terminals.BackupsPanel.liste_des_sauvegardes_indisp_ab6fe1")}{" "}
           </span>
         ) : (
@@ -1037,6 +1071,7 @@ export function BackupsPanel({
               payload: {},
             });
           }}
+          data-testid="backups-btn-creer-une-sauvegarde"
         >
           {t("ui.spaces.terminals.BackupsPanel.creer_une_sauvegarde_541102")}{" "}
         </Button>
@@ -1056,6 +1091,7 @@ export function BackupsPanel({
               payload: { backup_id: effectiveBackupId },
             });
           }}
+          data-testid="backups-btn-valider-la-sauvegarde"
         >
           {t("ui.spaces.terminals.BackupsPanel.valider_la_sauvegarde_a54d0b")}{" "}
         </Button>
@@ -1089,6 +1125,7 @@ export function BackupsPanel({
               manifestDigest: currentManifest?.manifestDigest ?? null,
             });
           }}
+          data-testid="backups-btn-restaurer-la-sauvegarde"
         >
           {t("ui.spaces.terminals.BackupsPanel.restaurer_la_sauvegarde_2aeab3")}{" "}
         </Button>
@@ -1114,6 +1151,7 @@ export function BackupsPanel({
             onPress={() => {
               setAbandonedCommandId(unresolvedUnknownCmd.command.command_id);
             }}
+            data-testid="backups-btn-abandonner-le-suivi-et-dever"
           >
             {t("ui.spaces.TerminalsSpace.abandonner_le_suivi_et_dever_0f010f")}{" "}
           </Button>
@@ -1136,7 +1174,9 @@ export function BackupsPanel({
               {t("ui.spaces.terminals.BackupsPanel.impact_le_service_passe_en_m_a31b91")}{" "}
             </p>
             <details className="ovpt-disclosure local-disclosure space-mt-1">
-              <summary>{t("topbar.technicalDetails")}</summary>
+              <summary data-testid="backups-disclosure-technical-details">
+                {t("topbar.technicalDetails")}
+              </summary>
               <p className="mono">
                 {t("ui.spaces.terminals.BackupsPanel.sauvegarde_68de92")}{" "}
                 {restoreConfirmTarget.backupId}
@@ -1158,6 +1198,7 @@ export function BackupsPanel({
               onPress={() => {
                 setRestoreConfirmTarget(null);
               }}
+              data-testid="backups-btn-annuler"
             >
               {t("ui.components.ui.AiLogicAssistModal.annuler_49ba32")}{" "}
             </Button>
@@ -1186,6 +1227,7 @@ export function BackupsPanel({
                   },
                 });
               }}
+              data-testid="backups-btn-confirmer-la-restauration"
             >
               {t("ui.spaces.terminals.BackupsPanel.confirmer_la_restauration_10e56f")}{" "}
             </Button>

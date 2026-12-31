@@ -676,6 +676,7 @@ export function ConnectorsSpace({
               refreshAccounts();
               refreshConnection();
             }}
+            data-testid="connectors-btn-actualiser-les-comptes"
           >
             {t("ui.spaces.ConnectorsSpace.actualiser_les_comptes_5776a6")}{" "}
           </Button>
@@ -732,6 +733,7 @@ export function ConnectorsSpace({
             loadingLabel={t("ui.spaces.ConnectorsSpace.chargement_des_comptes_a3bdb6")}
             errorLabel={t("ui.spaces.ConnectorsSpace.impossible_de_charger_les_co_d597d8")}
             onRetry={refreshAccounts}
+            testId="connectors-query-item-l728"
           >
             {(page) => (
               <>
@@ -752,6 +754,7 @@ export function ConnectorsSpace({
                             }
                             setResourcesCursor(null);
                           }}
+                          data-testid="connectors-btn-item-l744"
                         >
                           <div className="catalog-row-name">
                             <strong>{connectorProviderLabel(account.provider)}</strong>
@@ -843,6 +846,7 @@ export function ConnectorsSpace({
                             history: prev.history.slice(0, -1),
                           }));
                         }}
+                        data-testid="connectors-btn-page-precedente"
                       >
                         {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                       </Button>
@@ -853,6 +857,7 @@ export function ConnectorsSpace({
                         onPress={() => {
                           setAccountsPagination({ cursor: null, history: [] });
                         }}
+                        data-testid="connectors-btn-premiere-page"
                       >
                         {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                       </Button>
@@ -867,6 +872,7 @@ export function ConnectorsSpace({
                             history: [...prev.history, prev.cursor],
                           }));
                         }}
+                        data-testid="connectors-btn-page-suivante"
                       >
                         {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                       </Button>
@@ -883,6 +889,7 @@ export function ConnectorsSpace({
                 onPress={() => {
                   setAccountsPagination({ cursor: null, history: [] });
                 }}
+                data-testid="connectors-btn-revenir-a-la-premiere-page-d"
               >
                 {t("ui.spaces.ConnectorsSpace.revenir_a_la_premiere_page_d_43f9b5")}{" "}
               </Button>
@@ -902,6 +909,7 @@ export function ConnectorsSpace({
                 loadingLabel={t("ui.spaces.ConnectorsSpace.lecture_de_l_etat_de_la_conn_0a8345")}
                 errorLabel={t("ui.spaces.ConnectorsSpace.statut_de_la_connexion_indis_811f15")}
                 onRetry={refreshConnection}
+                testId="connectors-query-item-l898"
               >
                 {(data) => {
                   const isTerminal =
@@ -936,6 +944,7 @@ export function ConnectorsSpace({
                                       void transport.openOAuthConsentUrl(data.consentUrl);
                                     }
                                   }}
+                                  data-testid="connectors-btn-ouvrir-la-page-d-autorisatio"
                                 >
                                   {t(
                                     "ui.spaces.ConnectorsSpace.ouvrir_la_page_d_autorisatio_3db88d",
@@ -953,7 +962,11 @@ export function ConnectorsSpace({
                                   "ui.spaces.ConnectorsSpace.poursuivre_l_autorisation_da_abfd1e",
                                 )}{" "}
                               </a>
-                              <Button className="control-button" onPress={refreshConnection}>
+                              <Button
+                                className="control-button"
+                                onPress={refreshConnection}
+                                data-testid="connectors-btn-verifier-l-avancement"
+                              >
                                 {t("ui.spaces.ConnectorsSpace.verifier_l_avancement_2aa30f")}{" "}
                               </Button>
                             </div>
@@ -964,6 +977,7 @@ export function ConnectorsSpace({
                               className="control-input mono"
                               readOnly
                               value={data.consentUrl}
+                              data-testid="connectors-input-adresse-d-autorisation-oauth"
                             />
                           </div>
                         ) : (
@@ -1004,6 +1018,7 @@ export function ConnectorsSpace({
                             onPress={() => {
                               setConnectionId(null);
                             }}
+                            data-testid="connectors-btn-fermer-ce-suivi"
                           >
                             {t("ui.spaces.ConnectorsSpace.fermer_ce_suivi_c030a1")}{" "}
                           </Button>
@@ -1034,6 +1049,7 @@ export function ConnectorsSpace({
                         },
                       });
                     }}
+                    data-testid="connectors-btn-annuler-la-tentative"
                   >
                     {t("ui.spaces.ConnectorsSpace.annuler_la_tentative_69f53e")}{" "}
                   </Button>
@@ -1057,6 +1073,7 @@ export function ConnectorsSpace({
                     onValueChange={setSelectedResourceId}
                     loading={accountResourcesRead.state === "loading"}
                     disabled={readOnlySession || !validAccountTarget || !selectedActiveAccount}
+                    testId="connectors-field-document-a-synchroniser"
                   />
                   {nextAccountResourcesCursor ? (
                     <div className="space-actions">
@@ -1082,7 +1099,11 @@ export function ConnectorsSpace({
                 >
                   <span>{t("ui.spaces.ConnectorsSpace.impossible_de_charger_la_lis_498d91")}</span>
                   <div className="space-actions">
-                    <Button className="control-button" onPress={refreshResources}>
+                    <Button
+                      className="control-button"
+                      onPress={refreshResources}
+                      data-testid="connectors-btn-reessayer-la-lecture-des-doc"
+                    >
                       {t("ui.spaces.ConnectorsSpace.reessayer_la_lecture_des_doc_34c378")}{" "}
                     </Button>
                     {resourcesCursor ? (
@@ -1091,6 +1112,7 @@ export function ConnectorsSpace({
                         onPress={() => {
                           setResourcesCursor(null);
                         }}
+                        data-testid="connectors-btn-revenir-a-la-premiere-page-d-2"
                       >
                         {t("ui.spaces.ConnectorsSpace.revenir_a_la_premiere_page_d_7cf170")}{" "}
                       </Button>
@@ -1111,6 +1133,7 @@ export function ConnectorsSpace({
                       payload: { bounded_check: true },
                     });
                   }}
+                  data-testid="connectors-btn-verifier-la-connexion"
                 >
                   {t("ui.spaces.ConnectorsSpace.verifier_la_connexion_c1364e")}{" "}
                 </Button>
@@ -1130,6 +1153,7 @@ export function ConnectorsSpace({
                       },
                     });
                   }}
+                  data-testid="connectors-btn-synchroniser-p0"
                 >
                   {selectedResource
                     ? t("ui.spaces.ConnectorsSpace.synchroniser_p0_d0b8ba", {
@@ -1180,6 +1204,7 @@ export function ConnectorsSpace({
                         payload: { revocation: "local_only" },
                       });
                     }}
+                    data-testid="connectors-btn-deconnecter-localement"
                   >
                     {t("ui.spaces.ConnectorsSpace.deconnecter_localement_0244f7")}{" "}
                   </Button>
@@ -1207,6 +1232,7 @@ export function ConnectorsSpace({
                 setAllowedRoot("");
                 projectsDir.setSelectedProjectId(id || null);
               }}
+              testId="connectors-field-projet-cible-des-portees"
             />
           ) : null}
           {activeProject ? (
@@ -1228,6 +1254,7 @@ export function ConnectorsSpace({
                 loadingLabel={t("ui.spaces.ConnectorsSpace.chargement_des_dossiers_8d5a11")}
                 errorLabel={t("ui.spaces.ConnectorsSpace.impossible_de_lire_les_dossi_42b218")}
                 onRetry={refreshAssignments}
+                testId="connectors-query-item-l1222"
               >
                 {(page) => (
                   <>
@@ -1260,7 +1287,10 @@ export function ConnectorsSpace({
                         })}
                       </ul>
                     ) : (
-                      <p className="space-empty-note">
+                      <p
+                        className="space-empty-note"
+                        data-testid="connectors-view-aucun-dossier-actif-pour-ce"
+                      >
                         {t("ui.spaces.ConnectorsSpace.aucun_dossier_actif_pour_ce__aceae5")}
                       </p>
                     )}
@@ -1311,6 +1341,7 @@ export function ConnectorsSpace({
                                 history: prev.history.slice(0, -1),
                               }));
                             }}
+                            data-testid="connectors-btn-page-precedente-2"
                           >
                             {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                           </Button>
@@ -1321,6 +1352,7 @@ export function ConnectorsSpace({
                             onPress={() => {
                               setAssignmentsPagination({ cursor: null, history: [] });
                             }}
+                            data-testid="connectors-btn-premiere-page-2"
                           >
                             {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                           </Button>
@@ -1335,6 +1367,7 @@ export function ConnectorsSpace({
                                 history: [...prev.history, prev.cursor],
                               }));
                             }}
+                            data-testid="connectors-btn-page-suivante-2"
                           >
                             {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
                           </Button>
@@ -1351,6 +1384,7 @@ export function ConnectorsSpace({
                     onPress={() => {
                       setAssignmentsPagination({ cursor: null, history: [] });
                     }}
+                    data-testid="connectors-btn-revenir-a-la-premiere-page-d-3"
                   >
                     {t("ui.spaces.ConnectorsSpace.revenir_a_la_premiere_page_d_c94f12")}{" "}
                   </Button>
@@ -1427,6 +1461,7 @@ export function ConnectorsSpace({
                       onValueChange={setAllowedRoot}
                       allowCustomValue
                       disabled={busy || commandBlocked}
+                      testId="connectors-field-dossier-a-autoriser"
                     />
                     {!selectedActiveAccount ? (
                       <p
@@ -1458,6 +1493,7 @@ export function ConnectorsSpace({
                             },
                           });
                         }}
+                        data-testid="connectors-btn-autoriser-ce-dossier"
                       >
                         {t("ui.spaces.ConnectorsSpace.autoriser_ce_dossier_65395f")}{" "}
                       </Button>
@@ -1467,7 +1503,7 @@ export function ConnectorsSpace({
               )}
             </>
           ) : (
-            <p className="catalog-empty">
+            <p className="catalog-empty" data-testid="connectors-view-selectionnez-un-projet-pour">
               {t("ui.spaces.ConnectorsSpace.selectionnez_un_projet_pour__d9ea44")}{" "}
             </p>
           )}

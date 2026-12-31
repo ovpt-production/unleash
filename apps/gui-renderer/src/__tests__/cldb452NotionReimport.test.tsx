@@ -129,7 +129,7 @@ describe("CLDB-452 Notion token renewal host alignment & latest active secret se
     };
 
     const { unmount } = render(<SettingsSpace transport={transport} />);
-    await user.click(screen.getByRole("tab", { name: "Sécurité & Garde" }));
+    await user.click(screen.getByTestId("settings-tab-security"));
     await user.click(screen.getByRole("button", { name: "Coffre de secrets" }));
     const secretTypeCombo = screen.getByRole("combobox", { name: "Type de secret" });
     await user.clear(secretTypeCombo);

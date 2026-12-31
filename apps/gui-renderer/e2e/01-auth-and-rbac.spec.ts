@@ -73,7 +73,7 @@ test.describe("01 — Authentification OIDC PKCE S256, RBAC et hygiène zéro se
     // Persistance de la session HttpOnly après rechargement F5.
     await page.reload({ waitUntil: "domcontentloaded" });
     await waitForDaemonConnected(page);
-    await expect(page.locator("#space-tab-overview")).toBeVisible();
+    await expect(page.getByTestId("shell-nav-tab-overview")).toBeVisible();
     await expect(page.getByTestId("remote-actor-badge")).toBeVisible();
 
     await strictGuard.assertSurfaceClean({

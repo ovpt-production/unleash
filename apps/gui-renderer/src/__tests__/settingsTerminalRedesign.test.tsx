@@ -73,7 +73,7 @@ it("guide vers le contrôle explicite du PTY après l’échéance observée", a
   expect(await screen.findByTestId("terminals-auto-lease-hint")).toBeVisible();
   expect(input).toBeEnabled();
   expect(input).toHaveValue("saisie conservée");
-  expect(screen.getByRole("button", { name: "Arrêter le processus" })).toBeEnabled();
+  expect(screen.getByTestId("terminals-btn-arreter-le-processus")).toBeEnabled();
   expect(transport.commands("SendTerminalInput")).toHaveLength(0);
   expect(transport.commands("AcquireTerminal")).toHaveLength(0);
 
@@ -127,14 +127,11 @@ describe("Paramètres et terminaux — T-F014-009, T-F014-010, T-F014-012", () =
 
     render(<SettingsSpace transport={transport} />);
     const tabs = within(screen.getByRole("tablist", { name: "Paramètres" }));
-    const models = tabs.getByRole("tab", { name: "Modèles IA" });
+    const models = tabs.getByTestId("settings-tab-models");
     expect(tabs.getAllByRole("tab")).toHaveLength(4);
     models.focus();
     await user.keyboard("{ArrowRight}{ArrowRight}{Enter}");
-    expect(tabs.getByRole("tab", { name: "Budgets & Capacité" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(tabs.getByTestId("settings-tab-capacity")).toHaveAttribute("aria-selected", "true");
 
     const button = screen.getByRole("button", { name: "Enregistrer le budget" });
     expect(button).toBeDisabled();
@@ -566,7 +563,7 @@ describe("Paramètres et terminaux — T-F014-009, T-F014-010, T-F014-012", () =
       expect(mirror).toHaveTextContent("Sortie session active");
     });
 
-    await user.click(screen.getByRole("button", { name: "Arrêter le processus" }));
+    await user.click(screen.getByTestId("terminals-btn-arreter-le-processus"));
     const stopDialog = await screen.findByTestId("stop-process-confirm-dialog");
     await user.click(
       within(stopDialog).getByRole("button", { name: "Confirmer l’arrêt du processus" }),
@@ -612,7 +609,7 @@ describe("Paramètres et terminaux — T-F014-009, T-F014-010, T-F014-012", () =
       "Dernier état observé : État inconnu",
     );
     expect(screen.getByRole("button", { name: "Prendre le contrôle" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Arrêter le processus" })).toBeDisabled();
+    expect(screen.getByTestId("terminals-btn-arreter-le-processus")).toBeDisabled();
     expect(screen.getByTestId("terminals-pty-input")).toBeDisabled();
 
     await chooseSession("atelier-a-verifier");
