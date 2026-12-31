@@ -655,6 +655,37 @@ class OciPromoteAstra120Tests(unittest.TestCase):
             )
         self.assertEqual(reg_conflict.create_calls, [])
 
+    def test_m325_rolling_dev_and_qa_channel_tags_allow_daily_update_while_immutable_tags_fail_closed(self) -> None:
+        # 2nd push of the same UTC day on dev (-dev) or main (-qa) MUST advance the rolling channel tag.
+        for rolling_tag in ("v26.12.31.0-dev", "v26.12.31.0-qa", "v26.12.31.3-qa"):
+            ref = f"{STAGING_REPO}:{rolling_tag}"
+            reg = FakeRegistry(initial_tags={ref: DIGEST_F_OTHER})
+            staged = mod.inspect_staged_index(reg, STAGING_REPO, DIGEST_F, SHA_GOOD)
+            scan = mod.run_cve_gate(FakeScanner(), staged, dockerhub_enabled=False)
+            rec = mod.promote_staged_index(reg, staged, scan, {"ghcr": [ref]}, mode="ci")
+            self.assertEqual(reg.tags[ref], DIGEST_F, f"{rolling_tag} must advance to new staged digest")
+            self.assertEqual(rec.destinations["ghcr"][ref]["status"], "confirmed")
+
+        # Immutable PROD, RC, and sha-* tags MUST still raise PromotionConflictError in ci mode.
+        for immutable_tag in ("v26.12.31.0", "v26.12.31.0-rc.0", "sha-abcdef012345"):
+            ref = f"{STAGING_REPO}:{immutable_tag}"
+            reg = FakeRegistry(initial_tags={ref: DIGEST_F_OTHER})
+            staged = mod.inspect_staged_index(reg, STAGING_REPO, DIGEST_F, SHA_GOOD)
+            scan = mod.run_cve_gate(FakeScanner(), staged, dockerhub_enabled=False)
+            with self.assertRaises(mod.PromotionConflictError):
+                mod.promote_staged_index(reg, staged, scan, {"ghcr": [ref]}, mode="ci")
+            self.assertEqual(reg.create_calls, [])
+            self.assertEqual(reg.tags[ref], DIGEST_F_OTHER)
+
+        # Even rolling tags MUST NOT silently overwrite in release-prod mode.
+        ref_qa = f"{STAGING_REPO}:v26.12.31.0-qa"
+        reg_prod = FakeRegistry(initial_tags={ref_qa: DIGEST_F_OTHER})
+        staged_prod = mod.inspect_staged_index(reg_prod, STAGING_REPO, DIGEST_F, SHA_GOOD)
+        scan_prod = mod.run_cve_gate(FakeScanner(), staged_prod, dockerhub_enabled=False)
+        with self.assertRaises(mod.PromotionConflictError):
+            mod.promote_staged_index(reg_prod, staged_prod, scan_prod, {"ghcr": [ref_qa]}, mode="release-prod")
+        self.assertEqual(reg_prod.create_calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

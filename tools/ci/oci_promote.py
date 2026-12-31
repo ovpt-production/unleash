@@ -37,6 +37,9 @@ SLSA_PREDICATE_PREFIX = "https://slsa.dev/provenance/"
 NOT_FOUND_RE = re.compile(r"not found|manifest unknown|NAME_UNKNOWN|404", re.IGNORECASE)
 ALLOWED_SCANNERS = frozenset({"docker-scout", "trivy"})
 ALLOWED_PROMOTE_MODES = frozenset({"ci", "release-prod"})
+ROLLING_CHANNEL_TAG_RE = re.compile(
+    r"^v\d{2}\.(?:0[1-9]|1[0-2])\.(?:0[1-9]|[12]\d|3[01])\.\d+-(?:dev|qa)$"
+)
 
 
 def _extract_oci_tag(ref: str) -> str:
@@ -44,6 +47,10 @@ def _extract_oci_tag(ref: str) -> str:
     if ":" not in last_segment:
         return ""
     return last_segment.rsplit(":", 1)[1].strip()
+
+
+def _is_rolling_channel_tag(tag: str) -> bool:
+    return bool(ROLLING_CHANNEL_TAG_RE.fullmatch(tag))
 FORBIDDEN_DISTROLESS_BINARIES = frozenset(
     {
         "sh",
@@ -563,7 +570,10 @@ def promote_staged_index(
                     "observed_digest": lookup.digest,
                 }
             elif lookup.status == "found":
-                if _extract_oci_tag(ref).lower() == "latest" and mode == "release-prod":
+                tag_name = _extract_oci_tag(ref)
+                if (tag_name.lower() == "latest" and mode == "release-prod") or (
+                    mode == "ci" and _is_rolling_channel_tag(tag_name)
+                ):
                     dest_state[dest_name][ref] = {
                         "status": "updating",
                         "observed_digest": lookup.digest,
