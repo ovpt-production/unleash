@@ -1192,3 +1192,52 @@ class TestSupplyChainV2QuarantineAndIsolation(unittest.TestCase):
             self.assertFalse(auto_merge_called)
             label_posts = [p for m, path, p in calls if m == "POST" and path == "repos/o/r/issues/99/labels"]
             self.assertTrue(any(cw.QUARANTINE_LABEL in (p or {}).get("labels", []) for p in label_posts))
+
+    def test_check_pinned_binaries_respects_major_version_and_prevents_pnpm_false_drift(self) -> None:
+        """M316 GAP-UNL-BIN-06: major_version scopes binary drift checks to the declared major line
+        (pnpm v10 standalone binary vs v11/v12 without pnpm-linux-x64 release assets)."""
+        repo_root = Path(__file__).resolve().parents[2]
+        releases = [
+            {"tag_name": "v12.31.0", "prerelease": False, "draft": False},
+            {"tag_name": "v11.29.2", "prerelease": False, "draft": False},
+            {"tag_name": "v10.35.0-alpha.1", "prerelease": True, "draft": False},
+            {"tag_name": "v10.34.10", "prerelease": False, "draft": False},
+            {"tag_name": "v10.34.9", "prerelease": False, "draft": False},
+        ]
+
+        def fake_http(url: str, headers: dict[str, str] | None = None, **kwargs: Any) -> tuple[int, Any, dict[str, str]]:
+            if "releases?per_page=100" in url:
+                return 200, releases, {}
+            return 200, {"tag_name": "v12.31.0"}, {}
+
+        entry_current = {
+            "name": "pnpm",
+            "version": "10.34.10",
+            "file": ".github/scripts/cve_watch.py",
+            "source_repo": "pnpm/pnpm",
+            "major_version": 10,
+        }
+        with mock.patch.object(cw, "http_json", side_effect=fake_http):
+            findings, checks = cw.check_pinned_binaries([entry_current], repo_root, None)
+        self.assertEqual(findings, [])
+        self.assertEqual(checks[0]["latest"], "v10.34.10")
+        self.assertEqual(checks[0]["status"], "up-to-date")
+        self.assertTrue(checks[0]["present_in_file"])
+
+        # Older v10 reports drift to v10.34.10 (MEDIUM), never jumping across major line to v12.31.0 (HIGH).
+        entry_stale = {**entry_current, "version": "10.34.9"}
+        with mock.patch.object(cw, "http_json", side_effect=fake_http):
+            stale_findings, stale_checks = cw.check_pinned_binaries([entry_stale], repo_root, None)
+        self.assertEqual(len(stale_findings), 1)
+        self.assertEqual(stale_findings[0].vuln_id, "BIN-DRIFT-PNPM")
+        self.assertEqual(stale_findings[0].fixed_version, "v10.34.10")
+        self.assertEqual(stale_findings[0].severity, "MEDIUM")
+        self.assertEqual(stale_checks[0]["latest"], "v10.34.10")
+
+        # Repo parity: PINNED_TOOLS['pnpm'] matches .github/cve-watch.json exactly.
+        cfg = json.loads((repo_root / ".github" / "cve-watch.json").read_text(encoding="utf-8"))
+        pnpm_cfg = next(e for e in cfg["pinned_binaries"] if e["name"] == "pnpm")
+        self.assertEqual(pnpm_cfg["version"], cw.PINNED_TOOLS["pnpm"]["version"])
+        self.assertEqual(pnpm_cfg["major_version"], 10)
+        self.assertIn(f"/v{cw.PINNED_TOOLS['pnpm']['version']}/pnpm-linux-x64", cw.PINNED_TOOLS["pnpm"]["url"])
+        self.assertRegex(cw.PINNED_TOOLS["pnpm"]["sha256"], r"^[0-9a-f]{64}$")
