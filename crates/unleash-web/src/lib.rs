@@ -31,6 +31,7 @@ pub mod server;
 pub mod session;
 pub mod skills_sync;
 pub mod sse;
+pub mod suite;
 pub mod version;
 
 pub use auth::{

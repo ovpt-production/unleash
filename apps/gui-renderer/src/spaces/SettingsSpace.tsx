@@ -18,7 +18,6 @@ import { DisplaySettings } from "./settings/DisplaySettings";
 import { GuardSettings } from "./settings/GuardSettings";
 import { MaintenanceSettings } from "./settings/MaintenanceSettings";
 import { NativeSecretsSettings } from "./settings/NativeSecretsSettings";
-import { SpaceSubNav } from "./shared";
 import "../styles/settings-terminals.css";
 import { t, useI18n } from "../i18n";
 
@@ -350,6 +349,138 @@ export function SettingsSpace({
   const selectedCategory = enterpriseCapacityRoute ? "models" : rawSelectedCategory;
   const visibleCategories = isEnterpriseMode ? enterpriseCategories : categories;
 
+  type FlatSectionItem = {
+    readonly id: string;
+    readonly label: string;
+    readonly active: boolean;
+    readonly onSelect: () => void;
+  };
+  const flatSections: readonly FlatSectionItem[] = isEnterpriseMode
+    ? [
+        {
+          id: "models",
+          label: t("m321.settings.sectionEnterpriseModels"),
+          active: selectedCategory === "models" && !enterpriseCapacityRoute,
+          onSelect: () => {
+            setCategory({ id: "models", nonce: target?.nonce ?? null });
+            syncSettingsRoute("models");
+          },
+        },
+        {
+          id: "security",
+          label: t("m321.settings.sectionGovernance"),
+          active: selectedCategory === "security",
+          onSelect: () => {
+            setCategory({ id: "security", nonce: target?.nonce ?? null });
+            syncSettingsRoute("security");
+          },
+        },
+        {
+          id: "capacity",
+          label: t("m321.settings.sectionQuotas"),
+          active: enterpriseCapacityRoute,
+          onSelect: () => {
+            setCategory({ id: "capacity", nonce: target?.nonce ?? null });
+            syncSettingsRoute("capacity");
+          },
+        },
+        {
+          id: "display",
+          label: t("m321.settings.sectionDisplay"),
+          active: selectedCategory === "system",
+          onSelect: () => {
+            setCategory({ id: "system", nonce: target?.nonce ?? null });
+            setSystem("accessibility");
+            syncSettingsRoute("system");
+          },
+        },
+      ]
+    : [
+        {
+          id: "models",
+          label: t("m321.settings.sectionModels"),
+          active: selectedCategory === "models",
+          onSelect: () => {
+            setCategory({ id: "models", nonce: target?.nonce ?? null });
+            syncSettingsRoute("models");
+          },
+        },
+        {
+          id: "guard_isolation",
+          label: t("m321.settings.sectionSecurity"),
+          active: selectedCategory === "security" && security === "guard_isolation",
+          onSelect: () => {
+            setCategory({ id: "security", nonce: target?.nonce ?? null });
+            setSecurity("guard_isolation");
+            syncSettingsRoute("security/guard");
+          },
+        },
+        {
+          id: "secrets",
+          label: t("m321.settings.sectionSecrets"),
+          active: selectedCategory === "security" && security === "secrets",
+          onSelect: () => {
+            setCategory({ id: "security", nonce: target?.nonce ?? null });
+            setSecurity("secrets");
+            syncSettingsRoute("security/secrets");
+          },
+        },
+        ...(connectorsMounted || security === "connectors"
+          ? [
+              {
+                id: "connectors",
+                label: t("nav.dest.connectors"),
+                active: selectedCategory === "security" && security === "connectors",
+                onSelect: () => {
+                  setCategory({ id: "security", nonce: target?.nonce ?? null });
+                  setSecurity("connectors");
+                  setConnectorsMounted(true);
+                  syncSettingsRoute("security/connectors");
+                },
+              },
+            ]
+          : []),
+        {
+          id: "capacity",
+          label: t("m321.settings.sectionBudgets"),
+          active: selectedCategory === "capacity",
+          onSelect: () => {
+            setCategory({ id: "capacity", nonce: target?.nonce ?? null });
+            syncSettingsRoute("capacity");
+          },
+        },
+        {
+          id: "backups",
+          label: t("m321.settings.sectionBackups"),
+          active: selectedCategory === "system" && system === "backups",
+          onSelect: () => {
+            setCategory({ id: "system", nonce: target?.nonce ?? null });
+            setSystem("backups");
+            syncSettingsRoute("system/backups");
+          },
+        },
+        {
+          id: "accessibility",
+          label: t("m321.settings.sectionDisplay"),
+          active: selectedCategory === "system" && system === "accessibility",
+          onSelect: () => {
+            setCategory({ id: "system", nonce: target?.nonce ?? null });
+            setSystem("accessibility");
+            syncSettingsRoute("system/display");
+          },
+        },
+        {
+          id: "maintenance",
+          label: t("m321.settings.sectionMaintenance"),
+          active: selectedCategory === "system" && system === "maintenance",
+          onSelect: () => {
+            setCategory({ id: "system", nonce: target?.nonce ?? null });
+            setSystem("maintenance");
+            syncSettingsRoute("system/maintenance");
+          },
+        },
+      ];
+
   return (
     <section
       className="settings-space"
@@ -359,6 +490,24 @@ export function SettingsSpace({
       <h1 className="local-page-heading" id={titleId}>
         {t("ui.ipc.router.parametres_ef8f01")}{" "}
       </h1>
+
+      <nav
+        className="space-actions settings-flat-nav"
+        aria-label={t("m321.settings.flatNavAria")}
+        data-testid="settings-flat-nav"
+      >
+        {flatSections.map((section) => (
+          <Button
+            key={section.id}
+            className={section.active ? "control-button control-button-primary" : "control-button"}
+            data-testid={`settings-flat-item-${section.id}`}
+            {...(section.active ? { "aria-current": "page" as const } : {})}
+            onPress={section.onSelect}
+          >
+            {section.label}
+          </Button>
+        ))}
+      </nav>
 
       <Tabs
         selectedKey={selectedCategory}
@@ -413,25 +562,6 @@ export function SettingsSpace({
             <GuardSettings transport={transport} />
           ) : (
             <>
-              <SpaceSubNav
-                label={t("ui.spaces.SettingsSpace.reglages_de_securite_f8d4f4")}
-                items={securitySections}
-                activeId={security}
-                onChange={(id) => {
-                  const section = securitySections.find((item) => item.id === id);
-                  if (section) {
-                    setSecurity(section.id);
-                    if (section.id === "connectors") {
-                      setConnectorsMounted(true);
-                    }
-                    syncSettingsRoute(
-                      section.id === "guard_isolation"
-                        ? "security/guard"
-                        : `security/${section.id}`,
-                    );
-                  }
-                }}
-              />
               {security === "guard_isolation" ? <GuardSettings transport={transport} /> : null}
               {security === "secrets" ? <NativeSecretsSettings transport={transport} /> : null}
               {connectorsMounted || security === "connectors" ? (
@@ -504,20 +634,6 @@ export function SettingsSpace({
             <DisplaySettings />
           ) : (
             <>
-              <SpaceSubNav
-                label={t("ui.spaces.SettingsSpace.reglages_du_systeme_389d58")}
-                items={systemSections}
-                activeId={system}
-                onChange={(id) => {
-                  const section = systemSections.find((item) => item.id === id);
-                  if (section) {
-                    setSystem(section.id);
-                    syncSettingsRoute(
-                      section.id === "accessibility" ? "system/display" : `system/${section.id}`,
-                    );
-                  }
-                }}
-              />
               {system === "backups" ? (
                 <BackupsPanel
                   transport={transport}

@@ -3,7 +3,10 @@
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { DiffAndReportPanel } from "../components/DiffAndReportPanel";
+import { buildUnleashToScribeDeepLink } from "../components/suite/ovptSuiteContext";
 import { SmartField } from "../components/SmartField";
+import { pushUnleashRoute } from "../ipc/router";
+import { newUuid } from "../ipc/uuid";
 import { buildInitialReportAst, buildTenThousandLineDiff } from "../data/m0Fixtures";
 import { decodeWorkspaceDiffOutcome } from "../ipc/connectedProjections";
 import { ProjectContext } from "../ipc/projectContext";
@@ -167,9 +170,19 @@ function extractAifmDocId(
   return null;
 }
 
-function buildScribeDocumentUrl(scribePublicUrl: string, docId: string): string {
+function buildScribeDocumentUrl(
+  scribePublicUrl: string,
+  docId: string,
+  options?: { readonly workspace?: string | null; readonly lang?: string | null },
+): string {
+  const built = buildUnleashToScribeDeepLink(scribePublicUrl, {
+    docId,
+    workspace: options?.workspace ?? null,
+    lang: options?.lang ?? null,
+  });
+  if (built) return built;
   const base = scribePublicUrl.replace(/\/+$/, "");
-  return `${base}/doc/${encodeURIComponent(docId)}`;
+  return `${base}/doc/${encodeURIComponent(docId)}?from=unleash&doc=${encodeURIComponent(docId)}`;
 }
 
 function decodeKnowledge(value: unknown) {
@@ -248,25 +261,44 @@ type ConnectorAccountSummary = {
 
 const MAX_CONNECTOR_ACCOUNT_PAGES = 20;
 
-function decodeActiveConnectorAccounts(value: unknown): readonly ConnectorAccountSummary[] {
-  const byId = new Map<string, ConnectorAccountSummary>();
+type DecodedConnectorAccounts = {
+  readonly active: readonly ConnectorAccountSummary[];
+  readonly expired: readonly ConnectorAccountSummary[];
+};
+
+function decodeConnectorAccountsGrouped(value: unknown): DecodedConnectorAccounts {
+  const activeById = new Map<string, ConnectorAccountSummary>();
+  const expiredById = new Map<string, ConnectorAccountSummary>();
   for (const record of decodeRecordList(value, ["accounts", "connectors", "items"])) {
     const id = readOptionalString(record, "account_id");
-    if (!id || byId.has(id)) continue;
+    if (!id) continue;
     const status = readString(record, "status", "unknown");
-    if (status !== "active" && status !== "connected") continue;
     const alias =
       readOptionalString(record, "tenant_or_workspace_id") ??
       readOptionalString(record, "principal_subject_id") ??
       readOptionalString(record, "profile_ref");
-    byId.set(id, {
+    const summary: ConnectorAccountSummary = {
       id,
       provider: readString(record, "provider", "unknown"),
       status,
       alias,
-    });
+    };
+    if (status === "active" || status === "connected") {
+      if (!activeById.has(id)) activeById.set(id, summary);
+    } else if (
+      status === "reauth_required" ||
+      status === "expired" ||
+      status === "token_expired" ||
+      status === "error" ||
+      status === "needs_reauth"
+    ) {
+      if (!expiredById.has(id)) expiredById.set(id, summary);
+    }
   }
-  return [...byId.values()];
+  return {
+    active: [...activeById.values()],
+    expired: [...expiredById.values()],
+  };
 }
 
 // AUI-0788 : pagine ListConnectorAccounts via next_cursor afin d'exposer tous les comptes actifs.
@@ -365,7 +397,9 @@ export function KnowledgeSpace({
   demoMode?: boolean;
   daemonReady?: boolean;
 }) {
-  useI18n();
+  const { locale } = useI18n();
+  const [renewingAccountId, setRenewingAccountId] = useState<string | null>(null);
+  const [reauthNotice, setReauthNotice] = useState<string | null>(null);
   const headingId = useId();
   const runtime = useRuntimeContext();
   const { scribePublicUrl } = runtime;
@@ -533,15 +567,22 @@ export function KnowledgeSpace({
     transport,
     "ListConnectorAccounts",
     resourcesOpen && daemonReady && activeProject ? EMPTY_ACCOUNTS_REQ : null,
-    decodeActiveConnectorAccounts,
+    decodeConnectorAccountsGrouped,
     resourcesAttempt,
     loadAllConnectorAccountPages,
   );
   const activeAccounts = useMemo(
     () =>
       connectorAccountsRead.state === "ready"
-        ? connectorAccountsRead.data
-        : (connectorAccountsRead.previousData ?? []),
+        ? connectorAccountsRead.data.active
+        : (connectorAccountsRead.previousData?.active ?? []),
+    [connectorAccountsRead],
+  );
+  const expiredAccounts = useMemo(
+    () =>
+      connectorAccountsRead.state === "ready"
+        ? connectorAccountsRead.data.expired
+        : (connectorAccountsRead.previousData?.expired ?? []),
     [connectorAccountsRead],
   );
   const effectiveConnectorAccountId = useMemo(() => {
@@ -707,19 +748,40 @@ export function KnowledgeSpace({
                     }
                   />
                 </div>
-                {scribePublicUrl && entry.aifmDocId ? (
-                  <div className="space-actions">
+                <div className="space-actions">
+                  {scribePublicUrl && entry.aifmDocId ? (
                     <a
                       className="control-button"
                       data-testid="knowledge-scribe-link"
-                      href={buildScribeDocumentUrl(scribePublicUrl, entry.aifmDocId)}
+                      href={buildScribeDocumentUrl(scribePublicUrl, entry.aifmDocId, {
+                        workspace: runtime.dataWorkspaceScope?.slug ?? activeProject,
+                        lang: locale,
+                      })}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
                       {t("ui.spaces.KnowledgeSpace.ouvrir_dans_scribe_931b33")}{" "}
                     </a>
-                  </div>
-                ) : null}
+                  ) : null}
+                  <Button
+                    className="control-button"
+                    data-testid={`knowledge-use-in-chat-${entry.id}`}
+                    onPress={() => {
+                      if (typeof window !== "undefined") {
+                        pushUnleashRoute({
+                          destination: "chat",
+                          query: {
+                            doc: entry.id,
+                            q: entry.title,
+                          },
+                        });
+                        window.dispatchEvent(new PopStateEvent("popstate"));
+                      }
+                    }}
+                  >
+                    {t("m321.knowledge.useInChat")}
+                  </Button>
+                </div>
                 <CatalogDetails title={t("ui.spaces.KnowledgeSpace.provenance_dd35a8")}>
                   <CatalogMeta
                     rows={[
@@ -1006,6 +1068,69 @@ export function KnowledgeSpace({
             aria-label={t("ui.spaces.KnowledgeSpace.sources_du_projet_072a92")}
           >
             <h3>{t("ui.spaces.KnowledgeSpace.sources_du_projet_072a92")}</h3>
+            {expiredAccounts.length > 0 ? (
+              <div
+                className="space-warning-box space-stack space-mb-2"
+                role="alert"
+                data-testid="knowledge-connector-reauth-banner"
+              >
+                <strong>{t("m321.knowledge.reauthTitle")}</strong>
+                {expiredAccounts.map((acc) => (
+                  <div key={acc.id} className="space-actions">
+                    <span>
+                      {t("m321.knowledge.reauthDesc", {
+                        provider: connectorProviderLabel(acc.provider),
+                      })}
+                    </span>
+                    {!readOnlySession ? (
+                      <Button
+                        className="control-button control-button-primary"
+                        data-testid={`knowledge-connector-renew-btn-${acc.id}`}
+                        isPending={renewingAccountId === acc.id}
+                        isDisabled={renewingAccountId !== null}
+                        onPress={() => {
+                          setRenewingAccountId(acc.id);
+                          setReauthNotice(null);
+                          void transport
+                            .submitCommand("ConnectAccount", {
+                              command_id: newUuid(),
+                              project_id: activeProject,
+                              aggregate_id: acc.id,
+                              expected_revision: 1,
+                              payload: {
+                                account_id: acc.id,
+                                provider: acc.provider,
+                                renew: true,
+                              },
+                            })
+                            .then(() => {
+                              setReauthNotice(t("m321.knowledge.reauthDone"));
+                              refreshResources();
+                            })
+                            .catch(() => {
+                              refreshResources();
+                            })
+                            .finally(() => {
+                              setRenewingAccountId(null);
+                            });
+                        }}
+                      >
+                        {t("m321.knowledge.reauthCta")}
+                      </Button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {reauthNotice ? (
+              <p
+                className="space-receipt-card space-mb-2"
+                role="status"
+                data-testid="knowledge-reauth-done"
+              >
+                {reauthNotice}
+              </p>
+            ) : null}
             <details
               className="ovpt-disclosure catalog-details"
               open={resourcesOpen}

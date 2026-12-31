@@ -714,19 +714,53 @@ export function WorkflowsSpace({
       <div className="workflow-space-nav">
         <SpaceSubNav
           label={t("ui.spaces.WorkflowsSpace.sous_vues_de_workflows_525c5b")}
-          activeId={subView}
+          activeId={subView === "automations" ? "drafts" : subView}
           onChange={(id) => {
-            if (id === "runs" || id === "drafts" || id === "automations" || id === "timeline") {
+            if (id === "runs" || id === "drafts" || id === "timeline") {
               navigateSubView(id);
             }
           }}
           items={[
-            { id: "runs", label: "Exécutions" },
-            { id: "drafts", label: "Brouillons & Validation" },
-            { id: "automations", label: "Automatisations" },
-            { id: "timeline", label: "Journal" },
+            { id: "runs", label: t("m321.workflows.tabRuns") },
+            { id: "drafts", label: t("m321.workflows.tabBuild") },
+            { id: "timeline", label: t("m321.workflows.tabTimeline") },
           ]}
         />
+        {subView === "drafts" || subView === "automations" ? (
+          <div
+            className="space-actions space-mt-2"
+            role="group"
+            aria-label={t("m321.workflows.buildModeAria")}
+            data-testid="workflow-unified-mode-switch"
+          >
+            <Button
+              className={
+                subView === "drafts" ? "control-button control-button-primary" : "control-button"
+              }
+              data-testid="workflow-mode-drafts"
+              aria-pressed={subView === "drafts"}
+              onPress={() => {
+                navigateSubView("drafts");
+              }}
+            >
+              {t("m321.workflows.modeDrafts")}
+            </Button>
+            <Button
+              className={
+                subView === "automations"
+                  ? "control-button control-button-primary"
+                  : "control-button"
+              }
+              data-testid="workflow-mode-automations"
+              aria-pressed={subView === "automations"}
+              onPress={() => {
+                navigateSubView("automations");
+              }}
+            >
+              {t("m321.workflows.modeAutomations")}
+            </Button>
+          </div>
+        ) : null}
       </div>
 
       {/* AUI-0941 : avertissement et conservation en mémoire au changement d’onglet si brouillon modifié */}

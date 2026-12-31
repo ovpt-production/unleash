@@ -2,6 +2,7 @@
 
 import { AlertTriangle, ArrowLeft, Cpu, Lock, ShieldCheck } from "lucide-react";
 import { useI18n } from "../i18n";
+import { buildAiGuardBlockDeepLink, resolveOvptSuiteContext } from "./suite/ovptSuiteContext";
 import {
   formatReadableWorkspaceLabel,
   formatWorkspaceScopeTooltip,
@@ -30,8 +31,35 @@ export function PersistentWorkspaceBanner({
   modelsCatalogStatus,
   fallbackLocal = false,
 }: PersistentWorkspaceBannerProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const safeReturnUrl = workspace.return_url ? sanitizeHttpsUrl(workspace.return_url) : null;
+  const returnOrigin = (() => {
+    if (!safeReturnUrl) return null;
+    try {
+      return new URL(safeReturnUrl).origin;
+    } catch {
+      return null;
+    }
+  })();
+  const suiteCtx = resolveOvptSuiteContext({
+    currentApp: "unleash",
+    ...(returnOrigin ? { overrides: { "ai-guard": returnOrigin } } : {}),
+  });
+  const confinedAiGuardHref = buildAiGuardBlockDeepLink(suiteCtx, {
+    kind: "confined",
+    aiGuardBaseOverride: returnOrigin,
+    workspaceId: workspace.workspace_id,
+    lang: locale,
+  });
+  const wakeWorkspaceHref =
+    !connected && (returnOrigin || suiteCtx.byId["ai-guard"])
+      ? buildAiGuardBlockDeepLink(suiteCtx, {
+          kind: "confined",
+          aiGuardBaseOverride: returnOrigin,
+          workspaceId: workspace.workspace_id,
+          lang: locale,
+        })
+      : null;
   const guardRequired = workspace.guardport_mode === "required_fail_closed";
   const guardUnavailable = connected && guardRequired && guardHealthStatus === "unavailable";
   const guardDegraded = connected && guardRequired && guardHealthStatus === "degraded";
@@ -154,19 +182,37 @@ export function PersistentWorkspaceBanner({
       data-guard-health={guardHealthStatus ?? "unknown"}
     >
       <div className="persistent-workspace-banner-lead">
-        <span
-          className="persistent-workspace-badge"
-          data-testid="persistent-workspace-badge"
-          data-tone={badgeTone}
-          title={guardTooltip}
-        >
-          {guardUnavailable || guardDegraded ? (
-            <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
-          ) : (
-            <ShieldCheck size={14} strokeWidth={2} aria-hidden="true" />
-          )}
-          <span>{confinementBadgeLabel}</span>
-        </span>
+        {confinedAiGuardHref ? (
+          <a
+            href={confinedAiGuardHref}
+            rel="noopener noreferrer"
+            className="persistent-workspace-badge"
+            data-testid="persistent-workspace-badge"
+            data-tone={badgeTone}
+            title={guardTooltip}
+          >
+            {guardUnavailable || guardDegraded ? (
+              <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <ShieldCheck size={14} strokeWidth={2} aria-hidden="true" />
+            )}
+            <span>{confinementBadgeLabel}</span>
+          </a>
+        ) : (
+          <span
+            className="persistent-workspace-badge"
+            data-testid="persistent-workspace-badge"
+            data-tone={badgeTone}
+            title={guardTooltip}
+          >
+            {guardUnavailable || guardDegraded ? (
+              <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <ShieldCheck size={14} strokeWidth={2} aria-hidden="true" />
+            )}
+            <span>{confinementBadgeLabel}</span>
+          </span>
+        )}
         {displayWorkspaceLabel.length > 0 ? (
           <strong className="persistent-workspace-name" data-testid="persistent-workspace-label">
             {displayWorkspaceLabel}
@@ -218,6 +264,16 @@ export function PersistentWorkspaceBanner({
           <Cpu size={13} strokeWidth={2} aria-hidden="true" />
           <span>{modelsVisibleLabel}</span>
         </span>
+        {wakeWorkspaceHref ? (
+          <a
+            href={wakeWorkspaceHref}
+            rel="noopener noreferrer"
+            className="control-button control-button-primary"
+            data-testid="persistent-workspace-wake-link"
+          >
+            <span>{t("m321.aiguard.wakeAndResume")}</span>
+          </a>
+        ) : null}
         {safeReturnUrl ? (
           <a
             href={safeReturnUrl}

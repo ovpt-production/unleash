@@ -3,6 +3,7 @@
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { ExternalLink, ShieldCheck } from "lucide-react";
+import { AiGuardBlockCta } from "../../components/suite/AiGuardBlockCta";
 import { useI18n } from "../../i18n";
 import { BudgetAllocationChart } from "../../components/charts/BudgetAllocationChart";
 import { CapacityGaugeChart } from "../../components/charts/CapacityGaugeChart";
@@ -262,21 +263,22 @@ export function BudgetSettings({
         <p className="space-subtitle">
           {t("ui.spaces.settings.BudgetSettings.les_plafonds_d_execution_bud_a6840e")}{" "}
         </p>
-        {aiGuardUrl ? (
-          <div className="space-actions">
+        <div className="space-actions" data-testid="enterprise-quota-actions">
+          <AiGuardBlockCta kind="quota" aiGuardBaseOverride={aiGuardUrl} />
+          {aiGuardUrl ? (
             <a
               href={`${aiGuardUrl}/usage`}
               target="_blank"
               rel="noopener noreferrer"
-              className="control-button control-button-primary"
+              className="control-button"
             >
               <span>
                 {t("ui.spaces.settings.BudgetSettings.consulter_les_quotas_dans_ai_4d9d29")}
               </span>
               <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
             </a>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </section>
     );
   }
@@ -317,6 +319,22 @@ export function BudgetSettings({
                 <p className="space-subtitle">
                   {t("budget.configuredLimitSummary", { limit: loaded.maxActiveExecutions })}
                 </p>
+                <div className="space-actions space-mb-1" data-testid="budget-concurrency-presets">
+                  <span className="space-muted">{t("m321.budgets.quickPresetsConcurrency")}</span>
+                  {[5, 10, 25].map((preset) => (
+                    <Button
+                      key={preset}
+                      className="control-button"
+                      data-testid={`budget-preset-concurrency-${String(preset)}`}
+                      isDisabled={readOnlySession || submitting}
+                      onPress={() => {
+                        setPoolText(String(preset));
+                      }}
+                    >
+                      {String(preset)}
+                    </Button>
+                  ))}
+                </div>
                 <div className="space-inline-form">
                   <label className="space-field">
                     <span>
@@ -573,6 +591,22 @@ export function BudgetSettings({
             </p>
           </div>
           <div className="ui-budget-controls">
+            <div className="space-actions space-mb-1" data-testid="budget-usd-presets">
+              <span className="space-muted">{t("m321.budgets.quickPresetsUsd")}</span>
+              {[25, 100, 250].map((usd) => (
+                <Button
+                  key={usd}
+                  className="control-button"
+                  data-testid={`budget-preset-usd-${String(usd)}`}
+                  isDisabled={readOnlySession || submitting}
+                  onPress={() => {
+                    setBudgetText(String(usd));
+                  }}
+                >
+                  ${String(usd)}
+                </Button>
+              ))}
+            </div>
             <div className="space-inline-form">
               <label className="space-field">
                 <span>{t("ui.spaces.settings.BudgetSettings.nouveau_plafond_en_usd_01f281")}</span>
@@ -627,6 +661,54 @@ export function BudgetSettings({
               >
                 {t("ui.spaces.settings.BudgetSettings.enregistrer_le_budget_6002b2")}{" "}
               </Button>
+              {poolText !== null && budgetMicros !== null ? (
+                <Button
+                  className="control-button control-button-primary"
+                  data-testid="budget-save-all"
+                  isDisabled={
+                    readOnlySession || submitting || !authorityReady || !settings || !canSaveLimit
+                  }
+                  onPress={() => {
+                    if (
+                      readOnlySession ||
+                      submitting ||
+                      !authorityReady ||
+                      !settings ||
+                      !canSaveLimit
+                    ) {
+                      return;
+                    }
+                    submittedBudgetMicrosRef.current = budgetMicros;
+                    setPendingTarget("budget");
+                    void command.submit("SetSettings", {
+                      aggregateId: generation,
+                      expectedRevision: settings.revision,
+                      payload: {
+                        scope_kind: "user",
+                        scope_id: "default",
+                        patch: {
+                          confirm_retention_shortening: false,
+                          execution_pool: {
+                            max_active_executions: limit,
+                            control_reserve_mode: settings.controlReserveMode,
+                            control_reserved_units: settings.controlReservedUnits,
+                            control_burst_limit: settings.controlBurstLimit,
+                            checkpoint_escalation_s: settings.checkpointEscalationS,
+                          },
+                          budget_account: {
+                            scope_type: "global",
+                            scope_id: "global",
+                            currency: "USD",
+                            limit_micros: budgetMicros,
+                          },
+                        },
+                      },
+                    });
+                  }}
+                >
+                  {t("m321.budgets.saveAll")}
+                </Button>
+              ) : null}
             </div>
             {budgetText.trim() && budgetMicros === null ? (
               <p role="status" className="space-subtitle">

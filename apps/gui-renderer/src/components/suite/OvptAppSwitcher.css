@@ -9,6 +9,7 @@
 }
 
 .ovpt-suite-switcher-trigger {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -21,6 +22,39 @@
   cursor: pointer;
   touch-action: manipulation;
   transition: background-color 140ms ease;
+}
+
+.ovpt-suite-switcher-badge {
+  position: absolute;
+  top: -5px;
+  inset-inline-end: -5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--ovpt-radius-full, 9999px);
+  background: var(--ovpt-brand-volt);
+  color: var(--ovpt-brand-volt-ink);
+  border: 1px solid var(--ovpt-brand-volt-border);
+  font-size: 0.625rem;
+  font-weight: 800;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.ovpt-suite-switcher-item-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-inline-start: 6px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--ovpt-radius-full, 9999px);
+  background: var(--ovpt-brand-volt);
+  color: var(--ovpt-brand-volt-ink);
+  font-size: 0.625rem;
+  font-weight: 800;
 }
 
 .ovpt-suite-switcher-trigger:hover {

@@ -977,9 +977,9 @@ describe("M309 Post-v2 Flows B — WorkflowDraftsSection & WorkflowsSpace (AUI-5
       screen.getByText("Intention issue d’une réponse assistant (modifiée localement)"),
     ).toBeVisible();
 
-    // Aller dans Exécutions puis revenir sur Brouillons & Validation
+    // Aller dans Exécutions puis revenir sur Modèles & Brouillons
     await user.click(screen.getByRole("button", { name: "Exécutions" }));
-    await user.click(screen.getByRole("button", { name: "Brouillons & Validation" }));
+    await user.click(screen.getByRole("button", { name: "Modèles & Brouillons" }));
     expect(
       await screen.findByText("Intention issue d’une réponse assistant (modifiée localement)"),
     ).toBeVisible();

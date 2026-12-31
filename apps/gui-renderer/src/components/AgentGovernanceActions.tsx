@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
+import { AiGuardBlockCta } from "./suite/AiGuardBlockCta";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import type { AgentGovernance } from "./hierarchyData";
 import { InlineConfirmDialog, type useSpaceCommand } from "../spaces/shared";
@@ -245,6 +246,7 @@ export function AgentGovernanceActions({
           {formatPropagationState(governance.guardPropagationState)}
         </p>
       ) : null}
+      <AiGuardBlockCta kind="kill" inspect={targetIdentity} compact />
     </section>
   );
 }

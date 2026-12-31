@@ -190,7 +190,7 @@ describe("M313 Phase 1 — WorkflowsSpace / WorkflowRunPanel / GuardSettings", (
     await user.click(within(dialog).getByRole("button", { name: /Changer d’onglet/i }));
     expect(await screen.findByRole("heading", { name: "Workflows · Journal" })).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Brouillons & Validation" }));
+    await user.click(screen.getByRole("button", { name: "Modèles & Brouillons" }));
     await user.click(screen.getByText("Édition avancée et contrôle des exécutions"));
     expect(
       await screen.findByRole("combobox", { name: "Identifiant workflow à publier" }),

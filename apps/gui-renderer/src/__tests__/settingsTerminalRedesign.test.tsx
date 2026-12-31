@@ -69,8 +69,9 @@ it("guide vers le contrôle explicite du PTY après l’échéance observée", a
   lease = null;
   const refresh = screen.getByRole("button", { name: "Actualiser les sessions" });
   await user.click(refresh);
-  expect(await screen.findByText("Prenez le contrôle pour écrire dans ce terminal.")).toBeVisible();
-  expect(input).toBeDisabled();
+  // M321 LEV-11 : un terminal live sans bail reste saisissable (auto-acquisition du bail à la 1re commande) tout en conservant le bouton explicite.
+  expect(await screen.findByTestId("terminals-auto-lease-hint")).toBeVisible();
+  expect(input).toBeEnabled();
   expect(input).toHaveValue("saisie conservée");
   expect(screen.getByRole("button", { name: "Arrêter le processus" })).toBeEnabled();
   expect(transport.commands("SendTerminalInput")).toHaveLength(0);
@@ -84,14 +85,13 @@ it("guide vers le contrôle explicite du PTY après l’échéance observée", a
     expected_revision: 0,
     payload: { terminal_id: terminal, process_run_uuid: run, scope_revision: 4 },
   });
-  expect(input).toBeDisabled();
   expect(transport.commands("SendTerminalInput")).toHaveLength(0);
 
   lease = nextLease;
   await user.click(refresh);
   await waitFor(() => {
     expect(input).toBeEnabled();
-    expect(screen.queryByText("Prenez le contrôle pour écrire dans ce terminal.")).toBeNull();
+    expect(screen.queryByTestId("terminals-auto-lease-hint")).toBeNull();
   });
   expect(transport.commands("SendTerminalInput")).toHaveLength(0);
   expect(transport.queries("ReadTerminalLog").at(-1)?.request.payload).toMatchObject({

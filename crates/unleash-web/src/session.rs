@@ -1576,6 +1576,66 @@ impl SessionStore {
         }
     }
 
+    /// Révoque immédiatement toutes les sessions locales actives appartenant au sujet cible
+    /// (`LEV-18` `emergency-revoke`, correspondance exacte ou suffixe `:subject`).
+    #[must_use]
+    pub fn revoke_by_subject(&self, target_subject: &str) -> Vec<RevokedSession> {
+        let needle = target_subject.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let suffix = format!(":{needle}");
+        let now_unix = self.now_unix();
+        let ttl_secs = i64::try_from(self.ttl.as_secs()).unwrap_or(28_800);
+
+        let removed: Vec<(RevokedSession, i64)> = {
+            let mut guard = self
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let matching_keys: Vec<[u8; 32]> = guard
+                .iter()
+                .filter_map(|(k, entry)| {
+                    let act = entry.actor_label.trim().to_ascii_lowercase();
+                    if act == needle || act.ends_with(&suffix) {
+                        Some(*k)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let mut out = Vec::with_capacity(matching_keys.len());
+            for key in matching_keys {
+                if let Some(entry) = guard.remove(&key) {
+                    let exp = entry
+                        .signed_expiry
+                        .unwrap_or_else(|| now_unix.saturating_add(ttl_secs));
+                    out.push((
+                        RevokedSession {
+                            session_id: entry.session_id,
+                            actor_label: entry.actor_label,
+                            oidc_end_session_endpoint: entry.oidc_end_session_endpoint,
+                        },
+                        exp,
+                    ));
+                }
+            }
+            out
+        };
+
+        let mut revoked_sessions = Vec::with_capacity(removed.len());
+        for (revoked, exp) in removed {
+            if self.signing_key.is_some() {
+                self.cache_local_revocation(&revoked.session_id, exp, now_unix);
+            }
+            if self.is_shared_registry_mode() {
+                let _ = self.publish_shared_revocation_durable(&revoked.session_id, exp, now_unix);
+            }
+            revoked_sessions.push(revoked);
+        }
+        revoked_sessions
+    }
+
     /// Rejoue de manière idempotente les obligations durables de révocation en attente vers le
     /// registre partagé (`ASTRA-144`). Retourne le nombre d'obligations soldées (publiées, déjà
     /// présentes après erreur ambiguë ou parvenues à leur échéance absolue).

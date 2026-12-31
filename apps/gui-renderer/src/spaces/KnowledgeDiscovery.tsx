@@ -666,6 +666,7 @@ export function KnowledgeDiscovery({
         }}
       />
       <ParityOperationDrawer
+        requireDiagnosticMode
         spaceId="knowledge"
         transport={transport}
         projectId={activeProject}
