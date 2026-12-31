@@ -398,11 +398,13 @@ export function ActionInboxDrawer({
                     ) : null}
 
                     {totalCount === 0 ? (
-                      <OvptEmptyState
-                        testId="action-inbox-empty"
-                        title={t("m321.inbox.empty")}
-                        compact
-                      />
+                      <div data-testid="action-inbox-empty">
+                        <OvptEmptyState
+                          testId="action-inbox-empty-card"
+                          title={t("m321.inbox.empty")}
+                          compact
+                        />
+                      </div>
                     ) : null}
 
                     {showApprovals

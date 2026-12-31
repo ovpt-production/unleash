@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Code Quality, Zero Dead Code, Front & Back/E2E Gate (G1..G9)
+
+on:
+  pull_request:
+    branches: [dev, main]
+  merge_group:
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+jobs:
+  code-quality-hygiene:
+    uses: ovpt-production/.github/.github/workflows/code-quality-hygiene-gate.yml@d987e86224e4cde4c0ad5f6e0f3b1dbf9f5e2e55
+    with:
+      is_public: true
+      has_rust: true
+      has_frontend: true
+      has_python: true
+      has_sql: true
+      is_oss_quickstart: true
+      frontend_workdir: apps/gui-renderer
+      run_cargo_clippy: false
+      run_tsc: true
+      run_front_guard: true
+      run_back_guard: true
+      strict_ratchet: false
