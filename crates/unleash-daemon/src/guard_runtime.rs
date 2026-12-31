@@ -2685,10 +2685,10 @@ mod tests {
         let creds = load_pinned_guard_mtls_credentials(mounted.path()).expect("load multi-ca");
         let ca_bytes = creds.tls_root_certs_pem.expect("merged ca bundle");
         let ca_text = std::str::from_utf8(&ca_bytes).expect("utf8 bundle");
-        let cert_count = ca_text.matches("-----BEGIN CERTIFICATE-----").count();
         assert_eq!(
-            cert_count, 2,
-            "merged bundle must include both ca.crt and guard-ca.crt with deduplication (got {cert_count})"
+            ca_text.matches("-----BEGIN CERTIFICATE-----").count(),
+            2,
+            "merged bundle must include both ca.crt and guard-ca.crt with deduplication"
         );
 
         // Also verify optional extra CA path merging (UNLEASH_GUARD_CA_CERT_FILE / UNLEASH_CA_CERT_FILE / /etc/ovtp-pki/ca.crt)

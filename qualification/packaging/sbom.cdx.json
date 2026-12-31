@@ -34,7 +34,7 @@
       },
       {
         "name": "unleash:lockfile:apps/gui-renderer/pnpm-lock.yaml:sha256",
-        "value": "1e33b88c12767214cf17e90460be37600c43d3a7ff9dfa8c3e04fb2db5458eef"
+        "value": "25a9af2cfdfa859f0b697f7635f48853b3f260ee3352a7edffc36bb244e68f17"
       },
       {
         "name": "unleash:components:cargo:workspace",
@@ -27364,15 +27364,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/js-yaml@4.3.2",
+      "bom-ref": "pkg:npm/js-yaml@4.3.3",
       "name": "js-yaml",
-      "version": "4.3.2",
+      "version": "4.3.3",
       "scope": "required",
-      "purl": "pkg:npm/js-yaml@4.3.2",
+      "purl": "pkg:npm/js-yaml@4.3.3",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "48534ebd227e0e07fff409fdd38631f828129483c2908a5aa38aa8e7596979edb94c845e8dd1f7ae1478119306a0dc77fd33f73bec335ae893165e2ca9b96dcc"
+          "content": "05af2a0ac357c6f7e7189c84c5bab0b2d9f9205c2af170b61e4cd69896acb6d0f2d01fb00cf859e827f0712a5251c8230a189cf1504f406d32ba6161a1f4f4ad"
         }
       ],
       "properties": [
@@ -31132,15 +31132,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/ws@8.23.0",
+      "bom-ref": "pkg:npm/ws@8.23.4",
       "name": "ws",
-      "version": "8.23.0",
+      "version": "8.23.4",
       "scope": "required",
-      "purl": "pkg:npm/ws@8.23.0",
+      "purl": "pkg:npm/ws@8.23.4",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "c029265fc40c3ab2a380ef075b65b20db4d219eaa4a1cc600f34bd891efdac401ec6dcbaff6ab38a5c77020f13a9ff72928a778ab2ca95ed0cb559f9aa3567a1"
+          "content": "7c2bc15bde74b023d0771b7d867c4cbc135f12ea155feca85f8ec07c557596b3641f65156b9d5e93d338e0c6cd62a27cc8be9a901dc935dcd26068de0efdc333"
         }
       ],
       "properties": [
