@@ -897,14 +897,17 @@ fn build_guard_adapter_config(
     mut builder: unleash_guard_adapter::GuardAdapterConfigBuilder,
     creds: ResolvedGuardCredentials,
 ) -> Result<GuardAdapterConfig, ActionBrokerError> {
-    // M322 FB-01 (#1C): workspace tokens (`aigw1.*`) require `unleash.guard.v1.1` on AI-Guard.
-    if builder.is_approval_v1_preferred()
-        && creds
-            .bearer_token
-            .as_ref()
-            .is_some_and(|tok| tok.expose_secret().starts_with("aigw1."))
+    // M322 FB-01 (#1C / live E2E-LIVE-08): workspace tokens (`aigw1.*`) ALWAYS require
+    // `unleash.guard.v1.1` on AI-Guard, including synchronous executors (`allow_async_approval: false`,
+    // e.g. `conversation_service`) whose mapping profile has `supports_remote_approval: false`.
+    if creds
+        .bearer_token
+        .as_ref()
+        .is_some_and(|tok| tok.expose_secret().starts_with("aigw1."))
     {
-        builder = builder.contract_version(unleash_guard_adapter::CONTRACT_VERSION_V1_1);
+        builder = builder
+            .contract_version(unleash_guard_adapter::CONTRACT_VERSION_V1_1)
+            .preferred_contract_version(unleash_guard_adapter::CONTRACT_VERSION_V1_1);
     }
     if let Some(tok) = creds.bearer_token {
         builder = builder.bearer_token(tok);
@@ -2728,5 +2731,35 @@ mod tests {
         );
         let _adapter =
             HttpGuardAdapter::new(adapter_cfg).expect("build_http_client succeeds with multi-CA");
+
+        // Regression test (M322 E2E-LIVE-08): synchronous executors (`conversation_service`,
+        // `allow_async_approval: false`) strip `supports_remote_approval` to `false`, yet
+        // AI-Guard still enforces `unleash.guard.v1.1` for every `aigw1.*` workspace token.
+        let sync_profile = GuardMappingProfile::Qualified {
+            profile_id: APPROVAL_V1_PROFILE_ID.to_owned(),
+            version: 1,
+            supported_obligations: BTreeSet::new(),
+            supports_remote_approval: false,
+        };
+        let sync_builder = build_guard_adapter_config_builder(
+            "https://gateway-mtls.ai-guard.svc.cluster.local:8443",
+            false,
+            true,
+            5_000,
+            &sync_profile,
+        );
+        let sync_cfg = build_pinned_guard_adapter_config(sync_builder, true, Some(mounted.path()))
+            .expect("pinned sync adapter config");
+        assert!(!sync_cfg.allow_approval_v1());
+        assert_eq!(
+            sync_cfg.contract_version(),
+            unleash_guard_adapter::CONTRACT_VERSION_V1_1,
+            "aigw1.* workspace credentials must pin v1.1 even when supports_remote_approval=false"
+        );
+        assert_eq!(
+            sync_cfg.preferred_contract_version(),
+            Some(unleash_guard_adapter::CONTRACT_VERSION_V1_1),
+            "aigw1.* workspace credentials must prefer v1.1 even when supports_remote_approval=false"
+        );
     }
 }
