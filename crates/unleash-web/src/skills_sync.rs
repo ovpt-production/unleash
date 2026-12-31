@@ -282,7 +282,8 @@ impl SkillsSyncConfig {
             override_workspace_dir,
             &lookup_env,
         );
-        let aifm_skills_internal_url =
+        let has_explicit_override = override_internal_url.is_some();
+        let raw_internal_url =
             override_internal_url.or_else(|| read_env("UNLEASH_AIFM_SKILLS_URL"));
         let aifm_skills_public_url = override_public_url
             .and_then(|u| crate::auth::sanitize_scribe_public_url(&u))
@@ -314,13 +315,26 @@ impl SkillsSyncConfig {
                 default_tok.is_file().then_some(default_tok)
             });
         let enterprise_managed = is_persistent_confined
-            || aifm_skills_internal_url.is_some()
+            || raw_internal_url.is_some()
             || read_env("UNLEASH_ENTERPRISE_POLICY_LOCKED").is_some_and(|raw| {
                 matches!(
                     raw.to_ascii_lowercase().as_str(),
                     "1" | "true" | "yes" | "on"
                 )
             });
+        // Zero-Secret confined workspace pods do not carry AIFM's control-plane bearer token;
+        // avoid firing guaranteed-401 unauthenticated GETs to `/internal/v1/*` and serve from PVC cache.
+        let aifm_skills_internal_url = if is_persistent_confined
+            && !has_explicit_override
+            && bearer_token_file.is_none()
+            && raw_internal_url
+                .as_deref()
+                .is_some_and(|u| u.contains("/internal/v1/"))
+        {
+            None
+        } else {
+            raw_internal_url
+        };
 
         Self {
             skills_dir,
@@ -1814,5 +1828,30 @@ mod tests {
                 "origin={origin}"
             );
         }
+    }
+
+    #[test]
+    fn confined_zero_secret_workspace_skips_unauthenticated_internal_skills_pull() {
+        let lookup = |k: &str| -> Option<String> {
+            match k {
+                "UNLEASH_AIFM_SKILLS_URL" => Some(String::from(
+                    "https://engine-v1.ovpt-aifm.svc.cluster.local:8447/internal/v1/skills/published",
+                )),
+                "UNLEASH_AIFM_PUBLIC_URL" => Some(String::from("https://aifm.cloud.demo.ovpt.ai")),
+                _ => None,
+            }
+        };
+        let cfg = SkillsSyncConfig::from_lookup_with_workspace_dir(
+            None, None, None, None, None, None, true, lookup,
+        );
+        assert!(cfg.enterprise_managed);
+        assert_eq!(
+            cfg.aifm_skills_public_url.as_deref(),
+            Some("https://aifm.cloud.demo.ovpt.ai/skills")
+        );
+        assert!(
+            cfg.aifm_skills_internal_url.is_none(),
+            "Zero-Secret confined pod without bearer token must not fire unauthenticated /internal/v1/ pulls"
+        );
     }
 }
