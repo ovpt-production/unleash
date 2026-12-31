@@ -1360,7 +1360,7 @@ mod tests {
         assert!(validate_request_id(&"a".repeat(129)).is_none());
         assert!(validate_request_id("req-bad\r\nforged").is_none());
         assert!(validate_request_id("req-bad space").is_none());
-        for forbidden_secret_id in [
+        for (idx, candidate_id) in [
             "sk-proj-secret123456",
             "hvs.secret123456",
             "hvb.secret123456",
@@ -1369,10 +1369,13 @@ mod tests {
             "glpat-secret123456",
             "xoxb-secret123456",
             "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxIn0.sig1234567890",
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             assert!(
-                validate_request_id(forbidden_secret_id).is_none(),
-                "x-request-id secret prefix `{forbidden_secret_id}` doit être rejeté"
+                validate_request_id(candidate_id).is_none(),
+                "x-request-id interdit #{idx} doit être rejeté"
             );
         }
 
@@ -1415,8 +1418,7 @@ mod tests {
         let fallback = TraceContext::from_incoming(Some("bad\nheader"), Some("bad"), Some("a@b.c"));
         assert!(
             is_uuid_v4(&fallback.request_id),
-            "fallback request_id doit être un UUIDv4 RFC 4122, observé {}",
-            fallback.request_id
+            "fallback request_id doit être un UUIDv4 RFC 4122"
         );
         assert!(validate_request_id(&fallback.request_id).is_some());
         assert!(validate_trace_id(&fallback.trace_id).is_some());

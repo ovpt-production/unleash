@@ -457,11 +457,11 @@ mod tests {
 
     #[tokio::test]
     async fn t_m333_catch_unwind_http_returns_rfc7807_500_without_panic_leak() {
-        let secret_panic_canary = "INTERNAL_DB_PANIC_SECRET_TOKEN_XYZ_999";
+        let panic_canary = "INTERNAL_DB_PANIC_DIAG_CANARY_XYZ_999";
         let req_id = "11111111-2222-4333-8444-555555555555";
         let resp = catch_unwind_http(
             async move {
-                panic!("{secret_panic_canary}");
+                panic!("INTERNAL_DB_PANIC_DIAG_CANARY_XYZ_999");
             },
             req_id,
             Some("/api/v1/query/GetHealth?token=ignored"),
@@ -486,8 +486,8 @@ mod tests {
         let body_bytes = resp.into_body().collect().await.unwrap().to_bytes();
         let body_text = String::from_utf8(body_bytes.to_vec()).unwrap();
         assert!(
-            !body_text.contains(secret_panic_canary),
-            "le payload de panique ne doit jamais fuir : {body_text}"
+            !body_text.contains(panic_canary),
+            "le payload de panique ne doit jamais fuir"
         );
         let parsed: serde_json::Value = serde_json::from_str(&body_text).unwrap();
         assert_eq!(parsed["type"], "about:blank");

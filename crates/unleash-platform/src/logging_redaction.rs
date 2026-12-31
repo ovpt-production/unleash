@@ -513,7 +513,7 @@ mod tests {
         }
 
         // Canaris secrets factices devant être intégralement rédigés.
-        for secret in [
+        for (idx, sample) in [
             concat!("sk-proj-", "OpenAiCanary987654321"),
             concat!("key=sk-ant-", "api03-AnthropicCanary1234"),
             "Basic dXNlcjpwYXNzd29yZA==",
@@ -535,11 +535,14 @@ mod tests {
                 "eyJzdWIiOiJ1c2VyLTEifQ.",
                 "signature12345"
             ),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             assert_eq!(
-                sanitize_for_log(secret),
+                sanitize_for_log(sample),
                 "[REDACTED]",
-                "secret non rédigé : `{secret}`"
+                "canari #{idx} non rédigé"
             );
         }
 
@@ -619,8 +622,8 @@ mod tests {
 
         let a = generate_uuid_v4();
         let b = generate_uuid_v4();
-        assert!(is_uuid_v4(&a), "UUIDv4 invalide : {a}");
-        assert!(is_uuid_v4(&b), "UUIDv4 invalide : {b}");
+        assert!(is_uuid_v4(&a), "UUIDv4 généré (a) invalide");
+        assert!(is_uuid_v4(&b), "UUIDv4 généré (b) invalide");
         assert_ne!(a, b);
     }
 }
