@@ -9,6 +9,11 @@ import { number, record } from "../../ipc/projections";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import type { TransportAdapter } from "../../ipc/types";
 import { CommandFeedbackBox, isRemoteRuntimeSession, useSpaceCommand } from "../shared";
+import {
+  AiGuardBlockCta,
+  extractDomainFromErrorText,
+  inferAiGuardBlockKind,
+} from "../../components/suite/AiGuardBlockCta";
 import type { AssistantTurn } from "./chatViews";
 
 const TURN_LABELS = createLocalizedMap([
@@ -93,6 +98,7 @@ export function ChatTurnStatus({
   projectId,
   onRefresh,
   onRetry,
+  onDirectRetry,
   canStop,
   canRetry = true,
   retryDisabledReason,
@@ -102,6 +108,7 @@ export function ChatTurnStatus({
   projectId: string | null;
   onRefresh: () => void;
   onRetry: () => void;
+  onDirectRetry?: () => void;
   canStop?: boolean;
   canRetry?: boolean;
   retryDisabledReason?: string | undefined;
@@ -204,10 +211,38 @@ export function ChatTurnStatus({
           </Button>
         ) : null}
         {(turn.state === "failed" || turn.state === "cancelled") && allowRetry ? (
-          <Button className="control-button" onPress={onRetry}>
-            {t("ui.spaces.ChatSpace.reprendre_cette_question_239972")}{" "}
-          </Button>
+          <>
+            <Button className="control-button" onPress={onRetry}>
+              {t("ui.spaces.ChatSpace.reprendre_cette_question_239972")}{" "}
+            </Button>
+            {onDirectRetry ? (
+              <Button
+                className="control-button control-button-primary"
+                data-testid="chat-turn-retry-direct"
+                onPress={onDirectRetry}
+              >
+                {t("m321.chat.retryDirect")}
+              </Button>
+            ) : null}
+          </>
         ) : null}
+        {(() => {
+          const blockKind =
+            turn.reason === "BUDGET_EXHAUSTED"
+              ? "quota"
+              : turn.reason === "MODEL_CALLS_FORBIDDEN"
+                ? "model"
+                : inferAiGuardBlockKind(turn.reason);
+          return blockKind ? (
+            <AiGuardBlockCta
+              kind={blockKind}
+              workspaceId={projectId}
+              domain={extractDomainFromErrorText(turn.reason)}
+              query={turn.model}
+              compact
+            />
+          ) : null;
+        })()}
         {!active || error ? (
           <Button className="chat-text-button" onPress={onRefresh}>
             {t("ui.spaces.chat.ChatTurnStatus.actualiser_le_fil_4e8f73")}{" "}

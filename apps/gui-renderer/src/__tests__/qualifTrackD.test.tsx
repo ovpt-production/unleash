@@ -817,7 +817,7 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
     });
 
     render(<WorkflowsSpace transport={transport} />);
-    await user.click(screen.getByRole("button", { name: /Brouillons & Validation/i }));
+    await user.click(screen.getByRole("button", { name: /Modèles & Brouillons/i }));
 
     await user.click(screen.getByText("Édition avancée et contrôle des exécutions"));
     // Créer puis valider un brouillon invalide : le diagnostic doit rester visible.

@@ -1224,10 +1224,10 @@ describe("M309v2 Shard H — SettingsSpace & Settings Panels", () => {
     expect(window.location.pathname).toBe("/settings/models");
     unmount();
 
-    // AUI-4905: System sub-nav appears BEFORE collapsible RemoteAccessWizard disclosure
+    // AUI-4905 + M321 LEV-11: Flat settings nav appears BEFORE collapsible RemoteAccessWizard disclosure
     window.history.replaceState(null, "", "/settings/system");
     const { unmount: unmountSys } = render(<SettingsSpace transport={transport} />);
-    const sysNav = screen.getByRole("navigation", { name: "Réglages du système" });
+    const sysNav = screen.getByTestId("settings-flat-nav");
     const disclosure = screen.getByTestId("remote-access-disclosure");
     expect(
       Boolean(sysNav.compareDocumentPosition(disclosure) & Node.DOCUMENT_POSITION_FOLLOWING),

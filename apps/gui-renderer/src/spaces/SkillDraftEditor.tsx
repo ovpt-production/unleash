@@ -4,14 +4,20 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField, type SmartFieldOption } from "../components/SmartField";
 import {
+  buildUnleashToAifmPromoteSkillLink,
+  resolveOvptSuiteContext,
+} from "../components/suite/ovptSuiteContext";
+import {
   isEnterprisePolicyLocked,
   isK8sManagedWorkspace,
   resolveAifmSkillsUrl,
 } from "../ipc/enterpriseCatalog";
 import { pushUnleashRoute } from "../ipc/router";
 import { useRuntimeContext } from "../ipc/runtimeContext";
+import { promoteSkillToAifm } from "../ipc/suiteApi";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
+import { newUuid } from "../ipc/uuid";
 import { CatalogSteps, dateLabel } from "./catalogPresentation";
 import {
   CommandFeedbackBox,
@@ -425,9 +431,17 @@ export function SkillDraftEditor({
   onDirtyChange?: (dirty: boolean) => void;
   onChange: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const discoveryNoticeId = useId();
   const { remoteSession, persistentWorkspace } = useRuntimeContext();
+  const [inlineDiscoveryBusy, setInlineDiscoveryBusy] = useState(false);
+  const [inlineDiscoveryNotice, setInlineDiscoveryNotice] = useState<string | null>(null);
+  const [verifyAndPublishBusy, setVerifyAndPublishBusy] = useState(false);
+  const [promoteAifmBusy, setPromoteAifmBusy] = useState(false);
+  const [promoteAifmStatus, setPromoteAifmStatus] = useState<{
+    readonly text: string;
+    readonly link: string | null;
+  } | null>(null);
   const enterpriseLocked =
     isEnterprisePolicyLocked(remoteSession) ||
     isK8sManagedWorkspace(remoteSession) ||
@@ -1258,20 +1272,89 @@ export function SkillDraftEditor({
                 </Button>
               ) : null}
               {!isReadOnly && effectiveReceiptProjectId !== null ? (
-                <Button
-                  className={
-                    isValidated && !hasReusableReceipt
-                      ? "control-button control-button-primary"
-                      : "control-button"
-                  }
-                  data-testid="skill-open-discovery-btn"
-                  isDisabled={draftBlockedByRead}
-                  onPress={openKnowledgeDiscovery}
-                >
-                  {t("ui.spaces.SkillDraftEditor.consigner_un_recu_dans_conna_626cb1")}{" "}
-                </Button>
+                <>
+                  <Button
+                    className={
+                      !hasReusableReceipt
+                        ? "control-button control-button-primary"
+                        : "control-button"
+                    }
+                    data-testid="skill-inline-discovery-btn"
+                    isPending={inlineDiscoveryBusy}
+                    isDisabled={draftBlockedByRead || inlineDiscoveryBusy || busy || commandBlocked}
+                    onPress={() => {
+                      if (!effectiveReceiptProjectId || draftBlockedByRead) return;
+                      setInlineDiscoveryBusy(true);
+                      setInlineDiscoveryNotice(null);
+                      const receiptId = newUuid();
+                      void (async () => {
+                        try {
+                          await transport.submitCommand("DiscoverResources", {
+                            command_id: newUuid(),
+                            project_id: effectiveReceiptProjectId,
+                            aggregate_id: draftId,
+                            expected_revision: 0,
+                            payload: {
+                              query: name.trim() || draftId,
+                              resource_kind: "skill",
+                            },
+                          });
+                          const rec = await transport.submitCommand("RecordDiscoveryDecision", {
+                            command_id: newUuid(),
+                            project_id: effectiveReceiptProjectId,
+                            aggregate_id: receiptId,
+                            expected_revision: 0,
+                            payload: {
+                              kind: "skill",
+                              candidate: name.trim() || draftId,
+                              decision: "create_new",
+                              source: "studio_inline",
+                            },
+                          });
+                          const createdId = rec.aggregate_id || receiptId;
+                          setDiscoveryId(createdId);
+                          setReceiptAttempt((value) => value + 1);
+                          setInlineDiscoveryNotice(
+                            t("m321.studio.inlineDiscoveryCreated", {
+                              id: createdId.slice(0, 8),
+                            }),
+                          );
+                        } catch {
+                          setInlineDiscoveryNotice(t("m321.studio.inlineDiscoveryError"));
+                        } finally {
+                          setInlineDiscoveryBusy(false);
+                        }
+                      })();
+                    }}
+                  >
+                    {inlineDiscoveryBusy
+                      ? t("m321.studio.inlineDiscoveryRunning")
+                      : t("m321.studio.inlineDiscoveryBtn")}
+                  </Button>
+                  <Button
+                    className={
+                      isValidated && !hasReusableReceipt
+                        ? "control-button control-button-primary"
+                        : "control-button"
+                    }
+                    data-testid="skill-open-discovery-btn"
+                    isDisabled={draftBlockedByRead}
+                    onPress={openKnowledgeDiscovery}
+                  >
+                    {t("ui.spaces.SkillDraftEditor.consigner_un_recu_dans_conna_626cb1")}{" "}
+                  </Button>
+                </>
               ) : null}
             </div>
+            {inlineDiscoveryNotice ? (
+              <p
+                className="catalog-caption"
+                role="status"
+                data-testid="skill-inline-discovery-status"
+              >
+                {inlineDiscoveryNotice}
+              </p>
+            ) : null}
             <p
               id={discoveryNoticeId}
               className="catalog-caption"
@@ -1320,7 +1403,157 @@ export function SkillDraftEditor({
               >
                 {t("ui.spaces.SkillDraftEditor.publier_la_competence_d29ee3")}{" "}
               </Button>
+              {!isReadOnly ? (
+                <Button
+                  className="control-button control-button-primary"
+                  data-testid="skill-verify-and-publish"
+                  isPending={verifyAndPublishBusy}
+                  isDisabled={
+                    verifyAndPublishBusy || busy || commandBlocked || draftBlockedByRead || dirty
+                  }
+                  onPress={() => {
+                    if (draftBlockedByRead || dirty || commandBlocked) return;
+                    setVerifyAndPublishBusy(true);
+                    void (async () => {
+                      try {
+                        let receiptToUse =
+                          selectedDiscovery?.value ?? effectiveEmbeddedReceiptId ?? null;
+                        if (!receiptToUse && effectiveReceiptProjectId) {
+                          const newReceiptId = newUuid();
+                          try {
+                            await transport.submitCommand("DiscoverResources", {
+                              command_id: newUuid(),
+                              project_id: effectiveReceiptProjectId,
+                              aggregate_id: draftId,
+                              expected_revision: 0,
+                              payload: { query: name.trim() || draftId, resource_kind: "skill" },
+                            });
+                            const discReceipt = await transport.submitCommand(
+                              "RecordDiscoveryDecision",
+                              {
+                                command_id: newUuid(),
+                                project_id: effectiveReceiptProjectId,
+                                aggregate_id: newReceiptId,
+                                expected_revision: 0,
+                                payload: {
+                                  kind: "skill",
+                                  candidate: name.trim() || draftId,
+                                  decision: "create_new",
+                                  source: "studio_inline",
+                                },
+                              },
+                            );
+                            receiptToUse = discReceipt.aggregate_id || newReceiptId;
+                            if (receiptToUse) setDiscoveryId(receiptToUse);
+                            setReceiptAttempt((v) => v + 1);
+                          } catch {
+                            // Continue to validation/publish so server returns authoritative diagnostic
+                          }
+                        }
+                        if (!isValidated) {
+                          await command.submit("ValidateSkill", {
+                            projectId,
+                            aggregateId: draftId,
+                            expectedRevision: revision,
+                            payload: {},
+                          });
+                        }
+                        await command.submit("PublishSkillVersion", {
+                          projectId,
+                          aggregateId: draftId,
+                          expectedRevision: revision,
+                          payload: receiptToUse ? { discovery_receipt_id: receiptToUse } : {},
+                        });
+                      } finally {
+                        setVerifyAndPublishBusy(false);
+                      }
+                    })();
+                  }}
+                >
+                  {verifyAndPublishBusy
+                    ? t("m321.studio.verifyAndPublishRunning")
+                    : t("m321.studio.verifyAndPublish")}
+                </Button>
+              ) : null}
+              <Button
+                className="control-button"
+                data-testid="skill-promote-aifm-btn"
+                isPending={promoteAifmBusy}
+                isDisabled={promoteAifmBusy || !name.trim() || !content.trim()}
+                onPress={() => {
+                  const slug =
+                    (registryEntryId ?? name)
+                      .trim()
+                      .toLowerCase()
+                      .replace(/[^a-z0-9._-]+/g, "-")
+                      .replace(/^-+|-+$/g, "") || "skill-draft";
+                  const version = `0.${String(Math.max(1, revision))}.0`;
+                  setPromoteAifmBusy(true);
+                  setPromoteAifmStatus(null);
+                  const suite = resolveOvptSuiteContext({ currentApp: "unleash" });
+                  const fallbackLink = buildUnleashToAifmPromoteSkillLink(suite, {
+                    aifmBaseOverride: aifmSkillsUrl,
+                    skillSlug: slug,
+                    version,
+                    lang: locale,
+                  });
+                  void promoteSkillToAifm({
+                    skill_slug: slug,
+                    version,
+                    source_app: "unleash",
+                    manifest: {
+                      draft_id: draftId,
+                      name: name.trim(),
+                      revision,
+                      content,
+                    },
+                  })
+                    .then((res) => {
+                      setPromoteAifmStatus({
+                        text:
+                          res.status === "promoted"
+                            ? t("m321.aifm.promotedOk", {
+                                slug: res.contract.skill_slug,
+                                version: res.contract.version,
+                              })
+                            : t("m321.aifm.promotedFallback"),
+                        link: fallbackLink,
+                      });
+                    })
+                    .catch(() => {
+                      setPromoteAifmStatus({
+                        text: t("m321.aifm.promotedFallback"),
+                        link: fallbackLink,
+                      });
+                    })
+                    .finally(() => {
+                      setPromoteAifmBusy(false);
+                    });
+                }}
+              >
+                {promoteAifmBusy ? t("m321.aifm.promoting") : t("m321.aifm.promoteBtn")}
+              </Button>
             </div>
+            {promoteAifmStatus ? (
+              <div
+                className="space-receipt-card space-actions"
+                role="status"
+                data-testid="skill-promote-aifm-status"
+              >
+                <span>{promoteAifmStatus.text}</span>
+                {promoteAifmStatus.link ? (
+                  <a
+                    href={promoteAifmStatus.link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="control-button control-button-primary"
+                    data-testid="skill-promote-aifm-link"
+                  >
+                    {t("m321.aifm.openCatalog")}
+                  </a>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         ) : null}
         <CommandFeedbackBox

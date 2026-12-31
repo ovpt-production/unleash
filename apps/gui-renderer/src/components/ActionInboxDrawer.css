@@ -1,0 +1,202 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* M321 LEV-04 (UNLEASH-L04): Unified Header "À traiter" Action Inbox Drawer */
+
+.action-inbox-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--ovpt-radius-md, 8px);
+  border: 1px solid var(--ovpt-border);
+  background: transparent;
+  color: var(--ovpt-text-primary);
+  font-size: 0.78125rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.action-inbox-trigger:hover {
+  background: var(--ovpt-surface-elevated);
+}
+
+.action-inbox-trigger:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
+}
+
+.action-inbox-trigger[data-has-pending="true"] {
+  border-color: var(--ovpt-brand-volt-border);
+}
+
+.action-inbox-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--ovpt-radius-full, 9999px);
+  background: var(--ovpt-brand-volt);
+  color: var(--ovpt-brand-volt-ink);
+  font-size: 0.6875rem;
+  font-weight: 800;
+}
+
+.action-inbox-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 12, 20, 0.45);
+  z-index: 1200;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.action-inbox-scrim {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  cursor: default;
+}
+
+.action-inbox-drawer {
+  position: relative;
+  z-index: 1;
+  width: min(480px, 100vw);
+  height: 100%;
+  background: var(--ovpt-surface, var(--surface));
+  color: var(--ovpt-text-primary, var(--ink));
+  border-inline-start: 1px solid var(--ovpt-border-strong);
+  box-shadow: var(--ovpt-shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.action-inbox-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  border-bottom: 1px solid var(--ovpt-border);
+}
+
+.action-inbox-header h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.action-inbox-subtitle {
+  margin: 4px 0 0;
+  font-size: 0.78125rem;
+  color: var(--ovpt-text-secondary);
+}
+
+.action-inbox-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--ovpt-border);
+}
+
+.action-inbox-tab {
+  padding: 4px 10px;
+  border-radius: var(--ovpt-radius-full, 9999px);
+  border: 1px solid var(--ovpt-border);
+  background: transparent;
+  color: var(--ovpt-text-primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.action-inbox-tab[aria-pressed="true"] {
+  background: var(--ovpt-brand-volt);
+  color: var(--ovpt-brand-volt-ink);
+  border-color: var(--ovpt-brand-volt-border);
+}
+
+.action-inbox-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.action-inbox-card {
+  border: 1px solid var(--ovpt-border);
+  border-radius: var(--ovpt-radius-lg, 10px);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--ovpt-surface-elevated);
+}
+
+.action-inbox-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.action-inbox-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.action-inbox-chip {
+  padding: 3px 8px;
+  border-radius: var(--ovpt-radius-full, 9999px);
+  border: 1px solid var(--ovpt-border-strong);
+  background: transparent;
+  color: var(--ovpt-text-primary);
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.action-inbox-chip:hover {
+  background: var(--ovpt-accent-subtle);
+}
+
+.aiguard-block-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+}
+
+.aiguard-block-cta-compact {
+  font-size: 0.75rem;
+  padding: 4px 8px;
+}
+
+@media (max-width: 640px) {
+  .action-inbox-trigger {
+    min-width: 34px;
+    height: 34px;
+    padding: 0 7px;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .action-inbox-trigger-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

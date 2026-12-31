@@ -30,6 +30,10 @@ import type {
 import { type Reading, useIpcRead } from "../ipc/useIpcRead";
 import { UUID_PATTERN, newUuid } from "../ipc/uuid";
 import { getParityGroupsForSpace, type MappedOperation, type ParityGroupId } from "./registry";
+import {
+  readDiagnosticIpcModePreference,
+  UI_PREFERENCES_CHANGED_EVENT,
+} from "../ipc/uiPreferences";
 import { t, useI18n } from "../i18n";
 
 const UUID_REGEX = new RegExp(`^${UUID_PATTERN}$`);
@@ -2673,18 +2677,41 @@ type ParityFieldErrors = {
   readonly payload?: string;
 };
 
+export function openShellContextSelector(): boolean {
+  if (typeof document === "undefined") {
+    return false;
+  }
+  const trigger = document.querySelector<HTMLButtonElement>(
+    '[data-testid="shell-context-trigger"]',
+  );
+  if (trigger) {
+    trigger.focus();
+    trigger.click();
+    return true;
+  }
+  const input = document.querySelector<HTMLInputElement>('[data-tour="unleash-context-bar"] input');
+  if (input) {
+    input.focus();
+    input.click();
+    return true;
+  }
+  return false;
+}
+
 export function ParityOperationDrawer({
   spaceId,
   transport,
   projectId = null,
   defaultAggregateId = null,
   groupFilter,
+  requireDiagnosticMode = false,
 }: {
   spaceId: SpaceId;
   transport: TransportAdapter;
   projectId?: string | null;
   defaultAggregateId?: string | null;
   groupFilter?: readonly ParityGroupId[];
+  requireDiagnosticMode?: boolean;
 }) {
   useI18n();
   const runtime = useRuntimeContext();
@@ -2741,8 +2768,26 @@ export function ParityOperationDrawer({
     };
   }, []);
 
-  // UNLEASH-UX-131 : masquer le tiroir IPC brut en mode utilisateur confiné entreprise / AI-Guard.
-  if (isConfinedEnterpriseSession(runtime)) {
+  const [diagnosticIpcEnabled, setDiagnosticIpcEnabled] = useState<boolean>(() => {
+    if (!requireDiagnosticMode || typeof window === "undefined") return true;
+    return readDiagnosticIpcModePreference();
+  });
+
+  useEffect(() => {
+    if (!requireDiagnosticMode || typeof window === "undefined") return undefined;
+    const sync = () => {
+      setDiagnosticIpcEnabled(readDiagnosticIpcModePreference());
+    };
+    window.addEventListener(UI_PREFERENCES_CHANGED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(UI_PREFERENCES_CHANGED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, [requireDiagnosticMode]);
+
+  // UNLEASH-UX-131 + M321 LEV-11 : masquer le tiroir IPC brut en mode confiné et hors mode diagnostic IPC.
+  if (isConfinedEnterpriseSession(runtime) || (requireDiagnosticMode && !diagnosticIpcEnabled)) {
     return null;
   }
 

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * OVPT Suite Context & Dynamic URL Resolver (M318 — SUITE-B01)
+ * OVPT Suite Context & Dynamic URL Resolver (M318 SUITE-B01 + M321 Contracts)
  *
  * STRICT INVARIANTS:
  * - ZERO hardcoded domain/URL (every target URL is derived dynamically from current location/hostname
  *   or explicit runtime/env overrides).
  * - Strict lane isolation: Airgap never links to Cloud; Standalone only links DAM <-> Scribe (+ Portal).
  * - Public demo safety: Ops Console is NEVER exposed when running on a public demo domain (*.demo.*).
+ * - Fail-closed anti-open-redirect validation for every inbound ?return= parameter.
  */
 
 export type OvptAppId =
@@ -15,6 +16,31 @@ export type OvptAppId =
 export type OvptDeploymentLane = "cloud" | "airgap" | "standalone";
 
 export type OvptSuiteOverrides = Partial<Record<OvptAppId | "portal", string>>;
+
+export type OvptSuiteAction =
+  | "index"
+  | "attach"
+  | "review"
+  | "quarantine"
+  | "publish"
+  | "escalate"
+  | "approve"
+  | "egress"
+  | "quota"
+  | "model"
+  | "secret"
+  | "simulate"
+  | "kill"
+  | "logs"
+  | "health"
+  | "compare"
+  | "handoff"
+  | "import"
+  | "provision"
+  | "revoke";
+
+export type OvptSuiteBlockReason =
+  "egress" | "approval" | "model" | "quota" | "secret" | "kill" | "policy";
 
 export interface OvptSuiteAppLink {
   readonly id: OvptAppId;
@@ -32,7 +58,76 @@ export interface OvptSuiteResolution {
   readonly byId: Partial<Record<OvptAppId, string>>;
 }
 
+export interface OvptSuiteInboundContext {
+  readonly from: OvptAppId | null;
+  readonly returnUrl: string | null;
+  readonly workspace: string | null;
+  readonly query: string | null;
+  readonly docId: string | null;
+  readonly version: string | null;
+  readonly draftId: string | null;
+  readonly action: OvptSuiteAction | null;
+  readonly inspect: string | null;
+  readonly domain: string | null;
+  readonly reason: OvptSuiteBlockReason | null;
+  readonly autoReask: boolean;
+  readonly fromTs: string | null;
+  readonly toTs: string | null;
+  readonly trace: string | null;
+  readonly lang: string | null;
+  readonly aiguardResolved: string | null;
+  readonly aiguardRef: string | null;
+}
+
 const KNOWN_LANES = new Set<string>(["cloud", "airgap", "standalone"]);
+
+const KNOWN_APP_IDS = new Set<string>([
+  "dam",
+  "scribe",
+  "aifm",
+  "hector",
+  "ai-guard",
+  "unleash",
+  "ops-console",
+]);
+
+export const OVPT_ALLOWED_ACTIONS: ReadonlySet<string> = new Set<string>([
+  "index",
+  "attach",
+  "review",
+  "quarantine",
+  "publish",
+  "escalate",
+  "approve",
+  "egress",
+  "quota",
+  "model",
+  "secret",
+  "simulate",
+  "kill",
+  "logs",
+  "health",
+  "compare",
+  "handoff",
+  "import",
+  "provision",
+  "revoke",
+]);
+
+export const OVPT_ALLOWED_REASONS: ReadonlySet<string> = new Set<string>([
+  "egress",
+  "approval",
+  "model",
+  "quota",
+  "secret",
+  "kill",
+  "policy",
+]);
+
+const ALLOWED_ACTIONS = OVPT_ALLOWED_ACTIONS;
+const ALLOWED_REASONS = OVPT_ALLOWED_REASONS;
+
+const MAX_RETURN_URL_LENGTH = 2048;
 
 const KNOWN_APP_PREFIXES: readonly string[] = [
   "scribe-dam-standalone",
@@ -93,14 +188,22 @@ function isDemoRoot(rootDomain: string): boolean {
 function sanitizeOverrideUrl(raw?: string): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.length > MAX_RETURN_URL_LENGTH) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
     return parsed.toString().replace(/\/+$/, "");
   } catch {
     return null;
   }
+}
+
+function clampParam(raw: string | null | undefined, maxLen: number): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
 }
 
 function buildOrigin(protocol: string, host: string, port: string): string {
@@ -131,7 +234,7 @@ export function resolveOvptSuiteContext(options: {
   const first = parts[0];
   const second = parts[1];
 
-  // Pattern A: <app>.<lane>.<rootDomain>  (e.g. unleash.cloud.demo.ovpt.ai, dam.airgap.acme.corp)
+  // Pattern A: <app>.<lane>.<rootDomain>
   if (!local && parts.length >= 4 && second !== undefined && KNOWN_LANES.has(second)) {
     const lane = (options.forceLane ?? second) as OvptDeploymentLane;
     const rootDomain = parts.slice(2).join(".");
@@ -174,7 +277,6 @@ export function resolveOvptSuiteContext(options: {
   }
 
   // Pattern B: flat internal/custom domain <app>[-airgap|-standalone].<baseDomain>
-  // e.g. unleash.dev.k8s.home.arpa, unleash-airgap.qa.k8s.home.arpa, ops.qa.k8s.home.arpa
   if (!local && parts.length >= 3 && first !== undefined) {
     const baseDomain = parts.slice(1).join(".");
     const publicDemo = isDemoRoot(baseDomain);
@@ -236,7 +338,7 @@ export function resolveOvptSuiteContext(options: {
         ...ALL_SIX_APPS,
         { id: "ops-console" as const, category: "operations" as const },
       ]) {
-        if (item.id === "ops-console" && publicDemo) continue;
+        if (item.id === "ops-console" && (publicDemo || lane === "standalone")) continue;
         const ov = sanitizeOverrideUrl(overrides[item.id]);
         if (ov) {
           byId[item.id] = ov;
@@ -283,14 +385,76 @@ export function resolveOvptSuiteContext(options: {
   };
 }
 
+/**
+ * Fail-closed anti-open-redirect validator for `?return=` query parameters.
+ * Accepts only origins present in `suiteCtx.apps` or `suiteCtx.portalUrl` (same deployment lane),
+ * with http/https protocol, zero userinfo, and length <= 2048.
+ */
+export function validateSuiteReturnUrl(
+  raw: string | null | undefined,
+  suiteCtx: OvptSuiteResolution,
+  fallbackApp?: OvptAppId | null,
+): string | null {
+  const fallback = fallbackApp ? (suiteCtx.byId[fallbackApp] ?? null) : null;
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_RETURN_URL_LENGTH) return fallback;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return fallback;
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return fallback;
+  }
+  if (parsed.username || parsed.password) {
+    return fallback;
+  }
+
+  const allowedOrigins = new Set<string>();
+  for (const app of suiteCtx.apps) {
+    try {
+      allowedOrigins.add(new URL(app.url).origin);
+    } catch {
+      // Ignore malformed entry.
+    }
+  }
+  if (suiteCtx.portalUrl) {
+    try {
+      allowedOrigins.add(new URL(suiteCtx.portalUrl).origin);
+    } catch {
+      // Ignore malformed entry.
+    }
+  }
+
+  if (!allowedOrigins.has(parsed.origin)) {
+    return fallback;
+  }
+  return parsed.toString();
+}
+
 export function buildSuiteDeepLink(
   baseUrl: string | undefined,
   params: {
     readonly path?: string;
+    readonly tab?: string;
     readonly from?: OvptAppId;
     readonly workspace?: string;
     readonly query?: string;
     readonly docId?: string;
+    readonly version?: string;
+    readonly draftId?: string;
+    readonly action?: OvptSuiteAction;
+    readonly inspect?: string;
+    readonly domain?: string;
+    readonly reason?: OvptSuiteBlockReason;
+    readonly autoReask?: boolean;
+    readonly fromTs?: string;
+    readonly toTs?: string;
+    readonly trace?: string;
     readonly returnUrl?: string;
     readonly lang?: string;
   },
@@ -298,11 +462,265 @@ export function buildSuiteDeepLink(
   const safeBase = sanitizeOverrideUrl(baseUrl);
   if (!safeBase) return null;
   const url = new URL(params.path ?? "/", safeBase);
+  if (params.tab) url.searchParams.set("tab", params.tab);
   if (params.from) url.searchParams.set("from", params.from);
-  if (params.workspace) url.searchParams.set("ws", params.workspace);
-  if (params.query) url.searchParams.set("q", params.query);
-  if (params.docId) url.searchParams.set("doc", params.docId);
-  if (params.returnUrl) url.searchParams.set("return", params.returnUrl);
-  if (params.lang) url.searchParams.set("lang", params.lang);
+  const ws = clampParam(params.workspace, 128);
+  if (ws) url.searchParams.set("ws", ws);
+  const q = clampParam(params.query, 500);
+  if (q) url.searchParams.set("q", q);
+  const doc = clampParam(params.docId, 128);
+  if (doc) url.searchParams.set("doc", doc);
+  const ver = clampParam(params.version, 64);
+  if (ver) url.searchParams.set("ver", ver);
+  const draft = clampParam(params.draftId, 128);
+  if (draft) url.searchParams.set("draft", draft);
+  if (params.action && ALLOWED_ACTIONS.has(params.action)) {
+    url.searchParams.set("action", params.action);
+  }
+  const inspect = clampParam(params.inspect, 128);
+  if (inspect) url.searchParams.set("inspect", inspect);
+  const domain = clampParam(params.domain, 253);
+  if (domain) url.searchParams.set("domain", domain);
+  if (params.reason && ALLOWED_REASONS.has(params.reason)) {
+    url.searchParams.set("reason", params.reason);
+  }
+  if (params.autoReask) url.searchParams.set("auto_reask", "1");
+  const fromTs = clampParam(params.fromTs, 64);
+  if (fromTs) url.searchParams.set("from_ts", fromTs);
+  const toTs = clampParam(params.toTs, 64);
+  if (toTs) url.searchParams.set("to_ts", toTs);
+  const trace = clampParam(params.trace, 128);
+  if (trace) url.searchParams.set("trace", trace);
+  const ret = clampParam(params.returnUrl, MAX_RETURN_URL_LENGTH);
+  if (ret) url.searchParams.set("return", ret);
+  const lang = clampParam(params.lang, 16);
+  if (lang) url.searchParams.set("lang", lang);
   return url.toString();
+}
+
+export function parseSuiteInboundContext(
+  search: string | URLSearchParams,
+  suiteCtx: OvptSuiteResolution,
+): OvptSuiteInboundContext {
+  const params = typeof search === "string" ? new URLSearchParams(search) : search;
+  const rawFrom = params.get("from")?.trim().toLowerCase() ?? null;
+  const from: OvptAppId | null =
+    rawFrom && KNOWN_APP_IDS.has(rawFrom) ? (rawFrom as OvptAppId) : null;
+  const rawReturn = params.get("return");
+  const returnUrl = validateSuiteReturnUrl(rawReturn, suiteCtx, null);
+  const rawAction = params.get("action")?.trim().toLowerCase() ?? null;
+  const action: OvptSuiteAction | null =
+    rawAction && ALLOWED_ACTIONS.has(rawAction) ? (rawAction as OvptSuiteAction) : null;
+  const rawReason = params.get("reason")?.trim().toLowerCase() ?? null;
+  const reason: OvptSuiteBlockReason | null =
+    rawReason && ALLOWED_REASONS.has(rawReason) ? (rawReason as OvptSuiteBlockReason) : null;
+
+  return {
+    from,
+    returnUrl,
+    workspace: clampParam(params.get("ws"), 128),
+    query: clampParam(params.get("q"), 500),
+    docId: clampParam(params.get("doc"), 128),
+    version: clampParam(params.get("ver"), 64),
+    draftId: clampParam(params.get("draft"), 128),
+    action,
+    inspect: clampParam(params.get("inspect"), 128),
+    domain: clampParam(params.get("domain"), 253),
+    reason,
+    autoReask: params.get("auto_reask") === "1",
+    fromTs: clampParam(params.get("from_ts"), 64),
+    toTs: clampParam(params.get("to_ts"), 64),
+    trace: clampParam(params.get("trace"), 128),
+    lang: clampParam(params.get("lang"), 16),
+    aiguardResolved: clampParam(params.get("aiguard_resolved"), 64),
+    aiguardRef: clampParam(params.get("aiguard_ref"), 128),
+  };
+}
+
+export type AiGuardBlockKind =
+  "egress" | "approval" | "model" | "quota" | "secret" | "simulate" | "kill" | "confined";
+
+/**
+ * LEV-09 (CROSS-L03): Canonical Unleash -> AI-Guard contextual block deep-link builder.
+ */
+export function buildAiGuardBlockDeepLink(
+  suiteCtx: OvptSuiteResolution,
+  options: {
+    readonly kind: AiGuardBlockKind;
+    readonly aiGuardBaseOverride?: string | null;
+    readonly workspaceId?: string | null;
+    readonly domain?: string | null;
+    readonly inspect?: string | null;
+    readonly query?: string | null;
+    readonly returnUrl?: string | null;
+    readonly lang?: string | null;
+  },
+): string | null {
+  const base =
+    sanitizeOverrideUrl(options.aiGuardBaseOverride ?? undefined) ?? suiteCtx.byId["ai-guard"];
+  if (!base) return null;
+
+  const currentHref =
+    options.returnUrl ?? (typeof window !== "undefined" ? window.location.href : undefined);
+  const common = {
+    from: "unleash" as const,
+    ...(options.workspaceId ? { workspace: options.workspaceId } : {}),
+    ...(currentHref ? { returnUrl: currentHref } : {}),
+    ...(options.lang ? { lang: options.lang } : {}),
+  };
+
+  switch (options.kind) {
+    case "egress":
+      return buildSuiteDeepLink(base, {
+        ...common,
+        path: "/egress",
+        tab: "requests",
+        action: "egress",
+        reason: "egress",
+        ...(options.domain ? { domain: options.domain } : {}),
+      });
+    case "approval":
+      return buildSuiteDeepLink(base, {
+        ...common,
+        path: "/approvals",
+        action: "approve",
+        reason: "approval",
+        ...(options.inspect ? { inspect: options.inspect } : {}),
+      });
+    case "model":
+      return buildSuiteDeepLink(base, {
+        ...common,
+        path: "/providers",
+        action: "model",
+        reason: "model",
+        ...(options.query ? { query: options.query } : {}),
+      });
+    case "quota":
+      return buildSuiteDeepLink(base, {
+        ...common,
+        path: "/usage",
+        action: "quota",
+        reason: "quota",
+      });
+    case "secret":
+      return buildSuiteDeepLink(base, {
+        ...common,
+        path: "/workspaces",
+        action: "secret",
+        reason: "secret",
+        ...(options.workspaceId ? { inspect: options.workspaceId } : {}),
+        ...(options.query ? { query: options.query } : {}),
+      });
+    case "simulate":
+      return buildSuiteDeepLink(base, {
+        ...common,
+        path: "/simulator",
+        action: "simulate",
+        ...(options.domain ? { domain: options.domain } : {}),
+      });
+    case "kill":
+      return buildSuiteDeepLink(base, {
+        ...common,
+        path: "/overview",
+        action: "kill",
+        reason: "kill",
+        ...(options.inspect ? { inspect: options.inspect } : {}),
+      });
+    case "confined":
+      return buildSuiteDeepLink(base, {
+        ...common,
+        path: "/workspaces",
+        ...(options.workspaceId ? { inspect: options.workspaceId } : {}),
+      });
+  }
+}
+
+/**
+ * LEV-16 (CROSS-L02): Canonical Unleash -> Scribe document deep-link builder.
+ * Always passes ?from=unleash&doc=<id>&ws=<slug>&return=<href>&lang=<locale>.
+ */
+export function buildUnleashToScribeDeepLink(
+  scribeBaseUrl: string | undefined | null,
+  options: {
+    readonly docId?: string | null;
+    readonly workspace?: string | null;
+    readonly query?: string | null;
+    readonly action?: OvptSuiteAction;
+    readonly returnUrl?: string | null;
+    readonly lang?: string | null;
+  },
+): string | null {
+  const safeBase = sanitizeOverrideUrl(scribeBaseUrl ?? undefined);
+  if (!safeBase) return null;
+  const docSegment = options.docId ? `/doc/${encodeURIComponent(options.docId)}` : "/";
+  const currentHref =
+    options.returnUrl ?? (typeof window !== "undefined" ? window.location.href : undefined);
+  return buildSuiteDeepLink(safeBase, {
+    path: docSegment,
+    from: "unleash",
+    ...(options.docId ? { docId: options.docId } : {}),
+    ...(options.workspace ? { workspace: options.workspace } : {}),
+    ...(options.query ? { query: options.query } : {}),
+    ...(options.action ? { action: options.action } : {}),
+    ...(currentHref ? { returnUrl: currentHref } : {}),
+    ...(options.lang ? { lang: options.lang } : {}),
+  });
+}
+
+/**
+ * LEV-07 (CROSS-L06): Canonical Unleash -> Hector mission deliverable return deep-link.
+ */
+export function buildUnleashToHectorArtifactLink(
+  suiteCtx: OvptSuiteResolution,
+  options: {
+    readonly missionId?: string | null;
+    readonly workspace?: string | null;
+    readonly title?: string | null;
+    readonly returnUrl?: string | null;
+    readonly lang?: string | null;
+  },
+): string | null {
+  const base = suiteCtx.byId.hector;
+  if (!base) return null;
+  const currentHref =
+    options.returnUrl ?? (typeof window !== "undefined" ? window.location.href : undefined);
+  return buildSuiteDeepLink(base, {
+    path: "/missions",
+    from: "unleash",
+    action: "attach",
+    ...(options.missionId ? { inspect: options.missionId } : {}),
+    ...(options.workspace ? { workspace: options.workspace } : {}),
+    ...(options.title ? { query: options.title } : {}),
+    ...(currentHref ? { returnUrl: currentHref } : {}),
+    ...(options.lang ? { lang: options.lang } : {}),
+  });
+}
+
+/**
+ * LEV-18 (CROSS-L05): Canonical Unleash -> AIFM Skills Studio promotion deep-link.
+ */
+export function buildUnleashToAifmPromoteSkillLink(
+  suiteCtx: OvptSuiteResolution,
+  options: {
+    readonly aifmBaseOverride?: string | null;
+    readonly skillSlug: string;
+    readonly version: string;
+    readonly workspace?: string | null;
+    readonly returnUrl?: string | null;
+    readonly lang?: string | null;
+  },
+): string | null {
+  const base = sanitizeOverrideUrl(options.aifmBaseOverride ?? undefined) ?? suiteCtx.byId.aifm;
+  if (!base) return null;
+  const currentHref =
+    options.returnUrl ?? (typeof window !== "undefined" ? window.location.href : undefined);
+  return buildSuiteDeepLink(base, {
+    path: "/skills",
+    from: "unleash",
+    action: "publish",
+    query: `${options.skillSlug}@${options.version}`,
+    ...(options.workspace ? { workspace: options.workspace } : {}),
+    ...(currentHref ? { returnUrl: currentHref } : {}),
+    ...(options.lang ? { lang: options.lang } : {}),
+  });
 }

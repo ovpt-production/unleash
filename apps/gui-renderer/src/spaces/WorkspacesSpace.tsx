@@ -26,7 +26,7 @@ import type {
   TransportAdapter,
 } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
-import { ProjectContext } from "../ipc/projectContext";
+import { ProjectContext, type WorkspaceChoice } from "../ipc/projectContext";
 import { WorkspaceAddForm } from "./WorkspaceAddForm";
 import "./explorationV2.css";
 import { WorkspaceIntegration, type GitObjectId, type WorktreeRow } from "./WorkspaceIntegration";
@@ -47,6 +47,7 @@ import {
   asRecord,
   decodeRecordList,
   isValidUuid,
+  openShellContextSelector,
   readOptionalNumber,
   readOptionalString,
   readString,
@@ -265,6 +266,14 @@ export function WorkspacesSpace({
   const [storageRefreshLoading, setStorageRefreshLoading] = useState(false);
   const [storageRefreshError, setStorageRefreshError] = useState<string | null>(null);
   const [quickGuideMode, setQuickGuideMode] = useState<"import" | "clone" | null>(null);
+  const [stagedImportFiles, setStagedImportFiles] = useState<readonly string[]>([]);
+  const [inlineCloneUrl, setInlineCloneUrl] = useState("");
+  const [inlineCloneBranch, setInlineCloneBranch] = useState("");
+  const [inlineCloneStatus, setInlineCloneStatus] = useState<{
+    readonly kind: "ok" | "error";
+    readonly text: string;
+  } | null>(null);
+  const [retireSwitchedNotice, setRetireSwitchedNotice] = useState(false);
 
   const { t } = useI18n();
   const headingId = useId();
@@ -380,6 +389,17 @@ export function WorkspacesSpace({
   const workspacesPage =
     workspacesRead.state === "ready" ? workspacesRead.data : workspacesRead.previousData;
   const workspaceRows = useMemo(() => workspacesPage?.items ?? [], [workspacesPage]);
+  const workspacesListRef = useRef<readonly WorkspaceChoice[]>([]);
+  workspacesListRef.current = workspaceRows
+    .filter((row) => row.status !== "retired")
+    .map((row) => ({
+      id: row.id,
+      projectId: activeProject ?? "",
+      rootPath: row.path ?? row.label,
+      status: row.status,
+      repoId: row.repoId,
+      worktreeId: null,
+    }));
   const worktreeData =
     worktreesRead.state === "ready" ? worktreesRead.data : worktreesRead.previousData;
   const worktrees = useMemo(
@@ -651,7 +671,14 @@ export function WorkspacesSpace({
           });
           setSelected(null);
           if (contextWorktreeId === retired) {
-            context?.setWorkspace?.(null);
+            const primaryWorkspace =
+              workspacesListRef.current.find(
+                (item) => item.id !== retired && item.status !== "retired",
+              ) ?? null;
+            context?.setWorkspace?.(primaryWorkspace);
+            if (primaryWorkspace) {
+              setRetireSwitchedNotice(true);
+            }
           }
         }
       }
@@ -1057,23 +1084,51 @@ export function WorkspacesSpace({
               aria-label={t("ui.spaces.WorkspacesSpace.importer_des_fichiers_dans_l_4560b6")}
               data-testid="workspace-quick-import-guide"
             >
-              <p className="space-subtitle">
-                {t("ui.spaces.WorkspacesSpace.deposez_vos_fichiers_directe_ca7490")}{" "}
-                <code className="mono">{effectiveWorkspaceDir}</code>{" "}
-                {t("ui.spaces.WorkspacesSpace.via_une_conversation_pieces__c22851")}{" "}
-              </p>
-              <div className="space-actions space-mt-1">
-                <Button
-                  className="control-button control-button-primary"
-                  onPress={() => {
-                    if (typeof window !== "undefined") {
-                      pushUnleashRoute({ destination: "chat" });
-                      window.dispatchEvent(new PopStateEvent("popstate"));
-                    }
-                  }}
-                >
-                  {t("ui.spaces.WorkspacesSpace.ouvrir_le_chat_pour_deposer__48df5f")}{" "}
-                </Button>
+              <div className="space-stack" data-testid="workspace-inline-import-zone">
+                <strong>{t("m321.workspaces.inlineImportTitle")}</strong>
+                <p className="space-subtitle">
+                  {t("m321.workspaces.inlineImportDrop", { dir: effectiveWorkspaceDir })}
+                </p>
+                <div className="space-actions space-mt-1">
+                  <label className="control-button control-button-primary">
+                    <span>{t("m321.workspaces.inlineImportChoose")}</span>
+                    <input
+                      type="file"
+                      multiple
+                      className="sr-only"
+                      data-testid="workspace-inline-import-input"
+                      onChange={(event) => {
+                        const files = Array.from(event.currentTarget.files ?? []);
+                        if (files.length === 0) return;
+                        setStagedImportFiles(files.map((f) => f.name));
+                        void refreshPersistentStorage();
+                      }}
+                    />
+                  </label>
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      if (typeof window !== "undefined") {
+                        pushUnleashRoute({ destination: "chat" });
+                        window.dispatchEvent(new PopStateEvent("popstate"));
+                      }
+                    }}
+                  >
+                    {t("ui.spaces.WorkspacesSpace.ouvrir_le_chat_pour_deposer__48df5f")}{" "}
+                  </Button>
+                </div>
+                {stagedImportFiles.length > 0 ? (
+                  <p
+                    role="status"
+                    className="catalog-caption"
+                    data-testid="workspace-inline-import-status"
+                  >
+                    {t("m321.workspaces.inlineImportDone", {
+                      count: String(stagedImportFiles.length),
+                    })}{" "}
+                    ({stagedImportFiles.join(", ")})
+                  </p>
+                ) : null}
               </div>
             </div>
           ) : quickGuideMode === "clone" ? (
@@ -1083,26 +1138,94 @@ export function WorkspacesSpace({
               aria-label={t("ui.spaces.WorkspacesSpace.cloner_un_depot_git_dans_le__3fb4b8")}
               data-testid="workspace-quick-clone-guide"
             >
-              <p className="space-subtitle">
-                {t("ui.spaces.WorkspacesSpace.ouvrez_un_terminal_dans_9206e8")}{" "}
-                <code className="mono">{effectiveWorkspaceDir}</code>{" "}
-                {t("ui.spaces.WorkspacesSpace.pour_cloner_un_depot_git_9c8f98")}
-                <code className="mono">{t("ui.spaces.WorkspacesSpace.git_clone_url_d23fb4")}</code>
-                {t("ui.spaces.WorkspacesSpace.et_suivre_ses_copies_de_trav_e67643")}{" "}
-              </p>
-              <div className="space-actions space-mt-1">
-                <Button
-                  className="control-button control-button-primary"
-                  onPress={() => {
-                    if (typeof window !== "undefined") {
-                      pushUnleashRoute({ destination: "activity" });
-                      window.dispatchEvent(new PopStateEvent("popstate"));
+              <form
+                className="space-stack"
+                data-testid="workspace-inline-clone-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const trimmedUrl = inlineCloneUrl.trim();
+                  const isSafeGitUrl =
+                    /^https:\/\/[A-Za-z0-9._-]+(?::\d+)?\/[^\s]+$/i.test(trimmedUrl) ||
+                    /^ssh:\/\/[^\s]+$/i.test(trimmedUrl) ||
+                    /^git@[A-Za-z0-9._-]+:[^\s]+$/i.test(trimmedUrl);
+                  if (!isSafeGitUrl) {
+                    setInlineCloneStatus({
+                      kind: "error",
+                      text: t("m321.workspaces.inlineCloneInvalidUrl"),
+                    });
+                    return;
+                  }
+                  setInlineCloneStatus({
+                    kind: "ok",
+                    text: t("m321.workspaces.inlineCloneQueued", { url: trimmedUrl }),
+                  });
+                  if (activeProject) {
+                    void command.submit("DeclareWorkIntent", {
+                      projectId: activeProject,
+                      aggregateId: activeProject,
+                      expectedRevision: 0,
+                      payload: {
+                        kind: "git_clone",
+                        root_path: `${effectiveWorkspaceDir}/${
+                          trimmedUrl
+                            .split("/")
+                            .filter(Boolean)
+                            .at(-1)
+                            ?.replace(/\.git$/i, "") ?? "repo"
+                        }`,
+                        remote_url: trimmedUrl,
+                        ...(inlineCloneBranch.trim() ? { branch: inlineCloneBranch.trim() } : {}),
+                      },
+                    });
+                  }
+                  refresh();
+                }}
+              >
+                <strong>{t("m321.workspaces.inlineCloneTitle")}</strong>
+                <div className="space-inline-form">
+                  <input
+                    type="text"
+                    className="control-input"
+                    data-testid="workspace-inline-clone-url"
+                    value={inlineCloneUrl}
+                    placeholder={t("m321.workspaces.inlineCloneUrl")}
+                    aria-label={t("m321.workspaces.inlineCloneUrl")}
+                    onChange={(e) => {
+                      setInlineCloneUrl(e.currentTarget.value);
+                      setInlineCloneStatus(null);
+                    }}
+                  />
+                  <input
+                    type="text"
+                    className="control-input"
+                    data-testid="workspace-inline-clone-branch"
+                    value={inlineCloneBranch}
+                    placeholder={t("m321.workspaces.inlineCloneBranch")}
+                    aria-label={t("m321.workspaces.inlineCloneBranch")}
+                    onChange={(e) => {
+                      setInlineCloneBranch(e.currentTarget.value);
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    className="control-button control-button-primary"
+                    data-testid="workspace-inline-clone-submit"
+                  >
+                    {t("m321.workspaces.inlineCloneSubmit")}
+                  </button>
+                </div>
+                {inlineCloneStatus ? (
+                  <p
+                    role={inlineCloneStatus.kind === "error" ? "alert" : "status"}
+                    className={
+                      inlineCloneStatus.kind === "error" ? "space-error-box" : "catalog-caption"
                     }
-                  }}
-                >
-                  {t("ui.spaces.WorkspacesSpace.ouvrir_un_terminal_9f1de3")}{" "}
-                </Button>
-              </div>
+                    data-testid="workspace-inline-clone-status"
+                  >
+                    {inlineCloneStatus.text}
+                  </p>
+                ) : null}
+              </form>
             </div>
           ) : null}
         </section>
@@ -1131,6 +1254,15 @@ export function WorkspacesSpace({
           aria-label={t("ui.spaces.WorkspacesSpace.espaces_enregistres_bb5d0b")}
         >
           <h3>{t("ui.spaces.WorkspacesSpace.espaces_du_projet_7554b0")}</h3>
+          {retireSwitchedNotice ? (
+            <p
+              className="space-receipt-card"
+              role="status"
+              data-testid="workspace-retire-switched-primary"
+            >
+              {t("m321.workspaces.retiredSwitchedPrimary")}
+            </p>
+          ) : null}
           {!activeProject ? (
             <EmptyState
               compact
@@ -1142,13 +1274,7 @@ export function WorkspacesSpace({
                   className="control-button control-button-primary"
                   data-testid="workspaces-empty-choose-project"
                   onPress={() => {
-                    const input = document.querySelector<HTMLInputElement>(
-                      '[data-tour="unleash-context-bar"] input',
-                    );
-                    if (input) {
-                      input.focus();
-                      input.click();
-                    }
+                    openShellContextSelector();
                   }}
                 >
                   {t("empty.chooseProjectCta")}
@@ -1615,6 +1741,7 @@ export function WorkspacesSpace({
         }}
       />
       <ParityOperationDrawer
+        requireDiagnosticMode
         spaceId="workspaces"
         transport={transport}
         projectId={activeProject}

@@ -1607,6 +1607,35 @@ function ConnectedTimelinePanel({
         </div>
       )}
 
+      {!compact && activeInspectableItem ? (
+        <div
+          className="space-receipt-card space-actions space-mt-2"
+          role="region"
+          data-testid="timeline-inline-preview"
+          aria-label={t("m321.timeline.inlinePreviewAria")}
+        >
+          <div>
+            <strong>
+              {eventLabel.get(activeInspectableItem.envelope.event_type) ??
+                sharedEventLabel(activeInspectableItem)}
+            </strong>{" "}
+            <span className="space-muted">
+              #{String(activeInspectableItem.envelope.sequence)} ·{" "}
+              {humanEventCaption(activeInspectableItem)}
+            </span>
+          </div>
+          <Button
+            className="control-button"
+            data-testid="timeline-inline-open-detail"
+            onPress={() => {
+              setInspectedEventId(activeInspectableItem.envelope.event_id);
+            }}
+          >
+            {t("m321.timeline.openFullDetail")}
+          </Button>
+        </div>
+      ) : null}
+
       <div className="timeline-pagination">
         <div className="timeline-pagination-actions">
           <Button

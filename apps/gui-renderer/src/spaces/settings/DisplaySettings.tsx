@@ -5,12 +5,14 @@ import {
   DEFAULT_THEME_PREFERENCE,
   OVPT_THEME_STORAGE_KEY,
   THEME_PREFERENCE_KEY,
+  readDiagnosticIpcModePreference,
   readShortcutModePreference,
   readThemePreference,
   readUiScalePreference,
   resolveThemePreference,
   subscribeOvptThemeBridge,
   UI_PREFERENCES_CHANGED_EVENT,
+  writeDiagnosticIpcModePreference,
   writeShortcutModePreference,
   writeThemePreference,
   writeUiScalePreference,
@@ -94,6 +96,9 @@ export function DisplaySettings() {
     readShortcutModePreference(),
   );
   const [uiScale, setUiScale] = useState<UiScalePercent>(() => readUiScalePreference());
+  const [diagnosticIpcMode, setDiagnosticIpcMode] = useState<boolean>(() =>
+    readDiagnosticIpcModePreference(),
+  );
   const [unpersisted, setUnpersisted] = useState<UnpersistedPreferences>(EMPTY_UNPERSISTED);
   const storageUnavailable = hasAnyUnpersisted(unpersisted);
   // AUI-5219 : suivre l'échec de persistance par préférence afin que la synchronisation `storage`
@@ -352,6 +357,25 @@ export function DisplaySettings() {
               {t("ui.spaces.settings.DisplaySettings.desactives_998278")}
             </option>
           </select>
+        </label>
+
+        <label className="space-field">
+          <span>{t("m321.display.diagnosticModeTitle")}</span>
+          <select
+            aria-label={t("m321.display.diagnosticModeTitle")}
+            data-testid="display-diagnostic-ipc-toggle"
+            className="control-input"
+            value={diagnosticIpcMode ? "1" : "0"}
+            onChange={(e) => {
+              const next = e.currentTarget.value === "1";
+              setDiagnosticIpcMode(next);
+              writeDiagnosticIpcModePreference(next);
+            }}
+          >
+            <option value="0">{t("m321.display.diagnosticModeDisabled")}</option>
+            <option value="1">{t("m321.display.diagnosticModeEnabled")}</option>
+          </select>
+          <span className="space-muted">{t("m321.display.diagnosticModeDesc")}</span>
         </label>
       </div>
     </section>

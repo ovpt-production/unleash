@@ -237,12 +237,16 @@ describe("M306 Vague 2B — Routeur UX-30, Shell OVPT v2 & AuthGate OIDC silenci
     });
     expect(document.title).toBe("OVPT · Unleash — Chat");
 
-    // 5 entrées primaires visibles uniquement au démarrage, Avancé replié
+    // M321 LEV-11 (UNLEASH-L01) : 6 entrées primaires (Vue d'ensemble promue) + Paramètres épinglé en pied de rail, Avancé replié
     const primary = screen.getByTestId("nav-primary-section");
-    expect(within(primary).getAllByRole("tab")).toHaveLength(5);
+    expect(within(primary).getAllByRole("tab")).toHaveLength(6);
     expect(within(primary).getByRole("tab", { name: "Chat" })).toHaveAttribute(
       "aria-current",
       "page",
+    );
+    expect(within(primary).getByRole("tab", { name: "Vue d'ensemble" })).toHaveAttribute(
+      "href",
+      `${BASE_PREFIX}/overview`,
     );
     expect(within(primary).getByRole("tab", { name: "Dossier" })).toHaveAttribute(
       "href",
@@ -260,6 +264,7 @@ describe("M306 Vague 2B — Routeur UX-30, Shell OVPT v2 & AuthGate OIDC silenci
       "href",
       `${BASE_PREFIX}/activity`,
     );
+    expect(screen.getByTestId("nav-settings-footer")).toBeInTheDocument();
     expect(screen.getByTestId("nav-advanced-toggle")).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByTestId("nav-advanced-section")).not.toBeInTheDocument();
 
@@ -267,16 +272,16 @@ describe("M306 Vague 2B — Routeur UX-30, Shell OVPT v2 & AuthGate OIDC silenci
     expect(screen.queryByRole("button", { name: "Ajouter un espace de travail" })).toBeNull();
     expect(screen.queryByTestId("global-health-pill")).toBeNull();
 
-    // Ouverture manuelle de Avancé -> expose les 7 vues techniques
+    // Ouverture manuelle de Avancé -> expose les 5 vues techniques restantes
     await user.click(screen.getByTestId("nav-advanced-toggle"));
     expect(screen.getByTestId("nav-advanced-toggle")).toHaveAttribute("aria-expanded", "true");
-    expect(within(screen.getByTestId("nav-advanced-section")).getAllByRole("tab")).toHaveLength(7);
+    expect(within(screen.getByTestId("nav-advanced-section")).getAllByRole("tab")).toHaveLength(5);
   });
 
   it("UNLEASH-UX-06 / UNLEASH-UX-34 : ShellNavigation ouvre automatiquement Avancé quand la route active est technique", () => {
     render(
       <ShellNavigation
-        active="settings"
+        active="agents"
         narrow={false}
         expanded
         enterpriseMode
@@ -288,9 +293,11 @@ describe("M306 Vague 2B — Routeur UX-30, Shell OVPT v2 & AuthGate OIDC silenci
     const nav = screen.getByRole("navigation", { name: "Espaces principaux OVPT · Unleash" });
     expect(nav).toBeInTheDocument();
     expect(screen.getByTestId("nav-advanced-toggle")).toHaveAttribute("aria-expanded", "true");
+    const agentsTab = screen.getByRole("tab", { name: "Agents" });
+    expect(agentsTab).toHaveAttribute("aria-current", "page");
+    expect(agentsTab).toHaveAttribute("id", "space-tab-agents");
+    expect(agentsTab).toHaveAttribute("href", "/agents");
     const settingsTab = screen.getByRole("tab", { name: "Paramètres" });
-    expect(settingsTab).toHaveAttribute("aria-current", "page");
-    expect(settingsTab).toHaveAttribute("id", "space-tab-settings");
     expect(settingsTab).toHaveAttribute("href", "/settings");
   });
 

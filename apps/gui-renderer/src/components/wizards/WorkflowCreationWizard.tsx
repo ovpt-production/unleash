@@ -478,6 +478,16 @@ export function WorkflowCreationWizard({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [inlineCsvReport, setInlineCsvReport] = useState<
+    | {
+        readonly ok: true;
+        readonly filename: string;
+        readonly rows: number;
+        readonly columns: readonly string[];
+      }
+    | { readonly ok: false; readonly filename: string; readonly error: string }
+    | null
+  >(null);
   const [uncertainOutcome, setUncertainOutcome] = useState<UncertainWizardSubmission | null>(null);
   const [chosenProjectId, setChosenProjectId] = useState<string | null>(initialProjectId);
   const [projectAttempt, setProjectAttempt] = useState(0);
@@ -1259,6 +1269,96 @@ export function WorkflowCreationWizard({
                       </li>
                     ))}
                   </ol>
+                </div>
+                <div className="space-subcard space-stack" data-testid="workflow-inline-csv-import">
+                  <label className="space-field">
+                    <span>{t("m321.workflows.inlineCsvLabel")}</span>
+                    <input
+                      type="file"
+                      accept=".csv,.tsv,text/csv"
+                      className="control-input"
+                      data-testid="workflow-inline-csv-input"
+                      disabled={saving || readOnlySession}
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0];
+                        if (!file) return;
+                        const readPromise =
+                          typeof file.text === "function"
+                            ? file.text()
+                            : new Promise<string>((resolve, reject) => {
+                                const reader = new FileReader();
+                                reader.onload = () => {
+                                  resolve(typeof reader.result === "string" ? reader.result : "");
+                                };
+                                reader.onerror = () => {
+                                  reject(reader.error ?? new Error("CSV read failed"));
+                                };
+                                reader.readAsText(file);
+                              });
+                        void readPromise.then((raw) => {
+                          const lines = raw
+                            .split(/\r?\n/)
+                            .map((line) => line.trim())
+                            .filter((line) => line.length > 0);
+                          if (lines.length < 2) {
+                            setInlineCsvReport({
+                              ok: false,
+                              filename: file.name,
+                              error: t("m321.workflows.inlineCsvTooShort"),
+                            });
+                            return;
+                          }
+                          const sep = lines[0]?.includes(";") ? ";" : ",";
+                          const headers = (lines[0] ?? "")
+                            .split(sep)
+                            .map((h) => h.trim())
+                            .filter(Boolean);
+                          if (headers.length === 0) {
+                            setInlineCsvReport({
+                              ok: false,
+                              filename: file.name,
+                              error: t("m321.workflows.inlineCsvNoHeaders"),
+                            });
+                            return;
+                          }
+                          const dataRows = lines.slice(1);
+                          setInlineCsvReport({
+                            ok: true,
+                            filename: file.name,
+                            rows: dataRows.length,
+                            columns: headers,
+                          });
+                          const summarySuffix = ` [CSV: ${file.name} (${String(dataRows.length)} rows, cols: ${headers.slice(0, 6).join(", ")})]`;
+                          setDescription((prev) =>
+                            prev.includes(file.name) ? prev : `${prev.trim()}${summarySuffix}`,
+                          );
+                        });
+                      }}
+                    />
+                  </label>
+                  {inlineCsvReport ? (
+                    inlineCsvReport.ok ? (
+                      <p
+                        className="space-receipt-card"
+                        role="status"
+                        data-testid="workflow-inline-csv-valid"
+                      >
+                        {t("m321.workflows.inlineCsvValid", {
+                          file: inlineCsvReport.filename,
+                          rows: String(inlineCsvReport.rows),
+                          cols: String(inlineCsvReport.columns.length),
+                        })}
+                      </p>
+                    ) : (
+                      <p
+                        className="space-error-box"
+                        role="alert"
+                        data-testid="workflow-inline-csv-error"
+                      >
+                        {inlineCsvReport.error}
+                      </p>
+                    )
+                  ) : null}
                 </div>
                 {uncertainOutcome ? (
                   <div

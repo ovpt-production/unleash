@@ -11,7 +11,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { Button } from "react-aria-components";
+import { Button, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
+import { ActionInboxDrawer } from "./components/ActionInboxDrawer";
+import {
+  parseSuiteInboundContext,
+  resolveOvptSuiteContext,
+  type OvptSuiteInboundContext,
+} from "./components/suite/ovptSuiteContext";
+import { newUuid } from "./ipc/uuid";
+import { WorkspaceAddForm } from "./spaces/WorkspaceAddForm";
 import { ChatSpace } from "./spaces/ChatSpace";
 import { operatorUidFromDaemonStatus } from "./spaces/chat/chatViews";
 import { NavigationTargetContext, type NavigationTarget } from "./ipc/navigationTarget";
@@ -826,7 +834,6 @@ export function App({
   const [workspaceCreateRequest, setWorkspaceCreateRequest] = useState(0);
   const nextProviderWizardIdRef = useRef(0);
   const nextWorkflowWizardIdRef = useRef(initialIsNewWorkflow ? 1 : 0);
-  const nextWorkspaceCreateIdRef = useRef(0);
   const nextAgentCreationSeqRef = useRef(0);
   const nextWorkflowIntentNonceRef = useRef(0);
   const nextNavTargetNonceRef = useRef(1);
@@ -2563,16 +2570,105 @@ export function App({
     [clearTransientCreationIntents, selectProject, transport],
   );
 
+  const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
+  const [pendingInboxCount, setPendingInboxCount] = useState(0);
+  const [suiteInbound, setSuiteInbound] = useState<OvptSuiteInboundContext | null>(() => {
+    if (typeof window === "undefined" || !window.location.search) return null;
+    const ctx = resolveOvptSuiteContext({ currentApp: "unleash" });
+    const parsed = parseSuiteInboundContext(window.location.search, ctx);
+    if (!parsed.from && !parsed.aiguardResolved && !parsed.action) return null;
+    return parsed;
+  });
+  const [aiguardResolvedBanner, setAiguardResolvedBanner] = useState<{
+    readonly reason: string;
+    readonly refId: string | null;
+  } | null>(() => {
+    if (typeof window === "undefined" || !window.location.search) return null;
+    const ctx = resolveOvptSuiteContext({ currentApp: "unleash" });
+    const parsed = parseSuiteInboundContext(window.location.search, ctx);
+    return parsed.aiguardResolved
+      ? { reason: parsed.aiguardResolved, refId: parsed.aiguardRef }
+      : null;
+  });
+  const [hectorHandoff, setHectorHandoff] = useState<{
+    readonly missionId: string | null;
+    readonly prompt: string | null;
+    readonly returnUrl: string | null;
+    readonly nonce: number;
+  } | null>(() => {
+    if (typeof window === "undefined" || !window.location.search) return null;
+    const ctx = resolveOvptSuiteContext({ currentApp: "unleash" });
+    const parsed = parseSuiteInboundContext(window.location.search, ctx);
+    if (parsed.from === "hector" && (parsed.action === "handoff" || parsed.query)) {
+      return {
+        missionId: parsed.inspect,
+        prompt: parsed.query,
+        returnUrl: parsed.returnUrl,
+        nonce: Date.now(),
+      };
+    }
+    return null;
+  });
+  const [aiguardResumeSignal, setAiguardResumeSignal] = useState(0);
+
+  useEffect(() => {
+    if (!aiguardResolvedBanner) return;
+    setConnectedAttempt((n) => n + 1);
+    refreshConnectedHome();
+    if (typeof window !== "undefined") {
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete("aiguard_resolved");
+        nextUrl.searchParams.delete("aiguard_ref");
+        window.history.replaceState(
+          window.history.state,
+          "",
+          `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`,
+        );
+      } catch {
+        // Ignore History API errors.
+      }
+    }
+  }, [aiguardResolvedBanner, refreshConnectedHome]);
+
+  useEffect(() => {
+    if (hectorHandoff) {
+      selectSpace("chat");
+    }
+  }, [hectorHandoff, selectSpace]);
+
+  const handleCreateProjectInline = useCallback(
+    async (projectName: string) => {
+      const trimmed = projectName.trim();
+      if (!trimmed) return;
+      const newProjectId = newUuid();
+      await transport.submitCommand("CreateProject", {
+        command_id: newUuid(),
+        project_id: newProjectId,
+        aggregate_id: newProjectId,
+        expected_revision: 0,
+        payload: {
+          project_id: newProjectId,
+          name: trimmed,
+          description: "",
+        },
+      });
+      handleTopBarSelect(newProjectId, null);
+      setConnectedAttempt((n) => n + 1);
+      refreshConnectedHome();
+      setLiveStatus(t("m321.topbar.inlineProjectCreated", { name: trimmed }));
+    },
+    [handleTopBarSelect, refreshConnectedHome, t, transport],
+  );
+
   const handleTopBarCreate = useCallback(() => {
     selectSpace("overview");
     setOverviewFocusReq({ target: "create_project", nonce: Date.now() });
   }, [selectSpace]);
 
   const handleTopBarCreateWorkspace = useCallback(() => {
-    selectSpace("workspaces");
-    nextWorkspaceCreateIdRef.current += 1;
-    setWorkspaceCreateRequest(nextWorkspaceCreateIdRef.current);
-  }, [selectSpace]);
+    setWorkspaceModalOpen(true);
+  }, []);
 
   const handleTopBarMenu = useCallback(() => {
     if (isNarrowNav) setMobileExpanded((value) => !value);
@@ -2758,51 +2854,123 @@ export function App({
         ? t("topbar.connectionWeb")
         : t("topbar.connectionLocal");
   const headerConnectionSummary = `${headerConnectionPrefix} · ${formatHeaderConnectionLabel(connectionState)}`;
-  const mobileDrawerContext =
-    isNarrowNav && !isK8sManaged ? (
-      <>
+  const mobileDrawerContext = isNarrowNav ? (
+    <div className="space-stack" data-testid="mobile-drawer-context-controls">
+      {isK8sManaged && persistentWorkspace ? (
+        <span className="badge badge-success" data-testid="mobile-drawer-confined-scope">
+          {t("m321.mobile.confinedScope", {
+            label: formatReadableWorkspaceLabel(
+              persistentWorkspace.data_workspace_label ?? persistentWorkspace.label,
+              persistentWorkspace.data_workspace_slug ?? persistentWorkspace.workspace_id,
+            ),
+          })}
+        </span>
+      ) : null}
+      <SmartField
+        label={t("topbar.activeProject")}
+        placeholder={t("topbar.chooseProject")}
+        options={connectedProjectsDir.projects.map((p) => ({
+          value: p.id,
+          label: p.name,
+          keywords: [p.id],
+        }))}
+        value={selectedProjectId ?? ""}
+        onValueChange={(value) => {
+          if (connectedProjectsDir.projects.some((p) => p.id === value)) {
+            handleTopBarSelect(value, null);
+          }
+        }}
+      />
+      <div data-testid="mobile-drawer-git-folder">
         <SmartField
-          label={t("topbar.activeProject")}
-          placeholder={t("topbar.chooseProject")}
-          options={connectedProjectsDir.projects.map((p) => ({
-            value: p.id,
-            label: p.name,
-            keywords: [p.id],
-          }))}
-          value={selectedProjectId ?? ""}
+          label={t("m321.mobile.gitFolderLabel")}
+          placeholder={
+            selectedProjectId ? t("topbar.chooseGitFolder") : t("topbar.selectProjectFirst")
+          }
+          options={[
+            {
+              value: "project-root",
+              label: t("topbar.projectRoot"),
+              description: t("topbar.noFolderSelected"),
+            },
+            ...workspaceChoices
+              .filter((item) => item.projectId === selectedProjectId)
+              .map((item) => ({
+                value: item.id,
+                label: item.rootPath.split(/[\\/]/).filter(Boolean).at(-1) ?? item.rootPath,
+                description: item.rootPath,
+                keywords: [item.id, item.rootPath],
+              })),
+          ]}
+          value={selectedProjectId ? (workspace?.id ?? "project-root") : ""}
+          disabled={!selectedProjectId}
           onValueChange={(value) => {
-            if (connectedProjectsDir.projects.some((p) => p.id === value)) {
-              handleTopBarSelect(value, null);
+            if (!selectedProjectId) return;
+            if (value === "project-root") {
+              handleTopBarSelect(selectedProjectId, null);
+            } else {
+              const next = workspaceChoices.find(
+                (item) => item.id === value && item.projectId === selectedProjectId,
+              );
+              if (next) handleTopBarSelect(selectedProjectId, next);
             }
           }}
         />
-        {webAuthStatus?.data_workspace_scope &&
-        webAuthStatus.data_workspace_scope.authorized_workspaces.length > 1 ? (
-          <label className="space-field">
-            <span>{t("shell.mobileScopeLabel")}</span>
-            <select
-              aria-label={t("shell.mobileScopeAria")}
-              className="control-input ovpt-select"
-              value={activeDataWorkspace ?? webAuthStatus.data_workspace_scope.slug}
-              onChange={(event) => {
-                handleSelectDataWorkspace(event.currentTarget.value);
-              }}
-            >
-              {webAuthStatus.data_workspace_scope.authorized_workspaces.map((slug) => (
-                <option key={slug} value={slug}>
-                  {formatReadableWorkspaceLabel(
-                    slug === webAuthStatus.data_workspace_scope?.slug
-                      ? webAuthStatus.data_workspace_scope.label
-                      : null,
-                    slug,
-                  )}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-      </>
-    ) : null;
+      </div>
+      {!isReadOnlySession && !isK8sManaged ? (
+        <div className="space-actions">
+          <button
+            type="button"
+            className="control-button"
+            data-testid="mobile-drawer-create-project"
+            onClick={() => {
+              handleCloseMobileNav();
+              handleTopBarCreate();
+            }}
+          >
+            {t("m321.mobile.newProject")}
+          </button>
+          <button
+            type="button"
+            className="control-button"
+            data-testid="mobile-drawer-add-workspace"
+            disabled={!selectedProjectId}
+            onClick={() => {
+              handleCloseMobileNav();
+              setWorkspaceModalOpen(true);
+            }}
+          >
+            {t("m321.mobile.addGitFolder")}
+          </button>
+        </div>
+      ) : null}
+      {webAuthStatus?.data_workspace_scope &&
+      webAuthStatus.data_workspace_scope.authorized_workspaces.length > 1 ? (
+        <label className="space-field">
+          <span>{t("shell.mobileScopeLabel")}</span>
+          <select
+            aria-label={t("shell.mobileScopeAria")}
+            className="control-input ovpt-select"
+            value={activeDataWorkspace ?? webAuthStatus.data_workspace_scope.slug}
+            onChange={(event) => {
+              handleSelectDataWorkspace(event.currentTarget.value);
+            }}
+          >
+            {webAuthStatus.data_workspace_scope.authorized_workspaces.map((slug) => (
+              <option key={slug} value={slug}>
+                {formatReadableWorkspaceLabel(
+                  slug === webAuthStatus.data_workspace_scope?.slug
+                    ? webAuthStatus.data_workspace_scope.label
+                    : null,
+                  slug,
+                )}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+    </div>
+  ) : null;
 
   return (
     <RuntimeContext.Provider value={runtimeContextValue}>
@@ -2843,7 +3011,23 @@ export function App({
                 workspace={workspace}
                 onSelect={handleTopBarSelect}
                 onCreate={handleTopBarCreate}
+                onCreateProjectInline={handleCreateProjectInline}
                 onCreateWorkspace={handleTopBarCreateWorkspace}
+                onOpenWorkspaceModal={handleTopBarCreateWorkspace}
+                pendingCount={pendingInboxCount}
+                actionInbox={
+                  <ActionInboxDrawer
+                    transport={transport}
+                    projectId={selectedProjectId}
+                    enabled={!effectiveDemoMode && !blockAutoDaemonReads && daemonReady}
+                    refreshSignal={connectedAttempt}
+                    onCountChange={setPendingInboxCount}
+                    onNavigateSpace={(space) => {
+                      selectSpace(space);
+                    }}
+                    onMutation={refreshConnectedHome}
+                  />
+                }
                 gitState={gitObservation?.dirty ?? "unknown"}
                 gitBranch={gitObservation?.branch ?? null}
                 onMenu={handleTopBarMenu}
@@ -2964,6 +3148,104 @@ export function App({
                   {t("shell.readOnlyBanner")}
                 </div>
               )}
+
+              {aiguardResolvedBanner ? (
+                <div
+                  className="space-receipt-card space-actions"
+                  role="status"
+                  data-testid="aiguard-resolved-banner"
+                >
+                  <div>
+                    <strong>
+                      {t("m321.aiguard.resolvedTitle", { reason: aiguardResolvedBanner.reason })}
+                    </strong>
+                    <span className="space-muted"> — {t("m321.aiguard.resolvedDesc")}</span>
+                  </div>
+                  <div className="space-actions">
+                    <Button
+                      className="control-button control-button-primary"
+                      data-testid="aiguard-resume-action"
+                      onPress={() => {
+                        setAiguardResumeSignal((n) => n + 1);
+                        setConnectedAttempt((n) => n + 1);
+                        refreshConnectedHome();
+                        setAiguardResolvedBanner(null);
+                      }}
+                    >
+                      {t("m321.aiguard.resumeNow")}
+                    </Button>
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        setAiguardResolvedBanner(null);
+                      }}
+                    >
+                      {t("shell.close")}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
+              {suiteInbound?.from && suiteInbound.returnUrl && !hectorHandoff ? (
+                <div
+                  className="space-receipt-card space-actions"
+                  role="region"
+                  data-testid="suite-inbound-return-banner"
+                >
+                  <span>{t("m321.suite.returnBanner", { app: suiteInbound.from })}</span>
+                  <div className="space-actions">
+                    <a
+                      href={suiteInbound.returnUrl}
+                      rel="noopener noreferrer"
+                      className="control-button control-button-primary"
+                      data-testid="suite-inbound-return-link"
+                    >
+                      {t("m321.suite.returnLink", { app: suiteInbound.from })}
+                    </a>
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        setSuiteInbound(null);
+                      }}
+                    >
+                      {t("shell.close")}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
+              {workspaceModalOpen && selectedProjectId && !isReadOnlySession ? (
+                <ModalOverlay
+                  isOpen
+                  isDismissable
+                  className="chat-overlay"
+                  onOpenChange={(open) => {
+                    if (!open) setWorkspaceModalOpen(false);
+                  }}
+                >
+                  <Modal className="chat-dialog-shell" data-testid="topbar-workspace-add-modal">
+                    <Dialog aria-label={t("m321.topbar.workspaceModalTitle")}>
+                      <Heading slot="title">{t("m321.topbar.workspaceModalTitle")}</Heading>
+                      <WorkspaceAddForm
+                        transport={transport}
+                        projectId={selectedProjectId}
+                        demoMode={effectiveDemoMode}
+                        onChange={() => {
+                          setConnectedAttempt((n) => n + 1);
+                          refreshConnectedHome();
+                        }}
+                        onSelected={(nextWorkspace) => {
+                          handleTopBarSelect(selectedProjectId, nextWorkspace);
+                          setWorkspaceModalOpen(false);
+                        }}
+                        onClose={() => {
+                          setWorkspaceModalOpen(false);
+                        }}
+                      />
+                    </Dialog>
+                  </Modal>
+                </ModalOverlay>
+              ) : null}
 
               {paletteOpen && (
                 <CommandPalette
@@ -3132,6 +3414,19 @@ export function App({
                                 active={isActive}
                                 unifiedMode={isUnifiedNav}
                                 onCreateProject={handleTopBarCreate}
+                                onCreateProjectInline={handleCreateProjectInline}
+                                onSelectProject={(nextProjectId) => {
+                                  handleTopBarSelect(nextProjectId, null);
+                                }}
+                                {...(hectorHandoff
+                                  ? {
+                                      hectorHandoff,
+                                      onDismissHectorHandoff: () => {
+                                        setHectorHandoff(null);
+                                      },
+                                    }
+                                  : {})}
+                                {...(aiguardResumeSignal > 0 ? { aiguardResumeSignal } : {})}
                                 {...(composeRequest > 0 ? { composeRequest } : {})}
                                 {...(chatModelSwitchRequest > 0
                                   ? { modelSwitchRequest: chatModelSwitchRequest }

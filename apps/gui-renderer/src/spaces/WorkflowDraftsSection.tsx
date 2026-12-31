@@ -46,6 +46,7 @@ import {
   workflowStateLabel,
 } from "../components/workflows/workflowGraphModel";
 import { NavigationTargetContext } from "../ipc/navigationTarget";
+import { pushUnleashRoute } from "../ipc/router";
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import { formatReadableWorkspaceLabel, formatWorkspaceScopeTooltip } from "../ipc/webBridge";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
@@ -784,6 +785,8 @@ export function WorkflowDraftsSection({
     () => initialSnapshot?.draftSource ?? DEFAULT_WORKFLOW_DRAFT_SOURCE,
   );
   const [markdownExportFailed, setMarkdownExportFailed] = useState(false);
+  const [oneClickPipelineBusy, setOneClickPipelineBusy] = useState(false);
+  const [oneClickPipelineNotice, setOneClickPipelineNotice] = useState<string | null>(null);
   const [intent, setIntent] = useState(() => initialSnapshot?.intent ?? "");
   const [intentSource, setIntentSource] = useState<string | null>(
     () => initialSnapshot?.intentSource ?? null,
@@ -2769,17 +2772,33 @@ export function WorkflowDraftsSection({
             }}
           >
             {intentSource ? (
-              <details className="q20-tech-details">
-                <summary>
-                  {intentEditedFromChat
-                    ? t("ui.spaces.WorkflowDraftsSection.intention_issue_d_une_repons_6b9781")
-                    : t("ui.spaces.WorkflowDraftsSection.intention_issue_d_une_repons_2f341d")}
-                </summary>
-                <p>
-                  {t("ui.spaces.WorkflowDraftsSection.message_source_428f7a")}{" "}
-                  <code>{intentSource}</code>
-                </p>
-              </details>
+              <div className="space-stack">
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    data-testid="workflow-return-to-chat"
+                    onPress={() => {
+                      if (typeof window !== "undefined") {
+                        pushUnleashRoute({ destination: "chat" });
+                        window.dispatchEvent(new PopStateEvent("popstate"));
+                      }
+                    }}
+                  >
+                    {t("m321.workflows.returnToChat")}
+                  </Button>
+                </div>
+                <details className="q20-tech-details">
+                  <summary>
+                    {intentEditedFromChat
+                      ? t("ui.spaces.WorkflowDraftsSection.intention_issue_d_une_repons_6b9781")
+                      : t("ui.spaces.WorkflowDraftsSection.intention_issue_d_une_repons_2f341d")}
+                  </summary>
+                  <p>
+                    {t("ui.spaces.WorkflowDraftsSection.message_source_428f7a")}{" "}
+                    <code>{intentSource}</code>
+                  </p>
+                </details>
+              </div>
             ) : null}
             <label className="space-field">
               <span>{t("ui.spaces.WorkflowDraftsSection.que_voulez_vous_automatiser_a6730d")}</span>
@@ -3413,7 +3432,119 @@ export function WorkflowDraftsSection({
             >
               {t("ui.spaces.WorkflowDraftsSection.publier_version_417eb7")}{" "}
             </Button>
+            {!readOnlySession && activeProject ? (
+              <Button
+                className="control-button control-button-primary"
+                data-testid="workflow-one-click-pipeline"
+                isPending={oneClickPipelineBusy}
+                isDisabled={oneClickPipelineBusy || blockingCommand || draftReadBusy}
+                onPress={() => {
+                  if (!activeProject || oneClickPipelineBusy) return;
+                  setOneClickPipelineBusy(true);
+                  setOneClickPipelineNotice(null);
+                  void (async () => {
+                    try {
+                      let currentRev = draftRevision;
+                      if (currentRev < 1 || dirty) {
+                        const saved = await persistDraftSource(activeProject);
+                        if (!saved) {
+                          setOneClickPipelineNotice(t("m321.workflows.pipelineStoppedSave"));
+                          return;
+                        }
+                        currentRev = currentRev < 1 ? 1 : currentRev + 1;
+                      }
+                      let reportId = validationReportId.trim();
+                      let digest = normalizedDigest.trim();
+                      if (!isValidUuid(reportId) || !digest || !validationPassed) {
+                        const valId = newUuid();
+                        const valReceipt = await transport.submitCommand("ValidateWorkflowDraft", {
+                          command_id: newUuid(),
+                          project_id: activeProject,
+                          aggregate_id: valId,
+                          expected_revision: 0,
+                          payload: {
+                            draft_id: draftId,
+                            draft_revision: currentRev,
+                            catalogue_snapshot_ref: null,
+                          },
+                        });
+                        if (valReceipt.state === "rejected" || valReceipt.state === "blocked") {
+                          setOneClickPipelineNotice(t("m321.workflows.pipelineStoppedValidate"));
+                          return;
+                        }
+                        reportId = valReceipt.result_ref || valReceipt.aggregate_id || valId;
+                        try {
+                          const rep = await transport.executeQuery("GetWorkflowValidation", {
+                            project_id: activeProject,
+                            payload: { validation_report_id: reportId },
+                          });
+                          const repRec = asOptionalRecord(rep.result);
+                          const repStatus = repRec ? readString(repRec, "status") : "";
+                          if (repStatus && repStatus !== "valid") {
+                            setOneClickPipelineNotice(t("m321.workflows.pipelineStoppedValidate"));
+                            return;
+                          }
+                          const repDigest = repRec
+                            ? readOptionalString(repRec, "normalized_digest")
+                            : null;
+                          if (repDigest) digest = repDigest;
+                        } catch {
+                          // If query fails in lightweight mock, continue with available digest
+                        }
+                      }
+                      const pubReceipt = await transport.submitCommand("PublishWorkflowVersion", {
+                        command_id: newUuid(),
+                        project_id: activeProject,
+                        aggregate_id: draftId,
+                        expected_revision: currentRev,
+                        payload: {
+                          draft_id: draftId,
+                          draft_revision: currentRev,
+                          validation_report_id: reportId,
+                          normalized_digest: digest,
+                          workflow_id: workflowId.trim(),
+                          expected_previous_version: expectedPrevVersion,
+                        },
+                      });
+                      if (pubReceipt.state === "rejected" || pubReceipt.state === "blocked") {
+                        setOneClickPipelineNotice(t("m321.workflows.pipelineStoppedPublish"));
+                        return;
+                      }
+                      onMutation?.();
+                      setOneClickPipelineNotice(t("m321.workflows.pipelineReadyToRun"));
+                      onNavigateRuns();
+                    } catch (err) {
+                      setOneClickPipelineNotice(extractErrorDetails(err).message);
+                    } finally {
+                      setOneClickPipelineBusy(false);
+                    }
+                  })();
+                }}
+              >
+                {oneClickPipelineBusy
+                  ? t("m321.workflows.pipelineRunning")
+                  : t("m321.workflows.oneClickPipeline")}
+              </Button>
+            ) : null}
+            {published ? (
+              <Button
+                className="control-button control-button-primary"
+                data-testid="workflow-launch-now-btn"
+                onPress={onNavigateRuns}
+              >
+                {t("m321.workflows.launchNow")}
+              </Button>
+            ) : null}
           </div>
+          {oneClickPipelineNotice ? (
+            <p
+              className="space-receipt-card space-mt-1"
+              role="status"
+              data-testid="workflow-one-click-status"
+            >
+              {oneClickPipelineNotice}
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -4237,6 +4368,7 @@ export function WorkflowDraftsSection({
       />
 
       <ParityOperationDrawer
+        requireDiagnosticMode
         spaceId="workflows"
         transport={transport}
         projectId={activeProject}

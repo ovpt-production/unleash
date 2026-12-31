@@ -557,7 +557,7 @@ describe("M313 Phase 1 — Shell / TopBar / PersistentWorkspaceBanner / Overview
       within(primaryCloud)
         .getAllByRole("tab")
         .map((el) => el.textContent.trim()),
-    ).toEqual(["Chat", "Compétences", "Dossier", "Workflows", "Activité"]);
+    ).toEqual(["Chat", "Vue d'ensemble", "Compétences", "Dossier", "Workflows", "Activité"]);
 
     rerender(
       <ShellNavigation
@@ -577,7 +577,7 @@ describe("M313 Phase 1 — Shell / TopBar / PersistentWorkspaceBanner / Overview
       within(primaryAirgap)
         .getAllByRole("tab")
         .map((el) => el.textContent.trim()),
-    ).toEqual(["Chat", "Compétences", "Dossier", "Workflows", "Activité"]);
+    ).toEqual(["Chat", "Vue d'ensemble", "Compétences", "Dossier", "Workflows", "Activité"]);
     expect(screen.getByTestId("mobile-drawer-brand")).toBeInTheDocument();
     expect(screen.getByTestId("mobile-drawer-account")).toHaveTextContent("Alice Martin");
     expect(screen.getByTestId("mobile-drawer-logout")).toBeInTheDocument();

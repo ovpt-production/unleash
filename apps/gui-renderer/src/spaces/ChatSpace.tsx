@@ -18,6 +18,11 @@ import { Button } from "react-aria-components";
 import { Download, PanelLeft, PenLine, Sparkles } from "lucide-react";
 import { Icon } from "../components/Icons";
 import {
+  buildUnleashToScribeDeepLink,
+  resolveOvptSuiteContext,
+} from "../components/suite/ovptSuiteContext";
+import { publishArtifactToDam } from "../ipc/suiteApi";
+import {
   fetchSyncedSkills,
   isEnterprisePolicyLocked,
   isK8sManagedWorkspace,
@@ -71,6 +76,16 @@ type ChatSpaceProps = {
   demoMode?: boolean;
   unifiedMode?: boolean;
   onCreateProject?: () => void;
+  onCreateProjectInline?: (name: string) => Promise<void>;
+  onSelectProject?: (projectId: string) => void;
+  hectorHandoff?: {
+    readonly missionId: string | null;
+    readonly prompt: string | null;
+    readonly returnUrl: string | null;
+    readonly nonce: number;
+  } | null;
+  onDismissHectorHandoff?: () => void;
+  aiguardResumeSignal?: number;
 };
 
 const CHAT_QUICKSTART_DISMISSED_KEY = "ovpt.unleash.chatQuickstart.dismissed";
@@ -560,6 +575,11 @@ function ScopedChatInner({
   demoMode = false,
   unifiedMode = false,
   onCreateProject,
+  onCreateProjectInline,
+  onSelectProject,
+  hectorHandoff = null,
+  onDismissHectorHandoff,
+  aiguardResumeSignal = 0,
   allDrafts,
   setAllDrafts,
   sender,
@@ -592,7 +612,7 @@ function ScopedChatInner({
   >;
   onIsolateUnknownSend: (record: TrackedUnknownSend) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [quickstartDismissed, setQuickstartDismissed] = useState<boolean>(() =>
     readChatQuickstartDismissed(),
   );
@@ -760,6 +780,16 @@ function ScopedChatInner({
       ? "offline"
       : null;
   const currentDraftKey = draftStorageKey(projectId, threadId);
+  const setDraft = useCallback(
+    (change: (previous: Draft) => Draft) => {
+      setAllDrafts((previous) => {
+        const updated = new Map(previous);
+        updated.set(currentDraftKey, change(previous.get(currentDraftKey) ?? EMPTY_DRAFT));
+        return updated;
+      });
+    },
+    [currentDraftKey, setAllDrafts],
+  );
   const draft = allDrafts.get(currentDraftKey) ?? EMPTY_DRAFT;
   const pendingRetryMessage = pendingRetryByKey.get(currentDraftKey) ?? null;
   const pendingSuggestionBody = pendingSuggestionByKey.get(currentDraftKey) ?? null;
@@ -801,9 +831,47 @@ function ScopedChatInner({
   const isRemoteMode = isRemoteRuntimeSession(runtime);
   const generating = detail?.turns.some(isGenerating) ?? false;
   const conversation = detail?.conversation ?? null;
+  const [inlineMissionReplyUnlocked, setInlineMissionReplyUnlocked] = useState(false);
+  const [j0ProjectName, setJ0ProjectName] = useState("");
+  const [j0ProjectBusy, setJ0ProjectBusy] = useState(false);
+  const [damPublishStatus, setDamPublishStatus] = useState<{
+    readonly text: string;
+    readonly scribeUrl: string | null;
+  } | null>(null);
+  const [damPublishBusy, setDamPublishBusy] = useState(false);
+  const consumedHectorHandoffNonceRef = useRef<number | null>(null);
+  const lastAiguardResumeRef = useRef<number>(aiguardResumeSignal);
+
+  useEffect(() => {
+    setInlineMissionReplyUnlocked(false);
+  }, [threadId]);
+
+  useEffect(() => {
+    if (
+      hectorHandoff &&
+      hectorHandoff.prompt &&
+      consumedHectorHandoffNonceRef.current !== hectorHandoff.nonce
+    ) {
+      consumedHectorHandoffNonceRef.current = hectorHandoff.nonce;
+      setDraft((prev) =>
+        prev.body.trim().length > 0 ? prev : { ...prev, body: hectorHandoff.prompt ?? "" },
+      );
+    }
+  }, [hectorHandoff, setDraft]);
+
+  useEffect(() => {
+    if (aiguardResumeSignal > lastAiguardResumeRef.current) {
+      lastAiguardResumeRef.current = aiguardResumeSignal;
+      refresh();
+    }
+  }, [aiguardResumeSignal, refresh]);
+
+  const isMissionThread = Boolean(conversation?.missionId);
   const readOnlyThread =
     readOnlySession ||
-    (conversation !== null && (conversation.missionId !== null || conversation.state !== "open"));
+    (conversation !== null &&
+      ((conversation.missionId !== null && !inlineMissionReplyUnlocked) ||
+        conversation.state !== "open"));
   const readOnlyThreadRef = useRef(readOnlyThread);
   readOnlyThreadRef.current = readOnlyThread;
 
@@ -1115,14 +1183,6 @@ function ScopedChatInner({
       window.removeEventListener("popstate", applySkillFromLocation);
     };
   }, [active, projectId, setAllDrafts, skillRetryNonce, threadId]);
-
-  function setDraft(change: (previous: Draft) => Draft) {
-    setAllDrafts((previous) => {
-      const updated = new Map(previous);
-      updated.set(currentDraftKey, change(previous.get(currentDraftKey) ?? EMPTY_DRAFT));
-      return updated;
-    });
-  }
 
   function attach(reference: ChatReference) {
     const key = referenceKey(reference.attachment);
@@ -1589,6 +1649,7 @@ function ScopedChatInner({
               searchState={historySearchState}
               onSearchStateChange={handleHistorySearchChange}
               onSelect={selectThread}
+              {...(onSelectProject ? { onSelectProject } : {})}
               onNew={() => {
                 selectThread(null);
               }}
@@ -1622,6 +1683,7 @@ function ScopedChatInner({
           searchState={historySearchState}
           onSearchStateChange={handleHistorySearchChange}
           onSelect={selectThread}
+          {...(onSelectProject ? { onSelectProject } : {})}
           onNew={() => {
             selectThread(null);
           }}
@@ -1631,6 +1693,59 @@ function ScopedChatInner({
         className="chat-main"
         {...(mobileDrawerOpen ? { inert: true, "aria-hidden": true } : {})}
       >
+        {hectorHandoff ? (
+          <div
+            className="space-receipt-card space-actions"
+            role="region"
+            data-testid="hector-handoff-banner"
+          >
+            <div>
+              <strong>
+                {t("m321.hector.handoffTitle", {
+                  id: hectorHandoff.missionId ? `#${hectorHandoff.missionId.slice(0, 8)}` : "",
+                })}
+              </strong>
+              <span className="space-muted"> — {t("m321.hector.handoffSubtitle")}</span>
+            </div>
+            <div className="space-actions">
+              {hectorHandoff.returnUrl ? (
+                <a
+                  href={hectorHandoff.returnUrl}
+                  rel="noopener noreferrer"
+                  className="control-button control-button-primary"
+                  data-testid="hector-handoff-return-link"
+                >
+                  {t("m321.hector.returnMission")}
+                </a>
+              ) : null}
+              {onDismissHectorHandoff ? (
+                <Button className="control-button" onPress={onDismissHectorHandoff}>
+                  {t("shell.close")}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {damPublishStatus ? (
+          <div
+            className="space-receipt-card space-actions"
+            role="status"
+            data-testid="chat-dam-publish-status"
+          >
+            <span>{damPublishStatus.text}</span>
+            {damPublishStatus.scribeUrl ? (
+              <a
+                href={damPublishStatus.scribeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="control-button control-button-primary"
+                data-testid="chat-dam-open-scribe"
+              >
+                {t("m321.dam.openInScribe")}
+              </a>
+            ) : null}
+          </div>
+        ) : null}
         {exportError ? (
           <div className="chat-feedback" role="alert" data-testid="chat-export-error">
             <p>{exportError}</p>
@@ -1795,6 +1910,48 @@ function ScopedChatInner({
                           </Button>
                         ) : null}
                       </div>
+                      {onCreateProjectInline &&
+                      !projectId &&
+                      !isK8sManagedWorkspace(runtime.remoteSession) ? (
+                        <form
+                          className="space-inline-form space-mt-2"
+                          data-testid="chat-quickstart-inline-project-form"
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            const trimmed = j0ProjectName.trim();
+                            if (!trimmed || j0ProjectBusy) return;
+                            setJ0ProjectBusy(true);
+                            void onCreateProjectInline(trimmed)
+                              .then(() => {
+                                setJ0ProjectName("");
+                              })
+                              .finally(() => {
+                                setJ0ProjectBusy(false);
+                              });
+                          }}
+                        >
+                          <input
+                            type="text"
+                            className="control-input"
+                            data-testid="chat-quickstart-inline-project-input"
+                            value={j0ProjectName}
+                            disabled={j0ProjectBusy}
+                            placeholder={t("m321.j0.inlineCreatePlaceholder")}
+                            aria-label={t("m321.j0.inlineCreatePlaceholder")}
+                            onChange={(e) => {
+                              setJ0ProjectName(e.currentTarget.value);
+                            }}
+                          />
+                          <button
+                            type="submit"
+                            className="control-button control-button-primary"
+                            data-testid="chat-quickstart-inline-project-submit"
+                            disabled={j0ProjectBusy || j0ProjectName.trim().length === 0}
+                          >
+                            {t("m321.j0.inlineCreateSubmit")}
+                          </button>
+                        </form>
+                      ) : null}
                     </li>
                     <li
                       className="chat-j0-quickstart-step"
@@ -1863,12 +2020,119 @@ function ScopedChatInner({
               <h1 id={titleId}>
                 {conversation ? conversationLabel(conversation) : "Conversation"}
               </h1>
-              {enabled ? (
-                <Button className="chat-text-button" onPress={refresh}>
-                  {t("ui.components.HierarchyPanel.actualiser_9d3b2a")}{" "}
-                </Button>
-              ) : null}
+              <div className="space-actions">
+                {canExportMarkdown && !readOnlySession ? (
+                  <Button
+                    className="control-button"
+                    data-testid="chat-publish-dam-btn"
+                    isPending={damPublishBusy}
+                    isDisabled={damPublishBusy}
+                    onPress={() => {
+                      if (damPublishBusy) return;
+                      setDamPublishBusy(true);
+                      const title = conversation ? conversationLabel(conversation) : "Conversation";
+                      const markdown = formatTranscriptExportMarkdown({
+                        title,
+                        modelLabel: detail.turns.at(-1)?.model ?? null,
+                        messages: detail.messages.map((m) => ({
+                          speaker:
+                            m.author === "assistant" || m.author === "agent"
+                              ? "Assistant"
+                              : m.author,
+                          body: m.body,
+                          createdAt: m.createdAt,
+                        })),
+                      });
+                      const wsSlug = runtime.dataWorkspaceScope?.slug ?? projectId ?? "default";
+                      const suiteCtx = resolveOvptSuiteContext({ currentApp: "unleash" });
+                      const scribeBase = runtime.scribePublicUrl ?? suiteCtx.byId.scribe ?? null;
+                      void publishArtifactToDam({
+                        dam_workspace_id: wsSlug,
+                        title,
+                        format: "md",
+                        content_markdown: markdown,
+                        open_in_scribe: true,
+                      })
+                        .then((result) => {
+                          const scribeUrl = buildUnleashToScribeDeepLink(scribeBase, {
+                            action: "publish",
+                            query: result.title,
+                            workspace: result.dam_workspace_id,
+                            lang: locale,
+                          });
+                          setDamPublishStatus({
+                            text:
+                              result.status === "published" && result.asset_id
+                                ? t("m321.dam.publishedOk", { id: result.asset_id })
+                                : t("m321.dam.publishedFallback"),
+                            scribeUrl,
+                          });
+                        })
+                        .finally(() => {
+                          setDamPublishBusy(false);
+                        });
+                    }}
+                  >
+                    {damPublishBusy ? t("m321.dam.publishing") : t("m321.dam.publishAndScribe")}
+                  </Button>
+                ) : null}
+                {enabled ? (
+                  <Button className="chat-text-button" onPress={refresh}>
+                    {t("ui.components.HierarchyPanel.actualiser_9d3b2a")}{" "}
+                  </Button>
+                ) : null}
+              </div>
             </div>
+            {isMissionThread && conversation?.missionId ? (
+              <div
+                className="space-receipt-card space-actions"
+                role="region"
+                data-testid="chat-mission-thread-banner"
+              >
+                <span>
+                  {t("m321.chat.missionBanner", {
+                    id: `#${conversation.missionId.slice(0, 8)}`,
+                  })}
+                </span>
+                <div className="space-actions">
+                  {!readOnlySession &&
+                  conversation.state === "open" &&
+                  !inlineMissionReplyUnlocked ? (
+                    <Button
+                      className="control-button control-button-primary"
+                      data-testid="chat-mission-reply-inline"
+                      onPress={() => {
+                        setInlineMissionReplyUnlocked(true);
+                        window.setTimeout(() => {
+                          textbox.current?.focus();
+                        }, 0);
+                      }}
+                    >
+                      {t("m321.chat.missionReplyInline")}
+                    </Button>
+                  ) : null}
+                  <Button
+                    className="control-button"
+                    data-testid="chat-open-mission-btn"
+                    onPress={() => {
+                      if (typeof window !== "undefined") {
+                        pushUnleashRoute({
+                          destination: "conversations",
+                          query: {
+                            mission: conversation.missionId ?? "",
+                            missionExchanges: "1",
+                          },
+                        });
+                        window.dispatchEvent(new PopStateEvent("popstate"));
+                      }
+                      onOpenJourney?.("conversations");
+                    }}
+                  >
+                    {t("m321.chat.missionOpenSpace")}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
             {enabled ? (
               <>
                 <QueryStateView
@@ -1925,6 +2189,29 @@ function ScopedChatInner({
                                 (message) => message.id === turn.messageId,
                               );
                               if (original) prepareRetry(original);
+                            }}
+                            onDirectRetry={() => {
+                              const original = messages.find(
+                                (message) => message.id === turn.messageId,
+                              );
+                              if (!original) return;
+                              if (
+                                original.body.trim().length > 0 &&
+                                !readOnlyThread &&
+                                !sender.locked &&
+                                selectedModel !== null
+                              ) {
+                                sender.submit({
+                                  projectId,
+                                  conversationId: threadId,
+                                  revision: conversation?.revision ?? 0,
+                                  body: original.body.trim(),
+                                  attachments: original.attachments,
+                                  assistantRequest: selectedModel,
+                                });
+                              } else {
+                                prepareRetry(original);
+                              }
                             }}
                           />
                         ))}
@@ -2448,6 +2735,14 @@ function ScopedChatInner({
           onSelect={(reference) => {
             atTriggerCaretRef.current = null;
             attach(reference);
+            setReferencesOpen(false);
+            textbox.current?.focus();
+          }}
+          onSelectMany={(references) => {
+            atTriggerCaretRef.current = null;
+            for (const reference of references) {
+              attach(reference);
+            }
             setReferencesOpen(false);
             textbox.current?.focus();
           }}
