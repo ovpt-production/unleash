@@ -697,6 +697,8 @@ pub async fn execute_web_research_fetch_with_env(
     let mut client_builder = reqwest::Client::builder()
         .proxy(proxy)
         .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(5))
+        .read_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(15));
     if let Some(ca_pem) = extra_ca_pem {
         let cert = reqwest::Certificate::from_pem(&ca_pem).map_err(|err| {
@@ -713,7 +715,15 @@ pub async fn execute_web_research_fetch_with_env(
     })?;
 
     let safe_url = redact_url_for_audit(https_url.as_str());
-    let resp_res = client.get(https_url).send().await;
+    let req_id = unleash_platform::logging::current_trace_context()
+        .map_or_else(unleash_platform::logging::generate_request_id, |c| {
+            c.request_id
+        });
+    let resp_res = client
+        .get(https_url)
+        .header(unleash_platform::logging::HEADER_REQUEST_ID, req_id)
+        .send()
+        .await;
     let connect_denied = local_proxy
         .audit_events()
         .iter()

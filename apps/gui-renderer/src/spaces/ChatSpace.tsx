@@ -421,7 +421,10 @@ export function ChatSpace({ active = true, composeRequest, ...props }: ChatSpace
       key={projectId ?? "personal"}
       projectId={projectId}
       active={active && projectId === props.projectId}
-      useUrlThread={projectId === initialMountedProjectRef.current}
+      useUrlThread={
+        projectId === initialMountedProjectRef.current ||
+        (initialMountedProjectRef.current === null && projectId !== null)
+      }
       allDrafts={allDrafts}
       setAllDrafts={setAllDrafts}
       {...(requestScope?.projectId === projectId ? { composeRequest: requestScope.id } : {})}
@@ -811,17 +814,6 @@ function ScopedChatInner({
     };
   }, [activeSkillRef, skillMetadataById]);
 
-  const {
-    reading,
-    hasOlderPages,
-    olderCursor,
-    loadingOlderPages,
-    olderPagesError,
-    loadOlderPages,
-  } = useChatThread(transport, projectId, enabled ? threadId : null, attempt);
-  const detail = latestThread(reading);
-  const visibleReading =
-    detail && reading.state !== "ready" ? { state: "ready" as const, data: detail } : reading;
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const isEnterpriseMode =
@@ -829,6 +821,23 @@ function ScopedChatInner({
     isK8sManagedWorkspace(runtime.remoteSession) ||
     runtime.persistentWorkspace !== null;
   const isRemoteMode = isRemoteRuntimeSession(runtime);
+  const requiresProjectScope =
+    isEnterpriseMode ||
+    isRemoteMode ||
+    (runtime.dataWorkspaceScope !== null && runtime.dataWorkspaceScope !== undefined);
+  const canReadThread = enabled && (!requiresProjectScope || projectId !== null);
+
+  const {
+    reading,
+    hasOlderPages,
+    olderCursor,
+    loadingOlderPages,
+    olderPagesError,
+    loadOlderPages,
+  } = useChatThread(transport, projectId, canReadThread ? threadId : null, attempt);
+  const detail = latestThread(reading);
+  const visibleReading =
+    detail && reading.state !== "ready" ? { state: "ready" as const, data: detail } : reading;
   const generating = detail?.turns.some(isGenerating) ?? false;
   const conversation = detail?.conversation ?? null;
   const [inlineMissionReplyUnlocked, setInlineMissionReplyUnlocked] = useState(false);

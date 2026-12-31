@@ -31,6 +31,13 @@ use tracing::level_filters::LevelFilter;
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
 
+pub use crate::logging_redaction::{ENV_LOG_LEVEL, ENV_UNLEASH_LOG_LEVEL, is_uuid_v4};
+use crate::logging_redaction::{
+    MAX_REQUEST_ID_LEN, contains_sensitive_value, derive_event_name, generate_uuid_v4,
+    is_forbidden_request_id_prefix, is_sensitive_field_name, resolve_log_directive_from_env,
+    resolve_log_version, sanitize_field_str, sanitize_for_log, strip_query_string_raw,
+};
+
 /// Nom d'en-tête HTTP canonique pour l'identifiant de corrélation bout-en-bout.
 pub const HEADER_REQUEST_ID: &str = "x-request-id";
 
@@ -106,7 +113,7 @@ impl LogLevel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TraceContext {
-    /// Identifiant de corrélation bout-en-bout (`^[A-Za-z0-9._-]{8,64}$`).
+    /// Identifiant de corrélation bout-en-bout (`^[A-Za-z0-9._-]{1,128}$`).
     pub request_id: String,
     /// Identifiant de trace W3C (32 caractères hexadécimaux minuscules non nuls).
     pub trace_id: String,
@@ -235,17 +242,24 @@ pub fn current_trace_context() -> Option<TraceContext> {
     ACTIVE_TRACE_CONTEXT.try_with(Clone::clone).ok()
 }
 
-/// Valide strictement `X-Request-ID` selon `^[A-Za-z0-9._-]{8,64}$` (anti-CRLF / log-forging).
+/// Valide strictement `X-Request-ID` selon `^[A-Za-z0-9._-]{1,128}$` (anti-CRLF,
+/// anti log-forging et rejet des préfixes de secrets).
 #[must_use]
 pub fn validate_request_id(raw: &str) -> Option<String> {
+    if raw.bytes().any(|b| b.is_ascii_control()) {
+        return None;
+    }
     let trimmed = raw.trim();
-    if !(8..=64).contains(&trimmed.len()) {
+    if trimmed.is_empty() || trimmed.len() > MAX_REQUEST_ID_LEN {
         return None;
     }
     if !trimmed
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
     {
+        return None;
+    }
+    if is_forbidden_request_id_prefix(trimmed) || contains_sensitive_value(trimmed) {
         return None;
     }
     Some(trimmed.to_owned())
@@ -327,7 +341,7 @@ pub fn validate_workspace_id(raw: &str) -> Option<String> {
 /// Retire toute query string d'un chemin HTTP pour empêcher la fuite de `?code=`/`?token=`.
 #[must_use]
 pub fn strip_query_string(path: &str) -> &str {
-    path.split('?').next().unwrap_or("/")
+    strip_query_string_raw(path)
 }
 
 fn random_hex_non_zero(byte_len: usize) -> String {
@@ -362,10 +376,10 @@ fn random_hex_non_zero(byte_len: usize) -> String {
     out
 }
 
-/// Génère un identifiant `X-Request-ID` unique conforme (`req_<24 hex>`).
+/// Génère un identifiant `X-Request-ID` unique conforme `UUIDv4` RFC 4122.
 #[must_use]
 pub fn generate_request_id() -> String {
-    format!("req_{}", random_hex_non_zero(12))
+    generate_uuid_v4()
 }
 
 /// Génère un `trace_id` W3C aléatoire (32 hex minuscules non nuls).
@@ -523,6 +537,7 @@ pub struct StderrTracingSubscriber {
     filter: EnvLogFilter,
     format: LogFormat,
     service: String,
+    version: String,
     sink: LogSink,
     next_span_id: AtomicU64,
     spans: Mutex<HashMap<u64, SpanState>>,
@@ -534,6 +549,7 @@ impl std::fmt::Debug for StderrTracingSubscriber {
             .field("filter", &self.filter)
             .field("format", &self.format)
             .field("service", &self.service)
+            .field("version", &self.version)
             .finish_non_exhaustive()
     }
 }
@@ -546,6 +562,7 @@ impl StderrTracingSubscriber {
             filter,
             format: LogFormat::Text,
             service: String::from("unleash"),
+            version: resolve_log_version(),
             sink: LogSink::Stderr,
             next_span_id: AtomicU64::new(1),
             spans: Mutex::new(HashMap::new()),
@@ -569,6 +586,7 @@ impl StderrTracingSubscriber {
             filter,
             format,
             service: service.into(),
+            version: resolve_log_version(),
             sink,
             next_span_id: AtomicU64::new(1),
             spans: Mutex::new(HashMap::new()),
@@ -582,6 +600,7 @@ impl StderrTracingSubscriber {
             filter,
             format: LogFormat::Text,
             service: String::from("unleash"),
+            version: resolve_log_version(),
             sink: LogSink::Buffer(buffer),
             next_span_id: AtomicU64::new(1),
             spans: Mutex::new(HashMap::new()),
@@ -599,10 +618,18 @@ impl StderrTracingSubscriber {
             filter,
             format: LogFormat::Json,
             service: service.into(),
+            version: resolve_log_version(),
             sink: LogSink::Buffer(buffer),
             next_span_id: AtomicU64::new(1),
             spans: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Surcharge explicitement le champ top-level `version` (tests déterministes sans mutation env).
+    #[must_use]
+    pub fn with_version(mut self, version: impl Into<String>) -> Self {
+        self.version = version.into();
+        self
     }
 
     fn collect_active_span_fields(
@@ -642,13 +669,133 @@ impl StderrTracingSubscriber {
         }
         merged
     }
+
+    fn emit_json_event(
+        &self,
+        meta: &Metadata<'_>,
+        span_fields: BTreeMap<String, JsonValue>,
+        visitor: TypedFieldVisitor,
+    ) {
+        let ts = format_utc_timestamp_millis(SystemTime::now());
+        let level = match *meta.level() {
+            Level::ERROR => "error",
+            Level::WARN => "warn",
+            Level::INFO => "info",
+            Level::DEBUG | Level::TRACE => "debug",
+        };
+        let message = visitor
+            .message
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| meta.target().to_owned());
+        let explicit_event = visitor
+            .fields
+            .iter()
+            .find(|(k, _)| k == "event")
+            .and_then(|(_, v)| v.as_str())
+            .or_else(|| span_fields.get("event").and_then(JsonValue::as_str));
+        let audit_event = visitor
+            .fields
+            .iter()
+            .find(|(k, _)| k == "audit_event")
+            .and_then(|(_, v)| v.as_str())
+            .or_else(|| span_fields.get("audit_event").and_then(JsonValue::as_str));
+        let event_name = derive_event_name(explicit_event, audit_event, &message, meta.target());
+
+        let mut obj = JsonMap::with_capacity(12 + span_fields.len() + visitor.fields.len());
+        obj.insert(String::from("timestamp"), JsonValue::String(ts));
+        obj.insert(String::from("level"), JsonValue::String(level.to_owned()));
+        obj.insert(
+            String::from("service"),
+            JsonValue::String(self.service.clone()),
+        );
+        obj.insert(
+            String::from("version"),
+            JsonValue::String(self.version.clone()),
+        );
+        obj.insert(String::from("event"), JsonValue::String(event_name));
+        obj.insert(String::from("message"), JsonValue::String(message));
+        obj.insert(
+            String::from("target"),
+            JsonValue::String(meta.target().to_owned()),
+        );
+
+        for (k, v) in span_fields {
+            if !is_reserved_json_log_key(&k) {
+                obj.insert(k, v);
+            }
+        }
+        for (k, v) in visitor.fields {
+            if !is_reserved_json_log_key(&k) {
+                obj.insert(k, v);
+            }
+        }
+
+        // Aliases canoniques OVPT-API-LOG-CONTRACT-v1 (`method`, `path`, `status`)
+        // émis en complément de `http_method`, `http_path`, `http_status`.
+        if let Some(m) = obj.get("http_method").cloned()
+            && !obj.contains_key("method")
+        {
+            obj.insert(String::from("method"), m);
+        }
+        if let Some(p) = obj.get("http_path").cloned()
+            && !obj.contains_key("path")
+        {
+            obj.insert(String::from("path"), p);
+        }
+        if let Some(s) = obj.get("http_status").cloned()
+            && !obj.contains_key("status")
+        {
+            obj.insert(String::from("status"), s);
+        }
+
+        if let Ok(line) = serde_json::to_string(&JsonValue::Object(obj)) {
+            self.sink.write_line(&line);
+        }
+    }
+
+    fn emit_text_event(
+        &self,
+        meta: &Metadata<'_>,
+        span_fields: BTreeMap<String, JsonValue>,
+        visitor: TypedFieldVisitor,
+    ) {
+        let ts = format_utc_timestamp(SystemTime::now());
+        let level = match *meta.level() {
+            Level::ERROR => "ERROR",
+            Level::WARN => "WARN",
+            Level::INFO => "INFO",
+            Level::DEBUG => "DEBUG",
+            Level::TRACE => "TRACE",
+        };
+        let mut line = String::with_capacity(128);
+        let _ = write!(line, "{ts} {level} {}:", meta.target());
+        if let Some(msg) = visitor.message {
+            let _ = write!(line, " {msg}");
+        }
+        for (key, value) in span_fields.into_iter().chain(visitor.fields) {
+            let text_val = format_json_value_for_text(&value);
+            if text_val.contains(' ') {
+                let _ = write!(line, " {key}=\"{text_val}\"");
+            } else {
+                let _ = write!(line, " {key}={text_val}");
+            }
+        }
+        self.sink.write_line(&line);
+    }
+}
+
+fn is_reserved_json_log_key(key: &str) -> bool {
+    matches!(
+        key,
+        "timestamp" | "level" | "service" | "version" | "event" | "message" | "target"
+    )
 }
 
 /// Initialise le subscriber `tracing` global pour un composant nommé (`unleashd`, `unleash-web`, etc.).
 ///
-/// Respecte `RUST_LOG`, `UNLEASH_LOG_FORMAT` (`json` | `pretty` | `text`, défaut `json` sous
-/// Kubernetes), et `UNLEASH_LOG_SERVICE`. En mode JSON avec `allow_stdout_in_json = true`,
-/// écrit les lignes NDJSON sur `stdout` (conforme `docs/logging-contract.md`).
+/// Respecte `RUST_LOG` > `UNLEASH_LOG_LEVEL` > `LOG_LEVEL`, `UNLEASH_LOG_FORMAT` (`json` | `pretty`
+/// | `text`, défaut `json` sous Kubernetes), et `UNLEASH_LOG_SERVICE`. En mode JSON avec
+/// `allow_stdout_in_json = true`, écrit les lignes NDJSON sur `stdout` (`docs/logging-contract.md`).
 ///
 /// Idempotent : un second appel dans le même processus est ignoré sans panique.
 pub fn init_service_tracing(
@@ -656,7 +803,7 @@ pub fn init_service_tracing(
     default_level: LogLevel,
     allow_stdout_in_json: bool,
 ) {
-    let rust_log = std::env::var("RUST_LOG").ok();
+    let directive = resolve_log_directive_from_env();
     let format_raw = std::env::var(ENV_LOG_FORMAT).ok();
     let in_k8s = std::env::var("KUBERNETES_SERVICE_HOST")
         .ok()
@@ -667,18 +814,19 @@ pub fn init_service_tracing(
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| default_service.to_owned());
-    let filter = EnvLogFilter::parse(default_level, rust_log.as_deref());
+    let filter = EnvLogFilter::parse(default_level, directive.as_deref());
     let subscriber =
         StderrTracingSubscriber::for_service(service, filter, format, allow_stdout_in_json);
     let _ = tracing::subscriber::set_global_default(subscriber);
 }
 
-/// Initialise le subscriber `tracing` global sur `stderr` en lisant `RUST_LOG`.
+/// Initialise le subscriber `tracing` global sur `stderr` en lisant
+/// `RUST_LOG` > `UNLEASH_LOG_LEVEL` > `LOG_LEVEL`.
 ///
 /// Idempotent : un second appel dans le même processus (ex. tests) est ignoré sans panique.
 pub fn init_stderr_tracing(default_level: LogLevel) {
-    let rust_log = std::env::var("RUST_LOG").ok();
-    init_stderr_tracing_with_env(default_level, rust_log.as_deref());
+    let directive = resolve_log_directive_from_env();
+    init_stderr_tracing_with_env(default_level, directive.as_deref());
 }
 
 /// Initialise le subscriber `tracing` global sur `stderr` avec une chaîne `RUST_LOG` explicite.
@@ -700,13 +848,12 @@ pub fn init_stderr_tracing_with_env(default_level: LogLevel, rust_log: Option<&s
     let _ = tracing::subscriber::set_global_default(subscriber);
 }
 
-/// Initialise le subscriber `tracing` global sur `stderr` uniquement si `RUST_LOG` est défini
-/// et non vide (mode TUI plein écran afin de ne pas perturber l'écran alternatif par défaut).
+/// Initialise le subscriber `tracing` global sur `stderr` uniquement si `RUST_LOG`,
+/// `UNLEASH_LOG_LEVEL` ou `LOG_LEVEL` est défini et non vide (mode TUI plein écran afin de ne pas
+/// perturber l'écran alternatif par défaut).
 pub fn init_stderr_tracing_if_env_set() {
-    if let Ok(rust_log) = std::env::var("RUST_LOG")
-        && !rust_log.trim().is_empty()
-    {
-        init_stderr_tracing_with_env(LogLevel::Warn, Some(&rust_log));
+    if let Some(directive) = resolve_log_directive_from_env() {
+        init_stderr_tracing_with_env(LogLevel::Warn, Some(&directive));
     }
 }
 
@@ -750,94 +897,6 @@ pub fn format_utc_timestamp_millis(now: SystemTime) -> String {
     let millis = dur.subsec_millis();
     let (year, month, day, hour, minute, second) = decompose_utc_civil(secs);
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
-}
-
-fn is_sensitive_field_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower.contains("secret")
-        || lower.contains("token")
-        || lower.contains("password")
-        || lower.contains("passwd")
-        || lower.contains("api_key")
-        || lower.contains("apikey")
-        || lower.contains("authorization")
-        || lower.contains("cookie")
-        || lower.contains("credential")
-        || lower.contains("private_key")
-        || lower.contains("bearer")
-        || lower.contains("code_verifier")
-        || lower == "otp"
-        || lower.ends_with("_otp")
-        || lower.starts_with("otp_")
-}
-
-fn contains_sensitive_value(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
-    lower.contains("bearer ")
-        || lower.contains("unleash_session=")
-        || lower.contains("set-cookie:")
-        || lower.contains("client_secret=")
-        || lower.contains("client_secret:")
-        || lower.contains("?key=")
-        || lower.contains("&key=")
-        || lower.contains("?api_key=")
-        || lower.contains("&api_key=")
-        || lower.contains("?token=")
-        || lower.contains("&token=")
-        || lower.contains("?access_token=")
-        || lower.contains("&access_token=")
-        || lower.contains("?code=")
-        || lower.contains("&code=")
-        || lower.contains("?state=")
-        || lower.contains("&state=")
-        || lower.contains("x-goog-api-key")
-        || value.contains("-----BEGIN ")
-        || value.contains("sk-")
-        || value.contains("AIza")
-        || value.contains("dckr_pat_")
-        || value.contains("dckr_oat_")
-        || looks_like_jwt(value)
-}
-
-fn looks_like_jwt(value: &str) -> bool {
-    value.split_whitespace().any(|token| {
-        let mut parts = token.split('.');
-        match (parts.next(), parts.next(), parts.next(), parts.next()) {
-            (Some(h), Some(p), Some(s), None) => {
-                h.starts_with("eyJ") && h.len() >= 10 && p.len() >= 10 && s.len() >= 10
-            }
-            _ => false,
-        }
-    })
-}
-
-fn sanitize_for_log(raw: &str) -> String {
-    if contains_sensitive_value(raw) {
-        return String::from("[REDACTED]");
-    }
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push(' '),
-            c if c.is_control() => {
-                let _ = write!(out, "\\u{{{:x}}}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-fn sanitize_field_str(name: &str, raw: &str) -> String {
-    if is_sensitive_field_name(name) {
-        return String::from("[REDACTED]");
-    }
-    if name == "http_path" || name == "path" {
-        return sanitize_for_log(strip_query_string(raw));
-    }
-    sanitize_for_log(raw)
 }
 
 struct TypedFieldVisitor {
@@ -1018,85 +1077,8 @@ impl Subscriber for StderrTracingSubscriber {
         };
 
         match self.format {
-            LogFormat::Json => {
-                let ts = format_utc_timestamp_millis(SystemTime::now());
-                let level = match *meta.level() {
-                    Level::ERROR => "error",
-                    Level::WARN => "warn",
-                    Level::INFO => "info",
-                    Level::DEBUG | Level::TRACE => "debug",
-                };
-                let message = visitor
-                    .message
-                    .filter(|m| !m.is_empty())
-                    .unwrap_or_else(|| meta.target().to_owned());
-
-                let mut obj = JsonMap::with_capacity(8 + span_fields.len() + visitor.fields.len());
-                obj.insert(String::from("timestamp"), JsonValue::String(ts));
-                obj.insert(String::from("level"), JsonValue::String(level.to_owned()));
-                obj.insert(
-                    String::from("service"),
-                    JsonValue::String(self.service.clone()),
-                );
-                obj.insert(String::from("message"), JsonValue::String(message));
-                obj.insert(
-                    String::from("target"),
-                    JsonValue::String(meta.target().to_owned()),
-                );
-
-                for (k, v) in span_fields {
-                    if !matches!(
-                        k.as_str(),
-                        "timestamp" | "level" | "service" | "message" | "target"
-                    ) {
-                        obj.insert(k, v);
-                    }
-                }
-                for (k, v) in visitor.fields {
-                    if !matches!(
-                        k.as_str(),
-                        "timestamp" | "level" | "service" | "message" | "target"
-                    ) {
-                        obj.insert(k, v);
-                    }
-                }
-
-                if let Ok(line) = serde_json::to_string(&JsonValue::Object(obj)) {
-                    self.sink.write_line(&line);
-                }
-            }
-            LogFormat::Text => {
-                let ts = format_utc_timestamp(SystemTime::now());
-                let level = match *meta.level() {
-                    Level::ERROR => "ERROR",
-                    Level::WARN => "WARN",
-                    Level::INFO => "INFO",
-                    Level::DEBUG => "DEBUG",
-                    Level::TRACE => "TRACE",
-                };
-                let mut line = String::with_capacity(128);
-                let _ = write!(line, "{ts} {level} {}:", meta.target());
-                if let Some(msg) = visitor.message {
-                    let _ = write!(line, " {msg}");
-                }
-                for (key, value) in span_fields {
-                    let text_val = format_json_value_for_text(&value);
-                    if text_val.contains(' ') {
-                        let _ = write!(line, " {key}=\"{text_val}\"");
-                    } else {
-                        let _ = write!(line, " {key}={text_val}");
-                    }
-                }
-                for (key, value) in visitor.fields {
-                    let text_val = format_json_value_for_text(&value);
-                    if text_val.contains(' ') {
-                        let _ = write!(line, " {key}=\"{text_val}\"");
-                    } else {
-                        let _ = write!(line, " {key}={text_val}");
-                    }
-                }
-                self.sink.write_line(&line);
-            }
+            LogFormat::Json => self.emit_json_event(meta, span_fields, visitor),
+            LogFormat::Text => self.emit_text_event(meta, span_fields, visitor),
         }
     }
 
@@ -1324,6 +1306,13 @@ mod tests {
         );
         assert_eq!(parsed["level"].as_str(), Some("info"));
         assert_eq!(parsed["service"].as_str(), Some("unleash-web"));
+        assert!(
+            parsed["version"]
+                .as_str()
+                .is_some_and(|v| !v.trim().is_empty()),
+            "champ top-level version attendu : {raw}"
+        );
+        assert_eq!(parsed["event"].as_str(), Some("http.request.completed"));
         assert_eq!(parsed["message"].as_str(), Some("http.request.completed"));
         assert_eq!(parsed["request_id"].as_str(), Some("req-test-chain-1234"));
         assert_eq!(
@@ -1333,8 +1322,11 @@ mod tests {
         assert_eq!(parsed["span_id"].as_str(), Some("00f067aa0ba902b7"));
         assert_eq!(parsed["tenant_id"].as_str(), Some("entreprise-a"));
         assert_eq!(parsed["http_method"].as_str(), Some("GET"));
+        assert_eq!(parsed["method"].as_str(), Some("GET"));
         assert_eq!(parsed["http_path"].as_str(), Some("/api/v1/auth/status"));
+        assert_eq!(parsed["path"].as_str(), Some("/api/v1/auth/status"));
         assert_eq!(parsed["http_status"].as_u64(), Some(200));
+        assert_eq!(parsed["status"].as_u64(), Some(200));
         assert_eq!(parsed["duration_ms"].as_u64(), Some(14));
         assert_eq!(parsed["authorization"].as_str(), Some("[REDACTED]"));
         assert_eq!(parsed["cookie"].as_str(), Some("[REDACTED]"));
@@ -1357,9 +1349,35 @@ mod tests {
             validate_request_id("req-test-chain-1234").as_deref(),
             Some("req-test-chain-1234")
         );
-        assert!(validate_request_id("short").is_none());
+        assert_eq!(validate_request_id("a").as_deref(), Some("a"));
+        assert_eq!(validate_request_id("short").as_deref(), Some("short"));
+        let max_valid = "a".repeat(128);
+        assert_eq!(
+            validate_request_id(&max_valid).as_deref(),
+            Some(max_valid.as_str())
+        );
+        assert!(validate_request_id("").is_none());
+        assert!(validate_request_id(&"a".repeat(129)).is_none());
         assert!(validate_request_id("req-bad\r\nforged").is_none());
         assert!(validate_request_id("req-bad space").is_none());
+        for (idx, candidate_id) in [
+            "sk-proj-secret123456",
+            "hvs.secret123456",
+            "hvb.secret123456",
+            "hvr.secret123456",
+            "ghp_secret123456",
+            "glpat-secret123456",
+            "xoxb-secret123456",
+            "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxIn0.sig1234567890",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(
+                validate_request_id(candidate_id).is_none(),
+                "x-request-id interdit #{idx} doit être rejeté"
+            );
+        }
 
         let tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
         assert_eq!(
@@ -1398,7 +1416,10 @@ mod tests {
         assert_ne!(child.span_id, ctx.span_id);
 
         let fallback = TraceContext::from_incoming(Some("bad\nheader"), Some("bad"), Some("a@b.c"));
-        assert!(fallback.request_id.starts_with("req_"));
+        assert!(
+            is_uuid_v4(&fallback.request_id),
+            "fallback request_id doit être un UUIDv4 RFC 4122"
+        );
         assert!(validate_request_id(&fallback.request_id).is_some());
         assert!(validate_trace_id(&fallback.trace_id).is_some());
         assert!(fallback.parent_span_id.is_none());

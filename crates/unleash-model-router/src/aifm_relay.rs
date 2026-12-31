@@ -1659,10 +1659,13 @@ pub async fn fetch_models_catalog_http(
     let correlation_str = Uuid::new_v4().hyphenated().to_string();
 
     let fut = async {
-        let mut req_builder = client
-            .get(target)
-            .header(ACCEPT, "application/json")
-            .header(HEADER_CORRELATION_ID, correlation_str.as_str());
+        let mut req_builder = crate::attach_outbound_trace_headers(
+            client
+                .get(target)
+                .header(ACCEPT, "application/json")
+                .header(HEADER_CORRELATION_ID, correlation_str.as_str()),
+            true,
+        );
         if let Some(hdr) = auth_header {
             req_builder = req_builder.header(AUTHORIZATION, hdr);
         }

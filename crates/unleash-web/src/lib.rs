@@ -25,6 +25,7 @@ pub mod auth;
 pub mod config;
 pub mod error;
 pub mod models_catalog;
+pub mod problem;
 pub mod secrets;
 pub mod security;
 pub mod server;

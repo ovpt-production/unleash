@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CommandReceipt, GuiCommandInput, QueryResponse } from "../ipc/types";
+import { RuntimeContext, type RuntimeContextValue } from "../ipc/runtimeContext";
 import { ChatSpace } from "../spaces/ChatSpace";
 import { FixtureTransport } from "../test/fixtureTransport";
 
@@ -512,5 +513,69 @@ describe("ChatSpace", () => {
     rerender(<ChatSpace transport={transport} projectId={alpha} onConfigureModel={configure} />);
     expect(screen.getAllByTestId("chat-composer-input")).toHaveLength(1);
     expect(screen.getByTestId("chat-composer-input")).toHaveValue("Brouillon Alpha");
+  });
+
+  it("attend la résolution de projectId avant GetConversation sur espace confiné (RBH-002)", async () => {
+    const { transport } = chatFixture();
+    const configure = vi.fn();
+    const prevPath = window.location.pathname + window.location.search;
+    const confinedRuntime: RuntimeContextValue = {
+      runtimeMode: "web",
+      remoteSession: null,
+      persistentWorkspace: {
+        workspace_id: "38071bd0-d509-4968-a847-9c1255da5489",
+        tenant_id: "691bbad1-cc42-4a8d-8359-5a7192e0475d",
+        label: "Atelier confiné",
+        return_url: null,
+        guardport_mode: "strict",
+        c14_relay_configured: true,
+        model_profile_id: null,
+        allow_local_api_keys: false,
+      },
+      dataWorkspaceScope: null,
+      scribePublicUrl: null,
+      allowLocalApiKeys: false,
+      hasNativeSecretChannel: false,
+      hasAifmConfigured: true,
+      localOnlyEnforced: false,
+      openrouterFreeOnly: false,
+      sseConnected: true,
+      openProviderWizard: vi.fn(),
+      openProviderSettings: vi.fn(),
+      openWorkflowWizard: vi.fn(),
+      openQuickModelSwitch: vi.fn(),
+      openSecurityGuard: vi.fn(),
+      openDiffWorkspace: vi.fn(),
+      openTerminalActivity: vi.fn(),
+    };
+
+    window.history.replaceState(null, "", `/chat/${thread}`);
+    try {
+      const { rerender } = render(
+        <RuntimeContext.Provider value={confinedRuntime}>
+          <ChatSpace transport={transport} projectId={null} onConfigureModel={configure} />
+        </RuntimeContext.Provider>,
+      );
+
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(transport.queries("GetConversation")).toHaveLength(0);
+
+      rerender(
+        <RuntimeContext.Provider value={confinedRuntime}>
+          <ChatSpace transport={transport} projectId={alpha} onConfigureModel={configure} />
+        </RuntimeContext.Provider>,
+      );
+
+      await waitFor(() => {
+        expect(transport.queries("GetConversation").length).toBeGreaterThanOrEqual(1);
+      });
+      for (const call of transport.queries("GetConversation")) {
+        expect(call.request.project_id).toBe(alpha);
+        expect(call.request.payload).toMatchObject({ conversation_id: thread });
+      }
+    } finally {
+      window.history.replaceState(null, "", prevPath || "/");
+    }
   });
 });

@@ -443,8 +443,10 @@ pub async fn download_verified_artifact(
         .build()
         .map_err(|e| UpdateError::Transport(e.to_string()))?;
 
+    let req_id = generate_update_request_id();
     let response = client
         .get(url)
+        .header("x-request-id", req_id)
         .send()
         .await
         .map_err(|e| UpdateError::Transport(e.to_string()))?;
@@ -471,6 +473,42 @@ pub async fn download_verified_artifact(
     }
 
     stream_response_to_staging(response, manifest, config).await
+}
+
+fn generate_update_request_id() -> String {
+    use ring::rand::{SecureRandom as _, SystemRandom};
+
+    let rng = SystemRandom::new();
+    let mut buf = [0u8; 16];
+    if rng.fill(&mut buf).is_err() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1_u128, |d| d.as_nanos());
+        buf = nanos.to_be_bytes();
+    }
+    let [
+        b0,
+        b1,
+        b2,
+        b3,
+        b4,
+        b5,
+        b6,
+        b7,
+        b8,
+        b9,
+        b10,
+        b11,
+        b12,
+        b13,
+        b14,
+        b15,
+    ] = buf;
+    let v6 = (b6 & 0x0f) | 0x40;
+    let v8 = (b8 & 0x3f) | 0x80;
+    format!(
+        "{b0:02x}{b1:02x}{b2:02x}{b3:02x}-{b4:02x}{b5:02x}-{v6:02x}{b7:02x}-{v8:02x}{b9:02x}-{b10:02x}{b11:02x}{b12:02x}{b13:02x}{b14:02x}{b15:02x}"
+    )
 }
 
 #[cfg(test)]

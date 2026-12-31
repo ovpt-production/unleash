@@ -57,6 +57,33 @@ pub use context_v2::{
     validate_and_serialize_context_v2,
 };
 
+/// Injecte `x-request-id` (et `traceparent` si `include_traceparent == true` et un
+/// `TraceContext` est actif) sur les appels HTTP sortants de `unleash-model-router`.
+pub(crate) fn attach_outbound_trace_headers(
+    req: reqwest::RequestBuilder,
+    include_traceparent: bool,
+) -> reqwest::RequestBuilder {
+    if let Some(ctx) = unleash_platform::logging::current_trace_context() {
+        let req = req.header(
+            unleash_platform::logging::HEADER_REQUEST_ID,
+            ctx.request_id.as_str(),
+        );
+        if include_traceparent {
+            req.header(
+                unleash_platform::logging::HEADER_TRACEPARENT,
+                ctx.traceparent(),
+            )
+        } else {
+            req
+        }
+    } else {
+        req.header(
+            unleash_platform::logging::HEADER_REQUEST_ID,
+            unleash_platform::logging::generate_request_id(),
+        )
+    }
+}
+
 #[cfg(test)]
 mod anthropic_tests;
 #[cfg(test)]

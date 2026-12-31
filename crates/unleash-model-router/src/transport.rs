@@ -1093,10 +1093,13 @@ impl ModelExecutor {
             builder
         };
         let client = builder.build().map_err(|_| denied())?;
-        let mut request = client
-            .post(self.request.endpoint.clone())
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(self.request.body().to_string());
+        let mut request = crate::attach_outbound_trace_headers(
+            client
+                .post(self.request.endpoint.clone())
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(self.request.body().to_string()),
+            false,
+        );
         if let Some(header) = authorization {
             request = request.header(reqwest::header::AUTHORIZATION, header);
         }

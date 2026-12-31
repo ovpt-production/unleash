@@ -68,12 +68,25 @@ pub enum WebError {
     Server(String),
 }
 
-/// Erreur HTTP structurée prête à être rendue en JSON [`GuiErrorPayload`].
+/// Métadonnées RFC 7807 optionnelles (allouées sur le tas pour garder [`HttpApiError`] compact).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ProblemErrorMeta {
+    pub(crate) allow_header: Option<&'static str>,
+    pub(crate) error_code_override: Option<&'static str>,
+    pub(crate) error_extension: Option<&'static str>,
+    pub(crate) health_status: Option<&'static str>,
+    pub(crate) daemon_status: Option<&'static str>,
+    pub(crate) safe_5xx_message: bool,
+}
+
+/// Erreur HTTP structurée prête à être rendue en RFC 7807 (`application/problem+json`)
+/// avec extension [`GuiErrorPayload`].
 #[derive(Debug, Clone)]
 pub(crate) struct HttpApiError {
     pub(crate) status: StatusCode,
     pub(crate) payload: GuiErrorPayload,
     pub(crate) retry_after_secs: Option<u64>,
+    pub(crate) meta: Option<Box<ProblemErrorMeta>>,
 }
 
 impl HttpApiError {
@@ -93,7 +106,13 @@ impl HttpApiError {
                 message: message.into(),
             },
             retry_after_secs: None,
+            meta: None,
         }
+    }
+
+    fn with_meta(mut self, meta: ProblemErrorMeta) -> Self {
+        self.meta = Some(Box::new(meta));
+        self
     }
 
     pub(crate) fn bad_request(message: impl Into<String>) -> Self {
@@ -136,7 +155,7 @@ impl HttpApiError {
         )
     }
 
-    pub(crate) fn method_not_allowed() -> Self {
+    pub(crate) fn method_not_allowed_with_allow(allow: &'static str) -> Self {
         Self::new(
             StatusCode::METHOD_NOT_ALLOWED,
             ErrorCode::InvalidArgument,
@@ -144,6 +163,46 @@ impl HttpApiError {
             RetryClass::Never,
             "Méthode HTTP non autorisée pour cette route.",
         )
+        .with_meta(ProblemErrorMeta {
+            allow_header: Some(allow),
+            ..ProblemErrorMeta::default()
+        })
+    }
+
+    pub(crate) fn precondition_required(
+        error_extension: &'static str,
+        error_code: &'static str,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::new(
+            StatusCode::PRECONDITION_REQUIRED,
+            ErrorCode::CapabilityDenied,
+            Some(ReasonCode::UnauthorizedAction),
+            RetryClass::Never,
+            message,
+        )
+        .with_meta(ProblemErrorMeta {
+            error_code_override: Some(error_code),
+            error_extension: Some(error_extension),
+            ..ProblemErrorMeta::default()
+        })
+    }
+
+    pub(crate) fn probe_daemon_unavailable() -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::InternalFailure,
+            None,
+            RetryClass::AfterBackoff,
+            "Daemon Unleash temporairement indisponible.",
+        )
+        .with_meta(ProblemErrorMeta {
+            error_code_override: Some("DAEMON_UNAVAILABLE"),
+            health_status: Some("degraded"),
+            daemon_status: Some("unavailable"),
+            safe_5xx_message: true,
+            ..ProblemErrorMeta::default()
+        })
     }
 
     pub(crate) fn payload_too_large(max_bytes: usize) -> Self {
@@ -187,16 +246,15 @@ impl HttpApiError {
     }
 
     pub(crate) fn too_many_requests(message: impl Into<String>, retry_after_secs: u64) -> Self {
-        Self {
-            status: StatusCode::TOO_MANY_REQUESTS,
-            payload: GuiErrorPayload {
-                code: ErrorCode::RateLimited,
-                reason_code: None,
-                retry_class: RetryClass::AfterBackoff,
-                message: message.into(),
-            },
-            retry_after_secs: Some(retry_after_secs.max(1)),
-        }
+        let mut err = Self::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::RateLimited,
+            None,
+            RetryClass::AfterBackoff,
+            message,
+        );
+        err.retry_after_secs = Some(retry_after_secs.max(1));
+        err
     }
 
     pub(crate) fn internal(message: impl Into<String>) -> Self {
@@ -207,6 +265,10 @@ impl HttpApiError {
             RetryClass::AfterBackoff,
             message,
         )
+        .with_meta(ProblemErrorMeta {
+            safe_5xx_message: true,
+            ..ProblemErrorMeta::default()
+        })
     }
 
     pub(crate) fn service_unavailable(message: impl Into<String>) -> Self {
@@ -217,10 +279,14 @@ impl HttpApiError {
             RetryClass::AfterBackoff,
             message,
         )
+        .with_meta(ProblemErrorMeta {
+            safe_5xx_message: true,
+            ..ProblemErrorMeta::default()
+        })
     }
 
     pub(crate) fn from_presentation(err: &PresentationError) -> Self {
-        let payload = GuiErrorPayload::from(err);
+        let mut payload = GuiErrorPayload::from(err);
         let status = match err {
             PresentationError::ForbiddenOperation { .. } => StatusCode::FORBIDDEN,
             PresentationError::InvalidInput { .. } => StatusCode::BAD_REQUEST,
@@ -252,10 +318,38 @@ impl HttpApiError {
             | PresentationError::Client(_) => StatusCode::SERVICE_UNAVAILABLE,
             PresentationError::Host(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
+        if status.is_server_error() {
+            let error_code = crate::problem::default_error_code_for_status(status);
+            if status == StatusCode::SERVICE_UNAVAILABLE {
+                tracing::warn!(
+                    event = "http.presentation.error",
+                    error_code,
+                    http_status = status.as_u16(),
+                    internal_detail = %payload.message,
+                    "Erreur interne 503 de présentation masquée avant réponse HTTP"
+                );
+            } else {
+                tracing::error!(
+                    event = "http.presentation.error",
+                    error_code,
+                    http_status = status.as_u16(),
+                    internal_detail = %payload.message,
+                    "Erreur interne 5xx de présentation masquée avant réponse HTTP"
+                );
+            }
+            crate::problem::safe_fallback_detail_for_status(status)
+                .clone_into(&mut payload.message);
+        }
         Self {
             status,
             payload,
             retry_after_secs: (status == StatusCode::TOO_MANY_REQUESTS).then_some(5),
+            meta: status.is_server_error().then(|| {
+                Box::new(ProblemErrorMeta {
+                    safe_5xx_message: true,
+                    ..ProblemErrorMeta::default()
+                })
+            }),
         }
     }
 }

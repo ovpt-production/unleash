@@ -1254,7 +1254,16 @@ where
     if let Some(ref workspace_id) = child.workspace_id {
         span.record("workspace_id", workspace_id.as_str());
     }
-    scope_trace_context(child, fut).instrument(span).await
+    let connector_trace = unleash_connectors::ConnectorTraceHeaders {
+        request_id: child.request_id.clone(),
+        traceparent: Some(child.traceparent()),
+    };
+    scope_trace_context(
+        child,
+        unleash_connectors::scope_connector_trace(connector_trace, fut),
+    )
+    .instrument(span)
+    .await
 }
 
 const fn actor_type_for_session(session: &AuthenticatedSession) -> &'static str {
@@ -1522,6 +1531,7 @@ async fn handle_query_frame(
         let error_code = ipc_error_code_label(ipc.code);
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         tracing::warn!(
+            event = "ipc.query.completed",
             operation = query.query_type.as_str(),
             actor_type,
             duration_ms,
@@ -1556,6 +1566,7 @@ async fn handle_query_frame(
         Ok(resp) => {
             if current_trace_context().is_some() {
                 tracing::info!(
+                    event = "ipc.query.completed",
                     operation = query.query_type.as_str(),
                     actor_type,
                     duration_ms,
@@ -1563,6 +1574,7 @@ async fn handle_query_frame(
                 );
             } else {
                 tracing::debug!(
+                    event = "ipc.query.completed",
                     operation = query.query_type.as_str(),
                     actor_type,
                     duration_ms,
@@ -1587,6 +1599,7 @@ async fn handle_query_frame(
             let error_code = ipc_error_code_label(ipc.code);
             if matches!(ipc.code, ErrorCode::InternalFailure) {
                 tracing::error!(
+                    event = "ipc.query.completed",
                     operation = query.query_type.as_str(),
                     actor_type,
                     duration_ms,
@@ -1595,6 +1608,7 @@ async fn handle_query_frame(
                 );
             } else {
                 tracing::warn!(
+                    event = "ipc.query.completed",
                     operation = query.query_type.as_str(),
                     actor_type,
                     duration_ms,
@@ -1955,6 +1969,7 @@ fn log_ipc_command_error(
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if matches!(code, ErrorCode::InternalFailure) {
         tracing::error!(
+            event = "ipc.command.completed",
             operation,
             actor_type,
             duration_ms,
@@ -1963,6 +1978,7 @@ fn log_ipc_command_error(
         );
     } else {
         tracing::warn!(
+            event = "ipc.command.completed",
             operation,
             actor_type,
             duration_ms,
@@ -1970,6 +1986,22 @@ fn log_ipc_command_error(
             "ipc.command.completed"
         );
     }
+}
+
+fn log_ipc_command_ok(
+    operation: &str,
+    actor_type: &'static str,
+    duration_ms: u64,
+    receipt_state: unleash_protocol::ReceiptState,
+) {
+    tracing::info!(
+        event = "ipc.command.completed",
+        operation,
+        actor_type,
+        duration_ms,
+        receipt_state = ?receipt_state,
+        "ipc.command.completed"
+    );
 }
 
 /// Retourne `true` si le hook `PostCommitAction::DropConnection` demande de couper la connexion sans réponse.
@@ -2072,12 +2104,11 @@ async fn handle_command_frame(
         }
     };
 
-    tracing::info!(
-        operation = cmd.command_type.as_str(),
+    log_ipc_command_ok(
+        cmd.command_type.as_str(),
         actor_type,
         duration_ms,
-        receipt_state = ?receipt.state,
-        "ipc.command.completed"
+        receipt.state,
     );
 
     if let Some(ref hook) = state.post_commit_hook

@@ -319,7 +319,9 @@ impl ModelsCatalogService {
             .build()
             .map_err(|_| String::from("construction du client HTTP catalogue impossible"))?;
 
-        let mut req_builder = client.get(target).header(ACCEPT, "application/json");
+        let mut req_builder = crate::problem::attach_outbound_trace_headers(
+            client.get(target).header(ACCEPT, "application/json"),
+        );
         if let Some(token) = bearer_token {
             let raw_hdr = Zeroizing::new(format!("Bearer {}", token.as_str()));
             let mut hdr = HeaderValue::from_str(raw_hdr.as_str())

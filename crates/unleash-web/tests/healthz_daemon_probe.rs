@@ -120,11 +120,35 @@ async fn t_aud_unl_020_healthz_returns_503_when_daemon_socket_is_wedged() {
         elapsed < Duration::from_secs(4),
         "la sonde /api/v1/healthz doit rester bornée (observé {elapsed:?})"
     );
+    let ct = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        ct.starts_with("application/problem+json"),
+        "503 /api/v1/healthz doit renvoyer application/problem+json, reçu {ct}"
+    );
+    let req_id_hdr = resp
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+        .expect("x-request-id header sur 503");
     let body: Value = recv_json(resp).await;
-    assert_eq!(body.get("status").and_then(Value::as_str), Some("degraded"));
+    assert_eq!(body.get("status").and_then(Value::as_u64), Some(503));
+    assert_eq!(
+        body.get("health_status").and_then(Value::as_str),
+        Some("degraded")
+    );
     assert_eq!(
         body.get("daemon").and_then(Value::as_str),
         Some("unavailable")
+    );
+    assert_eq!(
+        body.get("request_id").and_then(Value::as_str),
+        Some(req_id_hdr.as_str())
     );
 
     wedged_task.abort();

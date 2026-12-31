@@ -1142,10 +1142,27 @@ async fn run_probe_http(args: &RuntimeProbeHttpArgs) -> Result<Value, CliError> 
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(timeout.min(Duration::from_secs(3)))
         .timeout(timeout)
         .build()
         .map_err(|err| CliError::Io(std::io::Error::other(format!("client HTTP: {err}"))))?;
     let mut req = client.get(parsed);
+    if let Some(trace_ctx) = unleash_platform::logging::current_trace_context() {
+        req = req
+            .header(
+                unleash_platform::logging::HEADER_REQUEST_ID,
+                trace_ctx.request_id.as_str(),
+            )
+            .header(
+                unleash_platform::logging::HEADER_TRACEPARENT,
+                trace_ctx.traceparent(),
+            );
+    } else {
+        req = req.header(
+            unleash_platform::logging::HEADER_REQUEST_ID,
+            unleash_platform::logging::generate_request_id(),
+        );
+    }
     if let Some(ref host_hdr) = args.host {
         req = req.header(reqwest::header::HOST, host_hdr);
     }

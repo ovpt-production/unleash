@@ -495,15 +495,17 @@ impl LocalProClient {
         let redacted = redact_url_for_audit(target_url.as_str());
 
         let fut = async {
-            let mut response = self
-                .client
-                .post(target_url)
-                .header(ACCEPT, "application/json")
-                .header(CONTENT_TYPE, "application/json")
-                .body(payload)
-                .send()
-                .await
-                .map_err(|err| map_local_send_error(request.backend, &err, &redacted))?;
+            let mut response = crate::attach_outbound_trace_headers(
+                self.client
+                    .post(target_url)
+                    .header(ACCEPT, "application/json")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(payload),
+                true,
+            )
+            .send()
+            .await
+            .map_err(|err| map_local_send_error(request.backend, &err, &redacted))?;
 
             let status = response.status();
             if status.is_redirection() {
