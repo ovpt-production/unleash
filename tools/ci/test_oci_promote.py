@@ -626,6 +626,35 @@ class OciPromoteAstra120Tests(unittest.TestCase):
                 0,
             )
 
+    def test_m325_latest_refused_in_ci_mode_and_allowed_only_in_release_prod_mode(self) -> None:
+        ghcr_latest = f"{STAGING_REPO}:latest"
+        ghcr_calver = f"{STAGING_REPO}:v26.12.30.0"
+        reg = FakeRegistry(initial_tags={ghcr_latest: DIGEST_F_OTHER})
+        staged = mod.inspect_staged_index(reg, STAGING_REPO, DIGEST_F, SHA_GOOD)
+        scan = mod.run_cve_gate(FakeScanner(), staged, dockerhub_enabled=False)
+
+        # CI mode (default) MUST fail closed on :latest with 0 registry writes.
+        with self.assertRaisesRegex(mod.OciPromotionError, "release-prod"):
+            mod.promote_staged_index(reg, staged, scan, {"ghcr": [ghcr_latest]}, mode="ci")
+        self.assertEqual(reg.create_calls, [])
+        self.assertEqual(reg.tags[ghcr_latest], DIGEST_F_OTHER)
+
+        # Explicit release-prod mode advances :latest cleanly to exact signed index digest F.
+        rec = mod.promote_staged_index(
+            reg, staged, scan, {"ghcr": [ghcr_calver, ghcr_latest]}, mode="release-prod"
+        )
+        self.assertEqual(reg.tags[ghcr_calver], DIGEST_F)
+        self.assertEqual(reg.tags[ghcr_latest], DIGEST_F)
+        self.assertEqual(rec.destinations["ghcr"][ghcr_latest]["status"], "confirmed")
+
+        # Even in release-prod mode, conflicting immutable CalVer tags still fail closed.
+        reg_conflict = FakeRegistry(initial_tags={ghcr_calver: DIGEST_F_OTHER})
+        with self.assertRaises(mod.PromotionConflictError):
+            mod.promote_staged_index(
+                reg_conflict, staged, scan, {"ghcr": [ghcr_calver]}, mode="release-prod"
+            )
+        self.assertEqual(reg_conflict.create_calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

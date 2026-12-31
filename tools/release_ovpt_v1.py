@@ -420,6 +420,7 @@ def resolve_oci_digests(
     authfile: str | None = None,
     dry_run: bool = False,
     dockerhub_enabled: bool = True,
+    source_candidates: list[str] | None = None,
     inspect_raw_fn: Any = _skopeo_inspect_raw,
     inspect_config_fn: Any = _skopeo_inspect_config,
     ancestors_fn: Any = _git_build_path_ancestors,
@@ -469,9 +470,17 @@ def resolve_oci_digests(
         return None
 
     short8 = commit_sha[:8]
-    exact_candidates = [f"sha-{short8}", f"main-{short8}", f"dev-{short8}"]
-    if not dry_run:
-        exact_candidates.append(tag)
+    raw_candidates: list[str] = []
+    for cand in source_candidates or []:
+        c = str(cand).strip()
+        if c and c not in raw_candidates:
+            raw_candidates.append(c)
+    for cand in [f"sha-{short8}", f"main-{short8}", f"dev-{short8}"]:
+        if cand not in raw_candidates:
+            raw_candidates.append(cand)
+    if not dry_run and tag not in raw_candidates:
+        raw_candidates.append(tag)
+    exact_candidates = raw_candidates
 
     found = _try_resolve_for_commit(commit_sha, exact_candidates)
     used_fallback = False
@@ -481,10 +490,11 @@ def resolve_oci_digests(
             if ancestor_sha == commit_sha:
                 continue
             anc_short = ancestor_sha[:8]
-            found = _try_resolve_for_commit(
-                ancestor_sha,
-                [f"sha-{anc_short}", f"main-{anc_short}", f"dev-{anc_short}"],
-            )
+            anc_candidates = list(source_candidates or [])
+            for cand in [f"sha-{anc_short}", f"main-{anc_short}", f"dev-{anc_short}"]:
+                if cand not in anc_candidates:
+                    anc_candidates.append(cand)
+            found = _try_resolve_for_commit(ancestor_sha, anc_candidates)
             if found is not None:
                 used_fallback = True
                 break
@@ -541,11 +551,20 @@ def retag_oci_images(
     tag: str,
     authfile: str,
     dockerhub_enabled: bool,
+    allow_latest: bool = False,
     inspect_raw_fn: Any = _skopeo_inspect_raw,
     run_fn: Any = subprocess.run,
 ) -> list[str]:
     """Promote exact OCI index digests to `<tag>` without rebuild (fail-closed on conflict/drift)."""
-    validate_semver_tag(tag)
+    is_latest = tag.strip().lower() == "latest"
+    if is_latest:
+        if not allow_latest or tag != "latest":
+            raise ValueError(
+                "mutable tag 'latest' requires exact tag='latest' and allow_latest=True "
+                "(stable PROD post-Cosign verify PASS only)"
+            )
+    else:
+        validate_semver_tag(tag)
     if not authfile or not Path(authfile).is_file():
         raise RuntimeError("isolated Docker authfile is required for OCI re-tag")
 
@@ -563,13 +582,14 @@ def retag_oci_images(
         existing_raw = inspect_raw_fn(dst_ref, authfile)
         if existing_raw is not None:
             existing_digest = "sha256:" + hashlib.sha256(existing_raw).hexdigest()
-            if existing_digest != expected_digest:
+            if existing_digest == expected_digest:
+                promoted.append(f"{host}/{repo}:{tag}@{expected_digest}")
+                continue
+            if not (is_latest and allow_latest):
                 raise RuntimeError(
                     f"immutable tag conflict on {host}/{repo}:{tag}: "
                     f"existing {existing_digest} != expected {expected_digest}"
                 )
-            promoted.append(f"{host}/{repo}:{tag}@{expected_digest}")
-            continue
 
         if registry == "dockerhub" and not dockerhub_enabled:
             raise RuntimeError(
@@ -1489,6 +1509,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_oci.add_argument("--authfile", default="")
     p_oci.add_argument("--dry-run", action="store_true")
     p_oci.add_argument("--dockerhub-enabled", choices=["true", "false"], default="true")
+    p_oci.add_argument("--source-candidates-csv", default="")
     p_oci.add_argument("--out", type=Path, required=True)
     p_oci.add_argument("--github-output", default="")
 
@@ -1497,6 +1518,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_retag.add_argument("--tag", required=True)
     p_retag.add_argument("--authfile", required=True)
     p_retag.add_argument("--dockerhub-enabled", choices=["true", "false"], default="true")
+    p_retag.add_argument("--allow-latest", action="store_true")
 
     p_cosign = sub.add_parser("sign-oci-images")
     p_cosign.add_argument("--cosign", type=Path, required=True)
@@ -1589,6 +1611,11 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "resolve-oci-digests":
             manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
             dockerhub_enabled = args.dockerhub_enabled == "true"
+            src_cands = [
+                c.strip()
+                for c in str(args.source_candidates_csv or "").split(",")
+                if c.strip()
+            ]
             resolved = resolve_oci_digests(
                 manifest,
                 commit_sha=args.commit_sha,
@@ -1597,6 +1624,7 @@ def main(argv: list[str] | None = None) -> int:
                 authfile=args.authfile or None,
                 dry_run=bool(args.dry_run),
                 dockerhub_enabled=dockerhub_enabled,
+                source_candidates=src_cands or None,
             )
             args.out.parent.mkdir(parents=True, exist_ok=True)
             args.out.write_text(
@@ -1627,6 +1655,7 @@ def main(argv: list[str] | None = None) -> int:
                 tag=args.tag,
                 authfile=args.authfile,
                 dockerhub_enabled=(args.dockerhub_enabled == "true"),
+                allow_latest=bool(args.allow_latest),
             )
             for item in promoted:
                 print(f"OCI_RETAG_VERIFIED {item}")

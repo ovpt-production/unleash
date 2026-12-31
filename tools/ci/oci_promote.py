@@ -36,6 +36,14 @@ SPDX_PREDICATE_TYPE = "https://spdx.dev/Document"
 SLSA_PREDICATE_PREFIX = "https://slsa.dev/provenance/"
 NOT_FOUND_RE = re.compile(r"not found|manifest unknown|NAME_UNKNOWN|404", re.IGNORECASE)
 ALLOWED_SCANNERS = frozenset({"docker-scout", "trivy"})
+ALLOWED_PROMOTE_MODES = frozenset({"ci", "release-prod"})
+
+
+def _extract_oci_tag(ref: str) -> str:
+    last_segment = ref.rsplit("/", 1)[-1]
+    if ":" not in last_segment:
+        return ""
+    return last_segment.rsplit(":", 1)[1].strip()
 FORBIDDEN_DISTROLESS_BINARIES = frozenset(
     {
         "sh",
@@ -499,13 +507,27 @@ def promote_staged_index(
     scan: ScanReceipt | None,
     destinations: dict[str, list[str]],
     *,
+    mode: str = "ci",
     receipt_path: Path | None = None,
     existing_destinations: dict[str, dict[str, dict[str, Any]]] | None = None,
 ) -> PromotionReceipt:
     """Promote exact staged OCI index F to destinations with conflict detection and digest parity."""
+    if mode not in ALLOWED_PROMOTE_MODES:
+        raise OciPromotionError(
+            f"Unsupported promotion mode {mode!r}; expected one of {sorted(ALLOWED_PROMOTE_MODES)}"
+        )
     _require_digest(staged.index_digest, "staged index")
     _require_digest(staged.manifest_digest, "staged manifest")
     _validate_scan_for_promotion(staged, scan)
+
+    for _dest_name, refs in destinations.items():
+        for ref in refs:
+            tag_name = _extract_oci_tag(ref)
+            if tag_name.lower() == "latest" and mode != "release-prod":
+                raise OciPromotionError(
+                    f"Refusing mutable ':latest' promotion for {ref} in mode={mode!r} "
+                    "(requires explicit mode='release-prod' after Cosign verification)"
+                )
 
     dest_state: dict[str, dict[str, dict[str, Any]]] = {
         k: {t: dict(v) for t, v in tags.items()}
@@ -541,15 +563,22 @@ def promote_staged_index(
                     "observed_digest": lookup.digest,
                 }
             elif lookup.status == "found":
-                dest_state[dest_name][ref] = {
-                    "status": "conflict",
-                    "observed_digest": lookup.digest,
-                    "detail": "Pre-existing tag points to a different OCI index digest",
-                }
-                save_receipt(receipt, receipt_path)
-                raise PromotionConflictError(
-                    f"Tag conflict on {ref}: existing digest {lookup.digest!r} != staged {staged.index_digest!r}"
-                )
+                if _extract_oci_tag(ref).lower() == "latest" and mode == "release-prod":
+                    dest_state[dest_name][ref] = {
+                        "status": "updating",
+                        "observed_digest": lookup.digest,
+                    }
+                    pending_refs.append(ref)
+                else:
+                    dest_state[dest_name][ref] = {
+                        "status": "conflict",
+                        "observed_digest": lookup.digest,
+                        "detail": "Pre-existing tag points to a different OCI index digest",
+                    }
+                    save_receipt(receipt, receipt_path)
+                    raise PromotionConflictError(
+                        f"Tag conflict on {ref}: existing digest {lookup.digest!r} != staged {staged.index_digest!r}"
+                    )
             else:
                 dest_state[dest_name][ref] = {
                     "status": "unknown",
@@ -1176,6 +1205,7 @@ def main(argv: list[str] | None = None) -> int:
     p_promote.add_argument("--receipt", required=True)
     p_promote.add_argument("--destination", required=True)
     p_promote.add_argument("--tags-csv", required=True)
+    p_promote.add_argument("--mode", choices=sorted(ALLOWED_PROMOTE_MODES), default="ci")
     p_promote.add_argument("--oci-layout", default=None)
 
     p_resume = sub.add_parser("resume", help="Resume partial promotion from a saved receipt without rebuild")
@@ -1250,6 +1280,7 @@ def main(argv: list[str] | None = None) -> int:
                 prior.staged,
                 prior.scan,
                 {args.destination: tags},
+                mode=args.mode,
                 receipt_path=receipt_path,
                 existing_destinations=prior.destinations,
             )
