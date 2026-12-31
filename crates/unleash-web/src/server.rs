@@ -1303,7 +1303,7 @@ fn is_health_or_ready_probe_path(path: &str) -> bool {
 }
 
 fn is_version_path(path: &str) -> bool {
-    matches!(path, "/api/version" | "/api/v1/version")
+    matches!(path, "/api/version" | "/api/v1/version" | "/version.json")
 }
 
 fn is_known_api_path(path: &str) -> bool {
@@ -1311,6 +1311,7 @@ fn is_known_api_path(path: &str) -> bool {
         path,
         "/api/version"
             | "/api/v1/version"
+            | "/version.json"
             | "/api/v1/healthz"
             | "/api/v1/readyz"
             | "/api/v1/auth/status"
@@ -6501,8 +6502,10 @@ mod tests {
         for path in [
             String::from("/api/version"),
             String::from("/api/v1/version"),
+            String::from("/version.json"),
             format!("{base_path}/api/version"),
             format!("{base_path}/api/v1/version"),
+            format!("{base_path}/version.json"),
         ] {
             assert_version_200_json(&http, &format!("http://{addr}{path}")).await;
         }

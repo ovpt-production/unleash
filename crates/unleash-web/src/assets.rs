@@ -8,6 +8,7 @@
 //! - Types MIME explicites et `Cache-Control: public, max-age=31536000, immutable` pour
 //!   `/assets/*`, `no-cache` pour `index.html`.
 
+use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
 use crate::error::HttpApiError;
@@ -47,7 +48,8 @@ impl StaticAssets {
     }
 
     /// Résout un chemin URI HTTP avec prise en charge d'un préfixe inverse-proxy `base_path`
-    /// (ex. `/ui-proxy/workspaces/<uuid>`).
+    /// (ex. `/ui-proxy/workspaces/<uuid>`) et injection à chaud des métadonnées de version
+    /// runtime (`OVPT_RELEASE_TAG` / `OVPT_GIT_SHA`, `M322 FB-03`).
     ///
     /// Pour `index.html`, lorsque `base_path` est défini, injecte `<meta name="unleash-base-path">`
     /// et réécrit les URLs d'assets/favicons afin de rester 100 % compatible avec `base-uri 'none'`
@@ -60,6 +62,16 @@ impl StaticAssets {
         raw_path: &str,
         base_path: Option<&str>,
     ) -> Result<StaticAssetResponse, HttpApiError> {
+        let version = crate::version::resolve_product_version_from_env();
+        self.resolve_with_base_path_and_version(raw_path, base_path, &version)
+    }
+
+    pub(crate) fn resolve_with_base_path_and_version(
+        &self,
+        raw_path: &str,
+        base_path: Option<&str>,
+        version: &crate::version::ProductVersionInfo,
+    ) -> Result<StaticAssetResponse, HttpApiError> {
         let Some(root) = &self.canonical_root else {
             return Err(HttpApiError::not_found(
                 "Assets statiques indisponibles (dist_dir non configuré).",
@@ -71,7 +83,7 @@ impl StaticAssets {
         let trimmed = raw_path.trim_start_matches('/');
         if trimmed.is_empty() {
             let mut resp = read_confined_asset(root, Path::new("index.html"), false)?;
-            apply_base_path_to_html(&mut resp, base_path);
+            apply_html_runtime_rewrites(&mut resp, base_path, version);
             return Ok(resp);
         }
 
@@ -94,7 +106,7 @@ impl StaticAssets {
             let is_immutable = trimmed.starts_with("assets/");
             let mut resp = read_confined_asset(root, rel, is_immutable)?;
             if resp.content_type.starts_with("text/html") {
-                apply_base_path_to_html(&mut resp, base_path);
+                apply_html_runtime_rewrites(&mut resp, base_path, version);
             }
             return Ok(resp);
         }
@@ -109,7 +121,7 @@ impl StaticAssets {
             && (!has_file_extension(trimmed) || is_known_spa_app_route(trimmed))
         {
             let mut resp = read_confined_asset(root, Path::new("index.html"), false)?;
-            apply_base_path_to_html(&mut resp, base_path);
+            apply_html_runtime_rewrites(&mut resp, base_path, version);
             return Ok(resp);
         }
 
@@ -117,7 +129,26 @@ impl StaticAssets {
     }
 }
 
-fn apply_base_path_to_html(resp: &mut StaticAssetResponse, base_path: Option<&str>) {
+fn escape_html_attr(raw: &str) -> String {
+    let mut escaped = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
+fn apply_html_runtime_rewrites(
+    resp: &mut StaticAssetResponse,
+    base_path: Option<&str>,
+    version: &crate::version::ProductVersionInfo,
+) {
     let prefix = base_path
         .filter(|p| !p.is_empty() && *p != "/")
         .unwrap_or("");
@@ -141,6 +172,7 @@ fn apply_base_path_to_html(resp: &mut StaticAssetResponse, base_path: Option<&st
         .replace("href=\"./favicons/", &format!("href=\"{prefix}/favicons/"))
         .replace("src=\"./logos/", &format!("src=\"{prefix}/logos/"))
         .replace("href=\"./logos/", &format!("href=\"{prefix}/logos/"));
+    let mut head_metas = String::new();
     if !prefix.is_empty() {
         rewritten = rewritten
             .replace("src=\"/assets/", &format!("src=\"{prefix}/assets/"))
@@ -159,10 +191,24 @@ fn apply_base_path_to_html(resp: &mut StaticAssetResponse, base_path: Option<&st
             .replace("href=\"/favicons/", &format!("href=\"{prefix}/favicons/"))
             .replace("src=\"/logos/", &format!("src=\"{prefix}/logos/"))
             .replace("href=\"/logos/", &format!("href=\"{prefix}/logos/"));
-        let meta_tag = format!("    <meta name=\"unleash-base-path\" content=\"{prefix}\" />\n");
-        if rewritten.contains("</head>") {
-            rewritten = rewritten.replacen("</head>", &format!("{meta_tag}</head>"), 1);
-        }
+        let escaped_prefix = escape_html_attr(prefix);
+        let _ = writeln!(
+            head_metas,
+            "    <meta name=\"unleash-base-path\" content=\"{escaped_prefix}\" />"
+        );
+    }
+    let escaped_release = escape_html_attr(&version.release);
+    let escaped_revision = escape_html_attr(&version.revision);
+    let _ = writeln!(
+        head_metas,
+        "    <meta name=\"ovpt-release-tag\" content=\"{escaped_release}\" />"
+    );
+    let _ = writeln!(
+        head_metas,
+        "    <meta name=\"ovpt-git-sha\" content=\"{escaped_revision}\" />"
+    );
+    if rewritten.contains("</head>") {
+        rewritten = rewritten.replacen("</head>", &format!("{head_metas}</head>"), 1);
     }
     resp.bytes = rewritten.into_bytes();
 }
@@ -455,6 +501,61 @@ mod tests {
             assets
                 .resolve_with_base_path("/workflows/missing.js", Some(base_path))
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn m322_fb03_index_html_injects_runtime_release_tag_and_git_sha_meta() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join("index.html"),
+            "<!doctype html><html><head><title>Unleash</title></head><body></body></html>",
+        )
+        .expect("write index");
+        let assets = StaticAssets::new(Some(dir.path()));
+        let version = crate::version::ProductVersionInfo {
+            product: String::from("unleash"),
+            release: String::from("v26.12.30.5"),
+            version: String::from("26.12.30.5"),
+            revision: String::from("abcdef012345"),
+        };
+
+        let resp = assets
+            .resolve_with_base_path_and_version("/chat", Some("/w/ws-1"), &version)
+            .expect("index html");
+        assert_eq!(resp.cache_control, "no-cache");
+        let html = String::from_utf8(resp.bytes).expect("utf8");
+        assert!(
+            html.contains("<meta name=\"ovpt-release-tag\" content=\"v26.12.30.5\" />"),
+            "missing ovpt-release-tag meta: {html}"
+        );
+        assert!(
+            html.contains("<meta name=\"ovpt-git-sha\" content=\"abcdef012345\" />"),
+            "missing ovpt-git-sha meta: {html}"
+        );
+
+        // Verify HTML escaping against crafted content
+        let crafted = crate::version::ProductVersionInfo {
+            product: String::from("unleash"),
+            release: String::from("v26.12.30.5\" onclick=\"x"),
+            version: String::from("26.12.30.5"),
+            revision: String::from("abc<>&'\"def"),
+        };
+        let resp_escaped = assets
+            .resolve_with_base_path_and_version("/", None, &crafted)
+            .expect("escaped index html");
+        let html_escaped = String::from_utf8(resp_escaped.bytes).expect("utf8");
+        assert!(
+            html_escaped.contains(
+                "<meta name=\"ovpt-release-tag\" content=\"v26.12.30.5&quot; onclick=&quot;x\" />"
+            ),
+            "must HTML-escape release tag: {html_escaped}"
+        );
+        assert!(
+            html_escaped.contains(
+                "<meta name=\"ovpt-git-sha\" content=\"abc&lt;&gt;&amp;&#39;&quot;def\" />"
+            ),
+            "must HTML-escape git sha: {html_escaped}"
         );
     }
 }
