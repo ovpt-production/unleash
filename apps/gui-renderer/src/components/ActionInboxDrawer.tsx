@@ -24,6 +24,7 @@ import {
   readString,
 } from "../spaces/shared";
 import { AiGuardBlockCta } from "./suite/AiGuardBlockCta";
+import { OvptEmptyState } from "./ovpt-ui";
 import "./ActionInboxDrawer.css";
 
 type InboxTab = "all" | "approvals" | "reconciliations" | "alerts" | "missions";
@@ -397,9 +398,11 @@ export function ActionInboxDrawer({
                     ) : null}
 
                     {totalCount === 0 ? (
-                      <p className="space-muted" data-testid="action-inbox-empty">
-                        {t("m321.inbox.empty")}
-                      </p>
+                      <OvptEmptyState
+                        testId="action-inbox-empty"
+                        title={t("m321.inbox.empty")}
+                        compact
+                      />
                     ) : null}
 
                     {showApprovals

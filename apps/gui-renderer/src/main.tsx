@@ -9,6 +9,7 @@ import "./styles/tailwind.css";
 import "./styles/app.css";
 import "./styles/shell.css";
 import "./styles/ui2026.css";
+import "./components/ovpt-ui/ovpt-ui.css";
 
 const rootElement = document.getElementById("root");
 if (!rootElement) {
