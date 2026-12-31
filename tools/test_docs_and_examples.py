@@ -153,8 +153,20 @@ class TestDocsAndExamples(unittest.TestCase):
 
     def test_examples_payloads_and_run_checks(self) -> None:
         ex_root = REPO_ROOT / "examples"
-        dirs = sorted(p for p in ex_root.iterdir() if p.is_dir())
+        dirs = sorted(p for p in ex_root.iterdir() if p.is_dir() and p.name[0].isdigit())
         self.assertEqual(len(dirs), 8, f"Attendu 8 exemples, trouvé {len(dirs)}")
+        env_dir = ex_root / "env"
+        self.assertTrue(env_dir.is_dir(), "Répertoire examples/env/ manquant")
+        env_profiles = sorted(p.name for p in env_dir.glob("*.env.example"))
+        self.assertEqual(
+            env_profiles,
+            [
+                "docker-compose.env.example",
+                "k8s-sso.env.example",
+                "local-mysql.env.example",
+                "local-sqlite.env.example",
+            ],
+        )
 
         for d in dirs:
             self.assertTrue((d / "README.md").is_file(), f"README manquant dans {d.name}")

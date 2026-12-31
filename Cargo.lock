@@ -5719,13 +5719,9 @@ name = "unleash-action-broker"
 version = "26.12.29"
 dependencies = [
  "chrono",
- "hex",
- "proptest",
  "secrecy",
  "serde",
- "serde_jcs",
  "serde_json",
- "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -6029,7 +6025,6 @@ name = "unleash-harness"
 version = "26.12.29"
 dependencies = [
  "jsonschema",
- "proptest",
  "serde",
  "serde_jcs",
  "serde_json",
@@ -6238,7 +6233,6 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "chrono",
- "futures-core",
  "getrandom 0.3.4",
  "hex",
  "http",

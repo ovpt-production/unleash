@@ -113,7 +113,7 @@ function decodeRecoveryReport(value: unknown): RecoveryReportView {
 /**
  * AUI-4524 & AUI-5213 : worker_evidence.rs enregistre l’agrégat sous `observation_id`, pas `action_id`.
  * Filtre côté client les événements `ObservationRecorded` rattachés à `selectedActionId`
- * via `payload.action_id` (ou `aggregate_id` en rétro-compatibilité) et conserve `next_cursor`.
+ * via `payload.action_id` et conserve `next_cursor`.
  */
 function decodeEvidenceOptionsPage(
   value: unknown,
@@ -126,15 +126,7 @@ function decodeEvidenceOptionsPage(
       const payloadActionId =
         (payload ? readOptionalString(payload, "action_id") : null) ??
         (payload ? readOptionalString(payload, "target_action_id") : null);
-      const aggregateId = readOptionalString(rec, "aggregate_id");
-      if (payloadActionId !== null) {
-        if (payloadActionId !== selectedActionId) continue;
-      } else if (aggregateId !== null && aggregateId !== selectedActionId) {
-        // Si aggregate_id est présent mais distinct de selectedActionId et aucun action_id dans payload :
-        // vérifier si payload contient un autre identifiant d'action ou ignorer les observations d'une autre action.
-        const evidenceIdInPayload = payload ? readOptionalString(payload, "evidence_id") : null;
-        if (aggregateId !== evidenceIdInPayload) continue;
-      }
+      if (payloadActionId !== null && payloadActionId !== selectedActionId) continue;
     }
     const evidenceId =
       (payload ? readOptionalString(payload, "evidence_id") : null) ??
