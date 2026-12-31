@@ -2601,6 +2601,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn m322_fb01_pinned_mtls_merges_multi_ca_bundle_and_builds_http_client() {
         use std::process::Command;
 
