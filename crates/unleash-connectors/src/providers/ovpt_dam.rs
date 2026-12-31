@@ -2068,7 +2068,8 @@ impl OvptDamConnector {
         let full_url_str = format!("{base_trimmed}/{rel_trimmed}");
         let url = self.config.endpoint_policy.validate_url(&full_url_str)?;
 
-        let correlation_id = Uuid::new_v4().to_string();
+        let (request_id, traceparent) = crate::trace::outbound_trace_headers();
+        let correlation_id = request_id.clone();
         let now_unix = self.config.clock.now_ms().as_i64() / 1_000;
         let actor_header = match actor {
             Some(ctx) => Some(ctx.encode_header()?),
@@ -2087,7 +2088,13 @@ impl OvptDamConnector {
             now_unix,
         )?;
 
-        let mut req_builder = material.client.request(method, url);
+        let mut req_builder = material
+            .client
+            .request(method, url)
+            .header(crate::trace::HEADER_REQUEST_ID, request_id.as_str());
+        if let Some(ref tp) = traceparent {
+            req_builder = req_builder.header(crate::trace::HEADER_TRACEPARENT, tp.as_str());
+        }
         for (name, value) in &signed_headers {
             req_builder = req_builder.header(name.as_str(), value.as_str());
         }

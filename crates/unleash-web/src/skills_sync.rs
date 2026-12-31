@@ -742,7 +742,9 @@ impl SkillsSyncService {
             .build()
             .map_err(|_| String::from("construction du client HTTP compétences impossible"))?;
 
-        let mut req_builder = client.get(target).header(ACCEPT, "application/json");
+        let mut req_builder = crate::problem::attach_outbound_trace_headers(
+            client.get(target).header(ACCEPT, "application/json"),
+        );
         if let Some(etag) = if_none_match
             && let Ok(val) = HeaderValue::from_str(etag)
         {

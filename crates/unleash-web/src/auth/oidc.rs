@@ -847,20 +847,21 @@ impl OidcAuthenticator {
         }
 
         let encoded_body = Zeroizing::new(encode_form_urlencoded(&form));
-        let mut response = self
-            .http
-            .post(&discovery.token_endpoint)
-            .header(
-                reqwest::header::CONTENT_TYPE,
-                "application/x-www-form-urlencoded",
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
-            .body(encoded_body.as_str().to_owned())
-            .send()
-            .await
-            .map_err(|_| {
-                HttpApiError::unauthorized("Échange du code OIDC auprès de token_endpoint échoué.")
-            })?;
+        let mut response = crate::problem::attach_outbound_trace_headers(
+            self.http
+                .post(&discovery.token_endpoint)
+                .header(
+                    reqwest::header::CONTENT_TYPE,
+                    "application/x-www-form-urlencoded",
+                )
+                .header(reqwest::header::ACCEPT, "application/json")
+                .body(encoded_body.as_str().to_owned()),
+        )
+        .send()
+        .await
+        .map_err(|_| {
+            HttpApiError::unauthorized("Échange du code OIDC auprès de token_endpoint échoué.")
+        })?;
 
         if !response.status().is_success() {
             return Err(HttpApiError::unauthorized(
@@ -911,13 +912,14 @@ impl OidcAuthenticator {
     }
 
     async fn fetch_bounded_get(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, WebError> {
-        let mut response = self
-            .http
-            .get(url)
-            .header(reqwest::header::ACCEPT, "application/json")
-            .send()
-            .await
-            .map_err(|err| WebError::Auth(format!("requête HTTPS OIDC échouée : {err}")))?;
+        let mut response = crate::problem::attach_outbound_trace_headers(
+            self.http
+                .get(url)
+                .header(reqwest::header::ACCEPT, "application/json"),
+        )
+        .send()
+        .await
+        .map_err(|err| WebError::Auth(format!("requête HTTPS OIDC échouée : {err}")))?;
         if !response.status().is_success() {
             return Err(WebError::Auth(format!(
                 "statut HTTP OIDC inattendu : {}",

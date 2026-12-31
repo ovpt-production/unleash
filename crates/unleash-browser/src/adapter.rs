@@ -257,7 +257,8 @@ impl BrowserPort for FantocciniBrowserAdapter {
 
             let caps = build_webdriver_capabilities(&request)?;
             let connect_timeout = request.page_load_timeout.max(Duration::from_secs(5));
-            let connector = HttpConnector::new();
+            let mut connector = HttpConnector::new();
+            connector.set_connect_timeout(Some(connect_timeout));
             let mut builder = ClientBuilder::new(connector);
             builder.capabilities(caps);
 
@@ -282,14 +283,24 @@ impl BrowserPort for FantocciniBrowserAdapter {
                 Some(request.page_load_timeout),
                 Some(Duration::from_secs(0)),
             );
-            client
-                .update_timeouts(timeouts)
+            tokio::time::timeout(connect_timeout, client.update_timeouts(timeouts))
                 .await
+                .map_err(|_| BrowserError::ActionabilityTimeout {
+                    message: format!(
+                        "Timeout lors de la configuration des timeouts WebDriver sur {}",
+                        request.webdriver_endpoint
+                    ),
+                })?
                 .map_err(|err| map_pre_dispatch_cmd_error(&err, "update_timeouts"))?;
 
-            let wd_session_id = client
-                .session_id()
+            let wd_session_id = tokio::time::timeout(connect_timeout, client.session_id())
                 .await
+                .map_err(|_| BrowserError::ActionabilityTimeout {
+                    message: format!(
+                        "Timeout lors de la lecture de l'identifiant de session WebDriver sur {}",
+                        request.webdriver_endpoint
+                    ),
+                })?
                 .map_err(|err| map_pre_dispatch_cmd_error(&err, "session_id"))?
                 .unwrap_or_else(|| format!("session-{}", request.session_id));
 

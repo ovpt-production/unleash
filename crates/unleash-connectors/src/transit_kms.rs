@@ -811,11 +811,16 @@ impl OpenBaoTransitClient {
         vault_token: Option<&Zeroizing<String>>,
         body_bytes: &[u8],
     ) -> Result<(u16, Zeroizing<Vec<u8>>), ConnectorError> {
+        let (request_id, traceparent) = crate::trace::outbound_trace_headers();
         let mut req_builder = self
             .client
             .post(url)
             .header(CONTENT_TYPE, "application/json")
+            .header(crate::trace::HEADER_REQUEST_ID, request_id.as_str())
             .body(body_bytes.to_vec());
+        if let Some(ref tp) = traceparent {
+            req_builder = req_builder.header(crate::trace::HEADER_TRACEPARENT, tp.as_str());
+        }
         if let Some(tok) = vault_token {
             req_builder = req_builder.header(VAULT_TOKEN_HEADER, tok.as_str());
         }

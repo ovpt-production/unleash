@@ -1514,8 +1514,8 @@ async fn t_adr27_sec03_and_ui02_oidc_rfc9207_iss_and_browser_html_error_page() {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     assert!(
-        json_ct.starts_with("application/json"),
-        "API client Accept: */* on callback 403 MUST preserve JSON, got {json_ct}"
+        json_ct.starts_with("application/problem+json"),
+        "API client Accept: */* on callback 403 MUST return RFC 7807 problem+json, got {json_ct}"
     );
 
     // 5. P0-UI-01: OIDC `display_name` extraction priority (`name` -> `preferred_username` -> `email`)

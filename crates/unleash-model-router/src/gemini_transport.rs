@@ -681,17 +681,19 @@ impl GeminiTransport {
                 reason: "invalid tool JSON Schema contract",
             })?;
 
-        let mut response = self
-            .client
-            .post(url)
-            .header(CONTENT_TYPE, "application/json")
-            .header(auth_name, auth_val)
-            .body(body_value.to_string())
-            .send()
-            .await
-            .map_err(|_| GeminiTransportError::OutcomeUnknown {
-                reason: "gemini_stream_dispatch_failed",
-            })?;
+        let mut response = crate::attach_outbound_trace_headers(
+            self.client
+                .post(url)
+                .header(CONTENT_TYPE, "application/json")
+                .header(auth_name, auth_val)
+                .body(body_value.to_string()),
+            false,
+        )
+        .send()
+        .await
+        .map_err(|_| GeminiTransportError::OutcomeUnknown {
+            reason: "gemini_stream_dispatch_failed",
+        })?;
 
         check_http_status(&response)?;
 
@@ -804,17 +806,19 @@ impl GeminiTransport {
         let (auth_name, auth_val) = build_auth_header(self.auth_mode, credential)?;
         let contracts = request.tool_contracts();
 
-        let mut response = self
-            .client
-            .post(url)
-            .header(CONTENT_TYPE, "application/json")
-            .header(auth_name, auth_val)
-            .body(body_value.to_string())
-            .send()
-            .await
-            .map_err(|_| GeminiTransportError::OutcomeUnknown {
-                reason: "gemini_generate_dispatch_failed",
-            })?;
+        let mut response = crate::attach_outbound_trace_headers(
+            self.client
+                .post(url)
+                .header(CONTENT_TYPE, "application/json")
+                .header(auth_name, auth_val)
+                .body(body_value.to_string()),
+            false,
+        )
+        .send()
+        .await
+        .map_err(|_| GeminiTransportError::OutcomeUnknown {
+            reason: "gemini_generate_dispatch_failed",
+        })?;
 
         check_http_status(&response)?;
         let provider_request_id = extract_provider_request_id(response.headers(), credential);
@@ -874,15 +878,15 @@ impl GeminiTransport {
         credential: &GeminiCredential,
     ) -> Result<GeminiModelsInventory, GeminiTransportError> {
         let (auth_name, auth_val) = build_auth_header(self.auth_mode, credential)?;
-        let mut response = self
-            .client
-            .get(url)
-            .header(auth_name, auth_val)
-            .send()
-            .await
-            .map_err(|_| GeminiTransportError::OutcomeUnknown {
-                reason: "gemini_inventory_dispatch_failed",
-            })?;
+        let mut response = crate::attach_outbound_trace_headers(
+            self.client.get(url).header(auth_name, auth_val),
+            false,
+        )
+        .send()
+        .await
+        .map_err(|_| GeminiTransportError::OutcomeUnknown {
+            reason: "gemini_inventory_dispatch_failed",
+        })?;
 
         check_http_status(&response)?;
         let bytes = read_bounded_bytes(&mut response, self.max_response_bytes).await?;
@@ -1368,14 +1372,17 @@ impl GeminiExecutor {
         )
         .map_err(|_| denied())?;
 
-        let mut response = client
-            .post(self.request.endpoint.clone())
-            .header(CONTENT_TYPE, "application/json")
-            .header(auth_name, auth_val)
-            .body(self.request.encoded_body.to_string())
-            .send()
-            .await
-            .map_err(|_| unknown())?;
+        let mut response = crate::attach_outbound_trace_headers(
+            client
+                .post(self.request.endpoint.clone())
+                .header(CONTENT_TYPE, "application/json")
+                .header(auth_name, auth_val)
+                .body(self.request.encoded_body.to_string()),
+            false,
+        )
+        .send()
+        .await
+        .map_err(|_| unknown())?;
 
         let status = response.status().as_u16();
         if status == 429 {

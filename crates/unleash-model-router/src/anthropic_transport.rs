@@ -436,15 +436,18 @@ impl MessagesExecutor {
             builder
         };
         let client = builder.build().map_err(|_| denied())?;
-        let mut response = client
-            .post(self.request.endpoint.clone())
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .header("anthropic-version", ANTHROPIC_VERSION)
-            .header("x-api-key", key)
-            .body(self.request.body().to_string())
-            .send()
-            .await
-            .map_err(|_| unknown())?;
+        let mut response = crate::attach_outbound_trace_headers(
+            client
+                .post(self.request.endpoint.clone())
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .header("anthropic-version", ANTHROPIC_VERSION)
+                .header("x-api-key", key)
+                .body(self.request.body().to_string()),
+            false,
+        )
+        .send()
+        .await
+        .map_err(|_| unknown())?;
         let status = response.status().as_u16();
         if status == 429 {
             let retry_after = parse_retry_after(response.headers());

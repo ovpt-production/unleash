@@ -612,7 +612,7 @@ pub async fn discover_openai_models(
         hv.set_sensitive(true);
         req = req.header(AUTHORIZATION, hv);
     }
-    let resp = req
+    let resp = crate::attach_outbound_trace_headers(req, true)
         .send()
         .await
         .map_err(|_| TlsTransportError::NetworkFailed)?;
@@ -684,7 +684,7 @@ pub async fn discover_gemini_models(
             req = req.header(AUTHORIZATION, hv);
         }
     }
-    let resp = req
+    let resp = crate::attach_outbound_trace_headers(req, true)
         .send()
         .await
         .map_err(|_| TlsTransportError::NetworkFailed)?;
