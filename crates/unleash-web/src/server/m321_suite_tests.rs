@@ -379,7 +379,7 @@ async fn m321_suite_pending_summary_and_commands_enforce_hmac_v3_and_return_cano
     assert_eq!(hector_json.hector_params.action, "attach");
     assert_eq!(hector_json.hector_params.inspect, "mission-q4-42");
 
-    // 7. B-07: POST /api/v1/suite/emergency-revoke fails closed without auth (401), requires MFA Step-Up (428) on browser session, and succeeds (200) with X-AIGuard-Step-Up
+    // 7. B-07: POST /api/v1/suite/emergency-revoke fails closed without auth (401), requires MFA Step-Up (428) on browser session, and rejects unverified X-AIGuard-Step-Up
     let rev_target = "/api/v1/suite/emergency-revoke";
     let rev_body = serde_json::to_vec(&json!({
         "subject": "m321-owner",
@@ -435,10 +435,10 @@ async fn m321_suite_pending_summary_and_commands_enforce_hmac_v3_and_return_cano
         .expect("no mfa revoke");
     assert_eq!(no_mfa_rev.status().as_u16(), 428);
 
-    // 7d. Authenticated session WITH X-AIGuard-Step-Up -> 200 revoked + audit receipt
+    // 7d. Dummy X-AIGuard-Step-Up is not MFA proof -> 401 (fail-closed)
     let (ts7, nonce7, body_sha7, sig7) =
         sign_aiguard_v3(&hmac_key, tenant_id, ws_id, "POST", rev_target, &rev_body);
-    let ok_rev = http
+    let dummy_mfa_rev = http
         .post(format!("http://{addr}{rev_target}"))
         .header(http::header::ORIGIN, format!("http://{addr}"))
         .header(crate::CSRF_HEADER_NAME, &csrf_token)
@@ -454,17 +454,48 @@ async fn m321_suite_pending_summary_and_commands_enforce_hmac_v3_and_return_cano
         .header(ap::HEADER_AIGUARD_NONCE, &nonce7)
         .header(ap::HEADER_AIGUARD_BODY_SHA256, &body_sha7)
         .header(ap::HEADER_AIGUARD_AUTH_SIG, &sig7)
-        .body(rev_body)
+        .body(rev_body.clone())
         .send()
         .await
-        .expect("ok revoke");
-    assert_eq!(ok_rev.status().as_u16(), 200);
-    let rev_json: crate::suite::SuiteEmergencyRevokeResponse =
-        serde_json::from_str(&ok_rev.text().await.expect("rev body")).expect("rev json");
-    assert_eq!(rev_json.app, "unleash");
-    assert_eq!(rev_json.status, "revoked");
-    assert_eq!(rev_json.subject, "m321-owner");
-    assert_eq!(rev_json.revocation_receipt_id, "rev-m321-001");
+        .expect("dummy mfa revoke");
+    assert_eq!(dummy_mfa_rev.status().as_u16(), 401);
+
+    // 7e. Dummy step-up must not revoke another subject's sessions
+    let cross_body = serde_json::to_vec(&json!({
+        "subject": "victim-operator",
+        "confirm_subject": "victim-operator",
+        "reason": "Incident de sécurité critique",
+        "revocation_receipt_id": "rev-m321-cross"
+    }))
+    .expect("serialize cross revoke");
+    let (ts8, nonce8, body_sha8, sig8) =
+        sign_aiguard_v3(&hmac_key, tenant_id, ws_id, "POST", rev_target, &cross_body);
+    let cross_rev = http
+        .post(format!("http://{addr}{rev_target}"))
+        .header(http::header::ORIGIN, format!("http://{addr}"))
+        .header(crate::CSRF_HEADER_NAME, &csrf_token)
+        .header(crate::suite::MFA_STEP_UP_HEADER, "loa2-verified-token")
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(ap::HEADER_AIGUARD_AUTH_VERSION, ap::AIGUARD_AUTH_VERSION_V3)
+        .header(ap::HEADER_AIGUARD_TENANT_ID, tenant_id.to_string())
+        .header(ap::HEADER_AIGUARD_OWNER_PRINCIPAL, "m321-owner")
+        .header(ap::HEADER_AIGUARD_OWNER_DISPLAY_NAME, "M321 Owner")
+        .header(ap::HEADER_AIGUARD_WORKSPACE_ID, ws_id.to_string())
+        .header(ap::HEADER_AIGUARD_GENERATION, "1")
+        .header(ap::HEADER_AIGUARD_AUTH_TS, ts8.to_string())
+        .header(ap::HEADER_AIGUARD_NONCE, &nonce8)
+        .header(ap::HEADER_AIGUARD_BODY_SHA256, &body_sha8)
+        .header(ap::HEADER_AIGUARD_AUTH_SIG, &sig8)
+        .body(cross_body)
+        .send()
+        .await
+        .expect("cross-subject revoke");
+    assert_ne!(cross_rev.status().as_u16(), 200);
+    assert!(
+        matches!(cross_rev.status().as_u16(), 401 | 403),
+        "cross-subject emergency revoke must fail closed, got {}",
+        cross_rev.status()
+    );
 
     // 8. R-02: POST /api/v1/suite/workspaces/provision (401 unauth / bad bridge, 201 created, 200 already_exists idempotent)
     let prov_target = "/api/v1/suite/workspaces/provision";

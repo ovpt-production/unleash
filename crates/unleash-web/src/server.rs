@@ -4426,18 +4426,28 @@ async fn handle_suite_pending_summary(
     build_json_response(StatusCode::OK, &summary, peer.is_secure, &[], false)
 }
 
+struct EmergencyRevokeActor {
+    actor_sub: String,
+    via_suite_bridge: bool,
+}
+
 async fn authorize_emergency_revoke_actor(
     req: &WebRequest,
     peer: &PeerContext,
     state: &WebAppState,
-) -> Result<String, Response<BoxBody<Bytes, std::io::Error>>> {
+) -> Result<EmergencyRevokeActor, Response<BoxBody<Bytes, std::io::Error>>> {
     if req
         .headers()
         .contains_key(crate::suite::SUITE_BRIDGE_TOKEN_HEADER)
     {
         let expected = crate::suite::read_suite_bridge_token_from_env();
-        return crate::suite::verify_suite_bridge_headers(req.headers(), expected.as_deref())
-            .map_err(|err| build_error_response(&err, peer.is_secure));
+        let actor_sub =
+            crate::suite::verify_suite_bridge_headers(req.headers(), expected.as_deref())
+                .map_err(|err| build_error_response(&err, peer.is_secure))?;
+        return Ok(EmergencyRevokeActor {
+            actor_sub,
+            via_suite_bridge: true,
+        });
     }
     let (_, session, _) = require_authenticated_session(
         req.headers(),
@@ -4456,21 +4466,12 @@ async fn authorize_emergency_revoke_actor(
             peer.is_secure,
         ));
     }
-    let has_step_up = req
-        .headers()
-        .get(crate::suite::MFA_STEP_UP_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .is_some_and(|v| !v.is_empty());
-    if !has_step_up {
-        let err = HttpApiError::precondition_required(
-            "mfa_step_up_required",
-            "MFA_STEP_UP_REQUIRED",
-            "Preuve MFA Step-Up requise (X-AIGuard-Step-Up) pour la révocation d'urgence.",
-        );
-        return Err(build_error_response(&err, peer.is_secure));
-    }
-    Ok(session.actor_label)
+    crate::suite::verify_mfa_step_up_proof(req.headers())
+        .map_err(|err| build_error_response(&err, peer.is_secure))?;
+    Ok(EmergencyRevokeActor {
+        actor_sub: session.actor_label,
+        via_suite_bridge: false,
+    })
 }
 
 async fn handle_suite_emergency_revoke(
@@ -4478,10 +4479,11 @@ async fn handle_suite_emergency_revoke(
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    let actor_sub = match authorize_emergency_revoke_actor(&req, peer, state).await {
+    let actor = match authorize_emergency_revoke_actor(&req, peer, state).await {
         Ok(actor) => actor,
         Err(resp) => return resp,
     };
+    let actor_sub = actor.actor_sub;
 
     let body = match read_bounded_body(req, MAX_GUI_PAYLOAD_BYTES, state.body_read_timeout).await {
         Ok(b) => b,
@@ -4497,6 +4499,16 @@ async fn handle_suite_emergency_revoke(
             Ok(v) => v,
             Err(err) => return build_error_response(&err, peer.is_secure),
         };
+    if !actor.via_suite_bridge
+        && !crate::suite::session_actor_matches_revoke_subject(&actor_sub, &subject)
+    {
+        return build_error_response(
+            &HttpApiError::forbidden(
+                "La révocation d'urgence d'un autre sujet exige le jeton bridge suite.",
+            ),
+            peer.is_secure,
+        );
+    }
 
     let subject_for_revoke = subject.clone();
     let revoked_sessions = match run_sessions_blocking(&state.sessions, move |store| {

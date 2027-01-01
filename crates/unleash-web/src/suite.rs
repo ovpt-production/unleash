@@ -870,6 +870,47 @@ pub(crate) fn validate_emergency_revoke_request(
     ))
 }
 
+/// Vérifie la preuve MFA Step-Up présentée dans [`MFA_STEP_UP_HEADER`].
+///
+/// Un en-tête absent ou vide exige un step-up (`428`). Toute valeur présente est
+/// refusée (`401`) : Unleash ne peut pas vérifier localement les grants opaques
+/// émis par AI-Guard, donc la simple présence d'une chaîne non vide n'est pas
+/// une preuve. Les révocations inter-sujets passent par le jeton bridge suite.
+pub(crate) fn verify_mfa_step_up_proof(headers: &HeaderMap) -> Result<(), HttpApiError> {
+    let presented = headers
+        .get(MFA_STEP_UP_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    if presented.is_none() {
+        return Err(HttpApiError::precondition_required(
+            "mfa_step_up_required",
+            "MFA_STEP_UP_REQUIRED",
+            "Preuve MFA Step-Up requise (X-AIGuard-Step-Up) pour la révocation d'urgence.",
+        ));
+    }
+    Err(HttpApiError::unauthorized(
+        "Preuve MFA Step-Up invalide ou non vérifiable.",
+    ))
+}
+
+/// Indique si un acteur de session peut révoquer `target_subject`.
+///
+/// Reprend la correspondance de [`crate::session::SessionStore::revoke_by_subject`] :
+/// égalité exacte, ou suffixe `:subject` (ex. `oidc:alice` / `alice`).
+#[must_use]
+pub(crate) fn session_actor_matches_revoke_subject(
+    actor_label: &str,
+    target_subject: &str,
+) -> bool {
+    let actor = actor_label.trim().to_ascii_lowercase();
+    let needle = target_subject.trim().to_ascii_lowercase();
+    if actor.is_empty() || needle.is_empty() {
+        return false;
+    }
+    actor == needle || actor.ends_with(&format!(":{needle}"))
+}
+
 /// Lit l'allowlist d'hôtes pairs depuis `UNLEASH_SUITE_BRIDGE_ALLOWLIST` (séparés par virgules).
 pub fn read_suite_bridge_allowlist_from_env() -> Vec<String> {
     std::env::var("UNLEASH_SUITE_BRIDGE_ALLOWLIST")
@@ -1515,6 +1556,41 @@ mod tests {
             ..ok_rev
         };
         assert!(validate_emergency_revoke_request(&short_reason).is_err());
+    }
+
+    #[test]
+    fn emergency_revoke_session_actor_must_match_target_subject() {
+        assert!(session_actor_matches_revoke_subject(
+            "aiguard:m321-owner",
+            "m321-owner"
+        ));
+        assert!(session_actor_matches_revoke_subject(
+            "oidc:alice",
+            "oidc:alice"
+        ));
+        assert!(!session_actor_matches_revoke_subject(
+            "aiguard:m321-owner",
+            "victim-operator"
+        ));
+        assert!(!session_actor_matches_revoke_subject("oidc:alice", "bob"));
+        assert!(!session_actor_matches_revoke_subject(
+            "oidc:notalice",
+            "alice"
+        ));
+    }
+
+    #[test]
+    fn emergency_revoke_rejects_unverified_mfa_step_up_header() {
+        let mut headers = HeaderMap::new();
+        let missing = verify_mfa_step_up_proof(&headers).expect_err("missing");
+        assert_eq!(missing.status, http::StatusCode::PRECONDITION_REQUIRED);
+
+        headers.insert(
+            MFA_STEP_UP_HEADER,
+            "loa2-verified-token".parse().expect("hdr"),
+        );
+        let dummy = verify_mfa_step_up_proof(&headers).expect_err("dummy");
+        assert_eq!(dummy.status, http::StatusCode::UNAUTHORIZED);
     }
 
     #[test]
