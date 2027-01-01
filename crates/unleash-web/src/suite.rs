@@ -814,6 +814,39 @@ pub struct SuiteEmergencyRevokeResponse {
     pub audited_at: String,
 }
 
+/// Lit `X-AIGuard-Step-Up`. Un en-tête absent ou vide exige un Step-Up (`428`).
+/// Aucun vérificateur HMAC/JWT AI-Guard n'existe dans ce crate : toute valeur
+/// présente est donc rejetée fail-closed (`401`) plutôt que traitée comme preuve MFA.
+pub(crate) fn authorize_mfa_step_up(headers: &HeaderMap) -> Result<(), HttpApiError> {
+    let presented = headers
+        .get(MFA_STEP_UP_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    if presented.is_none() {
+        return Err(HttpApiError::precondition_required(
+            "mfa_step_up_required",
+            "MFA_STEP_UP_REQUIRED",
+            "Preuve MFA Step-Up requise (X-AIGuard-Step-Up) pour la révocation d'urgence.",
+        ));
+    }
+    Err(HttpApiError::unauthorized(
+        "Preuve MFA Step-Up invalide ou non vérifiable (X-AIGuard-Step-Up).",
+    ))
+}
+
+/// Correspondance sujet ↔ acteur de session, alignée sur [`crate::session::SessionStore::revoke_by_subject`].
+#[must_use]
+pub(crate) fn emergency_revoke_subject_matches_actor(actor_label: &str, subject: &str) -> bool {
+    let needle = subject.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return false;
+    }
+    let actor = actor_label.trim().to_ascii_lowercase();
+    let suffix = format!(":{needle}");
+    actor == needle || actor.ends_with(&suffix)
+}
+
 /// Valide une requête [`SuiteEmergencyRevokeRequest`] et retourne `(subject, reason, receipt_id, correlation_id)`.
 pub(crate) fn validate_emergency_revoke_request(
     req: &SuiteEmergencyRevokeRequest,
@@ -1515,6 +1548,32 @@ mod tests {
             ..ok_rev
         };
         assert!(validate_emergency_revoke_request(&short_reason).is_err());
+    }
+
+    #[test]
+    fn emergency_revoke_rejects_unverifiable_step_up_and_binds_subject() {
+        let mut step_up_headers = HeaderMap::new();
+        let missing = authorize_mfa_step_up(&step_up_headers).expect_err("missing step-up");
+        assert_eq!(missing.status, http::StatusCode::PRECONDITION_REQUIRED);
+        step_up_headers.insert(MFA_STEP_UP_HEADER, "   ".parse().expect("hdr"));
+        let empty = authorize_mfa_step_up(&step_up_headers).expect_err("empty step-up");
+        assert_eq!(empty.status, http::StatusCode::PRECONDITION_REQUIRED);
+        step_up_headers.insert(MFA_STEP_UP_HEADER, "dummy-not-mfa".parse().expect("hdr"));
+        let dummy = authorize_mfa_step_up(&step_up_headers).expect_err("dummy step-up");
+        assert_eq!(dummy.status, http::StatusCode::UNAUTHORIZED);
+
+        assert!(emergency_revoke_subject_matches_actor(
+            "oidc:victim-operator",
+            "victim-operator"
+        ));
+        assert!(emergency_revoke_subject_matches_actor(
+            "local:none",
+            "local:none"
+        ));
+        assert!(!emergency_revoke_subject_matches_actor(
+            "local:none",
+            "victim-operator"
+        ));
     }
 
     #[test]

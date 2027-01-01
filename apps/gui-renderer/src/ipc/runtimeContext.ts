@@ -56,3 +56,31 @@ export const RuntimeContext = createContext<RuntimeContextValue>(DEFAULT_RUNTIME
 export function useRuntimeContext(): RuntimeContextValue {
   return useContext(RuntimeContext);
 }
+
+/**
+ * Retourne `true` pour une session Web OIDC/multi-tenant scopée par workspace
+ * (distincte d'un atelier dédié `persistent_confined_ui`, du bureau Tauri et du mode démo).
+ * Dans ce mode, le backend refuse fail-closed (`403`) les lectures de catalogues globaux
+ * d'instance (`AUD-P5-UNLEASH-002`).
+ */
+export function isWorkspaceScopedMultiTenant(
+  runtime: Pick<
+    RuntimeContextValue,
+    "runtimeMode" | "remoteSession" | "persistentWorkspace" | "dataWorkspaceScope"
+  >,
+): boolean {
+  if (runtime.runtimeMode !== "web") {
+    return false;
+  }
+  if (
+    runtime.persistentWorkspace !== null ||
+    runtime.remoteSession?.auth_mode === "persistent_confined_ui"
+  ) {
+    return false;
+  }
+  const scope = runtime.dataWorkspaceScope ?? runtime.remoteSession?.data_workspace_scope ?? null;
+  if (scope === null || scope.confined) {
+    return false;
+  }
+  return scope.slug.trim().length > 0 || scope.authorized_workspaces.length > 0;
+}

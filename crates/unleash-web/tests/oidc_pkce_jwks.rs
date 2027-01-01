@@ -4034,3 +4034,523 @@ async fn t_ux02_oidc_return_to_open_redirect_guard_and_silent_sso() {
 
     server.shutdown().await;
 }
+
+struct ScopedOidcHarness {
+    daemon: FixtureDaemon,
+    idp: LocalHttpsIdp,
+    server: RunningWebServer,
+    web_base: String,
+    client: reqwest::Client,
+    _secret_dir: tempfile::TempDir,
+}
+
+async fn start_workspace_scoped_oidc_harness(
+    stream_seed: u128,
+    client_id: &str,
+    client_secret: &str,
+    options: WebServerOptions,
+) -> ScopedOidcHarness {
+    let daemon = FixtureDaemon::start(StreamId::from_u128(stream_seed));
+    let pki = TestPki::generate();
+    let idp = LocalHttpsIdp::start(&pki, client_id, client_secret).await;
+    let secret_dir = local_test_dir(client_id).expect("secret dir");
+    let secret_path = secret_dir.path().join("client_secret");
+    std::fs::write(&secret_path, format!("{client_secret}\n")).expect("write secret");
+    std::fs::set_permissions(&secret_path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    let cfg = WebConfig {
+        listen_addr: "127.0.0.1:0".parse().expect("addr"),
+        auth_mode: AuthMode::Oidc,
+        tls: Some(WebTlsConfig {
+            cert_file: pki.server_cert_path.clone(),
+            key_file: pki.server_key_path.clone(),
+        }),
+        auth: WebAuthConfig {
+            oidc: Some(OidcAuthConfig {
+                issuer_url: idp.issuer.clone(),
+                client_id: client_id.to_owned(),
+                client_secret_file: Some(secret_path),
+                ca_cert_file: Some(pki.ca_cert_path.clone()),
+                scopes: vec![
+                    String::from("openid"),
+                    String::from("profile"),
+                    String::from("email"),
+                ],
+                allowed_roles: vec![
+                    String::from("unleash-operator"),
+                    String::from("unleash-viewer"),
+                ],
+                read_only_roles: Vec::new(),
+                allowed_subjects: Vec::new(),
+                workspace_claim_paths: vec![String::from("affectation")],
+                ..OidcAuthConfig::default()
+            }),
+            ..WebAuthConfig::default()
+        },
+        ..WebConfig::default()
+    };
+    let server = RunningWebServer::start(cfg, daemon.client_config(), options).await;
+    let web_base = format!("https://{}", server.addr);
+    let client = pki.https_client();
+    ScopedOidcHarness {
+        daemon,
+        idp,
+        server,
+        web_base,
+        client,
+        _secret_dir: secret_dir,
+    }
+}
+
+async fn login_scoped_oidc_user(
+    h: &ScopedOidcHarness,
+    sub: &str,
+    role: &str,
+    workspaces: &[&str],
+) -> (String, String, Value) {
+    let mut extra = serde_json::Map::new();
+    extra.insert(String::from("affectation"), json!(workspaces));
+    h.idp.set_behavior(TokenBehavior {
+        sub: sub.to_owned(),
+        name: Some(sub.to_owned()),
+        access_realm_roles: vec![role.to_owned()],
+        extra_id_claims: extra,
+        ..TokenBehavior::default()
+    });
+    let (cb, _, _, _) = run_oidc_login_and_callback(&h.client, &h.web_base, &h.idp).await;
+    assert_eq!(cb.status(), 302);
+    let (tok, _) = extract_set_cookie_pair(&cb, SECURE_SESSION_COOKIE_NAME).expect("session");
+    let cookie = format!("{SECURE_SESSION_COOKIE_NAME}={tok}");
+    let status_resp = h
+        .client
+        .get(format!("{}/api/v1/auth/status", h.web_base))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .expect("status");
+    assert_eq!(status_resp.status(), 200);
+    let status_json: Value =
+        serde_json::from_str(&status_resp.text().await.expect("text")).expect("status json");
+    let csrf = status_json["csrf_token"].as_str().expect("csrf").to_owned();
+    (cookie, csrf, status_json)
+}
+
+async fn post_scoped_api(
+    h: &ScopedOidcHarness,
+    cookie: &str,
+    csrf: &str,
+    ws: &str,
+    path: &str,
+    body: &Value,
+) -> (u16, String) {
+    let resp = with_json(
+        h.client
+            .post(format!("{}{path}", h.web_base))
+            .header("origin", &h.web_base)
+            .header("sec-fetch-site", "same-origin")
+            .header("cookie", cookie)
+            .header("x-unleash-csrf", csrf)
+            .header("x-unleash-workspace", ws),
+        body,
+    )
+    .send()
+    .await
+    .unwrap_or_else(|_| panic!("POST {path}"));
+    let status = resp.status().as_u16();
+    let text = resp.text().await.expect("response body");
+    (status, text)
+}
+
+async fn create_scoped_project(
+    h: &ScopedOidcHarness,
+    cookie: &str,
+    csrf: &str,
+    ws: &str,
+    name: &str,
+) -> Uuid {
+    let pid = Uuid::new_v4();
+    let (status, body) = post_scoped_api(
+        h,
+        cookie,
+        csrf,
+        ws,
+        "/api/v1/command/CreateProject",
+        &json!({
+            "command_id": Uuid::new_v4(),
+            "aggregate_id": pid,
+            "project_id": pid,
+            "expected_revision": 0,
+            "payload": { "name": name }
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "CreateProject in {ws} failed: {body}");
+    pid
+}
+
+const INSTANCE_ADMIN_COMMANDS_FIXTURE: &[&str] = &[
+    "StopDaemon",
+    "RestoreBackup",
+    "ValidateBackup",
+    "RequestBackup",
+    "PurgeHistory",
+    "SetSettings",
+    "SetPolicy",
+    "SetProviderProfile",
+    "TestProviderProfile",
+    "BeginSecretImport",
+    "SetSecretReference",
+    "RevokeSecretReference",
+    "ConnectAccount",
+    "CancelAccountConnection",
+    "DisconnectAccount",
+    "TestConnectorAccount",
+    "ConfigureGuard",
+    "SuspendSubject",
+    "ResumeSubject",
+    "RevokeSubject",
+    "RebuildIndex",
+];
+
+fn leaking_tenant_catalog_ops() -> Vec<(&'static str, Value, &'static str)> {
+    vec![
+        (
+            "ListProviderProfiles",
+            json!({ "project_id": null, "payload": {} }),
+            "company-b-secret-model",
+        ),
+        (
+            "GetProviderProfile",
+            json!({ "project_id": null, "payload": { "profile_id": "00000000-0000-4000-8000-00000000b001", "profile_version": 1 } }),
+            "company-b-secret-model",
+        ),
+        (
+            "ListConnectorAccounts",
+            json!({ "project_id": null, "payload": {} }),
+            "sec-company-b-oauth",
+        ),
+        (
+            "GetConnectorAccount",
+            json!({ "project_id": null, "payload": { "connector_account_id": "acct-company-b" } }),
+            "sec-company-b-oauth",
+        ),
+        (
+            "GetAccountConnection",
+            json!({ "project_id": null, "payload": { "connection_id": "conn-company-b" } }),
+            "sec-company-b-oauth",
+        ),
+        (
+            "ReadSettings",
+            json!({ "project_id": null, "payload": { "scope_kind": "user", "scope_id": "default" } }),
+            "/srv/company-b/analyzers",
+        ),
+        (
+            "GetBackupManifest",
+            json!({ "project_id": null, "payload": { "backup_id": "00000000-0000-4000-8000-00000000b0b0" } }),
+            "company-b",
+        ),
+        (
+            "InspectRecovery",
+            json!({ "project_id": null, "payload": {} }),
+            "run-company-b",
+        ),
+        (
+            "ReadPolicySummary",
+            json!({ "project_id": null, "payload": {} }),
+            "sec-company-b-guard",
+        ),
+        (
+            "ReadGuardHealth",
+            json!({ "project_id": null, "payload": {} }),
+            "sec-company-b-guard",
+        ),
+    ]
+}
+
+async fn get_scoped_models(h: &ScopedOidcHarness, cookie: &str) -> (u16, String) {
+    let resp = h
+        .client
+        .get(format!("{}/api/v1/models", h.web_base))
+        .header("cookie", cookie)
+        .send()
+        .await
+        .expect("models");
+    let st = resp.status().as_u16();
+    (st, resp.text().await.expect("models body"))
+}
+
+/// AUD-P5-UNLEASH-002 : les catalogues tenant (profils fournisseurs, comptes connecteurs,
+/// settings/backup/recovery) ne doivent pas être lisibles hors workspace, y compris pour un viewer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aud_p5_unleash_002_workspace_global_queries_must_not_leak_foreign_tenant_catalogs() {
+    let h = start_workspace_scoped_oidc_harness(
+        0x2700_a002,
+        "unleash-web-aud-002-catalogs",
+        "secret-aud-002-catalogs", // gitleaks:allow
+        WebServerOptions::default(),
+    )
+    .await;
+    let (cookie, csrf, status_json) =
+        login_scoped_oidc_user(&h, "viewer-direction-a", "unleash-viewer", &["direction-a"]).await;
+    assert_eq!(status_json["read_only"], json!(true));
+
+    let (health_status, _) = post_scoped_api(
+        &h,
+        &cookie,
+        &csrf,
+        "direction-a",
+        "/api/v1/query/GetDaemonStatus",
+        &json!({ "project_id": null, "payload": {} }),
+    )
+    .await;
+    assert_eq!(health_status, 200);
+
+    let (models_st, models_text) = get_scoped_models(&h, &cookie).await;
+    assert_eq!(models_st, 200);
+    assert!(!models_text.contains("company-b-secret-model"));
+
+    for (op_name, body, canary) in leaking_tenant_catalog_ops() {
+        let (st, txt) = post_scoped_api(
+            &h,
+            &cookie,
+            &csrf,
+            "direction-a",
+            &format!("/api/v1/query/{op_name}"),
+            &body,
+        )
+        .await;
+        assert_eq!(st, 403, "unscoped {op_name} must fail closed: {txt}");
+        assert!(!txt.contains(canary));
+    }
+
+    let (op_cookie, op_csrf, _) =
+        login_scoped_oidc_user(&h, "operator-dir-a", "unleash-operator", &["direction-a"]).await;
+    let owned = create_scoped_project(&h, &op_cookie, &op_csrf, "direction-a", "Projet A").await;
+    let (pol_st, pol_txt) = post_scoped_api(
+        &h,
+        &cookie,
+        &csrf,
+        "direction-a",
+        "/api/v1/query/ReadPolicySummary",
+        &json!({ "project_id": owned, "payload": {} }),
+    )
+    .await;
+    assert_eq!(pol_st, 403);
+    assert!(!pol_txt.contains("sec-company-b-guard"));
+    h.server.shutdown().await;
+}
+
+/// Compatibilité Démo Airgap (`unleash.airgap.demo.ovpt.ai`) : l'allowlist explicite
+/// `platform_shared_profile_ids` expose uniquement Nemotron en lecture seule tout en
+/// isolant à 100 % les profils créés par les tenants et en refusant toute mutation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn airgap_platform_shared_profile_allowlist_exposes_only_nemotron_and_isolates_tenants() {
+    let airgap_id = unleash_web::DEFAULT_AIRGAP_PLATFORM_SHARED_PROFILE_ID;
+    let opts = WebServerOptions {
+        workspace_runtime: Some(unleash_web::WorkspaceRuntimeOptions {
+            platform_shared_profile_ids: Some(vec![airgap_id]),
+            ..unleash_web::WorkspaceRuntimeOptions::default()
+        }),
+        ..WebServerOptions::default()
+    };
+    let h = start_workspace_scoped_oidc_harness(
+        0x2700_a17a,
+        "unleash-web-airgap-allowlist",
+        "secret-airgap-allowlist", // gitleaks:allow
+        opts,
+    )
+    .await;
+    let (op_cookie, op_csrf, _) =
+        login_scoped_oidc_user(&h, "op-airgap", "unleash-operator", &["direction-a"]).await;
+    let owned =
+        create_scoped_project(&h, &op_cookie, &op_csrf, "direction-a", "Projet Airgap").await;
+
+    let (models_st, models_text) = get_scoped_models(&h, &op_cookie).await;
+    assert_eq!(models_st, 200);
+    let models_json: Value = serde_json::from_str(&models_text).expect("json");
+    assert_eq!(
+        models_json["source"],
+        json!("platform_shared_profiles_fallback")
+    );
+    assert!(models_text.contains("nemotron-3.5-bolt-e2b"));
+    assert!(!models_text.contains("company-b-secret-model"));
+
+    let (list_st, list_txt) = post_scoped_api(
+        &h,
+        &op_cookie,
+        &op_csrf,
+        "direction-a",
+        "/api/v1/query/ListProviderProfiles",
+        &json!({ "project_id": owned, "payload": {} }),
+    )
+    .await;
+    assert_eq!(list_st, 200, "scoped list failed: {list_txt}");
+    assert!(list_txt.contains("nemotron-3.5-bolt-e2b"));
+    assert!(!list_txt.contains("company-b-secret-model"));
+
+    let deny_cases = [
+        (
+            "/api/v1/query/ListProviderProfiles",
+            json!({ "project_id": null, "payload": {} }),
+        ),
+        (
+            "/api/v1/query/GetProviderProfile",
+            json!({ "project_id": null, "payload": { "profile_id": "00000000-0000-4000-8000-00000000b001", "profile_version": 1 } }),
+        ),
+        (
+            "/api/v1/command/SetProviderProfile",
+            json!({ "command_id": Uuid::new_v4(), "aggregate_id": airgap_id, "project_id": null, "expected_revision": 0, "payload": {} }),
+        ),
+    ];
+    for (path, body) in deny_cases {
+        let (st, _) = post_scoped_api(&h, &op_cookie, &op_csrf, "direction-a", path, &body).await;
+        assert_eq!(st, 403, "{path} must remain 403");
+    }
+
+    let (get_ok_st, get_ok_txt) = post_scoped_api(
+        &h,
+        &op_cookie,
+        &op_csrf,
+        "direction-a",
+        "/api/v1/query/GetProviderProfile",
+        &json!({ "project_id": null, "payload": { "profile_id": airgap_id, "profile_version": 1 } }),
+    )
+    .await;
+    assert_eq!(get_ok_st, 200, "allowlisted Get failed: {get_ok_txt}");
+    assert!(get_ok_txt.contains("nemotron-3.5-bolt-e2b"));
+    h.server.shutdown().await;
+}
+
+/// Un opérateur OIDC cantonné à un workspace ne doit jamais exécuter une commande
+/// d'administration d'instance (`StopDaemon`, `RestoreBackup`, …), mais `SetSettings`
+/// strictement scopé sur un projet possédé (`scope_kind="project"`, `scope_id == pid`,
+/// `aggregate_id == pid`) reste autorisé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workspace_scoped_operator_cannot_run_instance_admin_commands() {
+    let h = start_workspace_scoped_oidc_harness(
+        0x2700_ada1,
+        "unleash-web-instance-admin",
+        "secret-instance-admin", // gitleaks:allow
+        WebServerOptions::default(),
+    )
+    .await;
+    let (cookie, csrf, status_json) =
+        login_scoped_oidc_user(&h, "operator-dir-a", "unleash-operator", &["Direction-A"]).await;
+    assert_eq!(status_json["read_only"], json!(false));
+    let owned = create_scoped_project(&h, &cookie, &csrf, "direction-a", "Projet A").await;
+
+    for op_name in INSTANCE_ADMIN_COMMANDS_FIXTURE {
+        for project_id in [Value::Null, json!(owned)] {
+            let body = json!({
+                "command_id": Uuid::new_v4(), "aggregate_id": Uuid::nil(),
+                "project_id": project_id, "expected_revision": 0, "payload": {}
+            });
+            let (st, _) = post_scoped_api(
+                &h,
+                &cookie,
+                &csrf,
+                "direction-a",
+                &format!("/api/v1/command/{op_name}"),
+                &body,
+            )
+            .await;
+            assert_eq!(st, 403, "{op_name} ({project_id}) must fail closed");
+        }
+    }
+
+    let proj_body = json!({
+        "command_id": Uuid::new_v4(), "aggregate_id": owned, "project_id": owned,
+        "expected_revision": 0,
+        "payload": { "scope_kind": "project", "scope_id": owned.to_string(), "patch": {} }
+    });
+    let (proj_st, proj_txt) = post_scoped_api(
+        &h,
+        &cookie,
+        &csrf,
+        "direction-a",
+        "/api/v1/command/SetSettings",
+        &proj_body,
+    )
+    .await;
+    assert_eq!(proj_st, 200, "project SetSettings failed: {proj_txt}");
+
+    let received: Vec<String> = h
+        .daemon
+        .state
+        .lock()
+        .expect("lock")
+        .received_commands
+        .iter()
+        .map(|cmd| cmd.command_type.clone())
+        .collect();
+    assert_eq!(
+        received,
+        vec![String::from("CreateProject"), String::from("SetSettings")]
+    );
+    h.server.shutdown().await;
+}
+
+/// AUD-P5-UNLEASH-002 : `GET /api/v1/suite/pending-summary` exige `X-Unleash-Workspace`
+/// sur une session OIDC scopée, ignore `InspectRecovery` global sans 403, et isole les tenants.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aud_p5_unleash_002_suite_pending_summary_requires_workspace_and_isolates_tenants() {
+    let h = start_workspace_scoped_oidc_harness(
+        0x2700_5502,
+        "unleash-web-pending-summary",
+        "secret-pending-summary-isolation", // gitleaks:allow
+        WebServerOptions::default(),
+    )
+    .await;
+    let (op_cookie, op_csrf, _) = login_scoped_oidc_user(
+        &h,
+        "operator-multi-ws",
+        "unleash-operator",
+        &["ws-rh", "ws-finance"],
+    )
+    .await;
+    let _p_rh =
+        create_scoped_project(&h, &op_cookie, &op_csrf, "ws-rh", "Projet RH Confidentiel").await;
+    let p_fin = create_scoped_project(
+        &h,
+        &op_cookie,
+        &op_csrf,
+        "ws-finance",
+        "Projet Finance Confidentiel",
+    )
+    .await;
+
+    let (viewer_cookie, _, _) =
+        login_scoped_oidc_user(&h, "viewer-rh", "unleash-viewer", &["ws-rh"]).await;
+    let omitted = h
+        .client
+        .get(format!("{}/api/v1/suite/pending-summary", h.web_base))
+        .header("cookie", &viewer_cookie)
+        .send()
+        .await
+        .expect("omitted");
+    assert_eq!(omitted.status(), 403);
+
+    let foreign = h
+        .client
+        .get(format!("{}/api/v1/suite/pending-summary", h.web_base))
+        .header("cookie", &viewer_cookie)
+        .header("x-unleash-workspace", "ws-finance")
+        .send()
+        .await
+        .expect("foreign");
+    assert_eq!(foreign.status(), 403);
+
+    let scoped = h
+        .client
+        .get(format!("{}/api/v1/suite/pending-summary", h.web_base))
+        .header("cookie", &viewer_cookie)
+        .header("x-unleash-workspace", "ws-rh")
+        .send()
+        .await
+        .expect("scoped");
+    assert_eq!(scoped.status(), 200);
+    let body = scoped.text().await.expect("body");
+    assert!(!body.contains("Projet Finance Confidentiel") && !body.contains(&p_fin.to_string()));
+    assert!(!body.contains("run-company-b") && !body.contains("act-company-b"));
+    assert!(body.contains("Mission Projet RH") || body.contains("Alerte Projet RH"));
+    h.server.shutdown().await;
+}

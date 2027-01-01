@@ -8,9 +8,9 @@ import { TerminalPanel } from "../components/TerminalPanel";
 import { M0_TERMINAL_INITIAL } from "../data/m0Fixtures";
 import { buildSendTerminalInputCommand } from "../ipc/terminalInput";
 import { pushUnleashRoute } from "../ipc/router";
-import { useRuntimeContext } from "../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TerminalProjection, TransportAdapter } from "../ipc/types";
-import { useIpcRead } from "../ipc/useIpcRead";
+import { type Reading, useIpcRead } from "../ipc/useIpcRead";
 import {
   CommandFeedbackBox,
   InlineConfirmDialog,
@@ -229,6 +229,7 @@ export function TerminalsSpace({
 }) {
   const syncBackupsUrl = showActivityHeading || syncUrlActivityTab;
   const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const { t } = useI18n();
   const headingId = useId();
@@ -327,8 +328,8 @@ export function TerminalsSpace({
     [activeProcessCursor],
   );
   const recoveryReq = useMemo<GuiQueryInput | null>(
-    () => (daemonReady ? { project_id: null, payload: {} } : null),
-    [daemonReady],
+    () => (daemonReady && !workspaceScoped ? { project_id: null, payload: {} } : null),
+    [daemonReady, workspaceScoped],
   );
   const processesRead = useIpcRead(
     transport,
@@ -343,6 +344,13 @@ export function TerminalsSpace({
     recoveryReq,
     decodeRecoveryReport,
     recoveryAttempt,
+  );
+  const effectiveRecoveryRead = useMemo<Reading<RecoveryReportView>>(
+    () =>
+      workspaceScoped
+        ? { state: "ready", data: { items: [], truncationWarning: null } }
+        : recoveryRead,
+    [recoveryRead, workspaceScoped],
   );
 
   const processesPageData =
@@ -1846,9 +1854,18 @@ export function TerminalsSpace({
               </Button>
             </div>
           ) : null}
+          {workspaceScoped ? (
+            <p
+              className="space-muted"
+              role="note"
+              data-testid="terminals-recovery-workspace-scope-notice"
+            >
+              {t("workspaceScope.recoveryUnavailable")}
+            </p>
+          ) : null}
           <QueryStateView
-            reading={recoveryRead}
-            emptyCheck={(report) => report.items.length === 0}
+            reading={effectiveRecoveryRead}
+            emptyCheck={(report) => !workspaceScoped && report.items.length === 0}
             emptyLabel={
               recoveryTruncationWarning
                 ? t("ui.spaces.TerminalsSpace.aucune_action_en_issue_incon_0307fd")
@@ -1861,14 +1878,16 @@ export function TerminalsSpace({
           >
             {() =>
               recoveryItems.length === 0 ? (
-                <p
-                  className="space-empty-note"
-                  data-testid="terminals-view-aucune-action-visible-ne-cor"
-                >
-                  {recoveryTruncationWarning
-                    ? t("ui.spaces.TerminalsSpace.aucune_action_visible_ne_cor_a1a4ad")
-                    : t("ui.spaces.TerminalsSpace.aucune_action_en_issue_incon_3ceabe")}
-                </p>
+                workspaceScoped ? null : (
+                  <p
+                    className="space-empty-note"
+                    data-testid="terminals-view-aucune-action-visible-ne-cor"
+                  >
+                    {recoveryTruncationWarning
+                      ? t("ui.spaces.TerminalsSpace.aucune_action_visible_ne_cor_a1a4ad")
+                      : t("ui.spaces.TerminalsSpace.aucune_action_en_issue_incon_3ceabe")}
+                  </p>
+                )
               ) : (
                 <ul className="space-list">
                   {recoveryItems.map((item) => {

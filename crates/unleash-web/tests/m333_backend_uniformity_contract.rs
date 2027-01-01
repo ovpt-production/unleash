@@ -678,6 +678,7 @@ async fn t_m333_outbound_trace_propagation_models_catalog_skills_sync_and_connec
         bearer_token_file: None,
         policy_locked: false,
         cache_ttl: Duration::from_secs(60),
+        platform_shared_profile_ids: Vec::new(),
     };
     let models_svc = ModelsCatalogService::new(models_cfg);
 

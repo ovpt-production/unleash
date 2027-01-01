@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
 import { workflowStateLabel } from "../components/workflows/workflowGraphModel";
-import { useRuntimeContext } from "../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { CatalogDetails, CatalogSteps, branchLabel, dateLabel } from "./catalogPresentation";
@@ -123,6 +123,7 @@ export function WorkspaceIntegration({
 }) {
   useI18n();
   const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const [localReadAttempt, setLocalReadAttempt] = useState(0);
   const effectiveAttempt = attempt + localReadAttempt;
@@ -141,7 +142,7 @@ export function WorkspaceIntegration({
   const policyRead = useIpcRead(
     transport,
     "ReadPolicySummary",
-    request,
+    workspaceScoped ? null : request,
     decodePolicyVersion,
     effectiveAttempt,
   );
@@ -541,7 +542,7 @@ export function WorkspaceIntegration({
             )}
           </div>
         ) : null}
-        {!observedPolicy && policyRead.state !== "loading" ? (
+        {!observedPolicy && (workspaceScoped || policyRead.state !== "loading") ? (
           <label className="space-field">
             <span>{t("ui.spaces.WorkspaceIntegration.version_de_politique_attendu_4110ab")}</span>
             <input

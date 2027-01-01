@@ -379,7 +379,7 @@ async fn m321_suite_pending_summary_and_commands_enforce_hmac_v3_and_return_cano
     assert_eq!(hector_json.hector_params.action, "attach");
     assert_eq!(hector_json.hector_params.inspect, "mission-q4-42");
 
-    // 7. B-07: POST /api/v1/suite/emergency-revoke fails closed without auth (401), requires MFA Step-Up (428) on browser session, and succeeds (200) with X-AIGuard-Step-Up
+    // 7. B-07: POST /api/v1/suite/emergency-revoke fails closed without auth (401), requires MFA Step-Up (428) on browser session, and rejects unverifiable X-AIGuard-Step-Up (401)
     let rev_target = "/api/v1/suite/emergency-revoke";
     let rev_body = serde_json::to_vec(&json!({
         "subject": "m321-owner",
@@ -435,10 +435,10 @@ async fn m321_suite_pending_summary_and_commands_enforce_hmac_v3_and_return_cano
         .expect("no mfa revoke");
     assert_eq!(no_mfa_rev.status().as_u16(), 428);
 
-    // 7d. Authenticated session WITH X-AIGuard-Step-Up -> 200 revoked + audit receipt
+    // 7d. Authenticated session with a non-empty but unverifiable X-AIGuard-Step-Up -> 401
     let (ts7, nonce7, body_sha7, sig7) =
         sign_aiguard_v3(&hmac_key, tenant_id, ws_id, "POST", rev_target, &rev_body);
-    let ok_rev = http
+    let dummy_rev = http
         .post(format!("http://{addr}{rev_target}"))
         .header(http::header::ORIGIN, format!("http://{addr}"))
         .header(crate::CSRF_HEADER_NAME, &csrf_token)
@@ -457,14 +457,8 @@ async fn m321_suite_pending_summary_and_commands_enforce_hmac_v3_and_return_cano
         .body(rev_body)
         .send()
         .await
-        .expect("ok revoke");
-    assert_eq!(ok_rev.status().as_u16(), 200);
-    let rev_json: crate::suite::SuiteEmergencyRevokeResponse =
-        serde_json::from_str(&ok_rev.text().await.expect("rev body")).expect("rev json");
-    assert_eq!(rev_json.app, "unleash");
-    assert_eq!(rev_json.status, "revoked");
-    assert_eq!(rev_json.subject, "m321-owner");
-    assert_eq!(rev_json.revocation_receipt_id, "rev-m321-001");
+        .expect("dummy revoke");
+    assert_eq!(dummy_rev.status().as_u16(), 401);
 
     // 8. R-02: POST /api/v1/suite/workspaces/provision (401 unauth / bad bridge, 201 created, 200 already_exists idempotent)
     let prov_target = "/api/v1/suite/workspaces/provision";
@@ -558,4 +552,255 @@ async fn m321_suite_pending_summary_and_commands_enforce_hmac_v3_and_return_cano
 
     let _ = stop_tx.send(());
     let _ = handle.await;
+}
+
+fn extract_cookie_pair(resp: &reqwest::Response, name: &str) -> Option<String> {
+    resp.headers()
+        .get_all(http::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|raw| {
+            let first = raw.split(';').next()?.trim();
+            first
+                .strip_prefix(&format!("{name}="))
+                .map(|tok| format!("{name}={tok}"))
+        })
+}
+
+async fn start_local_none_server(
+    prefix: &str,
+    options: WebServerOptions,
+) -> (
+    tempfile::TempDir,
+    SocketAddr,
+    String,
+    Arc<WebAppState>,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let dir = tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir()
+        .expect("tempdir");
+    let dist = dir.path().join("dist");
+    std::fs::create_dir_all(&dist).expect("mkdir dist");
+    std::fs::write(dist.join("index.html"), "<!doctype html><html></html>").expect("index");
+    let cfg = WebConfig {
+        listen_addr: "127.0.0.1:0".parse().expect("addr"),
+        auth_mode: AuthMode::None,
+        dist_dir: Some(dist),
+        ..WebConfig::default()
+    };
+    let client_cfg = ClientConfig::new(dir.path().join("daemon.sock"), ClientKind::Gui, "1.0.0");
+    let server = WebServer::bind(cfg, client_cfg, options)
+        .await
+        .expect("bind");
+    let addr = server.local_addr();
+    let launch_token = server
+        .initial_launch_token()
+        .expect("launch token")
+        .as_str()
+        .to_owned();
+    let state = server.control().state;
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(async move {
+        let _ = server
+            .serve_until(async {
+                let _ = stop_rx.await;
+            })
+            .await;
+    });
+    (dir, addr, launch_token, state, stop_tx, handle)
+}
+
+/// Session callers cannot treat a dummy `X-AIGuard-Step-Up` as MFA proof, and
+/// cannot revoke another subject's sessions.
+#[tokio::test]
+async fn emergency_revoke_rejects_dummy_step_up_and_cross_subject() {
+    let (_dir, addr, launch_token, state, stop_tx, handle) =
+        start_local_none_server("m321-emergency-revoke-repro", WebServerOptions::default()).await;
+    let victim = state
+        .sessions
+        .create_or_rotate(None, String::from("oidc:victim-operator"), None)
+        .expect("victim session");
+    let victim_token = victim.created.cookie_token.as_str().to_owned();
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("http client");
+
+    let status_resp = http
+        .get(format!("http://{addr}/api/v1/auth/status"))
+        .header(
+            http::header::AUTHORIZATION,
+            format!("Bearer {launch_token}"),
+        )
+        .send()
+        .await
+        .expect("auth status");
+    let cookie = extract_cookie_pair(&status_resp, crate::LOCAL_SESSION_COOKIE_NAME)
+        .expect("attacker session cookie");
+    let status_json: serde_json::Value =
+        serde_json::from_str(&status_resp.text().await.expect("status body")).expect("status json");
+    let csrf = status_json["csrf_token"].as_str().expect("csrf").to_owned();
+
+    let rev_body = serde_json::to_vec(&json!({
+        "subject": "victim-operator",
+        "confirm_subject": "victim-operator",
+        "reason": "Incident de sécurité critique",
+        "revocation_receipt_id": "rev-repro-001"
+    }))
+    .expect("serialize revoke");
+    let rev_resp = http
+        .post(format!("http://{addr}/api/v1/suite/emergency-revoke"))
+        .header(http::header::ORIGIN, format!("http://{addr}"))
+        .header(http::header::COOKIE, &cookie)
+        .header(crate::CSRF_HEADER_NAME, &csrf)
+        .header(crate::suite::MFA_STEP_UP_HEADER, "dummy-not-mfa")
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(rev_body)
+        .send()
+        .await
+        .expect("dummy step-up revoke");
+
+    let status = rev_resp.status().as_u16();
+    let victim_still_active = state.sessions.get_and_touch(&victim_token).is_some();
+    let _ = stop_tx.send(());
+    let _ = handle.await;
+
+    assert_eq!(status, 401);
+    assert!(victim_still_active);
+}
+
+/// Valid `OVPT_SUITE_BRIDGE_TOKEN` (`X-OVPT-Suite-Bridge-Token` + `X-OVPT-Actor-Sub`)
+/// authorizes cross-subject emergency revocation (`200`) and invalidates victim sessions.
+#[tokio::test]
+async fn emergency_revoke_succeeds_with_valid_suite_bridge_token() {
+    let bridge_secret = "m343-valid-suite-bridge-token-test"; // gitleaks:allow
+    let opts = WebServerOptions {
+        suite_bridge_token: Some(Zeroizing::new(String::from(bridge_secret))),
+        ..WebServerOptions::default()
+    };
+    let (_dir, addr, _launch_token, state, stop_tx, handle) =
+        start_local_none_server("m321-emergency-revoke-bridge", opts).await;
+    let victim = state
+        .sessions
+        .create_or_rotate(None, String::from("oidc:victim-operator"), None)
+        .expect("victim session");
+    let victim_token = victim.created.cookie_token.as_str().to_owned();
+    assert!(state.sessions.get_and_touch(&victim_token).is_some());
+
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("http client");
+    let rev_body = serde_json::to_vec(&json!({
+        "subject": "victim-operator",
+        "confirm_subject": "victim-operator",
+        "reason": "Compromission de poste confirmée par SOC",
+        "revocation_receipt_id": "rev-bridge-200"
+    }))
+    .expect("serialize revoke");
+    let rev_resp = http
+        .post(format!("http://{addr}/api/v1/suite/emergency-revoke"))
+        .header(http::header::ORIGIN, format!("http://{addr}"))
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(crate::suite::SUITE_BRIDGE_TOKEN_HEADER, bridge_secret)
+        .header(crate::suite::SUITE_ACTOR_SUB_HEADER, "aiguard-sec-admin")
+        .body(rev_body)
+        .send()
+        .await
+        .expect("valid bridge revoke");
+
+    assert_eq!(rev_resp.status().as_u16(), 200);
+    let rev_json: crate::suite::SuiteEmergencyRevokeResponse =
+        serde_json::from_str(&rev_resp.text().await.expect("body")).expect("json");
+    assert_eq!(rev_json.status, "revoked");
+    assert_eq!(rev_json.subject, "victim-operator");
+    assert_eq!(rev_json.actor_sub, "aiguard-sec-admin");
+    assert_eq!(rev_json.sessions_revoked, 1);
+    assert_eq!(rev_json.revocation_receipt_id, "rev-bridge-200");
+    assert!(
+        state.sessions.get_and_touch(&victim_token).is_none(),
+        "victim session must be revoked after valid bridge emergency-revoke"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = handle.await;
+}
+
+/// `PersistentConfinedUi` dedicated single-workspace pods keep access to instance admin
+/// commands (`SetSettings` user/default) and catalog queries (`#120` & `#123` exemptions).
+#[tokio::test]
+async fn persistent_confined_ui_is_exempt_from_multi_tenant_instance_admin_block() {
+    let dir = tempfile::Builder::new()
+        .prefix("m343-confined-exempt")
+        .tempdir()
+        .expect("tempdir");
+    let hmac_key = [0x55u8; 32];
+    let key_file = dir.path().join("aiguard.key");
+    std::fs::write(&key_file, hex::encode(hmac_key)).expect("write key");
+    std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    let tenant_id = uuid::Uuid::new_v4();
+    let ws_id = uuid::Uuid::new_v4();
+    let cfg = WebConfig {
+        listen_addr: "127.0.0.1:0".parse().expect("addr"),
+        auth_mode: AuthMode::PersistentConfinedUi,
+        auth: crate::config::WebAuthConfig {
+            persistent_confined_ui: Some(crate::config::PersistentConfinedUiConfig {
+                workspace_id: ws_id,
+                tenant_id,
+                owner_principal_id: String::from("confined-owner"),
+                proxy_auth_key_file: key_file,
+                workspace_label: Some(String::from("Atelier Confiné")),
+                return_url: None,
+                model_profile_id: None,
+                c14_relay_configured: false,
+                allow_local_api_keys: true,
+                max_clock_skew_secs: 60,
+                expected_generation: Some(1),
+                data_workspace_id: None,
+                data_workspace_slug: Some(String::from("ws-confined")),
+                data_workspace_label: Some(String::from("WS Confiné")),
+                allow_public_workspace_read: false,
+            }),
+            ..crate::config::WebAuthConfig::default()
+        },
+        ..WebConfig::default()
+    };
+    let client_cfg = ClientConfig::new(dir.path().join("missing.sock"), ClientKind::Gui, "1.0.0");
+    let server = WebServer::bind(cfg, client_cfg, WebServerOptions::default())
+        .await
+        .expect("bind");
+    let state = server.control().state;
+    assert!(is_dedicated_confined_workspace(&state));
+    assert!(is_workspace_global_query(
+        &state,
+        OperationName::ListProviderProfiles
+    ));
+    assert!(is_workspace_global_command(
+        &state,
+        OperationName::SetSettings
+    ));
+    let mut cmd = GuiCommandInput {
+        command_id: uuid::Uuid::new_v4().into(),
+        aggregate_id: uuid::Uuid::nil(),
+        project_id: None,
+        expected_revision: 0,
+        payload: serde_json::Map::new(),
+    };
+    assert!(
+        authorize_command_workspace(
+            &state,
+            "ws-confined",
+            OperationName::SetSettings,
+            &mut cmd,
+            "aiguard:confined-owner",
+        )
+        .await
+        .is_ok(),
+        "PersistentConfinedUi must allow SetSettings without multi-tenant 403"
+    );
 }

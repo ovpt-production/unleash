@@ -6,7 +6,7 @@ import { ExternalLink, Lock } from "lucide-react";
 import { SmartField } from "../../components/SmartField";
 import { FilterableSelect } from "../../components/ui/FilterableSelect";
 import { isEnterprisePolicyLocked, resolveAiGuardProvidersUrl } from "../../ipc/enterpriseCatalog";
-import { useRuntimeContext } from "../../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
 import { newUuid } from "../../ipc/uuid";
@@ -67,6 +67,7 @@ function decodeConnectorTargets(value: unknown) {
 export function NativeSecretsSettings({ transport }: { transport: TransportAdapter }) {
   useI18n();
   const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const managedModelsOnly =
     !runtime.allowLocalApiKeys ||
@@ -110,11 +111,11 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
   const connectors = useIpcRead(
     transport,
     "ListConnectorAccounts",
-    targetPreset === "connector" ? emptyReq : null,
+    targetPreset === "connector" && !workspaceScoped ? emptyReq : null,
     decodeConnectorTargets,
     attempt + connectorsAttempt,
   );
-  const connectorOptions = connectors.state === "ready" ? connectors.data : [];
+  const connectorOptions = !workspaceScoped && connectors.state === "ready" ? connectors.data : [];
   const secretRefsRead = useIpcRead(
     transport,
     "GetSecretReferenceStatus",
@@ -417,7 +418,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               }}
               testIdPrefix="native-secrets-settings-fselect-item-l383"
             />
-            {targetPreset === "connector" ? (
+            {targetPreset === "connector" && !workspaceScoped ? (
               <SmartField
                 label={t("ui.spaces.settings.NativeSecretsSettings.compte_notion_5f12f8")}
                 value={connectors.state === "ready" ? connectorTargetId : ""}
@@ -453,7 +454,15 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               />
             ) : null}
           </div>
-          {targetPreset === "connector" && connectors.state === "loading" ? (
+          {targetPreset === "connector" && workspaceScoped ? (
+            <p
+              role="note"
+              className="space-muted space-mt-1"
+              data-testid="notion-connectors-workspace-scope-notice"
+            >
+              {t("workspaceScope.connectorsUnavailable")}
+            </p>
+          ) : targetPreset === "connector" && connectors.state === "loading" ? (
             <p
               role="status"
               className="space-muted space-mt-1"

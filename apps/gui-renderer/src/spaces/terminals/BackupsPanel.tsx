@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { formatLocalizedTimeString, getDateTimeFormatter } from "../../i18n/formatters";
 import { SmartField } from "../../components/SmartField";
-import { useRuntimeContext } from "../../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
 import { newUuid } from "../../ipc/uuid";
@@ -229,6 +229,7 @@ export function BackupsPanel({
 }) {
   const { t } = useI18n();
   const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const [attempt, setAttempt] = useState(0);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
@@ -264,7 +265,7 @@ export function BackupsPanel({
 
   const backupEventsReq = useMemo<GuiQueryInput | null>(
     () =>
-      daemonReady
+      daemonReady && !workspaceScoped
         ? {
             project_id: null,
             payload: {
@@ -274,7 +275,7 @@ export function BackupsPanel({
             },
           }
         : null,
-    [daemonReady, pagination],
+    [daemonReady, pagination, workspaceScoped],
   );
 
   const knownBackupsRead = useIpcRead(
@@ -357,10 +358,10 @@ export function BackupsPanel({
 
   const backupManifestReq = useMemo<GuiQueryInput | null>(
     () =>
-      daemonReady && effectiveBackupId && isValidUuid(effectiveBackupId)
+      daemonReady && !workspaceScoped && effectiveBackupId && isValidUuid(effectiveBackupId)
         ? { project_id: null, payload: { backup_id: effectiveBackupId } }
         : null,
-    [daemonReady, effectiveBackupId],
+    [daemonReady, effectiveBackupId, workspaceScoped],
   );
   const backupManifestRead = useIpcRead(
     transport,
@@ -740,6 +741,28 @@ export function BackupsPanel({
       t("ui.spaces.terminals.BackupsPanel.validation_recommandee_avant_ea1e4e"));
   const pinnedDigest =
     pinnedManifest?.manifestDigest ?? restoreConfirmTarget?.manifestDigest ?? null;
+
+  if (workspaceScoped) {
+    return (
+      <section
+        className="panel-card space-panel"
+        aria-label={t("ui.spaces.TerminalsSpace.sauvegardes_et_restauration_3a551b")}
+      >
+        {showHeading ? (
+          <h3 className="panel-title">
+            {t("ui.spaces.TerminalsSpace.sauvegardes_et_restauration_3a551b")}
+          </h3>
+        ) : null}
+        <div
+          className="ui-wizard-info-box"
+          role="note"
+          data-testid="backups-workspace-scope-notice"
+        >
+          {t("workspaceScope.backupsUnavailable")}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section

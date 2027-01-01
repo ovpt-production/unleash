@@ -1480,6 +1480,7 @@ class ContainerHardeningTests(unittest.TestCase):
             self.assertIn("UNLEASH_MYSQL_PASSWORD_FILE", env_map)
             self.assertIn("UNLEASH_MYSQL_TLS_CA_FILE", env_map)
             self.assertIn("UNLEASH_HA_ADVERTISE_WEB_URL", env_map)
+            self.assertEqual(env_map.get("UNLEASH_HA_ADVERTISE_WEB_URL"), "https://$(POD_IP):7432")
             self.assertNotIn("UNLEASH_NATS_URL", env_map)
             # INV-052: unleashd never mounts OIDC/HMAC secret tmpfs.
             unleashd_mounts = {m["name"] for m in unleashd_ctr.get("volumeMounts", [])}

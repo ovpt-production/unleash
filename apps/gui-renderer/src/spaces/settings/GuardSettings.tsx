@@ -14,7 +14,7 @@ import {
   isK8sManagedWorkspace,
   resolveAiGuardConsoleUrl,
 } from "../../ipc/enterpriseCatalog";
-import { useRuntimeContext } from "../../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../../ipc/runtimeContext";
 import { formatReadableWorkspaceLabel, formatWorkspaceScopeTooltip } from "../../ipc/webBridge";
 import type {
   GuiQueryInput,
@@ -575,7 +575,8 @@ function parseBoundedInt(raw: string, min: number, max: number): number | null {
 
 export function GuardSettings({ transport }: { transport: TransportAdapter }) {
   useI18n();
-  const { dataWorkspaceScope, persistentWorkspace, remoteSession } = useRuntimeContext();
+  const runtime = useRuntimeContext();
+  const { dataWorkspaceScope, persistentWorkspace, remoteSession } = runtime;
   const readOnlySession = remoteSession?.read_only === true;
   const isEnterpriseMode =
     isEnterprisePolicyLocked(remoteSession) ||
@@ -653,18 +654,25 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
     [activeProject, effectivePolicyScopeKind],
   );
 
-  const guardRead = useIpcRead(transport, "ReadGuardHealth", emptyReq, decodeGuardHealth, attempt);
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
+  const guardRead = useIpcRead(
+    transport,
+    "ReadGuardHealth",
+    workspaceScoped ? null : emptyReq,
+    decodeGuardHealth,
+    attempt,
+  );
   const policyRead = useIpcRead(
     transport,
     "ReadPolicySummary",
-    policyReq,
+    workspaceScoped ? null : policyReq,
     decodePolicySummary,
     attempt,
   );
   const recoveryApprovalsRead = useIpcRead(
     transport,
     "InspectRecovery",
-    emptyReq,
+    workspaceScoped ? null : emptyReq,
     decodePendingApprovals,
     attempt,
   );
@@ -729,7 +737,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
         setExaminedApprovalId(null);
         setApprovalReason("");
         refresh();
-        if (conflictedId) {
+        if (conflictedId && !workspaceScoped) {
           void transport
             .executeQuery("InspectRecovery", { project_id: null, payload: {} })
             .then((resp) => {
@@ -904,10 +912,15 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
       return null;
     }
     if (subjectKind === "provider_account") {
+      if (workspaceScoped) {
+        return activeProject
+          ? { project_id: activeProject, payload: { limit: 50, after_profile_id: null } }
+          : null;
+      }
       return { project_id: null, payload: { limit: 50, after_profile_id: null } };
     }
     if (subjectKind === "connector_account") {
-      return { project_id: null, payload: {} };
+      return workspaceScoped ? null : { project_id: null, payload: {} };
     }
     if (subjectKind === "actor" || subjectKind === "client") {
       return { project_id: null, payload: { page_size: 50 } };
@@ -916,7 +929,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
       return null;
     }
     return { project_id: activeProject, payload: {} };
-  }, [activeProject, isEnterpriseMode, subjectKind, suspendOpen]);
+  }, [activeProject, isEnterpriseMode, subjectKind, suspendOpen, workspaceScoped]);
   const decodeSubjectsForKind = useCallback(
     (value: unknown) => decodeSubjectDirectory(subjectKind, value),
     [subjectKind],
@@ -1017,6 +1030,24 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
   const examinedWorkspaceBadge = examinedApproval
     ? resolveItemWorkspaceBadge(examinedApproval)
     : null;
+
+  if (workspaceScoped) {
+    return (
+      <section
+        className="panel-card space-panel"
+        aria-label={t("ui.spaces.settings.GuardSettings.politiques_ai_guard_et_isola_16bb66")}
+      >
+        <div className="panel-header">
+          <div>
+            <h3 className="panel-title">{t("workspaceScope.guardIsolated")}</h3>
+          </div>
+        </div>
+        <div className="ui-wizard-info-box" role="note" data-testid="guard-workspace-scope-notice">
+          {t("workspaceScope.instanceAdminUnavailable")}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section

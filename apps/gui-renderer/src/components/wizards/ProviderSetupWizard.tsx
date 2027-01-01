@@ -32,7 +32,7 @@ import {
   type ProviderProfileRow,
 } from "../../ipc/providerProfileViews";
 import { probeReasonLabel } from "../../ipc/providerProbePresentation";
-import { useRuntimeContext } from "../../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../../ipc/runtimeContext";
 import type { CommandReceipt, GuiCommandInput, TransportAdapter } from "../../ipc/types";
 import { usdToMicros } from "../../ipc/usdAmount";
 import { newUuid } from "../../ipc/uuid";
@@ -357,6 +357,7 @@ function ProviderSetupWizardSession({
 }) {
   const { t } = useI18n();
   const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const step2ErrorId = useId();
   const isEnterpriseLocked =
     isEnterprisePolicyLocked(runtime.remoteSession) ||
@@ -1280,6 +1281,10 @@ function ProviderSetupWizardSession({
   }
 
   async function handleTestAndDetect() {
+    if (workspaceScoped) {
+      setProbeFeedback({ kind: "error", message: t("workspaceScope.instanceAdminUnavailable") });
+      return;
+    }
     if (
       probingLockRef.current ||
       probeFeedback.kind === "probing" ||

@@ -62,8 +62,8 @@ use crate::auth::{
 use crate::config::{AuthMode, LoadedTlsMaterial, NormalizedOrigin, ValidatedConfig, WebConfig};
 use crate::error::{HttpApiError, WebError};
 use crate::ha_relay::{
-    HaDaemonStatus, HaRelayAuth, build_relay_http_client, forward_to_leader, has_relay_hop_header,
-    is_leader_relayed_api_path,
+    HaDaemonStatus, HaRelayAuth, HaRelayClientPool, forward_to_leader, has_relay_hop_header,
+    is_https_leader_web_url, is_leader_relayed_api_path,
 };
 use crate::models_catalog::{ModelsCatalogConfig, ModelsCatalogService};
 use crate::problem::{
@@ -143,6 +143,9 @@ pub struct WorkspaceRuntimeOptions {
     pub ca_cert_file: Option<PathBuf>,
     /// Surcharge `UNLEASH_ENTERPRISE_POLICY_LOCKED`.
     pub enterprise_policy_locked: Option<bool>,
+    /// Surcharge `UNLEASH_PLATFORM_SHARED_PROFILE_IDS` (profils plateforme sans secret
+    /// autorisés en lecture seule sous session scopée par workspace, ex. Airgap).
+    pub platform_shared_profile_ids: Option<Vec<uuid::Uuid>>,
 }
 
 /// Options d'exécution injectables de [`WebServer`] (notamment pour les tests déterministes).
@@ -171,6 +174,8 @@ pub struct WebServerOptions {
     pub workspace_runtime: Option<WorkspaceRuntimeOptions>,
     /// Certificat CA PEM optionnel utilisé par le client HTTP de relais Standby → Leader (`HYP-UNL-009`).
     pub ha_relay_ca_pem: Option<Vec<u8>>,
+    /// Surcharge optionnelle de `OVPT_SUITE_BRIDGE_TOKEN` (tests déterministes sans mutation env).
+    pub suite_bridge_token: Option<Zeroizing<String>>,
     /// Configuration `MySQL` 8.4 TLS optionnelle du registre partagé de sessions (`HYP-UNL-009`).
     /// Lorsque omise et `session_revocation_backend = "mysql"`, résolue depuis `UNLEASH_MYSQL_*`.
     #[cfg(feature = "mysql")]
@@ -191,6 +196,7 @@ impl Default for WebServerOptions {
             keyring: None,
             workspace_runtime: None,
             ha_relay_ca_pem: None,
+            suite_bridge_token: None,
             #[cfg(feature = "mysql")]
             mysql_session_config: None,
         }
@@ -222,7 +228,11 @@ impl fmt::Debug for WebServerOptions {
             )
             .field("custom_keyring", &self.keyring.is_some())
             .field("workspace_runtime", &self.workspace_runtime)
-            .field("ha_relay_ca_configured", &self.ha_relay_ca_pem.is_some());
+            .field("ha_relay_ca_configured", &self.ha_relay_ca_pem.is_some())
+            .field(
+                "suite_bridge_token_configured",
+                &self.suite_bridge_token.is_some(),
+            );
         #[cfg(feature = "mysql")]
         s.field("mysql_session_config", &self.mysql_session_config);
         s.finish()
@@ -257,6 +267,10 @@ struct WebAppState {
     has_untagged_projects: Arc<AtomicBool>,
     /// Service de découverte dynamique des modèles (`GET /api/v1/models`, `UX-26`).
     models_catalog: Arc<ModelsCatalogService>,
+    /// Allowlist explicite de profils plateforme sans secret partagés en lecture seule (Airgap).
+    platform_shared_profile_ids: Vec<uuid::Uuid>,
+    /// Surcharge optionnelle de `OVPT_SUITE_BRIDGE_TOKEN` (tests déterministes).
+    suite_bridge_token_override: Option<Zeroizing<String>>,
     /// Service de lecture PVC et synchronisation pull des compétences AIFM (`UX-27`).
     skills_sync: Arc<SkillsSyncService>,
     /// Répertoire de travail persistant monté (`WORKSPACE_DIR` / `UNLEASH_WORKSPACE_DIR`, `UX-27`).
@@ -273,8 +287,8 @@ struct WebAppState {
     keyring: Arc<dyn KeyringPort>,
     /// Authentificateur HMAC-SHA256 du relais interne Standby → Leader (`HYP-UNL-009`).
     ha_relay_auth: Option<HaRelayAuth>,
-    /// Client HTTP borné dédié au relais Standby → Leader (`HYP-UNL-009`).
-    ha_relay_client: Option<reqwest::Client>,
+    /// Pool borné de clients HTTPS dédié au relais Standby → Leader (`HYP-UNL-009`).
+    ha_relay_client: Option<HaRelayClientPool>,
     heartbeat_interval: Duration,
     body_read_timeout: Duration,
     max_concurrent_connections: usize,
@@ -414,9 +428,9 @@ impl WebServer {
                 let relay_auth = HaRelayAuth::derive_from_signing_key(signing_key);
                 let ca_pem = options
                     .ha_relay_ca_pem
-                    .as_deref()
-                    .or(validated.oidc_ca_pem.as_deref());
-                let relay_client = build_relay_http_client(ca_pem).map_err(WebError::Server)?;
+                    .clone()
+                    .or_else(|| validated.oidc_ca_pem.clone());
+                let relay_client = HaRelayClientPool::new(ca_pem).map_err(WebError::Server)?;
                 (Some(relay_auth), Some(relay_client))
             } else {
                 (None, None)
@@ -1057,10 +1071,6 @@ const fn http_status_error_code(status: u16) -> &'static str {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Pipeline d'entrée HTTP fail-closed : relais HA, Host, loopback, AI-Guard HMAC, HTTPS et CSRF"
-)]
 async fn handle_request_inner(
     req: Request<Incoming>,
     peer_addr: SocketAddr,
@@ -1089,48 +1099,21 @@ async fn handle_request_inner(
 
     // 0. Relais interne authentifié Standby -> Leader (`HYP-UNL-009`) : toute requête portant
     //    `X-Unleash-HA-Hop` doit présenter une signature HMAC-SHA256 valide dérivée de
-    //    `session_signing_key_file`, sinon rejet fail-closed immédiat `403`.
-    let verified_ha_relay_secure = if has_relay_hop_header(req.headers()) {
-        let Some(ref relay_auth) = state.ha_relay_auth else {
-            return build_error_response(
-                &HttpApiError::forbidden("Relais HA interne non configuré sur cette instance."),
-                peer.is_secure,
-            );
+    //    `session_signing_key_file`, liée au corps et au nonce, sinon rejet fail-closed `403`.
+    let (incoming_req, hop_web_req, verified_ha_relay_secure) =
+        match verify_incoming_ha_relay_hop(req, &method, &path, &path_and_query, &mut peer, &state)
+            .await
+        {
+            Ok(outcome) => outcome,
+            Err(resp) => return resp,
         };
-        match relay_auth.verify_hop(
-            req.headers(),
-            &method,
-            &path_and_query,
-            chrono::Utc::now().timestamp(),
-        ) {
-            Ok(relay_is_secure) => {
-                if relay_is_secure {
-                    peer.is_secure = true;
-                }
-                Some(relay_is_secure)
-            }
-            Err(reason) => {
-                tracing::warn!(
-                    event = "ha_relay.signature_rejected",
-                    error_code = "HA_RELAY_SIGNATURE_REJECTED",
-                    client_ip = %peer.client_ip,
-                    path = %path,
-                    reason,
-                    "Requête portant X-Unleash-HA-Hop rejetée (signature HMAC invalide ou expirée)"
-                );
-                return build_error_response(
-                    &HttpApiError::forbidden("Signature de relais HA interne refusée."),
-                    peer.is_secure,
-                );
-            }
-        }
-    } else {
-        None
-    };
+
+    let (request_headers, request_path) =
+        extract_request_headers_and_path(incoming_req.as_ref(), hop_web_req.as_ref());
 
     // 1. Validation anti-DNS-rebinding (`Host`) avant toute authentification ou routage.
     if let Err(err) = validate_host_header_for_mode(
-        req.headers(),
+        &request_headers,
         state.public_origin.as_ref(),
         state.bound_addr,
         is_persistent_confined || verified_ha_relay_secure.is_some(),
@@ -1138,7 +1121,7 @@ async fn handle_request_inner(
         tracing::warn!(
             error_code = "HOST_HEADER_REJECTED",
             client_ip = %peer.client_ip,
-            path = %req.uri().path(),
+            path = %request_path,
             "Requête rejetée par garde Host anti-DNS-rebinding"
         );
         return build_error_response(&err, peer.is_secure);
@@ -1146,12 +1129,12 @@ async fn handle_request_inner(
 
     // 1b. En mode `auth_mode = "none"` local (allow_unauthenticated_remote = false),
     //     refuser fail-closed toute requête hors loopback ou relayée par un reverse proxy distant.
-    if is_local_none_off_loopback(req.headers(), &peer, &state) {
+    if is_local_none_off_loopback(&request_headers, &peer, &state) {
         tracing::warn!(
             error_code = "AUTH_LOOPBACK_REQUIRED",
             peer_ip = %peer.peer_addr.ip(),
             client_ip = %peer.client_ip,
-            path = %req.uri().path(),
+            path = %request_path,
             "Requête refusée fail-closed : auth_mode=none strictement réservé au loopback direct"
         );
         return build_error_response(
@@ -1166,11 +1149,19 @@ async fn handle_request_inner(
     //     (méthode + cible filaire + SHA-256 du corps + génération + nonce unique anti-rejeu)
     //     UNE SEULE FOIS sur toute requête hors sondes de santé/prêteté (`/healthz`, `/readyz`,
     //     `/api/v1/healthz`, `/api/v1/readyz`, `M310-07`) et métadonnée de version (`/api/version`).
-    let req =
-        match authenticate_persistent_confined_request(&method, &path, req, &peer, &state).await {
-            Ok(wrapped) => wrapped,
-            Err(resp) => return resp,
-        };
+    let req = match finalize_incoming_web_request(
+        &method,
+        &path,
+        incoming_req,
+        hop_web_req,
+        &peer,
+        &state,
+    )
+    .await
+    {
+        Ok(wrapped) => wrapped,
+        Err(resp) => return resp,
+    };
 
     // 2. Politique HTTPS obligatoire hors loopback / public_origin HTTPS.
     if state.https_required && !peer.is_secure {
@@ -1215,6 +1206,117 @@ fn strip_configured_base_path(raw_path: &str, base_path: Option<&str>) -> String
         return rest.to_owned();
     }
     raw_path.to_owned()
+}
+
+type VerifiedHaRelayHopOutcome = (Option<Request<Incoming>>, Option<WebRequest>, Option<bool>);
+
+async fn verify_incoming_ha_relay_hop(
+    req: Request<Incoming>,
+    method: &Method,
+    path: &str,
+    path_and_query: &str,
+    peer: &mut PeerContext,
+    state: &WebAppState,
+) -> Result<VerifiedHaRelayHopOutcome, Response<BoxBody<Bytes, std::io::Error>>> {
+    if !has_relay_hop_header(req.headers()) {
+        return Ok((Some(req), None, None));
+    }
+    let Some(ref relay_auth) = state.ha_relay_auth else {
+        return Err(build_error_response(
+            &HttpApiError::forbidden("Relais HA interne non configuré sur cette instance."),
+            peer.is_secure,
+        ));
+    };
+    let (parts, incoming) = req.into_parts();
+    let max_bytes = max_body_bytes_for_route(method, path);
+    let body_bytes =
+        read_bounded_incoming(&parts.headers, incoming, max_bytes, state.body_read_timeout)
+            .await
+            .map_err(|err| build_error_response(&err, peer.is_secure))?;
+    match relay_auth.verify_hop(
+        &parts.headers,
+        method,
+        path_and_query,
+        chrono::Utc::now().timestamp(),
+        &body_bytes,
+    ) {
+        Ok(relay_is_secure) => {
+            if relay_is_secure {
+                peer.is_secure = true;
+            }
+            Ok((
+                None,
+                Some(WebRequest {
+                    parts,
+                    body: RequestBody::Buffered(body_bytes),
+                    verified_aiguard: None,
+                }),
+                Some(relay_is_secure),
+            ))
+        }
+        Err(reason) => {
+            tracing::warn!(
+                event = "ha_relay.signature_rejected",
+                error_code = "HA_RELAY_SIGNATURE_REJECTED",
+                client_ip = %peer.client_ip,
+                path = %path,
+                reason,
+                "Requête portant X-Unleash-HA-Hop rejetée (signature HMAC invalide, rejouée ou expirée)"
+            );
+            Err(build_error_response(
+                &HttpApiError::forbidden("Signature de relais HA interne refusée."),
+                peer.is_secure,
+            ))
+        }
+    }
+}
+
+fn extract_request_headers_and_path(
+    incoming_req: Option<&Request<Incoming>>,
+    hop_web_req: Option<&WebRequest>,
+) -> (HeaderMap, String) {
+    if let Some(incoming) = incoming_req {
+        (incoming.headers().clone(), incoming.uri().path().to_owned())
+    } else if let Some(wrapped) = hop_web_req {
+        (wrapped.headers().clone(), wrapped.uri().path().to_owned())
+    } else {
+        (HeaderMap::new(), String::from("/"))
+    }
+}
+
+async fn finalize_incoming_web_request(
+    method: &Method,
+    path: &str,
+    incoming_req: Option<Request<Incoming>>,
+    hop_web_req: Option<WebRequest>,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Result<WebRequest, Response<BoxBody<Bytes, std::io::Error>>> {
+    if let Some(mut hop_req) = hop_web_req {
+        if let AuthRuntime::PersistentConfinedUi(ref proxy_auth) = state.auth {
+            let body_bytes = match &hop_req.body {
+                RequestBody::Buffered(bytes) => bytes.clone(),
+                RequestBody::Incoming(_) => Vec::new(),
+            };
+            let target = hop_req
+                .uri()
+                .path_and_query()
+                .map_or("/", http::uri::PathAndQuery::as_str)
+                .to_owned();
+            let verified = proxy_auth
+                .verify_request(method, &target, hop_req.headers(), &body_bytes)
+                .map_err(|err| build_error_response(&err, peer.is_secure))?;
+            hop_req.verified_aiguard = Some(verified);
+        }
+        return Ok(hop_req);
+    }
+    let Some(incoming) = incoming_req else {
+        return Err(build_error_response(
+            &HttpApiError::forbidden("Relais HA interne : requête incomplète."),
+            peer.is_secure,
+        ));
+    };
+    authenticate_persistent_confined_request(method, path, incoming, peer, state).await
 }
 
 fn enforce_csrf_origin_gate(
@@ -1479,7 +1581,7 @@ async fn enforce_standby_relay_auth_gate(
         return Ok(());
     }
     let require_csrf = *method == Method::POST;
-    let require_workspace = !matches!(path, "/api/v1/operations" | "/api/v1/suite/pending-summary");
+    let require_workspace = path != "/api/v1/operations";
     require_authenticated_session_with_workspace(
         req.headers(),
         req.verified_aiguard.as_ref(),
@@ -1545,7 +1647,7 @@ async fn relay_to_leader_with_retry(
     verified_aiguard: Option<crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
     mut ha: HaDaemonStatus,
     relay_auth: &HaRelayAuth,
-    relay_client: &reqwest::Client,
+    relay_client: &HaRelayClientPool,
     peer: &PeerContext,
     state: &WebAppState,
 ) -> StandbyRelayOutcome {
@@ -1569,6 +1671,7 @@ async fn relay_to_leader_with_retry(
         }
         if ha.ha_leader_healthy
             && let Some(ref leader_url) = ha.ha_leader_web_url
+            && is_https_leader_web_url(leader_url)
         {
             match forward_to_leader(
                 relay_client,
@@ -1963,7 +2066,7 @@ fn build_web_app_state(
     auth: AuthRuntime,
     sessions: Arc<SessionStore>,
     ha_relay_auth: Option<HaRelayAuth>,
-    ha_relay_client: Option<reqwest::Client>,
+    ha_relay_client: Option<HaRelayClientPool>,
     is_native_tls: bool,
     bound_addr: SocketAddr,
     shutdown_rx: watch::Receiver<bool>,
@@ -2001,6 +2104,10 @@ fn build_web_app_state(
             .and_then(|pc| pc.return_url.as_deref()),
         is_persistent_confined,
     );
+    let platform_shared_profile_ids = runtime_ctx
+        .models_catalog
+        .platform_shared_profile_ids()
+        .to_vec();
     Arc::new(WebAppState {
         config: validated.config,
         public_origin: validated.public_origin,
@@ -2035,6 +2142,8 @@ fn build_web_app_state(
         workspace_projects_hydrated: Arc::new(AtomicBool::new(false)),
         has_untagged_projects: Arc::new(AtomicBool::new(false)),
         models_catalog: runtime_ctx.models_catalog,
+        platform_shared_profile_ids,
+        suite_bridge_token_override: options.suite_bridge_token,
         skills_sync: runtime_ctx.skills_sync,
         workspace_dir: runtime_ctx.workspace_dir,
         storage_limit_mib: runtime_ctx.storage_limit_mib,
@@ -2087,12 +2196,14 @@ where
         .or_else(|| resolve_storage_limit_mib_from_lookup(&lookup_env));
     let ai_guard_providers_url =
         resolve_ai_guard_providers_url(ws_opts.ai_guard_providers_url.as_deref(), return_url);
-    let models_catalog = Arc::new(ModelsCatalogService::new(ModelsCatalogConfig::from_env(
+    let models_catalog = Arc::new(ModelsCatalogService::new(ModelsCatalogConfig::from_lookup(
         ws_opts.models_catalog_url,
         ws_opts.mtls_dir.clone(),
         ws_opts.ca_cert_file.clone(),
         ws_opts.enterprise_policy_locked,
+        ws_opts.platform_shared_profile_ids,
         is_persistent_confined,
+        &lookup_env,
     )));
     // AUI-3846 : préserver la priorité canonique `ws_opts.skills_dir` > `UNLEASH_SKILLS_DIR`
     // > `<workspace_dir>/.unleash/skills` (ne jamais promouvoir le dossier dérivé en surcharge).
@@ -3125,26 +3236,108 @@ async fn sync_workspace_projects(state: &WebAppState, force_refresh: bool) {
     }
 }
 
-/// Requêtes système globales sans données tenant/projet (RBH-002).
+/// Santé nœud et catalogues produit sans données tenant (`RBH-002`, `AUD-P5-UNLEASH-002`).
 #[must_use]
-const fn is_workspace_global_query(op: OperationName) -> bool {
+const fn is_workspace_node_health_query(op: OperationName) -> bool {
     matches!(
         op,
         OperationName::GetDaemonStatus
             | OperationName::GetHealth
             | OperationName::GetClientCapabilities
-            | OperationName::InspectRecovery
+            | OperationName::ListGuidedTemplates
+    )
+}
+
+/// Catalogues / réglages d'instance historiquement traités comme globaux (`RBH-002`).
+/// Ils exposent des données tenant dès qu'un même `unleashd` sert plusieurs entreprises.
+#[must_use]
+const fn is_instance_catalog_query(op: OperationName) -> bool {
+    matches!(
+        op,
+        OperationName::InspectRecovery
             | OperationName::ReadGuardHealth
             | OperationName::ReadPolicySummary
             | OperationName::ReadSettings
             | OperationName::ListProviderProfiles
             | OperationName::GetProviderProfile
-            | OperationName::ListGuidedTemplates
             | OperationName::ListConnectorAccounts
             | OperationName::GetConnectorAccount
             | OperationName::GetAccountConnection
             | OperationName::GetBackupManifest
     )
+}
+
+/// Requêtes d'instance sans prédicat projet/workspace côté store : un `project_id`
+/// d'enveloppe ne les rend pas isolables (`AUD-P5-UNLEASH-002`).
+#[must_use]
+const fn is_unscopable_instance_query(op: OperationName) -> bool {
+    matches!(
+        op,
+        OperationName::InspectRecovery
+            | OperationName::ReadGuardHealth
+            | OperationName::ReadPolicySummary
+            | OperationName::ListConnectorAccounts
+            | OperationName::GetConnectorAccount
+            | OperationName::GetAccountConnection
+            | OperationName::GetBackupManifest
+    )
+}
+
+/// UI confinée d'atelier dédié : le store local appartient à un seul workspace.
+#[must_use]
+fn is_dedicated_confined_workspace(state: &WebAppState) -> bool {
+    matches!(state.auth, AuthRuntime::PersistentConfinedUi(_))
+}
+
+/// Requêtes autorisées sans `project_id` sous session scopée par workspace.
+#[must_use]
+fn is_workspace_global_query(state: &WebAppState, op: OperationName) -> bool {
+    is_workspace_node_health_query(op)
+        || (is_dedicated_confined_workspace(state) && is_instance_catalog_query(op))
+}
+
+/// Autorise uniquement `GetProviderProfile(project_id: None)` pour un `profile_id` explicitement
+/// listé dans `state.platform_shared_profile_ids` (profil plateforme sans secret Airgap).
+#[must_use]
+fn is_allowed_platform_shared_profile_get(
+    state: &WebAppState,
+    op: OperationName,
+    input_project_id: Option<ProjectId>,
+    payload: &serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    if op != OperationName::GetProviderProfile
+        || input_project_id.is_some()
+        || state.platform_shared_profile_ids.is_empty()
+    {
+        return false;
+    }
+    payload
+        .get("profile_id")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|raw| uuid::Uuid::parse_str(raw.trim()).ok())
+        .is_some_and(|pid| state.platform_shared_profile_ids.contains(&pid))
+}
+
+/// Contrôle défense en profondeur sur la réponse `GetProviderProfile(project_id: None)` :
+/// le `profile_id` retourné doit appartenir à `state.platform_shared_profile_ids`.
+#[must_use]
+fn is_allowed_platform_shared_profile_response(
+    state: &WebAppState,
+    op: OperationName,
+    scoped_project_id: Option<ProjectId>,
+    result: &serde_json::Value,
+) -> bool {
+    if op != OperationName::GetProviderProfile
+        || scoped_project_id.is_some()
+        || state.platform_shared_profile_ids.is_empty()
+    {
+        return false;
+    }
+    result
+        .get("profile_id")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|raw| uuid::Uuid::parse_str(raw.trim()).ok())
+        .is_some_and(|pid| state.platform_shared_profile_ids.contains(&pid))
 }
 
 /// Requêtes de registre mixtes (entrées globales/utilisateur/builtin + entrées scopées projet/dépôt)
@@ -3200,12 +3393,23 @@ const fn is_workspace_multi_project_query(op: OperationName) -> bool {
 }
 
 /// Commandes système globales légitimes sans `project_id` (RBH-002).
+///
+/// En multi-tenant, seule `CreateProject` est autorisée ; les commandes d'administration
+/// d'instance (`is_instance_admin_command`) restent réservées aux ateliers dédiés
+/// (`PersistentConfinedUi`) ou aux sessions non scopées.
 #[must_use]
-const fn is_workspace_global_command(op: OperationName) -> bool {
+fn is_workspace_global_command(state: &WebAppState, op: OperationName) -> bool {
+    matches!(op, OperationName::CreateProject)
+        || (is_dedicated_confined_workspace(state) && is_instance_admin_command(op))
+}
+
+/// Commandes qui mutent le ledger, la politique ou le processus partagés par
+/// tous les workspaces d'un même nœud `unleashd`.
+#[must_use]
+const fn is_instance_admin_command(op: OperationName) -> bool {
     matches!(
         op,
-        OperationName::CreateProject
-            | OperationName::SetSettings
+        OperationName::SetSettings
             | OperationName::SetPolicy
             | OperationName::SetProviderProfile
             | OperationName::TestProviderProfile
@@ -3227,6 +3431,34 @@ const fn is_workspace_global_command(op: OperationName) -> bool {
             | OperationName::RebuildIndex
             | OperationName::StopDaemon
     )
+}
+
+/// Autorise `SetSettings` uniquement lorsqu'il cible strictement un projet
+/// (`scope_kind="project"`, `scope_id == pid`, `aggregate_id == pid`) — l'appartenance
+/// de `pid` au workspace actif est ensuite contrôlée par `verify_command_workspace_access`.
+#[must_use]
+fn is_project_scoped_set_settings(op: OperationName, input: &GuiCommandInput) -> bool {
+    if op != OperationName::SetSettings {
+        return false;
+    }
+    let Some(pid) = input.project_id else {
+        return false;
+    };
+    if input.aggregate_id != pid.as_uuid() {
+        return false;
+    }
+    let scope_kind_ok = input
+        .payload
+        .get("scope_kind")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("project"));
+    let scope_id_ok = input
+        .payload
+        .get("scope_id")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| uuid::Uuid::parse_str(s.trim()).ok())
+        .is_some_and(|id| id == pid.as_uuid());
+    scope_kind_ok && scope_id_ok
 }
 
 fn extract_payload_scoped_project_ids(
@@ -3366,7 +3598,7 @@ fn verify_command_workspace_access(
         ));
     }
     let has_explicit_project = project_id.is_some();
-    if !has_explicit_project && !is_workspace_global_command(op) {
+    if !has_explicit_project && !is_workspace_global_command(state, op) {
         let aggregate_owned = guard
             .get(&agg_as_project)
             .is_some_and(|owner| owner == active_workspace);
@@ -4137,7 +4369,9 @@ async fn handle_get_models(
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    if let Err(err) = require_authenticated_session_with_workspace(
+    // `fetchDynamicModels` n'envoie pas `X-Unleash-Workspace` : conserver le contrat GET
+    // historique (`require_workspace_when_scoped = false`) tout en isolant le repli profils.
+    let (session, active_ws) = match require_authenticated_session_with_workspace(
         headers,
         verified_aiguard,
         None,
@@ -4148,8 +4382,9 @@ async fn handle_get_models(
     )
     .await
     {
-        return build_error_response(&err, peer.is_secure);
-    }
+        Ok((_, session, active_ws)) => (session, active_ws),
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
     let force_refresh = query.is_some_and(|q| {
         url::form_urlencoded::parse(q.as_bytes()).any(|(k, v)| {
             k == "refresh"
@@ -4159,9 +4394,12 @@ async fn handle_get_models(
                 )
         })
     });
+    let session_workspace_scoped = active_ws.is_some() || !session.authorized_workspaces.is_empty();
+    let allow_unscoped_profile_fallback =
+        !session_workspace_scoped || is_dedicated_confined_workspace(state);
     let catalog = state
         .models_catalog
-        .get_catalog(&state.core, force_refresh)
+        .get_catalog_with_fallback(&state.core, force_refresh, allow_unscoped_profile_fallback)
         .await;
     build_json_response(StatusCode::OK, &catalog, peer.is_secure, &[], false)
 }
@@ -4330,56 +4568,54 @@ async fn handle_list_operations(
 
 const SUITE_SUMMARY_QUERY_TIMEOUT: Duration = Duration::from_millis(1_200);
 
-async fn handle_suite_pending_summary(
-    headers: &HeaderMap,
-    verified_aiguard: Option<&crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
-    peer: &PeerContext,
-    state: &WebAppState,
-) -> Response<BoxBody<Bytes, std::io::Error>> {
-    let (actor_label, active_ws) = if headers.contains_key(crate::suite::SUITE_BRIDGE_TOKEN_HEADER)
-    {
-        let expected = crate::suite::read_suite_bridge_token_from_env();
-        match crate::suite::verify_suite_bridge_headers(headers, expected.as_deref()) {
-            Ok(actor_sub) => (actor_sub, None),
-            Err(err) => return build_error_response(&err, peer.is_secure),
-        }
-    } else {
-        match require_authenticated_session_with_workspace(
-            headers,
-            verified_aiguard,
-            None,
-            peer,
-            state,
-            false,
-            false,
-        )
-        .await
-        {
-            Ok((_, session, active_ws)) => (session.actor_label, active_ws),
-            Err(err) => return build_error_response(&err, peer.is_secure),
-        }
-    };
+fn effective_suite_bridge_token(state: &WebAppState) -> Option<String> {
+    state
+        .suite_bridge_token_override
+        .as_deref()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .or_else(crate::suite::read_suite_bridge_token_from_env)
+}
 
-    let op_actor = ipc_operator_actor_for_session(&actor_label);
+async fn fetch_suite_pending_values(
+    state: &WebAppState,
+    op_actor: Option<&str>,
+    include_recovery: bool,
+) -> (
+    Option<serde_json::Value>,
+    Option<serde_json::Value>,
+    Option<serde_json::Value>,
+) {
     let empty_input = || GuiQueryInput {
         project_id: None,
         payload: serde_json::Map::new(),
     };
-    let (recovery_res, alerts_res, missions_res) = tokio::join!(
-        tokio::time::timeout(
-            SUITE_SUMMARY_QUERY_TIMEOUT,
-            state.core.execute_query_as_operator(
-                OperationName::InspectRecovery,
-                empty_input(),
-                op_actor.as_deref(),
-            ),
-        ),
+    let recovery_fut = async {
+        if include_recovery {
+            tokio::time::timeout(
+                SUITE_SUMMARY_QUERY_TIMEOUT,
+                state.core.execute_query_as_operator(
+                    OperationName::InspectRecovery,
+                    empty_input(),
+                    op_actor,
+                ),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .map(|r| r.result)
+        } else {
+            None
+        }
+    };
+    let (recovery_val, alerts_res, missions_res) = tokio::join!(
+        recovery_fut,
         tokio::time::timeout(
             SUITE_SUMMARY_QUERY_TIMEOUT,
             state.core.execute_query_as_operator(
                 OperationName::ListAlerts,
                 empty_input(),
-                op_actor.as_deref(),
+                op_actor,
             ),
         ),
         tokio::time::timeout(
@@ -4387,30 +4623,71 @@ async fn handle_suite_pending_summary(
             state.core.execute_query_as_operator(
                 OperationName::ListMissions,
                 empty_input(),
-                op_actor.as_deref(),
+                op_actor,
             ),
         ),
     );
+    let alerts_val = alerts_res.ok().and_then(Result::ok).map(|r| r.result);
+    let missions_val = missions_res.ok().and_then(Result::ok).map(|r| r.result);
+    (recovery_val, alerts_val, missions_val)
+}
 
-    let mut recovery_val = recovery_res.ok().and_then(Result::ok).map(|r| r.result);
-    let mut alerts_val = alerts_res.ok().and_then(Result::ok).map(|r| r.result);
-    let mut missions_val = missions_res.ok().and_then(Result::ok).map(|r| r.result);
+async fn handle_suite_pending_summary(
+    headers: &HeaderMap,
+    verified_aiguard: Option<&crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Response<BoxBody<Bytes, std::io::Error>> {
+    let (actor_label, active_ws, session_workspace_scoped) =
+        if headers.contains_key(crate::suite::SUITE_BRIDGE_TOKEN_HEADER) {
+            let expected = effective_suite_bridge_token(state);
+            match crate::suite::verify_suite_bridge_headers(headers, expected.as_deref()) {
+                Ok(actor_sub) => (actor_sub, None, false),
+                Err(err) => return build_error_response(&err, peer.is_secure),
+            }
+        } else {
+            match require_authenticated_session_with_workspace(
+                headers,
+                verified_aiguard,
+                None,
+                peer,
+                state,
+                false,
+                true,
+            )
+            .await
+            {
+                Ok((_, session, active_ws)) => {
+                    let scoped = active_ws.is_some() || !session.authorized_workspaces.is_empty();
+                    (session.actor_label, active_ws, scoped)
+                }
+                Err(err) => return build_error_response(&err, peer.is_secure),
+            }
+        };
+
+    let op_actor = ipc_operator_actor_for_session(&actor_label);
+    let include_recovery = !session_workspace_scoped || is_dedicated_confined_workspace(state);
+    let (mut recovery_val, mut alerts_val, mut missions_val) =
+        fetch_suite_pending_values(state, op_actor.as_deref(), include_recovery).await;
 
     if let Some(ref ws) = active_ws {
+        sync_workspace_projects(state, false).await;
         for (op, slot) in [
             (OperationName::InspectRecovery, &mut recovery_val),
             (OperationName::ListAlerts, &mut alerts_val),
             (OperationName::ListMissions, &mut missions_val),
         ] {
-            if let Some(v) = slot.as_mut() {
-                let _ = filter_query_response_for_workspace(
+            if let Some(v) = slot.as_mut()
+                && let Err(err) = filter_query_response_for_workspace(
                     state,
                     ws.clone(),
                     op,
                     None,
                     &actor_label,
                     v,
-                );
+                )
+            {
+                return build_error_response(&err, peer.is_secure);
             }
         }
     }
@@ -4430,13 +4707,14 @@ async fn authorize_emergency_revoke_actor(
     req: &WebRequest,
     peer: &PeerContext,
     state: &WebAppState,
-) -> Result<String, Response<BoxBody<Bytes, std::io::Error>>> {
+) -> Result<(String, bool), Response<BoxBody<Bytes, std::io::Error>>> {
     if req
         .headers()
         .contains_key(crate::suite::SUITE_BRIDGE_TOKEN_HEADER)
     {
-        let expected = crate::suite::read_suite_bridge_token_from_env();
+        let expected = effective_suite_bridge_token(state);
         return crate::suite::verify_suite_bridge_headers(req.headers(), expected.as_deref())
+            .map(|actor| (actor, true))
             .map_err(|err| build_error_response(&err, peer.is_secure));
     }
     let (_, session, _) = require_authenticated_session(
@@ -4456,21 +4734,9 @@ async fn authorize_emergency_revoke_actor(
             peer.is_secure,
         ));
     }
-    let has_step_up = req
-        .headers()
-        .get(crate::suite::MFA_STEP_UP_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .is_some_and(|v| !v.is_empty());
-    if !has_step_up {
-        let err = HttpApiError::precondition_required(
-            "mfa_step_up_required",
-            "MFA_STEP_UP_REQUIRED",
-            "Preuve MFA Step-Up requise (X-AIGuard-Step-Up) pour la révocation d'urgence.",
-        );
-        return Err(build_error_response(&err, peer.is_secure));
-    }
-    Ok(session.actor_label)
+    crate::suite::authorize_mfa_step_up(req.headers())
+        .map_err(|err| build_error_response(&err, peer.is_secure))?;
+    Ok((session.actor_label, false))
 }
 
 async fn handle_suite_emergency_revoke(
@@ -4478,10 +4744,11 @@ async fn handle_suite_emergency_revoke(
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    let actor_sub = match authorize_emergency_revoke_actor(&req, peer, state).await {
-        Ok(actor) => actor,
-        Err(resp) => return resp,
-    };
+    let (actor_sub, via_suite_bridge) =
+        match authorize_emergency_revoke_actor(&req, peer, state).await {
+            Ok(actor) => actor,
+            Err(resp) => return resp,
+        };
 
     let body = match read_bounded_body(req, MAX_GUI_PAYLOAD_BYTES, state.body_read_timeout).await {
         Ok(b) => b,
@@ -4497,6 +4764,16 @@ async fn handle_suite_emergency_revoke(
             Ok(v) => v,
             Err(err) => return build_error_response(&err, peer.is_secure),
         };
+    if !via_suite_bridge
+        && !crate::suite::emergency_revoke_subject_matches_actor(&actor_sub, &subject)
+    {
+        return build_error_response(
+            &HttpApiError::forbidden(
+                "Révocation d'urgence limitée au sujet de l'appelant ; les révocations croisées exigent le jeton suite-bridge.",
+            ),
+            peer.is_secure,
+        );
+    }
 
     let subject_for_revoke = subject.clone();
     let revoked_sessions = match run_sessions_blocking(&state.sessions, move |store| {
@@ -4547,7 +4824,7 @@ async fn authorize_suite_provision_actor(
         .headers()
         .contains_key(crate::suite::SUITE_BRIDGE_TOKEN_HEADER)
     {
-        let expected = crate::suite::read_suite_bridge_token_from_env();
+        let expected = effective_suite_bridge_token(state);
         return crate::suite::verify_suite_bridge_headers(req.headers(), expected.as_deref())
             .map_err(|err| build_error_response(&err, peer.is_secure));
     }
@@ -4680,7 +4957,7 @@ async fn post_suite_bridge_json(
     let Some(raw_bridge) = read_first_non_empty_env(bridge_env_vars) else {
         return Ok(None);
     };
-    let Some(bridge_token) = crate::suite::read_suite_bridge_token_from_env() else {
+    let Some(bridge_token) = effective_suite_bridge_token(state) else {
         return Ok(None);
     };
     let airgap_enforced = resolve_local_only_enforced(state, None);
@@ -5049,10 +5326,23 @@ async fn authorize_query_workspace(
     }
     // Seule l'enveloppe `input.project_id` est réellement appliquée par `unleashd` (`RBH-002`).
     let scoped_project_id = input.project_id;
+    if is_unscopable_instance_query(op) && !is_workspace_global_query(state, op) {
+        tracing::warn!(
+            error_code = "WORKSPACE_SCOPE_FORBIDDEN",
+            actor = %actor_label,
+            operation = op.as_str(),
+            active_workspace = %ws,
+            "Requête d'instance non isolable refusée en mode fail-closed (AUD-P5-UNLEASH-002)"
+        );
+        return Err(HttpApiError::forbidden(
+            "Accès refusé : cette lecture d'instance n'est pas disponible sous isolation workspace.",
+        ));
+    }
     if scoped_project_id.is_none()
-        && !is_workspace_global_query(op)
+        && !is_workspace_global_query(state, op)
         && !is_workspace_mixed_scope_query(op)
         && !is_workspace_multi_project_query(op)
+        && !is_allowed_platform_shared_profile_get(state, op, input.project_id, &input.payload)
     {
         tracing::warn!(
             error_code = "WORKSPACE_SCOPE_FORBIDDEN",
@@ -5149,9 +5439,27 @@ fn filter_query_response_for_workspace(
             "Accès refusé : ressource hors du périmètre de votre workspace actif.",
         ));
     }
-    if is_workspace_global_query(op) {
+    if is_workspace_global_query(state, op) {
         scope.strip_foreign_project_items(result);
         return Ok(());
+    }
+    if is_allowed_platform_shared_profile_response(state, op, scoped_project_id, result) {
+        return Ok(());
+    }
+    if (is_unscopable_instance_query(op)
+        || (is_instance_catalog_query(op) && scoped_project_id.is_none()))
+        && !is_workspace_global_query(state, op)
+    {
+        tracing::warn!(
+            error_code = "WORKSPACE_SCOPE_FORBIDDEN",
+            actor = %actor_label,
+            operation = op.as_str(),
+            active_workspace = %scope.active_workspace,
+            "Catalogue tenant non scopé refusé en mode fail-closed (AUD-P5-UNLEASH-002)"
+        );
+        return Err(HttpApiError::forbidden(
+            "Accès refusé : catalogue ou réglage d'instance hors du périmètre de votre workspace actif.",
+        ));
     }
     if is_workspace_mixed_scope_query(op) {
         if !scope.filter_mixed_scope_value(result) {
@@ -5193,6 +5501,21 @@ async fn authorize_command_workspace(
     input: &mut GuiCommandInput,
     actor_label: &str,
 ) -> Result<(), HttpApiError> {
+    if is_instance_admin_command(op)
+        && !is_dedicated_confined_workspace(state)
+        && !is_project_scoped_set_settings(op, input)
+    {
+        tracing::warn!(
+            error_code = "WORKSPACE_SCOPE_FORBIDDEN",
+            actor = %actor_label,
+            operation = op.as_str(),
+            active_workspace = %ws,
+            "Commande d'administration d'instance refusée pour une session scopée par workspace"
+        );
+        return Err(HttpApiError::forbidden(
+            "Accès refusé : cette commande d'administration d'instance est interdite pour une session scopée par workspace.",
+        ));
+    }
     sync_workspace_projects(state, false).await;
     if verify_command_workspace_access(
         state,
@@ -5331,21 +5654,129 @@ async fn handle_query_operation(
         .await
     {
         Ok(mut resp) => {
-            if let Some(ws) = active_ws
-                && let Err(err) = filter_query_response_for_workspace(
+            if let Some(ws) = active_ws {
+                if let Err(err) = filter_query_response_for_workspace(
                     state,
                     ws,
                     op,
                     scoped_project_id,
                     &session.actor_label,
                     &mut resp.result,
-                )
-            {
-                return build_error_response(&err, peer.is_secure);
+                ) {
+                    return build_error_response(&err, peer.is_secure);
+                }
+                if op == OperationName::ListProviderProfiles
+                    && scoped_project_id.is_some()
+                    && !state.platform_shared_profile_ids.is_empty()
+                    && !is_dedicated_confined_workspace(state)
+                {
+                    merge_platform_shared_provider_profiles(
+                        state,
+                        op_actor.as_deref(),
+                        &mut resp.result,
+                    )
+                    .await;
+                }
             }
             build_json_response(StatusCode::OK, &resp, peer.is_secure, &[], false)
         }
         Err(err) => build_error_response(&HttpApiError::from_presentation(&err), peer.is_secure),
+    }
+}
+
+/// Fusionne (sans doublon) uniquement les profils actifs de `ListProviderProfiles(None)` dont
+/// le `profile_id` figure dans `state.platform_shared_profile_ids` (Airgap).
+/// Aucun autre profil `user/default` créé par un tenant ne peut être inclus.
+async fn merge_platform_shared_provider_profiles(
+    state: &WebAppState,
+    op_actor: Option<&str>,
+    target_result: &mut serde_json::Value,
+) {
+    let query_input = GuiQueryInput {
+        project_id: None,
+        payload: serde_json::Map::new(),
+    };
+    let Ok(Ok(global_resp)) = tokio::time::timeout(
+        Duration::from_secs(2),
+        state.core.execute_query_as_operator(
+            OperationName::ListProviderProfiles,
+            query_input,
+            op_actor,
+        ),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(global_items) = global_resp
+        .result
+        .get("profiles")
+        .and_then(serde_json::Value::as_array)
+        .or_else(|| {
+            global_resp
+                .result
+                .get("items")
+                .and_then(serde_json::Value::as_array)
+        })
+    else {
+        return;
+    };
+    let allowed_entries: Vec<serde_json::Value> = global_items
+        .iter()
+        .filter(|entry| {
+            let Some(obj) = entry.as_object() else {
+                return false;
+            };
+            if !crate::models_catalog::is_provider_profile_object_active(obj) {
+                return false;
+            }
+            obj.get("profile_id")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|raw| uuid::Uuid::parse_str(raw.trim()).ok())
+                .is_some_and(|pid| state.platform_shared_profile_ids.contains(&pid))
+        })
+        .cloned()
+        .collect();
+    if allowed_entries.is_empty() {
+        return;
+    }
+    let Some(target_obj) = target_result.as_object_mut() else {
+        return;
+    };
+    let profiles_key = if target_obj.contains_key("profiles") {
+        "profiles"
+    } else if target_obj.contains_key("items") {
+        "items"
+    } else {
+        target_obj.insert(
+            String::from("profiles"),
+            serde_json::Value::Array(Vec::new()),
+        );
+        "profiles"
+    };
+    let Some(arr) = target_obj
+        .get_mut(profiles_key)
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    let mut existing_ids: std::collections::HashSet<uuid::Uuid> = arr
+        .iter()
+        .filter_map(|item| {
+            item.get("profile_id")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|raw| uuid::Uuid::parse_str(raw.trim()).ok())
+        })
+        .collect();
+    for entry in allowed_entries {
+        if let Some(pid) = entry
+            .get("profile_id")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|raw| uuid::Uuid::parse_str(raw.trim()).ok())
+            && existing_ids.insert(pid)
+        {
+            arr.push(entry);
+        }
     }
 }
 

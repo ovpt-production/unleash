@@ -5,7 +5,7 @@ import { Button } from "react-aria-components";
 import { AiGuardBlockCta } from "../components/suite/AiGuardBlockCta";
 import { SmartField } from "../components/SmartField";
 import { isK8sManagedWorkspace, resolvePersistentWorkspaceInfo } from "../ipc/enterpriseCatalog";
-import { useRuntimeContext } from "../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import "./explorationV2.css";
@@ -302,6 +302,7 @@ export function ConnectorsSpace({
 }) {
   const { t } = useI18n();
   const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const remoteOauthAllowed =
     runtime.runtimeMode !== "web" || runtime.remoteSession?.capabilities.remote_oauth !== false;
@@ -348,12 +349,15 @@ export function ConnectorsSpace({
     setAllowedRoot("");
   }, [activeProject]);
 
-  const accountsReq = useMemo<GuiQueryInput>(
-    () => ({
-      project_id: null,
-      payload: accountsPagination.cursor ? { opaque_cursor: accountsPagination.cursor } : {},
-    }),
-    [accountsPagination.cursor],
+  const accountsReq = useMemo<GuiQueryInput | null>(
+    () =>
+      workspaceScoped
+        ? null
+        : {
+            project_id: null,
+            payload: accountsPagination.cursor ? { opaque_cursor: accountsPagination.cursor } : {},
+          },
+    [accountsPagination.cursor, workspaceScoped],
   );
   const emptyReq = useMemo<GuiQueryInput>(() => ({ project_id: null, payload: {} }), []);
   const assignReq = useMemo<GuiQueryInput | null>(
@@ -369,8 +373,11 @@ export function ConnectorsSpace({
     [activeProject, assignmentsPagination.cursor],
   );
   const connectionReq = useMemo<GuiQueryInput | null>(
-    () => (connectionId ? { project_id: null, payload: { connection_id: connectionId } } : null),
-    [connectionId],
+    () =>
+      !workspaceScoped && connectionId
+        ? { project_id: null, payload: { connection_id: connectionId } }
+        : null,
+    [connectionId, workspaceScoped],
   );
 
   const accountsRead = useIpcRead(
@@ -688,214 +695,231 @@ export function ConnectorsSpace({
           aria-label={t("ui.spaces.ConnectorsSpace.comptes_documentaires_connec_9cdae6")}
         >
           <h3>{t("ui.spaces.ConnectorsSpace.comptes_connectes_09ca56")}</h3>
-          <ConnectorSetup
-            accounts={allKnownAccounts}
-            selectedAccount={selectedAccount}
-            refs={refs}
-            refsState={refsRead.state}
-            onRetryRefs={refreshRefs}
-            command={command}
-          />
-          {explicitAccountId !== null &&
-          resolvedExplicitAccount === null &&
-          accountsRead.state === "ready" ? (
+          {workspaceScoped ? (
             <div
-              className="space-warning-box"
-              role="alert"
-              data-testid="connector-account-unresolved"
+              className="ui-wizard-info-box"
+              role="note"
+              data-testid="connectors-workspace-scope-notice"
             >
-              <span>
-                {accountsPage?.nextCursor
-                  ? t("ui.spaces.ConnectorsSpace.le_compte_demande_p0_n_a_pas_ef263a", {
-                      p0: explicitAccountId,
-                    })
-                  : t("ui.spaces.ConnectorsSpace.le_compte_demande_p0_est_int_76ac54", {
-                      p0: explicitAccountId,
-                    })}
-              </span>
-              <Button
-                className="control-button"
-                data-testid="connector-clear-unresolved-account"
-                onPress={() => {
-                  setSelectedAccountId(null);
-                  setSelectedResourceId("");
-                  setAllowedRoot("");
-                }}
-              >
-                {t("ui.spaces.AgentsSpace.effacer_la_selection_d8753c")}{" "}
-              </Button>
+              {t("workspaceScope.connectorsUnavailable")}
             </div>
-          ) : null}
-          <QueryStateView
-            reading={accountsRead}
-            emptyCheck={(page) => page.items.length === 0}
-            emptyLabel={t("ui.spaces.ConnectorsSpace.aucun_compte_connecte_ajoute_8ea9c6")}
-            loadingLabel={t("ui.spaces.ConnectorsSpace.chargement_des_comptes_a3bdb6")}
-            errorLabel={t("ui.spaces.ConnectorsSpace.impossible_de_charger_les_co_d597d8")}
-            onRetry={refreshAccounts}
-            testId="connectors-query-item-l728"
-          >
-            {(page) => (
-              <>
-                <ul className="exploration-cards">
-                  {page.items.map((account) => {
-                    const alias = connectorAccountAlias(account, allKnownAccounts);
-                    const guidance = accountStateGuidance.get(account.status) ?? null;
-                    return (
-                      <li key={account.id} className="exploration-card">
-                        <Button
-                          className="catalog-row"
-                          aria-pressed={selectedAccount?.id === account.id}
-                          onPress={() => {
-                            setSelectedAccountId(account.id);
-                            setSelectedResourceId("");
-                            if (selectedActiveAccount && selectedActiveAccount.id !== account.id) {
-                              setAllowedRoot("");
-                            }
-                            setResourcesCursor(null);
-                          }}
-                          data-testid="connectors-btn-item-l744"
-                        >
-                          <div className="catalog-row-name">
-                            <strong>{connectorProviderLabel(account.provider)}</strong>
-                            {alias ? <span className="catalog-caption">{alias}</span> : null}
-                          </div>
-                          <ConnectionStatus
-                            status={account.status}
-                            scopes={account.consentedScopes}
-                          />
-                        </Button>
-                        {guidance ? <p className="catalog-caption">{guidance}</p> : null}
-                        {account.consentedScopes.length > 0 ? (
-                          <ul
-                            className="exploration-permissions"
-                            aria-label={t(
-                              "ui.spaces.ConnectorsSpace.autorisations_accordees_349c82",
-                            )}
-                          >
-                            {[
-                              ...new Set(
-                                account.consentedScopes.map(
-                                  (scope) =>
-                                    permissionLabelsMap.get(scope) ??
-                                    "Autorisation spécifique au fournisseur",
-                                ),
-                              ),
-                            ].map((label) => (
-                              <li key={label}>{label}</li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="catalog-caption">
-                            {t(
-                              "ui.spaces.ConnectorsSpace.autorisations_accordees_non__573fc6",
-                            )}{" "}
-                          </p>
-                        )}
-                        <div className="space-actions space-mt-1">
-                          <AiGuardBlockCta
-                            kind="simulate"
-                            workspaceId={activeProject}
-                            domain={account.provider}
-                            compact
-                            testId={`connector-aiguard-simulate-${account.id}`}
-                          />
-                          <AiGuardBlockCta
-                            kind="secret"
-                            workspaceId={activeProject}
-                            query={account.secretRefId ?? account.id}
-                            compact
-                            testId={`connector-aiguard-secret-${account.id}`}
-                          />
-                        </div>
-                        <CatalogDetails
-                          title={t("ui.spaces.ConnectorsSpace.details_techniques_du_compte_20f9c5")}
-                        >
-                          <CatalogMeta
-                            rows={[
-                              ["Identifiant", account.id],
-                              ["État", account.status],
-                              ["Profil client", account.clientProfile],
-                              ["Référence du profil", account.profileRef],
-                              ["Sujet distant", account.principalSubjectId ?? null],
-                              ["Espace fournisseur", account.tenantOrWorkspaceId ?? null],
-                              ["Référence de secret", account.secretRefId],
-                              [
-                                "Autorisations consenties",
-                                account.consentedScopes.join(", ") || "Aucune",
-                              ],
-                              ["Révision", account.revision],
-                            ]}
-                          />
-                        </CatalogDetails>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {page.nextCursor || accountsPagination.cursor ? (
-                  <div
-                    className="space-actions"
-                    aria-label={t("ui.spaces.ConnectorsSpace.pagination_des_comptes_cbfe71")}
+          ) : (
+            <>
+              <ConnectorSetup
+                accounts={allKnownAccounts}
+                selectedAccount={selectedAccount}
+                refs={refs}
+                refsState={refsRead.state}
+                onRetryRefs={refreshRefs}
+                command={command}
+              />
+              {explicitAccountId !== null &&
+              resolvedExplicitAccount === null &&
+              accountsRead.state === "ready" ? (
+                <div
+                  className="space-warning-box"
+                  role="alert"
+                  data-testid="connector-account-unresolved"
+                >
+                  <span>
+                    {accountsPage?.nextCursor
+                      ? t("ui.spaces.ConnectorsSpace.le_compte_demande_p0_n_a_pas_ef263a", {
+                          p0: explicitAccountId,
+                        })
+                      : t("ui.spaces.ConnectorsSpace.le_compte_demande_p0_est_int_76ac54", {
+                          p0: explicitAccountId,
+                        })}
+                  </span>
+                  <Button
+                    className="control-button"
+                    data-testid="connector-clear-unresolved-account"
+                    onPress={() => {
+                      setSelectedAccountId(null);
+                      setSelectedResourceId("");
+                      setAllowedRoot("");
+                    }}
                   >
-                    {accountsPagination.history.length > 0 ? (
-                      <Button
-                        className="control-button"
-                        onPress={() => {
-                          setAccountsPagination((prev) => ({
-                            cursor: prev.history.at(-1) ?? null,
-                            history: prev.history.slice(0, -1),
-                          }));
-                        }}
-                        data-testid="connectors-btn-page-precedente"
-                      >
-                        {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
-                      </Button>
-                    ) : null}
-                    {accountsPagination.cursor ? (
-                      <Button
-                        className="control-button"
-                        onPress={() => {
-                          setAccountsPagination({ cursor: null, history: [] });
-                        }}
-                        data-testid="connectors-btn-premiere-page"
-                      >
-                        {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
-                      </Button>
-                    ) : null}
-                    {page.nextCursor ? (
-                      <Button
-                        className="control-button"
-                        onPress={() => {
-                          const next = page.nextCursor;
-                          setAccountsPagination((prev) => ({
-                            cursor: next,
-                            history: [...prev.history, prev.cursor],
-                          }));
-                        }}
-                        data-testid="connectors-btn-page-suivante"
-                      >
-                        {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
-                      </Button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </>
-            )}
-          </QueryStateView>
-          {accountsRead.state === "error" && accountsPagination.cursor ? (
-            <div className="space-actions">
-              <Button
-                className="control-button"
-                onPress={() => {
-                  setAccountsPagination({ cursor: null, history: [] });
-                }}
-                data-testid="connectors-btn-revenir-a-la-premiere-page-d"
+                    {t("ui.spaces.AgentsSpace.effacer_la_selection_d8753c")}{" "}
+                  </Button>
+                </div>
+              ) : null}
+              <QueryStateView
+                reading={accountsRead}
+                emptyCheck={(page) => page.items.length === 0}
+                emptyLabel={t("ui.spaces.ConnectorsSpace.aucun_compte_connecte_ajoute_8ea9c6")}
+                loadingLabel={t("ui.spaces.ConnectorsSpace.chargement_des_comptes_a3bdb6")}
+                errorLabel={t("ui.spaces.ConnectorsSpace.impossible_de_charger_les_co_d597d8")}
+                onRetry={refreshAccounts}
+                testId="connectors-query-item-l728"
               >
-                {t("ui.spaces.ConnectorsSpace.revenir_a_la_premiere_page_d_43f9b5")}{" "}
-              </Button>
-            </div>
-          ) : null}
-          {connectionId ? (
+                {(page) => (
+                  <>
+                    <ul className="exploration-cards">
+                      {page.items.map((account) => {
+                        const alias = connectorAccountAlias(account, allKnownAccounts);
+                        const guidance = accountStateGuidance.get(account.status) ?? null;
+                        return (
+                          <li key={account.id} className="exploration-card">
+                            <Button
+                              className="catalog-row"
+                              aria-pressed={selectedAccount?.id === account.id}
+                              onPress={() => {
+                                setSelectedAccountId(account.id);
+                                setSelectedResourceId("");
+                                if (
+                                  selectedActiveAccount &&
+                                  selectedActiveAccount.id !== account.id
+                                ) {
+                                  setAllowedRoot("");
+                                }
+                                setResourcesCursor(null);
+                              }}
+                              data-testid="connectors-btn-item-l744"
+                            >
+                              <div className="catalog-row-name">
+                                <strong>{connectorProviderLabel(account.provider)}</strong>
+                                {alias ? <span className="catalog-caption">{alias}</span> : null}
+                              </div>
+                              <ConnectionStatus
+                                status={account.status}
+                                scopes={account.consentedScopes}
+                              />
+                            </Button>
+                            {guidance ? <p className="catalog-caption">{guidance}</p> : null}
+                            {account.consentedScopes.length > 0 ? (
+                              <ul
+                                className="exploration-permissions"
+                                aria-label={t(
+                                  "ui.spaces.ConnectorsSpace.autorisations_accordees_349c82",
+                                )}
+                              >
+                                {[
+                                  ...new Set(
+                                    account.consentedScopes.map(
+                                      (scope) =>
+                                        permissionLabelsMap.get(scope) ??
+                                        "Autorisation spécifique au fournisseur",
+                                    ),
+                                  ),
+                                ].map((label) => (
+                                  <li key={label}>{label}</li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p className="catalog-caption">
+                                {t(
+                                  "ui.spaces.ConnectorsSpace.autorisations_accordees_non__573fc6",
+                                )}{" "}
+                              </p>
+                            )}
+                            <div className="space-actions space-mt-1">
+                              <AiGuardBlockCta
+                                kind="simulate"
+                                workspaceId={activeProject}
+                                domain={account.provider}
+                                compact
+                                testId={`connector-aiguard-simulate-${account.id}`}
+                              />
+                              <AiGuardBlockCta
+                                kind="secret"
+                                workspaceId={activeProject}
+                                query={account.secretRefId ?? account.id}
+                                compact
+                                testId={`connector-aiguard-secret-${account.id}`}
+                              />
+                            </div>
+                            <CatalogDetails
+                              title={t(
+                                "ui.spaces.ConnectorsSpace.details_techniques_du_compte_20f9c5",
+                              )}
+                            >
+                              <CatalogMeta
+                                rows={[
+                                  ["Identifiant", account.id],
+                                  ["État", account.status],
+                                  ["Profil client", account.clientProfile],
+                                  ["Référence du profil", account.profileRef],
+                                  ["Sujet distant", account.principalSubjectId ?? null],
+                                  ["Espace fournisseur", account.tenantOrWorkspaceId ?? null],
+                                  ["Référence de secret", account.secretRefId],
+                                  [
+                                    "Autorisations consenties",
+                                    account.consentedScopes.join(", ") || "Aucune",
+                                  ],
+                                  ["Révision", account.revision],
+                                ]}
+                              />
+                            </CatalogDetails>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {page.nextCursor || accountsPagination.cursor ? (
+                      <div
+                        className="space-actions"
+                        aria-label={t("ui.spaces.ConnectorsSpace.pagination_des_comptes_cbfe71")}
+                      >
+                        {accountsPagination.history.length > 0 ? (
+                          <Button
+                            className="control-button"
+                            onPress={() => {
+                              setAccountsPagination((prev) => ({
+                                cursor: prev.history.at(-1) ?? null,
+                                history: prev.history.slice(0, -1),
+                              }));
+                            }}
+                            data-testid="connectors-btn-page-precedente"
+                          >
+                            {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
+                          </Button>
+                        ) : null}
+                        {accountsPagination.cursor ? (
+                          <Button
+                            className="control-button"
+                            onPress={() => {
+                              setAccountsPagination({ cursor: null, history: [] });
+                            }}
+                            data-testid="connectors-btn-premiere-page"
+                          >
+                            {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
+                          </Button>
+                        ) : null}
+                        {page.nextCursor ? (
+                          <Button
+                            className="control-button"
+                            onPress={() => {
+                              const next = page.nextCursor;
+                              setAccountsPagination((prev) => ({
+                                cursor: next,
+                                history: [...prev.history, prev.cursor],
+                              }));
+                            }}
+                            data-testid="connectors-btn-page-suivante"
+                          >
+                            {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </>
+                )}
+              </QueryStateView>
+              {accountsRead.state === "error" && accountsPagination.cursor ? (
+                <div className="space-actions">
+                  <Button
+                    className="control-button"
+                    onPress={() => {
+                      setAccountsPagination({ cursor: null, history: [] });
+                    }}
+                    data-testid="connectors-btn-revenir-a-la-premiere-page-d"
+                  >
+                    {t("ui.spaces.ConnectorsSpace.revenir_a_la_premiere_page_d_43f9b5")}{" "}
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          )}
+          {!workspaceScoped && connectionId ? (
             <section
               className="catalog-stack"
               aria-label={t("ui.components.ui.GlobalHealthPill.connexion_en_cours_b21b2f")}

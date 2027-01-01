@@ -392,6 +392,7 @@ async fn t_ux26_ux27_ux29_ux30_web_models_skills_auth_status_and_assets_end_to_e
             mtls_dir: None,
             ca_cert_file: Some(pki.ca_cert_path.clone()),
             enterprise_policy_locked: Some(true),
+            platform_shared_profile_ids: None,
         }),
         ..WebServerOptions::default()
     };

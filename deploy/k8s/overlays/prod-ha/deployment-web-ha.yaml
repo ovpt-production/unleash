@@ -3,7 +3,7 @@
 # - `INV-032` préservé : `unleashd` n'ouvre aucun port TCP (UDS `0600` + `SO_PEERCRED` dans `unleash-rdv` RAM).
 # - Coordination multi-Pod : bail atomique `active_lease` + instantanés SQLite fencés (SHA-256 + `PRAGMA integrity_check`)
 #   et registre partagé ACID des sessions/révocations OIDC sur `MySQL` 8.4 `InnoDB` TLS (`VERIFY_IDENTITY`).
-# - Relais interne authentifié HMAC-SHA256 Standby -> Leader sur TCP `7432` : tous les Pods restent `200 Ready`
+# - Relais interne authentifié HMAC-SHA256 Standby -> Leader en HTTPS/TLS natif sur TCP `7432` : tous les Pods restent `200 Ready`
 #   (`replicas: 3`, `PDB minAvailable: 2`, `RollingUpdate maxUnavailable: 0`).
 # - Exception runtime `runc` documentée (`ovpt.io/runtime-class-policy: runc-exception`) suite aux preuves live
 #   Talos `GVISOR-UNL-INCOMPAT-02/03` (`emptyDir` 9p vs `REQ-CORE-001` et UDS inter-conteneurs invisible sous `runsc`).
@@ -119,6 +119,10 @@ spec:
             - /var/run/oidc-secret-src/OIDC_CLIENT_SECRET:/run/unleash/secrets/unleash_oidc_client_secret # gitleaks:allow
             - --copy
             - /var/run/session-key-src/SESSION_SIGNING_KEY_HEX:/run/unleash/secrets/session_signing_key.hex
+            - --copy
+            - /var/run/web-tls-src/tls.crt:/run/unleash/tls/tls.crt
+            - --copy
+            - /var/run/web-tls-src/tls.key:/run/unleash/tls/tls.key
             - --mode
             - "0400"
           securityContext:
@@ -142,8 +146,13 @@ spec:
             - name: session-key-src
               mountPath: /var/run/session-key-src
               readOnly: true
+            - name: web-tls-src
+              mountPath: /var/run/web-tls-src
+              readOnly: true
             - name: unleash-web-secret-ram
               mountPath: /run/unleash/secrets
+            - name: unleash-web-tls-ram
+              mountPath: /run/unleash/tls
         - name: init-unleash-mysql-secret
           image: ghcr.io/ovpt-production/unleash:PLACEHOLDER
           imagePullPolicy: IfNotPresent
@@ -216,7 +225,7 @@ spec:
                 fieldRef:
                   fieldPath: metadata.name
             - name: UNLEASH_HA_ADVERTISE_WEB_URL
-              value: "http://$(POD_IP):7432"
+              value: "https://$(POD_IP):7432"
             - name: UNLEASH_STORAGE_BACKEND
               value: mysql
             - name: UNLEASH_MYSQL_HOST
@@ -366,6 +375,7 @@ spec:
             httpGet:
               path: /api/v1/healthz
               port: http
+              scheme: HTTPS
               httpHeaders:
                 - name: Host
                   value: unleash.prod.k8s.home.arpa
@@ -377,6 +387,7 @@ spec:
             httpGet:
               path: /api/v1/healthz
               port: http
+              scheme: HTTPS
               httpHeaders:
                 - name: Host
                   value: unleash.prod.k8s.home.arpa
@@ -387,6 +398,7 @@ spec:
             httpGet:
               path: /api/v1/healthz
               port: http
+              scheme: HTTPS
               httpHeaders:
                 - name: Host
                   value: unleash.prod.k8s.home.arpa
@@ -411,6 +423,9 @@ spec:
             - name: unleash-web-secret-ram
               mountPath: /run/unleash/secrets
               readOnly: true
+            - name: unleash-web-tls-ram
+              mountPath: /run/unleash/tls
+              readOnly: true
             - name: unleash-mysql-secret-ram
               mountPath: /run/unleash/mysql
               readOnly: true
@@ -431,6 +446,10 @@ spec:
           emptyDir:
             sizeLimit: 256Mi
         - name: unleash-web-secret-ram
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: unleash-web-tls-ram
           emptyDir:
             medium: Memory
             sizeLimit: 1Mi
@@ -459,6 +478,15 @@ spec:
             items:
               - key: SESSION_SIGNING_KEY_HEX
                 path: SESSION_SIGNING_KEY_HEX
+        - name: web-tls-src
+          secret:
+            secretName: unleash-web-ha-internal-tls
+            defaultMode: 288
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
         - name: mysql-secret-src
           secret:
             secretName: unleash-mysql-secret

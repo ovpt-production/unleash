@@ -9,7 +9,7 @@ import { SpaceErrorBoundary } from "../components/SpaceErrorBoundary";
 import { RemoteAccessWizard } from "../components/wizards/RemoteAccessWizard";
 import { isEnterprisePolicyLocked, isK8sManagedWorkspace } from "../ipc/enterpriseCatalog";
 import { parseUnleashRoute, pushUnleashRoute, replaceUnleashRoute } from "../ipc/router";
-import { useRuntimeContext } from "../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../ipc/runtimeContext";
 import type { TransportAdapter } from "../ipc/types";
 import { ConnectorsSpace } from "./lazySpaces";
 import { BackupsPanel } from "./terminals/BackupsPanel";
@@ -228,6 +228,7 @@ export function SettingsSpace({
     runtime.runtimeMode === "demo" ||
     (typeof window !== "undefined" &&
       new URLSearchParams(window.location.search).get("demo") === "1");
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const isEnterpriseMode =
     isEnterprisePolicyLocked(runtime.remoteSession) ||
     isK8sManagedWorkspace(runtime.remoteSession) ||
@@ -554,6 +555,7 @@ export function SettingsSpace({
           ) : (
             <ProviderProfilesPanel
               transport={transport}
+              activeProject={activeProject}
               {...(providerWizardRequest !== undefined
                 ? { openWizardRequest: providerWizardRequest }
                 : {})}
@@ -572,7 +574,7 @@ export function SettingsSpace({
             <>
               {security === "guard_isolation" ? <GuardSettings transport={transport} /> : null}
               {security === "secrets" ? <NativeSecretsSettings transport={transport} /> : null}
-              {connectorsMounted || security === "connectors" ? (
+              {!workspaceScoped && (connectorsMounted || security === "connectors") ? (
                 <div
                   hidden={security !== "connectors"}
                   data-testid="settings-connectors-host"

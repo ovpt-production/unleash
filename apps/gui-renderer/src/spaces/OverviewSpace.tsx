@@ -12,7 +12,7 @@ import { CapacityGaugeChart } from "../components/charts/CapacityGaugeChart";
 import { OverviewActivityChart } from "../components/charts/OverviewActivityChart";
 import type { GuidedResumeTarget } from "../components/workflows/guidedSetupViews";
 import { navigationTargetFromEvent, type NavigationTarget } from "../ipc/navigationTarget";
-import { useRuntimeContext } from "../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../ipc/runtimeContext";
 import { decodeDaemonOverview, type DaemonOverviewProjection } from "../ipc/connectedProjections";
 import {
   isProfileDetailQualified,
@@ -317,9 +317,13 @@ export function OverviewSpace({
         : null,
     [alertCursor, isLoaded, projectId, showResolvedAlerts],
   );
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const profilesRequest = useMemo<GuiQueryInput | null>(
-    () => (isLoaded ? { project_id: null, payload: { limit: 50, after_profile_id: null } } : null),
-    [isLoaded],
+    () =>
+      isLoaded && !workspaceScoped
+        ? { project_id: null, payload: { limit: 50, after_profile_id: null } }
+        : null,
+    [isLoaded, workspaceScoped],
   );
   const projectProfilesRequest = useMemo<GuiQueryInput | null>(
     () =>
@@ -327,6 +331,10 @@ export function OverviewSpace({
         ? { project_id: projectId, payload: { limit: 50, after_profile_id: null } }
         : null,
     [isLoaded, projectId],
+  );
+  const recoveryRequest = useMemo<GuiQueryInput | null>(
+    () => (isLoaded && !workspaceScoped ? { project_id: null, payload: {} } : null),
+    [isLoaded, workspaceScoped],
   );
   // AUI-1071 : réutilise la lecture GetOverview fournie par le shell quand disponible.
   const internalOverviewRead = useIpcRead(
@@ -363,9 +371,14 @@ export function OverviewSpace({
   const recoveryRead = useIpcRead(
     transport,
     "InspectRecovery",
-    global,
+    recoveryRequest,
     decodeOverviewRecovery,
     effectiveAttempt,
+  );
+  const effectiveRecoveryRead = useMemo<Reading<ReturnType<typeof decodeOverviewRecovery>>>(
+    () =>
+      workspaceScoped ? { state: "ready", data: { actions: [], blockedRuns: [] } } : recoveryRead,
+    [recoveryRead, workspaceScoped],
   );
 
   const refresh = useCallback(() => {
@@ -389,24 +402,29 @@ export function OverviewSpace({
     (projectsDir.projectsRead.state === "ready" && projectsDir.projects.length === 0) ||
     (displayedOverview !== null && displayedOverview.projectsCount === 0);
 
-  const userProfilesPage =
-    profilesRead.state === "ready" ? profilesRead.data : (profilesRead.previousData ?? null);
+  const userProfilesPage = workspaceScoped
+    ? null
+    : profilesRead.state === "ready"
+      ? profilesRead.data
+      : (profilesRead.previousData ?? null);
   const projectProfilesPage =
     projectProfilesRead.state === "ready"
       ? projectProfilesRead.data
       : (projectProfilesRead.previousData ?? null);
 
   // AUI-1068 : évalue la complétude des lectures de profils avant de conclure à l’absence de modèle.
-  const userProfilesComplete = profilesRead.state === "ready" && profilesRead.data.next === null;
+  const userProfilesComplete =
+    workspaceScoped || (profilesRead.state === "ready" && profilesRead.data.next === null);
   const projectProfilesComplete =
     projectId === null ||
     (projectProfilesRead.state === "ready" && projectProfilesRead.data.next === null);
   const anyProfileReadError =
-    profilesRead.state === "error" || (projectId !== null && projectProfilesRead.state === "error");
+    (!workspaceScoped && profilesRead.state === "error") ||
+    (projectId !== null && projectProfilesRead.state === "error");
 
   const scopedProfiles = useMemo(() => {
     if (userProfilesPage === null && projectProfilesPage === null) {
-      return null;
+      return workspaceScoped ? [] : null;
     }
     const merged = new Map<
       string,
@@ -419,7 +437,7 @@ export function OverviewSpace({
       merged.set(`${profile.id}@${String(profile.version)}`, { profile, scope: projectId });
     }
     return [...merged.values()];
-  }, [projectId, projectProfilesPage, userProfilesPage]);
+  }, [projectId, projectProfilesPage, userProfilesPage, workspaceScoped]);
 
   // AUI-1069 : exclut les profils révoqués ou suspendus du calcul des modèles utilisables.
   const usableScopedProfiles = useMemo(
@@ -587,7 +605,7 @@ export function OverviewSpace({
   // modelVerificationUnknown même lorsque la liste des projets est vide.
   const profilesStillLoading =
     isLoaded &&
-    (profilesRead.state === "loading" ||
+    ((!workspaceScoped && profilesRead.state === "loading") ||
       (projectId !== null && projectProfilesRead.state === "loading") ||
       !probeSettledForSignature);
   const modelVerificationComplete =
@@ -605,7 +623,7 @@ export function OverviewSpace({
       profilesStillLoading ||
       probeFailedCount > 0 ||
       probeTruncatedCount > 0 ||
-      profilesRead.state === "ready" ||
+      (!workspaceScoped && profilesRead.state === "ready") ||
       projectProfilesRead.state === "ready");
 
   const showQuickstart = isLoaded && (projectsKnownEmpty || modelsKnownUnconfigured);
@@ -1261,7 +1279,7 @@ export function OverviewSpace({
           <OverviewActivity
             overview={displayedOverview}
             alerts={alertsRead}
-            recovery={recoveryRead}
+            recovery={effectiveRecoveryRead}
             projects={projectsDir.projects}
             projectId={projectId}
             refresh={refresh}
