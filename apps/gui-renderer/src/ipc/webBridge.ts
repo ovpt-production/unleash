@@ -210,6 +210,16 @@ export function readWebBasePath(doc?: Document | null): string {
   return sanitizeWebBasePath(content);
 }
 
+let lastActiveWebWorkspaceSlug: string | null = null;
+
+export function readActiveWebWorkspaceSlug(): string | null {
+  return lastActiveWebWorkspaceSlug;
+}
+
+function rememberActiveWebWorkspaceSlug(slug: string | null): void {
+  lastActiveWebWorkspaceSlug = slug;
+}
+
 const ZERO_CURSOR: EventCursor = {
   stream_id: "",
   sequence: 0,
@@ -1041,6 +1051,7 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
     setActiveWorkspace(slug: string | null): void {
       const clean = slug?.trim().toLowerCase() ?? "";
       activeWorkspaceSlug = clean.length > 0 ? clean : null;
+      rememberActiveWebWorkspaceSlug(activeWorkspaceSlug);
     },
 
     getActiveWorkspace(): string | null {
@@ -1093,6 +1104,7 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
           } else if (!parsed.authenticated) {
             activeWorkspaceSlug = null;
           }
+          rememberActiveWebWorkspaceSlug(activeWorkspaceSlug);
         }
         return parsed;
       } catch {
@@ -1116,6 +1128,7 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
       const scope = parsed.data_workspace_scope;
       activeWorkspaceSlug =
         scope && scope.slug.trim().length > 0 ? scope.slug.trim().toLowerCase() : null;
+      rememberActiveWebWorkspaceSlug(activeWorkspaceSlug);
       return parsed;
     },
 
@@ -1137,6 +1150,7 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
       pendingNonAuthControllers.clear();
       storedCsrfToken = null;
       activeWorkspaceSlug = null;
+      rememberActiveWebWorkspaceSlug(null);
       return parseWebLogoutResult(raw);
     },
 

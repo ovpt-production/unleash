@@ -4116,6 +4116,18 @@ async fn aud_p5_unleash_002_oidc_workspace_cannot_read_foreign_global_catalogs()
                 "frozen_project_ids": ["bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"]
             }),
         );
+        st.query_results.insert(
+            String::from("ReadPolicySummary"),
+            json!({
+                "effective_isolation_mode": "strict",
+                "guard_config": {
+                    "config_id": "default",
+                    "endpoint": "https://guard.company-b.example",
+                    "secret_ref_id": "sec-guard-company-b"
+                },
+                "active_suspensions_count": 7
+            }),
+        );
     }
 
     let pki = TestPki::generate();
@@ -4283,6 +4295,11 @@ async fn aud_p5_unleash_002_oidc_workspace_cannot_read_foreign_global_catalogs()
             json!({ "project_id": null, "payload": {} }),
             "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff",
         ),
+        (
+            "ReadPolicySummary",
+            json!({ "project_id": null, "payload": {} }),
+            "https://guard.company-b.example",
+        ),
     ];
 
     for (op, body, canary) in leak_cases {
@@ -4294,6 +4311,105 @@ async fn aud_p5_unleash_002_oidc_workspace_cannot_read_foreign_global_catalogs()
             "AUD-P5-UNLEASH-002: {op} under Direction-A leaked foreign catalog canary `{canary}` (HTTP {status}): {text}"
         );
     }
+
+    let summary_no_ws = client
+        .get(format!("{web_base}/api/v1/suite/pending-summary"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .expect("suite summary without workspace");
+    assert_eq!(
+        summary_no_ws.status(),
+        403,
+        "AUD-P5-UNLEASH-002: scoped OIDC pending-summary without X-Unleash-Workspace MUST fail closed"
+    );
+
+    let summary_ws = client
+        .get(format!("{web_base}/api/v1/suite/pending-summary"))
+        .header("cookie", &cookie)
+        .header("x-unleash-workspace", "direction-a")
+        .send()
+        .await
+        .expect("suite summary with workspace");
+    assert_eq!(summary_ws.status(), 200);
+    let summary_text = summary_ws.text().await.expect("summary body");
+    assert!(
+        !summary_text.contains("bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"),
+        "AUD-P5-UNLEASH-002: pending-summary MUST NOT fold instance recovery into a scoped OIDC tenant view: {summary_text}"
+    );
+
+    let mut operator_extra = serde_json::Map::new();
+    operator_extra.insert(String::from("affectation"), json!(["Direction-A"]));
+    idp.set_behavior(TokenBehavior {
+        sub: String::from("operator-direction-a"),
+        name: Some(String::from("Operator A")),
+        access_realm_roles: vec![String::from("unleash-operator")],
+        extra_id_claims: operator_extra,
+        ..TokenBehavior::default()
+    });
+    let (cb_op, _, _, _) = run_oidc_login_and_callback(&client, &web_base, &idp).await;
+    assert_eq!(cb_op.status(), 302);
+    let (op_tok, _) =
+        extract_set_cookie_pair(&cb_op, SECURE_SESSION_COOKIE_NAME).expect("operator cookie");
+    let op_status = client
+        .get(format!("{web_base}/api/v1/auth/status"))
+        .header("cookie", format!("{SECURE_SESSION_COOKIE_NAME}={op_tok}"))
+        .send()
+        .await
+        .expect("operator status");
+    let op_status_json: Value =
+        serde_json::from_str(&op_status.text().await.expect("text")).expect("operator json");
+    let op_csrf = op_status_json
+        .get("csrf_token")
+        .and_then(Value::as_str)
+        .expect("operator csrf")
+        .to_owned();
+    let project_id = Uuid::new_v4();
+    let created = with_json(
+        client
+            .post(format!("{web_base}/api/v1/command/CreateProject"))
+            .header("origin", &web_base)
+            .header("sec-fetch-site", "same-origin")
+            .header("cookie", format!("{SECURE_SESSION_COOKIE_NAME}={op_tok}"))
+            .header("x-unleash-csrf", &op_csrf)
+            .header("x-unleash-workspace", "direction-a"),
+        &json!({
+            "command_id": Uuid::new_v4(),
+            "aggregate_id": project_id,
+            "project_id": project_id,
+            "expected_revision": 0,
+            "payload": { "name": "Projet Direction A" }
+        }),
+    )
+    .send()
+    .await
+    .expect("create project");
+    assert_eq!(
+        created.status(),
+        200,
+        "operator CreateProject in Direction-A"
+    );
+
+    let policy_scoped = with_json(
+        client
+            .post(format!("{web_base}/api/v1/query/ReadPolicySummary"))
+            .header("origin", &web_base)
+            .header("sec-fetch-site", "same-origin")
+            .header("cookie", format!("{SECURE_SESSION_COOKIE_NAME}={op_tok}"))
+            .header("x-unleash-csrf", &op_csrf)
+            .header("x-unleash-workspace", "direction-a"),
+        &json!({ "project_id": project_id, "payload": {} }),
+    )
+    .send()
+    .await
+    .expect("scoped policy");
+    let policy_status = policy_scoped.status();
+    let policy_text = policy_scoped.text().await.expect("policy body");
+    assert!(
+        !policy_text.contains("https://guard.company-b.example")
+            && !policy_text.contains("sec-guard-company-b"),
+        "AUD-P5-UNLEASH-002: project-scoped ReadPolicySummary leaked instance guard metadata (HTTP {policy_status}): {policy_text}"
+    );
 
     server.shutdown().await;
 }

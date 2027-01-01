@@ -1479,7 +1479,7 @@ async fn enforce_standby_relay_auth_gate(
         return Ok(());
     }
     let require_csrf = *method == Method::POST;
-    let require_workspace = !matches!(path, "/api/v1/operations" | "/api/v1/suite/pending-summary");
+    let require_workspace = path != "/api/v1/operations";
     require_authenticated_session_with_workspace(
         req.headers(),
         req.verified_aiguard.as_ref(),
@@ -3216,7 +3216,6 @@ fn isolate_oidc_workspace_query_before_dispatch(
         {
             Ok(None)
         }
-        OperationName::ReadPolicySummary if scoped_project_id.is_some() => Ok(None),
         _ => Err(isolated_query_forbidden(actor_label, op, ws)),
     }
 }
@@ -3260,7 +3259,6 @@ fn isolate_oidc_workspace_query_result(
         {
             Ok(())
         }
-        OperationName::ReadPolicySummary if scoped_project_id.is_some() => Ok(()),
         _ => Err(isolated_query_forbidden(actor_label, op, ws)),
     }
 }
@@ -4458,29 +4456,33 @@ async fn handle_suite_pending_summary(
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    let (actor_label, active_ws) = if headers.contains_key(crate::suite::SUITE_BRIDGE_TOKEN_HEADER)
-    {
-        let expected = crate::suite::read_suite_bridge_token_from_env();
-        match crate::suite::verify_suite_bridge_headers(headers, expected.as_deref()) {
-            Ok(actor_sub) => (actor_sub, None),
-            Err(err) => return build_error_response(&err, peer.is_secure),
-        }
-    } else {
-        match require_authenticated_session_with_workspace(
-            headers,
-            verified_aiguard,
-            None,
-            peer,
-            state,
-            false,
-            false,
-        )
-        .await
-        {
-            Ok((_, session, active_ws)) => (session.actor_label, active_ws),
-            Err(err) => return build_error_response(&err, peer.is_secure),
-        }
-    };
+    let (actor_label, active_ws, scoped_oidc) =
+        if headers.contains_key(crate::suite::SUITE_BRIDGE_TOKEN_HEADER) {
+            let expected = crate::suite::read_suite_bridge_token_from_env();
+            match crate::suite::verify_suite_bridge_headers(headers, expected.as_deref()) {
+                Ok(actor_sub) => (actor_sub, None, false),
+                Err(err) => return build_error_response(&err, peer.is_secure),
+            }
+        } else {
+            match require_authenticated_session_with_workspace(
+                headers,
+                verified_aiguard,
+                None,
+                peer,
+                state,
+                false,
+                true,
+            )
+            .await
+            {
+                Ok((_, session, active_ws)) => {
+                    let scoped_oidc = matches!(state.auth, AuthRuntime::Oidc(_))
+                        && !session.authorized_workspaces.is_empty();
+                    (session.actor_label, active_ws, scoped_oidc)
+                }
+                Err(err) => return build_error_response(&err, peer.is_secure),
+            }
+        };
 
     let op_actor = ipc_operator_actor_for_session(&actor_label);
     let empty_input = || GuiQueryInput {
@@ -4518,6 +4520,11 @@ async fn handle_suite_pending_summary(
     let mut alerts_val = alerts_res.ok().and_then(Result::ok).map(|r| r.result);
     let mut missions_val = missions_res.ok().and_then(Result::ok).map(|r| r.result);
 
+    if scoped_oidc && active_ws.is_none() {
+        recovery_val = None;
+        alerts_val = None;
+        missions_val = None;
+    }
     if let Some(ref ws) = active_ws {
         if oidc_workspace_tenant_isolation_active(state, Some(ws.as_str())) {
             recovery_val = None;
