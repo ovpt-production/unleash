@@ -194,7 +194,7 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     supportsSelfHosted: true,
     supportsInventoryProbe: true,
     models: [
-      { id: "gemini-2.5-flash", capabilities: ["tools", "vision"] },
+      { id: "gemini-3.5-flash-lite", capabilities: ["tools", "vision"] },
       { id: "qwen3-32b", capabilities: ["tools", "reasoning"] },
     ],
   },
@@ -269,22 +269,10 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
         outputUsdPerMillion: 10.0,
       },
       {
-        id: "gemini-2.5-pro",
-        capabilities: ["tools", "vision", "reasoning"],
-        inputUsdPerMillion: 1.25,
-        outputUsdPerMillion: 10.0,
-      },
-      {
-        id: "gemini-2.5-flash",
+        id: "gemini-3.5-flash-lite",
         capabilities: ["tools", "vision"],
-        inputUsdPerMillion: 0.15,
-        outputUsdPerMillion: 0.6,
-      },
-      {
-        id: "gemini-2.5-flash-lite",
-        capabilities: ["tools"],
-        inputUsdPerMillion: 0.08,
-        outputUsdPerMillion: 0.3,
+        inputUsdPerMillion: 0.3,
+        outputUsdPerMillion: 2.5,
       },
       {
         id: "gemini-3-pro-preview",
@@ -414,10 +402,10 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
         outputUsdPerMillion: 0,
       },
       {
-        id: "google/gemini-2.5-pro",
-        capabilities: ["tools", "vision", "reasoning"],
-        inputUsdPerMillion: 1.25,
-        outputUsdPerMillion: 10.0,
+        id: "google/gemini-3.5-flash-lite",
+        capabilities: ["tools", "vision"],
+        inputUsdPerMillion: 0.3,
+        outputUsdPerMillion: 2.5,
       },
       {
         id: "anthropic/claude-sonnet-5",
@@ -518,7 +506,7 @@ export function inferModelCapabilities(
     if (/(?:astra|r1|o1|o3|o4|reason|think|pro|sol|fable|sonnet|neon|carbon|qwen3)/i.test(lower)) {
       found.add("reasoning");
     }
-    if (/(?:astra|vision|vl\b|gemma|gemini|claude|gpt-5|gpt-6|pixtral|llava|4o)/i.test(lower)) {
+    if (/(?:astra|vision|vl\b|gemma|gemini|claude|gpt-5|gpt-6|pixtral|llava)/i.test(lower)) {
       found.add("vision");
     }
     if (/(?:astra|qwen|llama|mistral|devstral|gpt|claude|gemini|coder|instruct)/i.test(lower)) {
@@ -551,11 +539,8 @@ export function estimateModelUsdPerMillion(
       };
     }
   }
-  if (/gpt-4o-mini/i.test(lower)) {
-    return { input: 0.15, output: 0.6, estimated: true };
-  }
-  if (/gpt-4o\b/i.test(lower)) {
-    return { input: 2.5, output: 10.0, estimated: true };
+  if (/gpt-6-luna/i.test(lower)) {
+    return { input: 0.1, output: 0.5, estimated: true };
   }
   if (/claude-haiku/i.test(lower)) {
     return { input: 0.8, output: 4.0, estimated: true };

@@ -286,7 +286,7 @@ fn invalid_tool_arguments_and_undeclared_tools_map_to_invalid_schema() -> TestRe
             "finishReason": "STOP"
         }],
         "usageMetadata": { "promptTokenCount": 10, "candidatesTokenCount": 5 },
-        "modelVersion": "gemini-2.5-pro"
+        "modelVersion": "gemini-3.5-flash-lite"
     }));
     let mut s1 = GeminiStream::new(weather_contracts())?;
     s1.push(bad_args_sse.as_bytes())?;
@@ -297,7 +297,7 @@ fn invalid_tool_arguments_and_undeclared_tools_map_to_invalid_schema() -> TestRe
             ref detail,
             usage: GeminiUsage { prompt_tokens: Some(10), candidates_tokens: Some(5), .. },
             model_version: Some(ref mv),
-        } if detail.contains("JSON Schema") && mv == "gemini-2.5-pro"
+        } if detail.contains("JSON Schema") && mv == "gemini-3.5-flash-lite"
     ));
 
     // 2. Undeclared tool name.
@@ -438,7 +438,7 @@ fn all_finish_and_refusal_reasons_map_explicitly() -> TestResult {
         let sse = sse_event(&json!({
             "candidates": [{ "finishReason": wire_reason }],
             "usageMetadata": { "promptTokenCount": 7 },
-            "modelVersion": "gemini-2.5-flash"
+            "modelVersion": "gemini-3.5-flash-lite"
         }));
         let mut s = GeminiStream::new(BTreeMap::new())?;
         s.push(sse.as_bytes())?;
@@ -451,7 +451,7 @@ fn all_finish_and_refusal_reasons_map_explicitly() -> TestResult {
                     prompt_tokens: Some(7),
                     ..GeminiUsage::default()
                 },
-                model_version: Some("gemini-2.5-flash".to_owned()),
+                model_version: Some("gemini-3.5-flash-lite".to_owned()),
             }
         );
     }
@@ -460,7 +460,7 @@ fn all_finish_and_refusal_reasons_map_explicitly() -> TestResult {
     let blocked = sse_event(&json!({
         "promptFeedback": { "blockReason": "PROHIBITED_CONTENT" },
         "usageMetadata": { "promptTokenCount": 15 },
-        "modelVersion": "gemini-2.5-pro"
+        "modelVersion": "gemini-3.5-flash-lite"
     }));
     let mut sb = GeminiStream::new(BTreeMap::new())?;
     sb.push(blocked.as_bytes())?;
@@ -475,7 +475,7 @@ fn all_finish_and_refusal_reasons_map_explicitly() -> TestResult {
                 prompt_tokens: Some(15),
                 ..GeminiUsage::default()
             },
-            model_version: Some("gemini-2.5-pro".to_owned()),
+            model_version: Some("gemini-3.5-flash-lite".to_owned()),
         }
     );
 
@@ -497,7 +497,7 @@ fn all_finish_and_refusal_reasons_map_explicitly() -> TestResult {
             "thoughtsTokenCount": 30,
             "totalTokenCount": 150
         },
-        "modelVersion": "gemini-2.5-flash-lite"
+        "modelVersion": "gemini-3.5-flash-lite"
     }));
     let mut st = GeminiStream::new(BTreeMap::new())?;
     st.push(truncated.as_bytes())?;
@@ -518,7 +518,7 @@ fn all_finish_and_refusal_reasons_map_explicitly() -> TestResult {
                 thoughts_tokens: Some(30),
                 total_tokens: Some(150),
             },
-            model_version: Some("gemini-2.5-flash-lite".to_owned()),
+            model_version: Some("gemini-3.5-flash-lite".to_owned()),
         }
     );
 
@@ -588,9 +588,7 @@ fn accepts_arbitrary_gemini_and_vertex_model_ids_without_allowlist() {
     let valid_ids = [
         "gemini-neon",
         "gemini-carbon",
-        "gemini-2.5-pro",
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
+        "gemini-3.5-flash-lite",
         "gemini-3-pro-preview",
         "gemini-3-flash-preview-2026-11-15",
         "models/gemini-neon",
@@ -605,9 +603,9 @@ fn accepts_arbitrary_gemini_and_vertex_model_ids_without_allowlist() {
     let invalid_ids = [
         "",
         "   ",
-        "gemini-2.5-pro?key=secret",
-        "gemini-2.5-pro#fragment",
-        "gemini-2.5-pro&alt=sse",
+        "gemini-3.5-flash-lite?key=secret",
+        "gemini-3.5-flash-lite#fragment",
+        "gemini-3.5-flash-lite&alt=sse",
         "../etc/passwd",
         "gemini\nnewline",
         "arbitrary/unknown/prefix",

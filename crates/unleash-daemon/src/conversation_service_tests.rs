@@ -659,7 +659,7 @@ fn t_func_02_prepare_remote_request_supports_gemini_openrouter_and_custom_header
         "google_gemini",
         "google_gemini_native",
         "https://generativelanguage.googleapis.com",
-        "gemini-2.5-flash",
+        "gemini-3.5-flash-lite",
         &serde_json::json!({"kind": "secret_ref", "secret_ref": "sec:gemini-key"}),
         None,
     );
@@ -674,7 +674,7 @@ fn t_func_02_prepare_remote_request_supports_gemini_openrouter_and_custom_header
         "openrouter",
         "openai_chat_completions",
         "https://openrouter.ai/api/v1",
-        "google/gemini-2.5-flash",
+        "google/gemini-3.5-flash-lite",
         &serde_json::json!({"kind": "secret_ref", "secret_ref": "sec:openrouter-key"}),
         None,
     );

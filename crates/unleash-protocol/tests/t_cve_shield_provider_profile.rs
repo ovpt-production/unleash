@@ -26,7 +26,7 @@ fn base_profile_json() -> serde_json::Value {
         "provider_kind": "google_gemini",
         "dialect": { "kind": "google_gemini_native", "version": 1 },
         "endpoint": "https://generativelanguage.googleapis.com",
-        "model": "gemini-2.5-flash",
+        "model": "gemini-3.5-flash-lite",
         "locality": "approved_remote",
         "server_management": "user_managed",
         "auth": {
@@ -93,17 +93,17 @@ fn cve_shield_provider_kind_and_endpoint_derivation_injection_guards() {
     let dest = gemini.endpoint_destination().expect("dest");
     assert!(format!("{dest:?}").contains("ProviderEndpointDestination"));
     assert_eq!(
-        dest.gemini_generate_endpoint("models/gemini-2.5-flash", true)
+        dest.gemini_generate_endpoint("models/gemini-3.5-flash-lite", true)
             .as_deref(),
         Some(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse"
         )
     );
     assert_eq!(
-        dest.gemini_generate_endpoint("gemini-2.5-flash", false)
+        dest.gemini_generate_endpoint("gemini-3.5-flash-lite", false)
             .as_deref(),
         Some(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
         )
     );
     assert_eq!(
@@ -145,10 +145,10 @@ fn cve_shield_provider_kind_and_endpoint_derivation_injection_guards() {
     let d_models = p_models.endpoint_destination().expect("dest");
     assert_eq!(
         d_models
-            .gemini_generate_endpoint("gemini-2.5-flash", false)
+            .gemini_generate_endpoint("gemini-3.5-flash-lite", false)
             .as_deref(),
         Some(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
         )
     );
     assert_eq!(
@@ -167,9 +167,9 @@ fn cve_shield_provider_kind_and_endpoint_derivation_injection_guards() {
     let d_custom = p_custom.endpoint_destination().expect("dest");
     assert_eq!(
         d_custom
-            .gemini_generate_endpoint("gemini-2.5-flash", false)
+            .gemini_generate_endpoint("gemini-3.5-flash-lite", false)
             .as_deref(),
-        Some("https://gateway.example.com/proxy/v1/models/gemini-2.5-flash:generateContent")
+        Some("https://gateway.example.com/proxy/v1/models/gemini-3.5-flash-lite:generateContent")
     );
     assert_eq!(
         d_custom.gemini_models_inventory_endpoint().as_deref(),

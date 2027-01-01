@@ -2596,7 +2596,7 @@ const PROVIDER_PRESET_TABLE: &[(&str, ProviderProfilePreset)] = &[
         cloud_preset(
             "google_gemini_native",
             "https://generativelanguage.googleapis.com",
-            "gemini-2.5-flash",
+            "gemini-3.5-flash-lite",
         ),
     ),
     (
@@ -2604,7 +2604,7 @@ const PROVIDER_PRESET_TABLE: &[(&str, ProviderProfilePreset)] = &[
         cloud_preset(
             "google_gemini_native",
             "https://europe-west4-aiplatform.googleapis.com/v1/projects/PROJECT/locations/europe-west4/publishers/google",
-            "gemini-2.5-flash",
+            "gemini-3.5-flash-lite",
         ),
     ),
     (
@@ -2620,7 +2620,7 @@ const PROVIDER_PRESET_TABLE: &[(&str, ProviderProfilePreset)] = &[
         cloud_preset(
             "openai_chat_completions",
             "https://openrouter.ai/api/v1",
-            "google/gemini-2.5-pro",
+            "google/gemini-3.5-flash-lite",
         ),
     ),
     (
@@ -2708,7 +2708,7 @@ const PROVIDER_PRESET_TABLE: &[(&str, ProviderProfilePreset)] = &[
             "openai_chat_completions",
             "https://litellm.internal/v1",
             4,
-            "gemini-2.5-flash",
+            "gemini-3.5-flash-lite",
         ),
     ),
     (

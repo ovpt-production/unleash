@@ -1364,7 +1364,7 @@ mod tests {
     #[tokio::test]
     async fn t_f_func_04a_openrouter_prefixed_route_bearer_and_extra_headers() {
         let fixture = TlsFixture::new().unwrap();
-        let body = r#"{"data":[{"id":"anthropic/claude-sonnet-4","owned_by":"openrouter"}]}"#;
+        let body = r#"{"data":[{"id":"anthropic/claude-sonnet-5-0","owned_by":"openrouter"}]}"#;
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             body.len(),
@@ -1417,7 +1417,7 @@ mod tests {
         match exec.outcome {
             InventoryOutcome::Listed(inv) => {
                 assert_eq!(inv.models.len(), 1);
-                assert_eq!(inv.models[0].name, "anthropic/claude-sonnet-4");
+                assert_eq!(inv.models[0].name, "anthropic/claude-sonnet-5-0");
             }
             other @ InventoryOutcome::Failed(_) => panic!("expected Listed, got {other:?}"),
         }
@@ -1511,7 +1511,7 @@ mod tests {
     #[tokio::test]
     async fn t_f_func_04a_native_gemini_inventory_uses_x_goog_api_key_header_never_query() {
         let fixture = TlsFixture::new().unwrap();
-        let body = r#"{"models":[{"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash","version":"001","supportedGenerationMethods":["generateContent","streamGenerateContent"]}]}"#;
+        let body = r#"{"models":[{"name":"models/gemini-3.5-flash-lite","displayName":"Gemini 3.5 Flash-Lite","version":"001","supportedGenerationMethods":["generateContent","streamGenerateContent"]}]}"#;
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             body.len(),
@@ -1560,10 +1560,10 @@ mod tests {
         match exec.outcome {
             InventoryOutcome::Listed(inv) => {
                 assert_eq!(inv.models.len(), 1);
-                assert_eq!(inv.models[0].name, "gemini-2.5-flash");
+                assert_eq!(inv.models[0].name, "gemini-3.5-flash-lite");
                 assert_eq!(
                     inv.models[0].model.as_deref(),
-                    Some("models/gemini-2.5-flash")
+                    Some("models/gemini-3.5-flash-lite")
                 );
             }
             other @ InventoryOutcome::Failed(_) => panic!("expected Listed, got {other:?}"),

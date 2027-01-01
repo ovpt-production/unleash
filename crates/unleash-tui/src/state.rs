@@ -649,7 +649,7 @@ fn build_m0_agents(total: usize) -> Vec<AgentEntry> {
             name: sanitize_single_line(name),
             logical_state: st,
             invocation_state: "none",
-            model: "claude-sonnet-4-5",
+            model: "claude-sonnet-5-0",
             depth: 0,
             has_children: true,
         });

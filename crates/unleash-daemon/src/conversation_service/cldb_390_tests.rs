@@ -259,7 +259,7 @@ fn cldb_390_local_only_thread_blocks_remote_provider_without_valid_declassificat
             "provider_kind": "openai",
             "dialect": {"kind": "openai_responses", "version": 1},
             "endpoint": "https://api.openai.com/v1",
-            "model": "gpt-4o-mini",
+            "model": "gpt-6-luna",
             "locality": "approved_remote",
             "server_management": "user_managed",
             "auth": {"kind": "secret_ref", "secret_ref": secret_ref_str},

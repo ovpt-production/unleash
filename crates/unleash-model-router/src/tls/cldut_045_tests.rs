@@ -407,7 +407,7 @@ async fn cldut_045_decouverte_cle_au_bon_hote_sans_redirection_et_corps_borne() 
         .await,
         Err(TlsTransportError::InvalidUrl { .. })
     ));
-    let gem_json = r#"{"models":[{"name":"models/gemini-2.5-pro"}]}"#;
+    let gem_json = r#"{"models":[{"name":"models/gemini-3.5-flash-lite"}]}"#;
     let gem_raw = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         gem_json.len(),

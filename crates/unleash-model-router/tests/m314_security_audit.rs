@@ -125,8 +125,13 @@ fn m314_h05_openrouter_free_only_rejects_trailing_fqdn_dot_bypass() {
         "https://OPENROUTER.AI./api/v1/chat/completions",
     ] {
         assert!(
-            enforce_openrouter_free_only_str(paid_url, "openai_compatible", "openai/gpt-4o", true)
-                .is_err(),
+            enforce_openrouter_free_only_str(
+                paid_url,
+                "openai_compatible",
+                "openai/gpt-6-luna",
+                true
+            )
+            .is_err(),
             "M314-H05: modèle payant OpenRouter sur FQDN avec point final doit être refusé : {paid_url}"
         );
     }

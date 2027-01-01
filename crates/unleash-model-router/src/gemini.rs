@@ -3,7 +3,7 @@
 //!
 //! Supports Google AI Studio (`generativelanguage.googleapis.com`) and Google Cloud Vertex AI
 //! regional endpoints across all Gemini model families (`gemini-neon`, `gemini-carbon`,
-//! `gemini-2.5-pro`, `gemini-2.5-flash`, `gemini-2.5-flash-lite`, `gemini-3-pro-preview`,
+//! `gemini-3.5-flash-lite`, `gemini-3-pro-preview`,
 //! dated snapshots, and custom Vertex fine-tuned endpoints) with zero hardcoded model allowlist.
 //!
 //! ## Design invariants
@@ -45,8 +45,8 @@ const MAX_RESPONSE_ID_LEN: usize = 256;
 
 /// Validate a Gemini model identifier or Vertex AI endpoint path without any hardcoded allowlist.
 ///
-/// Accepts arbitrary model names (`gemini-neon`, `gemini-carbon`, `gemini-2.5-pro`,
-/// `gemini-2.5-flash`, `gemini-2.5-flash-lite`, `gemini-3-pro-preview`, dated IDs, custom
+/// Accepts arbitrary model names (`gemini-neon`, `gemini-carbon`, `gemini-3.5-flash-lite`,
+/// `gemini-3-pro-preview`, dated IDs, custom
 /// fine-tuned IDs, optional `models/` prefix, or Vertex resource paths such as
 /// `endpoints/1234567890` / `projects/.../locations/.../endpoints/...`).
 ///
