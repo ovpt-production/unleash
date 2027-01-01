@@ -1204,10 +1204,21 @@ export function App({
     const unsubscribeTheme = subscribeOvptThemeBridge((snapshot) => {
       setThemePreference(snapshot.preference);
     });
+    const themeAttrObserver = new MutationObserver(() => {
+      const attr = document.documentElement.getAttribute("data-theme");
+      if (attr === "light" || attr === "dark") {
+        setThemePreference((cur) => (cur === attr ? cur : attr));
+      }
+    });
+    themeAttrObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
     window.addEventListener(UI_PREFERENCES_CHANGED_EVENT, syncPreferences);
     window.addEventListener("storage", syncPreferences);
     return () => {
       unsubscribeTheme();
+      themeAttrObserver.disconnect();
       window.removeEventListener(UI_PREFERENCES_CHANGED_EVENT, syncPreferences);
       window.removeEventListener("storage", syncPreferences);
     };

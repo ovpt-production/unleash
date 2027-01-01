@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { App } from "../App";
 
@@ -42,5 +42,17 @@ describe("AC-F014-010 — Accessibilité clavier, ARIA, IME et thèmes", () => {
     firstNode.focus();
     fireEvent.keyDown(firstNode, { key: "ArrowDown" });
     expect(screen.getByTestId("inspector-agent").textContent).toContain("team-connectors");
+
+    // Synchronisation externe de <html data-theme> vers .app-shell (M322-PB-B01)
+    document.documentElement.setAttribute("data-theme", "light");
+    await waitFor(() => {
+      expect(shell).toHaveAttribute("data-theme", "light");
+    });
+    document.documentElement.setAttribute("data-theme", "light");
+    document.documentElement.setAttribute("data-theme", "invalid");
+    document.documentElement.setAttribute("data-theme", "dark");
+    await waitFor(() => {
+      expect(shell).toHaveAttribute("data-theme", "dark");
+    });
   });
 });
