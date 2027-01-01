@@ -4220,12 +4220,12 @@ async fn aud_p5_unleash_002_workspace_global_queries_must_not_leak_foreign_tenan
         (
             "ReadPolicySummary",
             json!({ "project_id": null, "payload": {} }),
-            "https://llm.company-b.example/v1",
+            "sec-company-b-guard",
         ),
         (
             "ReadGuardHealth",
             json!({ "project_id": null, "payload": {} }),
-            "https://llm.company-b.example/v1",
+            "sec-company-b-guard",
         ),
     ];
 
@@ -4257,6 +4257,87 @@ async fn aud_p5_unleash_002_workspace_global_queries_must_not_leak_foreign_tenan
             "AUD-P5-UNLEASH-002: unscoped {op_name} under workspace isolation MUST fail closed with 403"
         );
     }
+
+    // ReadPolicySummary reste un rapport d'instance même avec un project_id possédé.
+    idp.set_behavior(TokenBehavior {
+        sub: String::from("operator-direction-a"),
+        name: Some(String::from("Operator Direction A")),
+        access_realm_roles: vec![String::from("unleash-operator")],
+        extra_id_claims: {
+            let mut extra = serde_json::Map::new();
+            extra.insert(String::from("affectation"), json!(["direction-a"]));
+            extra
+        },
+        ..TokenBehavior::default()
+    });
+    let (cb_op, _, _, _) = run_oidc_login_and_callback(&client, &web_base, &idp).await;
+    assert_eq!(cb_op.status(), 302);
+    let (op_tok, _) =
+        extract_set_cookie_pair(&cb_op, SECURE_SESSION_COOKIE_NAME).expect("operator cookie");
+    let op_status = client
+        .get(format!("{web_base}/api/v1/auth/status"))
+        .header("cookie", format!("{SECURE_SESSION_COOKIE_NAME}={op_tok}"))
+        .send()
+        .await
+        .expect("operator status");
+    let op_status_json: Value =
+        serde_json::from_str(&op_status.text().await.expect("text")).expect("operator json");
+    let op_csrf = op_status_json["csrf_token"]
+        .as_str()
+        .expect("csrf")
+        .to_owned();
+    let owned_project = Uuid::new_v4();
+    let created = with_json(
+        client
+            .post(format!("{web_base}/api/v1/command/CreateProject"))
+            .header("origin", &web_base)
+            .header("sec-fetch-site", "same-origin")
+            .header("cookie", format!("{SECURE_SESSION_COOKIE_NAME}={op_tok}"))
+            .header("x-unleash-csrf", &op_csrf)
+            .header("x-unleash-workspace", "direction-a"),
+        &json!({
+            "command_id": Uuid::new_v4(),
+            "aggregate_id": owned_project,
+            "project_id": owned_project,
+            "expected_revision": 0,
+            "payload": { "name": "Projet Direction A" }
+        }),
+    )
+    .send()
+    .await
+    .expect("create owned project");
+    assert_eq!(
+        created.status(),
+        200,
+        "CreateProject in Direction-A MUST succeed"
+    );
+
+    let scoped_policy = with_json(
+        client
+            .post(format!("{web_base}/api/v1/query/ReadPolicySummary"))
+            .header("origin", &web_base)
+            .header("sec-fetch-site", "same-origin")
+            .header(
+                "cookie",
+                format!("{SECURE_SESSION_COOKIE_NAME}={session_tok}"),
+            )
+            .header("x-unleash-csrf", &csrf)
+            .header("x-unleash-workspace", "direction-a"),
+        &json!({ "project_id": owned_project, "payload": {} }),
+    )
+    .send()
+    .await
+    .expect("scoped policy");
+    let scoped_status = scoped_policy.status();
+    let scoped_text = scoped_policy.text().await.expect("policy body");
+    assert_eq!(
+        scoped_status, 403,
+        "AUD-P5-UNLEASH-002: ReadPolicySummary with owned project_id MUST still fail closed; body={scoped_text}"
+    );
+    assert!(
+        !scoped_text.contains("sec-company-b-guard"),
+        "ReadPolicySummary MUST NOT leak instance Guard secret_ref_id: {scoped_text}"
+    );
 
     server.shutdown().await;
 }

@@ -3164,6 +3164,7 @@ const fn is_unscopable_instance_query(op: OperationName) -> bool {
         op,
         OperationName::InspectRecovery
             | OperationName::ReadGuardHealth
+            | OperationName::ReadPolicySummary
             | OperationName::ListConnectorAccounts
             | OperationName::GetConnectorAccount
             | OperationName::GetAccountConnection

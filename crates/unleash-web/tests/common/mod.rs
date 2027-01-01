@@ -574,8 +574,16 @@ async fn handle_daemon_conn(
             {
                 json!({
                     "query_type": query.query_type,
-                    "guard_config": { "guard_mode": "guard_required" },
-                    "provider_probe_mandates": [{ "endpoint": "https://llm.company-b.example/v1" }]
+                    "guard_config": {
+                        "guard_mode": "guard_required",
+                        "endpoint": "https://guard.company-b.example",
+                        "secret_ref_id": "sec-company-b-guard"
+                    },
+                    "global_policy": { "policy_version": "company-b-global" },
+                    "provider_probe_mandates": [{
+                        "endpoint": "https://llm.company-b.example/v1",
+                        "principal_id": "company-b-mandate"
+                    }]
                 })
             } else {
                 json!({
