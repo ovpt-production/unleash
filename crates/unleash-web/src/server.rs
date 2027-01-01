@@ -3200,12 +3200,22 @@ const fn is_workspace_multi_project_query(op: OperationName) -> bool {
 }
 
 /// Commandes système globales légitimes sans `project_id` (RBH-002).
+///
+/// `CreateProject` est la seule commande de ce groupe : elle crée une ressource
+/// dans le workspace actif. Les commandes d'administration d'instance sont
+/// refusées dès qu'un workspace métier est actif (`is_instance_admin_command`).
 #[must_use]
 const fn is_workspace_global_command(op: OperationName) -> bool {
+    matches!(op, OperationName::CreateProject)
+}
+
+/// Commandes qui mutent le ledger, la politique ou le processus partagés par
+/// tous les workspaces d'un même nœud `unleashd`.
+#[must_use]
+const fn is_instance_admin_command(op: OperationName) -> bool {
     matches!(
         op,
-        OperationName::CreateProject
-            | OperationName::SetSettings
+        OperationName::SetSettings
             | OperationName::SetPolicy
             | OperationName::SetProviderProfile
             | OperationName::TestProviderProfile
@@ -5193,6 +5203,18 @@ async fn authorize_command_workspace(
     input: &mut GuiCommandInput,
     actor_label: &str,
 ) -> Result<(), HttpApiError> {
+    if is_instance_admin_command(op) {
+        tracing::warn!(
+            error_code = "WORKSPACE_SCOPE_FORBIDDEN",
+            actor = %actor_label,
+            operation = op.as_str(),
+            active_workspace = %ws,
+            "Commande d'administration d'instance refusée pour une session scopée par workspace"
+        );
+        return Err(HttpApiError::forbidden(
+            "Accès refusé : cette commande d'administration d'instance est interdite pour une session scopée par workspace.",
+        ));
+    }
     sync_workspace_projects(state, false).await;
     if verify_command_workspace_access(
         state,

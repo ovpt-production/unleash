@@ -4034,3 +4034,184 @@ async fn t_ux02_oidc_return_to_open_redirect_guard_and_silent_sso() {
 
     server.shutdown().await;
 }
+
+/// Un opérateur OIDC cantonné à un workspace ne doit jamais exécuter une commande
+/// d'administration d'instance (`StopDaemon`, `RestoreBackup`, …) sur le ledger partagé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workspace_scoped_operator_cannot_run_instance_admin_commands() {
+    let daemon = FixtureDaemon::start(StreamId::from_u128(0x2700_ada1));
+    let pki = TestPki::generate();
+    let client_id = "unleash-web-instance-admin";
+    let client_secret = "secret-instance-admin";
+    let idp = LocalHttpsIdp::start(&pki, client_id, client_secret).await;
+    let secret_dir = local_test_dir("oidc-instance-admin").expect("secret dir");
+    let secret_path = secret_dir.path().join("client_secret");
+    std::fs::write(&secret_path, format!("{client_secret}\n")).expect("write secret");
+    std::fs::set_permissions(&secret_path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+
+    let cfg = WebConfig {
+        listen_addr: "127.0.0.1:0".parse().expect("addr"),
+        auth_mode: AuthMode::Oidc,
+        tls: Some(WebTlsConfig {
+            cert_file: pki.server_cert_path.clone(),
+            key_file: pki.server_key_path.clone(),
+        }),
+        auth: WebAuthConfig {
+            oidc: Some(OidcAuthConfig {
+                issuer_url: idp.issuer.clone(),
+                client_id: client_id.to_owned(),
+                client_secret_file: Some(secret_path),
+                ca_cert_file: Some(pki.ca_cert_path.clone()),
+                scopes: vec![
+                    String::from("openid"),
+                    String::from("profile"),
+                    String::from("email"),
+                ],
+                allowed_roles: vec![String::from("unleash-operator")],
+                read_only_roles: Vec::new(),
+                allowed_subjects: Vec::new(),
+                workspace_claim_paths: vec![String::from("affectation")],
+                ..OidcAuthConfig::default()
+            }),
+            ..WebAuthConfig::default()
+        },
+        ..WebConfig::default()
+    };
+
+    let server =
+        RunningWebServer::start(cfg, daemon.client_config(), WebServerOptions::default()).await;
+    let web_base = format!("https://{}", server.addr);
+    let client = pki.https_client();
+
+    let mut extra = serde_json::Map::new();
+    extra.insert(String::from("affectation"), json!(["Direction-A"]));
+    idp.set_behavior(TokenBehavior {
+        sub: String::from("operator-direction-a"),
+        name: Some(String::from("Operateur Direction A")),
+        access_realm_roles: vec![String::from("unleash-operator")],
+        extra_id_claims: extra,
+        ..TokenBehavior::default()
+    });
+
+    let (cb_resp, _code, _state, _tx_cookie) =
+        run_oidc_login_and_callback(&client, &web_base, &idp).await;
+    assert_eq!(cb_resp.status(), 302);
+    let (session_tok, _raw) =
+        extract_set_cookie_pair(&cb_resp, SECURE_SESSION_COOKIE_NAME).expect("session cookie");
+
+    let status_resp = client
+        .get(format!("{web_base}/api/v1/auth/status"))
+        .header(
+            "cookie",
+            format!("{SECURE_SESSION_COOKIE_NAME}={session_tok}"),
+        )
+        .send()
+        .await
+        .expect("status");
+    assert_eq!(status_resp.status(), 200);
+    let status_json: Value =
+        serde_json::from_str(&status_resp.text().await.expect("text")).expect("status json");
+    assert_eq!(status_json["read_only"], json!(false));
+    let csrf = status_json["csrf_token"].as_str().expect("csrf").to_owned();
+
+    let owned_project = Uuid::new_v4();
+    let create = with_json(
+        client
+            .post(format!("{web_base}/api/v1/command/CreateProject"))
+            .header("origin", &web_base)
+            .header("sec-fetch-site", "same-origin")
+            .header(
+                "cookie",
+                format!("{SECURE_SESSION_COOKIE_NAME}={session_tok}"),
+            )
+            .header("x-unleash-csrf", &csrf)
+            .header("x-unleash-workspace", "direction-a"),
+        &json!({
+            "command_id": Uuid::new_v4(),
+            "aggregate_id": owned_project,
+            "project_id": owned_project,
+            "expected_revision": 0,
+            "payload": { "name": "Projet Direction A" }
+        }),
+    )
+    .send()
+    .await
+    .expect("create project");
+    assert_eq!(
+        create.status(),
+        200,
+        "CreateProject in the active workspace MUST remain allowed"
+    );
+
+    let instance_admin_commands = [
+        "StopDaemon",
+        "RestoreBackup",
+        "ValidateBackup",
+        "RequestBackup",
+        "PurgeHistory",
+        "SetSettings",
+        "SetPolicy",
+        "SetProviderProfile",
+        "TestProviderProfile",
+        "BeginSecretImport",
+        "SetSecretReference",
+        "RevokeSecretReference",
+        "ConnectAccount",
+        "CancelAccountConnection",
+        "DisconnectAccount",
+        "TestConnectorAccount",
+        "ConfigureGuard",
+        "SuspendSubject",
+        "ResumeSubject",
+        "RevokeSubject",
+        "RebuildIndex",
+    ];
+
+    for op_name in instance_admin_commands {
+        for project_id in [Value::Null, json!(owned_project)] {
+            let denied = with_json(
+                client
+                    .post(format!("{web_base}/api/v1/command/{op_name}"))
+                    .header("origin", &web_base)
+                    .header("sec-fetch-site", "same-origin")
+                    .header(
+                        "cookie",
+                        format!("{SECURE_SESSION_COOKIE_NAME}={session_tok}"),
+                    )
+                    .header("x-unleash-csrf", &csrf)
+                    .header("x-unleash-workspace", "direction-a"),
+                &json!({
+                    "command_id": Uuid::new_v4(),
+                    "aggregate_id": Uuid::nil(),
+                    "project_id": project_id,
+                    "expected_revision": 0,
+                    "payload": {}
+                }),
+            )
+            .send()
+            .await
+            .expect("instance admin command");
+            assert_eq!(
+                denied.status(),
+                403,
+                "workspace-scoped operator MUST NOT run {op_name} (project_id={project_id})"
+            );
+        }
+    }
+
+    let received = daemon
+        .state
+        .lock()
+        .expect("lock")
+        .received_commands
+        .iter()
+        .map(|cmd| cmd.command_type.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        received,
+        vec![String::from("CreateProject")],
+        "only the workspace-local CreateProject command may reach unleashd, got {received:?}"
+    );
+
+    server.shutdown().await;
+}
