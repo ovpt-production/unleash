@@ -29,7 +29,7 @@
 //! - `unleash-domain` (types, identités, fences, transitions pures d'action).
 //! - `unleash-protocol` (erreurs IPC, canonisation RFC 8785 `canonical_sha256`, `ClientKind`).
 //! - `unleash-platform` (port coffre OS [`unleash_platform::KeyringPort`], garde `.claude/`).
-//! - Bibliothèques runtime/sérialisation (`tokio`, `serde`, `serde_json`, `thiserror`, `secrecy`, `zeroize`, `tracing`).
+//! - Bibliothèques runtime/sérialisation (`tokio`, `serde`, `serde_json`, `thiserror`, `secrecy`).
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

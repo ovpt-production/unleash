@@ -13,7 +13,7 @@
 //!   erreurs IPC et implémentation partagée de [`EgressProxy`]).
 //! - `fantoccini` (`default-features = false` sur canal loopback HTTP sans TLS fictif), `tokio`,
 //!   `hyper`, `hyper-util`, `http`, `http-body-util`, `bytes`, `url`, `serde`, `serde_json`,
-//!   `thiserror`, `sha2`, `hex`, `tracing`, `uuid`.
+//!   `thiserror`, `sha2`, `tracing`, `uuid`.
 //! - Aucun appel à un modèle LLM, aucun téléchargement implicite de binaire, aucune exécution de
 //!   script fourni par un modèle.
 

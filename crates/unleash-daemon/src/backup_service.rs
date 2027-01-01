@@ -171,6 +171,18 @@ pub(crate) async fn evaluate_scheduled_backup_tick(
     ) {
         return Ok(ScheduledBackupTickOutcome::SkippedMode(mem_mode));
     }
+    if let Some(ha_lease) = state.ha_lease()
+        && let Err(err) = ha_lease.verify_distributed_fence().await
+    {
+        tracing::warn!(
+            error_code = "HA_BACKUP_STALE_FENCE",
+            %err,
+            "Sauvegarde automatique ignorée : clôture HA inactive ou périmée"
+        );
+        return Ok(ScheduledBackupTickOutcome::SkippedMode(
+            DaemonMode::Draining,
+        ));
+    }
     let Some(activity) = state.broker_activity.admit() else {
         return Ok(ScheduledBackupTickOutcome::SkippedMode(
             DaemonMode::Draining,

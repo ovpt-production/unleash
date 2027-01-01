@@ -22,8 +22,6 @@ thiserror.workspace = true
 uuid.workspace = true
 chrono.workspace = true
 secrecy.workspace = true
-zeroize.workspace = true
-tracing.workspace = true
 
 [dev-dependencies]
 unleash-testkit.workspace = true

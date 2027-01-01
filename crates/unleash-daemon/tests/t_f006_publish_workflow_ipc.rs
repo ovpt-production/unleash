@@ -2840,7 +2840,7 @@ async fn t_f008_006_persists_completion_rule_verdict_for_native_output() {
 #[tokio::test]
 #[ignore = "requires the packaged Rust worker via UNLEASH_TEST_AGENT_WORKER_BIN"]
 async fn t_f008_006_native_sequence_observes_normal_completion() {
-    assert_native_sequence_completion(
+    Box::pin(assert_native_sequence_completion(
         |expected| {
             json!({
                 "op": "eq",
@@ -2850,14 +2850,14 @@ async fn t_f008_006_native_sequence_observes_normal_completion() {
         },
         "succeeded",
         None,
-    )
+    ))
     .await;
 }
 
 #[tokio::test]
 #[ignore = "requires the packaged Rust worker via UNLEASH_TEST_AGENT_WORKER_BIN"]
 async fn t_f008_006_native_sequence_fails_when_validated_output_does_not_meet_done() {
-    assert_native_sequence_completion(
+    Box::pin(assert_native_sequence_completion(
         |expected| {
             json!({
                 "op": "ne",
@@ -2867,7 +2867,7 @@ async fn t_f008_006_native_sequence_fails_when_validated_output_does_not_meet_do
         },
         "failed",
         Some("DONE_NOT_MET"),
-    )
+    ))
     .await;
 }
 
@@ -3632,12 +3632,12 @@ async fn assert_rejects_revoked_catalogue(
 
 #[tokio::test]
 async fn t_f006_007_revalidates_against_the_exact_frozen_catalogue() {
-    assert_frozen_catalogue(2, true).await;
+    Box::pin(assert_frozen_catalogue(2, true)).await;
 }
 
 #[tokio::test]
 async fn t_f006_007_revalidates_a_frozen_catalogue_with_a_registry_version_above_u32() {
-    assert_frozen_catalogue(u64::from(u32::MAX) + 1, false).await;
+    Box::pin(assert_frozen_catalogue(u64::from(u32::MAX) + 1, false)).await;
 }
 
 async fn assert_frozen_catalogue(contract_version: u64, check_revocation: bool) {

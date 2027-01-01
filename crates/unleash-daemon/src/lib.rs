@@ -46,6 +46,8 @@ mod git_inspector;
 mod git_ref_adoption;
 mod guard_runtime;
 pub mod ha_leader;
+#[cfg(feature = "mysql")]
+pub mod ha_runtime;
 pub mod ipc;
 mod managed_workers;
 mod prepare_integration_service;

@@ -236,6 +236,9 @@ pub struct DaemonConfig {
     /// Répertoire des compétences synchronisées AIFM à créer au démarrage
     /// (`UNLEASH_SKILLS_DIR`, `UX-27`).
     pub auto_skills_dir: Option<PathBuf>,
+    /// Garde HA active optionnelle (`UNLEASH_HA_MODE=active_lease`, `HYP-UNL-009`).
+    /// `None` en mode autorité locale `SQLite` unique.
+    pub ha_lease: Option<Arc<crate::ha_leader::HaLeaseGuard>>,
 }
 
 impl std::fmt::Debug for DaemonConfig {
@@ -287,6 +290,7 @@ impl Default for DaemonConfig {
             restore_activation_supported: true,
             auto_workspace_dir: None,
             auto_skills_dir: None,
+            ha_lease: None,
         }
     }
 }

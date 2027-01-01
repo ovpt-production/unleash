@@ -343,6 +343,10 @@ pub struct WebConfig {
     /// révoqués entre réplicas `unleash-web` (`HYP-UNL-037`). Exige `session_signing_key_file`.
     #[serde(default)]
     pub session_revocation_file: Option<PathBuf>,
+    /// Backend optionnel du registre partagé des sessions/révocations (`"file"` par défaut ou
+    /// `"mysql"` sur `unleash_ha_web_sessions`, `HYP-UNL-009`). Exige `session_signing_key_file`.
+    #[serde(default)]
+    pub session_revocation_backend: Option<String>,
     /// Plafond de flux SSE simultanés par session (`1..=64`, défaut `8`).
     #[serde(default = "default_max_concurrent_sse_per_session")]
     pub max_concurrent_sse_per_session: usize,
@@ -373,6 +377,7 @@ impl Default for WebConfig {
             session_idle_timeout_secs: default_session_idle_timeout_secs(),
             session_signing_key_file: None,
             session_revocation_file: None,
+            session_revocation_backend: None,
             max_concurrent_sse_per_session: default_max_concurrent_sse_per_session(),
             max_concurrent_sse_global: default_max_concurrent_sse_global(),
             tls: None,
@@ -1079,6 +1084,42 @@ impl WebConfig {
                 "web.session_revocation_file exige web.session_signing_key_file",
             )));
         }
+        let effective_rev_backend = self
+            .session_revocation_backend
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_ascii_lowercase)
+            .or_else(|| {
+                env_vars
+                    .iter()
+                    .rev()
+                    .find(|(k, _)| k == "UNLEASH_WEB_SESSION_BACKEND")
+                    .map(|(_, v)| v.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+            });
+        match effective_rev_backend.as_deref() {
+            None | Some("file") => {}
+            Some("mysql") => {
+                if session_signing_key.is_none() {
+                    return Err(WebError::Config(String::from(
+                        "session_revocation_backend='mysql' exige web.session_signing_key_file",
+                    )));
+                }
+                #[cfg(not(feature = "mysql"))]
+                {
+                    return Err(WebError::Config(String::from(
+                        "session_revocation_backend='mysql' exige la feature `mysql` compilée dans unleash-web",
+                    )));
+                }
+            }
+            Some(other) => {
+                return Err(WebError::Config(format!(
+                    "web.session_revocation_backend inconnu '{other}' (attendu 'file' ou 'mysql')"
+                )));
+            }
+        }
+        self.session_revocation_backend = effective_rev_backend;
 
         // 7. Résolution de `dist_dir` (défaut `./apps/gui-renderer/dist` si présent).
         let dist_dir = if let Some(path) = &self.dist_dir {

@@ -1093,7 +1093,7 @@ class ContainerHardeningTests(unittest.TestCase):
         if yaml is not None:
             for rel_dep, expect_gvisor in (
                 ("deploy/k8s/base/deployment.yaml", False),
-                ("deploy/k8s/overlays/prod-ha/deployment-web-ha.yaml", True),
+                ("deploy/k8s/overlays/prod-ha/deployment-web-ha.yaml", False),
             ):
                 docs = [
                     d
@@ -1131,10 +1131,14 @@ class ContainerHardeningTests(unittest.TestCase):
                         f"{rel_dep}/{c['name']} missing resources.limits.ephemeral-storage",
                     )
 
-                # B4: gVisor on prod-ha, documented runc-exception annotation on base
+                # B4: documented runc-exception annotation on base & prod-ha (Talos GVISOR-UNL-INCOMPAT-01..03)
                 if expect_gvisor:
                     self.assertEqual(ps.get("runtimeClassName"), "gvisor", f"{rel_dep} must set runtimeClassName: gvisor")
                 else:
+                    self.assertIsNone(
+                        ps.get("runtimeClassName"),
+                        f"{rel_dep} must not pin runtimeClassName when runc-exception is declared",
+                    )
                     self.assertEqual(
                         pod_meta.get("annotations", {}).get("ovpt.io/runtime-class-policy"),
                         "runc-exception",
@@ -1401,11 +1405,13 @@ class ContainerHardeningTests(unittest.TestCase):
                 self.assertIs(demo_headers.get("forceSTSHeader"), True)
                 self.assertIs(demo_headers.get("contentTypeNosniff"), True)
 
-    def test_m316_unl01_prod_ha_promotion_blocked_and_digest_aligned(self) -> None:
-        """M316 UNL-01: prod-ha overlay MUST stay aligned on the live QA digest (zero stale tag)
-        and enforce explicit multi-layer promotion-block guards (manifest annotations + runtime
-        fail-closed active_lease/mysql refusal + documentation) until HYP-UNL-009 is qualified."""
+    def test_m316_unl01_prod_ha_qualified_active_lease_and_digest_aligned(self) -> None:
+        """M316 UNL-01 / HYP-UNL-009: prod-ha overlay MUST stay aligned on the live QA digest
+        (zero stale tag), lift ovpt.io/promotion-blocked once active_lease + MySQL 8.4 TLS +
+        Standby->Leader relay are qualified, enforce runc-exception (GVISOR-UNL-INCOMPAT-02/03),
+        and compile MySQL HA features in deploy/k8s/Dockerfile."""
         import shutil
+        import tomllib
 
         prod_ha_dir = REPO_ROOT / "deploy" / "k8s" / "overlays" / "prod-ha"
         prod_kust = (prod_ha_dir / "kustomization.yaml").read_text(encoding="utf-8")
@@ -1430,10 +1436,20 @@ class ContainerHardeningTests(unittest.TestCase):
         self.assertEqual(prod_dig.group(1), dev_dig.group(1), "prod-ha digest drifted from dev")
         self.assertNotEqual(prod_tag.group(1), "sha-2b4e4fa8", "stale sha-2b4e4fa8 must not remain")
 
+        dockerfile_text = DOCKERFILE_PATH.read_text(encoding="utf-8")
+        self.assertIn("--features unleash-daemon/mysql,unleash-cli/mysql", dockerfile_text)
+
         dep_raw = (prod_ha_dir / "deployment-web-ha.yaml").read_text(encoding="utf-8")
-        self.assertIn('ovpt.io/promotion-blocked: "true"', dep_raw)
-        self.assertIn('ovpt.io/ha-qualification-status: "unqualified-blocked"', dep_raw)
-        self.assertIn("UNL-01 / HYP-UNL-009", dep_raw)
+        self.assertNotIn("ovpt.io/promotion-blocked", dep_raw)
+        self.assertNotIn("UNLEASH_NATS_URL", dep_raw)
+        self.assertNotIn("unleash-web-revocations-rwx", dep_raw)
+        self.assertIn('ovpt.io/ha-qualification-status: "qualified-active-lease"', dep_raw)
+        self.assertIn('ovpt.io/runtime-class-policy: "runc-exception"', dep_raw)
+
+        web_toml = tomllib.loads((prod_ha_dir / "unleash-web.toml").read_text(encoding="utf-8"))
+        self.assertEqual(web_toml["web"].get("session_revocation_backend"), "mysql")
+        self.assertNotIn("session_revocation_file", web_toml["web"])
+
         if yaml is not None:
             docs = [d for d in yaml.safe_load_all(dep_raw) if isinstance(d, dict)]
             dep = next(d for d in docs if d.get("kind") == "Deployment")
@@ -1441,11 +1457,17 @@ class ContainerHardeningTests(unittest.TestCase):
                 ("Deployment", dep["metadata"].get("annotations", {})),
                 ("PodTemplate", dep["spec"]["template"]["metadata"].get("annotations", {})),
             ):
-                self.assertEqual(ann.get("ovpt.io/promotion-blocked"), "true", f"{scope} missing promotion-blocked")
+                self.assertNotIn("ovpt.io/promotion-blocked", ann, f"{scope} must lift promotion-blocked")
                 self.assertEqual(
                     ann.get("ovpt.io/ha-qualification-status"),
-                    "unqualified-blocked",
-                    f"{scope} missing unqualified-blocked",
+                    "qualified-active-lease",
+                    f"{scope} missing qualified-active-lease",
+                )
+                self.assertEqual(ann.get("ovpt.io/ha-tier"), "HA-Active", f"{scope} missing HA-Active")
+                self.assertEqual(
+                    ann.get("ovpt.io/runtime-class-policy"),
+                    "runc-exception",
+                    f"{scope} missing runc-exception",
                 )
             unleashd_ctr = next(
                 c for c in dep["spec"]["template"]["spec"]["containers"] if c["name"] == "unleashd"
@@ -1453,16 +1475,34 @@ class ContainerHardeningTests(unittest.TestCase):
             env_map = {e["name"]: e.get("value") for e in unleashd_ctr.get("env", [])}
             self.assertEqual(env_map.get("UNLEASH_HA_MODE"), "active_lease")
             self.assertEqual(env_map.get("UNLEASH_STORAGE_BACKEND"), "mysql")
+            self.assertEqual(env_map.get("UNLEASH_MYSQL_TLS_MODE"), "verify_identity")
+            self.assertIn("UNLEASH_MYSQL_HOST", env_map)
+            self.assertIn("UNLEASH_MYSQL_PASSWORD_FILE", env_map)
+            self.assertIn("UNLEASH_MYSQL_TLS_CA_FILE", env_map)
+            self.assertIn("UNLEASH_HA_ADVERTISE_WEB_URL", env_map)
+            self.assertNotIn("UNLEASH_NATS_URL", env_map)
+            # INV-052: unleashd never mounts OIDC/HMAC secret tmpfs.
+            unleashd_mounts = {m["name"] for m in unleashd_ctr.get("volumeMounts", [])}
+            self.assertNotIn("unleash-web-secret-ram", unleashd_mounts)
+            self.assertIn("unleash-mysql-secret-ram", unleashd_mounts)
+
+            web_ctr = next(
+                c for c in dep["spec"]["template"]["spec"]["containers"] if c["name"] == "unleash-web"
+            )
+            web_env = {e["name"]: e.get("value") for e in web_ctr.get("env", [])}
+            self.assertEqual(web_env.get("UNLEASH_WEB_SESSION_BACKEND"), "mysql")
+            self.assertEqual(web_env.get("UNLEASH_MYSQL_TLS_MODE"), "verify_identity")
 
         ha_leader_rs = (REPO_ROOT / "crates" / "unleash-daemon" / "src" / "ha_leader.rs").read_text(
             encoding="utf-8"
         )
-        self.assertIn('Some("active_lease") => Err(', ha_leader_rs)
+        self.assertIn("resolve_daemon_ha_environment", ha_leader_rs)
         self.assertIn('"UNLEASH_STORAGE_BACKEND"', ha_leader_rs)
 
         ha_doc = (REPO_ROOT / "docs" / "deployment-ha.md").read_text(encoding="utf-8")
-        self.assertIn("Production HA non qualifiée", ha_doc)
         self.assertIn("HYP-UNL-009", ha_doc)
+        self.assertIn("qualified-active-lease", dep_raw)
+        self.assertIn("unleash_ha_web_sessions", ha_doc)
 
         kubectl_bin = shutil.which("kubectl")
         if kubectl_bin is not None:
@@ -1474,7 +1514,8 @@ class ContainerHardeningTests(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, f"kubectl kustomize failed for prod-ha: {res.stderr}")
             self.assertIn(f"@{prod_dig.group(1)}", res.stdout)
-            self.assertIn('ovpt.io/promotion-blocked: "true"', res.stdout)
+            self.assertNotIn("ovpt.io/promotion-blocked", res.stdout)
+            self.assertIn('ovpt.io/ha-qualification-status: qualified-active-lease', res.stdout)
 
 
 if __name__ == "__main__":

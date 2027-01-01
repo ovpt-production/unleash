@@ -365,7 +365,14 @@ impl PresentationCore {
     /// # Errors
     /// Retourne [`PresentationError`] si la configuration client est absente, si le daemon est
     /// injoignable, ou s'il ne répond pas avant `timeout`.
-    pub async fn probe_daemon_health(&self, timeout: Duration) -> Result<(), PresentationError> {
+    /// Exécute une sonde `GetDaemonStatus` bornée et retourne l'instantané JSON brut du daemon.
+    ///
+    /// # Errors
+    /// Retourne une [`PresentationError`] si la connexion, la requête ou le délai échoue.
+    pub async fn probe_daemon_status(
+        &self,
+        timeout: Duration,
+    ) -> Result<serde_json::Value, PresentationError> {
         let mut cfg = {
             let guard = self.client_config.read().await;
             guard.clone().ok_or(PresentationError::ClientNotConnected)?
@@ -383,11 +390,11 @@ impl PresentationCore {
             let mut client = UnleashClient::connect(cfg)
                 .await
                 .map_err(PresentationError::from)?;
-            client
+            let resp = client
                 .query(&envelope)
                 .await
                 .map_err(PresentationError::from)?;
-            Ok(())
+            Ok(resp.result)
         };
         match tokio::time::timeout(timeout, fut).await {
             Ok(result) => result,
@@ -395,6 +402,14 @@ impl PresentationCore {
                 "Sonde de santé daemon expirée",
             ))),
         }
+    }
+
+    /// Sonde réelle de santé du daemon (`AUD-UNL-020`) via `GetDaemonStatus` borné par `timeout`.
+    ///
+    /// # Errors
+    /// Retourne [`PresentationError`] si la connexion UDS ou la réponse dépasse `timeout`.
+    pub async fn probe_daemon_health(&self, timeout: Duration) -> Result<(), PresentationError> {
+        self.probe_daemon_status(timeout).await.map(|_| ())
     }
 
     /// Soumet une commande mutante exposée via la file de corrélation de `unleash-client`.

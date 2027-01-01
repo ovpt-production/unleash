@@ -107,16 +107,18 @@ class K8sPersistenceAndProbesTests(unittest.TestCase):
         self.assertIn("maxUnavailable: 0", web_yaml)
         self.assertIn("topologySpreadConstraints:", web_yaml)
         self.assertIn("preStop:", web_yaml)
-        self.assertIn("runtimeClassName: gvisor", web_yaml)
+        self.assertIn('ovpt.io/runtime-class-policy: "runc-exception"', web_yaml)
+        self.assertNotIn("runtimeClassName: gvisor", web_yaml)
         self.assertIn("enableServiceLinks: false", web_yaml)
         self.assertIn("ephemeral-storage:", web_yaml)
         self.assertNotIn("/bin/sh", web_yaml)
         self.assertIn("session_signing_key_file", web_toml)
-        self.assertIn("session_revocation_file", web_toml)
+        self.assertIn('session_revocation_backend = "mysql"', web_toml)
 
         self.assertIn("UNLEASH_HA_LEASE_NAME", web_yaml)
-        self.assertIn("unleash-scheduler-leader", rbac_yaml)
-        self.assertIn("coordination.k8s.io", rbac_yaml)
+        self.assertIn("UNLEASH_HA_ADVERTISE_WEB_URL", web_yaml)
+        self.assertIn("UNLEASH_MYSQL_HOST", web_yaml)
+        self.assertIn("automountServiceAccountToken: false", rbac_yaml)
         self.assertIn("minAvailable: 2", pdb_yaml)
 
     def test_verify_k8s_unleash_checks_nfs_and_hard_kill_persistence(self) -> None:
@@ -356,24 +358,40 @@ class ProdHaOverlayTopologyTests(unittest.TestCase):
                         claim, declared, f"{name} : PVC {claim} non déclaré dans prod-ha"
                     )
 
-    # C3 (RC-B) : seul Traefik joint TCP 7432 sur les Pods Web.
+    # C3 (RC-B + HYP-UNL-009) : seuls Traefik et les pairs unleash-web (relais signé Standby->Leader) joignent TCP 7432.
     def test_prod_ha_web_ingress_is_fenced_to_traefik(self) -> None:
         labels = self._web_pods()[0][1]["metadata"]["labels"]
+
+        def allowed_peer(f: dict) -> bool:
+            is_traefik = (
+                f.get("namespaceSelector", {})
+                .get("matchLabels", {})
+                .get("kubernetes.io/metadata.name")
+                == "traefik"
+                and f.get("podSelector", {}).get("matchLabels", {}).get("app.kubernetes.io/name")
+                == "traefik"
+            )
+            is_same_role_ha_peer = (
+                "namespaceSelector" not in f
+                and f.get("podSelector", {}).get("matchLabels", {}).get("app.kubernetes.io/name")
+                == "unleash-web"
+                and f.get("podSelector", {})
+                .get("matchLabels", {})
+                .get("app.kubernetes.io/component")
+                == "remote-web-ui"
+            )
+            return is_traefik or is_same_role_ha_peer
 
         def fenced(d: dict) -> bool:
             return (
                 d["kind"] == "NetworkPolicy"
                 and _selects(d["spec"]["podSelector"].get("matchLabels", {}), labels)
                 and "Ingress" in d["spec"]["policyTypes"]
+                and bool(d["spec"].get("ingress"))
                 and all(
                     p["port"] == 7432
-                    and all(
-                        f.get("namespaceSelector", {})
-                        .get("matchLabels", {})
-                        .get("kubernetes.io/metadata.name")
-                        == "traefik"
-                        for f in rule.get("from", [{}])
-                    )
+                    and bool(rule.get("from"))
+                    and all(allowed_peer(f) for f in rule.get("from", []))
                     for rule in d["spec"].get("ingress", [])
                     for p in rule.get("ports", [{"port": None}])
                 )
@@ -381,7 +399,7 @@ class ProdHaOverlayTopologyTests(unittest.TestCase):
 
         self.assertTrue(
             any(fenced(d) for d in self.docs),
-            "aucune NetworkPolicy ne réserve TCP 7432 à Traefik",
+            "aucune NetworkPolicy ne réserve TCP 7432 exclusivement à Traefik et aux pairs unleash-web",
         )
 
     # C4 (RC-B) : IngressRoute TLS vers le Service Web et Certificate du même hôte.
