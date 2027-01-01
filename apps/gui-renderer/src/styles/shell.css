@@ -124,6 +124,7 @@
   background: var(--ovpt-surface);
   box-shadow: var(--shadow-overlay);
   border-radius: 16px;
+  z-index: var(--ovpt-z-popover);
 }
 .workspace-grid.redesigned-grid[data-space] {
   flex: 1;
@@ -943,12 +944,61 @@ html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] > .project-topbar 
   .app-shell[data-compact-nav="true"]
     > header.top-header.project-topbar[data-single-row-mobile="true"]
     > .shell-tools
-    > .connection-popover,
+    > .remote-session-controls {
+    display: none;
+  }
+
   .app-shell[data-compact-nav="true"]
     > header.top-header.project-topbar[data-single-row-mobile="true"]
     > .shell-tools
-    > .remote-session-controls {
+    > .connection-popover {
+    display: inline-flex;
+    align-items: center;
+    position: static;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
+    > .connection-popover
+    > .connection-popover-trigger {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
+    > .connection-popover
+    .badge {
+    padding: 4px 6px;
+    gap: 4px;
+    font-size: 0;
+    line-height: 0;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
+    > .connection-popover
+    .badge::after {
+    content: none;
     display: none;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
+    > .connection-popover
+    > .connection-detail {
+    left: var(--space-2);
+    right: var(--space-2);
+    top: calc(100% + 4px);
+    width: auto;
+    min-width: 0;
+    max-width: calc(100vw - 16px);
+    z-index: var(--ovpt-z-popover);
   }
 }
 
