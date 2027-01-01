@@ -234,8 +234,8 @@ def _resolve_live_provider_from_env() -> tuple[str, dict[str, Any], str] | None:
                 "dialect": {"kind": "google_gemini_native", "version": 1},
                 "endpoint": "https://generativelanguage.googleapis.com",
                 "model": model,
-                "input_micros": 150000,
-                "output_micros": 600000,
+                "input_micros": 300000,
+                "output_micros": 2500000,
             },
             google_key,
         )

@@ -534,10 +534,10 @@ def build_adr28_profiles(scope_tag: str, org_slug: str, label_suffix: str) -> li
                     "stale_policy": "warn",
                     "entry": {
                         "currency": "USD",
-                        "input_micros_per_million": 150000,
-                        "cached_input_micros_per_million": 37500,
+                        "input_micros_per_million": 300000,
+                        "cached_input_micros_per_million": 75000,
                         "cache_write_micros_per_million": None,
-                        "output_micros_per_million": 600000,
+                        "output_micros_per_million": 2500000,
                         "observed_at_ms": now_ms - 60_000,
                         "valid_until_ms": now_ms + 90 * 86_400_000,
                         "source_url": None,
