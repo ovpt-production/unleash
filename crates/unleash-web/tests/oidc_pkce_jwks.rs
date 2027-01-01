@@ -4034,3 +4034,180 @@ async fn t_ux02_oidc_return_to_open_redirect_guard_and_silent_sso() {
 
     server.shutdown().await;
 }
+
+/// AUD-P5-UNLEASH-002 : `GET /api/v1/suite/pending-summary` doit exiger
+/// `X-Unleash-Workspace` sur une session OIDC scopée, comme les requêtes
+/// `ListMissions` / `ListAlerts`. Un viewer `Direction-A` / `ws-rh` ne doit
+/// jamais voir les missions, alertes ou files Guard d'un autre workspace.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aud_p5_unleash_002_suite_pending_summary_requires_workspace_and_isolates_tenants() {
+    let daemon = FixtureDaemon::start(StreamId::from_u128(0x2700_5502));
+    let pki = TestPki::generate();
+    let client_id = "unleash-web-pending-summary";
+    let client_secret = "secret-pending-summary-isolation";
+    let idp = LocalHttpsIdp::start(&pki, client_id, client_secret).await;
+    let secret_dir = local_test_dir("oidc-pending-summary-ws").expect("secret dir");
+    let secret_path = secret_dir.path().join("client_secret");
+    std::fs::write(&secret_path, format!("{client_secret}\n")).expect("write secret");
+    std::fs::set_permissions(&secret_path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+
+    let cfg = WebConfig {
+        listen_addr: "127.0.0.1:0".parse().expect("addr"),
+        auth_mode: AuthMode::Oidc,
+        tls: Some(WebTlsConfig {
+            cert_file: pki.server_cert_path.clone(),
+            key_file: pki.server_key_path.clone(),
+        }),
+        auth: WebAuthConfig {
+            oidc: Some(OidcAuthConfig {
+                issuer_url: idp.issuer.clone(),
+                client_id: client_id.to_owned(),
+                client_secret_file: Some(secret_path),
+                ca_cert_file: Some(pki.ca_cert_path.clone()),
+                scopes: vec![
+                    String::from("openid"),
+                    String::from("profile"),
+                    String::from("email"),
+                ],
+                allowed_roles: vec![
+                    String::from("unleash-operator"),
+                    String::from("unleash-viewer"),
+                ],
+                read_only_roles: Vec::new(),
+                allowed_subjects: Vec::new(),
+                workspace_claim_paths: vec![String::from("affectation")],
+                ..OidcAuthConfig::default()
+            }),
+            ..WebAuthConfig::default()
+        },
+        ..WebConfig::default()
+    };
+
+    let server =
+        RunningWebServer::start(cfg, daemon.client_config(), WebServerOptions::default()).await;
+    let web_base = format!("https://{}", server.addr);
+    let client = pki.https_client();
+
+    let mut operator_claims = serde_json::Map::new();
+    operator_claims.insert(String::from("affectation"), json!(["ws-rh", "ws-finance"]));
+    idp.set_behavior(TokenBehavior {
+        sub: String::from("operator-multi-ws"),
+        name: Some(String::from("Operateur Multi")),
+        access_realm_roles: vec![String::from("unleash-operator")],
+        extra_id_claims: operator_claims,
+        ..TokenBehavior::default()
+    });
+    let (cb_op, _, _, _) = run_oidc_login_and_callback(&client, &web_base, &idp).await;
+    assert_eq!(cb_op.status(), 302);
+    let (op_tok, _) =
+        extract_set_cookie_pair(&cb_op, SECURE_SESSION_COOKIE_NAME).expect("operator cookie");
+    let op_status = client
+        .get(format!("{web_base}/api/v1/auth/status"))
+        .header("cookie", format!("{SECURE_SESSION_COOKIE_NAME}={op_tok}"))
+        .send()
+        .await
+        .expect("operator status");
+    assert_eq!(op_status.status(), 200);
+    let op_status_json: Value =
+        serde_json::from_str(&op_status.text().await.expect("text")).expect("json");
+    let op_csrf = op_status_json["csrf_token"]
+        .as_str()
+        .expect("csrf")
+        .to_owned();
+
+    let p_rh = Uuid::new_v4();
+    let p_fin = Uuid::new_v4();
+    for (ws, pid, name) in [
+        ("ws-rh", p_rh, "Projet RH Confidentiel"),
+        ("ws-finance", p_fin, "Projet Finance Confidentiel"),
+    ] {
+        let created = with_json(
+            client
+                .post(format!("{web_base}/api/v1/command/CreateProject"))
+                .header("origin", &web_base)
+                .header("sec-fetch-site", "same-origin")
+                .header("cookie", format!("{SECURE_SESSION_COOKIE_NAME}={op_tok}"))
+                .header("x-unleash-csrf", &op_csrf)
+                .header("x-unleash-workspace", ws),
+            &json!({
+                "command_id": Uuid::new_v4(),
+                "aggregate_id": pid,
+                "project_id": pid,
+                "expected_revision": 0,
+                "payload": { "name": name }
+            }),
+        )
+        .send()
+        .await
+        .expect("create scoped project");
+        assert_eq!(created.status(), 200, "CreateProject in {ws} MUST succeed");
+    }
+
+    let mut viewer_claims = serde_json::Map::new();
+    viewer_claims.insert(String::from("affectation"), json!(["ws-rh"]));
+    idp.set_behavior(TokenBehavior {
+        sub: String::from("viewer-direction-a"),
+        name: Some(String::from("Viewer Direction A")),
+        access_realm_roles: vec![String::from("unleash-viewer")],
+        extra_id_claims: viewer_claims,
+        ..TokenBehavior::default()
+    });
+    let (cb_viewer, _, _, _) = run_oidc_login_and_callback(&client, &web_base, &idp).await;
+    assert_eq!(cb_viewer.status(), 302);
+    let (viewer_tok, _) =
+        extract_set_cookie_pair(&cb_viewer, SECURE_SESSION_COOKIE_NAME).expect("viewer cookie");
+    let viewer_cookie = format!("{SECURE_SESSION_COOKIE_NAME}={viewer_tok}");
+
+    let omitted = client
+        .get(format!("{web_base}/api/v1/suite/pending-summary"))
+        .header("cookie", &viewer_cookie)
+        .send()
+        .await
+        .expect("pending-summary without workspace");
+    let omitted_status = omitted.status();
+    let omitted_body = omitted.text().await.expect("omitted body");
+    assert_eq!(
+        omitted_status, 403,
+        "AUD-P5-UNLEASH-002: scoped OIDC session omitting X-Unleash-Workspace on GET /api/v1/suite/pending-summary MUST return 403, got {omitted_status} body={omitted_body}"
+    );
+
+    let foreign = client
+        .get(format!("{web_base}/api/v1/suite/pending-summary"))
+        .header("cookie", &viewer_cookie)
+        .header("x-unleash-workspace", "ws-finance")
+        .send()
+        .await
+        .expect("pending-summary foreign workspace");
+    assert_eq!(
+        foreign.status(),
+        403,
+        "viewer scoped to ws-rh MUST NOT read pending-summary for ws-finance"
+    );
+
+    let scoped = client
+        .get(format!("{web_base}/api/v1/suite/pending-summary"))
+        .header("cookie", &viewer_cookie)
+        .header("x-unleash-workspace", "ws-rh")
+        .send()
+        .await
+        .expect("pending-summary scoped workspace");
+    assert_eq!(scoped.status(), 200);
+    let scoped_body = scoped.text().await.expect("scoped body");
+    assert!(
+        !scoped_body.contains("Projet Finance Confidentiel")
+            && !scoped_body.contains(&p_fin.to_string())
+            && !scoped_body.contains("Guard recovery Projet Finance")
+            && !scoped_body.contains("Alerte Projet Finance")
+            && !scoped_body.contains("Mission Projet Finance"),
+        "pending-summary under ws-rh MUST NOT leak finance tenant rows: {scoped_body}"
+    );
+    assert!(
+        scoped_body.contains("Projet RH Confidentiel")
+            || scoped_body.contains("Mission Projet RH")
+            || scoped_body.contains("Alerte Projet RH")
+            || scoped_body.contains("Guard recovery Projet RH"),
+        "pending-summary under ws-rh MUST still expose the viewer's own pending rows: {scoped_body}"
+    );
+
+    server.shutdown().await;
+}

@@ -1479,7 +1479,7 @@ async fn enforce_standby_relay_auth_gate(
         return Ok(());
     }
     let require_csrf = *method == Method::POST;
-    let require_workspace = !matches!(path, "/api/v1/operations" | "/api/v1/suite/pending-summary");
+    let require_workspace = path != "/api/v1/operations";
     require_authenticated_session_with_workspace(
         req.headers(),
         req.verified_aiguard.as_ref(),
@@ -4351,7 +4351,7 @@ async fn handle_suite_pending_summary(
             peer,
             state,
             false,
-            false,
+            true,
         )
         .await
         {
@@ -4397,20 +4397,23 @@ async fn handle_suite_pending_summary(
     let mut missions_val = missions_res.ok().and_then(Result::ok).map(|r| r.result);
 
     if let Some(ref ws) = active_ws {
+        sync_workspace_projects(state, false).await;
         for (op, slot) in [
             (OperationName::InspectRecovery, &mut recovery_val),
             (OperationName::ListAlerts, &mut alerts_val),
             (OperationName::ListMissions, &mut missions_val),
         ] {
-            if let Some(v) = slot.as_mut() {
-                let _ = filter_query_response_for_workspace(
+            if let Some(v) = slot.as_mut()
+                && let Err(err) = filter_query_response_for_workspace(
                     state,
                     ws.clone(),
                     op,
                     None,
                     &actor_label,
                     v,
-                );
+                )
+            {
+                return build_error_response(&err, peer.is_secure);
             }
         }
     }

@@ -259,10 +259,16 @@ async fn handle_daemon_conn(
                     .filter(|c| c.command_type == "CreateProject")
                     .map(|c| {
                         let pid = c.project_id.map_or(c.aggregate_id, |p| p.as_uuid());
+                        let name = c
+                            .payload
+                            .get("name")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("projet");
                         json!({
                             "mission_id": Uuid::new_v4().to_string(),
                             "project_id": pid.to_string(),
-                            "title": "Mission Projet",
+                            "title": format!("Mission {name}"),
+                            "state": "awaiting_decision",
                         })
                     })
                     .collect();
@@ -272,6 +278,63 @@ async fn handle_daemon_conn(
                     "snapshot_seq": snap_seq,
                     "missions": missions,
                     "items": missions,
+                })
+            } else if query.query_type == "ListAlerts" {
+                let st = state.lock().expect("lock");
+                let alerts: Vec<serde_json::Value> = st
+                    .received_commands
+                    .iter()
+                    .filter(|c| c.command_type == "CreateProject")
+                    .map(|c| {
+                        let pid = c.project_id.map_or(c.aggregate_id, |p| p.as_uuid());
+                        let name = c
+                            .payload
+                            .get("name")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("projet");
+                        json!({
+                            "alert_id": format!("alert-{pid}"),
+                            "project_id": pid.to_string(),
+                            "state": "active",
+                            "severity": "warning",
+                            "message": format!("Alerte {name}"),
+                        })
+                    })
+                    .collect();
+                json!({
+                    "query_type": query.query_type,
+                    "mode": "ready",
+                    "snapshot_seq": snap_seq,
+                    "alerts": alerts,
+                    "items": alerts,
+                })
+            } else if query.query_type == "InspectRecovery" {
+                let st = state.lock().expect("lock");
+                let items: Vec<serde_json::Value> = st
+                    .received_commands
+                    .iter()
+                    .filter(|c| c.command_type == "CreateProject")
+                    .map(|c| {
+                        let pid = c.project_id.map_or(c.aggregate_id, |p| p.as_uuid());
+                        let name = c
+                            .payload
+                            .get("name")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("projet");
+                        json!({
+                            "action_id": format!("recovery-{pid}"),
+                            "project_id": pid.to_string(),
+                            "state": "approval_required",
+                            "reason": format!("Guard recovery {name}"),
+                            "actor": "fixture-daemon",
+                        })
+                    })
+                    .collect();
+                json!({
+                    "query_type": query.query_type,
+                    "mode": "ready",
+                    "snapshot_seq": snap_seq,
+                    "items": items,
                 })
             } else if query.query_type == "ListWorkflows" {
                 // Real DTO WorkflowListItem has NO `project_id` field per item (RBH-002 regression fixture).

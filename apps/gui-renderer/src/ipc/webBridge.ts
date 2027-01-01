@@ -164,6 +164,17 @@ function pageLaunchTokenOnce(): string | null {
   return pageLaunchToken;
 }
 
+let publishedActiveWorkspaceSlug: string | null = null;
+
+function publishActiveWorkspaceSlug(slug: string | null): void {
+  publishedActiveWorkspaceSlug = slug;
+}
+
+/** Workspace actif publié par l'adaptateur Web, pour les appels BFF hors `webBridge`. */
+export function readPublishedActiveWorkspaceSlug(): string | null {
+  return publishedActiveWorkspaceSlug;
+}
+
 export interface WebTransportAdapter extends TransportAdapter {
   setCsrfToken(token: string | null): void;
   getCsrfToken(): string | null;
@@ -1041,6 +1052,7 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
     setActiveWorkspace(slug: string | null): void {
       const clean = slug?.trim().toLowerCase() ?? "";
       activeWorkspaceSlug = clean.length > 0 ? clean : null;
+      publishActiveWorkspaceSlug(activeWorkspaceSlug);
     },
 
     getActiveWorkspace(): string | null {
@@ -1090,8 +1102,10 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
           const scope = parsed.data_workspace_scope;
           if (scope && scope.slug.trim().length > 0) {
             activeWorkspaceSlug = scope.slug.trim().toLowerCase();
+            publishActiveWorkspaceSlug(activeWorkspaceSlug);
           } else if (!parsed.authenticated) {
             activeWorkspaceSlug = null;
+            publishActiveWorkspaceSlug(null);
           }
         }
         return parsed;
@@ -1116,6 +1130,7 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
       const scope = parsed.data_workspace_scope;
       activeWorkspaceSlug =
         scope && scope.slug.trim().length > 0 ? scope.slug.trim().toLowerCase() : null;
+      publishActiveWorkspaceSlug(activeWorkspaceSlug);
       return parsed;
     },
 
@@ -1137,6 +1152,7 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
       pendingNonAuthControllers.clear();
       storedCsrfToken = null;
       activeWorkspaceSlug = null;
+      publishActiveWorkspaceSlug(null);
       return parseWebLogoutResult(raw);
     },
 

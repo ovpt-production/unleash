@@ -6,7 +6,7 @@
  * - POST /api/v1/command/PromoteSkillToAifm (LEV-18)
  */
 
-import { readWebBasePath } from "./webBridge";
+import { readPublishedActiveWorkspaceSlug, readWebBasePath } from "./webBridge";
 
 export type SuitePendingBucket = {
   readonly kind: string;
@@ -86,10 +86,15 @@ export async function fetchSuitePendingSummary(
   }
   try {
     const basePath = readWebBasePath();
+    const headers: Record<string, string> = { Accept: "application/json" };
+    const activeWorkspace = readPublishedActiveWorkspaceSlug();
+    if (activeWorkspace !== null && activeWorkspace.length > 0) {
+      headers["X-Unleash-Workspace"] = activeWorkspace;
+    }
     const res = await fetchImpl(`${basePath}/api/v1/suite/pending-summary`, {
       method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers,
     });
     if (!res.ok) return null;
     const parsed = (await res.json()) as SuitePendingSummary;
