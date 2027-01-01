@@ -42,6 +42,7 @@ spec:
         - matchName: "generativelanguage.googleapis.com"
         - matchPattern: "*-aiplatform.googleapis.com"
         - matchName: "api.mistral.ai"
+        - matchName: "api.x.ai"
       toPorts:
         - ports:
             - port: "443"

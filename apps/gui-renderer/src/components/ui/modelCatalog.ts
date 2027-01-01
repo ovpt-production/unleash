@@ -452,6 +452,55 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
       },
     ],
   },
+  {
+    presetId: "xai",
+    providerKind: "xai",
+    name: "xAI (Grok)",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.modeles_xai_grok_a34202");
+    },
+    family: "cloud",
+    dialect: "openai_chat_completions",
+    defaultEndpoint: "https://api.x.ai/v1",
+    defaultPlacement: "external_cloud",
+    defaultLocality: "approved_remote",
+    defaultAuth: "secret_ref",
+    defaultMaxInflight: 4,
+    supportsSelfHosted: false,
+    supportsInventoryProbe: true,
+    models: [
+      {
+        id: "grok-4.20-non-reasoning",
+        capabilities: ["tools", "vision"],
+        inputUsdPerMillion: 1.25,
+        outputUsdPerMillion: 2.5,
+      },
+      {
+        id: "grok-4.3",
+        capabilities: ["tools", "vision", "reasoning"],
+        inputUsdPerMillion: 1.25,
+        outputUsdPerMillion: 2.5,
+      },
+      {
+        id: "grok-4.5",
+        capabilities: ["tools", "vision", "reasoning"],
+        inputUsdPerMillion: 2.0,
+        outputUsdPerMillion: 6.0,
+      },
+      {
+        id: "grok-4.6",
+        capabilities: ["tools", "vision", "reasoning"],
+        inputUsdPerMillion: 2.0,
+        outputUsdPerMillion: 6.0,
+      },
+      {
+        id: "grok-4.7",
+        capabilities: ["tools", "vision", "reasoning"],
+        inputUsdPerMillion: 2.0,
+        outputUsdPerMillion: 6.0,
+      },
+    ],
+  },
 ];
 
 export const CAPABILITY_LABELS: Readonly<Record<ModelCapability, string>> = {
@@ -509,8 +558,16 @@ export function inferModelCapabilities(
     if (/(?:astra|vision|vl\b|gemma|gemini|claude|gpt-5|gpt-6|pixtral|llava)/i.test(lower)) {
       found.add("vision");
     }
-    if (/(?:astra|qwen|llama|mistral|devstral|gpt|claude|gemini|coder|instruct)/i.test(lower)) {
+    if (
+      /(?:astra|qwen|llama|mistral|devstral|gpt|claude|gemini|grok|coder|instruct)/i.test(lower)
+    ) {
       found.add("tools");
+    }
+    if (/grok-4\.(?:3|5|6|7)/i.test(lower)) {
+      found.add("reasoning");
+    }
+    if (/grok-/i.test(lower)) {
+      found.add("vision");
     }
   }
 

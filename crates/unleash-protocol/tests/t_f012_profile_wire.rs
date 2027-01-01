@@ -401,6 +401,7 @@ fn opus_191_cloud_provider_cannot_declare_self_hosted_private() {
         ("google_vertex", "google_gemini_native"),
         ("openrouter", "openai_chat_completions"),
         ("mistral", "openai_chat_completions"),
+        ("xai", "openai_chat_completions"),
     ] {
         let mut raw = remote();
         set(&mut raw, "provider_kind", json!(kind));

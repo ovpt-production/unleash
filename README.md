@@ -46,7 +46,7 @@ flowchart LR
     end
 
     subgraph External["Modèles IA & Sécurité"]
-        ROUTER["Routeur ADR-28 (reqwest + rustls)\nOpenAI · Anthropic · Gemini x-goog-api-key\nOllama · LM Studio · llama.cpp · MLX · vLLM · mTLS"]
+        ROUTER["Routeur ADR-28 (reqwest + rustls)\nOpenAI · Anthropic · Gemini x-goog-api-key · xAI (Grok)\nOllama · LM Studio · llama.cpp · MLX · vLLM · mTLS"]
         GUARD["AI-Guard (GuardPort v1.1)\nHTTPS mTLS + HMAC + approval_v1"]
     end
 
@@ -117,7 +117,7 @@ Consultez `make help` pour la liste complète des cibles. Le profil par défaut 
 - **Documentation complète** : [`docs/README.md`](docs/README.md)
   - [`docs/quickstart.md`](docs/quickstart.md) — Du `git clone` au premier workflow exécuté
   - [`docs/workflows.md`](docs/workflows.md) — Conception, validation RFC 8785, simulation et exécution (`sequence`, `choice`, `parallel`, `for_each`)
-  - [`docs/providers.md`](docs/providers.md) — OpenAI, Anthropic, Google Gemini (`x-goog-api-key`), Ollama, LM Studio, `llama.cpp`, MLX, vLLM & endpoints mTLS
+  - [`docs/providers.md`](docs/providers.md) — OpenAI, Anthropic, Google Gemini (`x-goog-api-key`), xAI (Grok), Ollama, LM Studio, `llama.cpp`, MLX, vLLM & endpoints mTLS
   - [`docs/automations-and-agents.md`](docs/automations-and-agents.md) — Automatisations F019 déterministes, hiérarchie `N+2`/`N+1`/`N`, PTY & frontière Q-21
   - [`docs/web-and-oidc.md`](docs/web-and-oidc.md) — `unleash-web` (`unleash web serve`), 5 profils d'authentification, Keycloak OIDC & reverse proxy
   - [`docs/ai-guard-integration.md`](docs/ai-guard-integration.md) — `GuardPort v1.1`, approbation humaine, kill-switch & mode Worker Zero-Secret (inclut la consommation des pièces jointes assainies CDR via le bundle `aifm.workflow-execution.v1` dans `unleash-aifm-bootstrap`)

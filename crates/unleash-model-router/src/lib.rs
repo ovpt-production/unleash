@@ -57,6 +57,9 @@ pub use context_v2::{
     validate_and_serialize_context_v2,
 };
 
+/// Origine HTTPS canonique du preset first-class `xai` (Grok, Chat Completions).
+pub const XAI_DEFAULT_ENDPOINT: &str = "https://api.x.ai/v1";
+
 /// Injecte `x-request-id` (et `traceparent` si `include_traceparent == true` et un
 /// `TraceContext` est actif) sur les appels HTTP sortants de `unleash-model-router`.
 pub(crate) fn attach_outbound_trace_headers(

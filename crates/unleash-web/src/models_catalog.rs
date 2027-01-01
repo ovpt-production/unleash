@@ -880,6 +880,7 @@ fn humanize_provider_label(kind: &str) -> String {
         "openai" | "openai_compatible" => String::from("OpenAI"),
         "anthropic" | "anthropic_compatible" => String::from("Anthropic"),
         "mistral" => String::from("Mistral AI"),
+        "xai" => String::from("xAI (Grok)"),
         "ollama" => String::from("Ollama (local)"),
         "vllm" => String::from("vLLM"),
         other if !other.is_empty() => other.to_owned(),

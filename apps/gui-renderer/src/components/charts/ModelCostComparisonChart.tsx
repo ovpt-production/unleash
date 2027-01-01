@@ -41,6 +41,11 @@ function compactModelChartLabel(modelId: string): string {
   if (lower.includes("nemotron-3.5")) return "Nemotron 3.5";
   if (lower.startsWith("claude-haiku-5-5")) return "Haiku 5.5";
   if (lower.startsWith("claude-haiku")) return "Claude Haiku";
+  if (lower.startsWith("grok-4.20")) return "Grok 4.20";
+  if (lower.startsWith("grok-4.3")) return "Grok 4.3";
+  if (lower.startsWith("grok-4.5")) return "Grok 4.5";
+  if (lower.startsWith("grok-4.6")) return "Grok 4.6";
+  if (lower.startsWith("grok-4.7")) return "Grok 4.7";
   if (lower.startsWith("qwen2.5-coder")) return "Qwen2.5 Coder";
   if (modelId.length <= 14) return modelId;
   return `${modelId.slice(0, 12)}…`;

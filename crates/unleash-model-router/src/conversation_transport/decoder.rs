@@ -250,6 +250,9 @@ struct Delta {
     reasoning: Option<String>,
     #[serde(default, rename = "reasoning_details")]
     _reasoning_details: Option<serde_json::Value>,
+    /// Appels d'outils Chat Completions (`tool_calls`) — xAI / OpenAI-compatible.
+    #[serde(default)]
+    tool_calls: Option<Vec<serde_json::Value>>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -452,11 +455,12 @@ impl CompletionStream {
             if let Some(prev_terminal) = self.terminal {
                 // Certaines passerelles (ex. OpenRouter) répètent le choix terminal sans nouveau texte sur le bloc `usage` final.
                 let empty_delta = choice.delta.content.as_deref().unwrap_or("").is_empty()
-                    && choice.delta.refusal.as_deref().unwrap_or("").is_empty();
+                    && choice.delta.refusal.as_deref().unwrap_or("").is_empty()
+                    && choice.delta.tool_calls.as_ref().is_none_or(Vec::is_empty);
                 let repeated_reason_matches =
                     choice.finish_reason.as_deref().is_none_or(|reason| {
                         let mapped = match reason {
-                            "stop" => {
+                            "stop" | "tool_calls" => {
                                 if self.refusal.is_empty() {
                                     Some(ConversationTerminal::Complete)
                                 } else {
@@ -500,7 +504,7 @@ impl CompletionStream {
             }
             if let Some(reason) = choice.finish_reason {
                 self.terminal = Some(match reason.as_str() {
-                    "stop" => {
+                    "stop" | "tool_calls" => {
                         if self.refusal.is_empty() {
                             ConversationTerminal::Complete
                         } else {

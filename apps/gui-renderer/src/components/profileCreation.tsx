@@ -30,6 +30,7 @@ export function isEndpointWithoutCredentials(value: string) {
   }
 }
 
+// Création de profil commune à tous les presets ADR-28, y compris xAI (`xai`, Chat Completions).
 export const DEFAULT_PROVIDER_LIMITS = {
   max_inflight: 1,
   connect_timeout_ms: 2000,

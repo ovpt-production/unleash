@@ -72,6 +72,24 @@ export function formatFriendlyModelLabel(rawName: string, rawId?: string): strin
   ) {
     return "Nemotron 3.5 Bolt 2B";
   }
+  if (
+    /^grok-4\.20-non-reasoning$/i.test(idLower) ||
+    /^grok-4\.20-non-reasoning$/i.test(candidateLower)
+  ) {
+    return "Grok 4.20";
+  }
+  if (/^grok-4\.3$/i.test(idLower) || /^grok-4\.3$/i.test(candidateLower)) {
+    return "Grok 4.3";
+  }
+  if (/^grok-4\.5$/i.test(idLower) || /^grok-4\.5$/i.test(candidateLower)) {
+    return "Grok 4.5";
+  }
+  if (/^grok-4\.6$/i.test(idLower) || /^grok-4\.6$/i.test(candidateLower)) {
+    return "Grok 4.6";
+  }
+  if (/^grok-4\.7$/i.test(idLower) || /^grok-4\.7$/i.test(candidateLower)) {
+    return "Grok 4.7";
+  }
   const slashIdx = trimmed.indexOf("/");
   if (slashIdx > 0) {
     const org = trimmed.slice(0, slashIdx).trim();
