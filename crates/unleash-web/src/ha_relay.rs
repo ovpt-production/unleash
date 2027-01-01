@@ -250,20 +250,23 @@ impl HaRelayAuth {
         );
         hmac::verify(&key, msg.as_bytes(), &sig_bytes)
             .map_err(|_| "signature HMAC de relais HA refusée")?;
-        self.remember_nonce(nonce, now_unix)?;
+        self.remember_nonce(nonce, ts_unix, now_unix)?;
         Ok(peer_is_secure)
     }
 
-    fn remember_nonce(&self, nonce: &str, now_unix: i64) -> Result<(), &'static str> {
+    fn remember_nonce(&self, nonce: &str, ts_unix: i64, now_unix: i64) -> Result<(), &'static str> {
         let mut seen = self
             .seen_nonces
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        seen.retain(|_, ts| (now_unix - *ts).abs() <= HA_RELAY_MAX_SKEW_SECS);
+        // Keep each nonce until its signed timestamp can no longer pass the skew check.
+        // Pruning on acceptance time would drop a hop accepted with +30 s clock skew
+        // one second later, while the timestamp itself is still valid.
+        seen.retain(|_, signed_ts| now_unix - *signed_ts <= HA_RELAY_MAX_SKEW_SECS);
         if seen.contains_key(nonce) {
             return Err("nonce de relais HA déjà utilisé");
         }
-        seen.insert(nonce.to_owned(), now_unix);
+        seen.insert(nonce.to_owned(), ts_unix);
         Ok(())
     }
 }
@@ -663,10 +666,16 @@ mod tests {
         headers
     }
 
+    fn fixture_hop_seq(seq: u64) -> String {
+        let mut raw = [0u8; HA_RELAY_NONCE_BYTES];
+        raw[..8].copy_from_slice(&seq.to_be_bytes());
+        hex::encode(raw)
+    }
+
     fn attach_hop_headers(
         headers: &mut HeaderMap,
         now: i64,
-        nonce: &str,
+        seq: &str,
         sig: &str,
         secure: &'static str,
     ) {
@@ -675,8 +684,8 @@ mod tests {
         if let Ok(ts_v) = HeaderValue::from_str(&now.to_string()) {
             let _ = headers.insert(HA_RELAY_TS_HEADER, ts_v);
         }
-        if let Ok(nonce_v) = HeaderValue::from_str(nonce) {
-            let _ = headers.insert(HA_RELAY_NONCE_HEADER, nonce_v);
+        if let Ok(seq_v) = HeaderValue::from_str(seq) {
+            let _ = headers.insert(HA_RELAY_NONCE_HEADER, seq_v);
         }
         if let Ok(sig_v) = HeaderValue::from_str(sig) {
             let _ = headers.insert(HA_RELAY_SIG_HEADER, sig_v);
@@ -686,7 +695,7 @@ mod tests {
     fn signed_create_project_hop(
         key: &[u8],
         now: i64,
-        nonce: &str,
+        seq: &str,
     ) -> (HaRelayAuth, HeaderMap, &'static [u8]) {
         let auth = HaRelayAuth::derive_from_signing_key(key);
         let body = br#"{"op":"CreateProject"}"#;
@@ -696,20 +705,20 @@ mod tests {
             "/api/v1/command/CreateProject",
             now,
             true,
-            nonce,
+            seq,
             body,
             &headers,
         );
-        attach_hop_headers(&mut headers, now, nonce, &sig, "1");
+        attach_hop_headers(&mut headers, now, seq, &sig, "1");
         (auth, headers, body)
     }
 
     #[test]
     fn relay_hmac_accepts_valid_hop_and_rejects_tampered_body_or_cookie() {
         let now = 1_850_000_000_i64;
-        let nonce = "00112233445566778899aabbccddeeff";
+        let seq = fixture_hop_seq(1);
         let (auth, headers, body) =
-            signed_create_project_hop(b"0123456789abcdef0123456789abcdef", now, nonce);
+            signed_create_project_hop(b"0123456789abcdef0123456789abcdef", now, &seq);
         assert_eq!(
             auth.verify_hop(
                 &headers,
@@ -767,9 +776,9 @@ mod tests {
     #[test]
     fn relay_hmac_rejects_expired_secure_flag_and_wrong_key() {
         let now = 1_850_000_000_i64;
-        let nonce = "00112233445566778899aabbccddeeff";
+        let seq = fixture_hop_seq(1);
         let (auth_exp, headers_exp, body) =
-            signed_create_project_hop(b"0123456789abcdef0123456789abcdef", now, nonce);
+            signed_create_project_hop(b"0123456789abcdef0123456789abcdef", now, &seq);
         assert!(
             auth_exp
                 .verify_hop(
@@ -782,7 +791,7 @@ mod tests {
                 .is_err()
         );
         let (auth_sec, mut headers_sec, body_sec) =
-            signed_create_project_hop(b"0123456789abcdef0123456789abcdef", now, nonce);
+            signed_create_project_hop(b"0123456789abcdef0123456789abcdef", now, &seq);
         let _ = headers_sec.insert(HA_RELAY_SECURE_HEADER, HeaderValue::from_static("0"));
         assert!(
             auth_sec
@@ -795,11 +804,9 @@ mod tests {
                 )
                 .is_err()
         );
-        let (_auth, headers_ok, body_ok) = signed_create_project_hop(
-            b"0123456789abcdef0123456789abcdef",
-            now,
-            "ffeeddccbbaa99887766554433221100",
-        );
+        let seq_ok = fixture_hop_seq(2);
+        let (_auth, headers_ok, body_ok) =
+            signed_create_project_hop(b"0123456789abcdef0123456789abcdef", now, &seq_ok);
         let other = HaRelayAuth::derive_from_signing_key(b"fedcba9876543210fedcba9876543210");
         assert!(
             other
@@ -811,6 +818,37 @@ mod tests {
                     body_ok
                 )
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn relay_nonce_survives_future_clock_skew_until_timestamp_expires() {
+        let accepted_at = 1_850_000_000_i64;
+        let signed_ts = accepted_at + HA_RELAY_MAX_SKEW_SECS;
+        let seq = fixture_hop_seq(3);
+        let (auth, headers, body) =
+            signed_create_project_hop(b"0123456789abcdef0123456789abcdef", signed_ts, &seq);
+        assert_eq!(
+            auth.verify_hop(
+                &headers,
+                &Method::POST,
+                "/api/v1/command/CreateProject",
+                accepted_at,
+                body
+            ),
+            Ok(true)
+        );
+        // One second later the timestamp is still inside the 30 s window, so the
+        // nonce must still reject a replay.
+        assert!(
+            auth.verify_hop(
+                &headers,
+                &Method::POST,
+                "/api/v1/command/CreateProject",
+                accepted_at + 1,
+                body
+            )
+            .is_err()
         );
     }
 
