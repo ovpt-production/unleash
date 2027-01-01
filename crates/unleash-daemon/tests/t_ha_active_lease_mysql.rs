@@ -120,13 +120,32 @@ fn t_hyp_unl_009_active_lease_env_validation_fail_closed() {
         assert!(weak.is_err(), "TLS mode '{weak_tls}' doit être refusé");
     }
 
+    // 4b. URL leader en HTTP clair -> refus fail-closed (le relais Standby -> Leader exige TLS).
+    let cleartext_url = resolve_daemon_ha_environment(env_pairs(&[
+        ("UNLEASH_HA_MODE", "active_lease"),
+        ("UNLEASH_STORAGE_BACKEND", "mysql"),
+        ("UNLEASH_HA_LEASE_NAME", "unleash-scheduler-leader"),
+        ("UNLEASH_HA_HOLDER_IDENTITY", "unleash-web-0"),
+        ("UNLEASH_HA_ADVERTISE_WEB_URL", "http://10.42.0.15:7432"),
+        ("UNLEASH_MYSQL_HOST", "127.0.0.1"),
+        ("UNLEASH_MYSQL_DATABASE", "unleash_ha"),
+        ("UNLEASH_MYSQL_USER", "unleash"),
+        ("UNLEASH_MYSQL_PASSWORD_FILE", pass_str),
+        ("UNLEASH_MYSQL_TLS_CA_FILE", ca_str),
+        ("UNLEASH_MYSQL_TLS_MODE", "verify_identity"),
+    ]));
+    assert!(
+        cleartext_url.is_err(),
+        "UNLEASH_HA_ADVERTISE_WEB_URL http:// doit être refusé"
+    );
+
     // 5. Configuration active_lease + MySQL TLS complète -> acceptée.
     let valid = resolve_daemon_ha_environment(env_pairs(&[
         ("UNLEASH_HA_MODE", "active_lease"),
         ("UNLEASH_STORAGE_BACKEND", "mysql"),
         ("UNLEASH_HA_LEASE_NAME", "unleash-scheduler-leader"),
         ("UNLEASH_HA_HOLDER_IDENTITY", "unleash-web-0"),
-        ("UNLEASH_HA_ADVERTISE_WEB_URL", "http://10.42.0.15:7432"),
+        ("UNLEASH_HA_ADVERTISE_WEB_URL", "https://10.42.0.15:7432"),
         ("UNLEASH_HA_LEASE_DURATION_SECS", "15"),
         ("UNLEASH_HA_RENEW_DEADLINE_SECS", "10"),
         ("UNLEASH_HA_RETRY_PERIOD_SECS", "2"),
@@ -146,7 +165,7 @@ fn t_hyp_unl_009_active_lease_env_validation_fail_closed() {
             assert_eq!(cfg.holder_identity, "unleash-web-0");
             assert_eq!(
                 cfg.advertise_web_url.as_deref(),
-                Some("http://10.42.0.15:7432")
+                Some("https://10.42.0.15:7432")
             );
             assert_eq!(cfg.timing.lease_duration_ms, 15_000);
             assert_eq!(cfg.timing.renew_deadline_ms, 10_000);
@@ -371,7 +390,7 @@ async fn live_ha_active_lease_mysql_election_fencing_and_two_daemons_failover() 
         .acquire_or_renew(
             &lease_unit,
             "pod-a",
-            Some("http://127.0.0.1:17431"),
+            Some("https://127.0.0.1:17431"),
             15_000,
             None,
         )
@@ -384,7 +403,7 @@ async fn live_ha_active_lease_mysql_election_fencing_and_two_daemons_failover() 
         .acquire_or_renew(
             &lease_unit,
             "pod-b",
-            Some("http://127.0.0.1:17432"),
+            Some("https://127.0.0.1:17432"),
             15_000,
             None,
         )
@@ -394,7 +413,7 @@ async fn live_ha_active_lease_mysql_election_fencing_and_two_daemons_failover() 
     assert_eq!(snap_b.lease_transitions, 1);
     assert_eq!(
         snap_b.leader_web_url.as_deref(),
-        Some("http://127.0.0.1:17431")
+        Some("https://127.0.0.1:17431")
     );
 
     coordinator
@@ -489,7 +508,7 @@ async fn live_ha_active_lease_mysql_election_fencing_and_two_daemons_failover() 
         .acquire_or_renew(
             &lease_unit,
             "pod-b",
-            Some("http://127.0.0.1:17432"),
+            Some("https://127.0.0.1:17432"),
             15_000,
             None,
         )
@@ -562,14 +581,14 @@ async fn live_ha_active_lease_mysql_election_fencing_and_two_daemons_failover() 
         rdv_a.path(),
         &lease_proc,
         "unleashd-pod-a",
-        "http://127.0.0.1:27431",
+        "https://127.0.0.1:27431",
     );
     let proc_b = spawn_active_lease_unleashd(
         root_b.path(),
         rdv_b.path(),
         &lease_proc,
         "unleashd-pod-b",
-        "http://127.0.0.1:27432",
+        "https://127.0.0.1:27432",
     );
 
     let status_a = wait_for_ha_role(&sock_a, None, Duration::from_secs(15)).await;
@@ -604,7 +623,7 @@ async fn live_ha_active_lease_mysql_election_fencing_and_two_daemons_failover() 
             sock_b.clone(),
             rdv_a.path().to_path_buf(),
             "unleashd-pod-a",
-            "http://127.0.0.1:27431",
+            "https://127.0.0.1:27431",
         )
     } else {
         let _ = wait_for_ha_role(&sock_b, Some("leader"), Duration::from_secs(10)).await;
@@ -615,7 +634,7 @@ async fn live_ha_active_lease_mysql_election_fencing_and_two_daemons_failover() 
             sock_a.clone(),
             rdv_b.path().to_path_buf(),
             "unleashd-pod-b",
-            "http://127.0.0.1:27432",
+            "https://127.0.0.1:27432",
         )
     };
 

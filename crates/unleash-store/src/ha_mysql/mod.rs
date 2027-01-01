@@ -146,10 +146,10 @@ pub(super) fn validate_leader_web_url(url: &str) -> Result<(), StoreError> {
     if trimmed.is_empty()
         || trimmed.len() > 512
         || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
-        || !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+        || !trimmed.starts_with("https://")
     {
         return Err(invalid_arg(
-            "UNLEASH_HA_ADVERTISE_WEB_URL invalide (http:// ou https:// sans espace ni contrôle, <= 512 octets)"
+            "UNLEASH_HA_ADVERTISE_WEB_URL invalide (https:// sans espace ni contrôle, <= 512 octets)"
                 .to_owned(),
         ));
     }

@@ -63,7 +63,7 @@ use crate::config::{AuthMode, LoadedTlsMaterial, NormalizedOrigin, ValidatedConf
 use crate::error::{HttpApiError, WebError};
 use crate::ha_relay::{
     HaDaemonStatus, HaRelayAuth, build_relay_http_client, forward_to_leader, has_relay_hop_header,
-    is_leader_relayed_api_path,
+    is_https_leader_web_url, is_leader_relayed_api_path,
 };
 use crate::models_catalog::{ModelsCatalogConfig, ModelsCatalogService};
 use crate::problem::{
@@ -275,6 +275,8 @@ struct WebAppState {
     ha_relay_auth: Option<HaRelayAuth>,
     /// Client HTTP borné dédié au relais Standby → Leader (`HYP-UNL-009`).
     ha_relay_client: Option<reqwest::Client>,
+    /// CA PEM utilisée pour vérifier le TLS du Leader lorsque le relais réécrit le SNI.
+    ha_relay_ca_pem: Option<Vec<u8>>,
     heartbeat_interval: Duration,
     body_read_timeout: Duration,
     max_concurrent_connections: usize,
@@ -409,17 +411,18 @@ impl WebServer {
             None
         };
 
-        let (ha_relay_auth, ha_relay_client) =
+        let (ha_relay_auth, ha_relay_client, ha_relay_ca_pem) =
             if let Some(ref signing_key) = validated.session_signing_key {
                 let relay_auth = HaRelayAuth::derive_from_signing_key(signing_key);
                 let ca_pem = options
                     .ha_relay_ca_pem
-                    .as_deref()
-                    .or(validated.oidc_ca_pem.as_deref());
-                let relay_client = build_relay_http_client(ca_pem).map_err(WebError::Server)?;
-                (Some(relay_auth), Some(relay_client))
+                    .clone()
+                    .or_else(|| validated.oidc_ca_pem.clone());
+                let relay_client =
+                    build_relay_http_client(ca_pem.as_deref()).map_err(WebError::Server)?;
+                (Some(relay_auth), Some(relay_client), ca_pem)
             } else {
-                (None, None)
+                (None, None, None)
             };
 
         let ttl = Duration::from_secs(validated.config.session_ttl_secs);
@@ -469,6 +472,7 @@ impl WebServer {
             sessions,
             ha_relay_auth,
             ha_relay_client,
+            ha_relay_ca_pem,
             is_native_tls,
             bound_addr,
             shutdown_rx,
@@ -1089,25 +1093,49 @@ async fn handle_request_inner(
 
     // 0. Relais interne authentifié Standby -> Leader (`HYP-UNL-009`) : toute requête portant
     //    `X-Unleash-HA-Hop` doit présenter une signature HMAC-SHA256 valide dérivée de
-    //    `session_signing_key_file`, sinon rejet fail-closed immédiat `403`.
-    let verified_ha_relay_secure = if has_relay_hop_header(req.headers()) {
+    //    `session_signing_key_file` et liée au corps, sinon rejet fail-closed immédiat `403`.
+    let (incoming_req, hop_web_req, verified_ha_relay_secure) = if has_relay_hop_header(
+        req.headers(),
+    ) {
         let Some(ref relay_auth) = state.ha_relay_auth else {
             return build_error_response(
                 &HttpApiError::forbidden("Relais HA interne non configuré sur cette instance."),
                 peer.is_secure,
             );
         };
+        let (parts, incoming) = req.into_parts();
+        let max_bytes = max_body_bytes_for_route(&method, &path);
+        let body_bytes = match read_bounded_incoming(
+            &parts.headers,
+            incoming,
+            max_bytes,
+            state.body_read_timeout,
+        )
+        .await
+        {
+            Ok(bytes) => bytes,
+            Err(err) => return build_error_response(&err, peer.is_secure),
+        };
         match relay_auth.verify_hop(
-            req.headers(),
+            &parts.headers,
             &method,
             &path_and_query,
             chrono::Utc::now().timestamp(),
+            &body_bytes,
         ) {
             Ok(relay_is_secure) => {
                 if relay_is_secure {
                     peer.is_secure = true;
                 }
-                Some(relay_is_secure)
+                (
+                    None,
+                    Some(WebRequest {
+                        parts,
+                        body: RequestBody::Buffered(body_bytes),
+                        verified_aiguard: None,
+                    }),
+                    Some(relay_is_secure),
+                )
             }
             Err(reason) => {
                 tracing::warn!(
@@ -1125,12 +1153,30 @@ async fn handle_request_inner(
             }
         }
     } else {
-        None
+        (Some(req), None, None)
     };
+
+    let request_headers = incoming_req.as_ref().map_or_else(
+        || {
+            hop_web_req
+                .as_ref()
+                .map_or_else(HeaderMap::new, |wrapped| wrapped.headers().clone())
+        },
+        |incoming| incoming.headers().clone(),
+    );
+    let request_path = incoming_req.as_ref().map_or_else(
+        || {
+            hop_web_req.as_ref().map_or_else(
+                || String::from("/"),
+                |wrapped| wrapped.uri().path().to_owned(),
+            )
+        },
+        |incoming| incoming.uri().path().to_owned(),
+    );
 
     // 1. Validation anti-DNS-rebinding (`Host`) avant toute authentification ou routage.
     if let Err(err) = validate_host_header_for_mode(
-        req.headers(),
+        &request_headers,
         state.public_origin.as_ref(),
         state.bound_addr,
         is_persistent_confined || verified_ha_relay_secure.is_some(),
@@ -1138,7 +1184,7 @@ async fn handle_request_inner(
         tracing::warn!(
             error_code = "HOST_HEADER_REJECTED",
             client_ip = %peer.client_ip,
-            path = %req.uri().path(),
+            path = %request_path,
             "Requête rejetée par garde Host anti-DNS-rebinding"
         );
         return build_error_response(&err, peer.is_secure);
@@ -1146,12 +1192,12 @@ async fn handle_request_inner(
 
     // 1b. En mode `auth_mode = "none"` local (allow_unauthenticated_remote = false),
     //     refuser fail-closed toute requête hors loopback ou relayée par un reverse proxy distant.
-    if is_local_none_off_loopback(req.headers(), &peer, &state) {
+    if is_local_none_off_loopback(&request_headers, &peer, &state) {
         tracing::warn!(
             error_code = "AUTH_LOOPBACK_REQUIRED",
             peer_ip = %peer.peer_addr.ip(),
             client_ip = %peer.client_ip,
-            path = %req.uri().path(),
+            path = %request_path,
             "Requête refusée fail-closed : auth_mode=none strictement réservé au loopback direct"
         );
         return build_error_response(
@@ -1166,11 +1212,37 @@ async fn handle_request_inner(
     //     (méthode + cible filaire + SHA-256 du corps + génération + nonce unique anti-rejeu)
     //     UNE SEULE FOIS sur toute requête hors sondes de santé/prêteté (`/healthz`, `/readyz`,
     //     `/api/v1/healthz`, `/api/v1/readyz`, `M310-07`) et métadonnée de version (`/api/version`).
-    let req =
-        match authenticate_persistent_confined_request(&method, &path, req, &peer, &state).await {
+    let req = if let Some(mut hop_req) = hop_web_req {
+        if let AuthRuntime::PersistentConfinedUi(ref proxy_auth) = state.auth {
+            let body_bytes = match &hop_req.body {
+                RequestBody::Buffered(bytes) => bytes.clone(),
+                RequestBody::Incoming(_) => Vec::new(),
+            };
+            let target = hop_req
+                .uri()
+                .path_and_query()
+                .map_or("/", http::uri::PathAndQuery::as_str)
+                .to_owned();
+            match proxy_auth.verify_request(&method, &target, hop_req.headers(), &body_bytes) {
+                Ok(verified) => hop_req.verified_aiguard = Some(verified),
+                Err(err) => return build_error_response(&err, peer.is_secure),
+            }
+        }
+        hop_req
+    } else {
+        let Some(incoming) = incoming_req else {
+            return build_error_response(
+                &HttpApiError::forbidden("Relais HA interne : requête incomplète."),
+                peer.is_secure,
+            );
+        };
+        match authenticate_persistent_confined_request(&method, &path, incoming, &peer, &state)
+            .await
+        {
             Ok(wrapped) => wrapped,
             Err(resp) => return resp,
-        };
+        }
+    };
 
     // 2. Politique HTTPS obligatoire hors loopback / public_origin HTTPS.
     if state.https_required && !peer.is_secure {
@@ -1569,6 +1641,7 @@ async fn relay_to_leader_with_retry(
         }
         if ha.ha_leader_healthy
             && let Some(ref leader_url) = ha.ha_leader_web_url
+            && is_https_leader_web_url(leader_url)
         {
             match forward_to_leader(
                 relay_client,
@@ -1580,6 +1653,7 @@ async fn relay_to_leader_with_retry(
                 body_bytes.clone(),
                 public_origin,
                 peer.is_secure,
+                state.ha_relay_ca_pem.as_deref(),
             )
             .await
             {
@@ -1964,6 +2038,7 @@ fn build_web_app_state(
     sessions: Arc<SessionStore>,
     ha_relay_auth: Option<HaRelayAuth>,
     ha_relay_client: Option<reqwest::Client>,
+    ha_relay_ca_pem: Option<Vec<u8>>,
     is_native_tls: bool,
     bound_addr: SocketAddr,
     shutdown_rx: watch::Receiver<bool>,
@@ -2044,6 +2119,7 @@ fn build_web_app_state(
         keyring,
         ha_relay_auth,
         ha_relay_client,
+        ha_relay_ca_pem,
         heartbeat_interval: options.heartbeat_interval,
         body_read_timeout: options.body_read_timeout.max(Duration::from_millis(50)),
         max_concurrent_connections: options.max_concurrent_connections.max(1),

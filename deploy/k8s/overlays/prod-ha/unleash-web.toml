@@ -20,6 +20,10 @@ session_revocation_backend = "mysql"
 max_concurrent_sse_per_session = 8
 max_concurrent_sse_global = 64
 
+[web.tls]
+cert_file = "/run/unleash/tls/tls.crt"
+key_file = "/run/unleash/tls/tls.key"
+
 [web.auth.oidc]
 issuer_url = "https://sso.prod.k8s.home.arpa/realms/unleash"
 client_id = "unleash-web"
