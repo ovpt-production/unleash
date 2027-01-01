@@ -4174,18 +4174,20 @@ async fn handle_get_models(
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    let active_ws = match require_authenticated_session_with_workspace(
+    // `fetchDynamicModels` n'envoie pas `X-Unleash-Workspace` : conserver le contrat GET
+    // historique (`require_workspace_when_scoped = false`) tout en isolant le repli profils.
+    let (session, active_ws) = match require_authenticated_session_with_workspace(
         headers,
         verified_aiguard,
         None,
         peer,
         state,
         false,
-        true,
+        false,
     )
     .await
     {
-        Ok((_, _, active_ws)) => active_ws,
+        Ok((_, session, active_ws)) => (session, active_ws),
         Err(err) => return build_error_response(&err, peer.is_secure),
     };
     let force_refresh = query.is_some_and(|q| {
@@ -4197,8 +4199,9 @@ async fn handle_get_models(
                 )
         })
     });
+    let session_workspace_scoped = active_ws.is_some() || !session.authorized_workspaces.is_empty();
     let allow_unscoped_profile_fallback =
-        active_ws.is_none() || is_dedicated_confined_workspace(state);
+        !session_workspace_scoped || is_dedicated_confined_workspace(state);
     let catalog = state
         .models_catalog
         .get_catalog_with_fallback(&state.core, force_refresh, allow_unscoped_profile_fallback)

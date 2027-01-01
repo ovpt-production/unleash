@@ -4137,6 +4137,27 @@ async fn aud_p5_unleash_002_workspace_global_queries_must_not_leak_foreign_tenan
         "GetDaemonStatus MUST remain available as node health under workspace scope"
     );
 
+    // Le client GUI `fetchDynamicModels` n'envoie pas X-Unleash-Workspace.
+    let models = client
+        .get(format!("{web_base}/api/v1/models"))
+        .header(
+            "cookie",
+            format!("{SECURE_SESSION_COOKIE_NAME}={session_tok}"),
+        )
+        .send()
+        .await
+        .expect("models catalog");
+    assert_eq!(
+        models.status(),
+        200,
+        "GET /api/v1/models MUST remain available to workspace-scoped OIDC sessions without X-Unleash-Workspace"
+    );
+    let models_text = models.text().await.expect("models body");
+    assert!(
+        !models_text.contains("company-b-secret-model"),
+        "GET /api/v1/models MUST NOT fall back to unscoped ListProviderProfiles for workspace-scoped sessions: {models_text}"
+    );
+
     let leaking_ops = [
         (
             "ListProviderProfiles",
