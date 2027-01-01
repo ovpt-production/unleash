@@ -451,6 +451,18 @@ pub fn is_openrouter_free_only_env() -> bool {
     })
 }
 
+/// Returns `true` when the request targets xAI (`xai` / `api.x.ai`).
+#[must_use]
+pub fn is_xai_endpoint_or_provider(endpoint: &reqwest::Url, provider: &str) -> bool {
+    if provider.trim().eq_ignore_ascii_case("xai") {
+        return true;
+    }
+    endpoint.host_str().is_some_and(|host| {
+        let lower = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        lower == "api.x.ai" || lower == "x.ai" || lower.ends_with(".x.ai")
+    })
+}
+
 /// Returns `true` when the request targets `OpenRouter` (either by provider name or endpoint host).
 #[must_use]
 pub fn is_openrouter_endpoint_or_provider(endpoint: &reqwest::Url, provider: &str) -> bool {

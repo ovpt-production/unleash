@@ -1266,7 +1266,7 @@ fn provider_core_fields(
             "Fournisseur",
             default_kind,
             &ALL_PROVIDER_KINDS,
-            "Preset ADR-28 (20 fournisseurs)",
+            "Preset ADR-28 (21 fournisseurs)",
         ),
         txt(
             "model",
@@ -1363,7 +1363,7 @@ fn spec_set_provider_profile(
         prof.and_then(|p| p.secret_ref.as_deref()).unwrap_or(""),
     ));
     CommandSpec {
-        summary: "Enregistrer ou mettre à jour un profil fournisseur ADR-28 (20 presets, modèle libre, TLS CA/mTLS, zéro secret)",
+        summary: "Enregistrer ou mettre à jour un profil fournisseur ADR-28 (21 presets, modèle libre, TLS CA/mTLS, zéro secret)",
         project_id: state.spaces.overview.selected_project,
         aggregate_id: agg,
         expected_revision: prof.map_or(Revision::INITIAL, |p| p.revision),

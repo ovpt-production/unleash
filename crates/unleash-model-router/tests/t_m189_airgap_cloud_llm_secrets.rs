@@ -28,6 +28,7 @@ fn t_m189_airgap_env_blocks_every_cloud_llm_key_with_zero_leak() {
             "OPENROUTER_API_KEY",
             "GEMINI_API_KEY",
             "MISTRAL_API_KEY",
+            "XAI_API_KEY",
             "UNLEASH_LLM_PROVIDERS_DIR",
             "UNLEASH_LLM_PROVIDERS_FILE",
             "PARTNER_LLM_API_KEY",

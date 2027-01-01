@@ -154,6 +154,23 @@ static PROVIDER_PRESETS: &[ProviderPresetSpec] = &[
         ],
     },
     ProviderPresetSpec {
+        provider_kind: ProviderKind::Xai,
+        label: "xAI (Grok)",
+        default_dialect: ProviderDialectKind::OpenaiChatCompletions,
+        default_placement: PlacementClass::ExternalCloud,
+        default_endpoint: "https://api.x.ai/v1",
+        default_max_inflight: 4,
+        requires_auth_by_default: true,
+        allows_custom_model_id: true,
+        suggested_models: &[
+            "grok-4.20-non-reasoning",
+            "grok-4.3",
+            "grok-4.5",
+            "grok-4.6",
+            "grok-4.7",
+        ],
+    },
+    ProviderPresetSpec {
         provider_kind: ProviderKind::Openrouter,
         label: "OpenRouter (passerelle multi-modèles)",
         default_dialect: ProviderDialectKind::OpenaiChatCompletions,
@@ -327,7 +344,7 @@ static PROVIDER_PRESETS: &[ProviderPresetSpec] = &[
     },
 ];
 
-/// Liste exhaustive des 20 presets fournisseurs ADR-28 (cloud natif, locaux modernes, auto-hébergés).
+/// Liste exhaustive des 21 presets fournisseurs ADR-28 (cloud natif, locaux modernes, auto-hébergés).
 #[must_use]
 pub fn provider_presets() -> &'static [ProviderPresetSpec] {
     PROVIDER_PRESETS
@@ -390,6 +407,7 @@ const SRC_OPENAI: &str = "https://openai.com/api/pricing";
 const SRC_ANTHROPIC: &str = "https://www.anthropic.com/pricing";
 const SRC_MISTRAL: &str = "https://mistral.ai/pricing";
 const SRC_OPENROUTER: &str = "https://openrouter.ai/models";
+const SRC_XAI: &str = "https://docs.x.ai/docs/models";
 
 static EMBEDDED_SEEDS: &[CatalogSeed] = &[
     CatalogSeed {
@@ -481,6 +499,56 @@ static EMBEDDED_SEEDS: &[CatalogSeed] = &[
         capabilities: CAPS_STD,
         max_context_tokens: Some(131_072),
         price: Some((2_000_000, None, 6_000_000, SRC_MISTRAL)),
+    },
+    CatalogSeed {
+        provider_kind: ProviderKind::Xai,
+        model_id: "grok-4.20-non-reasoning",
+        family: "xAI Grok 4.20",
+        dialect: ProviderDialectKind::OpenaiChatCompletions,
+        placement: PlacementClass::ExternalCloud,
+        capabilities: CAPS_STD_VIS,
+        max_context_tokens: Some(1_000_000),
+        price: Some((1_250_000, Some(200_000), 2_500_000, SRC_XAI)),
+    },
+    CatalogSeed {
+        provider_kind: ProviderKind::Xai,
+        model_id: "grok-4.3",
+        family: "xAI Grok 4.3",
+        dialect: ProviderDialectKind::OpenaiChatCompletions,
+        placement: PlacementClass::ExternalCloud,
+        capabilities: CAPS_FULL,
+        max_context_tokens: Some(1_000_000),
+        price: Some((1_250_000, Some(200_000), 2_500_000, SRC_XAI)),
+    },
+    CatalogSeed {
+        provider_kind: ProviderKind::Xai,
+        model_id: "grok-4.5",
+        family: "xAI Grok 4.5",
+        dialect: ProviderDialectKind::OpenaiChatCompletions,
+        placement: PlacementClass::ExternalCloud,
+        capabilities: CAPS_FULL,
+        max_context_tokens: Some(500_000),
+        price: Some((2_000_000, Some(300_000), 6_000_000, SRC_XAI)),
+    },
+    CatalogSeed {
+        provider_kind: ProviderKind::Xai,
+        model_id: "grok-4.6",
+        family: "xAI Grok 4.6",
+        dialect: ProviderDialectKind::OpenaiChatCompletions,
+        placement: PlacementClass::ExternalCloud,
+        capabilities: CAPS_FULL,
+        max_context_tokens: Some(500_000),
+        price: Some((2_000_000, Some(500_000), 6_000_000, SRC_XAI)),
+    },
+    CatalogSeed {
+        provider_kind: ProviderKind::Xai,
+        model_id: "grok-4.7",
+        family: "xAI Grok 4.7",
+        dialect: ProviderDialectKind::OpenaiChatCompletions,
+        placement: PlacementClass::ExternalCloud,
+        capabilities: CAPS_FULL,
+        max_context_tokens: Some(500_000),
+        price: Some((2_000_000, Some(500_000), 6_000_000, SRC_XAI)),
     },
     CatalogSeed {
         provider_kind: ProviderKind::Openrouter,
@@ -649,7 +717,7 @@ mod tests {
         )
         .expect("lookup hit");
         assert_eq!(ptr, format!("/entries/{idx}"));
-        assert_eq!(provider_presets().len(), 20);
+        assert_eq!(provider_presets().len(), 21);
         assert!(provider_presets().iter().all(|p| p.allows_custom_model_id));
     }
 

@@ -217,10 +217,10 @@ fn cli_binary_exposes_provider_presets_json_and_human_table() {
         String::from_utf8_lossy(&json_out.stderr)
     );
     let doc: Value = serde_json::from_slice(&json_out.stdout).unwrap();
-    assert_eq!(doc.get("count"), Some(&json!(20)));
+    assert_eq!(doc.get("count"), Some(&json!(21)));
     assert_eq!(doc.get("allows_custom_model_id"), Some(&json!(true)));
     let presets = doc.get("presets").and_then(Value::as_array).unwrap();
-    assert_eq!(presets.len(), 20);
+    assert_eq!(presets.len(), 21);
     assert!(
         presets
             .iter()
@@ -238,6 +238,13 @@ fn cli_binary_exposes_provider_presets_json_and_human_table() {
             .iter()
             .any(|p| p.get("provider_kind") == Some(&json!("vllm"))
                 && p.get("default_placement") == Some(&json!("self_hosted_private")))
+    );
+    assert!(
+        presets
+            .iter()
+            .any(|p| p.get("provider_kind") == Some(&json!("xai"))
+                && p.get("default_endpoint") == Some(&json!("https://api.x.ai/v1"))
+                && p.get("default_dialect") == Some(&json!("openai_chat_completions")))
     );
 
     let table_out = Command::new(bin)

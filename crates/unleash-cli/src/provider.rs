@@ -113,6 +113,23 @@ static PROVIDER_PRESETS: &[ProviderPresetInfo] = &[
         ],
     },
     ProviderPresetInfo {
+        provider_kind: ProviderKind::Xai,
+        label: "xAI (Grok)",
+        default_dialect: ProviderDialectKind::OpenaiChatCompletions,
+        default_placement: PlacementClass::ExternalCloud,
+        default_endpoint: "https://api.x.ai/v1",
+        default_max_inflight: 4,
+        requires_auth_by_default: true,
+        allows_custom_model_id: true,
+        suggested_models: &[
+            "grok-4.20-non-reasoning",
+            "grok-4.3",
+            "grok-4.5",
+            "grok-4.6",
+            "grok-4.7",
+        ],
+    },
+    ProviderPresetInfo {
         provider_kind: ProviderKind::Openrouter,
         label: "OpenRouter (passerelle multi-modèles)",
         default_dialect: ProviderDialectKind::OpenaiChatCompletions,
@@ -286,7 +303,7 @@ static PROVIDER_PRESETS: &[ProviderPresetInfo] = &[
     },
 ];
 
-/// Retourne la liste exhaustive des 20 presets fournisseurs ADR-28.
+/// Retourne la liste exhaustive des 21 presets fournisseurs ADR-28.
 #[must_use]
 pub fn provider_presets() -> &'static [ProviderPresetInfo] {
     PROVIDER_PRESETS
@@ -557,7 +574,7 @@ pub fn render_provider_human(action: &ProviderCommand, value: &Value) -> Option<
 /// Sous-commandes de `unleash provider`.
 #[derive(Debug, Subcommand)]
 pub enum ProviderCommand {
-    /// Liste les 20 presets fournisseurs ADR-28 (cloud natif, locaux modernes et auto-hébergés).
+    /// Liste les 21 presets fournisseurs ADR-28 (cloud natif, locaux modernes et auto-hébergés).
     Presets,
     /// Liste les dernières versions configurées dans une portée.
     List(ProviderListArgs),
@@ -840,7 +857,7 @@ mod tests {
     }
 
     #[test]
-    fn adr28_presets_json_and_table_cover_all_20_providers() {
+    fn adr28_presets_json_and_table_cover_all_21_providers() {
         let cli = Cli::try_parse_from(["unleash", "--json", "provider", "presets"]).unwrap();
         assert!(cli.json);
         assert!(matches!(
@@ -851,10 +868,10 @@ mod tests {
         ));
 
         let doc = presets_json();
-        assert_eq!(doc.get("count"), Some(&json!(20)));
+        assert_eq!(doc.get("count"), Some(&json!(21)));
         assert_eq!(doc.get("allows_custom_model_id"), Some(&json!(true)));
         let presets = doc.get("presets").and_then(Value::as_array).unwrap();
-        assert_eq!(presets.len(), 20);
+        assert_eq!(presets.len(), 21);
         let kinds: std::collections::BTreeSet<&str> = presets
             .iter()
             .filter_map(|p| p.get("provider_kind").and_then(Value::as_str))
@@ -865,6 +882,7 @@ mod tests {
             "google_gemini",
             "google_vertex",
             "mistral",
+            "xai",
             "openrouter",
             "ollama",
             "lmstudio",

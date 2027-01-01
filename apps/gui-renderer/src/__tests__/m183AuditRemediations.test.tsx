@@ -151,6 +151,7 @@ describe("M183 Audit Remediations (RED -> GREEN)", () => {
     expect(airgapOptions).not.toContain("openai");
     expect(airgapOptions).not.toContain("anthropic");
     expect(airgapOptions).not.toContain("openrouter");
+    expect(airgapOptions).not.toContain("xai");
 
     rerender(
       <RuntimeContext.Provider

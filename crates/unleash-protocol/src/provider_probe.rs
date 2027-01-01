@@ -247,6 +247,15 @@ impl RemoteProbeDialect {
     }
 }
 
+/// Les modèles `grok-*` (xAI) exigent `max_completion_tokens` plutôt que `max_tokens`.
+#[must_use]
+pub fn uses_max_completion_tokens(model: &str) -> bool {
+    model
+        .trim()
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("grok-"))
+}
+
 /// Construit le corps natif exact d'une sonde de génération distante pour un tour synthétique.
 ///
 /// La préparation persistée et le transport canonisent ce même document avant de calculer leur
@@ -283,11 +292,21 @@ pub fn remote_probe_body_with_thinking(
             "model":model,"messages":[{"role":"user","content":prompt}],
             "max_tokens":output_tokens,"stream":true
         }),
-        RemoteProbeDialect::OpenaiChatCompletions => json!({
-            "model":model,"messages":[{"role":"user","content":prompt}],
-            "max_tokens":output_tokens,"stream":true,
-            "stream_options":{"include_usage":true}
-        }),
+        RemoteProbeDialect::OpenaiChatCompletions => {
+            if uses_max_completion_tokens(model) {
+                json!({
+                    "model":model,"messages":[{"role":"user","content":prompt}],
+                    "max_completion_tokens":output_tokens,"stream":true,
+                    "stream_options":{"include_usage":true}
+                })
+            } else {
+                json!({
+                    "model":model,"messages":[{"role":"user","content":prompt}],
+                    "max_tokens":output_tokens,"stream":true,
+                    "stream_options":{"include_usage":true}
+                })
+            }
+        }
         RemoteProbeDialect::GoogleGeminiNative => json!({
             "contents":[{"role":"user","parts":[{"text":prompt}]}],
             "generationConfig":{"maxOutputTokens":output_tokens}
