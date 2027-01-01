@@ -206,6 +206,7 @@ pub fn is_forbidden_request_id_prefix(trimmed: &str) -> bool {
         "dckr_oat_",
         "age-secret-key-",
         "vault:v",
+        "xai-",
     ];
     if trimmed.starts_with("AKIA") || trimmed.starts_with("AIza") || trimmed.starts_with("eyJ") {
         return true;
@@ -284,6 +285,30 @@ fn contains_sk_secret(value: &str) -> bool {
             }
         }
         offset = idx + 3;
+    }
+    false
+}
+
+/// Détecte les clés API xAI `xai-[A-Za-z0-9_-]{20,}` avec frontière de mot stricte.
+fn contains_xai_secret(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let mut offset = 0usize;
+    while let Some(rel) = value.get(offset..).and_then(|s| s.find("xai-")) {
+        let idx = offset + rel;
+        let valid_boundary = idx == 0
+            || bytes
+                .get(idx - 1)
+                .is_none_or(|b| !b.is_ascii_alphanumeric());
+        if valid_boundary && let Some(after) = bytes.get(idx + 4..) {
+            let key_len = after
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric() || matches!(**b, b'-' | b'_'))
+                .count();
+            if key_len >= 20 {
+                return true;
+            }
+        }
+        offset = idx + 4;
     }
     false
 }
@@ -424,6 +449,7 @@ pub fn contains_sensitive_value(value: &str) -> bool {
     }
 
     contains_sk_secret(value)
+        || contains_xai_secret(value)
         || contains_basic_auth(value)
         || contains_url_userinfo_credentials(value)
         || looks_like_jwt(value)
@@ -502,6 +528,8 @@ mod tests {
             "task-123456789012",
             "ask-user-confirmation",
             "mask-field-alpha",
+            "xai-short",
+            "maxai-not-a-secret-token-value",
             "Basic auth check passed",
             "https://service.internal:8443/api/v1/healthz",
         ] {
@@ -527,6 +555,7 @@ mod tests {
             concat!("hvs.", "CAESIFakeOpenBaoToken123456"),
             concat!("hvb.", "AAAAAQFakeBatchToken"),
             concat!("hvr.", "AAAAAQFakeRecoveryToken"),
+            "xai-test-fake-placeholder-000000000000000000",
             "password=supersecretvalue",
             "https://admin:hunter2@db.internal:5432/unleash",
             "failed GET https://idp.internal/cb?token=tok123",

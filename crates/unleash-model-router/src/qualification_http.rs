@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Test-only HTTP harness. This is not a model-router authority, ledger,
 //! budget reservation, production transport, TLS implementation, or API.
+//! xAI (`xai`) uses the OpenAI-compatible Chat Completions path (`/v1/chat/completions`,
+//! `/v1/models`), not this Responses/Messages fixture dialect.
 //! Endpoints are constrained to literal IPv4 loopback fixture paths.
 //! Rustls is configured, but these HTTP fixtures do not exercise a TLS handshake.
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Espace `Settings` (`PAR-SETTINGS-01..05`, `PAR-LOCAL-01`, `ADR-28`) : profils fournisseurs
-//! locaux, auto-hébergés CA/mTLS et cloud natifs (20 presets `ProviderKind` incluant Google
+//! locaux, auto-hébergés CA/mTLS et cloud natifs (21 presets `ProviderKind` incluant Google
 //! Gemini, Vertex AI, MLX, vLLM, `SGLang`, TGI, `LiteLLM`, `OpenRouter`, Mistral, Ollama,
 //! LM Studio, llama.cpp, `RamaLama`, `LocalAI`, Jan, compatibles et relais AIFM), politiques de
 //! modèles, connecteurs (`Google Drive`, `OneDrive` via `OAuth PKCE`, `Notion` via jeton interne
@@ -2479,13 +2479,14 @@ fn queue_chat_default(state: &mut TuiState, clear: bool) {
     state.spaces.settings.pending_confirm = Some(confirm);
 }
 
-/// Liste canonique des 20 fournisseurs ADR-28 (cloud natif, locaux modernes et auto-hébergés).
-pub(crate) const ALL_PROVIDER_KINDS: [&str; 20] = [
+/// Liste canonique des 21 fournisseurs ADR-28 (cloud natif, locaux modernes et auto-hébergés).
+pub(crate) const ALL_PROVIDER_KINDS: [&str; 21] = [
     "openai",
     "anthropic",
     "google_gemini",
     "google_vertex",
     "mistral",
+    "xai",
     "openrouter",
     "ollama",
     "lmstudio",
@@ -2613,6 +2614,14 @@ const PROVIDER_PRESET_TABLE: &[(&str, ProviderProfilePreset)] = &[
             "openai_chat_completions",
             "https://api.mistral.ai/v1",
             "mistral-large-latest",
+        ),
+    ),
+    (
+        "xai",
+        cloud_preset(
+            "openai_chat_completions",
+            "https://api.x.ai/v1",
+            "grok-4.20-non-reasoning",
         ),
     ),
     (
@@ -4219,8 +4228,8 @@ mod tests {
     }
 
     #[test]
-    fn t_adr28_tui_all_20_presets_resolve_validly_into_set_provider_profile_payload() {
-        assert_eq!(ALL_PROVIDER_KINDS.len(), 20);
+    fn t_adr28_tui_all_21_presets_resolve_validly_into_set_provider_profile_payload() {
+        assert_eq!(ALL_PROVIDER_KINDS.len(), 21);
         for kind in ALL_PROVIDER_KINDS {
             let preset = provider_profile_preset(kind);
             let auth = if preset.requires_secret_ref {

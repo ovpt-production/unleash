@@ -274,6 +274,7 @@ impl FrozenRemoteConversationRequest {
                 json!({"model":model,"messages":history.messages,"stream":true,"max_tokens":limits.output_tokens})
             }
             ConversationDialect::OpenaiChatCompletions => {
+                // Chat Completions, y compris xAI (`grok-*`) : `max_completion_tokens`.
                 json!({"model":model,"messages":history.messages,"stream":true,"max_completion_tokens":limits.output_tokens,"stream_options":{"include_usage":true}})
             }
             ConversationDialect::GoogleGeminiNative => {

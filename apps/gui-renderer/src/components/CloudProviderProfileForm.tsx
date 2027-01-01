@@ -12,6 +12,7 @@ import type { GuiCommandInput, NativeSecretImportState, TransportAdapter } from 
 import { useRuntimeContext } from "../ipc/runtimeContext";
 import { usdToMicros } from "../ipc/usdAmount";
 import { newUuid } from "../ipc/uuid";
+import { providerLabel } from "../ipc/providerProfileViews";
 import { decodeRecordList } from "../spaces/shared";
 import { SmartField } from "./SmartField";
 import {
@@ -94,6 +95,16 @@ const PROVIDERS: readonly RemoteProviderPreset[] = [
     supportsSelfHosted: false,
     defaultMaxInflight: 4,
     suggestedModels: ["mistral-large-latest", "devstral-medium-latest", "mistral-small-latest"],
+  },
+  {
+    kind: "xai",
+    name: "xAI (Grok)",
+    dialect: "openai_chat_completions",
+    endpoint: "https://api.x.ai/v1",
+    defaultPlacement: "external_cloud",
+    supportsSelfHosted: false,
+    defaultMaxInflight: 4,
+    suggestedModels: ["grok-4.20-non-reasoning", "grok-4.3", "grok-4.5", "grok-4.6", "grok-4.7"],
   },
   {
     kind: "openrouter",
@@ -815,9 +826,9 @@ export function CloudProviderProfileForm({
             }}
             data-testid="cloud-provider-profile-form-select-item-l806"
           >
-            {visibleProviders.map(({ kind, name }) => (
+            {visibleProviders.map(({ kind }) => (
               <option key={kind} value={kind}>
-                {name}
+                {providerLabel(kind)}
               </option>
             ))}
           </select>

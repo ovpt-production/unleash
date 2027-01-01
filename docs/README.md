@@ -13,7 +13,7 @@ Bienvenue dans la documentation opérationnelle d'OVPT Unleash. Tous les guides 
 - [**Exemples 02, 03 & 04**](../examples/README.md) — Progressions simple → intermédiaire → multi-étapes.
 
 ### 3. Brancher mes modèles IA
-- [**Guide Fournisseurs & Modèles (ADR-28)**](providers.md) — OpenAI, Anthropic, Google Gemini (Neon/Carbon/Flash/Pro), Ollama, LM Studio, `llama.cpp`, MLX, vLLM et serveurs privés mTLS.
+- [**Guide Fournisseurs & Modèles (ADR-28)**](providers.md) — OpenAI, Anthropic, Google Gemini (Neon/Carbon/Flash/Pro), xAI (Grok), Ollama, LM Studio, `llama.cpp`, MLX, vLLM et serveurs privés mTLS.
 - [**Exemple 06 — Configurations fournisseurs**](../examples/06-providers-configuration/README.md) — 9 profils JSON prêts à valider.
 
 ### 4. Automatisations, Agents & Sécurité AI-Guard

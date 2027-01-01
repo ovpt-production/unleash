@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Frontière de l'échange HTTP+SSE d'une sonde de génération : une requête, une réponse
 //! complète, jamais de reprise (REQ-MODEL-007, REQ-MODEL-015).
+//! xAI (`grok-*`) emprunte le dialecte Chat Completions (`max_completion_tokens`, `tool_calls`).
 //!
 //! Classe les refus avant génération (400, 401, 403, 404, 413, 415, 422) en échecs certains
 //! sans effet, conserve l'indice borné de limitation 429 sans deuxième POST, préserve l'issue

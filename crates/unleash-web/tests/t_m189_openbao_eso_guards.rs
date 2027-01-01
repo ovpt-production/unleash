@@ -132,6 +132,7 @@ fn t_m189_web_airgap_rejects_cloud_llm_api_keys_without_secret_leak() {
         "ANTHROPIC_API_KEY",
         "OPENROUTER_API_KEY",
         "MISTRAL_API_KEY",
+        "XAI_API_KEY",
         "UNLEASH_LLM_PROVIDERS_DIR",
         "CUSTOM_LLM_API_KEY",
     ] {

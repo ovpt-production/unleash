@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CVE Shield backend tests for `unleash-protocol::provider_profile` (`M296 Phase 1`).
 //!
-//! Covers all 20 `ProviderKind` strings, Gemini/OpenAI/local endpoint derivation & path/query
+//! Covers all 21 `ProviderKind` strings, Gemini/OpenAI/local endpoint derivation & path/query
 //! injection blocking (`INV-052`), forbidden extra headers & CRLF rejection, TLS/mTLS config
 //! validation, and IPv4/IPv6 SSRF/IMDS/NAT64/6to4/SIIT address classifiers.
 
@@ -71,6 +71,7 @@ fn cve_shield_provider_kind_and_endpoint_derivation_injection_guards() {
         (ProviderKind::Litellm, "litellm", false),
         (ProviderKind::Openrouter, "openrouter", true),
         (ProviderKind::Mistral, "mistral", true),
+        (ProviderKind::Xai, "xai", true),
         (ProviderKind::Ramalama, "ramalama", false),
         (ProviderKind::Localai, "localai", false),
         (ProviderKind::Jan, "jan", false),

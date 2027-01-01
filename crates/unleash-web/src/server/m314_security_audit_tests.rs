@@ -85,6 +85,16 @@ async fn m314_h05_web_airgap_blocks_mistral_and_disguised_cloud_endpoints() {
         "H05: mistral provider_kind MUST be rejected in Airgap mode"
     );
 
+    let xai_payload = json_obj(json!({
+        "provider_kind": "xai",
+        "endpoint": "https://api.x.ai/v1",
+        "model": "grok-4.20-non-reasoning"
+    }));
+    assert!(
+        enforce_provider_profile_web_guards(&state, &xai_payload, "m314-actor").is_err(),
+        "H05: xai provider_kind MUST be rejected in Airgap mode"
+    );
+
     // 2. OpenAI cloud endpoint disguised as self_hosted_private -> MUST be forbidden.
     let disguised_openai = json_obj(json!({
         "provider_kind": "openai_compatible",

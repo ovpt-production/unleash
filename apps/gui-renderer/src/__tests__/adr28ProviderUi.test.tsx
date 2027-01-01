@@ -44,15 +44,16 @@ function completed(command: GuiCommandInput): CommandReceipt {
   };
 }
 
-describe("ADR-28 — vues et libellés des 20 fournisseurs", () => {
-  it("expose les 20 fournisseurs ADR-28, les badges de placement et TLS sans secrets", () => {
-    expect(PROVIDER_LABELS.size).toBe(20);
+describe("ADR-28 — vues et libellés des 21 fournisseurs", () => {
+  it("expose les 21 fournisseurs ADR-28, les badges de placement et TLS sans secrets", () => {
+    expect(PROVIDER_LABELS.size).toBe(21);
     for (const kind of [
       "openai",
       "anthropic",
       "google_gemini",
       "google_vertex",
       "mistral",
+      "xai",
       "openrouter",
       "ollama",
       "lmstudio",

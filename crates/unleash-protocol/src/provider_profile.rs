@@ -45,6 +45,8 @@ pub enum ProviderKind {
     Openrouter,
     /// Fournisseur Mistral AI.
     Mistral,
+    /// Fournisseur xAI (Grok), dialecte Chat Completions compatible `OpenAI`.
+    Xai,
     /// Serveur local `RamaLama`.
     Ramalama,
     /// Serveur local `LocalAI`.
@@ -78,6 +80,7 @@ impl ProviderKind {
             Self::Litellm => "litellm",
             Self::Openrouter => "openrouter",
             Self::Mistral => "mistral",
+            Self::Xai => "xai",
             Self::Ramalama => "ramalama",
             Self::Localai => "localai",
             Self::Jan => "jan",
@@ -98,6 +101,7 @@ impl ProviderKind {
                 | Self::GoogleVertex
                 | Self::Openrouter
                 | Self::Mistral
+                | Self::Xai
         )
     }
 
@@ -1205,6 +1209,7 @@ const fn is_compatible_provider_dialect(
                     | ProviderKind::Litellm
                     | ProviderKind::Openrouter
                     | ProviderKind::Mistral
+                    | ProviderKind::Xai
                     | ProviderKind::Ramalama
                     | ProviderKind::Localai
                     | ProviderKind::Jan,
