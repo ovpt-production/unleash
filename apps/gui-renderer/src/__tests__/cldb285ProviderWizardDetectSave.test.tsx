@@ -64,6 +64,7 @@ function makeStatefulCloudTransport(liveModels: readonly { name: string }[]) {
             : "00000000-0000-4000-8000-000000000999";
         const ver =
           typeof input.payload.profile_version === "number" ? input.payload.profile_version : 1;
+        const observedAtMs = Date.now();
         return okQuery({
           profile_id: pid,
           profile_version: ver,
@@ -82,7 +83,7 @@ function makeStatefulCloudTransport(liveModels: readonly { name: string }[]) {
             phase: "inventory",
             state: "ended",
             outcome: "succeeded",
-            observed_at_ms: Date.now(),
+            observed_at_ms: observedAtMs,
           },
           observations: [
             {
@@ -90,7 +91,7 @@ function makeStatefulCloudTransport(liveModels: readonly { name: string }[]) {
               phase: "inventory",
               status: "inventory_observed",
               result_ref: `provider-probe:${lastProbeId}`,
-              observed_at_ms: Date.now(),
+              observed_at_ms: observedAtMs,
               inventory: { models: liveModels },
             },
           ],
