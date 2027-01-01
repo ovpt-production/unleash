@@ -4034,3 +4034,208 @@ async fn t_ux02_oidc_return_to_open_redirect_guard_and_silent_sso() {
 
     server.shutdown().await;
 }
+
+/// AUD-P5-UNLEASH-002 : les catalogues tenant (profils fournisseurs, comptes connecteurs,
+/// settings/backup/recovery) ne doivent pas être lisibles hors workspace, y compris pour un viewer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aud_p5_unleash_002_workspace_global_queries_must_not_leak_foreign_tenant_catalogs() {
+    let daemon = FixtureDaemon::start(StreamId::from_u128(0x2700_a002));
+    let pki = TestPki::generate();
+    let client_id = "unleash-web-aud-002-catalogs";
+    let client_secret = "secret-aud-002-catalogs"; // gitleaks:allow
+    let idp = LocalHttpsIdp::start(&pki, client_id, client_secret).await;
+    let secret_dir = local_test_dir("oidc-aud-002-catalogs").expect("secret dir");
+    let secret_path = secret_dir.path().join("client_secret");
+    std::fs::write(&secret_path, format!("{client_secret}\n")).expect("write secret");
+    std::fs::set_permissions(&secret_path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+
+    let cfg = WebConfig {
+        listen_addr: "127.0.0.1:0".parse().expect("addr"),
+        auth_mode: AuthMode::Oidc,
+        tls: Some(WebTlsConfig {
+            cert_file: pki.server_cert_path.clone(),
+            key_file: pki.server_key_path.clone(),
+        }),
+        auth: WebAuthConfig {
+            oidc: Some(OidcAuthConfig {
+                issuer_url: idp.issuer.clone(),
+                client_id: client_id.to_owned(),
+                client_secret_file: Some(secret_path),
+                ca_cert_file: Some(pki.ca_cert_path.clone()),
+                scopes: vec![
+                    String::from("openid"),
+                    String::from("profile"),
+                    String::from("email"),
+                ],
+                allowed_roles: vec![
+                    String::from("unleash-operator"),
+                    String::from("unleash-viewer"),
+                ],
+                read_only_roles: Vec::new(),
+                allowed_subjects: Vec::new(),
+                workspace_claim_paths: vec![String::from("affectation")],
+                ..OidcAuthConfig::default()
+            }),
+            ..WebAuthConfig::default()
+        },
+        ..WebConfig::default()
+    };
+
+    let server =
+        RunningWebServer::start(cfg, daemon.client_config(), WebServerOptions::default()).await;
+    let web_base = format!("https://{}", server.addr);
+    let client = pki.https_client();
+
+    let mut extra = serde_json::Map::new();
+    extra.insert(String::from("affectation"), json!(["direction-a"]));
+    idp.set_behavior(TokenBehavior {
+        sub: String::from("viewer-direction-a"),
+        name: Some(String::from("Viewer Direction A")),
+        access_realm_roles: vec![String::from("unleash-viewer")],
+        extra_id_claims: extra,
+        ..TokenBehavior::default()
+    });
+
+    let (cb_resp, _, _, _) = run_oidc_login_and_callback(&client, &web_base, &idp).await;
+    assert_eq!(cb_resp.status(), 302);
+    let (session_tok, _) =
+        extract_set_cookie_pair(&cb_resp, SECURE_SESSION_COOKIE_NAME).expect("session cookie");
+    let status_resp = client
+        .get(format!("{web_base}/api/v1/auth/status"))
+        .header(
+            "cookie",
+            format!("{SECURE_SESSION_COOKIE_NAME}={session_tok}"),
+        )
+        .send()
+        .await
+        .expect("status");
+    assert_eq!(status_resp.status(), 200);
+    let status_json: Value =
+        serde_json::from_str(&status_resp.text().await.expect("text")).expect("status json");
+    assert_eq!(status_json["read_only"], json!(true));
+    let csrf = status_json["csrf_token"].as_str().expect("csrf").to_owned();
+
+    let health = with_json(
+        client
+            .post(format!("{web_base}/api/v1/query/GetDaemonStatus"))
+            .header("origin", &web_base)
+            .header("sec-fetch-site", "same-origin")
+            .header(
+                "cookie",
+                format!("{SECURE_SESSION_COOKIE_NAME}={session_tok}"),
+            )
+            .header("x-unleash-csrf", &csrf)
+            .header("x-unleash-workspace", "direction-a"),
+        &json!({ "project_id": null, "payload": {} }),
+    )
+    .send()
+    .await
+    .expect("health query");
+    assert_eq!(
+        health.status(),
+        200,
+        "GetDaemonStatus MUST remain available as node health under workspace scope"
+    );
+
+    let leaking_ops = [
+        (
+            "ListProviderProfiles",
+            json!({ "project_id": null, "payload": {} }),
+            "company-b-secret-model",
+        ),
+        (
+            "GetProviderProfile",
+            json!({
+                "project_id": null,
+                "payload": {
+                    "profile_id": "00000000-0000-4000-8000-00000000b001",
+                    "profile_version": 1
+                }
+            }),
+            "company-b-secret-model",
+        ),
+        (
+            "ListConnectorAccounts",
+            json!({ "project_id": null, "payload": {} }),
+            "sec-company-b-oauth",
+        ),
+        (
+            "GetConnectorAccount",
+            json!({
+                "project_id": null,
+                "payload": { "connector_account_id": "acct-company-b" }
+            }),
+            "sec-company-b-oauth",
+        ),
+        (
+            "GetAccountConnection",
+            json!({
+                "project_id": null,
+                "payload": { "connection_id": "conn-company-b" }
+            }),
+            "sec-company-b-oauth",
+        ),
+        (
+            "ReadSettings",
+            json!({
+                "project_id": null,
+                "payload": { "scope_kind": "user", "scope_id": "default" }
+            }),
+            "/srv/company-b/analyzers",
+        ),
+        (
+            "GetBackupManifest",
+            json!({
+                "project_id": null,
+                "payload": { "backup_id": "00000000-0000-4000-8000-00000000b0b0" }
+            }),
+            "company-b",
+        ),
+        (
+            "InspectRecovery",
+            json!({ "project_id": null, "payload": {} }),
+            "run-company-b",
+        ),
+        (
+            "ReadPolicySummary",
+            json!({ "project_id": null, "payload": {} }),
+            "https://llm.company-b.example/v1",
+        ),
+        (
+            "ReadGuardHealth",
+            json!({ "project_id": null, "payload": {} }),
+            "https://llm.company-b.example/v1",
+        ),
+    ];
+
+    for (op_name, body, canary) in leaking_ops {
+        let resp = with_json(
+            client
+                .post(format!("{web_base}/api/v1/query/{op_name}"))
+                .header("origin", &web_base)
+                .header("sec-fetch-site", "same-origin")
+                .header(
+                    "cookie",
+                    format!("{SECURE_SESSION_COOKIE_NAME}={session_tok}"),
+                )
+                .header("x-unleash-csrf", &csrf)
+                .header("x-unleash-workspace", "direction-a"),
+            &body,
+        )
+        .send()
+        .await
+        .unwrap_or_else(|_| panic!("{op_name} query"));
+        let status = resp.status();
+        let text = resp.text().await.expect("body");
+        assert!(
+            status == 403 || !text.contains(canary),
+            "AUD-P5-UNLEASH-002: {op_name} under Direction-A MUST NOT return foreign tenant canary {canary:?}; status={status} body={text}"
+        );
+        assert_eq!(
+            status, 403,
+            "AUD-P5-UNLEASH-002: unscoped {op_name} under workspace isolation MUST fail closed with 403"
+        );
+    }
+
+    server.shutdown().await;
+}

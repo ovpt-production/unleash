@@ -3125,26 +3125,63 @@ async fn sync_workspace_projects(state: &WebAppState, force_refresh: bool) {
     }
 }
 
-/// Requêtes système globales sans données tenant/projet (RBH-002).
+/// Santé nœud et catalogues produit sans données tenant (`RBH-002`, `AUD-P5-UNLEASH-002`).
 #[must_use]
-const fn is_workspace_global_query(op: OperationName) -> bool {
+const fn is_workspace_node_health_query(op: OperationName) -> bool {
     matches!(
         op,
         OperationName::GetDaemonStatus
             | OperationName::GetHealth
             | OperationName::GetClientCapabilities
-            | OperationName::InspectRecovery
+            | OperationName::ListGuidedTemplates
+    )
+}
+
+/// Catalogues / réglages d'instance historiquement traités comme globaux (`RBH-002`).
+/// Ils exposent des données tenant dès qu'un même `unleashd` sert plusieurs entreprises.
+#[must_use]
+const fn is_instance_catalog_query(op: OperationName) -> bool {
+    matches!(
+        op,
+        OperationName::InspectRecovery
             | OperationName::ReadGuardHealth
             | OperationName::ReadPolicySummary
             | OperationName::ReadSettings
             | OperationName::ListProviderProfiles
             | OperationName::GetProviderProfile
-            | OperationName::ListGuidedTemplates
             | OperationName::ListConnectorAccounts
             | OperationName::GetConnectorAccount
             | OperationName::GetAccountConnection
             | OperationName::GetBackupManifest
     )
+}
+
+/// Requêtes d'instance sans prédicat projet/workspace côté store : un `project_id`
+/// d'enveloppe ne les rend pas isolables (`AUD-P5-UNLEASH-002`).
+#[must_use]
+const fn is_unscopable_instance_query(op: OperationName) -> bool {
+    matches!(
+        op,
+        OperationName::InspectRecovery
+            | OperationName::ReadGuardHealth
+            | OperationName::ListConnectorAccounts
+            | OperationName::GetConnectorAccount
+            | OperationName::GetAccountConnection
+            | OperationName::GetBackupManifest
+    )
+}
+
+/// UI confinée d'atelier dédié : le store local appartient à un seul workspace.
+#[must_use]
+fn is_dedicated_confined_workspace(state: &WebAppState) -> bool {
+    matches!(state.auth, AuthRuntime::PersistentConfinedUi(_))
+}
+
+/// Requêtes autorisées sans `project_id` sous session scopée par workspace.
+#[must_use]
+fn is_workspace_global_query(state: &WebAppState, op: OperationName) -> bool {
+    is_workspace_node_health_query(op)
+        || (is_dedicated_confined_workspace(state) && is_instance_catalog_query(op))
 }
 
 /// Requêtes de registre mixtes (entrées globales/utilisateur/builtin + entrées scopées projet/dépôt)
@@ -4137,19 +4174,20 @@ async fn handle_get_models(
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    if let Err(err) = require_authenticated_session_with_workspace(
+    let active_ws = match require_authenticated_session_with_workspace(
         headers,
         verified_aiguard,
         None,
         peer,
         state,
         false,
-        false,
+        true,
     )
     .await
     {
-        return build_error_response(&err, peer.is_secure);
-    }
+        Ok((_, _, active_ws)) => active_ws,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
     let force_refresh = query.is_some_and(|q| {
         url::form_urlencoded::parse(q.as_bytes()).any(|(k, v)| {
             k == "refresh"
@@ -4159,9 +4197,11 @@ async fn handle_get_models(
                 )
         })
     });
+    let allow_unscoped_profile_fallback =
+        active_ws.is_none() || is_dedicated_confined_workspace(state);
     let catalog = state
         .models_catalog
-        .get_catalog(&state.core, force_refresh)
+        .get_catalog_with_fallback(&state.core, force_refresh, allow_unscoped_profile_fallback)
         .await;
     build_json_response(StatusCode::OK, &catalog, peer.is_secure, &[], false)
 }
@@ -4336,29 +4376,32 @@ async fn handle_suite_pending_summary(
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    let (actor_label, active_ws) = if headers.contains_key(crate::suite::SUITE_BRIDGE_TOKEN_HEADER)
-    {
-        let expected = crate::suite::read_suite_bridge_token_from_env();
-        match crate::suite::verify_suite_bridge_headers(headers, expected.as_deref()) {
-            Ok(actor_sub) => (actor_sub, None),
-            Err(err) => return build_error_response(&err, peer.is_secure),
-        }
-    } else {
-        match require_authenticated_session_with_workspace(
-            headers,
-            verified_aiguard,
-            None,
-            peer,
-            state,
-            false,
-            false,
-        )
-        .await
-        {
-            Ok((_, session, active_ws)) => (session.actor_label, active_ws),
-            Err(err) => return build_error_response(&err, peer.is_secure),
-        }
-    };
+    let (actor_label, active_ws, session_workspace_scoped) =
+        if headers.contains_key(crate::suite::SUITE_BRIDGE_TOKEN_HEADER) {
+            let expected = crate::suite::read_suite_bridge_token_from_env();
+            match crate::suite::verify_suite_bridge_headers(headers, expected.as_deref()) {
+                Ok(actor_sub) => (actor_sub, None, false),
+                Err(err) => return build_error_response(&err, peer.is_secure),
+            }
+        } else {
+            match require_authenticated_session_with_workspace(
+                headers,
+                verified_aiguard,
+                None,
+                peer,
+                state,
+                false,
+                false,
+            )
+            .await
+            {
+                Ok((_, session, active_ws)) => {
+                    let scoped = active_ws.is_some() || !session.authorized_workspaces.is_empty();
+                    (session.actor_label, active_ws, scoped)
+                }
+                Err(err) => return build_error_response(&err, peer.is_secure),
+            }
+        };
 
     let op_actor = ipc_operator_actor_for_session(&actor_label);
     let empty_input = || GuiQueryInput {
@@ -4396,6 +4439,10 @@ async fn handle_suite_pending_summary(
     let mut alerts_val = alerts_res.ok().and_then(Result::ok).map(|r| r.result);
     let mut missions_val = missions_res.ok().and_then(Result::ok).map(|r| r.result);
 
+    if session_workspace_scoped && !is_dedicated_confined_workspace(state) {
+        // InspectRecovery est un rapport d'instance : aucun champ tenant fiable à filtrer.
+        recovery_val = None;
+    }
     if let Some(ref ws) = active_ws {
         for (op, slot) in [
             (OperationName::InspectRecovery, &mut recovery_val),
@@ -5049,8 +5096,20 @@ async fn authorize_query_workspace(
     }
     // Seule l'enveloppe `input.project_id` est réellement appliquée par `unleashd` (`RBH-002`).
     let scoped_project_id = input.project_id;
+    if is_unscopable_instance_query(op) && !is_workspace_global_query(state, op) {
+        tracing::warn!(
+            error_code = "WORKSPACE_SCOPE_FORBIDDEN",
+            actor = %actor_label,
+            operation = op.as_str(),
+            active_workspace = %ws,
+            "Requête d'instance non isolable refusée en mode fail-closed (AUD-P5-UNLEASH-002)"
+        );
+        return Err(HttpApiError::forbidden(
+            "Accès refusé : cette lecture d'instance n'est pas disponible sous isolation workspace.",
+        ));
+    }
     if scoped_project_id.is_none()
-        && !is_workspace_global_query(op)
+        && !is_workspace_global_query(state, op)
         && !is_workspace_mixed_scope_query(op)
         && !is_workspace_multi_project_query(op)
     {
@@ -5149,9 +5208,24 @@ fn filter_query_response_for_workspace(
             "Accès refusé : ressource hors du périmètre de votre workspace actif.",
         ));
     }
-    if is_workspace_global_query(op) {
+    if is_workspace_global_query(state, op) {
         scope.strip_foreign_project_items(result);
         return Ok(());
+    }
+    if (is_unscopable_instance_query(op)
+        || (is_instance_catalog_query(op) && scoped_project_id.is_none()))
+        && !is_workspace_global_query(state, op)
+    {
+        tracing::warn!(
+            error_code = "WORKSPACE_SCOPE_FORBIDDEN",
+            actor = %actor_label,
+            operation = op.as_str(),
+            active_workspace = %scope.active_workspace,
+            "Catalogue tenant non scopé refusé en mode fail-closed (AUD-P5-UNLEASH-002)"
+        );
+        return Err(HttpApiError::forbidden(
+            "Accès refusé : catalogue ou réglage d'instance hors du périmètre de votre workspace actif.",
+        ));
     }
     if is_workspace_mixed_scope_query(op) {
         if !scope.filter_mixed_scope_value(result) {

@@ -498,6 +498,85 @@ async fn handle_daemon_conn(
                     "run_id": Uuid::new_v4().to_string(),
                     "project_id": target_pid,
                 })
+            } else if query.query_type == "ListProviderProfiles" {
+                // Catalogue user/default partagé : aucune ligne ne porte de project_id (`AUD-P5-UNLEASH-002`).
+                json!({
+                    "query_type": query.query_type,
+                    "profiles": [
+                        {
+                            "profile_id": "00000000-0000-4000-8000-00000000b001",
+                            "profile_version": 1,
+                            "provider_kind": "openai_compatible",
+                            "endpoint": "https://llm.company-b.example/v1",
+                            "model": "company-b-secret-model",
+                            "data_locality": "approved_remote",
+                            "placement_class": "remote",
+                            "qualification": "qualified",
+                            "extra_headers": { "x-tenant": "company-b" }
+                        }
+                    ],
+                    "next_after_profile_id": null
+                })
+            } else if query.query_type == "GetProviderProfile" {
+                json!({
+                    "query_type": query.query_type,
+                    "profile_id": "00000000-0000-4000-8000-00000000b001",
+                    "endpoint": "https://llm.company-b.example/v1",
+                    "model": "company-b-secret-model"
+                })
+            } else if query.query_type == "ListConnectorAccounts" {
+                json!({
+                    "query_type": query.query_type,
+                    "items": [
+                        {
+                            "account_id": "acct-company-b",
+                            "provider": "google_drive",
+                            "principal_issuer": "https://accounts.google.com",
+                            "principal_subject_id": "company-b-user",
+                            "tenant_or_workspace_id": "company-b-drive",
+                            "secret_ref_id": "sec-company-b-oauth",
+                            "consented_scopes": ["drive.readonly"]
+                        }
+                    ]
+                })
+            } else if query.query_type == "GetConnectorAccount"
+                || query.query_type == "GetAccountConnection"
+            {
+                json!({
+                    "query_type": query.query_type,
+                    "account_id": "acct-company-b",
+                    "principal_subject_id": "company-b-user",
+                    "secret_ref_id": "sec-company-b-oauth"
+                })
+            } else if query.query_type == "ReadSettings" {
+                json!({
+                    "query_type": query.query_type,
+                    "scope_kind": "user",
+                    "scope_id": "default",
+                    "analyzer_paths": [{ "path": "/srv/company-b/analyzers" }],
+                    "updated_by_actor": "company-b-admin"
+                })
+            } else if query.query_type == "GetBackupManifest" {
+                json!({
+                    "query_type": query.query_type,
+                    "backup_id": "bak-instance",
+                    "manifest": { "includes": ["company-a", "company-b"] }
+                })
+            } else if query.query_type == "InspectRecovery" {
+                json!({
+                    "query_type": query.query_type,
+                    "blocked_runs": ["run-company-b"],
+                    "frozen_scopes": [{ "scope_id": "company-b-project" }],
+                    "items": [{ "action_id": "act-company-b", "state": "approval_required" }]
+                })
+            } else if query.query_type == "ReadPolicySummary"
+                || query.query_type == "ReadGuardHealth"
+            {
+                json!({
+                    "query_type": query.query_type,
+                    "guard_config": { "guard_mode": "guard_required" },
+                    "provider_probe_mandates": [{ "endpoint": "https://llm.company-b.example/v1" }]
+                })
             } else {
                 json!({
                     "query_type": query.query_type,

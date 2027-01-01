@@ -233,10 +233,25 @@ impl ModelsCatalogService {
         core: &PresentationCore,
         force_refresh: bool,
     ) -> DynamicModelCatalogResponse {
+        self.get_catalog_with_fallback(core, force_refresh, true)
+            .await
+    }
+
+    /// Catalogue dynamique. `allow_unscoped_profile_fallback = false` interdit le repli
+    /// `ListProviderProfiles(project_id: null)` afin de ne pas exposer le catalogue
+    /// `user/default` partagé à une session OIDC scopée par workspace (`AUD-P5-UNLEASH-002`).
+    pub async fn get_catalog_with_fallback(
+        &self,
+        core: &PresentationCore,
+        force_refresh: bool,
+        allow_unscoped_profile_fallback: bool,
+    ) -> DynamicModelCatalogResponse {
         if !force_refresh {
             let guard = self.cache.read().await;
             if let Some(ref entry) = *guard
                 && entry.fetched_at.elapsed() < entry.ttl
+                && (allow_unscoped_profile_fallback
+                    || entry.response.source != "active_profiles_fallback")
             {
                 return entry.response.clone();
             }
@@ -261,6 +276,16 @@ impl ModelsCatalogService {
                     );
                 }
             }
+        }
+
+        if !allow_unscoped_profile_fallback {
+            return DynamicModelCatalogResponse {
+                source: String::from("empty_unconfigured"),
+                fetched_at: Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+                policy_locked: self.config.policy_locked,
+                default_model_id: None,
+                models: Vec::new(),
+            };
         }
 
         let fallback = self.build_active_profiles_fallback(core).await;
