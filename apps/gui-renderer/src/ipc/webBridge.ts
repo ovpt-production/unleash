@@ -1106,13 +1106,9 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
           storedCsrfToken = parsed.csrf_token;
           readOnlySession = parsed.read_only === true;
           const scope = parsed.data_workspace_scope;
-          if (scope && scope.slug.trim().length > 0) {
-            activeWorkspaceSlug = scope.slug.trim().toLowerCase();
-            publishActiveWorkspaceSlug(activeWorkspaceSlug);
-          } else if (!parsed.authenticated) {
-            activeWorkspaceSlug = null;
-            publishActiveWorkspaceSlug(null);
-          }
+          activeWorkspaceSlug =
+            scope && scope.slug.trim().length > 0 ? scope.slug.trim().toLowerCase() : null;
+          publishActiveWorkspaceSlug(activeWorkspaceSlug);
         }
         return parsed;
       } catch {

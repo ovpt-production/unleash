@@ -245,7 +245,7 @@ describe("M313 Phase 1 — Shell / TopBar / PersistentWorkspaceBanner / Overview
         slug: "ws-alpha",
         label: "Direction Alpha",
         allow_public_workspace_read: false,
-        confined: false,
+        confined: true,
         authorized_workspaces: ["ws-alpha", "ws-beta"],
       },
     });

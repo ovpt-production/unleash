@@ -150,4 +150,42 @@ describe("M343 (#127) — propagation X-Unleash-Workspace dans suiteApi.ts", () 
     await fetchSuitePendingSummary(fetchSpy);
     expect(captured.at(-1)).toBeNull();
   });
+
+  it("efface X-Unleash-Workspace si fetchAuthStatus authentifie revient sans slug utilisable", async () => {
+    const adapter = createWebTransportAdapter({
+      fetchImpl: vi.fn(() =>
+        Promise.resolve(
+          mockJsonResponse({
+            authenticated: true,
+            auth_mode: "oidc",
+            actor_label: "alice",
+            csrf_token: "csrf-refresh",
+            capabilities: { secret_write_only: false, remote_oauth: true },
+            data_workspace_scope: null,
+          }),
+        ),
+      ) as unknown as typeof fetch,
+    });
+    adapter.setActiveWorkspace?.("ws-stale");
+
+    await adapter.fetchAuthStatus();
+
+    const captured: Array<string | null> = [];
+    const fetchSpy = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      captured.push(new Headers(init?.headers).get("X-Unleash-Workspace"));
+      return Promise.resolve(
+        mockJsonResponse({
+          app: "unleash",
+          total_pending: 0,
+          urgent_count: 0,
+          buckets: [],
+          items: [],
+          generated_at: "2027-01-01T00:00:00Z",
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    await fetchSuitePendingSummary(fetchSpy);
+    expect(captured).toEqual([null]);
+  });
 });
