@@ -56,7 +56,7 @@ static PROVIDER_PRESETS: &[ProviderPresetInfo] = &[
         default_max_inflight: 4,
         requires_auth_by_default: true,
         allows_custom_model_id: true,
-        suggested_models: &["gpt-6.1-sol", "gpt-5.4", "gpt-5-mini"],
+        suggested_models: &["gpt-6.1-sol", "gpt-6-luna", "gpt-5.4", "gpt-5-mini"],
     },
     ProviderPresetInfo {
         provider_kind: ProviderKind::Anthropic,

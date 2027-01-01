@@ -46,7 +46,7 @@ const PROVIDERS: readonly RemoteProviderPreset[] = [
     defaultPlacement: "external_cloud",
     supportsSelfHosted: false,
     defaultMaxInflight: 4,
-    suggestedModels: ["gpt-6.1-sol", "gpt-5.4", "gpt-5-mini"],
+    suggestedModels: ["gpt-6.1-sol", "gpt-6-luna", "gpt-5.4", "gpt-5-mini"],
   },
   {
     kind: "anthropic",
