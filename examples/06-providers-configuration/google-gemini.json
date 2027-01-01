@@ -23,10 +23,10 @@
     "kind": "user_declared",
     "entry": {
       "currency": "USD",
-      "input_micros_per_million": 150000,
+      "input_micros_per_million": 300000,
       "cached_input_micros_per_million": null,
       "cache_write_micros_per_million": null,
-      "output_micros_per_million": 600000,
+      "output_micros_per_million": 2500000,
       "observed_at_ms": 1700000000000,
       "valid_until_ms": 4102444800000,
       "source_url": null
