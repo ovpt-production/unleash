@@ -376,6 +376,7 @@ describe("Wave 2 UX Craft — GlobalHealthPill, Wizards & Charts", () => {
               ? payload.profile_id
               : "00000000-0000-4000-8000-000000000999";
           const version = typeof payload.profile_version === "number" ? payload.profile_version : 1;
+          const observedAtMs = Date.now();
           return okQuery({
             profile_id: profileId,
             profile_version: version,
@@ -394,7 +395,7 @@ describe("Wave 2 UX Craft — GlobalHealthPill, Wizards & Charts", () => {
               phase: "inventory",
               state: "ended",
               outcome: "succeeded",
-              observed_at_ms: Date.now(),
+              observed_at_ms: observedAtMs,
             },
             observations: [
               {
@@ -402,7 +403,7 @@ describe("Wave 2 UX Craft — GlobalHealthPill, Wizards & Charts", () => {
                 phase: "inventory",
                 status: "inventory_observed",
                 result_ref: `provider-probe:${activeProbeId}`,
-                observed_at_ms: Date.now(),
+                observed_at_ms: observedAtMs,
                 inventory: { models: [{ name: "qwen2.5-coder:7b" }, { name: "llama3.2:3b" }] },
               },
             ],
