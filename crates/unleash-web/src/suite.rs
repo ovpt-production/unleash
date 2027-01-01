@@ -896,8 +896,9 @@ pub(crate) fn verify_mfa_step_up_proof(headers: &HeaderMap) -> Result<(), HttpAp
 
 /// Indique si un acteur de session peut révoquer `target_subject`.
 ///
-/// Reprend la correspondance de [`crate::session::SessionStore::revoke_by_subject`] :
-/// égalité exacte, ou suffixe `:subject` (ex. `oidc:alice` / `alice`).
+/// La session ne peut révoquer que son propre `actor_label` exact. Un suffixe
+/// `:subject` est réservé au chemin bridge : `revoke_by_subject` élargit alors
+/// la révocation à tout libellé égal au sujet ou terminé par `:subject`.
 #[must_use]
 pub(crate) fn session_actor_matches_revoke_subject(
     actor_label: &str,
@@ -905,10 +906,7 @@ pub(crate) fn session_actor_matches_revoke_subject(
 ) -> bool {
     let actor = actor_label.trim().to_ascii_lowercase();
     let needle = target_subject.trim().to_ascii_lowercase();
-    if actor.is_empty() || needle.is_empty() {
-        return false;
-    }
-    actor == needle || actor.ends_with(&format!(":{needle}"))
+    !actor.is_empty() && actor == needle
 }
 
 /// Lit l'allowlist d'hôtes pairs depuis `UNLEASH_SUITE_BRIDGE_ALLOWLIST` (séparés par virgules).
@@ -1561,12 +1559,12 @@ mod tests {
     #[test]
     fn emergency_revoke_session_actor_must_match_target_subject() {
         assert!(session_actor_matches_revoke_subject(
-            "aiguard:m321-owner",
-            "m321-owner"
-        ));
-        assert!(session_actor_matches_revoke_subject(
             "oidc:alice",
             "oidc:alice"
+        ));
+        assert!(!session_actor_matches_revoke_subject(
+            "aiguard:m321-owner",
+            "m321-owner"
         ));
         assert!(!session_actor_matches_revoke_subject(
             "aiguard:m321-owner",
@@ -1575,6 +1573,10 @@ mod tests {
         assert!(!session_actor_matches_revoke_subject("oidc:alice", "bob"));
         assert!(!session_actor_matches_revoke_subject(
             "oidc:notalice",
+            "alice"
+        ));
+        assert!(!session_actor_matches_revoke_subject(
+            "oidc:evil:alice",
             "alice"
         ));
     }

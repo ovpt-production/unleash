@@ -4510,7 +4510,13 @@ async fn handle_suite_emergency_revoke(
         );
     }
 
-    let subject_for_revoke = subject.clone();
+    // Un appelant de session révoque uniquement son `actor_label`. Le chemin
+    // bridge conserve la correspondance suffixe LEV-18 pour le sujet IdP.
+    let subject_for_revoke = if actor.via_suite_bridge {
+        subject.clone()
+    } else {
+        actor_sub.clone()
+    };
     let revoked_sessions = match run_sessions_blocking(&state.sessions, move |store| {
         store.revoke_by_subject(&subject_for_revoke)
     })
