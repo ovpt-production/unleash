@@ -2,7 +2,7 @@
   "provider_kind": "google_gemini",
   "dialect": { "kind": "google_gemini_native", "version": 1 },
   "endpoint": "https://generativelanguage.googleapis.com",
-  "model": "gemini-2.5-flash",
+  "model": "gemini-3.5-flash-lite",
   "locality": "approved_remote",
   "placement_class": "external_cloud",
   "server_management": "user_managed",

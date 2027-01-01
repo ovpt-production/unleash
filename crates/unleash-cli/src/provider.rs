@@ -81,9 +81,7 @@ static PROVIDER_PRESETS: &[ProviderPresetInfo] = &[
         suggested_models: &[
             "gemini-neon",
             "gemini-carbon",
-            "gemini-2.5-pro",
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
+            "gemini-3.5-flash-lite",
             "gemini-3-pro-preview",
             "gemini-3-flash-preview",
         ],
@@ -97,13 +95,7 @@ static PROVIDER_PRESETS: &[ProviderPresetInfo] = &[
         default_max_inflight: 4,
         requires_auth_by_default: true,
         allows_custom_model_id: true,
-        suggested_models: &[
-            "gemini-neon",
-            "gemini-carbon",
-            "gemini-2.5-pro",
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
-        ],
+        suggested_models: &["gemini-neon", "gemini-carbon", "gemini-3.5-flash-lite"],
     },
     ProviderPresetInfo {
         provider_kind: ProviderKind::Mistral,
@@ -130,7 +122,7 @@ static PROVIDER_PRESETS: &[ProviderPresetInfo] = &[
         requires_auth_by_default: true,
         allows_custom_model_id: true,
         suggested_models: &[
-            "google/gemini-2.5-pro",
+            "google/gemini-3.5-flash-lite",
             "anthropic/claude-sonnet-5",
             "openai/gpt-5.4",
         ],
@@ -257,7 +249,7 @@ static PROVIDER_PRESETS: &[ProviderPresetInfo] = &[
         default_max_inflight: 4,
         requires_auth_by_default: false,
         allows_custom_model_id: true,
-        suggested_models: &["gemini-2.5-flash", "claude-sonnet-5-0"],
+        suggested_models: &["gemini-3.5-flash-lite", "claude-sonnet-5-0"],
     },
     ProviderPresetInfo {
         provider_kind: ProviderKind::OpenaiCompatible,

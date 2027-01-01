@@ -574,7 +574,7 @@ describe("Wave 2 UX Craft — GlobalHealthPill, Wizards & Charts", () => {
         version: 1,
         reference: "provider-profile:p2:1",
         provider: "google_gemini",
-        model: "gemini-2.5-flash",
+        model: "gemini-3.5-flash-lite",
         dataLocality: "approved_remote",
         placementClass: "external_cloud",
         tls: null,

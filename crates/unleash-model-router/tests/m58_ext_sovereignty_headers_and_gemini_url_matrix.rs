@@ -81,14 +81,14 @@ fn m58_01_gemini_url_rejects_query_key_leak_in_every_casing() {
 fn m58_02_gemini_url_accepts_clean_https_and_rejects_plain_http() {
     assert!(
         validate_gemini_url(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
             false
         )
         .is_ok()
     );
     assert!(
         validate_gemini_url(
-            "http://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+            "http://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
             false
         )
         .is_err()

@@ -441,7 +441,7 @@ def test_rt02_adversarial_payloads(op_opener, csrf: str, session_cookie_val: str
                 "provider_kind": "google_gemini",
                 "dialect": {"kind": "google_gemini_native", "version": 1},
                 "endpoint": "https://generativelanguage.googleapis.com/v1beta/models?key=AIzaBadKey",
-                "model": "gemini-2.5-flash",
+                "model": "gemini-3.5-flash-lite",
                 "locality": "approved_remote",
                 "server_management": "user_managed",
                 "auth": {"kind": "secret_ref", "secret_ref": "secret:rt:gem"},

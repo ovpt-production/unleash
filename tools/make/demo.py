@@ -226,7 +226,7 @@ def _resolve_live_provider_from_env() -> tuple[str, dict[str, Any], str] | None:
         )
     google_key = os.environ.get("GOOGLE_API_KEY", "").strip()
     if google_key:
-        model = os.environ.get("UNLEASH_DEMO_GOOGLE_MODEL", "gemini-2.5-flash")
+        model = os.environ.get("UNLEASH_DEMO_GOOGLE_MODEL", "gemini-3.5-flash-lite")
         return (
             "Google Gemini",
             {

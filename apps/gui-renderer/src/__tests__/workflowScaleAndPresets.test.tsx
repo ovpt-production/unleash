@@ -554,7 +554,7 @@ describe("Mission B — Non-régression GuardSettings (zéro UUID façade) & Ove
       profile_version: 1,
       profile_version_ref: `provider-profile:${PROFILE_A}:1`,
       provider_kind: "openai",
-      model: "gpt-4o-mini",
+      model: "gpt-6-luna",
       data_locality: "approved_remote",
       placement_class: "external_cloud",
       qualification: "required",

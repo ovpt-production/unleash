@@ -512,7 +512,7 @@ def build_adr28_profiles(scope_tag: str, org_slug: str, label_suffix: str) -> li
                 "provider_kind": "google_gemini",
                 "dialect": {"kind": "google_gemini_native", "version": 1},
                 "endpoint": "https://generativelanguage.googleapis.com/v1beta",
-                "model": "gemini-2.5-flash",
+                "model": "gemini-3.5-flash-lite",
                 "locality": "approved_remote",
                 "placement_class": "external_cloud",
                 "server_management": "user_managed",

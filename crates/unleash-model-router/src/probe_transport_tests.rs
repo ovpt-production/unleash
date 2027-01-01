@@ -1066,7 +1066,7 @@ fn t_f_func_01_probe_accepts_gemini_alt_sse_and_openrouter_prefix_and_rejects_se
     // 1. Gemini native `:streamGenerateContent?alt=sse` MUST freeze cleanly.
     let gem_placement = RemoteProbePlacement {
         endpoint: String::from(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse",
         ),
         host: String::from("generativelanguage.googleapis.com"),
         port: 443,
@@ -1080,7 +1080,7 @@ fn t_f_func_01_probe_accepts_gemini_alt_sse_and_openrouter_prefix_and_rejects_se
             dialect: RemoteProbeDialect::GoogleGeminiNative,
             host: &gem_placement.host,
             provider: "google",
-            model: "gemini-2.5-pro",
+            model: "gemini-3.5-flash-lite",
             profile: make_profile()?,
             limits,
             body: br#"{"contents":[]}"#.to_vec(),
@@ -1092,8 +1092,8 @@ fn t_f_func_01_probe_accepts_gemini_alt_sse_and_openrouter_prefix_and_rejects_se
 
     // 2. Gemini `?key=` or `?KEY=` MUST still be rejected pre-network (`INV-052`).
     for bad_ep in [
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?key=AIzaFake",
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse&KEY=AIzaFake",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?key=AIzaFake",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse&KEY=AIzaFake",
     ] {
         let bad_placement = RemoteProbePlacement {
             endpoint: String::from(bad_ep),
@@ -1109,7 +1109,7 @@ fn t_f_func_01_probe_accepts_gemini_alt_sse_and_openrouter_prefix_and_rejects_se
                 dialect: RemoteProbeDialect::GoogleGeminiNative,
                 host: &bad_placement.host,
                 provider: "google",
-                model: "gemini-2.5-pro",
+                model: "gemini-3.5-flash-lite",
                 profile: make_profile()?,
                 limits,
                 body: br#"{"contents":[]}"#.to_vec(),
@@ -1134,10 +1134,10 @@ fn t_f_func_01_probe_accepts_gemini_alt_sse_and_openrouter_prefix_and_rejects_se
         dialect: RemoteProbeDialect::OpenaiChatCompletions,
         host: &or_placement.host,
         provider: "openrouter",
-        model: "openai/gpt-4o-mini",
+        model: "openai/gpt-6-luna",
         profile: make_profile()?,
         limits,
-        body: br#"{"model":"openai/gpt-4o-mini","messages":[]}"#.to_vec(),
+        body: br#"{"model":"openai/gpt-6-luna","messages":[]}"#.to_vec(),
         secret_ref: Some(secret_ref),
     })?
     .with_custom_auth_header("x-api-key")?;
@@ -1153,7 +1153,7 @@ fn t_f_func_01_probe_accepts_gemini_alt_sse_and_openrouter_prefix_and_rejects_se
 async fn t_cdx_unl_020_vertex_bearer_extra_headers_and_private_ca_pem() -> TestResult {
     let tls = TlsFixture::new()?;
     let wrong_tls = TlsFixture::new()?;
-    let gemini_sse = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"OK\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":1,\"totalTokenCount\":5},\"modelVersion\":\"gemini-2.5-pro\"}\n\n";
+    let gemini_sse = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"OK\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":1,\"totalTokenCount\":5},\"modelVersion\":\"gemini-3.5-flash-lite\"}\n\n";
 
     // 1. Forbidden extra headers MUST be rejected pre-network (`CDX-UNL-020`).
     for forbidden in ["authorization", "x-goog-api-key", "x-forwarded-for", "host"] {

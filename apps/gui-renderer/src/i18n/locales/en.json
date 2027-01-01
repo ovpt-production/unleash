@@ -1705,7 +1705,7 @@
   "ui.components.ui.modelCatalog.passerelle_unifiee_interne_m_d22778": "Internal unified multi-provider gateway",
   "ui.components.ui.modelCatalog.serveur_interne_ou_proxy_pri_9f7938": "Internal server or private /v1-compatible proxy",
   "ui.components.ui.modelCatalog.relais_interne_sans_cle_cote_814c9c": "Internal keyless relay on workstation side",
-  "ui.components.ui.modelCatalog.modeles_neon_carbon_gemini_2_f74ceb": "Neon, Carbon, Gemini 2.5 & 3 models via native API",
+  "ui.components.ui.modelCatalog.modeles_neon_carbon_gemini_2_f74ceb": "Neon, Carbon, Gemini 3 & 3.5 models via native API",
   "ui.components.ui.modelCatalog.familles_gpt_6_gpt_5_via_api_488b11": "GPT-6 & GPT-5 families via encrypted API",
   "ui.components.ui.modelCatalog.catalogue_multi_modeles_unif_86c200": "Unified OpenAI-compatible multi-model catalog",
   "ui.components.ui.modelCatalog.modeles_europeens_mistral_de_7f3c35": "European Mistral & Devstral models",
