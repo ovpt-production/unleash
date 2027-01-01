@@ -702,7 +702,7 @@ async fn t_m333_outbound_trace_propagation_models_catalog_skills_sync_and_connec
     );
 
     scope_trace_context(ctx.clone(), async {
-        let _ = models_svc.get_catalog(&core, true).await;
+        let _ = models_svc.get_catalog(&core, true, true).await;
         let _ = skills_svc.sync_now().await;
     })
     .await;

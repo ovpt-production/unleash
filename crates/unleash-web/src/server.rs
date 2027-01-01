@@ -39,7 +39,7 @@ use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
 use tracing::Instrument as _;
 use unleash_client::{ClientConfig, CommandCorrelationQueue};
-use unleash_domain::ProjectId;
+use unleash_domain::{ProjectId, RequestId};
 use unleash_gui_core::{
     FORBIDDEN_GUI_OPERATIONS, GuiCommandInput, GuiMarkdownInput, GuiQueryInput,
     MAX_GUI_PAYLOAD_BYTES, PresentationCore, PresentationError, StreamLimits,
@@ -50,7 +50,7 @@ use unleash_platform::keyring::OsNativeKeyring;
 use unleash_platform::logging::{
     TraceContext, generate_request_id, scope_trace_context, strip_query_string,
 };
-use unleash_protocol::{OperationKind, OperationName};
+use unleash_protocol::{OperationKind, OperationName, QueryResponse};
 use url::Url;
 use zeroize::Zeroizing;
 
@@ -3126,6 +3126,11 @@ async fn sync_workspace_projects(state: &WebAppState, force_refresh: bool) {
 }
 
 /// Requêtes système globales sans données tenant/projet (RBH-002).
+///
+/// Les catalogues fournisseurs/connecteurs et les projections instance
+/// (réglages user, sauvegarde, récupération, politique) ne sont **pas**
+/// globaux : sous session OIDC scopée par workspace ils sont isolés
+/// fail-closed (`AUD-P5-UNLEASH-002`).
 #[must_use]
 const fn is_workspace_global_query(op: OperationName) -> bool {
     matches!(
@@ -3133,18 +3138,131 @@ const fn is_workspace_global_query(op: OperationName) -> bool {
         OperationName::GetDaemonStatus
             | OperationName::GetHealth
             | OperationName::GetClientCapabilities
-            | OperationName::InspectRecovery
+            | OperationName::ListGuidedTemplates
+    )
+}
+
+/// Lectures tenant/instance autrefois classées globales, appelables sans
+/// `project_id` mais isolées sous session OIDC multi-entreprises.
+#[must_use]
+const fn is_workspace_oidc_isolated_query(op: OperationName) -> bool {
+    matches!(
+        op,
+        OperationName::InspectRecovery
             | OperationName::ReadGuardHealth
             | OperationName::ReadPolicySummary
             | OperationName::ReadSettings
             | OperationName::ListProviderProfiles
             | OperationName::GetProviderProfile
-            | OperationName::ListGuidedTemplates
             | OperationName::ListConnectorAccounts
             | OperationName::GetConnectorAccount
             | OperationName::GetAccountConnection
             | OperationName::GetBackupManifest
     )
+}
+
+fn oidc_workspace_tenant_isolation_active(state: &WebAppState, active_ws: Option<&str>) -> bool {
+    active_ws.is_some() && matches!(state.auth, AuthRuntime::Oidc(_))
+}
+
+fn isolated_query_forbidden(actor_label: &str, op: OperationName, ws: &str) -> HttpApiError {
+    tracing::warn!(
+        error_code = "WORKSPACE_SCOPE_FORBIDDEN",
+        actor = %actor_label,
+        operation = op.as_str(),
+        active_workspace = %ws,
+        "Requête catalogue/instance refusée : isolation inter-entreprises fail-closed (AUD-P5-UNLEASH-002)"
+    );
+    HttpApiError::forbidden(
+        "Accès refusé : cette lecture instance n'est pas disponible hors du périmètre projet de votre workspace actif.",
+    )
+}
+
+fn empty_isolated_query_response(result: serde_json::Value) -> QueryResponse {
+    QueryResponse {
+        request_id: RequestId::from_uuid(uuid::Uuid::new_v4()),
+        watermark: None,
+        result,
+    }
+}
+
+/// Fail-closed avant dispatch daemon : un tenant OIDC ne lit jamais le
+/// catalogue `user/default`, la table `connector_accounts` entière, ni les
+/// métadonnées instance (réglages user, backup, recovery, politique).
+fn isolate_oidc_workspace_query_before_dispatch(
+    op: OperationName,
+    scoped_project_id: Option<ProjectId>,
+    actor_label: &str,
+    ws: &str,
+) -> Result<Option<QueryResponse>, HttpApiError> {
+    if !is_workspace_oidc_isolated_query(op) {
+        return Ok(None);
+    }
+    match op {
+        OperationName::ListProviderProfiles if scoped_project_id.is_none() => {
+            Ok(Some(empty_isolated_query_response(serde_json::json!({
+                "profiles": [],
+                "next_after_profile_id": null
+            }))))
+        }
+        OperationName::ListConnectorAccounts => {
+            Ok(Some(empty_isolated_query_response(serde_json::json!({
+                "items": [],
+                "next_cursor": null
+            }))))
+        }
+        OperationName::ListProviderProfiles | OperationName::ReadSettings
+            if scoped_project_id.is_some() =>
+        {
+            Ok(None)
+        }
+        OperationName::ReadPolicySummary if scoped_project_id.is_some() => Ok(None),
+        _ => Err(isolated_query_forbidden(actor_label, op, ws)),
+    }
+}
+
+fn isolate_oidc_workspace_query_result(
+    op: OperationName,
+    scoped_project_id: Option<ProjectId>,
+    actor_label: &str,
+    ws: &str,
+    result: &mut serde_json::Value,
+) -> Result<(), HttpApiError> {
+    if !is_workspace_oidc_isolated_query(op) {
+        return Ok(());
+    }
+    match op {
+        OperationName::ListProviderProfiles if scoped_project_id.is_none() => {
+            if let Some(map) = result.as_object_mut() {
+                map.insert(String::from("profiles"), serde_json::json!([]));
+                map.insert(String::from("items"), serde_json::json!([]));
+            } else {
+                *result = serde_json::json!({
+                    "profiles": [],
+                    "next_after_profile_id": null
+                });
+            }
+            Ok(())
+        }
+        OperationName::ListConnectorAccounts => {
+            if let Some(map) = result.as_object_mut() {
+                map.insert(String::from("items"), serde_json::json!([]));
+            } else {
+                *result = serde_json::json!({
+                    "items": [],
+                    "next_cursor": null
+                });
+            }
+            Ok(())
+        }
+        OperationName::ListProviderProfiles | OperationName::ReadSettings
+            if scoped_project_id.is_some() =>
+        {
+            Ok(())
+        }
+        OperationName::ReadPolicySummary if scoped_project_id.is_some() => Ok(()),
+        _ => Err(isolated_query_forbidden(actor_label, op, ws)),
+    }
 }
 
 /// Requêtes de registre mixtes (entrées globales/utilisateur/builtin + entrées scopées projet/dépôt)
@@ -4137,19 +4255,20 @@ async fn handle_get_models(
     peer: &PeerContext,
     state: &WebAppState,
 ) -> Response<BoxBody<Bytes, std::io::Error>> {
-    if let Err(err) = require_authenticated_session_with_workspace(
+    let (_, session, active_ws) = match require_authenticated_session_with_workspace(
         headers,
         verified_aiguard,
         None,
         peer,
         state,
         false,
-        false,
+        true,
     )
     .await
     {
-        return build_error_response(&err, peer.is_secure);
-    }
+        Ok(triple) => triple,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
     let force_refresh = query.is_some_and(|q| {
         url::form_urlencoded::parse(q.as_bytes()).any(|(k, v)| {
             k == "refresh"
@@ -4159,9 +4278,12 @@ async fn handle_get_models(
                 )
         })
     });
+    let allow_profile_fallback =
+        !oidc_workspace_tenant_isolation_active(state, active_ws.as_deref())
+            && session.authorized_workspaces.is_empty();
     let catalog = state
         .models_catalog
-        .get_catalog(&state.core, force_refresh)
+        .get_catalog(&state.core, force_refresh, allow_profile_fallback)
         .await;
     build_json_response(StatusCode::OK, &catalog, peer.is_secure, &[], false)
 }
@@ -4397,6 +4519,9 @@ async fn handle_suite_pending_summary(
     let mut missions_val = missions_res.ok().and_then(Result::ok).map(|r| r.result);
 
     if let Some(ref ws) = active_ws {
+        if oidc_workspace_tenant_isolation_active(state, Some(ws.as_str())) {
+            recovery_val = None;
+        }
         for (op, slot) in [
             (OperationName::InspectRecovery, &mut recovery_val),
             (OperationName::ListAlerts, &mut alerts_val),
@@ -5053,6 +5178,7 @@ async fn authorize_query_workspace(
         && !is_workspace_global_query(op)
         && !is_workspace_mixed_scope_query(op)
         && !is_workspace_multi_project_query(op)
+        && !is_workspace_oidc_isolated_query(op)
     {
         tracing::warn!(
             error_code = "WORKSPACE_SCOPE_FORBIDDEN",
@@ -5150,6 +5276,17 @@ fn filter_query_response_for_workspace(
         ));
     }
     if is_workspace_global_query(op) {
+        scope.strip_foreign_project_items(result);
+        return Ok(());
+    }
+    if matches!(state.auth, AuthRuntime::Oidc(_)) && is_workspace_oidc_isolated_query(op) {
+        isolate_oidc_workspace_query_result(
+            op,
+            scoped_project_id,
+            actor_label,
+            &scope.active_workspace,
+            result,
+        )?;
         scope.strip_foreign_project_items(result);
         return Ok(());
     }
@@ -5324,6 +5461,22 @@ async fn handle_query_operation(
     } else {
         None
     };
+    if oidc_workspace_tenant_isolation_active(state, active_ws.as_deref())
+        && let Some(ws) = active_ws.as_deref()
+    {
+        match isolate_oidc_workspace_query_before_dispatch(
+            op,
+            scoped_project_id,
+            &session.actor_label,
+            ws,
+        ) {
+            Ok(Some(resp)) => {
+                return build_json_response(StatusCode::OK, &resp, peer.is_secure, &[], false);
+            }
+            Ok(None) => {}
+            Err(err) => return build_error_response(&err, peer.is_secure),
+        }
+    }
     let op_actor = ipc_operator_actor_for_session(&session.actor_label);
     match state
         .core

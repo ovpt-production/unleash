@@ -17,6 +17,7 @@
     clippy::indexing_slicing
 )]
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt as _;
@@ -58,6 +59,8 @@ pub struct FixtureDaemonState {
     pub received_queries: Vec<String>,
     pub received_commands: Vec<CommandEnvelope>,
     pub stream_connections: u64,
+    /// Réponses de requête injectées par les tests d'isolation (`query_type` -> `result`).
+    pub query_results: HashMap<String, serde_json::Value>,
 }
 
 pub struct FixtureDaemon {
@@ -92,6 +95,7 @@ impl FixtureDaemon {
             received_queries: Vec::new(),
             received_commands: Vec::new(),
             stream_connections: 0,
+            query_results: HashMap::new(),
         }));
         let bg = Arc::clone(&state);
         let accept_task = tokio::spawn(async move {
@@ -219,7 +223,13 @@ async fn handle_daemon_conn(
             if let Some(delay) = snap_delay {
                 tokio::time::sleep(delay).await;
             }
-            let result_val = if query.query_type == "ListProjects" {
+            let injected = {
+                let st = state.lock().expect("lock");
+                st.query_results.get(&query.query_type).cloned()
+            };
+            let result_val = if let Some(injected) = injected {
+                injected
+            } else if query.query_type == "ListProjects" {
                 let st = state.lock().expect("lock");
                 let created: Vec<serde_json::Value> = st
                     .received_commands

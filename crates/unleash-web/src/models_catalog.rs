@@ -232,11 +232,13 @@ impl ModelsCatalogService {
         &self,
         core: &PresentationCore,
         force_refresh: bool,
+        allow_profile_fallback: bool,
     ) -> DynamicModelCatalogResponse {
         if !force_refresh {
             let guard = self.cache.read().await;
             if let Some(ref entry) = *guard
                 && entry.fetched_at.elapsed() < entry.ttl
+                && (allow_profile_fallback || entry.response.source != "active_profiles_fallback")
             {
                 return entry.response.clone();
             }
@@ -261,6 +263,16 @@ impl ModelsCatalogService {
                     );
                 }
             }
+        }
+
+        if !allow_profile_fallback {
+            return DynamicModelCatalogResponse {
+                source: String::from("empty_unconfigured"),
+                fetched_at: Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+                policy_locked: self.config.policy_locked,
+                default_model_id: None,
+                models: Vec::new(),
+            };
         }
 
         let fallback = self.build_active_profiles_fallback(core).await;
