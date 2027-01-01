@@ -72,7 +72,7 @@ async fn t_f005_004_starts_at_exact_activation_budget_and_recovers_once() {
             sequence_at_budget(workflow, 2);
         })
         .await;
-    assert_exact_budget_start(store, config, create, None).await;
+    Box::pin(assert_exact_budget_start(store, config, create, None)).await;
 }
 
 #[tokio::test]
@@ -120,7 +120,13 @@ async fn t_f005_004_starts_with_canonical_entry_skill_and_recovers_once() {
         create
     })
     .await;
-    assert_exact_budget_start(store, config, create, Some(profile_hash)).await;
+    Box::pin(assert_exact_budget_start(
+        store,
+        config,
+        create,
+        Some(profile_hash),
+    ))
+    .await;
 }
 
 async fn assert_exact_budget_start(

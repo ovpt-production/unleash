@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-# HA-Active cible (NON QUALIFIÉE) : chaque Pod co-localise unleashd et sa façade unleash-web.
-# L'IPC daemon n'existe qu'en UDS 0600 + SO_PEERCRED (INV-032) : unleash-web joint le socket du
-# daemon de son propre Pod via le volume RAM unleash-rdv. replicas: 3, PDB minAvailable: 2.
-# unleashd refuse UNLEASH_HA_MODE=active_lease tant que HYP-UNL-009 n'est pas livré.
+# HA-Active qualifié (`UNL-01` / `HYP-UNL-009`) : chaque Pod co-localise `unleashd` et `unleash-web`.
+# - `INV-032` préservé : `unleashd` n'ouvre aucun port TCP (UDS `0600` + `SO_PEERCRED` dans `unleash-rdv` RAM).
+# - Coordination multi-Pod : bail atomique `active_lease` + instantanés SQLite fencés (SHA-256 + `PRAGMA integrity_check`)
+#   et registre partagé ACID des sessions/révocations OIDC sur `MySQL` 8.4 `InnoDB` TLS (`VERIFY_IDENTITY`).
+# - Relais interne authentifié HMAC-SHA256 Standby -> Leader sur TCP `7432` : tous les Pods restent `200 Ready`
+#   (`replicas: 3`, `PDB minAvailable: 2`, `RollingUpdate maxUnavailable: 0`).
+# - Exception runtime `runc` documentée (`ovpt.io/runtime-class-policy: runc-exception`) suite aux preuves live
+#   Talos `GVISOR-UNL-INCOMPAT-02/03` (`emptyDir` 9p vs `REQ-CORE-001` et UDS inter-conteneurs invisible sous `runsc`).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,10 +17,11 @@ metadata:
     app.kubernetes.io/name: unleash-web
     app.kubernetes.io/component: remote-web-ui
   annotations:
-    ovpt.io/ha-tier: "HA-Stateless"
-    ovpt.io/promotion-blocked: "true"
-    ovpt.io/ha-qualification-status: "unqualified-blocked"
-    ovpt.io/promotion-block-reason: "UNL-01 / HYP-UNL-009: active_lease and shared authority backend not yet qualified; unleashd fails closed at startup."
+    ovpt.io/ha-tier: "HA-Active"
+    ovpt.io/ha-qualification-status: "qualified-active-lease"
+    ovpt.io/ha-coordinator: "mysql-8.4-innodb-tls"
+    ovpt.io/runtime-class-policy: "runc-exception"
+    ovpt.io/runtime-class-reason: "GVISOR-UNL-INCOMPAT-02/03: emptyDir 9p (REQ-CORE-001) and cross-container AF_UNIX 0600 UDS (INV-032) fail under gVisor runsc; seccomp RuntimeDefault + distroless + PSS restricted enforced."
 spec:
   replicas: 3
   strategy:
@@ -35,12 +40,12 @@ spec:
         app.kubernetes.io/name: unleash-web
         app.kubernetes.io/component: remote-web-ui
       annotations:
-        ovpt.io/ha-tier: "HA-Stateless"
-        ovpt.io/promotion-blocked: "true"
-        ovpt.io/ha-qualification-status: "unqualified-blocked"
-        ovpt.io/promotion-block-reason: "UNL-01 / HYP-UNL-009: active_lease and shared authority backend not yet qualified; unleashd fails closed at startup."
+        ovpt.io/ha-tier: "HA-Active"
+        ovpt.io/ha-qualification-status: "qualified-active-lease"
+        ovpt.io/ha-coordinator: "mysql-8.4-innodb-tls"
+        ovpt.io/runtime-class-policy: "runc-exception"
+        ovpt.io/runtime-class-reason: "GVISOR-UNL-INCOMPAT-02/03: emptyDir 9p (REQ-CORE-001) and cross-container AF_UNIX 0600 UDS (INV-032) fail under gVisor runsc; seccomp RuntimeDefault + distroless + PSS restricted enforced."
     spec:
-      runtimeClassName: gvisor
       serviceAccountName: unleash-web
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -49,6 +54,9 @@ spec:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: DoNotSchedule
+          matchLabelKeys:
+            - pod-template-hash
+          nodeTaintsPolicy: Honor
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: unleash-web
@@ -136,6 +144,37 @@ spec:
               readOnly: true
             - name: unleash-web-secret-ram
               mountPath: /run/unleash/secrets
+        - name: init-unleash-mysql-secret
+          image: ghcr.io/ovpt-production/unleash:PLACEHOLDER
+          imagePullPolicy: IfNotPresent
+          command:
+            - /usr/local/bin/unleash
+            - runtime
+            - stage-secrets
+            - --copy
+            - /var/run/mysql-secret-src/MYSQL_PASSWORD:/run/unleash/mysql/unleash_mysql_password # gitleaks:allow
+            - --mode
+            - "0400"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+          volumeMounts:
+            - name: mysql-secret-src
+              mountPath: /var/run/mysql-secret-src
+              readOnly: true
+            - name: unleash-mysql-secret-ram
+              mountPath: /run/unleash/mysql
       containers:
         - name: unleashd
           image: ghcr.io/ovpt-production/unleash:PLACEHOLDER
@@ -158,6 +197,10 @@ spec:
               value: /var/lib/unleash/state
             - name: XDG_CACHE_HOME
               value: /tmp/unleash-cache
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
             - name: UNLEASH_HA_MODE
               value: active_lease
             - name: UNLEASH_HA_LEASE_NAME
@@ -172,10 +215,24 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            - name: UNLEASH_HA_ADVERTISE_WEB_URL
+              value: "http://$(POD_IP):7432"
             - name: UNLEASH_STORAGE_BACKEND
               value: mysql
-            - name: UNLEASH_NATS_URL
-              value: tls://nats-jetstream.ovpt-aifm.svc.cluster.local:4222
+            - name: UNLEASH_MYSQL_HOST
+              value: unleash-mysql.unleash.svc.cluster.local
+            - name: UNLEASH_MYSQL_PORT
+              value: "3306"
+            - name: UNLEASH_MYSQL_DATABASE
+              value: unleash_ha
+            - name: UNLEASH_MYSQL_USER
+              value: unleash_ha
+            - name: UNLEASH_MYSQL_PASSWORD_FILE
+              value: /run/unleash/mysql/unleash_mysql_password
+            - name: UNLEASH_MYSQL_TLS_CA_FILE
+              value: /etc/ovtp-pki/ca.crt
+            - name: UNLEASH_MYSQL_TLS_MODE
+              value: verify_identity
             - name: UNLEASH_LOG_FORMAT
               value: json
             - name: UNLEASH_LOG_SERVICE
@@ -238,10 +295,17 @@ spec:
               memory: 1Gi
               ephemeral-storage: 512Mi
           volumeMounts:
+            # unleashd ne monte jamais unleash-web-secret-ram (OIDC / clé HMAC) : INV-052 strict.
             - name: unleash-local
               mountPath: /var/lib/unleash
             - name: unleash-rdv
               mountPath: /run/unleash-rdv
+            - name: unleash-mysql-secret-ram
+              mountPath: /run/unleash/mysql
+              readOnly: true
+            - name: ovtp-ca
+              mountPath: /etc/ovtp-pki
+              readOnly: true
             - name: tmp-unleashd
               mountPath: /tmp
         - name: unleash-web
@@ -266,6 +330,22 @@ spec:
               value: /tmp
             - name: UNLEASH_SOCKET_PATH
               value: /run/unleash-rdv/rdv/daemon.sock
+            - name: UNLEASH_WEB_SESSION_BACKEND
+              value: mysql
+            - name: UNLEASH_MYSQL_HOST
+              value: unleash-mysql.unleash.svc.cluster.local
+            - name: UNLEASH_MYSQL_PORT
+              value: "3306"
+            - name: UNLEASH_MYSQL_DATABASE
+              value: unleash_ha
+            - name: UNLEASH_MYSQL_USER
+              value: unleash_ha
+            - name: UNLEASH_MYSQL_PASSWORD_FILE
+              value: /run/unleash/mysql/unleash_mysql_password
+            - name: UNLEASH_MYSQL_TLS_CA_FILE
+              value: /etc/ovtp-pki/ca.crt
+            - name: UNLEASH_MYSQL_TLS_MODE
+              value: verify_identity
             - name: UNLEASH_LIVE_TESTS
               value: "0"
             - name: UNLEASH_LOG_FORMAT
@@ -331,11 +411,12 @@ spec:
             - name: unleash-web-secret-ram
               mountPath: /run/unleash/secrets
               readOnly: true
+            - name: unleash-mysql-secret-ram
+              mountPath: /run/unleash/mysql
+              readOnly: true
             - name: ovtp-ca
               mountPath: /etc/ovtp-pki
               readOnly: true
-            - name: unleash-web-revocations
-              mountPath: /var/run/unleash-web-shared
             - name: tmp-unleash-web
               mountPath: /tmp
       volumes:
@@ -349,10 +430,11 @@ spec:
         - name: tmp-unleashd
           emptyDir:
             sizeLimit: 256Mi
-        - name: unleash-web-revocations
-          persistentVolumeClaim:
-            claimName: unleash-web-revocations-rwx
         - name: unleash-web-secret-ram
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: unleash-mysql-secret-ram
           emptyDir:
             medium: Memory
             sizeLimit: 1Mi
@@ -377,6 +459,13 @@ spec:
             items:
               - key: SESSION_SIGNING_KEY_HEX
                 path: SESSION_SIGNING_KEY_HEX
+        - name: mysql-secret-src
+          secret:
+            secretName: unleash-mysql-secret
+            defaultMode: 288
+            items:
+              - key: MYSQL_PASSWORD
+                path: MYSQL_PASSWORD
         - name: ovtp-ca
           configMap:
             name: ovtp-identity-config

@@ -532,6 +532,7 @@ struct SchedulerTask {
     checkpoint_port: Arc<dyn CheckpointExecutorPort>,
     draining: watch::Receiver<bool>,
     mode: Arc<RwLock<DaemonMode>>,
+    ha_lease: Option<Arc<crate::ha_leader::HaLeaseGuard>>,
     /// Chemin inutilisable déjà journalisé afin d'éviter un journal par réveil.
     unusable_reported: Option<PathBuf>,
 }
@@ -599,6 +600,11 @@ impl DaemonRuntimeState {
         if self.current_mode() != DaemonMode::Ready || *self.drain_started_tx.borrow() {
             return;
         }
+        if let Some(ha_lease) = self.ha_lease()
+            && !ha_lease.is_active_leader()
+        {
+            return;
+        }
         crate::ipc::wake_mechanical_replays(self);
         let wakeup = self.invocation_workers.wakeup();
         wakeup.wake_or_restart(|wakes, loop_id| {
@@ -611,6 +617,7 @@ impl DaemonRuntimeState {
                 checkpoint_port: self.invocation_workers.checkpoint_port(),
                 draining: self.drain_started_tx.subscribe(),
                 mode: Arc::clone(&self.mode),
+                ha_lease: self.ha_lease(),
                 unusable_reported: None,
             };
             let workers = self.invocation_workers.clone();
@@ -673,6 +680,17 @@ async fn run_scheduler(
             ticket
         };
         if *task.draining.borrow() {
+            return;
+        }
+        if let Some(ref ha_lease) = task.ha_lease
+            && let Err(err) = ha_lease.verify_distributed_fence().await
+        {
+            tracing::warn!(
+                error_code = "HA_SCHEDULER_STALE_FENCE",
+                %err,
+                "Tour d'ordonnancement ignoré : clôture HA inactive ou périmée"
+            );
+            workers.wakeup().turn_done(ticket);
             return;
         }
         let outcome = run_turn(&mut task, &workers).await;
@@ -1340,6 +1358,7 @@ mod tests {
             checkpoint_port: Arc::new(
                 crate::execution_scheduler::DefaultCheckpointExecutorPort::default(),
             ),
+            ha_lease: None,
         };
 
         verify_continuation_unknown_case(&store, &task, &mut sub, &last_published_seq, admission_1)

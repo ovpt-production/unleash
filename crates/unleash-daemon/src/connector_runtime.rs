@@ -2642,6 +2642,16 @@ impl ConnectorWatchRunner {
                         if runtime_state.current_mode() != unleash_domain::DaemonMode::Ready {
                             continue;
                         }
+                        if let Some(ha_lease) = runtime_state.ha_lease()
+                            && let Err(err) = ha_lease.verify_distributed_fence().await
+                        {
+                            tracing::warn!(
+                                error_code = "HA_WATCH_STALE_FENCE",
+                                %err,
+                                "Surveillance documentaire F013 ignorée : clôture HA inactive ou périmée"
+                            );
+                            continue;
+                        }
                         let registry = runtime_for_state(&runtime_state);
                         let now_ms = TimestampMs::new(chrono::Utc::now().timestamp_millis());
                         if let Err(err) =

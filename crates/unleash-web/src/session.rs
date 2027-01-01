@@ -389,7 +389,7 @@ impl SharedSessionRegistryPort for FileSharedSessionRegistry {
     }
 }
 
-fn default_pending_revocations_path(revocation_file: &Path) -> PathBuf {
+pub(crate) fn default_pending_revocations_path(revocation_file: &Path) -> PathBuf {
     let name = format!(
         "{}.pending.json",
         revocation_file
@@ -582,7 +582,7 @@ fn write_pending_journal(path: &Path, pending: &HashMap<String, i64>) -> Result<
 /// Source d'horloge Unix (secondes) commune injectable pour les tests multi-réplicas (`ASTRA-143`).
 pub type SharedUnixClock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
-fn default_unix_clock() -> SharedUnixClock {
+pub(crate) fn default_unix_clock() -> SharedUnixClock {
     Arc::new(|| Utc::now().timestamp())
 }
 

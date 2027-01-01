@@ -15,6 +15,9 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[features]
+mysql = ["unleash-web/mysql"]
+
 [dependencies]
 unleash-client.workspace = true
 unleash-aifm-bootstrap.workspace = true

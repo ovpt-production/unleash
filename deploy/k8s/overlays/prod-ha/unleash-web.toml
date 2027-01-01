@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Configuration HA-Active (replicas: 3, PDB minAvailable: 2) pour unleash-web derrière Traefik TLS.
-# Les sessions OIDC utilisent la clé partagée HMAC-SHA256 montée en 0400 RAM tmpfs
-# et le registre partagé des identifiants de sessions révoquées (HYP-UNL-037).
+# Configuration HA-Active qualifiée (replicas: 3, PDB minAvailable: 2, HYP-UNL-009) pour unleash-web
+# derrière Traefik TLS. Les sessions OIDC utilisent la clé partagée HMAC-SHA256 montée en 0400 RAM tmpfs
+# et le registre ACID MySQL 8.4 InnoDB TLS (`unleash_ha_web_sessions`) sans PVC RWX NFS.
 
 [web]
 listen_addr = "0.0.0.0:7432"
@@ -16,7 +16,7 @@ trusted_proxies = ["10.120.0.0/24", "10.120.2.0/24", "10.120.4.0/24", "127.0.0.1
 session_ttl_secs = 28800
 session_idle_timeout_secs = 3600
 session_signing_key_file = "/run/unleash/secrets/session_signing_key.hex"
-session_revocation_file = "/var/run/unleash-web-shared/revoked-sessions.json"
+session_revocation_backend = "mysql"
 max_concurrent_sse_per_session = 8
 max_concurrent_sse_global = 64
 

@@ -14,6 +14,9 @@ workspace = true
 [build-dependencies]
 tauri-build.workspace = true
 
+[package.metadata.cargo-machete]
+ignored = ["tauri-build"]
+
 [dependencies]
 unleash-domain.workspace = true
 unleash-protocol.workspace = true

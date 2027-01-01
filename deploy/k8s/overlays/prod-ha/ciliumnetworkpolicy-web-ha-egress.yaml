@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# M299 Lot B3: Role-scoped L3/L4/L7 CiliumNetworkPolicy for Unleash prod-ha (`unleash-web`).
+# M299 Lot B3 + HYP-UNL-009: Role-scoped L3/L4/L7 CiliumNetworkPolicy for Unleash prod-ha (`unleash-web`).
 # - Replaces wildcard 0.0.0.0/0:443 egress with explicit L7 `toFQDNs` allowlist + Cilium DNS proxy.
 # - Role-to-role micro-segmentation only (zero empty `endpointSelector` / `podSelector: {}`).
+# - Permits strict TLS MySQL 8.4 coordinator (`unleash-mysql:3306`) and signed Standby -> Leader peer relay (`7432`).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -12,7 +13,7 @@ metadata:
     app.kubernetes.io/component: remote-web-ui
     ovtp.io/security-control: m299-b3
 spec:
-  description: "M299 B3: Role-scoped L7 FQDN egress + Traefik OIDC + NATS + K8s Lease API egress for prod-ha"
+  description: "M299 B3 + HYP-UNL-009: Role-scoped L7 FQDN egress + Traefik OIDC + MySQL 8.4 TLS + Standby->Leader relay for prod-ha"
   endpointSelector:
     matchLabels:
       app.kubernetes.io/name: unleash-web
@@ -55,21 +56,22 @@ spec:
               protocol: TCP
             - port: "8443"
               protocol: TCP
-    # 4. NATS JetStream (ADR-26 target).
+    # 4. Shared MySQL 8.4 InnoDB TLS coordinator (`unleash_ha_leases`, `unleash_ha_authority_snapshots`, `unleash_ha_web_sessions`).
     - toEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: ovpt-aifm
-            k8s:app.kubernetes.io/name: nats-jetstream
+            k8s:io.kubernetes.pod.namespace: unleash
+            k8s:app.kubernetes.io/name: unleash-mysql
       toPorts:
         - ports:
-            - port: "4222"
+            - port: "3306"
               protocol: TCP
-    # 5. Kubernetes API server (scoped coordination.k8s.io Lease target).
-    - toEntities:
-        - kube-apiserver
+    # 5. Same-role `unleash-web` peer egress for HMAC-SHA256 authenticated Standby -> Leader relay.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: unleash
+            k8s:app.kubernetes.io/name: unleash-web
+            k8s:app.kubernetes.io/component: remote-web-ui
       toPorts:
         - ports:
-            - port: "443"
-              protocol: TCP
-            - port: "6443"
+            - port: "7432"
               protocol: TCP
