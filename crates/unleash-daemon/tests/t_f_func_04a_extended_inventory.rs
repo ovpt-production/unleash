@@ -413,7 +413,7 @@ async fn t_f_func_04a_daemon_ipc_extended_inventory_ollama_openai_openrouter_pri
     .await?;
     let (openrouter_port, openrouter_seen, t_openrouter) = spawn_https_mock(
         Arc::clone(&pki_cloud.server),
-        r#"{"data":[{"id":"anthropic/claude-sonnet-4","owned_by":"openrouter"}]}"#.to_owned(),
+        r#"{"data":[{"id":"anthropic/claude-sonnet-5-0","owned_by":"openrouter"}]}"#.to_owned(),
     )
     .await?;
     let (vllm_port, vllm_seen, t_vllm) = spawn_https_mock(
@@ -423,7 +423,7 @@ async fn t_f_func_04a_daemon_ipc_extended_inventory_ollama_openai_openrouter_pri
     .await?;
     let (gemini_port, gemini_seen, t_gemini) = spawn_https_mock(
         Arc::clone(&pki_cloud.server),
-        r#"{"models":[{"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash","supportedGenerationMethods":["generateContent","streamGenerateContent"]}]}"#.to_owned(),
+        r#"{"models":[{"name":"models/gemini-3.5-flash-lite","displayName":"Gemini 3.5 Flash-Lite","supportedGenerationMethods":["generateContent","streamGenerateContent"]}]}"#.to_owned(),
     )
     .await?;
 
@@ -548,7 +548,7 @@ async fn t_f_func_04a_daemon_ipc_extended_inventory_ollama_openai_openrouter_pri
                 "provider_kind": "openrouter",
                 "dialect": {"kind": "openai_chat_completions", "version": 1},
                 "endpoint": format!("https://localhost:{openrouter_port}/api/v1"),
-                "model": "anthropic/claude-sonnet-4",
+                "model": "anthropic/claude-sonnet-5-0",
                 "locality": "approved_remote",
                 "server_management": "user_managed",
                 "auth": {"kind": "secret_ref", "secret_ref": sref_or.as_opaque_str()},
@@ -623,7 +623,7 @@ async fn t_f_func_04a_daemon_ipc_extended_inventory_ollama_openai_openrouter_pri
                 "provider_kind": "google_gemini",
                 "dialect": {"kind": "google_gemini_native", "version": 1},
                 "endpoint": format!("https://localhost:{gemini_port}/v1beta"),
-                "model": "gemini-2.5-flash",
+                "model": "gemini-3.5-flash-lite",
                 "locality": "approved_remote",
                 "server_management": "user_managed",
                 "auth": {"kind": "secret_ref", "secret_ref": sref_gemini.as_opaque_str()},
@@ -659,7 +659,7 @@ async fn t_f_func_04a_daemon_ipc_extended_inventory_ollama_openai_openrouter_pri
                 "provider_kind": "openrouter",
                 "dialect": {"kind": "openai_chat_completions", "version": 1},
                 "endpoint": "https://openrouter.ai/api/v1",
-                "model": "anthropic/claude-sonnet-4",
+                "model": "anthropic/claude-sonnet-5-0",
                 "locality": "approved_remote",
                 "server_management": "user_managed",
                 "auth": {"kind": "none"},
@@ -815,14 +815,14 @@ async fn t_f_func_04a_daemon_ipc_extended_inventory_ollama_openai_openrouter_pri
         } else if *pid == p_local_oai {
             assert_eq!(names, vec!["qwen2.5-coder-local"]);
         } else if *pid == p_openrouter {
-            assert_eq!(names, vec!["anthropic/claude-sonnet-4"]);
+            assert_eq!(names, vec!["anthropic/claude-sonnet-5-0"]);
         } else if *pid == p_vllm_custom || *pid == p_vllm_none {
             assert_eq!(names, vec!["mistral-small-corp"]);
         } else if *pid == p_gemini {
-            assert_eq!(names, vec!["gemini-2.5-flash"]);
+            assert_eq!(names, vec!["gemini-3.5-flash-lite"]);
             assert_eq!(
                 models[0].get("model").and_then(Value::as_str),
-                Some("models/gemini-2.5-flash")
+                Some("models/gemini-3.5-flash-lite")
             );
         }
     }

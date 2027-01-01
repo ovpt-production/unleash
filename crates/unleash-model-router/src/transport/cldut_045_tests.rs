@@ -66,7 +66,7 @@ fn cldut_045_routes_https_gemini_retry_after_et_catalogue_tarifs() {
     // is_safe_gemini_stream_path : /v1beta/models, /models/...:streamGenerateContent, /endpoints/...:streamGenerateContent.
     assert!(is_safe_gemini_stream_path("/v1beta/models"));
     assert!(is_safe_gemini_stream_path(
-        "/v1beta/models/gemini-2.5-pro:streamGenerateContent"
+        "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent"
     ));
     assert!(is_safe_gemini_stream_path(
         "/v1/endpoints/ep-1:streamGenerateContent"
@@ -77,7 +77,7 @@ fn cldut_045_routes_https_gemini_retry_after_et_catalogue_tarifs() {
         "//v1beta/models",
         "/v1beta\\models",
         "/v1beta/models ",
-        "/v1beta/models/gemini-2.5-pro:generateContent",
+        "/v1beta/models/gemini-3.5-flash-lite:generateContent",
         "/v1beta/other:streamGenerateContent",
     ] {
         assert!(
@@ -124,8 +124,8 @@ fn cldut_045_routes_https_gemini_retry_after_et_catalogue_tarifs() {
 
     assert!(
         parse_https_gemini_route(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
-            "gemini-2.5-pro",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse",
+            "gemini-3.5-flash-lite",
         )
         .is_ok()
     );
@@ -138,7 +138,7 @@ fn cldut_045_routes_https_gemini_retry_after_et_catalogue_tarifs() {
         "https://generativelanguage.googleapis.com/v1beta/models#frag",
         "https://127.0.0.1/v1beta/models",
     ] {
-        assert!(parse_https_gemini_route(bad_gem, "gemini-2.5-pro").is_err());
+        assert!(parse_https_gemini_route(bad_gem, "gemini-3.5-flash-lite").is_err());
     }
     assert!(
         parse_https_gemini_route(

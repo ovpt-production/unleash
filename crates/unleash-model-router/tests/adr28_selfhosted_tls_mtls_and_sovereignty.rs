@@ -601,7 +601,7 @@ async fn t_adr28_sovereignty_fallback_http_guard_and_extended_local_engines() ->
         prompt: "ping".to_owned(),
         documents: None,
         max_output_tokens: Some(16),
-        provider_id: Some("gemini-2.5-flash".to_owned()),
+        provider_id: Some("gemini-3.5-flash-lite".to_owned()),
         workspace_id: None,
         allow_external: false,
     };

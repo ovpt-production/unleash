@@ -432,7 +432,7 @@ fn rt_sec_01_wired_remote_transports_reject_loopback_ip_literals() -> TestResult
         }
 
         // 3. Gemini native URL validator
-        let gem_url = format!("https://{host}/v1beta/models/gemini-2.5-pro:generateContent");
+        let gem_url = format!("https://{host}/v1beta/models/gemini-3.5-flash-lite:generateContent");
         assert!(
             validate_gemini_url(&gem_url, false).is_err(),
             "AUD-UNL-007: validate_gemini_url doit refuser {gem_url}"
@@ -476,14 +476,15 @@ fn rt_sec_01_wired_remote_transports_reject_loopback_ip_literals() -> TestResult
             "AUD-UNL-007: FrozenRemoteConversationRequest(OpenAI) doit refuser {conv_oai}"
         );
 
-        let conv_gem =
-            format!("https://{host}/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse");
+        let conv_gem = format!(
+            "https://{host}/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse"
+        );
         assert!(
             FrozenRemoteConversationRequest::new(
                 &conv_gem,
                 "google",
                 ConversationDialect::GoogleGeminiNative,
-                "gemini-2.5-pro",
+                "gemini-3.5-flash-lite",
                 make_profile()?,
                 Some(secret.clone()),
                 DataLocality::ApprovedRemote,

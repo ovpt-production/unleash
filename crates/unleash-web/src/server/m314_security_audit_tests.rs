@@ -90,7 +90,7 @@ async fn m314_h05_web_airgap_blocks_mistral_and_disguised_cloud_endpoints() {
         "provider_kind": "openai_compatible",
         "placement_class": "self_hosted_private",
         "endpoint": "https://api.openai.com/v1",
-        "model": "gpt-4o"
+        "model": "gpt-6-luna"
     }));
     assert!(
         enforce_provider_profile_web_guards(&state, &disguised_openai, "m314-actor").is_err(),
@@ -102,7 +102,7 @@ async fn m314_h05_web_airgap_blocks_mistral_and_disguised_cloud_endpoints() {
         "provider_kind": "openai_compatible",
         "locality": "local_only",
         "endpoint": "https://openrouter.ai./api/v1",
-        "model": "openai/gpt-4o"
+        "model": "openai/gpt-6-luna"
     }));
     assert!(
         enforce_provider_profile_web_guards(&state, &disguised_trailing_dot, "m314-actor").is_err(),
@@ -126,7 +126,7 @@ async fn m314_h05_web_airgap_blocks_mistral_and_disguised_cloud_endpoints() {
         "provider_kind": "ollama",
         "placement_class": "local_loopback",
         "endpoint": "https://api.anthropic.com/v1",
-        "model": "claude-3-5-sonnet"
+        "model": "claude-haiku-5-5"
     }));
     assert!(
         enforce_provider_profile_web_guards(&state, &fake_loopback, "m314-actor").is_err(),
@@ -160,7 +160,7 @@ async fn m314_h05_web_airgap_blocks_mistral_and_disguised_cloud_endpoints() {
     let trailing_dot_paid = json_obj(json!({
         "provider_kind": "openai_compatible",
         "endpoint": "https://openrouter.ai./api/v1",
-        "model": "openai/gpt-4o"
+        "model": "openai/gpt-6-luna"
     }));
     assert!(
         enforce_provider_profile_web_guards_with_flags(

@@ -14,8 +14,8 @@ unleash provider presets
 | --- | --- | --- | --- | --- |
 | **OpenAI** | `openai` | `openai_responses` | `gpt-6.1-sol`, `gpt-6-luna`, `gpt-5.4`, `gpt-5-mini` | Bearer via `os-secret:...` |
 | **Anthropic** | `anthropic` | `anthropic_messages` | `claude-fable-5-2`, `claude-sonnet-5-0`, `claude-haiku-5-5` | `x-api-key` via `os-secret:...` |
-| **Google Gemini (natif)** | `google_gemini` | `google_gemini_native` | `gemini-neon`, `gemini-carbon`, `gemini-2.5-pro`, `gemini-2.5-flash` | En-tête `x-goog-api-key` (jamais `?key=` en URL) |
-| **Google Vertex AI** | `google_vertex` | `google_gemini_native` | `gemini-neon`, `gemini-carbon`, `gemini-2.5-*` | Jeton OAuth / secret ref |
+| **Google Gemini (natif)** | `google_gemini` | `google_gemini_native` | `gemini-neon`, `gemini-carbon`, `gemini-3.5-flash-lite` | En-tête `x-goog-api-key` (jamais `?key=` en URL) |
+| **Google Vertex AI** | `google_vertex` | `google_gemini_native` | `gemini-neon`, `gemini-carbon`, `gemini-3.5-flash-lite` | Jeton OAuth / secret ref |
 | **Mistral / OpenRouter** | `mistral` / `openrouter` | `openai_chat_completions` | `mistral-large-latest`, etc. | Bearer via `os-secret:...` |
 
 > [!IMPORTANT]

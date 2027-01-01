@@ -189,8 +189,8 @@ fn http_ok(body: &str) -> String {
 #[tokio::test]
 async fn cldb_630_gemini_suit_next_page_token_jusqu_a_la_liste_complete() {
     let fixture = LocalTls::new();
-    let page1 = r#"{"models":[{"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash"}],"nextPageToken":"tok-page-2"}"#;
-    let page2 = r#"{"models":[{"name":"models/gemini-2.5-pro","displayName":"Gemini 2.5 Pro"}]}"#;
+    let page1 = r#"{"models":[{"name":"models/gemini-3.5-flash-lite","displayName":"Gemini 3.5 Flash-Lite"}],"nextPageToken":"tok-page-2"}"#;
+    let page2 = r#"{"models":[{"name":"models/gemini-neon","displayName":"Gemini Neon"}]}"#;
     let (port, reqs_rx, server) =
         spawn_https_pages(&fixture, vec![http_ok(page1), http_ok(page2)]).await;
 
@@ -225,8 +225,8 @@ async fn cldb_630_gemini_suit_next_page_token_jusqu_a_la_liste_complete() {
     assert_eq!(
         names,
         vec![
-            String::from("gemini-2.5-flash"),
-            String::from("gemini-2.5-pro")
+            String::from("gemini-3.5-flash-lite"),
+            String::from("gemini-neon")
         ],
         "CLDB-630 : le transport Gemini doit paginer via nextPageToken et renvoyer tous les modèles (observé: {names:?})"
     );
@@ -247,7 +247,7 @@ async fn cldb_630_gemini_suit_next_page_token_jusqu_a_la_liste_complete() {
 #[tokio::test]
 async fn cldb_630_gemini_refuse_pagination_tronquee_ou_cyclique() {
     let truncated_body =
-        br#"{"models":[{"name":"models/gemini-2.5-flash"}],"nextPageToken":"more"}"#;
+        br#"{"models":[{"name":"models/gemini-3.5-flash-lite"}],"nextPageToken":"more"}"#;
     let parsed =
         parse_extended_response(ExtendedInventoryDialect::GoogleGeminiModels, truncated_body);
     assert!(
@@ -257,7 +257,7 @@ async fn cldb_630_gemini_refuse_pagination_tronquee_ou_cyclique() {
 
     let fixture = LocalTls::new();
     let cyclic =
-        r#"{"models":[{"name":"models/gemini-2.5-flash"}],"nextPageToken":"same-loop-tok"}"#;
+        r#"{"models":[{"name":"models/gemini-3.5-flash-lite"}],"nextPageToken":"same-loop-tok"}"#;
     let (port, _rx, server) =
         spawn_https_pages(&fixture, vec![http_ok(cyclic), http_ok(cyclic)]).await;
     let sref = SecretRef::new("secret:gemini-cldb630-loop").unwrap();

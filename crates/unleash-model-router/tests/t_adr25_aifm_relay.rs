@@ -1258,7 +1258,7 @@ async fn t_ux26_aifm_relay_list_models_mtls_and_zero_secret() -> TestResult {
         "object": "list",
         "data": [
             { "id": "astra-6.3", "owned_by": "ovpt-c14", "context_window": 200000 },
-            { "id": "gemini-2.5-pro", "owned_by": "google", "context_window": 1048576 }
+            { "id": "gemini-3.5-flash-lite", "owned_by": "google", "context_window": 1048576 }
         ]
     }"#;
     server.push_reply(ScriptedReply::Raw(http_json("200 OK", "", openai_body)));

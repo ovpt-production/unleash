@@ -19,7 +19,7 @@
     "localOnlyEnforced": false,
     "allowExternalNetwork": true,
     "allowDestructiveChaos": true,
-    "expectedProviderModel": "gemini-2.5-flash"
+    "expectedProviderModel": "gemini-3.5-flash-lite"
   },
   "qa-cloud": {
     "campaign": "qa-cloud",
@@ -41,7 +41,7 @@
     "localOnlyEnforced": false,
     "allowExternalNetwork": true,
     "allowDestructiveChaos": false,
-    "expectedProviderModel": "gemini-2.5-flash"
+    "expectedProviderModel": "gemini-3.5-flash-lite"
   },
   "dev-airgap": {
     "campaign": "dev-airgap",

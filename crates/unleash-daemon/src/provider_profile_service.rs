@@ -443,7 +443,7 @@ mod m314_tests {
 
     #[test]
     fn m314_h05_daemon_airgap_and_openrouter_free_only_block_disguised_cloud_endpoints() {
-        let disguised_openai = make_self_hosted_payload("https://api.openai.com/v1", "gpt-4o");
+        let disguised_openai = make_self_hosted_payload("https://api.openai.com/v1", "gpt-6-luna");
         assert!(
             matches!(
                 enforce_profile_env_policies_with_flags(&disguised_openai, true, false),
@@ -462,7 +462,7 @@ mod m314_tests {
         );
 
         let trailing_dot_openrouter =
-            make_self_hosted_payload("https://openrouter.ai./api/v1", "openai/gpt-4o");
+            make_self_hosted_payload("https://openrouter.ai./api/v1", "openai/gpt-6-luna");
         assert!(
             enforce_profile_env_policies_with_flags(&trailing_dot_openrouter, false, true).is_err(),
             "H05: daemon OPENROUTER_FREE_ONLY MUST reject trailing-dot openrouter.ai. paid model"

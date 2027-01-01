@@ -424,7 +424,7 @@ async fn non_streaming_generate_content_decodes_tools_and_thought_signature() ->
             "thoughtsTokenCount": 9,
             "totalTokenCount": 45
         },
-        "modelVersion": "gemini-2.5-flash",
+        "modelVersion": "gemini-3.5-flash-lite",
         "responseId": "resp_ns_77"
     });
     let server = EphemeralHttpsServer::start(
@@ -460,7 +460,9 @@ async fn non_streaming_generate_content_decodes_tools_and_thought_signature() ->
         },
     ]);
 
-    let resp = transport.generate("gemini-2.5-flash", &req, &cred).await?;
+    let resp = transport
+        .generate("gemini-3.5-flash-lite", &req, &cred)
+        .await?;
     let GeminiOutcome::Complete {
         tool_calls,
         thought_signatures,
@@ -471,7 +473,7 @@ async fn non_streaming_generate_content_decodes_tools_and_thought_signature() ->
     else {
         return Err("expected Complete non-streaming outcome".into());
     };
-    assert_eq!(model_version.as_deref(), Some("gemini-2.5-flash"));
+    assert_eq!(model_version.as_deref(), Some("gemini-3.5-flash-lite"));
     assert_eq!(usage.thoughts_tokens, Some(9));
     assert_eq!(tool_calls.len(), 1);
     assert_eq!(
@@ -490,7 +492,7 @@ async fn non_streaming_generate_content_decodes_tools_and_thought_signature() ->
     let (req_line, headers, _) = split_request(captured.first().ok_or("missing ns request")?)?;
     assert_eq!(
         req_line,
-        "POST /v1beta/models/gemini-2.5-flash:generateContent HTTP/1.1"
+        "POST /v1beta/models/gemini-3.5-flash-lite:generateContent HTTP/1.1"
     );
     assert!(!req_line.contains('?'));
     assert!(headers.contains("x-goog-api-key:"));
@@ -512,8 +514,8 @@ async fn passive_inventory_get_v1beta_models_decodes_gemini_models_inventory() -
                 "temperature": 1.0
             },
             {
-                "name": "models/gemini-2.5-flash-lite",
-                "displayName": "Gemini 2.5 Flash-Lite",
+                "name": "models/gemini-3.5-flash-lite",
+                "displayName": "Gemini 3.5 Flash-Lite",
                 "inputTokenLimit": 1_048_576,
                 "outputTokenLimit": 8192,
                 "supportedGenerationMethods": ["generateContent"]
@@ -598,7 +600,7 @@ async fn http_4xx_refusals_map_cleanly_without_retries() -> TestResult {
         let cred = GeminiCredential::new(CANARY_API_KEY)?;
         let req = GeminiGenerateRequestBody::from_user_text("hi");
         let err = transport
-            .stream_generate("gemini-2.5-pro", &req, &cred)
+            .stream_generate("gemini-3.5-flash-lite", &req, &cred)
             .await
             .err()
             .ok_or("expected refusal error")?;
@@ -641,7 +643,7 @@ async fn http_429_rate_limit_parses_retry_after_without_retry() -> TestResult {
         let cred = GeminiCredential::new(CANARY_API_KEY)?;
         let req = GeminiGenerateRequestBody::from_user_text("hi");
         let err = transport
-            .stream_generate("gemini-2.5-pro", &req, &cred)
+            .stream_generate("gemini-3.5-flash-lite", &req, &cred)
             .await
             .err()
             .ok_or("expected 429 error")?;
@@ -680,7 +682,7 @@ async fn http_500_cut_stream_and_redirect_map_to_outcome_unknown() -> TestResult
         .with_custom_ca_certs(vec![tls.ca.clone()]),
     )?;
     let err_500 = transport
-        .stream_generate("gemini-2.5-pro", &req, &cred)
+        .stream_generate("gemini-3.5-flash-lite", &req, &cred)
         .await
         .err()
         .ok_or("expected 500 error")?;
@@ -710,7 +712,7 @@ async fn http_500_cut_stream_and_redirect_map_to_outcome_unknown() -> TestResult
         .with_custom_ca_certs(vec![tls_cut.ca.clone()]),
     )?;
     let err_cut = transport_cut
-        .stream_generate("gemini-2.5-pro", &req, &cred)
+        .stream_generate("gemini-3.5-flash-lite", &req, &cred)
         .await
         .err()
         .ok_or("expected cut error")?;
@@ -794,11 +796,11 @@ fn url_builders_enforce_inv_052_and_format_clean_paths() -> TestResult {
     assert_eq!(
         build_gemini_generate_url(
             "https://generativelanguage.googleapis.com",
-            "gemini-2.5-pro",
+            "gemini-3.5-flash-lite",
             true
         )?
         .as_str(),
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse"
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse"
     );
     assert_eq!(
         build_gemini_inventory_url("https://generativelanguage.googleapis.com")?.as_str(),

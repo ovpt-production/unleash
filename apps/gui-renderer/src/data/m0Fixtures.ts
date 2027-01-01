@@ -82,7 +82,7 @@ export function buildAgentTree(totalAgents = 1000): AgentNode[] {
       level: "N+2",
       name: team.name,
       role: team.role,
-      model: "claude-sonnet-4-5",
+      model: "claude-sonnet-5-0",
       logicalState: team.id === "team-connectors" ? "blocked" : "dormant",
       invocationState: "none",
       depth: 0,

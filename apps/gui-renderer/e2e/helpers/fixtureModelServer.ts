@@ -12,7 +12,7 @@ export type FixtureModelCatalog = {
 export const DEFAULT_FIXTURE_MODELS: FixtureModelCatalog = {
   ollamaModels: ["qwen2.5-coder:7b", "llama3.2:3b", "mistral:7b"],
   openAiModels: ["qwen2.5-coder-7b-instruct", "mistral-small-24b"],
-  geminiModels: ["gemini-2.5-flash", "gemini-2.5-pro"],
+  geminiModels: ["gemini-3.5-flash-lite", "gemini-neon"],
 };
 
 const OLLAMA_PAYLOAD = {
@@ -80,13 +80,13 @@ const OPENAI_PAYLOAD = {
 const GEMINI_PAYLOAD = {
   models: [
     {
-      name: "models/gemini-2.5-flash",
-      displayName: "Gemini 2.5 Flash",
+      name: "models/gemini-3.5-flash-lite",
+      displayName: "Gemini 3.5 Flash-Lite",
       supportedGenerationMethods: ["generateContent"],
     },
     {
-      name: "models/gemini-2.5-pro",
-      displayName: "Gemini 2.5 Pro",
+      name: "models/gemini-neon",
+      displayName: "Gemini Neon",
       supportedGenerationMethods: ["generateContent"],
     },
   ],

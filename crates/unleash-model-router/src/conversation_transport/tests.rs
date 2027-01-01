@@ -836,16 +836,16 @@ async fn t_f_func_02_gemini_native_sse_and_x_goog_api_key_over_tls() -> TestResu
     let tls = TlsFixture::new()?;
     let conv_limits = default_test_limits();
     let gemini_sse = concat!(
-        "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Bonjour Gemini\"}]}}],\"modelVersion\":\"gemini-2.5-pro\"}\n\n",
-        "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"!\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"cachedContentTokenCount\":2,\"candidatesTokenCount\":4,\"thoughtsTokenCount\":1,\"totalTokenCount\":15},\"modelVersion\":\"gemini-2.5-pro\"}\n\n"
+        "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Bonjour Gemini\"}]}}],\"modelVersion\":\"gemini-3.5-flash-lite\"}\n\n",
+        "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"!\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"cachedContentTokenCount\":2,\"candidatesTokenCount\":4,\"thoughtsTokenCount\":1,\"totalTokenCount\":15},\"modelVersion\":\"gemini-3.5-flash-lite\"}\n\n"
     );
 
     // 1. Gemini `?key=` MUST be rejected pre-network (`INV-052`).
     let secret_query_err = FrozenRemoteConversationRequest::new(
-        "https://localhost:443/v1beta/models/gemini-2.5-pro:streamGenerateContent?key=AIzaSecret",
+        "https://localhost:443/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?key=AIzaSecret",
         "google",
         ConversationDialect::GoogleGeminiNative,
-        "gemini-2.5-pro",
+        "gemini-3.5-flash-lite",
         ProfileRef::new("prof-gemini", 1, Sha256Digest::from_bytes(b"p"))?,
         Some(SecretRef::new("provider/gemini")?),
         DataLocality::ApprovedRemote,
@@ -873,11 +873,11 @@ async fn t_f_func_02_gemini_native_sse_and_x_goog_api_key_over_tls() -> TestResu
     let broker = BrokerFixture::new()?;
     let gem_req = FrozenRemoteConversationRequest::new(
         &format!(
-            "https://localhost:{port}/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse"
+            "https://localhost:{port}/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse"
         ),
         "google",
         ConversationDialect::GoogleGeminiNative,
-        "gemini-2.5-pro",
+        "gemini-3.5-flash-lite",
         ProfileRef::new("prof-gemini", 1, Sha256Digest::from_bytes(b"p"))?,
         Some(broker.secret.clone()),
         DataLocality::ApprovedRemote,
@@ -898,13 +898,13 @@ async fn t_f_func_02_gemini_native_sse_and_x_goog_api_key_over_tls() -> TestResu
     assert_eq!(gem_outcome.outcome.text, "Bonjour Gemini!");
     assert_eq!(
         gem_outcome.outcome.reported_model.as_deref(),
-        Some("gemini-2.5-pro")
+        Some("gemini-3.5-flash-lite")
     );
     let cap_gem = worker.await??;
     let raw_gem_req = std::str::from_utf8(&cap_gem.request)?;
     assert!(
         raw_gem_req.starts_with(
-            "POST /v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse HTTP/1.1\r\n"
+            "POST /v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse HTTP/1.1\r\n"
         ),
         "unexpected Gemini request line: {raw_gem_req}"
     );
@@ -1100,10 +1100,10 @@ fn t_m183_openrouter_free_only_guard_blocks_paid_and_allows_free_models() {
 
     // Paid OpenRouter models MUST fail closed (0 network dispatch) when enforced=true
     for paid in [
-        "openai/gpt-4o",
-        "anthropic/claude-sonnet-4",
-        "google/gemini-2.5-pro",
-        "openai/gpt-4o-mini:nitro",
+        "openai/gpt-6-luna",
+        "anthropic/claude-sonnet-5-0",
+        "google/gemini-3.5-flash-lite",
+        "openai/gpt-6-luna:nitro",
         "",
     ] {
         assert!(
@@ -1153,7 +1153,7 @@ fn t_m183_openrouter_free_only_guard_blocks_paid_and_allows_free_models() {
         enforce_openrouter_free_only_str(
             "https://openrouter.ai/api/v1/chat/completions",
             "openrouter",
-            "openai/gpt-4o",
+            "openai/gpt-6-luna",
             false,
         )
         .is_ok()
