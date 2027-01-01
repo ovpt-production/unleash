@@ -24,12 +24,13 @@ const XAI_MODELS: [&str; 5] = [
     "grok-4.7",
 ];
 
-fn history() -> ConversationHistory {
-    ConversationHistory::new(vec![ConversationMessage {
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn history() -> Result<ConversationHistory, Box<dyn std::error::Error>> {
+    Ok(ConversationHistory::new(vec![ConversationMessage {
         role: ConversationRole::User,
         content: "ping".to_owned(),
-    }])
-    .expect("history")
+    }])?)
 }
 
 fn limits() -> ConversationLimits {
@@ -43,13 +44,12 @@ fn limits() -> ConversationLimits {
     }
 }
 
-fn profile() -> ProfileRef {
-    ProfileRef::new(
+fn profile() -> Result<ProfileRef, Box<dyn std::error::Error>> {
+    Ok(ProfileRef::new(
         "xai-m342-profile",
         1,
         Sha256Digest::from_bytes(b"xai-m342-profile"),
-    )
-    .expect("profile")
+    )?)
 }
 
 fn xai_payload(placement: &str) -> serde_json::Value {
@@ -75,10 +75,10 @@ fn xai_payload(placement: &str) -> serde_json::Value {
             "kind": "user_declared",
             "entry": {
                 "currency": "USD",
-                "input_micros_per_million": 1250000,
-                "cached_input_micros_per_million": 200000,
+                "input_micros_per_million": 1_250_000,
+                "cached_input_micros_per_million": 200_000,
                 "cache_write_micros_per_million": null,
-                "output_micros_per_million": 2500000,
+                "output_micros_per_million": 2_500_000,
                 "observed_at_ms": 1,
                 "valid_until_ms": 2,
                 "source_url": "https://docs.x.ai/docs/models"
@@ -133,26 +133,23 @@ fn t_m342_resolve_provider_xai_preset_and_openai_compatible_routes() {
 }
 
 #[test]
-fn t_m342_xai_conversation_and_probe_use_max_completion_tokens_for_grok() {
-    let payload: SetProviderProfilePayload =
-        serde_json::from_value(xai_payload("external_cloud")).expect("xai payload");
+fn t_m342_xai_conversation_and_probe_use_max_completion_tokens_for_grok() -> TestResult {
+    let payload: SetProviderProfilePayload = serde_json::from_value(xai_payload("external_cloud"))?;
     let chat_endpoint = payload
-        .endpoint_destination()
-        .expect("destination")
+        .endpoint_destination()?
         .remote_chat_completions_endpoint()
-        .expect("chat route");
+        .ok_or("missing chat route")?;
     let frozen = FrozenRemoteConversationRequest::new(
         &chat_endpoint,
         "xai",
         ConversationDialect::OpenaiChatCompletions,
         "grok-4.20-non-reasoning",
-        profile(),
+        profile()?,
         None,
         DataLocality::ApprovedRemote,
-        &history(),
+        &history()?,
         limits(),
-    )
-    .expect("freeze xai conversation");
+    )?;
     let body = frozen.request_body();
     assert_eq!(
         body.get("max_completion_tokens")
@@ -183,6 +180,7 @@ fn t_m342_xai_conversation_and_probe_use_max_completion_tokens_for_grok() {
         Some(16)
     );
     assert!(probe.get("max_tokens").is_none());
+    Ok(())
 }
 
 #[test]
@@ -222,19 +220,19 @@ fn t_m342_xai_cannot_declare_self_hosted_private_and_airgap_blocks_external_clou
 }
 
 #[tokio::test]
-async fn t_m342_mock_http_xai_chat_completions_and_models() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind mock");
-    let port = listener.local_addr().expect("addr").port();
+async fn t_m342_mock_http_xai_chat_completions_and_models() -> TestResult {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
     let server = tokio::spawn(async move {
         for _ in 0..2 {
-            let (mut socket, _) = listener.accept().await.expect("accept");
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
             let mut buf = vec![0_u8; 4096];
-            let n = tokio::io::AsyncReadExt::read(&mut socket, &mut buf)
-                .await
-                .expect("read");
-            let req = String::from_utf8_lossy(&buf[..n]);
+            let Ok(n) = tokio::io::AsyncReadExt::read(&mut socket, &mut buf).await else {
+                break;
+            };
+            let req = String::from_utf8_lossy(buf.get(..n).unwrap_or(&[]));
             let (status_line, body) = if req.starts_with("GET /v1/models ") {
                 (
                     "HTTP/1.1 200 OK",
@@ -252,26 +250,28 @@ async fn t_m342_mock_http_xai_chat_completions_and_models() {
                 "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
-            tokio::io::AsyncWriteExt::write_all(&mut socket, response.as_bytes())
+            if tokio::io::AsyncWriteExt::write_all(&mut socket, response.as_bytes())
                 .await
-                .expect("write");
+                .is_err()
+            {
+                break;
+            }
         }
     });
 
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .build()
-        .expect("client");
+    let client = reqwest::Client::builder().no_proxy().build()?;
     let models = client
         .get(format!("http://127.0.0.1:{port}/v1/models"))
         .send()
-        .await
-        .expect("GET /v1/models");
+        .await?;
     assert!(models.status().is_success());
-    let models_json: serde_json::Value =
-        serde_json::from_str(&models.text().await.expect("models text")).expect("models json");
+    let models_json: serde_json::Value = serde_json::from_str(&models.text().await?)?;
     assert_eq!(
-        models_json["data"][0]["id"].as_str(),
+        models_json
+            .get("data")
+            .and_then(|v| v.get(0))
+            .and_then(|v| v.get("id"))
+            .and_then(serde_json::Value::as_str),
         Some("grok-4.20-non-reasoning")
     );
 
@@ -288,14 +288,18 @@ async fn t_m342_mock_http_xai_chat_completions_and_models() {
             .to_string(),
         )
         .send()
-        .await
-        .expect("POST /v1/chat/completions");
+        .await?;
     assert!(chat.status().is_success());
-    let chat_json: serde_json::Value =
-        serde_json::from_str(&chat.text().await.expect("chat text")).expect("chat json");
+    let chat_json: serde_json::Value = serde_json::from_str(&chat.text().await?)?;
     assert_eq!(
-        chat_json["choices"][0]["message"]["content"].as_str(),
+        chat_json
+            .get("choices")
+            .and_then(|v| v.get(0))
+            .and_then(|v| v.get("message"))
+            .and_then(|v| v.get("content"))
+            .and_then(serde_json::Value::as_str),
         Some("pong")
     );
-    server.await.expect("mock server");
+    server.await?;
+    Ok(())
 }
